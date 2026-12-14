@@ -1,13 +1,3 @@
-//! More end-to-end scenarios of the lead wizard, the parents' / guardians'
-//! cabinet and the payer's own link against the real server and a
-//! disposable database (see `lead_scenarios_api.rs` for the first set):
-//! staff and a parent editing the same request, the payer link of a person
-//! and of a company end to end, the lifecycle edges of a request (purge,
-//! archive and reopen) and a switch from joint to sole custody. Every step
-//! goes through the HTTP API the way the cabinet, the payer page and the
-//! staff wizard call it; a local stand-in for the eusend API records the
-//! e-mails. Synthetic data only.
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -38,8 +28,6 @@ const LINK: &str = "/public/payer-link";
 
 static NEXT_PEER: AtomicU32 = AtomicU32::new(1);
 
-/// A peer address of its own for every request: the tight limiter of the
-/// payer link never interferes.
 fn peer() -> ConnectInfo<SocketAddr> {
     let n = NEXT_PEER.fetch_add(1, Ordering::Relaxed);
     ConnectInfo(SocketAddr::from(([10, 77, (n >> 8) as u8, n as u8], 40000)))
@@ -54,7 +42,6 @@ fn unique(name: &str) -> String {
     format!("{name}.{}@example.com", Uuid::new_v4().simple())
 }
 
-/// What the stand-in eusend API received.
 #[derive(Clone, Default)]
 struct FakeMailApi {
     received: Arc<Mutex<Vec<Value>>>,
@@ -158,7 +145,6 @@ impl Scn {
         )
     }
 
-    /// A call with a bearer, or with the payer's headers when `auth` is empty.
     async fn call_with(
         &self,
         method: &str,
@@ -193,7 +179,6 @@ impl Scn {
             .await
     }
 
-    /// The call must answer `expected`; returns the body.
     async fn ok(
         &self,
         expected: StatusCode,
@@ -253,7 +238,6 @@ impl Scn {
         );
     }
 
-    /// Staff create a minor lead with the given trusted contacts.
     async fn minor_lead(&self, first_name: &str, contacts: Value) -> Uuid {
         let created = self
             .ok(
@@ -273,7 +257,6 @@ impl Scn {
         created["id"].as_str().unwrap().parse().unwrap()
     }
 
-    /// Staff issue a parent's / guardian's own access; returns (user, bearer).
     async fn guardian_access(&self, lead: Uuid, contact: Uuid) -> (Uuid, String) {
         let issued = self
             .ok(
@@ -321,7 +304,6 @@ impl Scn {
         .await
     }
 
-    /// The e-mail texts the stand-in received, oldest first.
     fn texts(&self) -> Vec<String> {
         self.fake
             .received
@@ -357,7 +339,6 @@ impl Scn {
             .expect("a code e-mail")
     }
 
-    /// Staff send the payer's link; returns the token.
     async fn send_link(&self, lead: Uuid, body: Value) -> (String, Value) {
         let sent = self
             .ok(
@@ -371,7 +352,6 @@ impl Scn {
         (self.last_token(), sent)
     }
 
-    /// The payer asks for a code and verifies it; returns the session.
     async fn payer_session(&self, token: &str) -> String {
         let (status, body) = self
             .call_with(
@@ -490,8 +470,6 @@ fn representative(view: &Value, id: Uuid) -> &Value {
         .unwrap_or_else(|| panic!("no representative {id}: {view}"))
 }
 
-/// The onboarding artifacts staff produce outside the cabinet, as
-/// `lead_scenarios_api.rs` seeds them. Returns the order.
 async fn seed_onboarding(app: &Scn, lead: Uuid) -> Uuid {
     let pool = app.pool();
     let tag = lead.simple().to_string();
@@ -641,9 +619,6 @@ async fn seed_onboarding(app: &Scn, lead: Uuid) -> Uuid {
     order
 }
 
-/// A minor's request the mother filled in: both parents in joint custody,
-/// the child's and both parents' identity documents, the mother receives
-/// the invoice and the father pays as representative.
 struct MinorRequest {
     lead: Uuid,
     mother: Uuid,
@@ -761,8 +736,6 @@ async fn fill_joint_custody_request(app: &Scn) -> MinorRequest {
         )
         .await;
     assert_eq!(body["payer"]["payer_kind"], "representative", "{body}");
-    // The invoice follows the paying father (owner 2026-11-03): no answer
-    // about the recipient is needed any more.
     let body = app
         .ok(
             StatusCode::OK,
@@ -791,8 +764,6 @@ async fn submit(app: &Scn, lead: Uuid, auth: &str) -> Value {
     .await
 }
 
-/// A representative's own PEP and sanctions answers, as the cabinet sends them
-/// (owner 2026-11-03: every legal representative answers them before the send).
 async fn answer_pep(app: &Scn, base: &str, person: Uuid, auth: &str) {
     app.ok(
         StatusCode::OK,
@@ -817,8 +788,6 @@ async fn enter_identity_data(app: &Scn, lead: Uuid, representative: Uuid, number
         })),
     )
     .await;
-    // The person's own PEP and sanctions answers, as the cabinet gives them
-    // (owner 2026-11-03: every legal representative answers them).
     sqlx::query(
         r#"UPDATE lead_representatives
            SET country_questions = '{"pep_self": false, "pep_related": false, "sanctions_links": false}'::jsonb
@@ -882,8 +851,6 @@ async fn qualify_and_convert(app: &Scn, lead: Uuid) -> Uuid {
     converted["patient_id"].as_str().unwrap().parse().unwrap()
 }
 
-/// Staff wizard save of the whole contact list as `snapshot` held it, with
-/// `patch` applied to one contact (the wizard sends every contact it loaded).
 async fn wizard_save_contacts(
     app: &Scn,
     lead: Uuid,
@@ -906,8 +873,6 @@ async fn wizard_save_contacts(
     if let Some(id) = drop {
         contacts.retain(|entry| entry["id"] != json!(id));
     }
-    // A newer wizard sends the list it loaded with the save; an older one
-    // does not.
     let body = if with_base {
         json!({ "trusted_contacts": contacts, "trusted_contacts_base": loaded })
     } else {
@@ -922,10 +887,6 @@ async fn wizard_save_contacts(
     .await
 }
 
-// ---------------------------------------------------------------------------
-// Scenario 1: staff and a parent edit the same request at the same time.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
     let Some(app) = Scn::new().await else { return };
@@ -934,9 +895,6 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
     let base = request.base();
     let anna = request.anna.clone();
 
-    // The wizard loaded the lead; meanwhile the mother corrects her phone in
-    // the cabinet. Staff then save the father's date of birth with the list
-    // they loaded: the mother's new phone stays (no lost update).
     let loaded = app.staff_lead(lead).await;
     app.ok(
         StatusCode::OK,
@@ -965,8 +923,6 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
     );
     let view = app.cabinet(lead, &anna).await;
     assert_eq!(representative(&view, mother)["phone"], "+49 30 111111");
-    // Not sent yet: nothing to send again. Once sent, the form is read-only
-    // for the parents (owner 2026-10-26); staff keep editing.
     assert_eq!(view["changed_since_submit"], false, "{view}");
     submit(&app, lead, &anna).await;
     let (code, refused) = app
@@ -994,16 +950,12 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
         false,
         "a staff change is no change of the parents"
     );
-    // The parallel edits below are of a draft again.
     sqlx::query("UPDATE leads SET portal_submitted_at = NULL WHERE id = $1")
         .bind(lead)
         .execute(app.pool())
         .await
         .unwrap();
 
-    // Staff confirm the custody while the mother changes it in the cabinet
-    // at the same moment: whichever comes first, the staff's value stands
-    // and it is staff's (read-only in the cabinet).
     let pm = app.pm();
     let (staff_path, cabinet_path) = (
         format!("/leads/{lead}/representation"),
@@ -1024,8 +976,6 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
         ),
     );
     assert_eq!(staff_side.0, StatusCode::OK, "{}", staff_side.1);
-    // The father pays: her "one parent alone" never stands on its own
-    // either (owner 2026-11-30).
     assert!(
         cabinet_side.0 == StatusCode::CONFLICT
             && (cabinet_side.1["code"] == "custody_set_by_staff"
@@ -1035,11 +985,8 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
     let view = app.cabinet(lead, &anna).await;
     assert_eq!(view["representation"]["custody"], "joint", "{view}");
     assert_eq!(view["representation"]["custody_set_by_staff"], true);
-    // Both parents keep their places under joint custody.
     assert_eq!(representative(&view, father)["slot"], "rep2", "{view}");
 
-    // Staff record the invoice VAT id while the mother changes the bank in
-    // the cabinet: both answers stay.
     let (staff_path, cabinet_path) = (
         format!("/leads/{lead}/payer-declaration"),
         format!("{base}/billing"),
@@ -1081,7 +1028,6 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
         "bank_transfer"
     );
 
-    // The audit names the actor of each side.
     let custody = app.audit("set_lead_custody", lead).await;
     assert!(
         custody.iter().all(|(user, _)| *user == Some(app.pm_id)),
@@ -1108,8 +1054,6 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
         "{staff_rows:?}"
     );
 
-    // Identity document data staff entered are never overwritten by the
-    // cabinet.
     enter_identity_data(&app, lead, mother, "C01X00T47").await;
     let (_, _answer) = app
         .call(
@@ -1136,11 +1080,6 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Scenario 1b: a wizard list loaded before the father got his own access
-// leaves him out; his access must not outlive the contact.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn scenario_an_older_wizard_list_does_not_orphan_a_parents_access() {
     let Some(app) = Scn::new().await else { return };
@@ -1152,7 +1091,6 @@ async fn scenario_an_older_wizard_list_does_not_orphan_a_parents_access() {
                      "email": unique("anna"), "phone": "+49 30 000001" }]),
         )
         .await;
-    // The wizard of a second tab loads the request with the mother only.
     let older = app.staff_lead(lead).await;
     let fresh = app.staff_lead(lead).await;
     let mut contacts = fresh["trusted_contacts"].as_array().unwrap().clone();
@@ -1170,7 +1108,6 @@ async fn scenario_an_older_wizard_list_does_not_orphan_a_parents_access() {
     .await;
     let (_, ben) = app.guardian_access(lead, father).await;
     assert_eq!(app.cabinet(lead, &ben).await["minor"], true);
-    // The older tab saves the mother's phone with its list.
     let (code, saved) = wizard_save_contacts(
         &app,
         lead,
@@ -1195,17 +1132,11 @@ async fn scenario_an_older_wizard_list_does_not_orphan_a_parents_access() {
         "the father is gone from the contacts but still reads the request: {staff}"
     );
     if kept {
-        // The father with his own access is still a representative.
         let view = app.cabinet(lead, &ben).await;
         assert_eq!(representative(&view, father)["mine"], true, "{view}");
     }
 }
 
-// ---------------------------------------------------------------------------
-// Scenario 2a: the payer link of a company end to end.
-// ---------------------------------------------------------------------------
-
-/// An adult lead with its own login and a sent request; returns lead and bearer.
 async fn adult_lead(app: &Scn, first: &str) -> (Uuid, String) {
     let created = app
         .ok(
@@ -1227,7 +1158,6 @@ async fn adult_lead(app: &Scn, first: &str) -> (Uuid, String) {
 }
 
 async fn mark_sent(app: &Scn, lead: Uuid) {
-    // A few seconds ahead: the clock of a WSL test host may step back.
     sqlx::query(
         "UPDATE leads SET portal_submitted_at = clock_timestamp() + interval '5 seconds' WHERE id = $1",
     )
@@ -1290,8 +1220,6 @@ async fn scenario_company_payer_link_end_to_end() {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
-    // Whatever is still missing is named; fill the identity document of the
-    // representative when asked.
     let mut body = body;
     if body["missing_for_submit"]
         .as_array()
@@ -1311,7 +1239,6 @@ async fn scenario_company_payer_link_end_to_end() {
         .cloned()
         .unwrap_or_default();
     if !still.is_empty() {
-        // The identity document data of the person acting for the company.
         let (code, answered) = app
             .payer(
                 "POST",
@@ -1342,8 +1269,6 @@ async fn scenario_company_payer_link_end_to_end() {
     assert_eq!(code, StatusCode::OK, "{sent}");
     assert_eq!(sent["state"], "submitted");
 
-    // Staff: the declaration and the payer's line; the lead sees nothing of
-    // the company's answers.
     let declaration = app.declaration(lead).await;
     assert_eq!(
         declaration["declaration"]["payer_type"], "company",
@@ -1357,8 +1282,6 @@ async fn scenario_company_payer_link_end_to_end() {
     assert!(!view.to_string().contains("HRB 12345"), "{view}");
     assert!(!view.to_string().contains("Beispielbank"), "{view}");
 
-    // The GwG sheet of the company is the legal-entity form; nothing the
-    // company stated is reported missing for the signature.
     let (code, sheet) = gwg_sheet(&app, lead, "payer").await;
     assert_eq!(code, StatusCode::OK, "{sheet}");
     let form: Option<String> = sqlx::query_scalar(
@@ -1383,7 +1306,6 @@ async fn scenario_company_payer_link_end_to_end() {
         );
     }
 
-    // Staff reopen; the reopen is audited; the company corrects and sends again.
     let (status, refused) = app
         .call(
             "POST",
@@ -1424,7 +1346,6 @@ async fn scenario_company_payer_link_end_to_end() {
         .await;
     assert_eq!(code, StatusCode::OK);
 
-    // Staff review the payer's PEP status.
     let mut wizard_state = app.staff_lead(lead).await["wizard_state"].clone();
     if !wizard_state.is_object() {
         wizard_state = json!({});
@@ -1452,8 +1373,6 @@ async fn scenario_company_payer_link_end_to_end() {
         Some(json!(true))
     );
 
-    // The company has answered: the lead no longer changes the payer, GMED
-    // does.
     let other_payer = json!({
         "payer_kind": "third_party", "payer_type": "person",
         "first_name": "Viktor", "last_name": "Zahler", "date_of_birth": "1970-05-01",
@@ -1470,8 +1389,6 @@ async fn scenario_company_payer_link_end_to_end() {
         .await;
     assert_eq!(code, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "payer_answered_by_payer");
-    // Staff name another payer: the company's link ends, its answers and
-    // files go, and staff's PEP review of the company does not carry over.
     let mut staff_payer = other_payer.clone();
     staff_payer
         .as_object_mut()
@@ -1519,7 +1436,6 @@ async fn scenario_company_payer_link_end_to_end() {
         !declaration.to_string().contains("HRB 12345"),
         "{declaration}"
     );
-    // The new payer's sheet is the natural-person form, without the old review.
     let (code, sheet) = gwg_sheet(&app, lead, "payer").await;
     assert_eq!(code, StatusCode::OK, "{sheet}");
     let form: Option<String> = sqlx::query_scalar(
@@ -1531,10 +1447,6 @@ async fn scenario_company_payer_link_end_to_end() {
     .unwrap();
     assert_ne!(form.as_deref(), Some("legal_entity"), "{sheet}");
 }
-
-// ---------------------------------------------------------------------------
-// Scenario 2b: the payer link of a person: expiry, revocation, a new link.
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn scenario_person_payer_link_expires_is_revoked_and_sent_again() {
@@ -1573,7 +1485,6 @@ async fn scenario_person_payer_link_expires_is_revoked_and_sent_again() {
         .await;
     assert_eq!(code, StatusCode::OK, "{body}");
 
-    // The link expires: the payer is told, staff see "expired".
     sqlx::query(
         "UPDATE lead_payer_links SET expires_at = now() - interval '1 minute' WHERE lead_id = $1 AND revoked_at IS NULL",
     )
@@ -1601,7 +1512,6 @@ async fn scenario_person_payer_link_expires_is_revoked_and_sent_again() {
         )
         .await;
     assert_eq!(info["link"]["status"], "expired", "{info}");
-    // A new link keeps the same payer's draft answers.
     let (token2, _) = app.send_link(lead, json!({})).await;
     assert_ne!(token, token2);
     let session2 = app.payer_session(&token2).await;
@@ -1611,7 +1521,6 @@ async fn scenario_person_payer_link_expires_is_revoked_and_sent_again() {
     assert_eq!(code, StatusCode::OK, "{draft}");
     assert_eq!(draft["answers"]["occupation"], "Kaufmann", "{draft}");
 
-    // Staff revoke it: the open session ends at once.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -1636,7 +1545,6 @@ async fn scenario_person_payer_link_expires_is_revoked_and_sent_again() {
         "{revoked:?}"
     );
 
-    // The lead withdraws the consent to contact the payer: no new link.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -1661,10 +1569,6 @@ async fn scenario_person_payer_link_expires_is_revoked_and_sent_again() {
     assert_ne!(code, StatusCode::OK, "{refused}");
 }
 
-// ---------------------------------------------------------------------------
-// Scenario 3a: an unsigned minor request is purged after 14 days.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
     let Some(app) = Scn::new().await else { return };
@@ -1673,8 +1577,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
     let (lead, mother, father) = (request.lead, request.mother, request.father);
     let (father_login, ben) = app.guardian_access(lead, father).await;
     submit(&app, lead, &request.anna).await;
-    // The mother has a second child whose request stays: her login stays,
-    // only the purged request is gone from it.
     let sibling = app
         .minor_lead(
             "Tom",
@@ -1688,8 +1590,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
         .unwrap()
         .parse()
         .unwrap();
-    // Her login reaches the sibling's request: linked by her address when
-    // staff named her, or issued now (the same login).
     let (code, issued) = app
         .call(
             "POST",
@@ -1712,7 +1612,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
             .unwrap();
     assert_eq!(documents.len(), 3, "{documents:?}");
 
-    // Overdue and warned four days ago: nothing is purged without a prior warning.
     sqlx::query(
         "UPDATE leads SET created_at = now() - interval '15 days',
                           retention_warning_sent_at = now() - interval '4 days'
@@ -1736,7 +1635,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
     .unwrap();
     assert_eq!((report.purged, report.errors), (1, 0), "{report:?}");
 
-    // The father reached only this request: his login is off.
     let (code, _) = app.call("GET", "/me/lead-requests", &ben, None).await;
     assert_eq!(code, StatusCode::UNAUTHORIZED);
     let (active, email): (bool, String) =
@@ -1747,7 +1645,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
             .unwrap();
     assert!(!active);
     assert_ne!(email, request.father_email, "the login is anonymised");
-    // The mother keeps her login for the sibling; the purged request is gone.
     let list = app
         .ok(
             StatusCode::OK,
@@ -1795,7 +1692,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
     .await
     .unwrap();
     assert_eq!(open_accesses, 0);
-    // Nothing of the request is left to read.
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM documents WHERE id = ANY($1)")
         .bind(&documents)
         .fetch_one(pool)
@@ -1834,7 +1730,6 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
     .await
     .unwrap();
     assert_eq!(gwg_answers, 0, "the GwG answers of the purged lead stay");
-    // Staff cannot write into the tombstone.
     let (code, _) = app
         .call(
             "POST",
@@ -1844,14 +1739,9 @@ async fn scenario_unsigned_minor_request_is_purged_with_the_parents_access() {
         )
         .await;
     assert_eq!(code, StatusCode::CONFLICT);
-    // The sibling's request is untouched.
     let sibling_view = app.cabinet(sibling, &request.anna).await;
     assert_eq!(sibling_view["minor"], true);
 }
-
-// ---------------------------------------------------------------------------
-// Scenario 3b: a request archived as failed, reopened and converted.
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn scenario_archived_request_is_reopened_and_converted() {
@@ -1869,8 +1759,6 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     .await;
     let staff = app.staff_lead(lead).await;
     assert_eq!(staff["qualification_status"], "archived", "{staff}");
-    // The cabinet no longer serves an archived request (audit 2026-11-29):
-    // the mother neither reads it nor sends anything to it.
     app.ok(
         StatusCode::NOT_FOUND,
         "GET",
@@ -1888,7 +1776,6 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     )
     .await;
 
-    // Staff reopen the request and convert it.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -1897,8 +1784,6 @@ async fn scenario_archived_request_is_reopened_and_converted() {
         Some(json!({ "status": "in_progress" })),
     )
     .await;
-    // The mother reads her request again; what she sends now reaches staff
-    // as a change.
     let view = app.cabinet(lead, &request.anna).await;
     assert!(view["submitted_at"].is_string(), "{view}");
     let (code, body) = app
@@ -1962,10 +1847,6 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     assert_eq!(me["patient"]["id"], json!(patient));
 }
 
-// ---------------------------------------------------------------------------
-// Scenario 4: joint custody, then staff state sole custody.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_payer() {
     let Some(app) = Scn::new().await else { return };
@@ -1991,8 +1872,6 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
     )
     .await;
 
-    // The father pays and receives the invoices: the mother cannot have the
-    // custody alone before staff name her (owner 2026-11-30). Nothing changes.
     let custody = format!("/leads/{lead}/representation");
     let (code, refused) = app
         .call(
@@ -2009,7 +1888,6 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
     assert_eq!(view["representation"]["custody"], "joint");
     assert_eq!(representative(&view, father)["slot"], "rep2", "{view}");
 
-    // Staff name the mother as payer and invoice recipient first.
     app.ok(
         StatusCode::OK,
         "PUT",
@@ -2030,7 +1908,6 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
     )
     .await;
 
-    // Now the mother has custody alone.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -2057,11 +1934,7 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
         format!("representative:{mother}"),
         "{status}"
     );
-    // Owner decision 2026-10-23: his access to the request ended with the
-    // custody change (audited, staff told once); his login stays and the
-    // cabinet says neutrally that the access ended.
     assert_custody_ended_access(&app, lead, father_login, &ben, app.pm_id).await;
-    // Staff cannot name him as payer again.
     let (code, refused) = app
         .call(
             "POST",
@@ -2072,7 +1945,6 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
         .await;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "payer_representative_invalid");
-    // The mother's sheet is the only one asked for.
     let (code, sheet) = gwg_sheet(&app, lead, &format!("representative:{mother}")).await;
     assert_eq!(code, StatusCode::OK, "{sheet}");
     if app.cabinet(lead, &request.anna).await["changed_since_submit"] == true {
@@ -2109,9 +1981,6 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
     );
 }
 
-/// A custody change ended the parent's access (owner decision 2026-10-23):
-/// revoked as `custody_changed` by `actor`, audited, one staff notice naming
-/// the request only; the login stays active and the cabinet reports the end.
 async fn assert_custody_ended_access(
     app: &Scn,
     lead: Uuid,
@@ -2180,10 +2049,6 @@ async fn assert_custody_ended_access(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Scenario 4b: the mother states sole custody in the cabinet herself.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_has_access() {
     let Some(app) = Scn::new().await else { return };
@@ -2191,8 +2056,6 @@ async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_ha
     let (lead, mother, father) = (request.lead, request.mother, request.father);
     let (father_login, ben) = app.guardian_access(lead, father).await;
     assert_eq!(app.cabinet(lead, &ben).await["minor"], true);
-    // While the other parent holds an access, her answer alone does not end
-    // it (CAB-08): GMED changes the custody on proof.
     let (code, refused) = app
         .call(
             "POST",
@@ -2207,8 +2070,6 @@ async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_ha
     let view = app.cabinet(lead, &request.anna).await;
     assert_eq!(view["representation"]["custody"], "joint", "{view}");
     assert_eq!(app.cabinet(lead, &ben).await["minor"], true);
-    // Staff state it with the proof at hand, once the mother pays and
-    // receives the invoices (owner 2026-11-30): the father's access ends.
     app.ok(
         StatusCode::OK,
         "PUT",
@@ -2229,8 +2090,6 @@ async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_ha
     assert_eq!(view["representation"]["custody"], "sole_parent", "{view}");
     assert_eq!(representative(&view, mother)["slot"], "rep1", "{view}");
     assert_custody_ended_access(&app, lead, father_login, &ben, app.pm_id).await;
-    // Joint custody again does not bring the access back by itself: staff
-    // issue it again, to the same login.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -2248,6 +2107,5 @@ async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_ha
         .ok(StatusCode::OK, "GET", "/me/lead-requests", &ben_again, None)
         .await;
     assert_eq!(list["guardian_access_ended"], false, "{list}");
-    // The mother's access is untouched throughout.
     assert_eq!(app.cabinet(lead, &request.anna).await["minor"], true);
 }

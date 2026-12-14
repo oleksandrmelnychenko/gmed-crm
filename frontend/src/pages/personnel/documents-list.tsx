@@ -19,12 +19,6 @@ import { TableTitle, categoryLabel, previewColumn, sourceLabel } from "./personn
 
 type Row = DocumentTableRow<PersonnelDocument>;
 
-/**
- * Documents of one personnel file in the app's document table: one row per
- * document (its newest version) with the older versions indented under it.
- * Archived documents are never edited, so the only actions are the ones the
- * caller passes (download, correction, legal hold, delete).
- */
 export function PersonnelDocumentsTable({
   documents,
   categoryOrder,
@@ -42,7 +36,6 @@ export function PersonnelDocumentsTable({
   rowActions: (document: PersonnelDocument, isCurrent: boolean) => ReactNode;
   rowActionsWidth: number;
   onPreview: (document: PersonnelDocument) => void;
-  /** Archive metadata for staff (archived by, retention, legal hold, hash, deletion). */
   showInternal?: boolean;
   emptyText: string;
   storageKey: string;

@@ -1,22 +1,3 @@
-//! `POST /documents/{id}/identity-recognition`: reads the machine readable
-//! zone of an uploaded identity scan (passport, ID card, residence permit)
-//! and answers with the values as a proposal for the form.
-//!
-//! * Access is the file's own: whoever may take a copy of the scan
-//!   (`GET /documents/{id}/download`, the same checks) may have it read.
-//!   Medical files are refused.
-//! * The lead's cabinet has its own route,
-//!   `POST /me/lead-requests/{lead_id}/documents/{document_id}/identity-recognition`:
-//!   whoever fills the request (the lead, a parent, staff for the client)
-//!   has a copy of the identity document of the lead or of a representative
-//!   read, never another file. A representative's copy the request takes
-//!   over without an upload of its own (from an earlier request of the same
-//!   patient, or a parent's patient record) counts as that representative's.
-//! * Nothing is stored and nothing is written to the log: staff see the
-//!   values, confirm or correct them, and the form's own save stores them.
-//! * The reading is recorded like a download (who had which scan read, and
-//!   whether the check digits held), without any value of the document.
-
 use std::{
     collections::{HashMap, VecDeque},
     net::SocketAddr,
@@ -55,8 +36,6 @@ const CABINET_OCR_WAIT: Duration = Duration::from_secs(10);
 
 type RateLimitBuckets = Mutex<HashMap<String, VecDeque<Instant>>>;
 static RATE_LIMITS: OnceLock<RateLimitBuckets> = OnceLock::new();
-/// Keep cabinet identity OCR bounded to one concurrent run so portal traffic
-/// cannot starve staff document OCR workers.
 static CABINET_IDENTITY_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 
 pub fn router() -> Router<AppState> {
@@ -132,8 +111,6 @@ pub(crate) fn recognition_error_response(error_kind: RecognitionError) -> Respon
     }
 }
 
-/// `verified` when every check digit holds, `unverified` when a zone was
-/// read but a digit fails, `not_found` without a zone.
 pub(crate) fn recognition_status(found: Option<&MrzData>) -> &'static str {
     match found {
         Some(data) if data.checks.all() => "verified",
@@ -142,8 +119,6 @@ pub(crate) fn recognition_status(found: Option<&MrzData>) -> &'static str {
     }
 }
 
-/// The answer for the form: the document's fields under the form's names,
-/// the holder's data apart. A value the zone leaves open is `null`.
 pub(crate) fn recognition_json(found: Option<&MrzData>) -> Value {
     let status = recognition_status(found);
     let Some(data) = found else {
@@ -159,13 +134,9 @@ pub(crate) fn recognition_json(found: Option<&MrzData>) -> Value {
             "id_document_number": data.document_number,
             "id_issuing_country": data.issuing_country,
             "id_valid_until": data.valid_until,
-            // Read from the printed part of the page, not from the zone.
             "id_issued_on": data.visual.issued_on,
             "id_issuing_authority": data.visual.issuing_authority,
         },
-        // Whether the two printed values may be ticked by themselves: the
-        // date fits the zone's date of expiry; the authority was found under
-        // its label and read surely.
         "visual": {
             "issued_on_confirmed": data.visual.issued_on_confirmed,
             "issuing_authority_confident": data.visual.issuing_authority_confident,
@@ -235,8 +206,6 @@ async fn recognize_identity_document(
         }
     };
 
-    // Recorded before the values go out, like a download: no value of the
-    // document, only that it was read and whether the check digits held.
     let event = audit::domain_event(
         "identity_document_recognized",
         Some(auth.user_id),
@@ -266,10 +235,6 @@ async fn recognize_identity_document(
     (no_store_headers(), Json(recognition_json(found.as_ref()))).into_response()
 }
 
-/// The cabinet: a copy of the identity document of the lead or of a person
-/// who acts for the lead, read for whoever fills the request. The file is
-/// found only among the request's identity copies, so no other document is
-/// ever read this way.
 async fn recognize_my_identity_document(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -330,12 +295,6 @@ async fn recognize_my_identity_document(
         Ok(found) => found,
         Err(error_value) => return intake::internal(error_value, "load identity upload"),
     };
-    // A representative's copy the request references instead of an upload
-    // of its own (owner 2026-11-13: «OCR everywhere»): the checked copy of a
-    // still valid document taken over from an earlier request of the same
-    // patient, or a parent's passport in the own patient record. The
-    // representation lists exactly these for the request, so nothing else
-    // is reachable this way.
     let upload = match upload {
         Some(row) => Some(row),
         None => match referenced_representative_copy(&state, lead_id, document_id).await {
@@ -414,10 +373,6 @@ async fn recognize_my_identity_document(
     (no_store_headers(), Json(recognition_json(found.as_ref()))).into_response()
 }
 
-/// The stored file of an identity copy that the request references without an
-/// upload of its own (`from_earlier_request`, `from_patient_record`, or
-/// `from_other_request` — either for a representative or for an adult lead's
-/// own reused passport); `None` for any other document.
 async fn referenced_representative_copy(
     state: &AppState,
     lead_id: Uuid,
@@ -464,7 +419,6 @@ mod tests {
     #[test]
     fn the_answer_names_the_forms_fields_and_keeps_the_holder_apart() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
-        // The specimen of ICAO Doc 9303 part 4 (state "Utopia").
         let zone = "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\nL898902C36UTO7408122F1204159ZE184226B<<<<<10";
         let found = mrz::read(zone, today);
         let answer = recognition_json(found.as_ref());
@@ -473,14 +427,12 @@ mod tests {
         assert_eq!(answer["document"]["id_document_type"], "passport");
         assert_eq!(answer["document"]["id_document_number"], "L898902C3");
         assert_eq!(answer["document"]["id_valid_until"], "2012-04-15");
-        // "Utopia" is no state: the country stays empty.
         assert_eq!(answer["document"]["id_issuing_country"], Value::Null);
         assert_eq!(answer["holder"]["last_name"], "Eriksson");
         assert_eq!(answer["holder"]["first_name"], "Anna Maria");
         assert_eq!(answer["holder"]["date_of_birth"], "1974-08-12");
         assert_eq!(answer["holder"]["legal_sex"], "female");
         assert_eq!(answer["checks"]["composite"], true);
-        // The printed part was not read here.
         assert_eq!(answer["document"]["id_issued_on"], Value::Null);
         assert_eq!(answer["visual"]["issued_on_confirmed"], false);
 

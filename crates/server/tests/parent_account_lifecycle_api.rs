@@ -1,5 +1,3 @@
-//! A guardian login can acquire its owner's adult record without rotating the
-//! login or losing child access. All fixtures are synthetic, in disposable DBs.
 use crate::support;
 
 use axum::{
@@ -146,7 +144,6 @@ async fn mother_gets_own_lead_before_or_after_child_conversion_without_new_crede
         if converted {
             converted_child(&suite.pool, suite.admin_id, &family, "lead_guardian").await;
         }
-        // Each scenario is a distinct person; do not reuse another family's phone.
         let explicit_phone = if converted {
             "+33987654322"
         } else {
@@ -270,7 +267,6 @@ async fn direct_patient_access_reuses_guardian_login_and_links_the_exact_parent_
     };
     let family = family(&suite.pool, suite.admin_id).await;
     let child = converted_child(&suite.pool, suite.admin_id, &family, "lead_guardian").await;
-    // Older conversions collapsed an explicit mother to generic parent.
     sqlx::query("UPDATE leads SET trusted_contacts=(SELECT jsonb_agg(c || jsonb_build_object('relation','mother')) FROM jsonb_array_elements(trusted_contacts)c) WHERE id=$1")
         .bind(family.child).execute(&suite.pool).await.unwrap();
     let own = patient(
@@ -535,8 +531,6 @@ async fn prospective_assignments_keep_the_parent_in_the_request_cabinet_until_co
     )
     .await;
     for (id, source) in [(own, "manual"), (child, "lead_guardian")] {
-        // Some historical placeholders already have an assignment. Neither
-        // an own placeholder nor a child's one is an accepted patient context.
         sqlx::query(
             "UPDATE patients SET lifecycle_status='prospective',is_active=true WHERE id=$1",
         )
@@ -561,8 +555,6 @@ async fn prospective_assignments_keep_the_parent_in_the_request_cabinet_until_co
         assert_eq!(body["code"], "lead_portal_only", "{path}: {body}");
     }
 
-    // The converted child's real patient record unlocks the patient portal.
-    // The mother's still-prospective own record must not become the default.
     sqlx::query("UPDATE patients SET lifecycle_status='active',is_active=true WHERE id=$1")
         .bind(child)
         .execute(&suite.pool)
@@ -597,7 +589,6 @@ async fn prospective_assignments_keep_the_parent_in_the_request_cabinet_until_co
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // An archived/deactivated record also does not make full navigation appear.
     sqlx::query("UPDATE patients SET is_active=false WHERE id=$1")
         .bind(child)
         .execute(&suite.pool)
@@ -712,8 +703,6 @@ async fn proven_existing_parent_uses_activation_and_repeat_intake_without_a_dupl
     assert_eq!(row["country"], "NL");
     assert!(!row.to_string().contains("PRIVATE-MEDICAL-MARKER"));
     assert!(!row.to_string().contains("PRIVATE-CONSENT-MARKER"));
-    // The migrated fixture contains unrelated seed patients. Check this
-    // parent's identity, including duplicates that lost the e-mail field.
     let matching_patients: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM patients WHERE id=$1 OR lower(email)=lower($2)
          OR (first_name='Anna' AND last_name='Mother' AND birth_date='1985-02-03')
@@ -782,10 +771,6 @@ async fn parent_role_migration_only_recovers_unambiguous_identity_matches() {
     );
 }
 
-/// Owner decision 2026-10-19: the child's request names the mother with her
-/// patronymic, her login and her own request without it. The own request
-/// still reuses the guardian login (no 409, no new password); a different
-/// first name or birth date is still another person.
 #[tokio::test]
 async fn own_lead_reuses_the_guardian_login_despite_a_patronymic_on_one_side() {
     let Some(suite) = support::suite_context(SECRET).await else {

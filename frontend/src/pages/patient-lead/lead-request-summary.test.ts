@@ -17,7 +17,6 @@ it("shows saved consent choices and explicit recipients in the submission summar
     recipients: [{ name: "Example Relative", relation: "relative", contact: "relative@example.test", scope: "Rechnungen" }],
   } }), de, "de");
   const summary = rows(groups, "consent_form");
-  // The ticked channels as one row, below the consents in the order of the form.
   expect(summary[wording.channelsTitle]).toBe("E-Mail");
   expect(groups.find((group) => group.id === "consent_form")?.rows.map((row) => row.label).slice(0, 5)).toEqual([
     wording.options.agency_processing,
@@ -26,12 +25,10 @@ it("shows saved consent choices and explicit recipients in the submission summar
     wording.options.named_recipients,
     wording.channelsTitle,
   ]);
-  // Anlage 1 is chosen last in step "documents": the summary lists it after the uploads.
   expect(groups.map((group) => group.id).slice(-2)).toEqual(["documents", "consent_form"]);
   expect(summary[wording.recipientsTitle]).toContain("Example Relative");
   expect(summary[wording.recipientsTitle]).toContain("relative@example.test");
   expect(summary[wording.recipientsTitle]).toContain("Rechnungen");
-  // The other parent's choice is named; the own one has no save-time row (labels audit 2026-10-26, A3).
   expect(summary[de.saved]).toContain("13.10.2026");
   const own = requestSummary(request({ consent_form: { version: "2026-10-12", chosen_at: "2026-10-13T08:00:00Z", chosen_by_me: true,
     choices: { agency_processing: true, doctors_to_agency: true, data_system: true, named_recipients: false,
@@ -47,15 +44,12 @@ it("shows disclosure, actor and per-person scope before any core consent choice 
   const summary = rows(groups, "disclosure");
   expect(summary[wording.question]).toBe("Ja");
   expect(summary[wording.consentHeading]).toBe("Ja · Example Clinic");
-  // No "saved · time · author" row (labels audit 2026-10-26, A3).
   expect(summary[de.saved]).toBeUndefined();
   const people = groups.find(group => group.id === "disclosure")?.parts;
   expect(people?.[0].title).toBe("Eva Friend");
   expect(people?.[0].rows).toContainEqual({ label: wording.scope, value: "Nur Rechnungen" });
-  // A legacy contact stays visible while the person has no phone.
   expect(people?.[0].rows).toContainEqual({ label: wording.contact, value: "eva@example.test" });
   expect(groups.find(group => group.id === "consent_form")).toBeUndefined();
-  // Owner 2026-10-26: the date of birth and the phone the person calls from replace the contact.
   const named = requestSummary({ ...item, trusted_persons: [{ name: "Eva Friend", relation: "friend", phone: "+49 30 5550100", birth_date: "1970-05-06", scope_codes: ["all"] }] }, de, "de")
     .find(group => group.id === "disclosure")?.parts?.[0].rows;
   expect(named).toContainEqual({ label: wording.birthDate, value: "06.05.1970" });
@@ -63,7 +57,6 @@ it("shows disclosure, actor and per-person scope before any core consent choice 
   expect(named?.map((row) => row.label)).not.toContain(wording.contact);
   const no = requestSummary({ ...item, disclosure: { ...disclosure, allow_disclosure: false, consent_given: false } }, de, "de").find(group => group.id === "disclosure");
   expect(no?.rows).toContainEqual({ label: wording.question, value: "Nein" });
-  // After "no" there is no consent to show, not "consent: no".
   expect(no?.rows.map((row) => row.label)).not.toContain(wording.consentHeading);
   expect(no?.parts).toEqual([]);
 });
@@ -89,7 +82,6 @@ it("names the parent who pays as the representative, never as a private person",
   expect(rows(requestSummary(paying("p-2", "Ivan"), de, "de"), "payer")).toEqual({
     "Wer ist der Zahler?": "Anderer Elternteil – Ivan Testov",
   });
-  // A Vormund is no parent (QA 2026-11-01).
   const vormund = paying("p-1", "Anna");
   vormund.representation = { ...representation, custody: "guardian" as const };
   expect(rows(requestSummary(vormund, de, "de"), "payer")).toEqual({
@@ -195,7 +187,6 @@ describe("lead request summary", () => {
       "insurance",
       "payer",
       "legal",
-      // Not answered counts as "no" (owner 2026-10-22).
       "disclosure",
       "documents",
     ]);
@@ -210,10 +201,8 @@ describe("lead request summary", () => {
       "Auskunft an Dritte",
       "Ihre Unterlagen (freiwillig)",
     ]);
-    // The default, not an answer the person gave (QA 2026-10-24, A-1).
     expect(rows(groups, "disclosure")).toEqual({ "Soll eine weitere Person Auskunft erhalten dürfen?": "Nein (Voreinstellung)" });
 
-    // Codes are shown as the person chose them: names, dates as DD.MM.YYYY.
     expect(rows(groups, "person")).toEqual({
       Anrede: "Frau",
       Vorname: "Anna",
@@ -235,7 +224,6 @@ describe("lead request summary", () => {
       "Bevorzugte Sprache": "Ukrainisch",
       "Wie dürfen wir Sie kontaktieren?": "E-Mail, Messenger",
     });
-    // The identity document: the copies only, GMED enters the data (trigger flow).
     expect(rows(groups, "identity")).toEqual({
       "Foto oder Scan des Ausweises": "pass-vorne.jpg, pass-hinten.jpg",
     });
@@ -259,7 +247,6 @@ describe("lead request summary", () => {
       "Handeln Sie im eigenen wirtschaftlichen Interesse?": "Nein",
       "In wessen Interesse handeln Sie? (Name, Geburtsdatum, Geburtsort, Anschrift)": "Viktor Zahler, 03.02.1960, Kyiv",
     });
-    // An answered question shows its answer (yes or no only); an open one is left to the missing list.
     expect(rows(groups, "legal")).toEqual({
       [de.identificationFields.pep_self]: "Nein",
       [de.identificationFields.pep_related]: "Ja",
@@ -280,11 +267,9 @@ describe("lead request summary", () => {
       },
     });
     const groups = requestSummary(empty, de, "de");
-    // A group without a statement is left out, no "nothing yet" filler (QA 2026-10-10).
     for (const id of ["identity", "payer", "documents", "legal"]) {
       expect(groups.find((group) => group.id === id), id).toBeUndefined();
     }
-    // Also while block L is open but not answered yet.
     const openL = request({
       ...empty,
       follow_up: { required: true, blocks: ["L"], missing: { L: ["pep_self"] }, answered_at: null },
@@ -298,7 +283,6 @@ describe("lead request summary", () => {
       payer: { ...request().payer!, payer_kind: "self", acts_on_own_account: true, beneficial_owner: "stale" },
     });
     const groups = requestSummary(self, de, "de");
-    // No insurance: only the answer. "I pay myself": nobody else is named.
     expect(rows(groups, "insurance")).toEqual({ "Haben Sie eine Krankenversicherung?": "Nein" });
     expect(rows(groups, "payer")).toEqual({
       "Wer ist der Zahler?": "Ich selbst",
@@ -312,7 +296,6 @@ describe("lead request summary", () => {
         ...request().payer!,
         payer_type: "company",
         organisation_name: "Beispiel GmbH",
-        // What the server has dropped for an organisation.
         first_name: null,
         last_name: null,
         date_of_birth: null,
@@ -332,10 +315,8 @@ describe("lead request summary", () => {
       "Sitz (Straße und Hausnummer)": "Musterstraße 1",
       Ort: "München",
       "Land des Sitzes": "Deutschland",
-      // The consent not given yet is left to the missing list.
       "Handeln Sie im eigenen wirtschaftlichen Interesse?": "Ja",
     });
-    // The organisation mask (trigger flow): legal form, register number, contact person.
     const masked = request({
       payer: {
         ...company.payer!,
@@ -355,11 +336,9 @@ describe("lead request summary", () => {
     expect(rows(requestSummary(insurer, leadRequestText("en"), "en"), "payer")).toMatchObject({
       "Type of payer": "Insurer",
       "Name of the insurer": "Beispiel GmbH",
-      // "Other" is shown in the person's own words.
       "Relationship to you": "Auslandskrankenversicherung",
       "Country of the registered office": "Germany",
     });
-    // "Other" without the words yet, and a text stored before the list existed.
     const other = request({ payer: { ...request().payer!, relationship_kind: "other", relationship: null } });
     expect(rows(requestSummary(other, de, "de"), "payer")["Beziehung zu Ihnen"]).toBe("Sonstige");
     const before = request({ payer: { ...request().payer!, relationship_kind: null, relationship: "Vater" } });
@@ -378,7 +357,6 @@ describe("lead request summary", () => {
       Vorname: "Maria",
       "Beziehung zur Patientin / zum Patienten": "Elternteil",
     });
-    // Another name is another person; so is the same name in a request of one's own.
     const other = request({ ...parent, payer: { ...parent.payer!, first_name: "Viktor" } });
     expect(rows(requestSummary(other, de, "de"), "payer")["Wer ist der Zahler?"]).toBe(
       "Eine andere Person oder Organisation",
@@ -391,7 +369,6 @@ describe("lead request summary", () => {
   });
 
   it("shows only what the lead named once the payer answered on the own link, with the note why", () => {
-    // What the server sends then (BE2): the name, the type, the relationship and the consent; the rest is null.
     const answered = request({
       payer: {
         ...request().payer!,
@@ -419,10 +396,8 @@ describe("lead request summary", () => {
     expect(groups.find((group) => group.id === "payer")?.note).toBe(
       "Die zahlende Person hat ihre Angaben selbst gemacht. Änderungen nur über GMED.",
     );
-    // Even a value the server still sent is not shown: the block names what the lead named.
     const leftover = request({ payer: { ...request().payer!, answered_by_payer: true } });
     expect(rows(requestSummary(leftover, de, "de"), "payer")).not.toHaveProperty("Geburtsdatum");
-    // Not answered yet, or an older server without the key: the summary as before, without a note.
     for (const payer of [{ ...request().payer!, answered_by_payer: false }, request().payer!]) {
       const open = requestSummary(request({ payer }), de, "de").find((group) => group.id === "payer");
       expect(payerAnsweredByPayer(request({ payer }))).toBe(false);
@@ -438,11 +413,9 @@ describe("lead request summary", () => {
     expect(payerRows[label]).toBe("Zugestimmt am 06.10.2026 · 10:30");
     const order = Object.keys(payerRows);
     expect(order.indexOf(label)).toBe(order.indexOf("Einverständnis zur Kontaktaufnahme") + 1);
-    // Not given yet, or an older server: no row (the list of what is missing names it).
     for (const payer of [{ ...request().payer!, cost_estimate_consent_at: null }, request().payer!]) {
       expect(rows(requestSummary(request({ payer }), de, "de"), "payer")).not.toHaveProperty(label);
     }
-    // After the payer answered: among what the lead named, in the block and in the summary.
     const answered = request({ payer: { ...given.payer!, answered_by_payer: true } });
     expect(Object.fromEntries(answeredPayerRows(answered, de).map((row) => [row.label, row.value]))).toMatchObject({
       [label]: "Zugestimmt am 06.10.2026 · 10:30",
@@ -453,7 +426,6 @@ describe("lead request summary", () => {
   });
 
   it("shows a payer of a server without the payer type as before", () => {
-    // Only the keys such a server sends: the relationship is a text, there is no type and no consent.
     const older = request({
       payer: {
         payer_kind: "third_party",
@@ -559,14 +531,11 @@ describe("lead request summary", () => {
       Land: "Deutschland",
       "E-Mail": "rechnung@example.com",
       "Warum erfolgt die Zahlung über die Organisation?": "Der Arbeitgeber erhält die Rechnung.",
-      // An organisation is named as such (DEV QA 2026-10-30).
       "Diese Organisation zahlt auch": "Nein",
     });
-    // Who pays: one answer, no type row; section 7 is not listed again.
     expect(rows(groups, "payer")).toMatchObject({ "Wer ist der Zahler?": "Ich selbst" });
     expect(rows(groups, "payer")).not.toHaveProperty("Art des Zahlers");
     expect(rows(groups, "payment")).toEqual({ "Welche Zahlungsart für Rechnungen bevorzugen Sie?": "Überweisung" });
-    // The recipient who pays is the payer: its data are listed there.
     const paying = request({
       billing: { ...billing, invoice_recipient_is_payer: true },
       payer: {
@@ -603,7 +572,6 @@ describe("lead request summary", () => {
         relationship_since: "2010",
         residence_since: "2015",
         stay_reason: "work",
-        // Words are asked for "other" only (QA 2026-10-10): a leftover is not listed.
         stay_reason_details: "Projekt in Wien",
         former_citizenships: ["RU"],
         pep_office: "Bürgermeister",
@@ -629,7 +597,6 @@ describe("lead request summary", () => {
     const groups = requestSummary(followUp, de, "de");
     expect(groups.map((group) => group.id).slice(-4)).toEqual(["follow_up", "disclosure", "request", "documents"]);
     expect(groups.find((group) => group.id === "follow_up")?.title).toBe("Ergänzende Angaben");
-    // Only the blocks the server opened (D is the payer link's); never why.
     expect(rows(groups, "follow_up")).toEqual({
       "Herkunft der Mittel": "Einkommen",
       "Bitte beschreiben Sie die Herkunft der Mittel": "Gehalt",
@@ -643,9 +610,7 @@ describe("lead request summary", () => {
       Land: "Ukraine",
     });
     expect(rows(groups, "request")).toEqual({ "Grund der Anfrage": "Zweitmeinung zur Knie-OP" });
-    // Without open blocks nothing of the follow-up is listed.
     expect(requestSummary(request(), de, "de").map((group) => group.id)).not.toContain("follow_up");
-    // Only K and L open (listed under the person and the declarations): no empty group.
     const kAndL = request({
       follow_up: { required: true, blocks: ["K", "L"], missing: {}, answered_at: null },
     });
@@ -665,7 +630,6 @@ describe("lead request summary", () => {
       last_name: "Muster",
       date_of_birth: "1980-01-15",
       birth_place: null,
-      // Not asked of an adult's representative: not shown either.
       birth_country: "DE",
       citizenships: ["DE"],
       street: "Musterstraße 2",
@@ -711,7 +675,6 @@ describe("lead request summary", () => {
       "Nachweis der Vertretungsmacht (z. B. Vollmacht)": "vollmacht.pdf",
     });
 
-    // Not answered yet: no group (QA 2026-10-10), and nobody named.
     const open = requestSummary(
       request({
         representation: {
@@ -776,10 +739,8 @@ describe("lead request summary", () => {
     const joint = minor("joint");
     expect(joint?.title).toBe("Gesetzliche Vertreter");
     expect(joint?.rows).toEqual([{ label: "Wer vertritt das Kind?", value: "Beide Eltern gemeinsam" }]);
-    // Nobody answered yet: the server still lists the custody as missing, the summary states no answer.
     expect(minor("joint", false)?.rows).toEqual([]);
     expect(joint?.parts?.map((part) => part.title)).toEqual(["Sie", "Anderer Elternteil"]);
-    // Parents with joint custody show no proof: a file from an earlier answer is not listed.
     expect(joint?.parts?.[0].rows).toEqual([
       { label: "Vorname", value: "Anna" },
       { label: "Nachname", value: "Muster" },
@@ -788,7 +749,6 @@ describe("lead request summary", () => {
       { label: "E-Mail", value: "anna.muster@example.com" },
     ]);
 
-    // A guardian shows the certificate of appointment; a person on file without a place in the form is not the lead's statement.
     const guardian = minor("guardian");
     expect(guardian?.rows).toEqual([{ label: "Wer vertritt das Kind?", value: "Vormund oder Pfleger" }]);
     expect(guardian?.parts?.map((part) => part.id)).toEqual(["rep1"]);
@@ -835,7 +795,6 @@ describe("lead request summary", () => {
       "Bitte beschreiben (wer, welcher Dienst)": "Mein Bruder zahlt über PayPal.",
     });
 
-    // "To me" names no address; cash has no account; a "no" has no details.
     const self = requestSummary(
       request({ billing: billing({ invoice_to: "self", payment_method: "cash", via_third_party: false }) }),
       de,
@@ -847,8 +806,6 @@ describe("lead request summary", () => {
       "Welche Zahlungsart für Rechnungen bevorzugen Sie?": "Bar",
       "Erfolgt die Zahlung über eine dritte Person oder einen Zahlungsdienstleister?": "Nein",
     });
-    // The base form asks only the method: the account holder offered from the
-    // name is no answer of block C, so no account rows (QA 2026-10-10).
     const baseOnly = billing({
       invoice_to: "self",
       account_country: null,
@@ -861,7 +818,6 @@ describe("lead request summary", () => {
       "E-Mail für Rechnungen (optional)": "rechnung@example.com",
       "Welche Zahlungsart für Rechnungen bevorzugen Sie?": "Überweisung",
     });
-    // While block C is open the account is its question.
     expect(
       rows(
         requestSummary(
@@ -876,13 +832,11 @@ describe("lead request summary", () => {
         "billing",
       ),
     ).toMatchObject({ "Kontoinhaber/in": "Anna Muster" });
-    // An older "other" (no longer offered, owner 2026-11-10) shows its label and its details.
     expect(rows(requestSummary(request({ billing: billing({ payment_method: "other", payment_method_details: "Scheck" }) }), de, "de"), "billing")).toMatchObject({
       "Welche Zahlungsart für Rechnungen bevorzugen Sie?": "Sonstiges (nicht mehr unterstützt)",
       "Bitte beschreiben": "Scheck",
     });
 
-    // To the payer: no e-mail; the payer answers the route, which the summary says in one row.
     const payer = requestSummary(
       request({ billing: billing({ invoice_to: "payer", payment_route_by: "payer", payment_method: null, via_third_party: null }) }),
       de,
@@ -892,7 +846,6 @@ describe("lead request summary", () => {
       "Wer ist Rechnungsempfänger?": "Die zahlende Person / Organisation",
       Zahlungsart: "klärt GMED mit der zahlenden Person",
     });
-    // A paying parent reads "to me (I pay)"; a parent reads "to me" as "to the patient".
     const parent = requestSummary(
       request({ access_kind: "guardian", billing: billing({ invoice_to: "payer", payment_route_by: "guardian" }) }),
       de,
@@ -910,7 +863,6 @@ describe("lead request summary", () => {
       "Which payment method do you prefer for invoices?": "Bank transfer",
     });
 
-    // Nothing answered yet: no group (QA 2026-10-10).
     const open = requestSummary(
       request({
         billing: billing({
@@ -935,8 +887,6 @@ describe("lead request summary", () => {
     expect(open).toBeUndefined();
   });
 
-  // QA 2026-11-10, finding 7: the review and "what we received" left out the document data
-  // typed next to the copy, the guardian's document data and the trusted persons' citizenships.
   it("shows the typed data of the identity documents and the citizenships of the trusted persons", () => {
     const typed = {
       id_document_type: "passport",
@@ -957,7 +907,6 @@ describe("lead request summary", () => {
     expect(Object.values(identity)).toEqual(expect.arrayContaining(["Reisepass", "L898902C3", "Stadt Berlin", "Deutschland", "01.02.2021", "31.01.2031"]));
     const person = groups.find((group) => group.id === "disclosure")?.parts?.[0];
     expect(person?.rows.map((row) => row.value)).toEqual(expect.arrayContaining(["Österreich, Deutschland"]));
-    // Nothing typed: no empty rows, as before.
     expect(Object.keys(rows(requestSummary(request(), de, "de"), "identity"))).toEqual([de.identityFiles]);
   });
 

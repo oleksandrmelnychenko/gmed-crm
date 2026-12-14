@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Info } from "lucide-react";
 
-/** An optional explanation, accessible by mouse, keyboard and touch. */
 export function InfoHint({ label, children }: { label: string; children: ReactNode }) {
   return (
     <Popover.Root>

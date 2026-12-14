@@ -123,7 +123,6 @@ export function appointmentTimelineToneLabel(tone: AppointmentTimelineTone) {
   }
 }
 
-/** The Berlin day an entry happened on, "YYYY-MM-DD". */
 export function appointmentTimelineDateGroupKey(value?: string | null) {
   return appDateKeyOf(value) || "unknown";
 }
@@ -147,18 +146,12 @@ export function appointmentTimelineDateGroupLabel(
     return appointmentText("timeline_date_yesterday");
   }
 
-  // The weekday and "DD.MM.YYYY" of the day ("Mo., 28.09.2026").
   const weekday = appDateTimeFormat(options.locale, { weekday: "short" }).format(
     dateOrInstant(key),
   );
   return `${weekday}, ${formatAppDate(key)}`;
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useTimelineAppearanceLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const TIMELINE_APPEARANCE_LANGUAGE_HELPERS = {
   appointmentTimelineDateGroupLabel,
   appointmentTimelineKindLabel,

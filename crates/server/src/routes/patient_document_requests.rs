@@ -184,8 +184,6 @@ async fn create_my_document_translation_request(
         }),
     ));
 
-    // The request becomes a task of the patient's manager (owner
-    // 2026-11-28): the work center shows it, not only the translation queue.
     let document_name = document
         .try_get::<Option<String>, _>("auto_name")
         .unwrap_or_default()
@@ -208,7 +206,6 @@ async fn create_my_document_translation_request(
     {
         Ok(task) => task,
         Err(e) => {
-            // The request stands; the translation queue still lists it.
             tracing::error!(error = %e, request_id = %request_id, "create the task of a patient translation request");
             None
         }
@@ -338,11 +335,6 @@ async fn load_translation_request(
     })
 }
 
-/// The patient's translation request as the portal shows it: what was asked
-/// for and how far it is. The staff's working data stays internal — the
-/// request note (staff may rewrite it while processing), the extracted source
-/// text, the draft translation and who translated it. A finished translation
-/// reaches the patient only as a document released to the portal.
 fn translation_request_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     json!({
         "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
@@ -365,12 +357,6 @@ fn translation_request_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     })
 }
 
-/// The target languages a patient may ask for in the portal (owner decision
-/// 2026-11-10): the patient's own language — Russian, Ukrainian, English or
-/// Spanish — and German for a document that came in another language. The
-/// staff workspace accepts all of them (`documents.rs`,
-/// `normalize_translation_source_language`); machine translation covers DE,
-/// EN, RU and UK, a Spanish request is translated by hand.
 fn normalize_language(value: &str) -> Option<&'static str> {
     match value.trim().to_lowercase().as_str() {
         "de" | "deu" | "ger" | "german" | "deutsch" => Some("de"),
@@ -391,8 +377,6 @@ fn normalize_optional_text(value: Option<&str>) -> Option<String> {
     }
 }
 
-/// Title of the task of a portal translation request. German like the other
-/// generated portal tasks; the task lists show it in the user's language.
 fn translation_request_task_title(document_name: &str, language: &str) -> String {
     let language = language.to_uppercase();
     let name: String = document_name.trim().chars().take(180).collect();
@@ -403,12 +387,6 @@ fn translation_request_task_title(document_name: &str, language: &str) -> String
     }
 }
 
-/// Creates the task of a translation request the patient sent from the
-/// portal: assigned to the patient's manager (the earliest active
-/// assignment), else to a CEO assigned to the patient, else to the first
-/// CEO. The patient never authors an internal task,
-/// so the assignee is also its author. Returns `(task id, assignee)`, or
-/// `None` when nobody can be named.
 async fn create_translation_request_task(
     state: &AppState,
     request_id: Uuid,
@@ -505,9 +483,6 @@ async fn create_translation_request_task(
     Ok(Some((task_id, assigned_to)))
 }
 
-/// Syncs the Work Center task of a portal translation request when the request
-/// is fulfilled, cancelled, or reopened. A request without a task (asked by
-/// staff, or older than the tasks) changes nothing.
 pub(crate) async fn close_translation_request_task(
     state: &AppState,
     request_id: Uuid,
@@ -613,8 +588,6 @@ async fn notify_assigned_staff(
     state: &AppState,
     patient_id: Uuid,
     request_id: Uuid,
-    // The assignee of the request's task hears about it too (the CEO when
-    // the patient has no manager).
     task_assignee: Option<Uuid>,
     kind: &str,
     title: &str,
@@ -696,7 +669,6 @@ async fn notify_assigned_staff(
     }
 
     if let Ok(rows) = sqlx::query(
-        // The bell names the patient and the language, like a service request.
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
            SELECT recipient_id, $2, $3, $4, 'translation_request', $5, $6,
                   COALESCE((SELECT jsonb_build_object(
@@ -738,10 +710,6 @@ async fn notify_assigned_staff(
     }
 }
 
-/// 409 for a second open translation request of one document into the same
-/// language, with a code the screens translate (QA 2026-11-12 E-5: the
-/// portal showed the English server text). Staff requests (documents.rs)
-/// answer the same way.
 pub(crate) fn translation_request_active_exists() -> axum::response::Response {
     (
         StatusCode::CONFLICT,

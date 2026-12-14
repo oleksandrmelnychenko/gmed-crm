@@ -4,13 +4,6 @@ type Tx = (ru: string, de: string) => string;
 
 export type { LeadSourcePerson };
 
-/**
- * «Новая заявка для этой особы» (owner 2026-10-25): a parent, guardian or other
- * relation recorded on a patient (or a trusted contact of an open lead) becomes
- * a lead of their own. The leads page opens its create-mode wizard from these
- * query parameters, so the button works from the patient card, from a wizard
- * on another lead and from a pasted link alike.
- */
 const NEW_PARAM = "new";
 const NEW_PERSON = "person";
 const PARAMS = {
@@ -45,14 +38,12 @@ export function leadSourcePersonFromSearchParams(params: URLSearchParams): LeadS
   return null;
 }
 
-/** The same request without the source parameters (they are consumed once). */
 export function withoutLeadSourcePersonParams(params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params);
   for (const key of LEAD_SOURCE_PERSON_PARAMS) next.delete(key);
   return next;
 }
 
-/** A contact's name in one field, as the server splits it: the last word is the last name. */
 export function splitPersonName(name: string | null | undefined): { firstName: string; lastName: string } {
   const words = (name ?? "").split(/\s+/).filter(Boolean);
   if (words.length === 0) return { firstName: "", lastName: "" };
@@ -60,7 +51,6 @@ export function splitPersonName(name: string | null | undefined): { firstName: s
   return { firstName: words.slice(0, -1).join(" "), lastName: words[words.length - 1] };
 }
 
-/** The identity the frontend already holds about the person; the server merges the rest. */
 export type SourcePersonSeed = {
   firstName?: string;
   lastName?: string;
@@ -72,7 +62,6 @@ export type SourcePersonSeed = {
   zip?: string;
   city?: string;
   country?: string;
-  /** ISO alpha-2 codes; never the legal sex (the person states it). */
   citizenships?: string[];
 };
 
@@ -90,27 +79,24 @@ type RelationLike = {
   notes?: string | null;
 };
 
-/** «Geburtsdatum: 1985-05-02» in the notes the lead conversion writes on a relation. */
 function birthDateFromRelationNotes(notes: string | null | undefined): string {
   const match = /Geburtsdatum:\s*(\d{4}-\d{2}-\d{2})/i.exec(notes ?? "");
   return match?.[1] ?? "";
 }
 
 function citizenshipCodes(values: readonly string[] | null | undefined): string[] {
+  const seen = new Set<string>();
   const codes: string[] = [];
   for (const value of values ?? []) {
     const code = value.trim().toUpperCase();
-    if (/^[A-Z]{2}$/.test(code) && !codes.includes(code)) codes.push(code);
+    if (/^[A-Z]{2}$/.test(code) && !seen.has(code)) {
+      seen.add(code);
+      codes.push(code);
+    }
   }
   return codes;
 }
 
-/**
- * The relation row as step 1 can show it before the lead exists (QA
- * 2026-10-25, item 97 / M F-7): name, contact data, address, the date of
- * birth (the row's own or the one the conversion noted) and the
- * citizenships when the row carries them — never the legal sex.
- */
 export function seedFromPatientRelation(relation: RelationLike): SourcePersonSeed {
   return {
     ...splitPersonName(relation.related_name),
@@ -126,7 +112,6 @@ export function seedFromPatientRelation(relation: RelationLike): SourcePersonSee
   };
 }
 
-/** A representative on file for the contact (the child's portal state): address, birth date, citizenships. */
 type RepresentativeLike = {
   date_of_birth?: string | null;
   citizenships?: readonly string[] | null;
@@ -168,7 +153,6 @@ type IdentityDraft = {
   country: string;
 };
 
-/** Only empty fields take the seed: what staff typed meanwhile stays. */
 export function fillMissingFromSeed<Draft extends IdentityDraft & { citizenships?: string[] }>(draft: Draft, seed: SourcePersonSeed): Draft {
   const pick = (current: string, next: string | undefined) => (current.trim() ? current : next?.trim() ?? "");
   const citizenships = draft.citizenships && draft.citizenships.length === 0 && seed.citizenships?.length
@@ -198,11 +182,6 @@ type IdentityProfile = {
   email?: string | null;
 };
 
-/**
- * After `POST /leads` the server holds what it copied from the source; the
- * wizard's next update sends every identity field, so the empty ones take the
- * stored values first (the basics go through `fillMissingParentProfile`).
- */
 export function fillMissingIdentityNames<Draft extends Pick<IdentityDraft, "firstName" | "lastName" | "email">>(
   draft: Draft,
   profile: IdentityProfile,
@@ -217,7 +196,6 @@ export function fillMissingIdentityNames<Draft extends Pick<IdentityDraft, "firs
 
 const ID_DOCUMENT_PREFIX = "id_";
 
-/** One label per copied field, in the server's order; the identity-document columns collapse into one. */
 export function prefilledFieldLabels(fields: readonly string[], tx: Tx): string[] {
   const labels: Record<string, string> = {
     first_name: tx("имя", "Vorname"),
@@ -246,7 +224,6 @@ export function prefilledFieldLabels(fields: readonly string[], tx: Tx): string[
   return result;
 }
 
-/** «Данные заполнены из записи <child>: имя, дата рождения, …» — null when nothing was copied. */
 export function prefilledFromSourceNotice(
   prefilled: LeadPrefilledFromSource | null | undefined,
   sourceName: string | null | undefined,
@@ -261,18 +238,10 @@ export function prefilledFromSourceNotice(
   return `${head}: ${list}`;
 }
 
-/** The child's questionnaire named the person as a PEP: a hint to ask again, never an answer. */
 export function sourcePepHint(prefilled: LeadPrefilledFromSource | null | undefined): boolean {
   return prefilled?.hints?.pep_self === "yes";
 }
 
-/**
- * The PEP hint stays until the person's own PEP question is answered (QA
- * 2026-10-25): from the creating session (`sessionHint`, read from the
- * `POST /leads` response's `prefilled_from_source.hints`) or, on a later
- * opening, from the lead itself — `source_pep_hint`, which the server
- * recomputes from the source on every read.
- */
 export function sourcePepHintActive(
   lead: { source_pep_hint?: "yes" | "no" | null } | null | undefined,
   { sessionHint, pepAnswer }: { sessionHint: boolean; pepAnswer: boolean | null | undefined },
@@ -288,10 +257,6 @@ export function sourcePepHintText(tx: Tx): string {
   );
 }
 
-/**
- * A request opened for a known person is refused when that person already has
- * one: «used by another person» said the opposite (QA 2026-11-01, T3-12).
- */
 export function knownPersonContactRefusal(error: unknown, tx: Tx): string | null {
   const message = error instanceof Error ? error.message : "";
   if (/^email is already used by another person/i.test(message)) {

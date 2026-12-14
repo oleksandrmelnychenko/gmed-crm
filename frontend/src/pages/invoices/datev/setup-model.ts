@@ -13,7 +13,6 @@ export const DATEV_MODULE_NAMES: Record<DatevModule, string> = {
   liquiditaetsmonitor: "Liquiditätsmonitor online",
 };
 
-// A preparation document for the accountant, never an authorization or an API export.
 export function datevSetupBrief(profile: DatevProfile) {
   const exportLabel = { unknown: "Noch zu klären", not_ordered: "Nicht bestellt", ordered: "Laut eigener Angabe bestellt; API-Zugriff nicht geprüft" }[profile.export_service];
   return [

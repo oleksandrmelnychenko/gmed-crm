@@ -1,22 +1,3 @@
-//! Cancelling an order service whose billing is already in force (owner
-//! decision 2026-09-29).
-//!
-//! * A planned, delivered or approved service that no released invoice bills
-//!   is cancelled with a reason (`cancelled`, who, when, why).
-//! * A service a released invoice bills cannot simply be cancelled: released
-//!   invoices are final (GoBD). In the same transaction every such invoice
-//!   gets a credit note for the service's line (gapless `CN-` number, VAT per
-//!   rate, balances, archived PDF, audit) through the ordinary credit-note
-//!   machinery, then the service is cancelled. Payments on the invoice follow
-//!   the credit-note rules (an overpayment becomes a credit balance).
-//! * A service on a draft invoice is refused: draft lines cannot be edited, so
-//!   the draft is cancelled first (which frees the service) and the service
-//!   is cancelled afterwards. The answer names the draft.
-//!
-//! Callers check order/patient access and commit the transaction; when the
-//! commit fails they discard the archived documents
-//! ([`ServiceReversal::discard_documents`]).
-
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -38,20 +19,16 @@ pub(crate) const ON_DRAFT_INVOICE_CODE: &str = "order_service_on_draft_invoice";
 pub(crate) const REQUIRES_CREDIT_NOTE_CODE: &str = "order_service_cancel_requires_credit_note";
 pub(crate) const REQUIRES_FINANCE_CODE: &str = "order_service_reversal_requires_finance";
 pub(crate) const INVOICE_LINE_UNKNOWN_CODE: &str = "order_service_invoice_line_unknown";
-/// A rest Billing split from the service is on an invoice of its own.
 pub(crate) const SPLIT_REST_BILLED_CODE: &str = "order_service_split_rest_billed";
 
-/// Reason bounds (trimmed, Unicode scalars), as for planned services.
 pub(crate) fn is_valid_reason(reason: &str) -> bool {
     (3..=1000).contains(&reason.trim().chars().count())
 }
 
-/// Roles that may issue credit notes (CEO, Billing).
 pub(crate) fn can_issue_credit_notes(auth: &AuthUser) -> bool {
     auth.role.can(Capability::InvoicesFinance)
 }
 
-/// The credit note one released invoice gets for the service.
 #[derive(Debug, Clone)]
 pub(crate) struct InvoiceCredit {
     pub invoice_id: Uuid,
@@ -59,14 +36,10 @@ pub(crate) struct InvoiceCredit {
     pub line_indexes: Vec<usize>,
     pub amount_gross: Decimal,
     pub currency: String,
-    /// Advance money credited into the invoice that the credit note releases
-    /// (it becomes the patient's refundable credit on the advance).
     pub prepayment_released_gross: Decimal,
-    /// Re-billed supplier costs the credit note unbills.
     pub supplier_cost_released_gross: Decimal,
 }
 
-/// What cancelling a service involves, read without changing anything.
 #[derive(Debug, Clone)]
 pub(crate) struct ServiceReversalPreview {
     pub leistung_id: Uuid,
@@ -76,13 +49,9 @@ pub(crate) struct ServiceReversalPreview {
     pub quantity: Decimal,
     pub line_gross: Decimal,
     pub currency: String,
-    /// Draft invoices that reserve the service.
     pub draft_invoice_ids: Vec<Uuid>,
-    /// Credit notes the cancellation issues (one per released invoice).
     pub credits: Vec<InvoiceCredit>,
-    /// The service is `invoiced` but no invoice line names it.
     pub invoice_line_unknown: bool,
-    /// Rests split from the service that an active invoice bills.
     pub billed_split_rest_ids: Vec<Uuid>,
 }
 
@@ -155,11 +124,6 @@ fn names_service(item: &Value, leistung_id: Uuid) -> bool {
         == Some(leistung_id)
 }
 
-/// The open rests Billing split from a report, visit or estimate service
-/// (basket, 2026-12-01) that an active invoice bills, draft included; with
-/// `lock` every open rest is locked. A rest has no report or visit of its
-/// own and is cancelled with the service. The rest of an item added by hand
-/// in the basket is an item of its own and stays out.
 async fn billed_split_rests(
     conn: &mut PgConnection,
     leistung_id: Uuid,
@@ -189,8 +153,6 @@ async fn billed_split_rests(
     Ok(billed)
 }
 
-/// Reads (and with `lock` locks) the service and every non-cancelled
-/// settlement invoice whose lines bill it.
 async fn plan(
     conn: &mut PgConnection,
     leistung_id: Uuid,
@@ -219,8 +181,6 @@ async fn plan(
         return Ok(None);
     };
     let status: String = row.try_get("status")?;
-    // An order still being prepared from a lead may have no patient yet; it
-    // has no invoices either.
     let patient_id: Option<Uuid> = row.try_get("patient_id")?;
     let mut preview = ServiceReversalPreview {
         leistung_id,
@@ -245,8 +205,6 @@ async fn plan(
         invoice_line_unknown: false,
         billed_split_rest_ids: Vec::new(),
     };
-    // Advance invoices bill a prepayment, not the service; cancelled
-    // invoices bill nothing. Only the patient's invoices can bill the service.
     let invoice_ids = sqlx::query_scalar::<_, Uuid>(
         r#"SELECT DISTINCT invoice.id
            FROM invoices invoice
@@ -299,7 +257,6 @@ async fn plan(
             })
             .collect::<Vec<_>>();
         if open.is_empty() {
-            // Already credited in full by an earlier credit note.
             continue;
         }
         let amount_gross = open
@@ -307,7 +264,6 @@ async fn plan(
             .filter_map(|index| creditable.get(*index))
             .map(|line| line.remaining_gross())
             .sum();
-        // The credit note the cancellation issues: these lines in full.
         let plan = credit_notes::plan_credit_note(
             &creditable,
             &CreditSelection::Lines(open.iter().map(|index| (*index, None)).collect()),
@@ -332,22 +288,16 @@ async fn plan(
         });
         contexts.push(context);
     }
-    // A released invoice billed the service, but none of its lines names it
-    // (hand-written invoice): the line to credit cannot be chosen here.
     preview.invoice_line_unknown = status == "invoiced"
         && preview.credits.is_empty()
         && preview.draft_invoice_ids.is_empty()
         && !fully_credited_line_exists(conn, leistung_id, patient_id).await?;
-    // A planned service has no rests: the lines split from it are the work
-    // delivered on it (split delivery, 2026-12-07), which stays.
     if status != "planned" {
         preview.billed_split_rest_ids = billed_split_rests(conn, leistung_id, lock).await?;
     }
     Ok(Some(Plan { preview, contexts }))
 }
 
-/// Whether some released invoice line names the service (even if an earlier
-/// credit note already credited it in full).
 async fn fully_credited_line_exists(
     conn: &mut PgConnection,
     leistung_id: Uuid,
@@ -373,7 +323,6 @@ async fn fully_credited_line_exists(
     .await
 }
 
-/// What cancelling the service would do (for the confirm dialogs).
 pub(crate) async fn preview_order_service_reversal(
     conn: &mut PgConnection,
     leistung_id: Uuid,
@@ -412,27 +361,21 @@ fn failed(error: sqlx::Error, leistung_id: Uuid, step: &str) -> axum::response::
     )
 }
 
-/// Why and by whom a service is cancelled.
 pub(crate) struct ReverseServiceRequest<'a> {
     pub leistung_id: Uuid,
     pub reason: &'a str,
-    /// The person confirmed that credit notes are issued for invoiced lines.
     pub allow_credit_note: bool,
     pub actor: &'a AuthUser,
-    /// `order_service`, `appointment_cancellation` or
-    /// `concierge_service_cancellation`, with the record that caused it.
     pub origin: &'a str,
     pub origin_id: Option<Uuid>,
 }
 
-/// A service cancelled in a transaction that has not committed yet.
 pub(crate) struct ServiceReversal {
     pub leistung_id: Uuid,
     pub order_id: Uuid,
     pub previous_status: String,
     pub cancelled_at: chrono::DateTime<chrono::Utc>,
     pub reason: String,
-    /// Open rests split from the service, cancelled with it.
     pub cancelled_split_rests: Vec<Uuid>,
     credit_notes: Vec<IssuedCreditNote>,
 }
@@ -444,7 +387,6 @@ impl ServiceReversal {
         }
     }
 
-    /// Realtime events after the commit.
     pub async fn publish(&self, state: &AppState, user_id: Uuid) {
         for credit in &self.credit_notes {
             credit.publish(state, user_id).await;
@@ -459,9 +401,6 @@ impl ServiceReversal {
         .await;
     }
 
-    /// Every credit note the cancellation issued: those of the invoices that
-    /// billed the service, then those closing the rest of advances whose
-    /// money they released.
     pub fn credit_notes_json(&self) -> Vec<Value> {
         self.credit_notes
             .iter()
@@ -488,10 +427,6 @@ impl ServiceReversal {
     }
 }
 
-/// Cancels the service in the caller's transaction: credit notes for every
-/// released invoice that bills it (only with `allow_credit_note` and a
-/// finance role), then `cancelled` with the reason, audited in the same
-/// transaction (`cancel_order_service`).
 pub(crate) async fn reverse_order_service_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     request: &ReverseServiceRequest<'_>,
@@ -649,12 +584,6 @@ pub(crate) async fn reverse_order_service_in_tx(
         }
     };
     reversal.cancelled_at = cancelled_at;
-    // The open rests split from the service go with it. Left behind, a rest
-    // stayed billable for work the order no longer records: the report that
-    // replaces a cancelled one was billed in full beside it. The lines split
-    // from a planned service are the work delivered on it, no rests: they
-    // stay (QA 2026-12-11: cancelling the planned rest of 3 interpreter
-    // hours cancelled the delivered hour too and the order sum read 0,00 €).
     reversal.cancelled_split_rests = if preview.status == "planned" {
         Vec::new()
     } else {
@@ -682,14 +611,6 @@ pub(crate) async fn reverse_order_service_in_tx(
             }
         }
     };
-    // Keep interpreter report billing facts consistent whenever an order line
-    // is cancelled directly (from Orders or Concierge reversal):
-    // 1) If the cancelled line was an approved report's own line and no other
-    //    active own line remains for that report, mark `billing_reversed_at` so
-    //    it stops consuming prepaid pool hours, inflating overage math, or
-    //    locking interpreter reassignment.
-    // 2) If the cancelled line was a pre-invoiced interpreter hours pool, clear
-    //    its consumption rows so worked hours can be re-synced and billed.
     if let Err(error) = sqlx::query(
         r#"UPDATE interpreter_reports ir
            SET billing_reversed_at = now(),

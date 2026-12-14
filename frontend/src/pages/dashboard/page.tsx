@@ -25,7 +25,6 @@ const StaffDashboardPageNew = lazy(() =>
 export function DashboardPage() {
   const { user } = useAuth();
 
-  // Lead cabinet: a login that reaches only requests sees the request page.
   if (isLeadPortalUser(user)) {
     return (
       <Suspense fallback={<DashboardRouteLoading />}>

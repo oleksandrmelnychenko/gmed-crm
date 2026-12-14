@@ -32,7 +32,6 @@ describe("session-bound document views (F-116)", () => {
     expect(revoke).toHaveBeenCalledWith("blob:id-scan");
     expect(cleanup).toHaveBeenCalledTimes(1);
 
-    // Tabs and URLs are released once; registered cleanups stay for the next session.
     releaseSessionResources();
     expect(tab.close).toHaveBeenCalledTimes(1);
     expect(revoke).toHaveBeenCalledTimes(1);

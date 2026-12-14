@@ -131,7 +131,6 @@ describe("order planned appointments", () => {
     ).toBe("10:00–11:30");
     expect(plannedTimeLabel(appointment("a", { time_start: "10:00:00" }))).toBe("10:00");
     expect(plannedTimeLabel(appointment("a"))).toBe("");
-    // An end day equal to the first one, or none, changes nothing.
     expect(
       plannedTimeLabel(appointment("a", { end_date: "2026-11-02", time_start: "10:00", time_end: "11:30" })),
     ).toBe("10:00–11:30");
@@ -161,9 +160,7 @@ describe("order planned appointments", () => {
     expect(groups.map((group) => group.key)).toEqual(groups.map((group) => group.date));
     expect(plannedTimeLabel(operation)).toBe("01.12 20:00 – 02.12 10:00");
     expect(plannedTimeLabel(stay)).toBe("02.12 – 04.12");
-    // By doctor the visit stays one row.
     expect(groupAppointmentsByDoctor([operation]).map((group) => group.appointments.length)).toEqual([1]);
-    // A visit that ends at midnight takes no time on the next day.
     const untilMidnight = appointment("m", {
       date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00", time_end: "00:00",
     });

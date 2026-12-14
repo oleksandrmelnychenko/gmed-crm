@@ -30,11 +30,9 @@ import { disclosureDefaultsToNo, storedTrustedPersons, trustedPersonsPath } from
 import { trustedPersonsText } from "./lead-trusted-persons-text";
 
 export function savedDisclosureAllowed(request: Pick<LeadRequest, "disclosure" | "consent_form">): boolean {
-  // Unrelated consent edits preserve a historical choice; only the disclosure step grants a new one.
   return request.disclosure ? request.disclosure.allow_disclosure && request.disclosure.consent_given : request.consent_form?.choices?.named_recipients === true;
 }
 
-/** Whether the draft differs from what is saved (nothing saved counts as "all unticked"). */
 export function consentFormChanged(
   draft: ConsentFormChoices,
   saved: ConsentFormChoices | null | undefined,
@@ -45,33 +43,14 @@ export function consentFormChanged(
   );
 }
 
-/**
- * A parent or guardian chooses for a minor: the texts speak of the child's data (QA 2026-10-12, A2-06).
- * So do staff who record the choice of a minor's parents (owner 2026-10-30).
- */
 export function choosesForChild(request: Pick<LeadRequest, "access_kind" | "minor">): boolean {
   return actsAsGuardian(request) && request.minor === true;
 }
 
-/**
- * The lead's own login of a minor chooses nothing: only a parent's or the guardian's choice counts
- * for the child's form (QA 2026-10-12, A3-01; the server answers 409 `consent_choice_by_guardian`).
- */
 export function choiceOnlyByGuardian(request: Pick<LeadRequest, "access_kind" | "minor">): boolean {
   return request.access_kind === "self" && request.minor === true;
 }
 
-/**
- * The person's own choice of the options of the consent form «Einverständniserklärung zur
- * Datenübermittlung» (Anlage 1), 2026-10-12. Nothing is ticked in advance; the choice counts only
- * after the person's checkbox changes are saved automatically, and every save is kept. The generated form ticks
- * only what was chosen here; without a saved choice GMED sends the form for a paper signature.
- *
- * The three consents the service runs on are part of every saved choice (QA 2026-10-12, A2-02):
- * an empty or partial "choice" is no consent, so "save" waits for them. A parent of a minor
- * chooses for the child; the child's form names the parent who chose.
- */
-/** The sent state of the options (owner 2026-10-26). */
 export function sentConsentText(lang: string): string {
   switch (lang) {
     case "de": return "Ihre Anfrage ist gesendet. Ändern oder widerrufen können Sie Ihre Einwilligung jederzeit über Ihren Kontakt bei GMED.";
@@ -96,7 +75,6 @@ export function ConsentFormChoicesSection({
 }) {
   const form = request.consent_form;
   const forChild = choosesForChild(request);
-  // A Vormund decides for the child without being its parent (QA 2026-11-01, R2-E).
   const guardianship = request.representation?.custody === "guardian";
   const text = useMemo(() => consentFormText(lang, forChild, guardianship), [lang, forChild, guardianship]);
   const [draft, setDraft] = useState<ConsentFormChoices>(form?.choices ?? NO_CONSENT_FORM_CHOICES);
@@ -106,8 +84,6 @@ export function ConsentFormChoicesSection({
   const [baseline, setBaseline] = useState(form);
   const savedRef = useRef(form);
   useLayoutEffect(() => { savedRef.current = form; }, [form]);
-  // A server refresh may carry the other parent's choice. Adopt it only when
-  // this tab has no local edits, comparing against the previous server value.
   if (form?.chosen_at !== baseline?.chosen_at) {
     const locallyChanged = consentFormChanged(draft, baseline?.choices ?? null);
     setBaseline(form);
@@ -117,29 +93,23 @@ export function ConsentFormChoicesSection({
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // A sent request is read-only (owner 2026-10-26: «якщо вже відправили то вже
-  // відправили»): changes and withdrawals go through the contact at GMED.
-  // Staff record the client's options with how the client gave them, also after the send
-  // (owner 2026-10-29): nothing saves on its own, only «Record the consent».
   const staffMode = useCabinetStaffMode();
   const sent = Boolean(request.submitted_at) && !staffMode;
   const ownMinor = choiceOnlyByGuardian(request);
   const namedRecipients = savedDisclosureAllowed(request);
   const version = form?.version;
-  // Only the person's own ticks are saved (QA 2026-10-31, B-2): a newer choice of the other parent
-  // that reached this tab is never written back in this person's name.
   const editedRef = useRef(false);
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const sentRef = useRef(sent);
-  sentRef.current = sent;
-  // A partial choice keeps the step (it is no consent). Leaving the step then marks the required
-  // boxes that are not ticked, instead of a refusal that names nothing (QA 2026-11-10, finding 5).
   const [attempted, setAttempted] = useState(false);
   const attemptedRef = useRef(false);
   const flushers = useContext(AutosaveFlushContext);
   const onSaveStateRef = useRef(onSaveState);
-  onSaveStateRef.current = onSaveState;
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+    sentRef.current = sent;
+    onSaveStateRef.current = onSaveState;
+  }, [draft, sent, onSaveState]);
   useEffect(() => {
     if (staffMode) return;
     const flush: AutosaveFlush = {
@@ -149,7 +119,6 @@ export function ConsentFormChoicesSection({
           setAttempted(true);
           onSaveStateRef.current?.("error");
         }
-        // The choice itself is saved (or held back) by the autosave of this section.
         return Promise.resolve(true);
       },
       version: () => undefined,
@@ -161,15 +130,10 @@ export function ConsentFormChoicesSection({
   const outdatedMessage = personsText.outdated;
   const save = async (snapshot: ConsentFormChoices, recorded: StaffConsentRecord | null = null): Promise<boolean> => {
     if (!version || ownMinor) return true;
-    // Unchanged choices must not queue behind running file uploads and stall switching steps or requests.
     if (!editedRef.current && !recorded) return true;
     if (!consentFormChanged(snapshot, savedRef.current?.choices)) return true;
     return enqueue(async () => {
-      // Recheck inside the shared queue: a timer and Next can flush the same choice.
       if (!editedRef.current && !recorded) return true;
-      // The request was sent meanwhile (the other parent, another tab): the boxes are locked now,
-      // so a choice not saved before can never be completed or saved. It goes, and nobody is
-      // held on the step for it (QA 2026-11-10, A-1).
       if (sentRef.current && !recorded) {
         editedRef.current = false;
         setDraft(savedRef.current?.choices ?? NO_CONSENT_FORM_CHOICES);
@@ -178,7 +142,6 @@ export function ConsentFormChoicesSection({
       }
       if (!consentFormChanged(snapshot, savedRef.current?.choices)) return true;
       if (!hasCoreConsents(snapshot)) {
-        // Once the step was to be left with a partial choice, the step's indicator says "not saved".
         onSaveState?.(attemptedRef.current ? "error" : "idle");
         return false;
       }
@@ -191,7 +154,6 @@ export function ConsentFormChoicesSection({
         );
         savedRef.current = saved.consent_form;
         setBaseline(saved.consent_form);
-        // Keep any choices made while this request was being saved.
         setDraft((current) => consentFormChanged(current, snapshot) ? current : saved.consent_form?.choices ?? snapshot);
         if (!consentFormChanged(draftRef.current, snapshot)) editedRef.current = false;
         onChange(saved);
@@ -212,7 +174,6 @@ export function ConsentFormChoicesSection({
       }
     });
   };
-  // Staff: the timer and leaving the step save nothing; an unrecorded change keeps the step.
   const staffAutosave = useCallback((snapshot: ConsentFormChoices): boolean =>
     !version || ownMinor || !consentFormChanged(snapshot, savedRef.current?.choices), [version, ownMinor]);
   useAutosave(draft, staffMode ? staffAutosave : save);
@@ -230,12 +191,9 @@ export function ConsentFormChoicesSection({
   }
   const changed = consentFormChanged(draft, form.choices);
   const coreTicked = hasCoreConsents(draft);
-  // Some boxes ticked, the three required ones not all: nothing of it is saved.
   const partial = !sent && !staffMode && changed && !coreTicked;
   const markMissing = attempted && partial;
 
-  // The step-4 answer as one line with a jump back, not repeated as a block (owner 2026-10-26, C3).
-  // Not answered counts as "no" (owner decision 2026-10-22). The printed form is unchanged.
   const disclosureAnswer = !request.disclosure && !disclosureDefaultsToNo(request) ? text.disclosureUnanswered
     : savedDisclosureAllowed(request) ? text.disclosureYes(recipients.length) : text.disclosureNo;
   const recipientsBlock = (
@@ -243,7 +201,6 @@ export function ConsentFormChoicesSection({
       <p className="text-sm leading-6">
         <span data-testid="disclosure-saved-status">{text.disclosureLabel}: {disclosureAnswer}</span>
         {sent ? null : <span aria-hidden="true" className="text-muted-foreground"> · </span>}
-        {/* Inside the cabinet the step opens in place (the choices here are saved first), not by a page load. */}
         {sent ? null : <a
           className="inline-flex min-h-10 items-center py-1 font-medium text-[var(--brand)] underline underline-offset-4 sm:inline sm:min-h-0 sm:py-0"
           href={trustedPersonsPath(request.lead_id)}
@@ -272,7 +229,6 @@ export function ConsentFormChoicesSection({
     )}>
       <input
         type="checkbox"
-        // Named by the visible text, never by the raw value «on» (labels audit 2026-10-26, S1).
         aria-label={text.options[key]}
         aria-required={CONSENT_FORM_CORE.includes(key) || undefined}
         aria-invalid={missing || undefined}
@@ -291,7 +247,6 @@ export function ConsentFormChoicesSection({
       />
       <span className="leading-relaxed">
         {text.options[key]}
-        {/* The same `*` as every other required field, not a word chip (labels audit 2026-10-26, B8). */}
         {CONSENT_FORM_CORE.includes(key) ? (
           <span data-consent-required="">
             <RequiredMark />
@@ -329,7 +284,6 @@ export function ConsentFormChoicesSection({
             <StaffConsentRecordFields lang={lang} testId="lead-request-consent-form" busy={busy}
               hint={cabinetStaffText(lang).recordChanges} onRecord={(recorded) => void save(draft, recorded)} />
           ) : null}
-          {/* Every consent staff record says when it was given, as the single consents do (owner 2026-10-30). */}
           {staffMode && !changed && !busy && form.chosen_at ? (
             <div data-testid="lead-request-consent-form-given">
               <ConsentGivenChip>{leadRequestText(lang).consentGivenAt(formatPortalTimestamp(form.chosen_at))}</ConsentGivenChip>
@@ -337,10 +291,8 @@ export function ConsentFormChoicesSection({
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
             {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
-            {/* The step's save indicator covers the own choice; only the other parent's choice is named (B8). */}
             <p className={cn("text-xs", markMissing ? "font-medium text-destructive" : "text-muted-foreground")} aria-live="polite" data-testid="lead-request-consent-form-state">
               {busy ? text.saving : partial
-                // Why it is not saved and what to do, not only "not saved yet" next to the step's "saved".
                 ? (form.choices ? text.coreIncomplete : text.coreIncompleteOrNone)
                 : changed
                 ? text.unsaved

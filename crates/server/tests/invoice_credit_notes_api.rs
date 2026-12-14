@@ -110,9 +110,6 @@ async fn seed_finance_case(pool: &PgPool, admin_id: Uuid, tag: &str) -> (Uuid, U
     (patient_id, invoice_id)
 }
 
-/// QA D-45: a role without the finance right gets 403 before the body is
-/// read, also for an empty or malformed body; an allowed role still gets the
-/// body refusal (422).
 #[tokio::test]
 async fn finance_writes_check_the_permission_before_the_body() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -409,8 +406,6 @@ async fn credit_note_guards_dates_allocations_and_cancelled_reactivation() {
     );
 }
 
-/// Sets an invoice status without the status triggers, standing in for a
-/// state the reversal handler does not check itself.
 async fn force_invoice_status(pool: &PgPool, invoice_id: Uuid, status: &str) {
     let mut transaction = pool.begin().await.unwrap();
     sqlx::query("SET LOCAL session_replication_role = replica")
@@ -462,8 +457,6 @@ async fn credit_note_reversal_reports_other_invoice_rules_instead_of_already_rev
     let credit_id = created["credit_note_transaction_id"].as_str().unwrap();
     let reversal_path = format!("/api/v1/invoices/{invoice_id}/credit-notes/{credit_id}/reversal");
 
-    // The invoice trigger refuses a reversal on an inactive invoice; that is
-    // its own rule, not a finished reversal.
     force_invoice_status(&ctx.pool, invoice_id, "cancelled").await;
     let (status, body) = request_json(
         &ctx.app,
@@ -579,9 +572,6 @@ async fn credit_note_and_allocation_caps_preserve_adjusted_receivables() {
     .await
     .unwrap();
 
-    // QA D-64: crediting the re-billed cost unbills it for the credited part
-    // (the allocation is reversed and the rest re-allocated) instead of
-    // refusing the credit note the card offered.
     let (status, credit) = request_json(
         &ctx.app,
         "POST",
@@ -630,11 +620,6 @@ async fn credit_note_and_allocation_caps_preserve_adjusted_receivables() {
     );
 }
 
-/// QA D-63: the patient prepaid, the final invoice deducted the advance, and
-/// a service is dropped afterwards. The credit note releases the advance
-/// money beyond the corrected final invoice and closes that rest of the
-/// advance with its own credit note, so the money is refundable. Crediting
-/// the advance itself below what the final invoice uses stays refused.
 #[tokio::test]
 async fn credit_note_below_the_applied_advance_releases_it_and_makes_it_refundable() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -665,8 +650,6 @@ async fn credit_note_below_the_applied_advance_releases_it_and_makes_it_refundab
     .fetch_one(&ctx.pool)
     .await
     .unwrap();
-    // The final invoice that settles the advance is released after it; the
-    // one released before the advance never takes its money (QA D2-02).
     let target_invoice_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                 order_id, patient_id, invoice_number, invoice_type, status,
@@ -690,7 +673,6 @@ async fn credit_note_below_the_applied_advance_releases_it_and_makes_it_refundab
     let ceo = auth_header(ctx.admin_id, "ceo");
     let today = gmed_server::app_time::today().to_string();
 
-    // The paid advance settles the released final invoice at once.
     let (status, payment) = request_json(
         &ctx.app,
         "POST",
@@ -716,7 +698,6 @@ async fn credit_note_below_the_applied_advance_releases_it_and_makes_it_refundab
     .await;
     assert_eq!(target["prepayment_applied_amount"], "100", "{target}");
 
-    // The advance cannot be credited below what the final invoice uses.
     let (status, refused) = request_json(
         &ctx.app,
         "POST",
@@ -1015,8 +996,6 @@ async fn cash_refund_is_idempotent_append_only_and_keeps_settlement_balanced() {
     assert!(immutable_error.to_string().contains("append-only"));
 }
 
-/// A 19 % service (500 net, 95 VAT) and a 0 % pass-through hotel (481.50) on
-/// one EUR invoice, released five days ago and visible in the portal.
 async fn seed_mixed_rate_invoice(pool: &PgPool, admin_id: Uuid, tag: &str) -> (Uuid, Uuid, Uuid) {
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (
@@ -1180,7 +1159,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
         ]
     );
 
-    // A bare amount is ambiguous on an invoice with two VAT rates.
     let (status, ambiguous) = request_json(
         &ctx.app,
         "POST",
@@ -1252,7 +1230,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // An amount within the 19 % rate credits 19 % VAT.
     let (status, service) = request_json(
         &ctx.app,
         "POST",
@@ -1298,7 +1275,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     assert_eq!(hotel_entry["vat_breakdown"][0]["vat_rate"], "0");
     assert_eq!(hotel_entry["pdf_available"], true);
 
-    // Output VAT of the order is reduced only by the credited 19 % amount.
     let (status, economics) = request_json(
         &ctx.app,
         "GET",
@@ -1311,7 +1287,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     assert_eq!(economics["actual"]["credited_vat"], "19");
     assert_eq!(economics["actual"]["recognized_revenue_vat"], "76");
 
-    // Refunding the credit reverses cash exactly where it was credited.
     let (status, refund) = request_json(
         &ctx.app,
         "POST",
@@ -1382,7 +1357,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     assert_eq!(portal["items"][0]["pdf_available"], true);
     assert_eq!(portal["items"][0]["line_items"][0]["description"], "Hotel");
 
-    // A legacy pro-rata credit note (stored before line credits) still reads.
     sqlx::query(
         r#"INSERT INTO invoice_credit_note_transactions (
                 invoice_id, transaction_type, request_id, document_number, reason,
@@ -1424,7 +1398,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     assert_eq!(status, StatusCode::OK);
     assert_eq!(content_type, "application/pdf");
 
-    // The reversal mirrors the credited lines, so VAT per rate reverses too.
     let (status, reversed) = request_json(
         &ctx.app,
         "POST",
@@ -1457,7 +1430,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     assert_eq!(status, StatusCode::OK);
     assert_eq!(content_type, "application/pdf");
 
-    // The database refuses credited lines that do not add up.
     let inconsistent = sqlx::query(
         r#"INSERT INTO invoice_credit_note_transactions (
                 invoice_id, transaction_type, request_id, document_number, reason,
@@ -1481,7 +1453,6 @@ async fn line_credit_notes_follow_line_vat_split_cash_accounting_and_print_a_doc
     );
 }
 
-/// QA 2026-10-31: hidden amounts stay hidden on the cancellation document.
 #[tokio::test]
 async fn hidden_amounts_stay_hidden_on_the_cancellation_document_in_the_portal() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1543,7 +1514,6 @@ async fn hidden_amounts_stay_hidden_on_the_cancellation_document_in_the_portal()
     }
     assert_eq!(storno["vat_breakdown"], json!([]));
 
-    // Staff keep the figures.
     let (status, staff) = request_json(
         &ctx.app,
         "GET",

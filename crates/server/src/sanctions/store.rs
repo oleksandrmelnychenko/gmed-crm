@@ -1,11 +1,3 @@
-//! List versions: import, activation, the in-memory index of the active
-//! version, download bookkeeping.
-//!
-//! Every successful import is a new version row. Exactly one version is
-//! active; a failed or suspicious import never replaces it ("keep the last
-//! good version"). Entries of all but the newest [`KEEP_ENTRY_VERSIONS`]
-//! versions are pruned; the version rows stay, because hits refer to them.
-
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -20,15 +12,10 @@ use super::matching::SanctionsIndex;
 use crate::audit;
 use crate::state::AppState;
 
-/// Versions whose entries stay in the database.
 pub const KEEP_ENTRY_VERSIONS: i64 = 3;
-/// A new file with less than this share of the active version's entries is
-/// treated as truncated or wrong and not activated.
 pub const MIN_ENTRY_RATIO: f64 = 0.5;
-/// The UI warns when the last successful update is older than this.
 pub const STALE_AFTER_DAYS: i64 = 7;
 const ENTRY_INSERT_CHUNK: usize = 500;
-/// The active version and, right after an import, the previous one.
 const INDEX_CACHE_SIZE: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -47,7 +34,6 @@ impl ImportSource {
     }
 }
 
-/// The active version prepared for matching.
 #[derive(Clone)]
 pub struct ActiveIndex {
     pub version_id: Uuid,
@@ -57,7 +43,6 @@ pub struct ActiveIndex {
 
 static INDEX_CACHE: Mutex<Vec<ActiveIndex>> = Mutex::new(Vec::new());
 
-/// Id and date of the active version.
 pub async fn active_version(
     db: &gmed_db::DbPool,
 ) -> Result<Option<(Uuid, NaiveDate)>, sqlx::Error> {
@@ -71,8 +56,6 @@ pub async fn active_version(
     })
 }
 
-/// The matching index of the active version, built once per version and
-/// process. `None` while no list has been imported.
 pub async fn active_index(db: &gmed_db::DbPool) -> Result<Option<ActiveIndex>, sqlx::Error> {
     let Some((version_id, list_date)) = active_version(db).await? else {
         return Ok(None);
@@ -121,8 +104,9 @@ pub enum ImportOutcome {
         entries: usize,
         persons: usize,
     },
-    /// The file is the active version byte for byte.
-    Unchanged { version_id: Uuid },
+    Unchanged {
+        version_id: Uuid,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -153,8 +137,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Parses, stores and activates a list file. The previous version stays
-/// active when anything fails.
 pub async fn import_list(
     state: &AppState,
     bytes: Vec<u8>,
@@ -323,7 +305,6 @@ async fn prune_old_entries(db: &gmed_db::DbPool) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
-/// Records a failed download or upload; the active version stays.
 pub async fn record_failure(db: &gmed_db::DbPool, code: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"UPDATE sanctions_list_sync_state
@@ -338,7 +319,6 @@ pub async fn record_failure(db: &gmed_db::DbPool, code: &str) -> Result<(), sqlx
     .map(|_| ())
 }
 
-/// Records the start of a download attempt.
 pub async fn record_attempt(db: &gmed_db::DbPool) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE sanctions_list_sync_state SET last_attempt_at = now() WHERE id")
         .execute(db)
@@ -346,7 +326,6 @@ pub async fn record_attempt(db: &gmed_db::DbPool) -> Result<(), sqlx::Error> {
         .map(|_| ())
 }
 
-/// A successful check that found the active version unchanged.
 pub async fn record_unchanged(db: &gmed_db::DbPool) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"UPDATE sanctions_list_sync_state
@@ -388,7 +367,6 @@ pub struct ListStatus {
     pub active: Option<VersionView>,
     pub versions: Vec<VersionView>,
     pub sync: SyncView,
-    /// No list, or no successful update for [`STALE_AFTER_DAYS`].
     pub stale: bool,
     pub source_url: String,
     pub automatic_download: bool,
@@ -423,8 +401,6 @@ pub async fn list_status(db: &gmed_db::DbPool) -> Result<ListStatus, sqlx::Error
             created_at: row.try_get("created_at")?,
         });
     }
-    // A version row is written only by a successful import, which activates
-    // it in the same transaction: the active version is always the newest.
     let active = versions.iter().find(|version| version.is_active).cloned();
     let sync = sqlx::query(
         r#"SELECT last_attempt_at, last_success_at, last_error_code, last_error_at,
@@ -466,7 +442,6 @@ pub async fn list_status(db: &gmed_db::DbPool) -> Result<ListStatus, sqlx::Error
     })
 }
 
-/// One entry of a stored version, for the review page.
 pub async fn entry_of_version(
     db: &gmed_db::DbPool,
     version_id: Uuid,

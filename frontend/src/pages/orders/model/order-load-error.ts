@@ -1,11 +1,5 @@
 import { ApiRequestError } from "@/lib/api";
 
-/**
- * The translated state of an order that cannot be opened: a Patient Manager
- * who is not assigned to the patient gets 403 "Insufficient permissions" from
- * the server (QA 2026-10-11 C-14), which must not reach the UI in English.
- * Returns a `uiText` key, or `null` when the error has its own text.
- */
 export function orderLoadErrorKey(error: unknown): string | null {
   if (!(error instanceof ApiRequestError)) return null;
   if (error.status === 403 && error.code === "order_draft") return "orders_error_draft";
@@ -16,11 +10,6 @@ export function orderLoadErrorKey(error: unknown): string | null {
 
 export type OrderDraftTarget = { href: string; labelKey: string };
 
-/**
- * Where a wizard draft opened by `/orders/:id` continues (route crawl
- * 2026-11-30): the request wizard of its lead, or the patient's orders where
- * the order wizard opens the draft. `null` for every other error.
- */
 export function orderDraftTarget(error: unknown): OrderDraftTarget | null {
   if (!(error instanceof ApiRequestError) || error.status !== 403) return null;
   if (error.code !== "order_draft") return null;

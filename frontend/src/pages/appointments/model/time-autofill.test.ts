@@ -65,7 +65,6 @@ describe("applyAppointmentStartChange", () => {
     const next = startThen({ timeStart: "", timeEnd: "" }, fresh, "23:30");
     expect(next.timeEnd).toBe("23:59");
     expect(isAppointmentEndCapped(next.state, next.timeEnd)).toBe(true);
-    // Back to a daytime start: the remembered full length applies again.
     const back = startThen(next, next.state, "10:00");
     expect(back.timeEnd).toBe("11:00");
     expect(isAppointmentEndCapped(back.state, back.timeEnd)).toBe(false);
@@ -95,7 +94,6 @@ describe("applyAppointmentStartChange", () => {
 
   it("treats the state as fresh when the form's end changed from outside", () => {
     const typed = applyAppointmentEndChange({ timeStart: "09:00", timeEnd: "" }, fresh, "09:20");
-    // The form was reset to a new slot 14:00–14:30; the typed end no longer applies.
     const moved = startThen({ timeStart: "14:00", timeEnd: "14:30" }, typed.state, "15:00");
     expect(moved).toMatchObject({ timeStart: "15:00", timeEnd: "15:30" });
   });
@@ -111,7 +109,6 @@ describe("a visit that ends on a later day", () => {
   const span = { date: "2026-12-01", endDate: "2026-12-02" };
 
   it("leaves the end time of the last day alone when the start moves", () => {
-    // Loaded 20:00 → 10:00 of the next day: nothing was typed yet.
     const moved = applyAppointmentStartChange(
       { ...span, timeStart: "20:00", timeEnd: "10:00" },
       fresh,

@@ -22,14 +22,6 @@ import {
   representativeDetailsOf,
 } from "../model/lead-representative-details";
 
-/**
- * Staff correct a representative's address, birth data and citizenships
- * (owner 2026-10-24): the parts the GwG sheet and the consent form print.
- * No own save button (QA 2026-10-25, V-A4): the contact dialog's «Сохранить»
- * writes them — the citizenships and birth data with the contact, the address
- * parts on their own endpoint — and only what staff changed since loading, so
- * a change made in the cabinet meanwhile stays.
- */
 export type ChildAddressPreset = {
   address_supplement?: string;
   street: string;
@@ -51,48 +43,32 @@ export function LeadRepresentativeDetailsForm({
   tx: Tx;
   lang: string;
   disabled: boolean;
-  /**
-   * The form's values and what they were loaded from, after every change:
-   * the contact dialog's own «Сохранить» carries them (F-11, QA 2026-10-25:
-   * they were dropped silently).
-   */
   onDraftChange?: (draft: RepresentativeDetails, loaded: RepresentativeDetails) => void;
-  /**
-   * A person picked from the patients or leads in the dialog: their details
-   * go into the empty fields (DEV 2026-10-26); `key` changes with each pick,
-   * and a field still holding the previous pick's value takes the new one.
-   */
   prefill?: { key: string; values: RepresentativeDetails } | null;
-  /** Optional minor's address so staff can copy it into the parent's address in one click. */
   childAddress?: ChildAddressPreset | null;
 }) {
   const stored = representativeDetailsOf(person);
   const storedKey = JSON.stringify(stored);
-  // What the draft was built from, per field: a save writes only what differs from it.
+  const [loaded, setLoaded] = useState<RepresentativeDetails>(stored);
   const loadedRef = useRef<RepresentativeDetails>(stored);
   const [draft, setDraftState] = useState<RepresentativeDetails>(stored);
   const draftRef = useRef(draft);
-  // The server changed this person while staff edit: "updated" when only
-  // untouched fields were refreshed, "conflict" when a typed field changed too.
   const [meanwhile, setMeanwhile] = useState<"updated" | "conflict" | null>(null);
   const setDraft = (next: RepresentativeDetails) => {
     draftRef.current = next;
     setDraftState(next);
   };
-  // A newer server state (the cabinet, another tab) replaces an untouched
-  // form; while staff type, only the fields they left as loaded follow it,
-  // and the typed ones keep their old base so the save writes them alone.
   useEffect(() => {
     const fresh = JSON.parse(storedKey) as RepresentativeDetails;
     const merged = mergeRepresentativeDetails(draftRef.current, loadedRef.current, fresh);
     loadedRef.current = merged.loaded;
+    setLoaded(merged.loaded);
     setDraft(merged.draft);
     if (merged.changedMeanwhile && representativeDetailsChanged(merged.draft, merged.loaded)) {
       setMeanwhile((current) => (merged.conflict || current === "conflict" ? "conflict" : "updated"));
     }
   }, [storedKey]);
 
-  // A pick fills the empty fields once; the save writes them like typed ones.
   const prefillRef = useRef(prefill);
   useEffect(() => {
     prefillRef.current = prefill;
@@ -115,8 +91,8 @@ export function LeadRepresentativeDetailsForm({
     onDraftChangeRef.current?.(draft, loadedRef.current);
   }, [draft]);
 
-  const changed = representativeDetailsChanged(draft, loadedRef.current);
-  const errors = representativeDetailsErrors(draft, loadedRef.current);
+  const changed = representativeDetailsChanged(draft, loaded);
+  const errors = representativeDetailsErrors(draft, loaded);
   const set = <K extends keyof RepresentativeDetails>(key: K, value: RepresentativeDetails[K]) => {
     setDraft({ ...draftRef.current, [key]: value });
   };
@@ -177,12 +153,6 @@ export function LeadRepresentativeDetailsForm({
   );
 }
 
-/**
- * The same fields for a parent the server does not know yet (a new card, or
- * a lead not created yet, mode «Заполняю сам»): kept with the card and
- * written once the saved card is on file (walk-through 2026-10-24: the
- * contract asked for citizenship and address the card could not take).
- */
 export function PendingRepresentativeDetailsForm({
   value,
   tx,
@@ -241,10 +211,6 @@ export function PendingRepresentativeDetailsForm({
   );
 }
 
-/**
- * The address, birth data and citizenship fields of a representative, shared
- * by the saved form and the form of a parent not yet on file.
- */
 export function RepresentativeDetailsFields({
   draft,
   errors,
@@ -260,7 +226,6 @@ export function RepresentativeDetailsFields({
   lang: string;
   disabled: boolean;
   onChange: <K extends keyof RepresentativeDetails>(key: K, value: RepresentativeDetails[K]) => void;
-  /** Enter in a text field (never submits the contact form around it). */
   onEnter?: () => void;
 }) {
   const id = useId();
@@ -286,8 +251,6 @@ export function RepresentativeDetailsFields({
         aria-invalid={errors[key] ? true : undefined}
         onChange={(event) => onChange(key, event.target.value)}
         onKeyDown={(event) => {
-          // Enter stores these details, never the contact form around them
-          // (DEV 2026-10-24: the dialog closed and the typed details were lost).
           if (event.key !== "Enter") return;
           event.preventDefault();
           onEnter?.();

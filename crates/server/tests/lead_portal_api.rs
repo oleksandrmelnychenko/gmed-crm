@@ -1,9 +1,3 @@
-//! Integration tests for the lead portal (owner decisions 2026-10-03): the
-//! lead cabinet of a patient login, the step-1 intake, uploads under the
-//! Art. 9 consent, "send to the manager" and the parents' access of a minor;
-//! since 2026-10-05 the lead's own statements for the GwG identification
-//! sheet with a copy of the identity document. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -144,7 +138,6 @@ async fn upload_file(
     )
 }
 
-/// A manual lead with its patient login; returns (lead, login, bearer).
 async fn lead_with_login(app: &TestApp, first_name: &str, email: &str) -> (Uuid, Uuid, String) {
     let (status, created) = json_request(
         &app.suite.app,
@@ -161,8 +154,6 @@ async fn lead_with_login(app: &TestApp, first_name: &str, email: &str) -> (Uuid,
         .unwrap()
         .parse()
         .unwrap();
-    // The issued password is not forced to change (owner decision 2026-10-05):
-    // the login uses the portal as it is.
     (lead_id, user_id, bearer(user_id, "patient"))
 }
 
@@ -181,7 +172,6 @@ async fn give_consent(app: &axum::Router, lead_id: Uuid, bearer: &str, purpose: 
     );
 }
 
-/// The statements "send to the manager" needs for the identification.
 fn complete_identification() -> Value {
     json!({
         "birth_place": "Kyiv",
@@ -189,20 +179,14 @@ fn complete_identification() -> Value {
         "pep_self": false,
         "pep_related": false,
         "sanctions_links": false,
-        // The lead's own reason of the request (13.1); staff enter the
-        // identity document data (trigger flow 2026-10-07).
         "request_reason": "Zweitmeinung zur Knie-OP"
     })
 }
 
-/// Body of "send to the manager" with the confirmation that the information
-/// is complete and true.
 fn declared() -> Option<Value> {
     Some(json!({ "declared_correct": true }))
 }
 
-/// Who receives the invoice (step 3) and how the patient pays (section 8),
-/// as a self-paying adult answers them.
 fn complete_billing() -> Value {
     json!({
         "invoice_recipient": "self",
@@ -214,13 +198,6 @@ fn complete_billing() -> Value {
     })
 }
 
-/// Fills in everything "send to the manager" needs, as the cabinet does: the
-/// personal data, who pays (the patient, in the own interest; without the
-/// triggers of the enhanced check no source of funds is asked), where the
-/// invoice goes and how the patient pays, the statements
-/// for the identification, that nobody acts for the (adult) patient, the
-/// request consent and a copy of the identity document. Returns the request
-/// as the last save answered it.
 async fn fill_in_complete_request(app: &axum::Router, lead_id: Uuid, bearer: &str) -> Value {
     give_consent(app, lead_id, bearer, "health_data_processing").await;
     let request = format!("/api/v1/me/lead-requests/{lead_id}");
@@ -274,9 +251,6 @@ async fn fill_in_complete_request(app: &axum::Router, lead_id: Uuid, bearer: &st
     body
 }
 
-/// Staff change the citizenships in the wizard: the sent cabinet form is
-/// read-only since 2026-10-26 (owner). Returns the request as the cabinet
-/// reads it next (the read reassesses).
 async fn staff_change_citizenships(
     app: &TestApp,
     lead: Uuid,
@@ -304,7 +278,6 @@ async fn staff_change_citizenships(
     .await
 }
 
-/// A cabinet write after the send: 409 `request_already_sent`.
 fn assert_sent_lock(status: StatusCode, body: &Value) {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "request_already_sent", "{body}");
@@ -423,9 +396,6 @@ async fn cabinet_submission_protects_health_identity_and_base_changes() {
         None,
     )
     .await;
-    // RBAC matrix (owner 2026-10-24): accepting a file needs leads.edit and
-    // patients.medical.view, and the right to open it; Sales may open an
-    // identity scan but has no patients.medical.view.
     assert_eq!(
         status,
         StatusCode::FORBIDDEN,
@@ -449,7 +419,6 @@ async fn cabinet_submission_protects_health_identity_and_base_changes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The sent base form is read-only (owner 2026-10-26).
     let (status, body) = json_request(
         router,
         "POST",
@@ -459,7 +428,6 @@ async fn cabinet_submission_protects_health_identity_and_base_changes() {
     )
     .await;
     assert_sent_lock(status, &body);
-    // A staff-held passport remains valid evidence without a current cabinet upload.
     sqlx::query("UPDATE documents SET compliance_kind = 'identity' WHERE id = $1")
         .bind(Uuid::parse_str(document).unwrap())
         .execute(&app.suite.pool)
@@ -503,7 +471,6 @@ async fn a_lead_login_gets_only_the_lead_cabinet_until_it_is_a_patient() {
     );
     assert_eq!(requests["requests"][0]["access_kind"], "self");
 
-    // The rest of the patient portal is closed to a lead login.
     for path in [
         "/api/v1/me/documents",
         "/api/v1/me/appointments",
@@ -518,7 +485,6 @@ async fn a_lead_login_gets_only_the_lead_cabinet_until_it_is_a_patient() {
     let (status, _) = json_request(router, "GET", "/api/v1/me/profile", &patient, None).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Staff never use the patient endpoints.
     let (status, _) = json_request(
         router,
         "GET",
@@ -529,7 +495,6 @@ async fn a_lead_login_gets_only_the_lead_cabinet_until_it_is_a_patient() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // With a patient record (after conversion) the normal portal is back.
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
            VALUES ('PT-LEAD-CABINET', 'Lena', 'Portal', '1990-01-01', 'female', $1)
@@ -563,7 +528,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
         lead_with_login(&app, "Anna", "anna.intake@example.com").await;
     let (lead_b, _, _) = lead_with_login(&app, "Boris", "boris.intake@example.com").await;
 
-    // Another person's request does not exist for this login.
     for path in [
         format!("/api/v1/me/lead-requests/{lead_b}"),
         format!("/api/v1/me/lead-requests/{lead_b}/personal-data"),
@@ -583,7 +547,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
     }
-    // The e-mail is the login and stays with staff.
     let (status, _) = json_request(
         router,
         "POST",
@@ -621,7 +584,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
         .await
         .unwrap();
     assert_eq!(citizenships, vec!["UA".to_string(), "DE".to_string()]);
-    // `citizenships` is the one source: the legacy key is not written.
     assert_eq!(registration_country, None);
     assert_eq!(legal_sex.as_deref(), Some("female"));
     assert_eq!(
@@ -629,7 +591,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
         1
     );
 
-    // An own login never belongs to a minor.
     let (status, body) = json_request(
         router,
         "POST",
@@ -641,7 +602,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "minor_needs_guardian");
 
-    // Staff see which fields came from the patient, until they change one.
     let pm = app.staff("patient_manager");
     let (status, intake) = json_request(
         router,
@@ -678,7 +638,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
         "{intake}"
     );
 
-    // "Who fills step 1" is kept in the wizard state, for every lead role.
     let (status, body) = json_request(
         router,
         "POST",
@@ -696,7 +655,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
             .unwrap();
     assert_eq!(mode.as_deref(), Some("patient"));
 
-    // The leads list carries the progress for the access row.
     let (status, list) = json_request(router, "GET", "/api/v1/leads", &pm, None).await;
     assert_eq!(status, StatusCode::OK);
     let row = list
@@ -709,7 +667,6 @@ async fn a_patient_edits_only_the_own_step_one_fields() {
     let _ = user_a;
 }
 
-/// The name the login carries (what the account page and Users & Roles show).
 async fn login_name(pool: &PgPool, user_id: Uuid) -> String {
     sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
         .bind(user_id)
@@ -718,7 +675,6 @@ async fn login_name(pool: &PgPool, user_id: Uuid) -> String {
         .unwrap()
 }
 
-/// How often open pages were told that the login's profile changed.
 async fn login_events(pool: &PgPool, user_id: Uuid) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM realtime_events WHERE event_type = 'user.updated' AND entity_id = $1",
@@ -739,11 +695,8 @@ async fn a_renamed_lead_is_renamed_in_its_login() {
     let (_, other_user_id, _) = lead_with_login(&app, "Olga", "olga.rename@example.com").await;
     let pm = app.staff("patient_manager");
     let update = format!("/api/v1/leads/{lead_id}/update");
-    // The login is issued with the lead's name.
     assert_eq!(login_name(pool, user_id).await, "Rena Portal");
 
-    // Staff rename the lead: the account page of the cabinet and Users & Roles
-    // show the new name; another lead's login is not touched.
     let (status, body) = json_request(
         router,
         "POST",
@@ -784,8 +737,6 @@ async fn a_renamed_lead_is_renamed_in_its_login() {
     .await
     .unwrap();
     assert_eq!(context["portal_name_synced"], true, "{context}");
-    // Open pages follow at once: the event goes to the roles that list users
-    // and to the login's own sessions, and it does not carry the name.
     let (actor, targets, roles, payload): (Option<Uuid>, Vec<Uuid>, Vec<String>, Value) =
         sqlx::query_as(
             r#"SELECT actor_user_id, target_user_ids, role_names, payload FROM realtime_events
@@ -807,8 +758,6 @@ async fn a_renamed_lead_is_renamed_in_its_login() {
     assert!(!payload.to_string().contains("Renata"), "{payload}");
     assert_eq!(login_events(pool, user_id).await, 1);
 
-    // Saving other data leaves the login's name alone; saving the name again
-    // brings a login that drifted earlier into line.
     sqlx::query("UPDATE users SET name = 'Drifted' WHERE id = $1")
         .bind(user_id)
         .execute(pool)
@@ -837,7 +786,6 @@ async fn a_renamed_lead_is_renamed_in_its_login() {
     assert_eq!(login_name(pool, user_id).await, "Renata Portal-Meyer");
     assert_eq!(login_events(pool, user_id).await, 2);
 
-    // The lead renames itself in the cabinet.
     let (status, saved) = json_request(
         router,
         "POST",
@@ -861,7 +809,6 @@ async fn a_renamed_lead_is_renamed_in_its_login() {
     assert_eq!(targets, vec![user_id]);
     assert_eq!(login_events(pool, user_id).await, 3);
 
-    // A converted lead's login is the patient's account: its name stays.
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
            VALUES ($1, 'Rita', 'Portal-Meyer', DATE '1985-02-03', 'female', $2) RETURNING id"#,
@@ -888,7 +835,6 @@ async fn a_renamed_lead_is_renamed_in_its_login() {
         Some(json!({ "first_name": "Zara", "last_name": "Portal-Meyer" })),
     )
     .await;
-    // The converted lead is frozen (QA 2026-10-25): the patient card renames.
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "lead_converted", "{body}");
     assert_eq!(login_name(pool, user_id).await, "Rita Portal-Meyer");
@@ -947,7 +893,6 @@ async fn uploads_need_the_health_consent_and_can_be_withdrawn_until_review() {
         1
     );
 
-    // A translation made from it as a document of its own (synthetic).
     let translation_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -980,7 +925,6 @@ async fn uploads_need_the_health_consent_and_can_be_withdrawn_until_review() {
     .await
     .unwrap();
 
-    // Withdrawn before review; the translation goes with it.
     let (status, request) = json_request(
         router,
         "DELETE",
@@ -1015,7 +959,6 @@ async fn uploads_need_the_health_consent_and_can_be_withdrawn_until_review() {
         Some("source_document_deleted")
     );
 
-    // After staff review the patient can no longer remove it.
     let (_, request) = upload(router, &documents_path, &patient, PDF).await;
     let document_id: Uuid = request["documents"][0]["id"]
         .as_str()
@@ -1055,7 +998,6 @@ async fn uploads_need_the_health_consent_and_can_be_withdrawn_until_review() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "upload_reviewed");
 
-    // Sales sees how many, not which documents.
     let (_, intake) = json_request(
         router,
         "GET",
@@ -1082,7 +1024,6 @@ async fn uploads_need_the_health_consent_and_can_be_withdrawn_until_review() {
         "{intake}"
     );
 
-    // Withdrawing the consent blocks further uploads.
     let (status, _) = json_request(
         router,
         "POST",
@@ -1106,8 +1047,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     let request = format!("/api/v1/me/lead-requests/{lead_id}");
     let submit = format!("{request}/submit");
 
-    // Nothing is sent without the confirmation that the information is
-    // complete and true (owner spec 2026-10-05).
     for body in [
         None,
         Some(json!({})),
@@ -1139,19 +1078,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Who pays (owner request 2026-10-05), the statements for the GwG
-    // identification, whether somebody acts for the patient, and where the
-    // invoice goes and how the patient pays (phase 2) are part of what the
-    // manager needs, in form order.
-    // Since the trigger flow (2026-10-07) staff enter the identity data, the
-    // payment route is a follow-up block and the lead states the reason of
-    // the request.
-    // Birth data, the own economic interest and the legal questions are no
-    // longer asked in the base form (owner 2026-10-09). Since 2026-10-11
-    // (owner) the guardianship question follows a "yes" to "does somebody act
-    // on your behalf?", and step 3 asks who receives the invoice first: "who
-    // pays" and the payment method wait for that answer. The reason of the
-    // request is optional since 2026-10-19 (owner).
     let still_missing = json!([
         "id_document_upload",
         "has_representative",
@@ -1166,7 +1092,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     assert_eq!(body["code"], "personal_data_incomplete");
     assert_eq!(body["missing"], still_missing, "{body}");
 
-    // Who pays alone does not say in whose interest the patient acts.
     give_consent(router, lead_id, &patient, "health_data_processing").await;
     let (status, body) = json_request(
         router,
@@ -1179,7 +1104,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     assert_eq!(status, StatusCode::OK, "{body}");
     let missing = body["progress"]["missing_for_submit"].as_array().unwrap();
     assert!(!missing.contains(&json!("payer_kind")), "{body}");
-    // The own economic interest is follow-up block L now, not the base form.
     assert!(!missing.contains(&json!("payer_own_account")), "{body}");
     let (status, body) = json_request(
         router,
@@ -1190,8 +1114,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The reason of the request is optional (owner 2026-10-19): this lead
-    // leaves it empty and still sends the request below.
     let mut identification = complete_identification();
     identification
         .as_object_mut()
@@ -1207,8 +1129,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["identification"]["request_reason"].is_null(), "{body}");
-    // Without a trigger of the enhanced check a self-payer is asked nothing
-    // about the source of funds (owner request 2026-10-07).
     assert_eq!(
         body["progress"]["missing_for_submit"],
         json!([
@@ -1219,11 +1139,8 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
         ]),
         "{body}"
     );
-    // Nothing is scored before the send: no follow-up blocks.
     assert_eq!(body["follow_up"]["required"], false, "{body}");
     assert!(body.get("enhanced_check").is_none(), "{body}");
-    // An adult says whether somebody acts for him and whether he is under
-    // legal guardianship; "no" to both asks for nobody else.
     let (status, body) = json_request(
         router,
         "POST",
@@ -1238,7 +1155,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
         json!(["id_document_upload", "invoice_recipient", "payment_method"]),
         "{body}"
     );
-    // Who receives the invoice (step 3) and how the patient pays (phase 2).
     let (status, body) = json_request(
         router,
         "POST",
@@ -1268,7 +1184,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["progress"]["missing_for_submit"], json!([]), "{body}");
 
-    // The request consent can be withdrawn; without it nothing is sent.
     let (status, _) = json_request(
         router,
         "POST",
@@ -1286,7 +1201,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     let (status, body) = json_request(router, "POST", &submit, &patient, declared()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["submitted_at"].is_string(), "{body}");
-    // The confirmation is recorded with the statements: when, and by whom.
     assert!(
         body["identification"]["declared_correct_at"].is_string(),
         "{body}"
@@ -1331,9 +1245,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
             .any(|consent| consent["type"] == "lead_inquiry_processing"),
         "{intake}"
     );
-    // The client sent the copy without its data (owner 2026-11-21: the
-    // cabinet asks for the copy only); staff are told the data are missing
-    // and the identity cannot be confirmed until they enter them.
     assert!(
         intake["identification"]["id_document_number"].is_null(),
         "{intake}"
@@ -1356,11 +1267,9 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
         .expect("the lead in the list");
     assert_eq!(row["identity_data_missing"], true, "{row}");
 
-    // Nothing changed since sending: there is nothing to send again.
     assert_eq!(body["changed_since_submit"], false, "{body}");
     assert_eq!(intake["changed_since_submit"], false, "{intake}");
 
-    // The sent base form is read-only (owner 2026-10-26).
     let personal_data = format!("/api/v1/me/lead-requests/{lead_id}/personal-data");
     let (status, body) = json_request(
         router,
@@ -1371,8 +1280,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     )
     .await;
     assert_sent_lock(status, &body);
-    // The insurance block of wizard step 1 is the patient's to fill in too
-    // (of a draft: the request back to unsent for this part).
     sqlx::query("UPDATE leads SET portal_submitted_at = NULL WHERE id = $1")
         .bind(lead_id)
         .execute(&app.suite.pool)
@@ -1450,7 +1357,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     let (status, resent) = json_request(router, "POST", &submit, &patient, declared()).await;
     assert_eq!(status, StatusCode::OK, "{resent}");
     assert_eq!(resent["changed_since_submit"], false, "{resent}");
-    // After the send a statement is no longer changed in the cabinet.
     let (status, changed) = json_request(
         router,
         "POST",
@@ -1462,7 +1368,6 @@ async fn sending_needs_the_data_and_the_request_consent_and_tells_the_managers()
     assert_sent_lock(status, &changed);
 }
 
-/// A minor lead with a mother as trusted contact; returns (lead, contact id).
 async fn screening_queued_at(
     pool: &PgPool,
     lead_id: Uuid,
@@ -1498,11 +1403,9 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     let payer = format!("{request}/payer");
     let manager = app.staff("patient_manager");
 
-    // Nothing is stated yet.
     let (status, body) = json_request(router, "GET", &request, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["payer"].is_null(), "{body}");
-    // Step 3 asks who receives the invoice before who pays (owner 2026-10-11).
     assert!(
         body["progress"]["missing_for_submit"]
             .as_array()
@@ -1511,7 +1414,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         "{body}"
     );
 
-    // The patient's own name and citizenships from the cabinet are screened.
     clear_screening_queue(pool, lead_id).await;
     let (status, body) = json_request(
         router,
@@ -1527,7 +1429,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         "a cabinet edit of the citizenships queues the lead for screening"
     );
 
-    // Staff recorded the GwG part before; the cabinet must not lose it.
     let (status, body) = json_request(
         router,
         "POST",
@@ -1541,7 +1442,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Staff write the patient's one record of the funds (2026-10-23).
     assert_eq!(
         body["declaration"]["self_funds_source"], "savings",
         "{body}"
@@ -1553,7 +1453,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     assert!(body["declaration"]["source_of_funds"].is_null(), "{body}");
     assert_eq!(body["funds"]["patient"]["entered_by"], "staff", "{body}");
 
-    // Another person's request does not exist for this login.
     let (status, _) = json_request(
         router,
         "POST",
@@ -1563,7 +1462,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // Staff do not use the patient endpoint.
     let (status, _) = json_request(
         router,
         "POST",
@@ -1572,10 +1470,8 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         Some(json!({ "payer_kind": "self" })),
     )
     .await;
-    // Staff fill in the client's form (owner decision 2026-10-29).
     assert_ne!(status, StatusCode::FORBIDDEN);
 
-    // Wrong values name the field; unknown keys (the staff part) are refused.
     let (status, body) = json_request(
         router,
         "POST",
@@ -1597,9 +1493,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A third party pays: name and citizenships are the least to send, with
-    // the relationship to the patient and the consent to contact the payer.
-    // Without a payer type it is a person (older clients).
     clear_screening_queue(pool, lead_id).await;
     let (status, body) = json_request(
         router,
@@ -1654,10 +1547,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     assert_eq!(body["payer"]["country"], "DE", "{body}");
     assert_eq!(body["payer"]["relationship_kind"], "relative", "{body}");
     assert!(body["payer"]["contact_consent_at"].is_string(), "{body}");
-    // The consent to pass the cost estimate on has an endpoint of its own
-    // (phase 3b); until it is given it is the only payer key of the base
-    // form missing. Why another relative pays is a follow-up block of the
-    // risk assessment now (trigger flow 2026-10-07), never a base key.
     assert_eq!(
         missing_for_the_payer(&body),
         ["payer_cost_estimate_consent"],
@@ -1687,11 +1576,8 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
                 .is_some_and(|field| field.starts_with("payer"))),
         "{body}"
     );
-    // The cabinet does not see the staff part.
     assert!(body["payer"].get("source_of_funds").is_none(), "{body}");
 
-    // It is the lead's one declaration: staff see the same payer, the GwG
-    // answers they gave are kept, and the change is audited as the patient's.
     let (status, declaration) = json_request(
         router,
         "GET",
@@ -1705,8 +1591,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     assert_eq!(stored["payer_kind"], "third_party", "{declaration}");
     assert_eq!(stored["last_name"], "Zahler", "{declaration}");
     assert_eq!(stored["citizenships"], json!(["UA", "DE"]), "{declaration}");
-    // The patient's own funds go with a third party (data minimisation); the
-    // payer states its own (one source per person, 2026-10-23).
     assert!(stored["self_funds_source"].is_null(), "{declaration}");
     assert!(stored["source_of_funds"].is_null(), "{declaration}");
     assert_eq!(declaration["funds"]["relevant"], "payer", "{declaration}");
@@ -1715,7 +1599,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         "{declaration}"
     );
     assert_eq!(stored["acts_on_own_account"], true, "{declaration}");
-    // Staff answered the own-account question; the cabinet shows that answer.
     assert_eq!(stored["own_account_answered"], true, "{declaration}");
     assert_eq!(body["payer"]["acts_on_own_account"], true, "{body}");
     assert!(body["payer"]["beneficial_owner"].is_null(), "{body}");
@@ -1742,7 +1625,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
     assert_eq!(intake["patient_payer"]["access_kind"], "self", "{intake}");
     assert!(intake["patient_payer"]["at"].is_string(), "{intake}");
 
-    // The same answer again changes nothing.
     let (status, _) = json_request(
         router,
         "POST",
@@ -1771,14 +1653,9 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         2
     );
 
-    // Staff confirm that the payer was informed (Art. 14 DSGVO). A corrected
-    // address keeps the confirmation; another person named as payer loses it.
-    // The lead's consent to contact the payer is read-only for staff.
     assert!(stored["contact_consent_at"].is_string(), "{declaration}");
     let mut confirmed = stored.clone();
     confirmed["payer_informed"] = json!(true);
-    // The lead's keys of sections 7 and 8 are not staff's to send (the two
-    // tax fields are).
     for key in [
         "payer_informed_at",
         "payer_informed_by",
@@ -1807,17 +1684,11 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         "contact_consent_required",
         "cost_estimate_consent_at",
         "cost_estimate_consent_required",
-        // Server-computed: the payer link locked the organisation details.
         "organisation_details_locked",
-        // Server-computed: who gave the stored payment route (2026-10-26).
         "payment_route_source",
-        // The lead's own answers of the extra step; staff write the
-        // patient's funds only from the AML form (2026-10-23), and who
-        // entered them is the server's.
         "self_funds_source",
         "self_funds_description",
         "self_funds_entered_by",
-        // How staff recorded the two consents: read-only here.
         "contact_consent_recorded_how",
         "contact_consent_recorded_note",
         "cost_estimate_consent_recorded_how",
@@ -1840,7 +1711,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         body["declaration"]["payer_informed_at"].is_string(),
         "{body}"
     );
-    // Staff changed the record: it is no longer "as the patient entered it".
     let informed =
         |declaration: &Value| declaration["declaration"]["payer_informed_at"].is_string();
     let portal_payer = |last_name: &str, street: &str| {
@@ -1878,8 +1748,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         declaration["declaration"]["street"], "Zahlweg 7",
         "{declaration}"
     );
-    // The consent to contact this payer stays as well: neither the staff
-    // save nor a cabinet save without the checkbox key removed it.
     assert_eq!(
         declaration["declaration"]["contact_consent_at"], stored["contact_consent_at"],
         "{declaration}"
@@ -1911,7 +1779,6 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         "{declaration}"
     );
 
-    // "I pay myself" removes the other person's data (data minimisation).
     let (status, body) = json_request(
         router,
         "POST",
@@ -1941,8 +1808,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
     let pool = &app.suite.pool;
     let (lead_id, _, patient) = lead_with_login(&app, "Greta", "greta.interest@example.com").await;
     let payer = format!("/api/v1/me/lead-requests/{lead_id}/payer");
-    // Owner 2026-10-09: the base form no longer asks it (follow-up block L does);
-    // the answers are stored the same way.
     let missing = |body: &Value, key: &str| {
         body["progress"]["missing_for_submit"]
             .as_array()
@@ -1950,7 +1815,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
             .contains(&json!(key))
     };
 
-    // "I pay myself" does not answer the question: nobody was asked yet.
     let (status, body) = json_request(
         router,
         "POST",
@@ -1963,7 +1827,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
     assert!(body["payer"]["acts_on_own_account"].is_null(), "{body}");
     assert!(!missing(&body, "payer_own_account"), "{body}");
 
-    // "No" needs the person in whose interest the patient acts.
     let (status, body) = json_request(
         router,
         "POST",
@@ -1996,7 +1859,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
     );
     assert!(!missing(&body, "payer_beneficial_owner"), "{body}");
 
-    // It is the lead's one declaration: staff read the answer there.
     let declaration = |pool: PgPool| async move {
         sqlx::query_as::<_, (bool, bool, Option<String>)>(
             r#"SELECT acts_on_own_account, own_account_answered, beneficial_owner_name
@@ -2033,7 +1895,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
         "{staff}"
     );
 
-    // A save without the answer (an older cabinet) keeps it.
     let (status, body) = json_request(
         router,
         "POST",
@@ -2046,7 +1907,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
     assert_eq!(body["payer"]["acts_on_own_account"], false, "{body}");
     assert!(body["payer"]["beneficial_owner"].is_string(), "{body}");
 
-    // "Yes": nobody else is named any more.
     let (status, body) = json_request(
         router,
         "POST",
@@ -2060,7 +1920,6 @@ async fn the_cabinet_answers_the_own_economic_interest() {
     assert!(body["payer"]["beneficial_owner"].is_null(), "{body}");
     assert_eq!(declaration(pool.clone()).await, (true, true, None));
 
-    // A text beyond the limit names its field.
     let (status, body) = json_request(
         router,
         "POST",
@@ -2089,12 +1948,9 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
     let identification = format!("{request}/identification");
     let manager = app.staff("patient_manager");
 
-    // Nothing is stated yet: every key is there, empty.
     let (status, body) = json_request(router, "GET", &request, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let empty = &body["identification"];
-    // With the data of the own identity document (owner 2026-11-10), the
-    // statements of the follow-up blocks and the reason of the request.
     assert_eq!(empty.as_object().unwrap().len(), 38, "{body}");
     assert!(empty["id_document_number"].is_null(), "{body}");
     assert!(empty["request_reason"].is_null(), "{body}");
@@ -2104,8 +1960,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
     assert!(empty["declared_correct_at"].is_null(), "{body}");
     assert_eq!(body["identity_documents"], json!([]), "{body}");
 
-    // Another person's request does not exist for this login; staff do not
-    // use the patient endpoint.
     let (status, _) = json_request(
         router,
         "POST",
@@ -2123,11 +1977,8 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
         Some(json!({ "salutation": "dr" })),
     )
     .await;
-    // Staff fill in the client's form (owner decision 2026-10-29): the
-    // manager reaches the checks of the form (nothing is stored here).
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The confirmation is the server's to set; unknown keys are refused.
     for body in [
         json!({ "declared_correct_at": "2026-10-05T09:20:00Z" }),
         json!({ "first_name": "Ida" }),
@@ -2136,7 +1987,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    // A wrong value names its field; an expired document has its own code.
     for (body, field, code) in [
         (json!({ "salutation": "dr" }), "salutation", "invalid_field"),
         (
@@ -2149,7 +1999,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
             "contact_channels",
             "invalid_field",
         ),
-        // A representative's document data stay with staff.
         (
             json!({ "rep1_id_document_number": "AB123456" }),
             "rep1_id_document_number",
@@ -2172,7 +2021,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
         0
     );
 
-    // The autosave sends what changed; the server stores it normalised.
     let (status, saved) = json_request(
         router,
         "POST",
@@ -2208,13 +2056,11 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
     assert_eq!(stated["pep_self"], false, "{saved}");
     assert_eq!(stated["pep_related_details"], "Bruder,\nMinister");
     assert_eq!(stated["high_risk_country_code"], "IR", "{saved}");
-    // Details belong to a "yes" only.
     assert!(stated["sanctions_links_details"].is_null(), "{saved}");
     let missing = saved["progress"]["missing_for_submit"].as_array().unwrap();
     assert!(!missing.contains(&json!("birth_place")), "{saved}");
     assert!(missing.contains(&json!("id_document_upload")), "{saved}");
 
-    // The audit event names the changed fields, never what was entered.
     let (audited_by, context): (Option<Uuid>, Value) = sqlx::query_as(
         r#"SELECT user_id, context FROM audit_log
            WHERE action = 'lead_portal_update_identification' AND entity_id = $1"#,
@@ -2244,7 +2090,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
     assert_eq!(updated_by, Some(user_id));
     assert!(marked);
 
-    // The same values again change nothing.
     let (status, _) = json_request(
         router,
         "POST",
@@ -2259,7 +2104,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
         1
     );
 
-    // An empty text or `null` clears; "no" drops the details of the "yes".
     let (status, cleared) = json_request(
         router,
         "POST",
@@ -2278,8 +2122,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
         2
     );
 
-    // The lead may type the data of the own identity document next to the
-    // scan (owner 2026-11-10); a second save keeps them (the row exists).
     let (status, typed) = json_request(
         router,
         "POST",
@@ -2321,8 +2163,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
         4
     );
 
-    // Staff read the statements where they read the payer declaration; the
-    // concierge, who sees only the service side of a lead, gets none of it.
     for role in ["patient_manager", "sales"] {
         let (status, intake) = json_request(
             router,
@@ -2358,7 +2198,6 @@ async fn the_lead_states_the_identification_and_staff_read_it() {
     );
     assert!(intake["identification_updated_at"].is_null(), "{intake}");
 
-    // A lead that entered nothing has no time of a last change.
     let (_, intake) = json_request(
         router,
         "GET",
@@ -2381,8 +2220,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     let request = format!("/api/v1/me/lead-requests/{lead_id}");
     let identity_document = format!("{request}/identity-document");
 
-    // Staff do not use the patient endpoint; the lead needs the consent to
-    // process the request data first.
     let (status, _) = upload(
         router,
         &identity_document,
@@ -2394,13 +2231,11 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     let (status, body) = upload(router, &identity_document, &patient, PDF).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "inquiry_consent_required", "{body}");
-    // The Art. 9 consent is for medical documents; it does not cover this.
     give_consent(router, lead_id, &patient, "health_data_processing").await;
     let (status, body) = upload(router, &identity_document, &patient, PDF).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
     give_consent(router, lead_id, &patient, "lead_inquiry_processing").await;
-    // A photo or a scan: PDF, JPG or PNG.
     let (status, body) = upload_file(
         router,
         &identity_document,
@@ -2412,17 +2247,11 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "unsupported_file_type", "{body}");
-    // A file whose content is not what its name says (an iPhone photo saved
-    // as .jpg, a damaged file) is refused with a code the cabinet translates,
-    // not with a bare "try again" (QA 2026-10-24); the medical documents too.
     for path in [identity_document.clone(), format!("{request}/documents")] {
         let (status, body) =
             upload_file(router, &path, &patient, "pass.jpg", "image/jpeg", PDF).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert_eq!(body["code"], "unsupported_file_type", "{path} {body}");
-        // What the cabinet does not offer is refused for medical documents
-        // too, and an iPhone photo (HEIC) says how to send it (owner
-        // 2026-10-24).
         let (status, body) =
             upload_file(router, &path, &patient, "notes.txt", "text/plain", b"notes").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -2446,7 +2275,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // It is listed apart from the medical documents and is not one of them.
     assert_eq!(body["documents"], json!([]), "{body}");
     let listed = &body["identity_documents"][0];
     assert_eq!(listed["file_name"], "pass.png", "{body}");
@@ -2480,7 +2308,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     .fetch_one(pool)
     .await
     .unwrap();
-    // The type the identity check of the wizard recognises.
     assert_eq!(art, "identity");
     assert!(!is_medical);
     assert_ne!(access, "medical");
@@ -2492,7 +2319,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
         1
     );
 
-    // A medical document goes to the other list.
     let (status, body) = upload(router, &format!("{request}/documents"), &patient, PDF).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["documents"].as_array().unwrap().len(), 1, "{body}");
@@ -2502,10 +2328,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
         "{body}"
     );
 
-    // Staff: the copy of the identity document is listed with the lead's
-    // statements also for Sales (it is not medical); "N documents" counts
-    // the medical files only, as the leads list does (QA 2026-10-11, A-11:
-    // one definition; the UI says "medical documents").
     let (status, intake) = json_request(
         router,
         "GET",
@@ -2527,8 +2349,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
         }]),
         "{intake}"
     );
-    // Sales sees the file listed and opens it: it uploads and corrects
-    // identity scans, so it reads them too (owner 2026-10-24).
     let (status, body) = json_request(
         router,
         "GET",
@@ -2538,9 +2358,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Whoever opens the scan may have its machine readable zone read. The
-    // test file has no zone, and a host may lack the OCR tools: the server
-    // says which, and never refuses Sales.
     let recognition = format!("/api/v1/documents/{document_id}/identity-recognition");
     let (status, body) =
         json_request(router, "POST", &recognition, &app.staff("sales"), None).await;
@@ -2557,10 +2374,8 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
         audit_count(pool, "identity_document_recognized", document_id).await,
         i64::from(read_nothing)
     );
-    // The lead's own login has no such route.
     let (status, body) = json_request(router, "POST", &recognition, &patient, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // The cabinet has its own: the lead has the own copy read.
     let my_recognition = format!("{request}/documents/{document_id}/identity-recognition");
     let (status, body) = json_request(router, "POST", &my_recognition, &patient, None).await;
     let read_nothing_mine = status == StatusCode::OK && body == json!({ "status": "not_found" });
@@ -2586,7 +2401,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     .await;
     assert_eq!(intake["uploads"].as_array().unwrap().len(), 1, "{intake}");
     assert_ne!(intake["uploads"][0]["document_id"], json!(document_id));
-    // A medical file is never read as an identity document.
     let medical_id = intake["uploads"][0]["document_id"].as_str().unwrap();
     let (status, body) = json_request(
         router,
@@ -2598,7 +2412,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "not_an_identity_document", "{body}");
-    // The cabinet's route reads identity copies only.
     let (status, body) = json_request(
         router,
         "POST",
@@ -2624,7 +2437,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
         .unwrap();
     assert_eq!(row["portal_intake"]["documents"], 1, "{row}");
 
-    // The lead withdraws it like any own upload.
     let (status, body) = json_request(
         router,
         "DELETE",
@@ -2648,7 +2460,6 @@ async fn the_identity_document_needs_the_request_consent_and_is_not_a_medical_do
         1
     );
 
-    // Once staff confirmed the copy as the identity document, it stays.
     let (status, body) = upload(router, &identity_document, &patient, PDF).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let document_id: Uuid = body["identity_documents"][0]["id"]
@@ -2752,7 +2563,6 @@ async fn parents_get_one_login_for_their_minor_children_and_lose_it_with_the_las
     assert!(issued["one_time_password"].is_string());
     let guardian: Uuid = issued["user_id"].as_str().unwrap().parse().unwrap();
 
-    // The same parent for the second child: the same login, no new password.
     let (status, reused) = json_request(
         router,
         "POST",
@@ -2766,7 +2576,6 @@ async fn parents_get_one_login_for_their_minor_children_and_lose_it_with_the_las
     assert_eq!(reused["reused"], true);
     assert!(reused["one_time_password"].is_null());
 
-    // A parent's login is not stopped by a forced password change either.
     let forced: bool =
         sqlx::query_scalar("SELECT password_reset_required FROM users WHERE id = $1")
             .bind(guardian)
@@ -2794,7 +2603,6 @@ async fn parents_get_one_login_for_their_minor_children_and_lose_it_with_the_las
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
 
-    // A contact whose address belongs to staff is refused with its owner.
     let staff_contact = Uuid::new_v4();
     let (status, body) = json_request(
         router,
@@ -2819,7 +2627,6 @@ async fn parents_get_one_login_for_their_minor_children_and_lose_it_with_the_las
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "portal_email_taken");
 
-    // An adult's request gets no parents' access.
     let (adult, _, _) = lead_with_login(&app, "Adult", "adult.guardian@example.com").await;
     let (status, body) = json_request(
         router,
@@ -2831,7 +2638,6 @@ async fn parents_get_one_login_for_their_minor_children_and_lose_it_with_the_las
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Deleting one child's request keeps the login for the other one.
     let (status, body) = json_request(
         router,
         "POST",
@@ -2860,7 +2666,6 @@ async fn parents_get_one_login_for_their_minor_children_and_lose_it_with_the_las
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // With the last request the login goes.
     let (status, body) = json_request(
         router,
         "POST",
@@ -2912,9 +2717,6 @@ async fn purging_a_lead_clears_the_portal_intake() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    // The whole request with the GwG statements, a copy of the identity
-    // document, a proof of the own funds and the confirmation, as sent to
-    // the manager.
     fill_in_complete_request(router, lead_id, &patient).await;
     let (status, body) = upload(
         router,
@@ -2951,14 +2753,8 @@ async fn purging_a_lead_clears_the_portal_intake() {
             .unwrap();
     assert_eq!(statements, 1);
 
-    // After the send the cabinet answers who acts for the lead only while staff
-    // request block G (owner 2026-10-26: the sent form is read-only).
     sqlx::query("UPDATE lead_risk_assessments SET requested_blocks=ARRAY['G'], follow_up_answered_at=NULL WHERE lead_id=$1")
         .bind(lead_id).execute(&app.suite.pool).await.unwrap();
-    // Somebody acts for the patient after all: the person, the copy of that
-    // person's identity document and the power of attorney are part of what
-    // the request holds. Not court-appointed: an authorised representative
-    // (owner 2026-10-11).
     let representative = Uuid::new_v4();
     let (status, body) = json_request(
         router,
@@ -3006,7 +2802,6 @@ async fn purging_a_lead_clears_the_portal_intake() {
     .await
     .unwrap();
     assert_eq!(representative_documents.len(), 2);
-    // A third party who receives the invoice (owner 2026-10-11).
     let (status, body) = json_request(
         router,
         "POST",
@@ -3028,8 +2823,6 @@ async fn purging_a_lead_clears_the_portal_intake() {
             .await
             .unwrap();
     assert_eq!(recipients, 1);
-    // The trusted persons of the cabinet (2026-10-14), named while the request
-    // was a draft (after the send only a withdrawal, owner 2026-10-26).
     let sent_at: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("UPDATE leads l SET portal_submitted_at = NULL FROM leads o WHERE l.id = o.id AND l.id = $1 RETURNING o.portal_submitted_at")
             .bind(lead_id)
@@ -3101,9 +2894,6 @@ async fn purging_a_lead_clears_the_portal_intake() {
         choices, 0,
         "choice recipients must not survive lead erasure"
     );
-    // The lead's own statements, the payer answer with the source of funds,
-    // the copy of the identity document and the proof of funds go with the
-    // lead.
     assert_eq!(statements, 0);
     assert_eq!(payer, 0);
     assert_eq!(documents, 0);
@@ -3115,7 +2905,6 @@ async fn purging_a_lead_clears_the_portal_intake() {
     .await
     .unwrap();
     assert_eq!(proof_files, 0);
-    // So do the answers about the invoice recipient.
     let recipients: i64 =
         sqlx::query_scalar("SELECT count(*) FROM lead_invoice_recipients WHERE lead_id = $1")
             .bind(lead_id)
@@ -3123,8 +2912,6 @@ async fn purging_a_lead_clears_the_portal_intake() {
             .await
             .unwrap();
     assert_eq!(recipients, 0);
-    // So does what the request held about the representative: the row, the
-    // trusted contact and both files.
     let (representatives, contacts, files): (i64, Value, i64) = sqlx::query_as(
         r#"SELECT (SELECT count(*) FROM lead_representatives WHERE lead_id = $1),
                   trusted_contacts,
@@ -3152,13 +2939,9 @@ async fn purging_a_lead_clears_the_portal_intake() {
         "trusted persons go with the lead"
     );
     let (status, _) = json_request(router, "GET", "/api/v1/me/lead-requests", &patient, None).await;
-    // The login itself is switched off with the lead.
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// The patient stays the invoice recipient but answers "the recipient is
-/// also the payer" with no, as the cabinet asks it before a third party who
-/// pays is named (step 3, owner decision 2026-10-11).
 async fn someone_else_pays_the_patients_invoice(app: &axum::Router, lead_id: Uuid, bearer: &str) {
     let (status, body) = json_request(
         app,
@@ -3175,16 +2958,12 @@ async fn someone_else_pays_the_patients_invoice(app: &axum::Router, lead_id: Uui
     );
 }
 
-/// The payer keys of `progress.missing_for_submit`, with the reason why the
-/// third party pays.
 fn missing_for_the_payer(body: &Value) -> Vec<&str> {
     body["progress"]["missing_for_submit"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(Value::as_str)
-        // The payer's keys of the base form and, of the extra step, why the
-        // third party pays and what the patient knows of its funds.
         .filter(|key| key.starts_with("payer") || key.starts_with("enhanced_pay"))
         .collect()
 }
@@ -3201,12 +2980,8 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     let submit = format!("{request}/submit");
     let declaration = format!("/api/v1/leads/{lead_id}/payer-declaration");
     let manager = app.staff("patient_manager");
-    // The rest of the request is complete: only the payer block decides.
     fill_in_complete_request(router, lead_id, &patient).await;
-    // The patient receives the invoice but does not pay it: the payer
-    // question follows (step 3, the invoice recipient is the one source).
     someone_else_pays_the_patients_invoice(router, lead_id, &patient).await;
-    // The company as the cabinet sends it; `extra` adds or replaces keys.
     let company = |extra: Value| {
         let mut body = json!({
             "payer_kind": "third_party",
@@ -3217,7 +2992,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
             "city": "Wien",
             "email": "kosten@example.com",
             "phone": "+43 1 5555",
-            // The organisation mask (trigger flow 2026-10-07).
             "organisation_legal_form": "GmbH",
             "organisation_contact_name": "Erika Muster"
         });
@@ -3227,7 +3001,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         body
     };
 
-    // A refused value names its field.
     for (extra, code, field) in [
         (
             json!({ "payer_type": "club" }),
@@ -3252,8 +3025,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         assert_eq!(body["field"], field, "{body}");
     }
 
-    // A company pays: its name instead of a person. What the form still
-    // carries of a person is dropped, not even checked.
     clear_screening_queue(pool, lead_id).await;
     let (status, body) = json_request(
         router,
@@ -3279,8 +3050,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     }
     assert_eq!(body["payer"]["citizenships"], json!([]), "{body}");
     assert!(body["payer"]["contact_consent_at"].is_null(), "{body}");
-    // An organisation needs no relationship; why it pays it states on its
-    // own link (owner 2026-10-24: no longer required of the lead).
     assert_eq!(
         missing_for_the_payer(&body),
         [
@@ -3296,8 +3065,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         "an organisation named in the cabinet queues the lead for screening"
     );
 
-    // The relationship is chosen from a list; "other" asks for the words,
-    // and the words belong to "other" only.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3310,7 +3077,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["payer"]["country"], "AT", "{body}");
-    // An organisation's relationship is no question of the cabinet any more.
     assert_eq!(
         missing_for_the_payer(&body),
         ["payer_contact_consent", "payer_cost_estimate_consent"],
@@ -3351,8 +3117,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     assert_eq!(body["payer"]["relationship_kind"], "employer", "{body}");
     assert!(body["payer"]["relationship"].is_null(), "{body}");
 
-    // Why the company pays is one of the lead's statements; what the lead
-    // knows of its funds goes to the declaration as the lead's words.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3385,7 +3149,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         json!(["payer_contact_consent", "payer_cost_estimate_consent"]),
         "{body}"
     );
-    // The own source of funds belongs to a self-payer.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3397,7 +3160,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "payer_not_self", "{body}");
 
-    // Without the consents of the lead nothing is sent.
     let (status, body) = json_request(router, "POST", &submit, &patient, declared()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "personal_data_incomplete", "{body}");
@@ -3407,8 +3169,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         "{body}"
     );
 
-    // The consent is recorded once: the same answer again, or a save that
-    // leaves the checkbox out, keeps its time.
     let mut agreed = employer.clone();
     agreed["contact_consent"] = json!(true);
     let (status, body) = json_request(
@@ -3427,7 +3187,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         json!(["payer_cost_estimate_consent"]),
         "{body}"
     );
-    // The consent to pass the cost estimate on to the company (phase 3b).
     let (status, body) = json_request(
         router,
         "POST",
@@ -3461,9 +3220,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     assert_eq!(body["payer"]["street"], "Ringstr. 11", "{body}");
     assert_eq!(body["payer"]["contact_consent_at"], consent_at, "{body}");
 
-    // Staff read the consent and the new answers. Their form may leave the
-    // new keys out (older clients): everything stays, the consent too. They
-    // cannot set the consent themselves.
     let (status, stored) = json_request(router, "GET", &declaration, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{stored}");
     assert_eq!(stored["declaration"]["payer_type"], "company", "{stored}");
@@ -3507,14 +3263,11 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         json_request(router, "POST", &declaration, &manager, Some(with_consent)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // With the consent the request goes to the manager.
     let (status, body) = json_request(router, "POST", &submit, &patient, declared()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["submitted_at"].is_string(), "{body}");
     assert_eq!(body["payer"]["contact_consent_at"], consent_at, "{body}");
 
-    // The sent form is read-only (owner 2026-10-26); the payer edits below are
-    // of a draft again.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3530,7 +3283,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         .await
         .unwrap();
 
-    // The lead can take the consent back; it is then missing again.
     let mut withdrawn = employer.clone();
     withdrawn["street"] = json!("Ringstr. 11");
     withdrawn["contact_consent"] = json!(false);
@@ -3548,8 +3300,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["payer"]["contact_consent_at"].is_string(), "{body}");
 
-    // Another payer is named and the checkbox is not sent: the consent was
-    // given for the company, not for this person.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3568,10 +3318,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
     assert_eq!(body["payer"]["payer_type"], "person", "{body}");
     assert!(body["payer"]["organisation_name"].is_null(), "{body}");
     assert!(body["payer"]["contact_consent_at"].is_null(), "{body}");
-    // Both consents of the lead were given for the company, and so were
-    // the lead's words on its funds. A person needs the e-mail for its own
-    // link and the country; phone and city it states on that link (owner
-    // 2026-10-24).
     assert!(
         body["payer"]["cost_estimate_consent_at"].is_null(),
         "{body}"
@@ -3587,7 +3333,6 @@ async fn an_organisation_pays_and_the_lead_agrees_that_gmed_contacts_it() {
         "{body}"
     );
 
-    // "I pay myself": nothing of the third party stays.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3623,7 +3368,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
     let router = &app.suite.app;
     let pm = app.staff("patient_manager");
 
-    // The lead's own login has nobody to prefill.
     let (adult, _, patient) = lead_with_login(&app, "Tom", "tom.template@example.com").await;
     let (status, body) = json_request(
         router,
@@ -3637,7 +3381,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
     assert_eq!(body["access_kind"], "self", "{body}");
     assert!(body["payer_self_template"].is_null(), "{body}");
 
-    // A minor with two parents; the mother gets the login.
     let (mother, father) = (Uuid::new_v4(), Uuid::new_v4());
     let (status, created) = json_request(
         router,
@@ -3686,11 +3429,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
     let parent = bearer(guardian, "patient");
     let request = format!("/api/v1/me/lead-requests/{child}");
 
-    // The template is the contact the login was issued for: name split at
-    // the last space, date of birth, e-mail and phone; citizenships and
-    // address only from the parent's own representative row (none yet).
-    // Never the contact's free-text address, and nothing of the other
-    // parent.
     let (status, body) = json_request(router, "GET", &request, &parent, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["access_kind"], "guardian", "{body}");
@@ -3719,12 +3457,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
         "{list}"
     );
 
-    // "I pay (as a parent)" sent the way an older cabinet does, as a
-    // third-party answer made of the template: the parent is recorded as the
-    // paying representative, never as a third party (owner decision
-    // 2026-10-19), and shown with the representative's own data. The parent
-    // is the payer: no consent to contact somebody else is asked (QA
-    // 2026-10-06).
     let (status, body) = json_request(
         router,
         "POST",
@@ -3766,9 +3498,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
         "{body}"
     );
 
-    // A wizard list without the mother keeps her: her access is open, and an
-    // access never outlives its contact. The template stays hers (never the
-    // other parent's).
     let (status, body) = json_request(
         router,
         "POST",
@@ -3788,7 +3517,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
         json!(mother),
         "{body}"
     );
-    // Staff remove her contact: the access goes with it.
     let (status, body) = json_request(
         router,
         "DELETE",
@@ -3802,7 +3530,6 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
     assert_ne!(status, StatusCode::OK, "{body}");
 }
 
-/// The keys of sections 7 and 8 in `progress.missing_for_submit`.
 fn missing_for_the_billing(body: &Value) -> Vec<&str> {
     body["progress"]["missing_for_submit"]
         .as_array()
@@ -3811,7 +3538,6 @@ fn missing_for_the_billing(body: &Value) -> Vec<&str> {
         .filter_map(Value::as_str)
         .filter(|key| {
             key.starts_with("invoice_")
-                // The invoice recipient of step 3 (2026-10-11).
                 || key.starts_with("recipient_")
                 || key.starts_with("payment_method")
                 || key.starts_with("account_")
@@ -3835,8 +3561,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     let declaration = format!("/api/v1/leads/{lead_id}/payer-declaration");
     let manager = app.staff("patient_manager");
 
-    // The request object always carries the sections; without an answer who
-    // pays the patient is asked, and nothing can be patched yet.
     let (status, body) = json_request(router, "GET", &request, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -3851,10 +3575,7 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
             "account_holder": null, "bank_name": null, "via_third_party": null,
             "via_third_party_details": null,
             "account_holder_suggestion": "Anna Portal",
-            // Block C of the risk assessment (trigger flow 2026-10-07); the
-            // expected total is no longer asked (owner 2026-10-12).
             "via_third_party_kind": null,
-            // Step 3: the invoice recipient first (owner spec 2026-10-11).
             "invoice_recipient": null, "invoice_recipient_is_payer": null,
             "recipient": {
                 "type": null, "name": null, "first_name": null, "last_name": null,
@@ -3869,9 +3590,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     );
     assert_eq!(
         missing_for_the_billing(&body),
-        // The payment route (section 8) is follow-up block C since the trigger
-        // flow (2026-10-07). Step 3 asks who receives the invoice first; the
-        // bare payment method (owner 2026-10-10) waits for the payer.
         ["invoice_recipient"],
         "{body}"
     );
@@ -3885,8 +3603,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "payer_not_declared", "{body}");
-    // Staff do not use the patient endpoint; another person's request does
-    // not exist for this login.
     let (status, _) = json_request(
         router,
         "POST",
@@ -3895,7 +3611,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         Some(json!({ "payment_method": "cash" })),
     )
     .await;
-    // Staff fill in the client's form (owner decision 2026-10-29).
     assert_ne!(status, StatusCode::FORBIDDEN);
     let (other_lead, _, _) = lead_with_login(&app, "Olga", "olga.billing@example.com").await;
     let (status, _) = json_request(
@@ -3908,9 +3623,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // The patient pays himself. Section 7 is derived from the invoice
-    // recipient of step 3 (the one source since 2026-10-23): its keys are no
-    // longer the cabinet's to send.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3938,8 +3650,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         assert_eq!(refused["code"], "invalid_field", "{refused}");
         assert_eq!(refused["field"], field, "{refused}");
     }
-    // Another address: a third party receives the invoice and does not pay;
-    // section 7 names it at its address.
     let (status, body) = json_request(
         router,
         "POST",
@@ -3968,7 +3678,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert_eq!(shown["invoice_recipient"], "third_party", "{body}");
     assert_eq!(shown["invoice_recipient_is_payer"], false, "{body}");
     assert_eq!(shown["recipient"]["name"], "Anna Muster", "{body}");
-    // Nothing of section 7 is written onto the declaration.
     let column: Option<String> =
         sqlx::query_scalar("SELECT invoice_to FROM lead_payer_declarations WHERE lead_id = $1")
             .bind(lead_id)
@@ -3996,7 +3705,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert_eq!(shown["account_country"], "DE", "{body}");
     assert_eq!(shown["via_third_party"], true, "{body}");
     assert_eq!(shown["payment_route_by"], "patient", "{body}");
-    // The recipient's country is still missing.
     assert_eq!(
         missing_for_the_billing(&body),
         ["recipient_country"],
@@ -4006,7 +3714,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         audit_count(pool, "lead_portal_update_billing", lead_id).await,
         before + 1
     );
-    // The audit event names the fields, never the values.
     let (audited_by, context): (Option<Uuid>, Value) = sqlx::query_as(
         r#"SELECT user_id, context FROM audit_log
            WHERE action = 'lead_portal_update_billing' AND entity_id = $1
@@ -4029,7 +3736,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         "{context}"
     );
     assert!(!context.to_string().contains("Musterweg"), "{context}");
-    // The same values again change nothing.
     let (status, _) = json_request(
         router,
         "POST",
@@ -4044,8 +3750,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         before + 1
     );
 
-    // Staff see the answers, the flags and when the lead entered them; the
-    // "who pays — from the patient" marker is untouched by it.
     let (status, staff) = json_request(router, "GET", &intake, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{staff}");
     assert_eq!(staff["patient_payer"]["access_kind"], "self", "{staff}");
@@ -4060,9 +3764,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert!(seen["invoice_vat_id"].is_null(), "{staff}");
     assert!(seen.get("payer_declared").is_none(), "{staff}");
     assert!(seen.get("account_holder_suggestion").is_none(), "{staff}");
-    // Block C's expected total is no longer asked (owner 2026-10-12,
-    // 2026-10-23): a value sent by an older client is dropped; staff see
-    // only an answer stored before (read-only).
     assert!(seen["expected_total_eur"].is_null(), "{staff}");
     let (status, body) = json_request(
         router,
@@ -4092,7 +3793,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert!(concierge["billing"].is_null(), "{concierge}");
     assert!(concierge["billing_updated_at"].is_null(), "{concierge}");
 
-    // Cryptocurrency is no longer offered (owner 2026-10-12).
     let (status, body) = json_request(
         router,
         "POST",
@@ -4102,7 +3802,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     )
     .await;
     assert!(status.is_client_error(), "{status} {body}");
-    // Neither is "other" (owner 2026-11-10).
     let (status, body) = json_request(
         router,
         "POST",
@@ -4113,8 +3812,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     .await;
     assert!(status.is_client_error(), "{status} {body}");
 
-    // Cash is flagged; "to me" drops the other address and keeps the e-mail
-    // named with it; `null` clears; "no" drops the description.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4162,8 +3859,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         "{staff}"
     );
 
-    // Staff add the tax fields; the lead's answers survive their save, and
-    // the marker says the sections are still the lead's.
     let (status, stored) = json_request(router, "GET", &declaration, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{stored}");
     assert_eq!(stored["declaration"]["payment_method"], "cash", "{stored}");
@@ -4194,10 +3889,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     );
     assert_eq!(staff["patient_payer"]["access_kind"], "self", "{staff}");
 
-    // A third party pays: the cabinet's answers of section 8 belonged to the
-    // patient as payer and go; where the invoice goes stays, "to the payer"
-    // is offered, and the third party answers the route itself — the lead
-    // is not asked, and may not answer for it.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4243,7 +3934,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
         "POST",
         &billing,
         &patient,
-        // Viktor receives the invoice and pays it: "to the payer".
         Some(json!({
             "invoice_recipient": "third_party",
             "invoice_recipient_is_payer": true,
@@ -4270,7 +3960,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert_eq!(staff["billing"]["compliance_flags"], json!([]), "{staff}");
     assert_eq!(staff["billing"]["invoice_vat_id"], "DE123456789", "{staff}");
 
-    // Back to "I pay myself": "to the payer" is no answer any more.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4284,9 +3973,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert_eq!(body["billing"]["payment_route_by"], "patient", "{body}");
     assert_eq!(
         missing_for_the_billing(&body),
-        // The payment route (section 8) is follow-up block C since the trigger
-        // flow (2026-10-07); the recipient named as payer no longer is it
-        // (step 3, 2026-10-11): its confirmation is the open answer.
         ["invoice_recipient_is_payer"],
         "{body}"
     );
@@ -4300,8 +3986,6 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert_eq!(stored, (None, None, Some("DE123456789".to_string())));
 }
 
-/// The keys of step 3 in `progress.missing_for_submit`: the invoice
-/// recipient, who pays and the payment method.
 fn missing_for_step_three(body: &Value) -> Vec<&str> {
     body["progress"]["missing_for_submit"]
         .as_array()
@@ -4337,7 +4021,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         }
     };
 
-    // Nothing answered: who receives the invoice comes first, no payer key.
     let (_, body) = json_request(router, "GET", &request, &patient, None).await;
     assert_eq!(
         missing_for_step_three(&body),
@@ -4354,7 +4037,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         "{body}"
     );
 
-    // A refused value names its key.
     for (refused, field) in [
         (
             json!({ "invoice_recipient": "insurer" }),
@@ -4379,10 +4061,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         assert_eq!(error["field"], field, "{error}");
     }
 
-    // A third party receives the invoice: answered before anybody pays.
-    // "The recipient is also the payer" is ticked by default (owner
-    // 2026-10-11): the recipient's own fields and confirmation are actionable;
-    // a separate hidden "who pays" field must not block the form.
     let body = save(json!({ "invoice_recipient": "third_party" })).await;
     assert_eq!(
         body["billing"]["invoice_recipient"], "third_party",
@@ -4404,13 +4082,11 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         ],
         "{body}"
     );
-    // Clearing the answer keeps the default while a recipient is chosen.
     let body = save(json!({ "invoice_recipient_is_payer": null })).await;
     assert_eq!(
         body["billing"]["invoice_recipient_is_payer"], true,
         "{body}"
     );
-    // Unticked: the third party's data count.
     let body = save(json!({ "invoice_recipient_is_payer": false })).await;
     assert_eq!(
         missing_for_step_three(&body),
@@ -4424,7 +4100,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         ],
         "{body}"
     );
-    // An organisation that does not pay: its data and why the invoice goes through it.
     let body = save(json!({
         "recipient_type": "organisation",
         "recipient_organisation_name": " Beispiel GmbH ",
@@ -4446,11 +4121,9 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         body["billing"]["invoice_recipient_is_payer"], false,
         "{body}"
     );
-    // Who pays is asked now; nobody is named yet, so section 7 waits.
     assert_eq!(missing_for_step_three(&body), ["payer_kind"], "{body}");
     assert!(body["billing"]["invoice_to"].is_null(), "{body}");
 
-    // The patient pays: section 7 names the organisation at its address.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4468,9 +4141,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
     assert_eq!(shown["invoice_email"], "rechnung@example.com", "{body}");
     assert_eq!(missing_for_step_three(&body), ["payment_method"], "{body}");
 
-    // The recipient pays after all: the server names the organisation as the
-    // payer at once (owner decision 2026-10-23), section 7 goes "to the
-    // payer" and no separate "who pays" answer is open.
     let body = save(json!({ "invoice_recipient_is_payer": true })).await;
     assert_eq!(body["billing"]["invoice_to"], "payer", "{body}");
     assert_eq!(body["payer"]["payer_kind"], "third_party", "{body}");
@@ -4478,7 +4148,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         body["payer"]["organisation_name"], "Beispiel GmbH",
         "{body}"
     );
-    // The reason of a paying organisation is the payer's (`payment_background`).
     assert!(
         body["billing"]["recipient"]["payment_reason"].is_null(),
         "{body}"
@@ -4487,7 +4156,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         !missing_for_step_three(&body).contains(&"invoice_recipient_is_payer"),
         "{body}"
     );
-    // Its legal form and contact person were given: neither is missing (owner 2026-11-11).
     assert!(
         !missing_for_step_three(&body).contains(&"recipient_legal_form")
             && !missing_for_step_three(&body).contains(&"recipient_contact_name"),
@@ -4497,8 +4165,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         !missing_for_step_three(&body).contains(&"payer_kind"),
         "{body}"
     );
-    // The cabinet adds what GMED needs of the payer besides: section 7 stays
-    // "to the payer".
     let (status, body) = json_request(
         router,
         "POST",
@@ -4522,14 +4188,12 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["billing"]["invoice_to"], "payer", "{body}");
     assert!(body["billing"]["invoice_name"].is_null(), "{body}");
-    // An organisation needs no relationship; its reason is optional.
     assert_eq!(
         missing_for_step_three(&body),
         ["payer_cost_estimate_consent"],
         "{body}"
     );
 
-    // The patient receives the invoice and a third party pays.
     let body = save(json!({
         "invoice_recipient": "self",
         "invoice_recipient_is_payer": false,
@@ -4549,7 +4213,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         !missing_for_step_three(&body).contains(&"payer_kind"),
         "{body}"
     );
-    // The patient's consents about the organisation that pays, both on record.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4563,9 +4226,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
     let cost_consent_at = body["payer"]["cost_estimate_consent_at"].clone();
     assert!(contact_consent_at.is_string(), "{body}");
     assert!(cost_consent_at.is_string(), "{body}");
-    // "I receive and pay it" would replace the organisation on file as the
-    // payer (release QA 2026-11-11, F2): refused without the confirmation —
-    // the payer, the recipient's answer and both consents stay as they are.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -4579,8 +4239,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         refused["code"], "payer_replacement_unconfirmed",
         "{refused}"
     );
-    // Choosing who receives the invoice anew never names the payer by itself:
-    // with a payer on file the recipient "does not pay" by default.
     let body = save(json!({ "invoice_recipient": null })).await;
     assert_eq!(body["payer"]["payer_kind"], "third_party", "{body}");
     let body = save(json!({ "invoice_recipient": "self" })).await;
@@ -4601,7 +4259,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         body["payer"]["cost_estimate_consent_at"], cost_consent_at,
         "{body}"
     );
-    // Confirmed: the patient is the payer at once.
     let body = save(json!({
         "invoice_recipient_is_payer": true,
         "payer_replacement_confirmed": true
@@ -4613,7 +4270,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
     assert!(!open.contains(&"payer_kind"), "{body}");
     assert!(!open.contains(&"invoice_recipient_is_payer"), "{body}");
 
-    // Staff see the answers "from the patient", with when they were given.
     let (status, intake) = json_request(
         router,
         "GET",
@@ -4633,7 +4289,6 @@ async fn step_three_asks_the_invoice_recipient_first_and_derives_section_seven()
         "{intake}"
     );
 
-    // Audited by key, never by value; section 7's derived changes as billing.
     let contexts: Vec<Value> = sqlx::query_scalar(
         r#"SELECT context FROM audit_log
            WHERE action = 'lead_portal_update_invoice_recipient' AND entity_id = $1"#,
@@ -4695,8 +4350,6 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     let billing = format!("{request}/billing");
     let intake = format!("/api/v1/leads/{child}/portal-intake");
 
-    // The mother pays (as a parent): the cabinet asks her for the route and
-    // pre-fills her name; the father is not asked and may not answer for her.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4721,8 +4374,6 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["billing"]["payment_route_by"], "guardian", "{body}");
-    // The mother is the paying representative, no third party: the invoice
-    // does not go "to the payer" (owner decision 2026-10-19).
     assert_eq!(body["billing"]["payer_declared"], false, "{body}");
     assert_eq!(body["payer"]["payer_kind"], "representative", "{body}");
     assert_eq!(
@@ -4731,16 +4382,9 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     );
     assert_eq!(
         missing_for_the_billing(&body),
-        // The payment route (section 8) is follow-up block C since the trigger
-        // flow (2026-10-07); the base form asks who receives the invoice
-        // (step 3, 2026-10-11) and the bare payment method (owner 2026-10-10).
         ["invoice_recipient", "payment_method"],
         "{body}"
     );
-    // Why "another person" pays is asked only in the extra step (owner rule
-    // 2026-10-07): a parent is the first circle, and without the triggers of
-    // the enhanced check neither login is asked it; the paying parent's own
-    // login never is (QA 2026-10-06, B4).
     let asks_background = |body: &Value| {
         body["progress"]["missing_for_submit"]
             .as_array()
@@ -4774,9 +4418,6 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "payment_route_by_payer", "{body}");
-    // Where the invoice goes is the request's answer: either parent. The
-    // paying mother is chosen as the parent who receives it (she is the
-    // contracting party, no third-party recipient; owner decision 2026-10-19).
     let (status, body) = json_request(
         router,
         "POST",
@@ -4814,20 +4455,15 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     assert!(missing_for_the_billing(&body).is_empty(), "{body}");
     let (_, body) = json_request(router, "GET", &request, ben, None).await;
     assert!(missing_for_the_billing(&body).is_empty(), "{body}");
-    // Section 8 is the paying parent's own answer: the other parent sees none
-    // of it (phase 3a).
     assert!(body["billing"]["payment_method"].is_null(), "{body}");
     assert!(body["billing"]["account_holder"].is_null(), "{body}");
 
-    // Staff: the cabinet asked the paying parent, so the answers are shown.
     let (status, staff) = json_request(router, "GET", &intake, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{staff}");
     assert_eq!(staff["billing"]["payment_route_by"], "patient", "{staff}");
     assert_eq!(staff["billing"]["payment_method"], "card", "{staff}");
     assert_eq!(staff["billing"]["account_holder"], "Anna Muster", "{staff}");
     assert!(staff["billing_updated_at"].is_string(), "{staff}");
-    // The payer is a parent with a login: nobody else's contact data are
-    // passed on, so no consent for it is needed (QA 2026-10-06).
     let declaration = format!("/api/v1/leads/{child}/payer-declaration");
     let (status, declared) = json_request(router, "GET", &declaration, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{declared}");
@@ -4840,8 +4476,6 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
         "{declared}"
     );
 
-    // The father pays instead: the route belonged to the mother and goes; the
-    // father is asked now, the mother no longer.
     let (status, body) = json_request(
         router,
         "POST",
@@ -4862,8 +4496,6 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["billing"]["payment_route_by"], "guardian", "{body}");
-    // Ben pays and is the Auftraggeber: the invoice follows him (owner
-    // 2026-11-03), Anna no longer receives it.
     assert_eq!(body["payer"]["payer_kind"], "representative", "{body}");
     assert_eq!(body["billing"]["invoice_to"], "other", "{body}");
     assert_eq!(body["billing"]["recipient"]["first_name"], "Ben", "{body}");
@@ -4880,7 +4512,6 @@ async fn a_paying_parent_states_the_payment_route_and_the_other_parent_does_not(
     assert_eq!(body["billing"]["payment_route_by"], "payer", "{body}");
 }
 
-/// A request of the payer's own link: token and session in their headers.
 async fn payer_request(
     app: &axum::Router,
     method: &str,
@@ -4947,9 +4578,6 @@ async fn payer_upload(
     )
 }
 
-/// A verified link of the lead's third party with the privacy notice
-/// acknowledged, as the code would leave it (no e-mail needed): returns the
-/// token and the session.
 async fn seed_payer_session(pool: &PgPool, lead_id: Uuid, sent_by: Uuid) -> (String, String) {
     let token = "a1".repeat(32);
     let session = "b2".repeat(32);
@@ -4986,10 +4614,6 @@ async fn seed_payer_session(pool: &PgPool, lead_id: Uuid, sent_by: Uuid) -> (Str
     (token, session)
 }
 
-/// Phase 3a, risks 3 and 4: what the payer states through its own link —
-/// the payment route and the files without an uploader — never reaches the
-/// lead's cabinet, and the rows without an uploader break none of the
-/// readers (cabinet, staff intake, withdrawal, purge).
 #[tokio::test]
 async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
     let Some(app) = test_app().await else { return };
@@ -5018,7 +4642,6 @@ async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (token, session) = seed_payer_session(pool, lead_id, app.patient_manager_id).await;
 
-    // The payer states the payment route and uploads its identity document.
     let (status, body) = payer_request(
         router,
         "POST",
@@ -5056,7 +4679,6 @@ async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
             .unwrap();
     assert!(uploader.is_none());
 
-    // The lead's cabinet: nothing of the payer's route or file.
     let (status, body) = json_request(router, "GET", &request, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["billing"]["payment_route_by"], "payer", "{body}");
@@ -5077,7 +4699,6 @@ async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
         json_request(router, "GET", "/api/v1/me/lead-requests", &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
 
-    // Staff read the intake; the file is no identity document of the lead.
     let manager = app.staff("patient_manager");
     let (status, intake) = json_request(
         router,
@@ -5092,7 +4713,6 @@ async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
     assert_eq!(intake["payer_link"]["mode"], "link", "{intake}");
     assert_eq!(intake["payer_link"]["status"], "verified", "{intake}");
 
-    // The lead cannot remove the payer's file.
     let (status, _) = json_request(
         router,
         "DELETE",
@@ -5103,7 +4723,6 @@ async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The purge takes the rows without an uploader too.
     let (status, body) = json_request(
         router,
         "POST",
@@ -5125,9 +4744,6 @@ async fn the_payers_files_and_payment_route_stay_out_of_the_leads_cabinet() {
     assert_eq!(left, (0, 0, 0));
 }
 
-/// Phase 3a, D5: a parent with a cabinet login who pays gets no link; the
-/// payer's questions are a section of that parent's cabinet, with the
-/// person and identity data of the representative's row.
 #[tokio::test]
 async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     let Some(app) = test_app().await else { return };
@@ -5198,23 +4814,17 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
         .await
         .unwrap();
 
-    // No link for her: the section of her cabinet.
     let link = format!("/api/v1/leads/{child}/payer-link");
     let (status, info) = json_request(router, "GET", &link, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{info}");
     assert_eq!(info["mode"], "cabinet", "{info}");
-    // She is recorded as the paying representative (owner decision
-    // 2026-10-19): never a payer's link.
     assert_eq!(info["blocked_reason"], "payer_is_representative", "{info}");
     assert_eq!(info["can_send"], false);
     let (status, refused) = json_request(router, "POST", &link, &pm, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "payer_is_representative");
-    // Without a trigger of the enhanced check the paying parent, the
-    // contracting party, gets no payer questions (owner 2026-10-21).
     let (_, body) = json_request(router, "GET", &request, anna, None).await;
     assert!(body["payer_questionnaire"].is_null(), "{body}");
-    // A black-list citizenship requires the enhanced check: then she answers them.
     sqlx::query("UPDATE leads SET citizenships = ARRAY['DE', 'KP'] WHERE id = $1")
         .bind(child)
         .execute(pool)
@@ -5233,7 +4843,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     assert!(body["payer_questionnaire"].is_null(), "{body}");
     let (status, _) = json_request(router, "GET", &section, ben, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // Staff fill in the client's form (owner decision 2026-10-29).
     let (status, _) = json_request(router, "GET", &section, &pm, None).await;
     assert_ne!(status, StatusCode::FORBIDDEN);
 
@@ -5246,8 +4855,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     assert_eq!(body["email"], "anna.questionnaire@example.com");
     let missing = body["missing_for_submit"].as_array().unwrap();
     assert_eq!(missing[0], "privacy_ack", "{body}");
-    // The birth data are block K and the identity data staff's (QA 2026-10-10):
-    // they never hold the parent's section; the scan does.
     assert!(!missing.contains(&json!("birth_place")), "{body}");
     assert!(!missing.contains(&json!("birth_country")), "{body}");
     assert!(!missing.contains(&json!("id_document_number")), "{body}");
@@ -5284,8 +4891,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["privacy"]["acknowledged_at"].is_string(), "{body}");
-    // Her acknowledgement informs the payer (QA 2026-10-06), recorded once
-    // with her login, audited with the consent.
     let (informed_at, informed_by) = informed().await;
     assert!(informed_at.is_some());
     assert_eq!(informed_by, Some(*anna_id));
@@ -5312,7 +4917,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(informed().await, (informed_at, informed_by), "kept");
-    // A staff save that leaves the checkbox out keeps the record.
     let (status, stored) = json_request(
         router,
         "GET",
@@ -5324,8 +4928,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     assert_eq!(status, StatusCode::OK, "{stored}");
     let current = &stored["declaration"];
     let mut form = serde_json::Map::new();
-    // She is the paying representative (owner decision 2026-10-19): staff's
-    // form names her by id; her data stay her representative row's.
     assert_eq!(current["payer_kind"], "representative", "{stored}");
     for key in [
         "payer_kind",
@@ -5389,8 +4991,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     assert_eq!(audited_by, Some(*anna_id));
     assert_eq!(context["access_kind"], "guardian", "{context}");
 
-    // Her proof of funds: hers to remove, not the other parent's, and never
-    // a document of the request.
     let (status, body) = upload_file(
         router,
         &format!("{section}/funds-proof"),
@@ -5442,7 +5042,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     let (_, body) = json_request(router, "GET", &section, anna, None).await;
     assert_eq!(body["funds_proof_documents"], json!([]), "{body}");
 
-    // The representative's data are still missing: no submit yet.
     let (status, body) = json_request(
         router,
         "POST",
@@ -5462,7 +5061,6 @@ async fn a_paying_parent_answers_the_payer_questions_in_the_own_cabinet() {
     );
 }
 
-/// The follow-up blocks the cabinet shows and what each still misses.
 fn follow_up_missing(body: &Value) -> Value {
     body["follow_up"]["missing"].clone()
 }
@@ -5487,8 +5085,6 @@ async fn assert_country_preview_has_no_stored_assessment(pool: &PgPool, lead: Uu
 fn assert_neutral_country_preview(body: &Value) {
     assert_eq!(body["follow_up"]["required"], true, "{body}");
     assert_eq!(body["follow_up"]["before_submit"], true, "{body}");
-    // A list-1 country alone is level 1: F only; A, K and L open with the
-    // enhanced check (one level per lead, owner 2026-10-24).
     assert_eq!(body["follow_up"]["blocks"], json!(["F"]), "{body}");
     for key in ["pep_self", "pep_related", "sanctions_links"] {
         assert!(
@@ -5561,7 +5157,6 @@ async fn a_listed_citizenship_or_residence_previews_questions_before_submission_
         }
         assert_eq!(staff["triggers"], json!([]), "{staff}");
         assert_eq!(staff["blocks"]["F"]["open"], true, "{staff}");
-        // A, K and L wait for level 2 (one level per lead, owner 2026-10-24).
         for block in ["A", "G", "H", "I", "J", "K", "L"] {
             assert_eq!(staff["blocks"][block]["open"], false, "{staff}");
         }
@@ -5659,8 +5254,6 @@ async fn country_preview_uses_configured_lists_and_opens_legal_details_only_afte
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{corrected}");
-    // Without the knock-out the list-1 country is level 1 again: F only
-    // (one level per lead, owner 2026-10-24).
     assert_eq!(
         corrected["follow_up"]["blocks"],
         json!(["F"]),
@@ -5679,8 +5272,6 @@ async fn country_preview_blocks_first_submission_until_answers_are_complete_with
         lead_with_login(&app, "CountrySubmit", "country.first.submit@example.com").await;
     let request = format!("/api/v1/me/lead-requests/{lead}");
     fill_in_complete_request(router, lead, &patient).await;
-    // The helper's legacy fixture contains legal/birth answers; this request
-    // has not answered those additional questions yet.
     sqlx::query("UPDATE lead_gwg_declarations SET pep_self=NULL,pep_related=NULL,sanctions_links=NULL,birth_place=NULL,birth_country=NULL WHERE lead_id=$1")
         .bind(lead).execute(pool).await.unwrap();
     let (status, preview) = json_request(
@@ -5693,9 +5284,6 @@ async fn country_preview_blocks_first_submission_until_answers_are_complete_with
     .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_neutral_country_preview(&preview);
-    // A list-1 country alone stays below level 2: no source of funds, no
-    // profession or sector (block A), no birth data (K) and no legal questions
-    // (L) — only the residence (F); one level per lead, owner 2026-10-24.
     assert!(
         preview["follow_up"]["missing"].get("A").is_none(),
         "no block A without the enhanced check: {preview}"
@@ -5801,7 +5389,6 @@ async fn country_preview_blocks_first_submission_until_answers_are_complete_with
     assert_eq!(answered, 1);
     let (status, changed) = staff_change_citizenships(&app, lead, &patient, &["DE"]).await;
     assert_eq!(status, StatusCode::OK, "{changed}");
-    // F only at level 1 (one level per lead, owner 2026-10-24).
     assert_eq!(
         changed["follow_up"]["blocks"],
         json!(["F"]),
@@ -5819,7 +5406,6 @@ async fn country_preview_blocks_first_submission_until_answers_are_complete_with
             .fetch_one(pool)
             .await
             .unwrap();
-    // Staff's change counts at once: the ratchet keeps T1, inactive since then.
     assert_eq!(stored[0]["key"], "T1", "{stored}");
     assert_eq!(stored[0]["active"], false, "{stored}");
 }
@@ -5829,8 +5415,6 @@ async fn a_post_submission_country_change_counts_once_sent_with_its_answers() {
     let Some(app) = test_app().await else { return };
     let router = &app.suite.app;
     let pool = &app.suite.pool;
-    // Isolate the configured country-question gate from the separate CEO
-    // country-block policy (which already blocks RU before this middleware).
     let config = gmed_server::risk::RiskConfig {
         list_1: vec!["CA".into()],
         list_2: Vec::new(),
@@ -5856,8 +5440,6 @@ async fn a_post_submission_country_change_counts_once_sent_with_its_answers() {
     .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert_eq!(sent["follow_up"]["required"], false, "{sent}");
-    // The cabinet no longer changes the sent form (owner 2026-10-26); staff
-    // change the citizenship in the wizard.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -5870,12 +5452,8 @@ async fn a_post_submission_country_change_counts_once_sent_with_its_answers() {
     let (status, pending) = staff_change_citizenships(&app, lead, &patient, &["CA"]).await;
     assert_eq!(status, StatusCode::OK, "{pending}");
     assert_eq!(pending["follow_up"]["before_submit"], false, "{pending}");
-    // A list-1 country is level 1: the residence (F) is asked, nothing of the
-    // enhanced check (A, K, L) — one level per lead, owner 2026-10-24.
     assert_eq!(pending["follow_up"]["blocks"], json!(["F"]), "{pending}");
     let qualify = format!("/api/v1/leads/{lead}/qualify");
-    // The residence alone completes the follow-up: no source of funds, no
-    // proof, no birth data and no legal questions at level 1.
     let (status, complete) = json_request(
         router,
         "POST",
@@ -5890,7 +5468,6 @@ async fn a_post_submission_country_change_counts_once_sent_with_its_answers() {
         json!({ "F": [] }),
         "{complete}"
     );
-    // The follow-up's send carries the changed citizenship and its answers.
     let (status, sent) = json_request(
         router,
         "POST",
@@ -5943,7 +5520,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     let (status, body) = json_request(router, "POST", &follow_up_submit, &patient, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "follow_up_not_requested");
-    // No funds question before the answer who pays.
     let (status, body) = json_request(
         router,
         "POST",
@@ -5955,8 +5531,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "payer_not_declared", "{body}");
 
-    // A complete self-paying request: nothing is scored before the send, so
-    // there is nothing more to add; the extra step of 2026-10-07 is gone.
     let body = fill_in_complete_request(router, lead_id, &patient).await;
     assert_eq!(body["follow_up"]["required"], false, "{body}");
     assert!(body.get("enhanced_check").is_none(), "{body}");
@@ -5967,13 +5541,9 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     assert_eq!(body["review_notice"], true, "{body}");
     assert_eq!(body["follow_up"]["required"], false, "{body}");
 
-    // A black-list citizenship: block F appears at once — and nothing about
-    // why.
     let (status, body) = staff_change_citizenships(&app, lead_id, &patient, &["DE", "KP"]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["follow_up"]["required"], true, "{body}");
-    // Level 2 also opens the birth data (K) and the legal questions (L), owner 2026-10-09,
-    // and the source of funds (A), QA 2026-10-10.
     assert_eq!(
         body["follow_up"]["blocks"],
         json!(["A", "F", "K", "L"]),
@@ -6006,10 +5576,8 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     ] {
         assert!(!whole.contains(word), "{word}: {whole}");
     }
-    // The request itself stays sent; the base form misses nothing.
     assert_eq!(body["progress"]["missing_for_submit"], json!([]), "{body}");
 
-    // Staff ask for the source of funds (block A).
     let (status, decided) = json_request(
         router,
         "POST",
@@ -6050,7 +5618,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "follow_up_incomplete", "{refused}");
 
-    // Refused values name their key.
     for (patch, field) in [
         (json!({ "funds_source": "employment" }), "funds_source"),
         (json!({ "funds_source": "income,savings" }), "funds_source"),
@@ -6075,7 +5642,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
         assert_eq!(body["code"], "invalid_field", "{body}");
         assert_eq!(body["field"], field, "{body}");
     }
-    // What the patient knows of a payer's funds needs a third party.
     let (status, body) = json_request(
         router,
         "POST",
@@ -6087,7 +5653,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "payer_not_third_party", "{body}");
 
-    // The answers, only the changed keys; the audit names the keys only.
     let (status, body) = json_request(
         router,
         "POST",
@@ -6148,7 +5713,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
         "the same answer writes nothing"
     );
 
-    // One or more proofs, PDF, JPG or PNG.
     let (status, body) = upload_file(
         router,
         &funds_proof,
@@ -6192,9 +5756,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
         ("self_funds_proof", "finance", "self_funds_proof")
     );
 
-    // Staff read the answers and the files in "Данные от пациента"; the
-    // concierge gets none of it. The lead's statement counts as the
-    // declaration's source of funds; level 2 requires the enhanced check.
     let (status, intake) = json_request(
         router,
         "GET",
@@ -6240,8 +5801,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
         "{declaration}"
     );
 
-    // Block F answered: the follow-up goes to the manager. A citizen of the country has a
-    // reason of its own and no details to write (QA 2026-10-10).
     let (status, body) = json_request(
         router,
         "POST",
@@ -6286,11 +5845,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     .unwrap();
     assert_eq!(events, 1, "unchanged follow-up is idempotent");
 
-    // Staff ask for block A once more, though the lead filled it (QA
-    // 2026-10-24, C-8): the follow-up waits for the lead's send again — the
-    // cabinet shows the block open with nothing missing in it and no answer
-    // recorded, staff see the block as open and the assessment waits — until
-    // the lead sends the follow-up once more.
     let risk_assessment = format!("/api/v1/leads/{lead_id}/risk-assessment");
     let (status, decided) = json_request(
         router,
@@ -6336,7 +5890,6 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
         json!(["follow_up_submit"]),
         "{assessment}"
     );
-    // The lead sends again: the request is answered, the review is staff's.
     let (status, body) = json_request(router, "POST", &follow_up_submit, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["follow_up"]["answered_at"].is_string(), "{body}");
@@ -6352,13 +5905,10 @@ async fn a_black_list_citizenship_opens_follow_up_blocks_without_telling_why() {
     assert_eq!(status, StatusCode::OK, "{queue}");
     assert!(queue.to_string().contains(&lead_id.to_string()), "{queue}");
 
-    // No second send (owner 2026-10-26): a retry records nothing.
     let (status, body) = json_request(router, "POST", &submit, &patient, declared()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(audit_count(pool, "lead_portal_submit", lead_id).await, 1);
 
-    // A third party pays after all: after the send that is GMED's to enter
-    // (QA 2026-10-31, C S1-1), also while a block is open; the own source goes.
     let third_party = json!({
         "payer_kind": "third_party",
         "payer_type": "person",
@@ -6428,7 +5978,6 @@ async fn a_sister_who_pays_alone_asks_nothing_more() {
     });
     let (status, body) = json_request(router, "POST", &payer, &patient, Some(sister.clone())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The messenger number goes with the payer.
     assert_eq!(body["payer"]["messenger"], "+43 660 1234", "{body}");
     let (status, body) = json_request(
         router,
@@ -6439,11 +5988,8 @@ async fn a_sister_who_pays_alone_asks_nothing_more() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // A sister paying alone is T4 + T5 = 3 points, level 1 (contract 8): the
-    // base form asks nothing more, and after the send nothing follows up.
     assert_eq!(body["progress"]["missing_for_submit"], json!([]), "{body}");
     assert_eq!(body["follow_up"]["required"], false, "{body}");
-    // What the patient knows of her funds may still be stated.
     let (status, body) = json_request(
         router,
         "POST",
@@ -6473,7 +6019,6 @@ async fn a_sister_who_pays_alone_asks_nothing_more() {
         intake["enhanced_details"]["check_required"], false,
         "{intake}"
     );
-    // An older cabinet leaves the messenger out: it stays.
     let mut older = sister.clone();
     older.as_object_mut().unwrap().remove("messenger");
     let (status, body) = json_request(router, "POST", &payer, &patient, Some(older)).await;
@@ -6492,9 +6037,6 @@ async fn a_sister_who_pays_alone_asks_nothing_more() {
     assert_eq!(body["review_notice"], true, "{body}");
 }
 
-/// QA 2026-10-10 (C2-c): follow-up blocks the lead completed before "send to
-/// the manager" are sent with it — no second "send the details". A send while
-/// a block still misses something leaves the follow-up open.
 #[tokio::test]
 async fn sending_the_request_also_sends_follow_up_blocks_that_are_complete() {
     let Some(app) = test_app().await else { return };
@@ -6508,19 +6050,16 @@ async fn sending_the_request_also_sends_follow_up_blocks_that_are_complete() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["follow_up"]["required"], false, "{body}");
 
-    // A black-list citizenship opens A and F (K and L are answered already).
     let (status, body) = staff_change_citizenships(&app, lead_id, &patient, &["DE", "KP"]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["follow_up"]["required"], true, "{body}");
     assert!(body["follow_up"]["answered_at"].is_null(), "{body}");
 
-    // Sent again while A and F miss something: the follow-up stays open.
     let (status, body) = json_request(router, "POST", &submit, &patient, declared()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["follow_up"]["answered_at"].is_null(), "{body}");
     assert_ne!(follow_up_missing(&body)["A"], json!([]), "{body}");
 
-    // The lead completes the blocks without pressing "send the details".
     let (status, body) = json_request(
         router,
         "POST",
@@ -6559,7 +6098,6 @@ async fn sending_the_request_also_sends_follow_up_blocks_that_are_complete() {
     }
     assert!(body["follow_up"]["answered_at"].is_null(), "{body}");
 
-    // After the send the follow-up goes with its own send (owner 2026-10-26).
     let (status, body) = json_request(
         router,
         "POST",
@@ -6588,7 +6126,6 @@ async fn sending_the_request_also_sends_follow_up_blocks_that_are_complete() {
     .unwrap();
     assert_eq!(events, 1);
 
-    // Sent once more: recorded already, nothing new.
     let (status, body) = json_request(
         router,
         "POST",
@@ -6608,11 +6145,6 @@ async fn sending_the_request_also_sends_follow_up_blocks_that_are_complete() {
     assert_eq!(events, 1);
 }
 
-/// The consent form «Einverständniserklärung zur Datenübermittlung» prints its
-/// boxes empty (owner 2026-10-11); with an electronic signature nobody could
-/// tick them. The lead chooses the options in the cabinet (2026-10-12): only
-/// the person, every save kept; the generated form records the newest choice,
-/// which an electronic signature then needs.
 #[tokio::test]
 async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choice() {
     let Some(app) = test_app().await else { return };
@@ -6642,8 +6174,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
         "channel_telegram": false
     });
 
-    // An empty or partial "choice" is no consent (QA 2026-10-12, A2-02): the
-    // three consents the service runs on are part of every saved choice.
     for partial in [
         json!({}),
         json!({ "agency_processing": true, "doctors_to_agency": true, "channel_email": true }),
@@ -6667,7 +6197,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
             .unwrap();
     assert_eq!(saved_rows, 0, "a refused choice is not saved");
 
-    // Nothing is chosen in advance.
     let (status, list) =
         json_request(router, "GET", "/api/v1/me/lead-requests", &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
@@ -6675,7 +6204,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
     assert_eq!(form["version"], "2026-10-12", "{form}");
     assert_eq!(form["choices"], Value::Null, "{form}");
 
-    // Staff record the person's choice only with how it was given (owner 2026-10-29).
     let (status, body) = json_request(
         router,
         "POST",
@@ -6686,7 +6214,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "consent_recorded_how_required", "{body}");
-    // Outdated texts and unknown options are refused.
     let (status, body) = json_request(
         router,
         "POST",
@@ -6735,11 +6262,9 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
     let (_, list) = json_request(router, "GET", "/api/v1/me/lead-requests", &patient, None).await;
     assert_eq!(list["requests"][0]["consent_form"]["choices"], choices);
 
-    // A trusted contact is not automatically a consent recipient.
     sqlx::query("UPDATE leads SET trusted_contacts = $2 WHERE id = $1")
         .bind(lead_id).bind(json!([{ "id": Uuid::new_v4(), "name": "Unchosen Trusted Contact", "relation": "friend", "email": "unchosen@example.com" }]))
         .execute(pool).await.unwrap();
-    // The generated form records the newest choice.
     let (status, generated) = json_request(
         router,
         "POST",
@@ -6777,8 +6302,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
     );
     assert_eq!(recorded["choices"], choices, "{recorded}");
     assert_eq!(recorded["source"], "lead_portal");
-    // Who chose: the lead's own login, named as the person of the form, who
-    // then has to sign it (QA 2026-10-12).
     assert_eq!(recorded["access_kind"], "self", "{recorded}");
     assert_eq!(recorded["chosen_by"], json!(user_id), "{recorded}");
     assert_eq!(recorded["chosen_by_name"], "Clara Portal", "{recorded}");
@@ -6789,8 +6312,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
         "{recorded}"
     );
 
-    // A changed choice must close open invitations, including a worker lease,
-    // without changing already completed evidence.
     let mut signature_requests = Vec::new();
     for initial_status in [
         "pending",
@@ -6800,7 +6321,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
         "completed",
     ] {
         let source = Uuid::new_v4();
-        // Separate source versions keep the one-active-request constraint valid.
         sqlx::query(
             r#"INSERT INTO documents
             (id, version_root_document_id, lead_id, auto_name, art, category, status,
@@ -6843,7 +6363,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
                 .unwrap();
         signature_requests.push((initial_status, request, lease, before));
     }
-    // A new choice is a new record; the older one stays.
     let mut changed = choices.clone();
     changed["channel_email"] = json!(true);
     let (status, saved) = json_request(
@@ -6879,7 +6398,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
         assert_eq!(after["close_reason"], "consent_choice_changed");
         assert!(after["lease_token"].is_null(), "{initial_status}: {after}");
         assert!(after["lease_until"].is_null(), "{initial_status}: {after}");
-        // A worker that captured the old lease cannot promote stale evidence.
         let stale_publish = sqlx::query(
             "UPDATE document_signature_requests SET status='completed' WHERE id=$1 AND lease_token=$2",
         ).bind(request).bind(lease).execute(pool).await.unwrap();
@@ -6893,8 +6411,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
             .unwrap();
     assert!(marker["at"].is_string(), "{marker}");
 
-    // The form generated before shows the older choice: no electronic
-    // signature for it any more.
     let (status, state) = json_request(
         router,
         "GET",
@@ -6910,7 +6426,6 @@ async fn the_lead_chooses_the_consent_form_options_and_the_form_records_the_choi
     );
 }
 
-/// The text of a stored PDF, whitespace collapsed (layout line breaks).
 async fn document_pdf_text(app: &axum::Router, document_id: Uuid, bearer: &str) -> String {
     let request = Request::builder()
         .method("GET")
@@ -6930,11 +6445,6 @@ async fn document_pdf_text(app: &axum::Router, document_id: Uuid, bearer: &str) 
         .join(" ")
 }
 
-/// QA 2026-10-12, A2-06: for a minor the parent chooses the consent options
-/// for the child in the cabinet. The wizard's form is the child's form — the
-/// parents declare and sign, the child is the data subject —, it names the
-/// parent who chose, and that parent is suggested first. The adult forms in
-/// the child's name are refused.
 #[tokio::test]
 async fn a_minor_leads_consent_form_is_the_childs_and_names_the_parent_who_chose() {
     let Some(app) = test_app().await else { return };
@@ -6979,7 +6489,6 @@ async fn a_minor_leads_consent_form_is_the_childs_and_names_the_parent_who_chose
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let child: Uuid = created["id"].as_str().unwrap().parse().unwrap();
-    // The father gets the login and chooses.
     let (status, issued) = json_request(
         router,
         "POST",
@@ -7031,7 +6540,6 @@ async fn a_minor_leads_consent_form_is_the_childs_and_names_the_parent_who_chose
     assert_eq!(access_kind, "guardian");
     assert_eq!(chosen_by, Some(guardian));
 
-    // The adult forms in the child's name are refused.
     for template in ["privacy_consents", "confidentiality_release"] {
         let (status, body) = json_request(
             router,
@@ -7049,7 +6557,6 @@ async fn a_minor_leads_consent_form_is_the_childs_and_names_the_parent_who_chose
         assert_eq!(body["error"], "minor_consent_form_required", "{body}");
     }
 
-    // The child's form: both parents declare, the father who chose first.
     let (status, generated) = json_request(
         router,
         "POST",
@@ -7098,13 +6605,10 @@ async fn a_minor_leads_consent_form_is_the_childs_and_names_the_parent_who_chose
     assert!(!text.contains("Kundenkabinett"), "{text}");
     assert!(text.contains("[x] E-mail"), "{text}");
     assert!(text.contains("[ ] WhatsApp-Messenger"), "{text}");
-    // Trusted contacts are not recipients of an explicit consent choice;
-    // the parent left the named-recipient option unticked.
     assert!(!text.contains("Oma Beispiel"), "{text}");
     assert!(!text.contains("Ich, Mia"), "{text}");
     assert!(!text.contains("meine eigene Auswahl"), "{text}");
 
-    // The parent who chose is suggested first and must sign.
     let (status, state) = json_request(
         router,
         "GET",
@@ -7129,7 +6633,6 @@ async fn a_minor_leads_consent_form_is_the_childs_and_names_the_parent_who_chose
     );
 }
 
-/// Saves a consent choice through the cabinet.
 async fn choose(
     app: &axum::Router,
     lead_id: Uuid,
@@ -7159,9 +6662,6 @@ async fn the_minor_access_notification_is_sent_once_for_parallel_reads() {
         .await
         .unwrap();
 
-    // Hold inserts until both readers reach their notification attempt.
-    // The old check-then-insert implementation lets both pass NOT EXISTS;
-    // the locked implementation lets one insert while the other waits on it.
     let mut gate = pool.begin().await.unwrap();
     let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *gate)
@@ -7237,13 +6737,6 @@ async fn the_minor_access_notification_is_sent_once_for_parallel_reads() {
     assert_eq!(repeated, count, "a later retry creates no further notices");
 }
 
-/// QA 2026-10-12, A3-01: a minor's own login (made while the lead had no date
-/// of birth) is closed once staff set a date under 18 — since 2026-10-12
-/// (owner) before a parent has access too: it reaches nothing of the request,
-/// read or write, with a neutral 403; staff issue it no password and are told
-/// to give the parents access. Only a parent's choice counts for the child's form —
-/// a choice the child's login saved before is ignored and never shown as the
-/// parent's. A corrected date of birth opens the login again.
 #[tokio::test]
 async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     let Some(app) = test_app().await else { return };
@@ -7263,7 +6756,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
         "channel_telegram": true
     });
     let request = format!("/api/v1/me/lead-requests/{lead_id}");
-    // While nothing says the lead is a minor, the own login chooses.
     let recipients = json!([{
         "name": "Praxis Dr. Beispiel",
         "relation": "family_doctor",
@@ -7302,7 +6794,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     assert_eq!(status, StatusCode::OK, "{intake}");
     assert_eq!(intake["consent_form"]["recipients"], recipients, "{intake}");
 
-    // Staff set a date of birth under 18 and name the mother.
     let mother = Uuid::new_v4();
     let (status, body) = json_request(
         router,
@@ -7323,9 +6814,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Even before any parent has access the own login reaches nothing
-    // (owner 2026-10-12), and staff are told once to issue the parents'
-    // access.
     let notices = || async move {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM user_notifications
@@ -7349,7 +6837,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     json_request(router, "GET", "/api/v1/me/lead-requests", &child, None).await;
     assert_eq!(notices().await, told, "told once");
 
-    // The mother gets her access: the child's own login closes.
     let (status, issued) = json_request(
         router,
         "POST",
@@ -7413,7 +6900,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
         .unwrap();
     assert!(active, "restricted, not switched off");
 
-    // Staff see it and issue the child no password.
     let (status, account) = json_request(
         router,
         "GET",
@@ -7444,7 +6930,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     .await;
     assert_eq!(intake["own_login_closed"], true, "{intake}");
 
-    // The mother sees no choice of the child as hers, and chooses herself.
     let (status, own) = json_request(router, "GET", &request, &parent, None).await;
     assert_eq!(status, StatusCode::OK, "{own}");
     assert_eq!(own["access_kind"], "guardian");
@@ -7482,7 +6967,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     );
     assert_eq!(form["version"], "2026-10-12", "{form}");
     assert!(chrono::DateTime::parse_from_rfc3339(form["chosen_at"].as_str().unwrap()).is_ok());
-    // A child's choice stored later (as before the rule) still never counts.
     sqlx::query(
         r#"INSERT INTO consent_form_choices
                (template_id, lead_id, choices, chosen_by, access_kind, source, language, text_version)
@@ -7498,7 +6982,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     assert_eq!(own["consent_form"]["choices"], mine, "{own}");
     assert_eq!(own["consent_form"]["chosen_by_me"], true, "{own}");
 
-    // The child's form records the mother's choice and is signed by her.
     let (status, generated) = json_request(
         router,
         "POST",
@@ -7538,8 +7021,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     assert_eq!(status, StatusCode::OK, "{state}");
     assert_eq!(state["ineligible_reason"], Value::Null, "{state}");
 
-    // A changed custody makes the next version the other variant of the same
-    // form, not a second form beside it (QA 2026-10-12, round 3).
     let (status, version) = json_request(
         router,
         "POST",
@@ -7565,7 +7046,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     assert_eq!(root, Some(document_id));
     assert_eq!(replaces, Some(document_id));
 
-    // Revoking the mother's access does not reopen the child's login.
     let (status, body) = json_request(
         router,
         "POST",
@@ -7578,7 +7058,6 @@ async fn a_minors_own_login_is_closed_while_the_parents_have_access() {
     let (_, list) = json_request(router, "GET", "/api/v1/me/lead-requests", &child, None).await;
     assert_eq!(list["own_access_closed"], true, "{list}");
 
-    // A corrected date of birth opens it again.
     let (status, body) = json_request(
         router,
         "POST",
@@ -7621,8 +7100,6 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
     assert_eq!(snapshot(app.suite.pool.clone()).await, before);
     let request = format!("/api/v1/me/lead-requests/{lead}");
 
-    // The sent base form is read-only (owner 2026-10-26): every part of it
-    // answers 409 `request_already_sent` and keeps the stored answer.
     for (part, body) in [
         ("personal-data", json!({ "city": "Bonn" })),
         (
@@ -7670,7 +7147,6 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
         .await
         .unwrap();
     assert_eq!(city.as_deref(), Some("Berlin"));
-    // A copy of the identity document only while GMED refused one or asks a block.
     let (status, body) = upload_file(
         &app.suite.app,
         &format!("{request}/identity-document"),
@@ -7682,7 +7158,6 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "request_already_sent", "{body}");
-    // Withdrawing a decision stays open: no disclosure to anybody.
     let (status, body) = json_request(
         &app.suite.app,
         "POST",
@@ -7696,8 +7171,6 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // «Dokumente nachreichen»: medical documents are added without a new
-    // send, staff get one notice per batch, the files stay with the request.
     let (status, added) = upload(
         &app.suite.app,
         &format!("{request}/documents"),
@@ -7755,13 +7228,11 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "request_already_sent", "{body}");
 
-    // No second send: a retry changes nothing.
     let (status, resent) = json_request(&app.suite.app, "POST", &path, &patient, declared()).await;
     assert_eq!(status, StatusCode::OK, "{resent}");
     let after = snapshot(app.suite.pool.clone()).await;
     assert_eq!((after.0, after.1, after.2), (before.0, before.1, before.2));
 
-    // A consent can always be withdrawn.
     let (status, body) = json_request(
         &app.suite.app,
         "POST",
@@ -7771,9 +7242,6 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Owner 2026-11-10: the cabinet offers this withdrawal after the send too,
-    // as the consent text promises. The record stays, with the time of the
-    // withdrawal; the cabinet then shows the consent as not given.
     assert_eq!(body["revoked"], true, "{body}");
     let (withdrawn, kept): (i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE revoked_at IS NOT NULL), count(*) FROM consent_records \
@@ -7800,7 +7268,6 @@ async fn a_sent_request_is_read_only_but_takes_added_documents_and_withdrawals()
         shown["consents"]["health_data_processing"]["given_at"].is_null(),
         "{shown}"
     );
-    // A second withdrawal finds nothing to withdraw.
     let (_, again) = json_request(
         &app.suite.app,
         "POST",
@@ -7826,7 +7293,6 @@ async fn guardian_identity_age_and_reactivation_boundaries_are_enforced() {
             {"id": father,"name":"Ben Guardian","relation":"father","email":"ben.boundaries@example.com","birth_date":"1980-02-02"}
         ])).execute(pool).await.unwrap();
     let issue_path = format!("/api/v1/leads/{lead}/portal-guardians");
-    // First notification, then an actual access revoke must allow one new notice.
     json_request(router, "GET", "/api/v1/me/lead-requests", &child, None).await;
     let notices: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM user_notifications WHERE entity_id=$1 AND kind='lead_portal_minor'",
@@ -7895,8 +7361,6 @@ async fn guardian_identity_age_and_reactivation_boundaries_are_enforced() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
-    // The child is of age: the parent no longer reads the request either, and
-    // the cabinet learns why (QA 2026-10-23: it still listed the request).
     let (status, list) =
         json_request(router, "GET", "/api/v1/me/lead-requests", &parent, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
@@ -7916,8 +7380,6 @@ async fn guardian_identity_age_and_reactivation_boundaries_are_enforced() {
         .execute(pool)
         .await
         .unwrap();
-    // A converted lead: the parent's access lives on the patient record, so
-    // revoking the request access alone is refused (H6, 2026-10-20).
     let converted_to: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
            VALUES ($1, 'Kira', 'Guardian-Revoke', DATE '2015-01-01', 'female', $2) RETURNING id"#,
@@ -7997,7 +7459,6 @@ async fn guardian_identity_age_and_reactivation_boundaries_are_enforced() {
         None,
     )
     .await;
-    // An IT disable/update after the revoke makes staff reactivation mandatory.
     sqlx::query("UPDATE users SET is_active=false, updated_at=clock_timestamp() WHERE id=$1")
         .bind(user)
         .execute(pool)
@@ -8043,7 +7504,6 @@ async fn concurrent_uploads_respect_the_locked_thirty_document_limit() {
     for index in 0..2 {
         let router = app.suite.app.clone();
         let patient = patient.clone();
-        // Two different files: the same one twice is a duplicate (owner 2026-10-24).
         let bytes = format!("%PDF-1.4\n% concurrent upload {index}\n%%EOF\n").into_bytes();
         uploads.push(tokio::spawn(async move {
             upload(
@@ -8221,9 +7681,6 @@ async fn rejected_minor_birth_date_notifies_staff_once_without_persisting_it() {
     assert_eq!(dob, "1990-01-01");
 }
 
-/// Wait for the HTTP transaction to reach the row lock held by the test.
-/// Use blocker identity: pg_stat_activity truncates long query text before its
-/// trailing FOR UPDATE clause. No timing assumptions about Tokio scheduling.
 async fn wait_for_cabinet_lead_lock(pool: &PgPool, blocker_pid: i32) {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
@@ -8282,15 +7739,12 @@ async fn consent_choice_after_waiting_for_submission_is_refused() {
         }))).await
     });
     wait_for_cabinet_lead_lock(pool, blocker_pid).await;
-    // A concurrent submission finishes after the choice transaction started.
     sqlx::query("UPDATE leads SET portal_submitted_at=clock_timestamp() WHERE id=$1")
         .bind(lead)
         .execute(&mut *sending)
         .await
         .unwrap();
     sending.commit().await.unwrap();
-    // The choice is judged after the lock: the request is sent by then, and
-    // a new choice after the send is refused (owner 2026-10-26).
     let (status, body) = choice.await.unwrap();
     assert_sent_lock(status, &body);
 }
@@ -8311,10 +7765,6 @@ async fn follow_up_after_waiting_for_an_edit_consumes_that_edit_once() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Setup writes are unrelated to the lock-order regression. Keep their
-    // values and files, but give only their timestamps a fixed past baseline:
-    // Docker's wall clock can jump backwards between these setup requests.
-    // The new statements marker and the API's answer below remain untouched.
     sqlx::query(
         "UPDATE leads l SET portal_field_updates = COALESCE(
             (SELECT jsonb_object_agg(f.key, jsonb_set(f.value, '{at}',
@@ -8427,8 +7877,6 @@ async fn representative_follow_up_tracks_files_and_requires_current_inquiry_cons
     )
     .await;
     assert_sent_lock(status, &body);
-    // After the send the cabinet answers who acts for the lead only while staff
-    // request block G (owner 2026-10-26: the sent form is read-only).
     sqlx::query("UPDATE lead_risk_assessments SET requested_blocks=ARRAY['G'], follow_up_answered_at=NULL WHERE lead_id=$1")
         .bind(lead).execute(&app.suite.pool).await.unwrap();
     let (status, body) = json_request(
@@ -8478,14 +7926,12 @@ async fn representative_follow_up_tracks_files_and_requires_current_inquiry_cons
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Staff explicitly requested G; it remains open after the answer is complete.
     sqlx::query("UPDATE lead_risk_assessments SET requested_blocks=ARRAY['G'], follow_up_answered_at=NULL WHERE lead_id=$1")
         .bind(lead).execute(pool).await.unwrap();
     let (status, body) = json_request(router, "POST", &send, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["follow_up"]["changed_since_answer"], false, "{body}");
     let answered_at = body["follow_up"]["answered_at"].clone();
-    // Removing required evidence must reopen the answer, and cannot pass as an unchanged retry.
     let (status, body) = json_request(
         router,
         "DELETE",
@@ -8505,8 +7951,6 @@ async fn representative_follow_up_tracks_files_and_requires_current_inquiry_cons
             .unwrap()
             .contains(&json!("agent_authority_upload"))
     );
-    // The same missing state must be rejected even without a newer portal timestamp
-    // (for example, staff discover that existing evidence no longer satisfies the request).
     sqlx::query(
         "UPDATE lead_risk_assessments SET follow_up_answered_at=clock_timestamp() WHERE lead_id=$1",
     )
@@ -8553,10 +7997,6 @@ async fn representative_follow_up_tracks_files_and_requires_current_inquiry_cons
     );
 }
 
-/// Staff fill in the client's cabinet form from the wizard (owner decision
-/// 2026-10-29): every form step, also after the send, marked as staff's,
-/// a consent the client gave them with how it was given; only staff who edit
-/// leads come in.
 #[tokio::test]
 async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() {
     let Some(app) = test_app().await else { return };
@@ -8569,7 +8009,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
 
     let (status, view) = json_request(router, "GET", &base, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    // Staff read the wording the client agrees to (live test 2026-10-30).
     assert!(
         view["consents"]["lead_inquiry_processing"]["texts"]["de"].is_string(),
         "{view}"
@@ -8594,8 +8033,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     .unwrap();
     assert_eq!(kind.as_deref(), Some("staff"));
 
-    // Staff record a consent the client gave them, saying how (owner
-    // decision 2026-10-29); it counts for the client's own login too.
     let consent = |how: Option<&str>| {
         let mut body = json!({"purpose": "lead_inquiry_processing", "version": "2026-10-03", "language": "de"});
         if let Some(how) = how {
@@ -8636,7 +8073,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
         view["consents"]["lead_inquiry_processing"]["given_at"].is_string(),
         "{view}"
     );
-    // The client's withdrawal ends it.
     let (status, _) = json_request(
         router,
         "POST",
@@ -8651,8 +8087,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
         view["consents"]["lead_inquiry_processing"]["given_at"].is_null(),
         "{view}"
     );
-    // A consent the client gives in the own login is the request's consent
-    // for staff filling the form too (QA 2026-11-10).
     let (status, given) = json_request(
         router,
         "POST",
@@ -8677,7 +8111,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The consent form options the client named, recorded by staff with how.
     let choices =
         json!({"agency_processing": true, "doctors_to_agency": true, "data_system": true});
     let (status, refused) = choose(router, lead, &pm, &choices).await;
@@ -8707,9 +8140,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
         ("staff_recorded", "staff", Some("paper"))
     );
 
-    // Staff upload the client's identity scan once the client agreed again;
-    // the file is marked as theirs (owner 2026-10-29: not only a
-    // representative's files).
     let (status, body) = json_request(
         router,
         "POST",
@@ -8737,8 +8167,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     .await
     .unwrap();
     assert_eq!(uploaded, ("identity".to_owned(), "staff".to_owned()));
-    // Its document names GMED staff as the source, not the patient portal
-    // (owner 2026-10-30: the patient card said «Портал пациента»).
     let source: (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT d.source_person, d.ursprung FROM documents d JOIN lead_portal_uploads u ON u.document_id = d.id WHERE u.lead_id = $1 AND u.kind = 'identity'",
     )
@@ -8751,8 +8179,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
         (Some("gmed_staff".to_owned()), Some("gmed_staff".to_owned()))
     );
 
-    // The consent that GMED contacts the payer: staff record it with how
-    // the client gave it, like the other consents (owner 2026-10-30).
     let payer = |how: Option<&str>| {
         let mut body = json!({
             "payer_kind": "third_party",
@@ -8806,7 +8232,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
         recorded,
         (Some("phone".to_owned()), Some("Anruf 30.10.".to_owned()))
     );
-    // A later save of the same payer keeps the consent without a new record.
     let (status, body) = json_request(
         router,
         "POST",
@@ -8817,7 +8242,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Staff see afterwards how the client gave each consent (owner 2026-10-29).
     let (status, intake) = json_request(
         router,
         "GET",
@@ -8839,10 +8263,8 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
         "{intake}"
     );
     assert_eq!(intake["consent_form"]["recorded_how"], "paper", "{intake}");
-    // And who entered each part of the client's form: staff, not the patient.
     assert_eq!(intake["marker_kinds"]["first_name"], "staff", "{intake}");
 
-    // Staff send for the client only saying how the client confirmed it.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -8854,7 +8276,6 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "consent_recorded_how_required");
 
-    // After the send the form is closed for the client, open for staff.
     sqlx::query("UPDATE leads SET portal_submitted_at = now() WHERE id = $1")
         .bind(lead)
         .execute(pool)
@@ -8878,11 +8299,8 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Staff's own correction is no change the client still has to send.
     assert_eq!(body["changed_since_submit"], false, "{body}");
 
-    // The follow-up's own send asks staff how the client confirmed the
-    // answers too (owner 2026-10-30), before anything else is judged.
     let follow_up = format!("{base}/follow-up/submit");
     let (status, refused) = json_request(router, "POST", &follow_up, &pm, None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
@@ -8901,13 +8319,11 @@ async fn staff_fill_in_the_cabinet_form_and_record_the_consents_given_to_them() 
     );
 }
 
-/// An explicit decision fixture; the production UI never presets these answers.
 fn confirmed_disclosure(persons: Value, allow: bool) -> Value {
     json!({ "persons":persons, "allow_disclosure":allow, "consent_given":allow,
         "version":"2026-10-14", "language":"de" })
 }
 
-/// A trusted person with one scope code (owner 2026-10-19).
 fn disclosure_person(name: &str, scope_code: &str) -> Value {
     json!({ "name":name, "relation":"friend", "phone":"+49 30 5550100",
         "birth_date":"1970-05-06", "scope_codes":[scope_code] })
@@ -8948,9 +8364,6 @@ fn assert_disclosure_receipt(receipt: &Value, allow: bool, chooser: Uuid, kind: 
     );
 }
 
-/// Staff correct a person the patient named or remove them on the patient's
-/// withdrawal (owner decision 2026-10-29); who is named and the scope stay the
-/// patient's, and each correction is a new consent choice with its reason.
 #[tokio::test]
 async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     let Some(app) = test_app().await else { return };
@@ -8971,7 +8384,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     let first = format!("/api/v1/leads/{lead}/trusted-persons/0");
     let correct = |base: &Value, person: Value, reason: &str| json!({ "base": base, "person": person, "reason": reason });
 
-    // The scope stays the patient's.
     let mut wider = max.clone();
     wider["scope_codes"] = json!(["all"]);
     let (status, refused) = json_request(
@@ -8984,7 +8396,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "trusted_person_scope_patient_only");
-    // A reason is required.
     let mut fixed = max.clone();
     fixed["phone"] = json!("+49 30 5550199");
     let (status, refused) = json_request(
@@ -8997,7 +8408,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "correction_reason_required");
-    // The patient may not use it.
     let (status, _) = json_request(
         router,
         "POST",
@@ -9018,7 +8428,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     .await;
     assert_eq!(status, StatusCode::OK, "{corrected}");
     assert_eq!(corrected["trusted_persons"][0]["phone"], "+49 30 5550199");
-    // A stale base is refused.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -9029,7 +8438,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "trusted_person_changed");
-    // The newest choice prints the corrected person; the patient's choice stays.
     type Newest = (String, Value, Value, Option<String>, Option<Uuid>);
     let newest = || async {
         sqlx::query_as::<_, Newest>(
@@ -9048,7 +8456,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     assert_eq!(reason.as_deref(), Some("Patient rief an: neue Nummer"));
     assert_ne!(chooser, None);
 
-    // Olga is removed on the patient's withdrawal; Max is still named.
     let (status, removed) = json_request(
         router,
         "POST",
@@ -9062,7 +8469,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     let (_, recipients, choices, _, _) = newest().await;
     assert_eq!(recipients.as_array().map(Vec::len), Some(1), "{recipients}");
     assert_eq!(choices["named_recipients"], true);
-    // Nobody left: no disclosure at all.
     let max_now = removed["trusted_persons"][0].clone();
     let (status, body) = json_request(
         router,
@@ -9078,9 +8484,6 @@ async fn staff_correct_or_remove_a_trusted_person_but_never_widen_the_choice() {
     assert_eq!(choices["named_recipients"], false, "{choices}");
 }
 
-/// A person named with citizenships (client decision 2026-11-02) can be
-/// corrected and withdrawn by staff: the base is compared as normalized
-/// persons, and the citizenships stay unless staff change them (QA round 14).
 #[tokio::test]
 async fn staff_correct_and_withdraw_a_trusted_person_with_citizenships() {
     let Some(app) = test_app().await else { return };
@@ -9105,7 +8508,6 @@ async fn staff_correct_and_withdraw_a_trusted_person_with_citizenships() {
     let first = format!("/api/v1/leads/{lead}/trusted-persons/0");
     let correct = |base: &Value, person: Value, reason: &str| json!({ "base": base, "person": person, "reason": reason });
 
-    // Without the citizenships the loaded copy is not the stored person.
     let mut without = oma.clone();
     without.as_object_mut().unwrap().remove("citizenships");
     let (status, refused) = json_request(
@@ -9119,7 +8521,6 @@ async fn staff_correct_and_withdraw_a_trusted_person_with_citizenships() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "trusted_person_changed");
 
-    // A copy that differs only in letter case and spacing is the same person.
     let mut loose = oma.clone();
     loose["citizenships"] = json!(["kz", " de "]);
     loose["name"] = json!(" Oma  Mehrstaat ");
@@ -9153,7 +8554,6 @@ async fn staff_correct_and_withdraw_a_trusted_person_with_citizenships() {
         "{recipients}"
     );
 
-    // Staff may change the citizenships too.
     let mut changed = fixed.clone();
     changed["citizenships"] = json!(["KZ"]);
     let (status, corrected) = json_request(
@@ -9174,7 +8574,6 @@ async fn staff_correct_and_withdraw_a_trusted_person_with_citizenships() {
         json!(["KZ"])
     );
 
-    // The withdrawal is recorded.
     let (status, removed) = json_request(
         router,
         "POST",
@@ -9208,7 +8607,6 @@ async fn patient_form_disclosure_matches_the_cabinet_and_consent_and_rejects_sta
         { "name": "Max Named", "relation": "friend", "phone": "+49 30 5550102", "birth_date": "1970-05-06", "scope_codes": ["financial"] },
         { "name": "Olga Named", "relation": "relative", "phone": "+49 151 000000", "birth_date": "1955-07-08", "scope_codes": ["medical", "organisational"] }
     ]);
-    // The contact is a phone number or an e-mail address, nothing else (QA 2026-10-22).
     let (status, refused) = save_disclosure(
         router,
         lead,
@@ -9266,16 +8664,12 @@ async fn patient_form_disclosure_matches_the_cabinet_and_consent_and_rejects_sta
                 );
             }
         }
-        // Date of birth, the phone the person calls from and the scope in
-        // words right with each person (owner 2026-10-26).
         for scope in [
             "geb. 06.05.1970, Tel. +49 30 5550102; Umfang der Auskunft: finanzielle Informationen",
             "geb. 08.07.1955, Tel. +49 151 000000; Umfang der Auskunft: medizinische und organisatorische Informationen",
         ] {
             assert!(text.contains(scope), "{scope}: {text}");
         }
-        // Anlage 1 names the persons once, under item 4 (c184f570); the
-        // patient form keeps its Ja/Nein question.
         let ticked = if template == "privacy_consents" {
             "[x] dass meine personenbezogenen und medizinischen Daten an folgende Personen"
         } else {
@@ -9294,7 +8688,6 @@ async fn patient_form_disclosure_matches_the_cabinet_and_consent_and_rejects_sta
         source_context,signers,provider_account,test_mode,status,level,minimum_level)
         VALUES($1,$2,$3,$4,'{}','[]','trusted-persons-test',true,'pending','QES','QES')"#)
         .bind(invitation).bind(form).bind(app.patient_manager_id).bind("a".repeat(64)).execute(pool).await.unwrap();
-    // After the send an option can only be withdrawn (owner 2026-10-26).
     let mut channel_change = choices.clone();
     channel_change["channel_email"] = json!(false);
     let (status, changed) = choose(router, lead, &patient, &channel_change).await;
@@ -9318,7 +8711,6 @@ async fn patient_form_disclosure_matches_the_cabinet_and_consent_and_rejects_sta
         pending, "pending",
         "channel edits must preserve this invitation"
     );
-    // After the send a person can only be removed (a withdrawal); a new one is refused.
     let (status, refused) = save_disclosure(
         router,
         lead,
@@ -9422,7 +8814,6 @@ async fn trusted_persons_require_an_explicit_decision_consent_and_a_scope_for_ea
         json!([{ "name":"Max","relation":"friend","contact":"x".repeat(121),"scope_codes":["organisational"] }]),
         json!([{ "name":"Max","relation":"friend" }]),
         json!([{ "name":"Max","relation":"friend","scope_codes":[] }]),
-        // A legacy free text alone is asked again (owner 2026-10-19).
         json!([{ "name":"Max","relation":"friend","scope":"medizin" }]),
         json!(vec![disclosure_person("Max", "organisational"); 6]),
     ] {
@@ -9446,8 +8837,6 @@ async fn trusted_persons_require_an_explicit_decision_consent_and_a_scope_for_ea
         assert_eq!(body["code"], "invalid_field", "{body}");
         assert_eq!(body["field"], "scope_codes", "{body}");
     }
-    // A person named since 2026-10-26 (owner): the phone number they call
-    // from, and the date of birth unless an institution.
     for (person, field) in [
         (
             json!({ "name":"Max","relation":"friend","birth_date":"1970-05-06","scope_codes":["all"] }),
@@ -9544,7 +8933,6 @@ async fn trusted_persons_require_an_explicit_decision_consent_and_a_scope_for_ea
             .await
             .unwrap();
     assert_eq!(rows, 0, "refusals create no decision receipt");
-    // An institution needs the phone, but has no date of birth.
     let cleaned = json!([
         { "name":"Max Muster","relation":"friend","phone":"+49 30 5550104","birth_date":"1970-05-06",
           "scope_codes":["medical","financial"] },
@@ -9610,8 +8998,6 @@ async fn trusted_persons_require_an_explicit_decision_consent_and_a_scope_for_ea
     assert_eq!(status, StatusCode::OK, "{staff}");
     assert_eq!(staff["trusted_persons"], cleaned, "{staff}");
     assert_eq!(staff["disclosure"], body["disclosure"], "{staff}");
-    // A person saved before 2026-10-26 keeps the legacy contact while it is
-    // unchanged; edited, it needs the phone and the date of birth.
     let legacy = json!([{ "name":"Oma Legacy","relation":"relative","contact":"oma@example.test",
         "scope_codes":["medical"] }]);
     sqlx::query("UPDATE leads SET portal_trusted_persons=$2 WHERE id=$1")
@@ -9653,7 +9039,6 @@ async fn trusted_persons_require_an_explicit_decision_consent_and_a_scope_for_ea
         confirmed_disclosure(json!([]), false),
     )
     .await;
-    // Staff record the client's decision only with how it was given (owner 2026-10-29).
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "consent_recorded_how_required", "{body}");
     let (minor, _, child) = lead_with_login(&app, "Mia", "mia.disclosure@example.com").await;
@@ -9812,7 +9197,6 @@ async fn a_no_disclosure_decision_preserves_core_flags_and_invalidates_old_invit
     let mut expected = chosen;
     expected["named_recipients"] = json!(false);
     assert_eq!(body["consent_form"]["choices"], expected, "{body}");
-    // A withdrawal after the send needs no new send (owner 2026-10-26).
     assert_eq!(body["changed_since_submit"], false, "{body}");
     let unchanged: Value =
         sqlx::query_scalar("SELECT to_jsonb(c) FROM consent_form_choices c WHERE id=$1")
@@ -10102,7 +9486,6 @@ async fn trusted_persons_backfill_uses_the_latest_eligible_choice_without_revivi
         "data_system": true, "named_recipients": false });
     let valid = json!([{ "name": "Oma Valid", "relation": "relative" }]);
     let ignored = json!([{ "name": "Ignored Child Choice", "relation": "friend" }]);
-    // The raw rows model the existing installation, before the new list column.
     for (lead, chooser, kind, choices, recipients) in [
         (adult, adult_login, "self", named.clone(), valid.clone()),
         (minor, minor_login, "self", named.clone(), ignored.clone()),
@@ -10117,7 +9500,6 @@ async fn trusted_persons_backfill_uses_the_latest_eligible_choice_without_revivi
                VALUES ('privacy_consents',$1,$2,$3,$4,'lead_portal','de','2026-10-12',$5)"#,
         ).bind(lead).bind(choices).bind(chooser).bind(kind).bind(recipients).execute(pool).await.unwrap();
     }
-    // Execute the actual migration, not a copy of its selection query.
     for _ in 0..2 {
         sqlx::raw_sql(include_str!(
             "../../../migrations/20261014120000_lead_portal_trusted_persons.sql"
@@ -10189,21 +9571,15 @@ async fn minor_with_father(
     (created["id"].as_str().unwrap().parse().unwrap(), contact)
 }
 
-/// Staff report 2026-10-19: the father already had a login and the child's
-/// request named him with his patronymic; his cabinet showed no request.
-/// Owner decision: a parent's existing login gets the child's request by
-/// itself, with no new password; an access staff revoked stays revoked.
 #[tokio::test]
 async fn a_parent_who_already_has_a_login_gets_the_childs_request_by_itself() {
     let Some(app) = test_app().await else { return };
     let router = &app.suite.app;
     let pool = &app.suite.pool;
     let pm = app.staff("patient_manager");
-    // The login is named "Ioann Portal".
     let (_, father, father_bearer) =
         lead_with_login(&app, "Ioann", "ioann.autolink@example.com").await;
 
-    // A request created for the child links the login at once.
     let (child, contact) = minor_with_father(
         &app,
         "Adolf",
@@ -10242,7 +9618,6 @@ async fn a_parent_who_already_has_a_login_gets_the_childs_request_by_itself() {
         .await
         .unwrap();
 
-    // Revoked by staff: neither a save nor the next sign-in brings it back.
     let access: Uuid = sqlx::query_scalar(
         "SELECT id FROM lead_portal_access WHERE lead_id = $1 AND revoked_at IS NULL",
     )
@@ -10274,8 +9649,6 @@ async fn a_parent_who_already_has_a_login_gets_the_childs_request_by_itself() {
     json_request(router, "GET", "/api/v1/me", &father_bearer, None).await;
     assert!(active_guardian_links(pool, child).await.is_empty());
 
-    // A request entered before the parent had a login: linked at the
-    // parent's next load of the portal.
     let (earlier, earlier_contact) =
         minor_with_father(&app, "Stefan", "Petro Portal", "petro.autolink@example.com").await;
     assert!(active_guardian_links(pool, earlier).await.is_empty());
@@ -10290,7 +9663,6 @@ async fn a_parent_who_already_has_a_login_gets_the_childs_request_by_itself() {
     );
     assert_eq!(me["lead_portal"]["requests"], 2, "{me}");
 
-    // Another person with the address is not linked.
     let (stranger_child, _) =
         minor_with_father(&app, "Mila", "Taras Inshyi", "petro.autolink@example.com").await;
     json_request(router, "GET", "/api/v1/me", &petro_bearer, None).await;
@@ -10307,11 +9679,6 @@ async fn a_parent_who_already_has_a_login_gets_the_childs_request_by_itself() {
     );
 }
 
-/// Owner decision 2026-10-19: a parent who is already a patient (own record,
-/// own login) is linked to the child's request by itself — the login gets
-/// the guardian access and the trusted contact points to the parent's
-/// record, so the representative's identity is filled from that record
-/// without overwriting what the request already states.
 #[tokio::test]
 async fn auto_linked_parent_patient_fills_the_representative_identity() {
     let Some(app) = test_app().await else { return };
@@ -10391,8 +9758,6 @@ async fn auto_linked_parent_patient_fills_the_representative_identity() {
     );
     assert_eq!(father.extras["city"], "Berlin");
 
-    // The passport of the patient record counts as the father's identity copy
-    // for the child's request: referenced, not copied (DEV 2026-10-27).
     let passport = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO documents(id,version_root_document_id,patient_id,auto_name,original_filename,art,category,status,visibility,is_medical,uploaded_by)
@@ -10426,11 +9791,6 @@ async fn auto_linked_parent_patient_fills_the_representative_identity() {
     assert_eq!(copy["file_name"], "ioann-passport.png");
 }
 
-/// Security sweep 2026-10-23: the parents' access reads a request only while
-/// the lead is a minor, as it writes only then (owner decision 2026-10-20:
-/// the 18th birthday closes the parents' access). Before, a parent kept
-/// reading the request of a lead who turned 18 or whose date of birth staff
-/// corrected: the list, the request and the payer questionnaire.
 #[tokio::test]
 async fn a_parents_access_reads_nothing_once_the_lead_is_of_age() {
     let Some(app) = test_app().await else { return };
@@ -10483,11 +9843,6 @@ async fn a_parents_access_reads_nothing_once_the_lead_is_of_age() {
     }
 }
 
-/// Security sweep 2026-10-23: a person the parent enters in the cabinet is
-/// not linked to an existing patient login by itself. Otherwise a parent
-/// could name any patient's name and e-mail as the second parent and read
-/// that patient's address and birth date from the patient record in the
-/// own cabinet.
 #[tokio::test]
 async fn a_second_parent_entered_in_the_cabinet_is_not_linked_to_a_patient_record() {
     let Some(app) = test_app().await else { return };
@@ -10583,9 +9938,6 @@ async fn a_second_parent_entered_in_the_cabinet_is_not_linked_to_a_patient_recor
     assert!(!text.contains("1979-05-06"), "{text}");
 }
 
-/// Owner 2026-10-24: the same file in the same slot is not stored twice;
-/// staff move a file uploaded in the wrong slot while it is not taken over;
-/// a download of a lead's document is recorded with the lead.
 #[tokio::test]
 async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_lead() {
     let Some(app) = test_app().await else { return };
@@ -10612,7 +9964,6 @@ async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_
         .unwrap()
         .parse()
         .unwrap();
-    // The same content again, under another name: refused, nothing stored.
     let (status, body) = upload_file(
         router,
         &identity_document,
@@ -10630,7 +9981,6 @@ async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_
         .await
         .unwrap();
     assert_eq!(stored, 1);
-    // In another slot the same content is another document.
     let (status, body) = upload_file(
         router,
         &format!("{request}/documents"),
@@ -10643,7 +9993,6 @@ async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
     let move_path = format!("/api/v1/leads/{lead_id}/portal-intake/documents/{document_id}/move");
-    // Concierge has no leads.edit: it cannot move a file.
     let (status, body) = json_request(
         router,
         "POST",
@@ -10673,8 +10022,6 @@ async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    // Sales edits leads and opens identity scans (owner 2026-10-24): it may
-    // move the file to another slot.
     let (status, body) = json_request(
         router,
         "POST",
@@ -10706,8 +10053,6 @@ async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_
     let (_, body) = json_request(router, "GET", &request, &patient, None).await;
     assert_eq!(body["identity_documents"], json!([]), "{body}");
 
-    // A review alone no longer pins the file (2026-10-24): staff may still
-    // move a reviewed scan to another slot while nothing uses it.
     let (status, body) = json_request(
         router,
         "POST",
@@ -10735,7 +10080,6 @@ async fn duplicates_are_refused_files_move_between_slots_and_downloads_name_the_
             .unwrap();
     assert_eq!(kind, "identity");
 
-    // The download is recorded, with the lead, before the file goes out.
     let download = Request::builder()
         .method("GET")
         .uri(format!("/api/v1/documents/{document_id}/download"))
@@ -10776,7 +10120,6 @@ async fn a_parents_own_login_is_reset_on_the_own_request_and_the_refusal_names_i
     let access = issued["access_id"].as_str().unwrap().to_string();
     let reset_path = format!("{issue_path}/{access}/password");
 
-    // The mother's own open request on the same login.
     let own_lead: Uuid = sqlx::query_scalar(
         "INSERT INTO leads (first_name, last_name, date_of_birth, email, portal_user_id,
                             qualification_status, created_by)
@@ -10794,8 +10137,6 @@ async fn a_parents_own_login_is_reset_on_the_own_request_and_the_refusal_names_i
     assert_eq!(refused["own_lead_id"], json!(own_lead), "{refused}");
     assert_eq!(refused["patient_id"], Value::Null, "{refused}");
 
-    // Converted: the request is no longer open, the own patient record is
-    // named instead; the child's record reached as a guardian is not.
     let own_patient: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
            VALUES ($1, 'Olga', 'Kind', DATE '1985-02-03', 'female', $2) RETURNING id"#,
@@ -10834,16 +10175,12 @@ async fn a_parents_own_login_is_reset_on_the_own_request_and_the_refusal_names_i
     .execute(pool)
     .await
     .unwrap();
-    // Without access to the parent's own patient record, the refusal hides the
-    // unassigned patient_id to prevent cross-patient IDOR disclosure (CAB-04).
     let (status, refused) = json_request(router, "POST", &reset_path, &pm, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "use_patient_access", "{refused}");
     assert_eq!(refused["own_lead_id"], Value::Null, "{refused}");
     assert_eq!(refused["patient_id"], Value::Null, "{refused}");
 
-    // Once the patient manager is assigned to the parent's own record, the
-    // refusal names that patient record.
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
          VALUES ($1, $2, $3, 'manual')",
@@ -10864,7 +10201,6 @@ async fn a_parents_own_login_is_reset_on_the_own_request_and_the_refusal_names_i
         0,
         "a refused reset leaves no audit row"
     );
-    // The CEO resets it here (owner 2026-11-21).
     let ceo_id = seed_user(pool, "lead-guardian-own-login", "ceo").await;
     let ceo = bearer(ceo_id, "ceo");
     let (status, reset) = json_request(router, "POST", &reset_path, &ceo, None).await;
@@ -10877,11 +10213,6 @@ async fn a_parents_own_login_is_reset_on_the_own_request_and_the_refusal_names_i
     );
 }
 
-/// Tester's question 2026-10-27: Adolf is the father of one child and the
-/// court-appointed guardian (Vormund) of another. Each request names him in
-/// his own role; under the guardianship only the guardian represents the
-/// child, the child's own father stays a contact (§ 1773 BGB, owner
-/// decision 2026-10-27).
 #[tokio::test]
 async fn one_person_is_the_father_of_one_child_and_the_guardian_of_another() {
     let Some(app) = test_app().await else { return };
@@ -10889,10 +10220,8 @@ async fn one_person_is_the_father_of_one_child_and_the_guardian_of_another() {
     let pm = app.staff("patient_manager");
     let email = format!("adolf.{}@example.com", Uuid::new_v4().simple());
 
-    // Child A: Adolf is the father.
     let (child_a, as_father) = minor_with_father(&app, "Linda", "Adolf Testov", &email).await;
 
-    // Child B: under guardianship; Adolf is the Vormund.
     let as_guardian = Uuid::new_v4();
     let (status, created) = json_request(
         router,
@@ -10943,8 +10272,6 @@ async fn one_person_is_the_father_of_one_child_and_the_guardian_of_another() {
         );
     }
 
-    // A father and a guardian are never mixed on one child: under the
-    // guardianship a new parent contact is refused, at the new lead and later.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -10985,7 +10312,6 @@ async fn one_person_is_the_father_of_one_child_and_the_guardian_of_another() {
         refused["code"], "relation_parent_under_guardianship",
         "{refused}"
     );
-    // The same person as a relative is fine: a contact, not a representative.
     let (status, saved) = json_request(
         router,
         "POST",
@@ -11002,9 +10328,6 @@ async fn one_person_is_the_father_of_one_child_and_the_guardian_of_another() {
     assert!(status.is_success(), "{saved}");
 }
 
-/// QA 2026-10-31, B-1 and B-7 and B-9: the second parent cannot end the own
-/// access by the custody answer; a removed parent is no invoice recipient any
-/// more; a parent left without a login at the conversion gets the access.
 #[tokio::test]
 async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_conversion() {
     let Some(app) = test_app().await else { return };
@@ -11068,7 +10391,6 @@ async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_
     .unwrap();
     assert_eq!(open, 2);
 
-    // The parent named as recipient is removed: the answer goes.
     sqlx::query(
         "INSERT INTO lead_invoice_recipients (lead_id, recipient, recipient_is_payer, representative_contact_id, updated_by) VALUES ($1, 'self', true, $2, $3)",
     )
@@ -11099,7 +10421,6 @@ async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_
         1
     );
 
-    // A contact added after the conversion gets the access to the record.
     let aunt = Uuid::new_v4();
     let patient: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
@@ -11120,8 +10441,6 @@ async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_
     .execute(pool)
     .await
     .unwrap();
-    // Without assignment to the converted patient, a patient manager cannot
-    // issue guardian access to that patient record (CAB-04).
     let (unassigned_status, unassigned_body) = json_request(
         router,
         "POST",
@@ -11136,8 +10455,6 @@ async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_
         "{unassigned_body}"
     );
 
-    // Once assigned to the converted patient (as real conversion does), the
-    // patient manager can issue guardian access for the new contact.
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
          VALUES ($1, $2, $3, 'manual')",
@@ -11169,14 +10486,11 @@ async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_
     assert_eq!(source, "lead_guardian");
 }
 
-/// QA 2026-10-31, C S1-1 and A S3-2: a sent form takes no payer from the
-/// client's side; staff may enter a past wished start, the client not.
 #[tokio::test]
 async fn a_sent_form_keeps_the_payer_and_staff_may_enter_a_past_start() {
     let Some(app) = test_app().await else { return };
     let router = &app.suite.app;
     let (lead, _, login) = lead_with_login(&app, "Sent", "sent.qa1031@example.com").await;
-    // The past date is refused, not the missing health consent (owner 2026-11-14).
     give_consent(router, lead, &login, "health_data_processing").await;
     let (status, refused) = json_request(
         router,
@@ -11226,17 +10540,12 @@ async fn services_internal_note(pool: &PgPool, lead: Uuid) -> Option<String> {
         .unwrap()
 }
 
-/// Owner request 2026-11-02: the services step has a staff-only comment. It
-/// is saved through the staff lead update, audited without its text, shown
-/// on the staff lead detail and never in the client's cabinet, while the
-/// general comment of the same step is the client's own answer and shows.
 #[tokio::test]
 async fn the_services_internal_note_stays_with_staff() {
     let Some(app) = test_app().await else { return };
     let router = &app.suite.app;
     let pool = &app.suite.pool;
     let (lead, _, login) = lead_with_login(&app, "Intern", "intern.note1102@example.com").await;
-    // The services step waits for the health consent (owner 2026-11-14).
     give_consent(router, lead, &login, "health_data_processing").await;
     let pm = app.staff("patient_manager");
     let secret = "Nur intern: Rueckruf Dienstag 1102";
@@ -11260,7 +10569,6 @@ async fn the_services_internal_note_stays_with_staff() {
         json_request(router, "GET", &format!("/api/v1/leads/{lead}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["services_internal_note"], secret, "{detail}");
-    // Audited in the transaction of the update, without the text.
     let context: Value = sqlx::query_scalar(
         "SELECT context FROM audit_log WHERE action = 'update_lead' AND entity_id = $1
          ORDER BY id DESC LIMIT 1",
@@ -11271,8 +10579,6 @@ async fn the_services_internal_note_stays_with_staff() {
     .unwrap();
     assert_eq!(context["services_internal_note_updated"], true, "{context}");
     assert!(!context.to_string().contains(secret), "{context}");
-    // The cabinet (the client's own login, and staff in the client's form)
-    // shows the general comment, never the internal one.
     for bearer in [&login, &pm] {
         let (status, request) = json_request(
             router,
@@ -11298,12 +10604,10 @@ async fn the_services_internal_note_stays_with_staff() {
     .await;
     assert_eq!(status, StatusCode::OK, "{services}");
     assert!(!services.to_string().contains(secret), "{services}");
-    // The client's own save leaves the internal note as it was.
     assert_eq!(
         services_internal_note(pool, lead).await.as_deref(),
         Some(secret)
     );
-    // Too long is refused; an empty string clears it.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -11326,10 +10630,6 @@ async fn the_services_internal_note_stays_with_staff() {
     assert_eq!(services_internal_note(pool, lead).await, None);
 }
 
-/// QA 2026-11-10, C-F1: the remark staff type in «Новый лид» is the
-/// staff-only comment. It never becomes `leads.notes` (the client's own
-/// "individual wishes") and never reaches the client's cabinet — under the
-/// new key `internal_note` and under the key older dialogs sent (`notes`).
 #[tokio::test]
 async fn a_note_given_with_a_new_lead_stays_with_staff() {
     let Some(app) = test_app().await else { return };
@@ -11370,7 +10670,6 @@ async fn a_note_given_with_a_new_lead_stays_with_staff() {
             .unwrap()
             .parse()
             .unwrap();
-        // Stored as the staff-only comment; the client's field stays empty.
         assert_eq!(
             services_internal_note(pool, lead).await.as_deref(),
             Some(secret),
@@ -11383,7 +10682,6 @@ async fn a_note_given_with_a_new_lead_stays_with_staff() {
                 .await
                 .unwrap();
         assert_eq!(client_notes, None, "{role}");
-        // Staff read it on the lead (Sales too: it is no medical field).
         let (status, detail) = json_request(
             router,
             "GET",
@@ -11394,7 +10692,6 @@ async fn a_note_given_with_a_new_lead_stays_with_staff() {
         .await;
         assert_eq!(status, StatusCode::OK, "{role}: {detail}");
         assert_eq!(detail["services_internal_note"], secret, "{role}: {detail}");
-        // The client's own cabinet never shows it.
         let (status, request) = json_request(
             router,
             "GET",
@@ -11411,7 +10708,6 @@ async fn a_note_given_with_a_new_lead_stays_with_staff() {
             "{role}: {request}"
         );
     }
-    // Too long is refused at the field.
     let (status, refused) = json_request(
         router,
         "POST",
@@ -11429,10 +10725,6 @@ async fn a_note_given_with_a_new_lead_stays_with_staff() {
     assert_eq!(refused["field"], "internal_note", "{refused}");
 }
 
-/// Owner 2026-11-14: without the consent to process health data — never given
-/// or withdrawn — the client goes no further than step "documents": the
-/// services are not stored and the request is not sent. Staff filling in the
-/// client's form are not held.
 #[tokio::test]
 async fn nothing_goes_further_without_the_health_consent() {
     let Some(app) = test_app().await else { return };
@@ -11443,16 +10735,13 @@ async fn nothing_goes_further_without_the_health_consent() {
     let submit = format!("{request}/submit");
     let wish = || Some(json!({ "services": ["driver"], "notes": "Abholung 1114" }));
 
-    // Never given: the services step refuses.
     let (status, refused) = json_request(router, "POST", &services, &login, wish()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "health_consent_required", "{refused}");
-    // Staff in the client's form store it.
     let pm = app.staff("patient_manager");
     let (status, saved) = json_request(router, "POST", &services, &pm, wish()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
 
-    // Everything else is there, then the consent is withdrawn: nothing is sent.
     fill_in_complete_request(router, lead, &login).await;
     let (status, revoked) = json_request(
         router,
@@ -11473,7 +10762,6 @@ async fn nothing_goes_further_without_the_health_consent() {
     assert_eq!(status, StatusCode::OK, "{still}");
     assert!(still["submitted_at"].is_null(), "{still}");
 
-    // Given again: both go on.
     give_consent(router, lead, &login, "health_data_processing").await;
     let (status, saved) = json_request(router, "POST", &services, &login, wish()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
@@ -11482,13 +10770,11 @@ async fn nothing_goes_further_without_the_health_consent() {
     assert!(sent["submitted_at"].is_string(), "{sent}");
 }
 
-/// A trusted person with the full data of the cabinet (owner 2026-11-18).
 fn full_person(name: &str, relation: &str, phone: &str, born: &str, scope: &str) -> Value {
     json!({ "name": name, "relation": relation, "phone": phone, "birth_date": born,
         "citizenships": ["DE"], "scope_codes": [scope] })
 }
 
-/// Staff add one trusted person the client named to them.
 async fn staff_add_person(
     router: &axum::Router,
     lead: Uuid,
@@ -11510,7 +10796,6 @@ async fn staff_add_person(
     .await
 }
 
-/// The names of the trusted persons the client's own view of the request lists.
 async fn cabinet_person_names(router: &axum::Router, lead: Uuid, bearer: &str) -> Vec<String> {
     let (status, view) = json_request(
         router,
@@ -11529,8 +10814,6 @@ async fn cabinet_person_names(router: &axum::Router, lead: Uuid, bearer: &str) -
         .collect()
 }
 
-/// Generates the consent form (Anlage 1); returns its id, the recorded
-/// recipients' names and the PDF text.
 async fn consent_form_recipients(
     app: &TestApp,
     lead: Uuid,
@@ -11569,10 +10852,6 @@ async fn consent_form_recipients(
     (id, names, document_pdf_text(router, id, &pm).await)
 }
 
-/// Owner 2026-11-18: a contact person staff enter in the wizard is the same
-/// record as one the client names in the cabinet — the same fields, one
-/// list, shown on both sides — and the consent form names it. Staff first,
-/// the client adds another one later: both are named.
 #[tokio::test]
 async fn a_trusted_person_staff_add_is_the_cabinets_and_the_consent_form_names_it() {
     let Some(app) = test_app().await else { return };
@@ -11580,7 +10859,6 @@ async fn a_trusted_person_staff_add_is_the_cabinets_and_the_consent_form_names_i
     let pool = &app.suite.pool;
     let pm = app.staff("patient_manager");
     let (lead, _user, patient) = lead_with_login(&app, "Kontakt", "staff.first@example.com").await;
-    // A contact staff keep in the wizard's own list does not get in the way.
     let (status, body) = json_request(
         router,
         "POST",
@@ -11601,7 +10879,6 @@ async fn a_trusted_person_staff_add_is_the_cabinets_and_the_consent_form_names_i
         "all",
     );
 
-    // Staff say how the client gave the consent; the patient adds nothing here.
     let (status, refused) = staff_add_person(router, lead, &pm, maria.clone(), None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(
@@ -11610,7 +10887,6 @@ async fn a_trusted_person_staff_add_is_the_cabinets_and_the_consent_form_names_i
     );
     let (status, _) = staff_add_person(router, lead, &patient, maria.clone(), Some("phone")).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // The cabinet's rules: a phone number, a date of birth, a scope.
     let mut incomplete = maria.clone();
     incomplete.as_object_mut().unwrap().remove("birth_date");
     let (status, refused) = staff_add_person(router, lead, &pm, incomplete, Some("phone")).await;
@@ -11630,19 +10906,16 @@ async fn a_trusted_person_staff_add_is_the_cabinets_and_the_consent_form_names_i
     .await
     .unwrap();
     assert_eq!(how.as_deref(), Some("phone"));
-    // The client sees the person with all of its data in the cabinet.
     assert_eq!(
         cabinet_person_names(router, lead, &patient).await,
         ["Maria Kontakt"]
     );
-    // The same person once only, however the name is written.
     let mut twin = maria.clone();
     twin["name"] = json!("kontakt,  MARIA");
     let (status, refused) = staff_add_person(router, lead, &pm, twin, Some("phone")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "trusted_person_exists", "{refused}");
 
-    // The client adds a second person in the cabinet and gives the consent.
     let (_, view) = json_request(
         router,
         "GET",
@@ -11701,10 +10974,6 @@ async fn a_trusted_person_staff_add_is_the_cabinets_and_the_consent_form_names_i
     }
 }
 
-/// Owner 2026-11-18: the client named a person in the cabinet; later the
-/// client asks staff to add one more. Both are in the cabinet and the
-/// wizard with their data, and the new version of the consent form names
-/// both; the earlier version is no longer offered for signing.
 #[tokio::test]
 async fn staff_add_one_more_person_after_the_client_named_one() {
     let Some(app) = test_app().await else { return };
@@ -11736,7 +11005,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     assert_eq!(status, StatusCode::CREATED, "{chosen}");
     let (first, names, _) = consent_form_recipients(&app, lead, None).await;
     assert_eq!(names, ["Anna Erste"]);
-    // The client sent the request; later the client asks staff to add one more.
     sqlx::query("UPDATE leads SET portal_submitted_at = clock_timestamp(), portal_submitted_by = $2 WHERE id = $1")
         .bind(lead)
         .bind(user)
@@ -11758,7 +11026,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
         cabinet_person_names(router, lead, &patient).await,
         ["Anna Erste", "Ben Zweiter"]
     );
-    // The client's choice of the core consents is kept, the list is new.
     let (_, view) = json_request(
         router,
         "GET",
@@ -11793,7 +11060,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     for name in ["Anna Erste", "Ben Zweiter (Kind), geb. 05.04.2001"] {
         assert!(text.contains(name), "{name}: {text}");
     }
-    // The client signs the new version: the person staff recorded does not stop it.
     let (_, state) = json_request(
         router,
         "GET",
@@ -11803,7 +11069,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     )
     .await;
     assert_eq!(state["ineligible_reason"], Value::Null, "{state}");
-    // The client's later save in the cabinet keeps the person staff added.
     let (_, view) = json_request(
         router,
         "GET",
@@ -11822,7 +11087,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["trusted_persons"], json!([anna, ben]), "{saved}");
 
-    // At most five persons.
     for (index, name) in ["Carl Drei", "Dora Vier", "Emil Fuenf"].iter().enumerate() {
         let person = full_person(
             name,
@@ -11845,7 +11109,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "consent_recipients_invalid", "{refused}");
 
-    // Staff change a person with the full data set as the client tells them.
     let edit = |base: &Value, person: &Value, how: Option<&str>| {
         let mut body =
             json!({ "base": base, "person": person, "version": "2026-10-14", "language": "de" });
@@ -11916,7 +11179,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     assert_eq!(view["trusted_persons"][1], ben_changed, "{view}");
     assert_eq!(view["consent_form"]["recipients"][1], ben_changed, "{view}");
 
-    // Staff remove a person on the client's withdrawal: out at once.
     let (status, removed) = json_request(
         router,
         "POST",
@@ -11926,7 +11188,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{removed}");
-    // The client removes another one in the cabinet.
     let (_, view) = json_request(
         router,
         "GET",
@@ -11968,9 +11229,6 @@ async fn staff_add_one_more_person_after_the_client_named_one() {
     }
 }
 
-/// The owner's report of 2026-11-18, replayed in the orders tried: a wizard
-/// contact (also one who acts for the client) and the client's trusted
-/// person with the consent, the consent form options saved first or last.
 #[tokio::test]
 async fn a_wizard_contact_never_blocks_the_clients_trusted_person() {
     let Some(app) = test_app().await else { return };
@@ -12018,15 +11276,6 @@ async fn a_wizard_contact_never_blocks_the_clients_trusted_person() {
     }
 }
 
-/// Parent + child Lead Cabinet passport reuse:
-/// 1. Parent uploads passport on her own open lead -> child's request automatically
-///    surfaces it in `representation.representatives[mine=true].identity_documents`
-///    with `from_other_request: true`, `can_delete: false`, and satisfies `rep1_id_upload`.
-/// 2. Refused (`unreadable`) or expired copy on the source lead is never reused;
-///    a direct upload on the child's request supersedes the reused copy.
-/// 3. Reverse direction & sibling child: uploading as guardian on a child's lead
-///    reuses the passport on the parent's own open lead (`identity_documents`,
-///    satisfying `id_document_upload`) and on a second minor child's request.
 #[tokio::test]
 async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
     let Some(app) = test_app().await else { return };
@@ -12034,7 +11283,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
     let pool = &app.suite.pool;
     let pm = app.staff("patient_manager");
 
-    // Direction 1: parent uploads on own open lead -> reused on child's request.
     let parent_email = format!("olga.reuse.{}@example.com", Uuid::new_v4().simple());
     let (parent_lead, _parent_user, parent_auth) =
         lead_with_login(&app, "Olga", &parent_email).await;
@@ -12061,7 +11309,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
     assert_eq!(status, StatusCode::CREATED, "{created_child}");
     let child_lead: Uuid = created_child["id"].as_str().unwrap().parse().unwrap();
 
-    // Parent can list and load both her own lead and her child's lead.
     let (status, list) = json_request(
         router,
         "GET",
@@ -12084,7 +11331,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
             .any(|r| r["lead_id"] == json!(child_lead) && r["access_kind"] == "guardian")
     );
 
-    // Parent uploads her passport on her OWN lead request.
     give_consent(router, parent_lead, &parent_auth, "lead_inquiry_processing").await;
     let (status, uploaded) = upload_file(
         router,
@@ -12101,7 +11347,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         .unwrap()
         .to_string();
 
-    // Child's request automatically reuses parent's uploaded passport.
     let (status, child_view) = json_request(
         router,
         "GET",
@@ -12132,7 +11377,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         "{child_view}"
     );
 
-    // Staff intake on child's lead sees the reused copy too.
     let (status, child_intake) = json_request(
         router,
         "GET",
@@ -12159,8 +11403,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         "{staff_me}"
     );
 
-    // If staff marks the source copy unreadable on the parent's own lead, the
-    // child's request must not keep reusing the refused copy.
     sqlx::query(
         r#"INSERT INTO lead_gwg_declarations (lead_id, id_document_unreadable, id_data_entered_at)
            VALUES ($1, true, now() + interval '1 minute')
@@ -12188,7 +11430,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         .unwrap();
     assert_eq!(me_after["identity_documents"], json!([]), "{me_after}");
 
-    // Clear refusal and verify a direct upload on the child's lead supersedes reuse.
     sqlx::query(
         "UPDATE lead_gwg_declarations SET id_document_unreadable = false, id_data_entered_at = NULL WHERE lead_id = $1",
     )
@@ -12234,8 +11475,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
             .is_none()
     );
 
-    // Direction 2 (reverse) & Direction 3 (sibling): parent uploads on Child A first,
-    // and both her own open lead AND Child B reuse that passport.
     let parent2_email = format!("ira.reuse.{}@example.com", Uuid::new_v4().simple());
     let (parent2_lead, _parent2_user, parent2_auth) =
         lead_with_login(&app, "Ira", &parent2_email).await;
@@ -12296,7 +11535,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         .unwrap()
         .to_string();
 
-    // Parent's own lead reuses the passport uploaded on Child A and clears id_document_upload.
     let (status, own_view) = json_request(
         router,
         "GET",
@@ -12329,7 +11567,6 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         "{own_view}"
     );
 
-    // Sibling Child B also reuses the passport uploaded on Child A.
     let (status, child_b_view) = json_request(
         router,
         "GET",
@@ -12373,7 +11610,6 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
         lead_with_login(&app, "Oksana", &parent_email).await;
     give_consent(router, parent_lead, &parent_auth, "lead_inquiry_processing").await;
 
-    // Parent fills basic personal & identification data on her own open lead.
     let (status, body) = json_request(
         router,
         "POST",
@@ -12427,7 +11663,6 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     assert_eq!(status, StatusCode::CREATED, "{created_a}");
     let child_a: Uuid = created_a["id"].as_str().unwrap().parse().unwrap();
 
-    // Child A's request automatically surfaces parent's basic identity fields.
     let (status, child_a_view) = json_request(
         router,
         "GET",
@@ -12453,7 +11688,6 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     assert_eq!(me_a["birth_place"], "Kyiv", "{me_a}");
     assert_eq!(me_a["birth_country"], "UA", "{me_a}");
 
-    // Staff intake on Child A sees the same canonical parent identity fields.
     let (status, staff_a) = json_request(
         router,
         "GET",
@@ -12473,8 +11707,6 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     assert_eq!(staff_me["street"], "Friedrichstr. 42", "{staff_me}");
     assert_eq!(staff_me["birth_place"], "Kyiv", "{staff_me}");
 
-    // Local edit on Child A wins locally and fills a sibling Child B when
-    // Child B lacks that field on the parent's own lead.
     give_consent(router, child_a, &parent_auth, "lead_inquiry_processing").await;
     let (status, patched_a) = json_request(
         router,
@@ -12529,9 +11761,6 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     assert_eq!(me_b["address_supplement"], "c/o Family Portal", "{me_b}");
 }
 
-/// Owner 2026-12-09, QA T9-15 («UA немає бути взагалі»): the cabinet serves
-/// no Ukrainian consent text and takes no consent, consent form choice or
-/// disclosure given in Ukrainian; the same in a cabinet language still works.
 #[tokio::test]
 async fn no_consent_is_served_or_given_in_ukrainian() {
     let Some(app) = test_app().await else { return };
@@ -12598,11 +11827,9 @@ async fn no_consent_is_served_or_given_in_ukrainian() {
         "nothing given in Ukrainian is stored"
     );
 
-    // In a language of the cabinet the same consent is given.
     give_consent(router, lead_id, &patient, "lead_inquiry_processing").await;
 }
 
-/// The consents and consent form choices stored for a lead.
 async fn consents_stored(pool: &PgPool, lead_id: Uuid) -> i64 {
     sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM consent_records WHERE lead_id = $1)

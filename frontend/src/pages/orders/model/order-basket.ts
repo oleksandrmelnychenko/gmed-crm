@@ -1,10 +1,3 @@
-/**
- * The order basket («Корзина» / «Leistungskorb», client 2026-12-01): what was
- * actually delivered, with its day or period, GMED's paid outlays
- * (Kostenübernahme, 0 % VAT, the amount 1:1) and items the patient is not
- * billed for. Billing moves items into an invoice (column «В счёт») and
- * creates a draft invoice from them.
- */
 import { formatAppDate } from "@/lib/app-time-zone";
 import { moneyLineAmounts, roundCents } from "@/lib/money";
 
@@ -36,7 +29,6 @@ export type BasketItem = {
   not_billable_reason: string | null;
   document_id: string | null;
   document_name: string | null;
-  /** The receipt's file type: a photo of a receipt is no «PDF» (QA T3-09). */
   document_mime_type?: string | null;
   external_invoice_id: string | null;
   provider_id?: string | null;
@@ -47,12 +39,9 @@ export type BasketItem = {
   performed_by_name: string | null;
   added_at: string | null;
   on_invoice: boolean;
-  /** What active invoices bill of the quantity, drafts included. */
   billed_quantity?: string;
-  /** Still to bill: the whole quantity, or the rest of an estimate line billed in part. */
   open_quantity?: string;
   open_gross?: string;
-  /** An open estimate line bills it: its discount is the estimate's. */
   quoted: boolean;
   editable: boolean;
   basket_item: boolean;
@@ -62,7 +51,6 @@ export type BasketSums = { net: string; vat: string; gross: string };
 
 export type BasketStaff = { id: string; name: string; role: string };
 
-/** A posted Concierge receipt of the order: read-only, outside the sums (QA T7-19). */
 export type BasketConciergeReceipt = {
   id: string;
   external_invoice_number: string;
@@ -83,7 +71,6 @@ export type BasketConciergeReceipt = {
   invoice_status: string | null;
 };
 
-/** A ready concierge service without a sale price (QA T7-21). */
 export type BasketConciergeAwaitingPrice = {
   id: string;
   description: string;
@@ -97,7 +84,6 @@ export type BasketConciergeAwaitingPrice = {
 export type OrderBasket = {
   order_id: string;
   currency: string;
-  /** The day the order was created (YYYY-MM-DD): a day far before it is flagged (QA T3-11). */
   order_created_on?: string | null;
   items: BasketItem[];
   concierge_receipts?: BasketConciergeReceipt[];
@@ -113,25 +99,20 @@ export type OrderBasket = {
   };
 };
 
-/** One item in the invoice column, as the accountant set it. */
 export type InvoiceDraftLine = {
   id: string;
   source?: BasketItem["source"];
   quantity: string;
   discount: string;
   note: string;
-  /** Billed below the delivered quantity: the rest stays open or is recorded as not billed. */
   remainder: "open" | "not_billable";
 };
 
 type BilledState = Pick<BasketItem, "quantity" | "on_invoice" | "open_quantity">;
 
 const WHOLE_NUMBER_UNIT_PATTERNS: readonly RegExp[] = [
-  // Piece / item («Stück», «Stk.», «шт.», «item», «piece», «pieces», «pcs»)
   /^(?:item|items|piece|pieces|pcs|pc|stk|st[uü]ck|stueck|шт|штук[аи]?)$/u,
-  // Ride / trip / transfer («Fahrt», «Fahrten», «ride», «rides», «trip», «trips», «Transfer», «поездка», «поездки»)
   /^(?:ride|rides|trip|trips|fahrt(?:en)?|transfer(?:s)?|поездк[аи]|поездок|трансфер(?:а|ов|ы)?)$/u,
-  // Appointment («Termin», «Termine», «appointment», «appointments», «приём», «приёмы»)
   /^(?:appointment|appointments|termin(?:e|en)?|при[её]м(?:а|ов|ы)?)$/u,
 ];
 
@@ -145,23 +126,12 @@ function normalizedBasketUnit(unitLabel: string | null | undefined): string {
     .trim();
 }
 
-/**
- * Whether quantities for this catalogue unit must be whole numbers (integers),
- * aligned with backend `order_document_texts::is_whole_piece_unit` (QA T2-36):
- * Stück/шт., Fahrt/поездка, and Termin/приём require whole numbers; divisible
- * units (unit, package/Paket/Pauschale, Sitzung, hour, day, etc.) allow decimals.
- */
 export function basketUnitRequiresWholeNumber(unitLabel: string | null | undefined): boolean {
   const normalized = normalizedBasketUnit(unitLabel);
   if (!normalized) return false;
   return WHOLE_NUMBER_UNIT_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
-/**
- * Parses a typed quantity («1,5», «1.255», «2», «1.000,5») matching backend
- * `quantity_input`: a single dot without a comma is a decimal separator, not
- * a thousands separator. Incomplete trailing separators («1,», «1.») return `null`.
- */
 export function parseBasketQuantity(raw: string): number | null {
   const text = raw.trim().replace(/\s/g, "");
   if (!text) return null;
@@ -182,10 +152,6 @@ export function isWholeBasketQuantity(value: number): boolean {
 
 export type BasketQuantityProblem = "invalid" | "whole_number_required";
 
-/**
- * Validates a typed basket service quantity against positivity and
- * whole-number unit rules; `null` when valid.
- */
 export function basketQuantityProblem(
   raw: string,
   unitLabel?: string | null,
@@ -205,7 +171,6 @@ export function basketQuantityProblem(
   return null;
 }
 
-/** Localized inline validation message for a basket quantity problem. */
 export function basketQuantityProblemMessage(
   problem: BasketQuantityProblem,
   de: boolean,
@@ -226,10 +191,6 @@ export function basketQuantityProblemMessage(
     : "Укажите количество больше нуля.";
 }
 
-/**
- * Formats a stored quantity string for editing in a form field: whole-number
- * units drop trailing `.00` («1.00» -> «1») while decimal values use a comma.
- */
 export function formatBasketQuantityInput(raw: string, unitLabel?: string | null): string {
   const value = parseBasketQuantity(raw);
   if (value !== null && basketUnitRequiresWholeNumber(unitLabel) && isWholeBasketQuantity(value)) {
@@ -238,20 +199,17 @@ export function formatBasketQuantityInput(raw: string, unitLabel?: string | null
   return raw.replace(".", ",");
 }
 
-/** The quantity no invoice bills yet. */
 export function basketOpenQuantity(item: BilledState): number {
   const open = item.on_invoice ? Number(item.open_quantity ?? 0) : Number(item.quantity);
   return Number.isFinite(open) && open > 0 ? open : 0;
 }
 
-/** An interim from «Счета» billed part of the estimate line: its rest is still to bill. */
 export function basketItemPartlyBilled(item: BilledState): boolean {
   return item.on_invoice && basketOpenQuantity(item) > 0;
 }
 
 export type InvoiceDraftLineProblem = BasketQuantityProblem | "above_delivered";
 
-/** Why the line cannot be billed as typed; `null` when it can. */
 export function invoiceDraftLineProblem(
   line: Pick<InvoiceDraftLine, "quantity">,
   item: BilledState & Partial<Pick<BasketItem, "unit_label" | "is_cost_passthrough" | "source">>,
@@ -265,12 +223,10 @@ export function invoiceDraftLineProblem(
   return null;
 }
 
-/** The part not billed when the line takes less than was delivered (0 when none). */
 export function invoiceDraftRest(
   line: Pick<InvoiceDraftLine, "quantity">,
   item: BilledState & Pick<BasketItem, "is_cost_passthrough">,
 ): number {
-  // The rest of an estimate line billed in part stays on that line.
   if (item.is_cost_passthrough || item.on_invoice) return 0;
   const quantity = parseBasketQuantity(line.quantity);
   if (quantity === null || quantity <= 0) return 0;
@@ -278,7 +234,6 @@ export function invoiceDraftRest(
   return rest > 0 ? rest : 0;
 }
 
-/** «30.11.2026» or «30.11.2026–08.12.2026». */
 export function basketDateLabel(item: Pick<BasketItem, "service_date" | "service_date_to">): string {
   if (!item.service_date) return "—";
   const from = formatAppDate(item.service_date);
@@ -287,7 +242,6 @@ export function basketDateLabel(item: Pick<BasketItem, "service_date" | "service
     : from;
 }
 
-/** «PDF», «JPG» or «PNG»: what the receipt of an item is (QA T3-09: a photo read «PDF»). */
 export function receiptKindLabel(item: Pick<BasketItem, "document_mime_type" | "document_name">): string {
   const mime = (item.document_mime_type ?? "").toLowerCase();
   if (mime === "application/pdf") return "PDF";
@@ -298,20 +252,14 @@ export function receiptKindLabel(item: Pick<BasketItem, "document_mime_type" | "
   return extension && ["PDF", "JPG", "PNG"].includes(extension) ? extension : "PDF";
 }
 
-/** An amount as the dialogs show it: «45,10», never «45,1» (QA T3-12). */
 export function amountInputText(value: string | null | undefined): string {
   const amount = Number(value);
   if (value === null || value === undefined || value.trim() === "" || !Number.isFinite(amount)) return "";
   return amount.toFixed(2).replace(".", ",");
 }
 
-/** How many days before the order a stated day is flagged: backdated outlays are real, a typo years back is not. */
 export const DAY_BEFORE_ORDER_WARNING_DAYS = 30;
 
-/**
- * A day more than {@link DAY_BEFORE_ORDER_WARNING_DAYS} days before the order
- * was created (QA T3-11: 01.01.2019 on an order of 08.12.2026). Warns only.
- */
 export function dayFarBeforeOrder(day: string | null | undefined, orderCreatedOn: string | null | undefined): boolean {
   if (!day || !orderCreatedOn) return false;
   const stated = Date.parse(`${day}T00:00:00Z`);
@@ -320,11 +268,6 @@ export function dayFarBeforeOrder(day: string | null | undefined, orderCreatedOn
   return created - stated > DAY_BEFORE_ORDER_WARNING_DAYS * 86_400_000;
 }
 
-/**
- * A catalogue service in the basket picker. The row and the invoice carry its
- * German name, so the Russian picker names both (QA T3-21: «Услуги
- * переводчика» was picked, «Dolmetscherbetreuung» stood in the row).
- */
 export function basketCatalogServiceLabel(service: { service_name: string; name_ru?: string | null }, de: boolean): string {
   const ru = service.name_ru?.trim();
   if (de || !ru || ru === service.service_name.trim()) return service.service_name;
@@ -337,7 +280,6 @@ export function outlayKindLabel(kind: OutlayKind | null, de: boolean): string {
   return "";
 }
 
-/** Where a Concierge receipt of the order stands with the patient's billing. */
 export function conciergeReceiptStateLabel(
   receipt: Pick<BasketConciergeReceipt, "state" | "invoice_number" | "invoice_status">,
   de: boolean,
@@ -360,7 +302,6 @@ export function conciergeReceiptStateLabel(
   }
 }
 
-/** The amount as typed («1.234,56», «12,5», «80») → number, `null` when unreadable. */
 export function parseBasketAmount(raw: string): number | null {
   const text = raw.trim().replace(/\s|€/g, "");
   if (!text) return null;
@@ -370,15 +311,10 @@ export function parseBasketAmount(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/** Billed to the patient with a quantity no invoice bills yet. */
 export function basketItemBillable(item: BilledState & Pick<BasketItem, "patient_billable">): boolean {
   return item.patient_billable && basketOpenQuantity(item) > 0;
 }
 
-/**
- * Whether a basket item can be removed via `DELETE /orders/{id}/basket/{lid}`:
- * manually added basket service or Kostenübernahme outlay with zero billed quantity.
- */
 export function basketItemRemovable(
   item: Pick<BasketItem, "editable" | "basket_item" | "on_invoice" | "billed_quantity">,
   canEdit: boolean,
@@ -393,12 +329,10 @@ export function basketItemRemovable(
   );
 }
 
-/** Items still open in column «Выполнено»: billable, with a quantity on no invoice, not moved. */
 export function openBasketItems(items: readonly BasketItem[], moved: ReadonlySet<string>): BasketItem[] {
   return items.filter((item) => basketItemBillable(item) && !moved.has(item.id));
 }
 
-/** The draft line an item starts with when it moves into the invoice. */
 export function invoiceDraftLine(item: BasketItem): InvoiceDraftLine {
   const rawQuantity = item.on_invoice ? item.open_quantity ?? "0" : item.quantity;
   const parsedQuantity = parseBasketQuantity(rawQuantity);
@@ -420,7 +354,6 @@ export function invoiceDraftLine(item: BasketItem): InvoiceDraftLine {
   };
 }
 
-/** Net / VAT / gross of the invoice column as the server will bill it. */
 export function invoiceDraftTotals(
   lines: readonly InvoiceDraftLine[],
   items: ReadonlyMap<string, BasketItem>,
@@ -445,11 +378,6 @@ function requestQuantity(raw: string): string {
   return value === null ? raw.trim() : String(value);
 }
 
-/**
- * The invoice request of the invoice column: an item an estimate line bills
- * goes as that line (`line_items`), every other one as a delivered service
- * outside the estimate (`order_services`); the note is the position comment.
- */
 export function basketInvoiceSelection(
   lines: readonly InvoiceDraftLine[],
   quoteLines: readonly { source_order_leistung_id?: string | null; discount_percent?: string | number | null }[],
@@ -466,8 +394,6 @@ export function basketInvoiceSelection(
     const comment = line.note.trim();
     const index = quoteLines.findIndex((quoteLine) => quoteLine.source_order_leistung_id === line.id);
     if (index >= 0) {
-      // A discount above the estimate's is the invoice line's own (owner
-      // 2026-12-12): the patient never pays more than the estimate.
       const discount = parseBasketAmount(line.discount) ?? 0;
       const raised = Math.abs(discount - Number(quoteLines[index].discount_percent ?? 0)) > 1e-9;
       line_items.push({
@@ -483,7 +409,6 @@ export function basketInvoiceSelection(
   return { line_items, order_services, concierge_service_ids };
 }
 
-/** The order's quote an invoice is created from: the newest one still invoiceable. */
 export function invoiceableQuoteId(
   quotes: readonly { id: string; status: string; created_at?: string | null }[],
 ): string | null {

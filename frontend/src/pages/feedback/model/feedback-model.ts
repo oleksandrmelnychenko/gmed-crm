@@ -5,13 +5,11 @@ import { appointmentEndPoint } from "@/pages/appointments/model/appointment-span
 
 import type { FeedbackFormState, PatientOption } from "./types";
 
-/** "1 отзыв / 2 отзыва / 5 отзывов", "1 Rückmeldung / 2 Rückmeldungen" (QA E3-07). */
 export const FEEDBACK_COUNT_WORDS: PluralWords = {
   ru: ["отзыв", "отзыва", "отзывов"],
   de: ["Rückmeldung", "Rückmeldungen"],
 };
 
-/** "1 оценка / 2 оценки / 5 оценок", "1 Bewertung / 2 Bewertungen". */
 export const RATING_COUNT_WORDS: PluralWords = {
   ru: ["оценка", "оценки", "оценок"],
   de: ["Bewertung", "Bewertungen"],
@@ -25,7 +23,6 @@ export function formatRatingCount(lang: Lang, count: number): string {
   return formatCount(lang, count, RATING_COUNT_WORDS);
 }
 
-/** Keeps "12,5" and "%" on one line. */
 export const NO_BREAK_SPACE = String.fromCharCode(0xa0);
 
 const FEEDBACK_DECIMAL: Record<Lang, Intl.NumberFormat> = {
@@ -33,13 +30,11 @@ const FEEDBACK_DECIMAL: Record<Lang, Intl.NumberFormat> = {
   ru: new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
 };
 
-/** One decimal with a decimal comma in RU and DE ("4,9"), the empty label without a value. */
 export function formatFeedbackDecimal(value: number | null | undefined, lang: Lang, emptyLabel: string): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return emptyLabel;
   return FEEDBACK_DECIMAL[lang].format(value);
 }
 
-/** "12,5 %" in RU and DE. */
 export function formatFeedbackPercent(value: number | null | undefined, lang: Lang, emptyLabel: string): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return emptyLabel;
   return [FEEDBACK_DECIMAL[lang].format(value), "%"].join(NO_BREAK_SPACE);
@@ -74,18 +69,12 @@ export function blankFeedbackForm(): FeedbackFormState {
   };
 }
 
-/** A chosen score as a number, an untouched scale as null. */
 export function feedbackScoreValue(value: string): number | null {
   if (value.trim() === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/**
- * The two scales every survey needs (the server stores them as mandatory):
- * the overall score and the recommendation score. Returns the first one still
- * missing, or null when the form can be sent.
- */
 export function missingRequiredFeedbackScore(
   form: Pick<FeedbackFormState, "overallScore" | "npsScore">,
 ): "overall" | "nps" | null {
@@ -94,7 +83,6 @@ export function missingRequiredFeedbackScore(
   return null;
 }
 
-/** The scores of the form as the server takes them: empty scales as null. */
 export function feedbackScoresPayload(form: FeedbackFormState, options: { withInterpreter: boolean }) {
   return {
     overall_score: feedbackScoreValue(form.overallScore),
@@ -112,12 +100,6 @@ export function feedbackScoresPayload(form: FeedbackFormState, options: { withIn
   };
 }
 
-/**
- * Whether the patient's survey asks about the interpreter: only for a chosen
- * visit with an interpreter (a visit of an older server answer, without the
- * flag, keeps the question). The general survey names no interpreter, so it
- * no longer asks (owner decision 2026-11-12, QA B-05).
- */
 export function portalSurveyAsksInterpreter(visit: { has_interpreter?: boolean } | null | undefined): boolean {
   return Boolean(visit) && visit?.has_interpreter !== false;
 }
@@ -130,13 +112,6 @@ type RateableVisit = {
   time_end?: string | null;
 };
 
-/**
- * Whether a visit can be rated: it was not cancelled and it is over. A visit
- * the team marked completed took place; otherwise its end (else its start,
- * else its day) lies behind `now` ("YYYY-MM-DDTHH:mm", Berlin wall clock);
- * a visit over several days counts by its last day.
- * Mirrors `appointment_took_place` of the server.
- */
 export function isRateableVisit(visit: RateableVisit, now: string): boolean {
   if (visit.status === "cancelled") return false;
   if (visit.status === "completed") return true;
@@ -154,16 +129,10 @@ export function canViewStaffFeedback(actor?: Actor) {
   return hasCapability(actor, "feedback.view");
 }
 
-/** Mirrors the server: the read-only CEO assistant cannot review or archive feedback. */
 export function canReviewStaffFeedback(actor?: Actor) {
   return canViewStaffFeedback(actor) && actorRole(actor) !== "ceo_assistant";
 }
 
-/**
- * Whether saving the review needs an edited field: a new status (the preset
- * «Проверено» on a submitted entry) is itself the change and saves without a
- * note; only an unchanged status waits for an edit (QA 2026-11-12 system-D F4).
- */
 export function feedbackReviewNeedsEdit(
   item: { status: string } | null | undefined,
   reviewStatus: string,

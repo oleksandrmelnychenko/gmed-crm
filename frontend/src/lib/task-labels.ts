@@ -2,13 +2,6 @@ import { formatAppDate } from "./app-time-zone";
 import { uiText, type Lang } from "./i18n";
 import { localizeTimelineTitle } from "./timeline-labels";
 
-/**
- * Follow-up reminders of an appointment ("Завершить и запланировать" 1W/1M/6M
- * and the handoff presets) are stored language-neutral and translated when
- * shown, so a German colleague does not read Russian titles. The titles are
- * the ones the order follow-up gate already recognizes (orders.rs counts
- * reminders by these title patterns) – keep them in sync.
- */
 export const FOLLOW_UP_REMINDER_STORED_TITLES = {
   post_1w: "1-week follow-up check-in",
   post_1m: "1-month follow-up check-in",
@@ -21,8 +14,6 @@ export function followUpReminderStoredTitle(preset: string): string | null {
   return FOLLOW_UP_REMINDER_STORED_TITLES[preset as FollowUpReminderPreset] ?? null;
 }
 
-// Stored titles, including the ones saved before 2026-10-11 in the language
-// of whoever completed the appointment.
 const FOLLOW_UP_REMINDER_TITLE_KEYS: Record<string, string> = {
   "1-week follow-up check-in": "follow_up_reminder_title_post_1w",
   "1-month follow-up check-in": "follow_up_reminder_title_post_1m",
@@ -38,7 +29,6 @@ const FOLLOW_UP_REMINDER_TITLE_KEYS: Record<string, string> = {
   "Nachsorge nach 6 Monaten": "follow_up_reminder_title_post_6m",
 };
 
-/** The stored note of a follow-up reminder: planned on completion or from the appointment. */
 export function followUpReminderStoredNote(
   kind: "completion" | "appointment",
   patientPid: string,
@@ -49,7 +39,6 @@ export function followUpReminderStoredNote(
     : `Scheduled automatically from appointment ${patientPid} · ${title}.`;
 }
 
-// [pattern, uiText key]: the canonical notes and the RU/DE notes stored before.
 const FOLLOW_UP_REMINDER_NOTE_PATTERNS: Array<[RegExp, string]> = [
   [/^Scheduled automatically when appointment (.+?) · ([\s\S]+) was completed\.$/, "follow_up_reminder_note_completion"],
   [/^Автоматически запланировано при завершении приёма для (.+?) · ([\s\S]+)\.$/, "follow_up_reminder_note_completion"],
@@ -59,11 +48,9 @@ const FOLLOW_UP_REMINDER_NOTE_PATTERNS: Array<[RegExp, string]> = [
   [/^Automatisch aus Termin (.+?) · ([\s\S]+) geplant\.$/, "follow_up_reminder_note_from_appointment"],
 ];
 
-// Translate system templates when displayed, keeping stored text intact for edits.
 export function localizeTaskTitle(title: string, lang: Lang): string {
   const followUpKey = FOLLOW_UP_REMINDER_TITLE_KEYS[title?.trim() ?? ""];
   if (followUpKey) return uiText(followUpKey, lang);
-  // The task of a translation the patient asked for in the portal.
   if (lang !== "de") {
     const translation = title?.trim().match(/^Übersetzung angefragt(?:: ([\s\S]+))? \(([A-Z]{2})\)$/);
     if (translation) {
@@ -75,13 +62,11 @@ export function localizeTaskTitle(title: string, lang: Lang): string {
   return localizeTimelineTitle(title, (key) => uiText(key, lang));
 }
 
-// Descriptions the server writes into generated tasks and reminders.
 const GENERATED_NOTE_KEYS: Record<string, string> = {
   "Confirm provider details, logistics and patient-facing service delivery":
     "generated_task_note_coordinate_concierge_service",
   "Gather confirmations and receipts after the non-medical service":
     "generated_task_note_collect_concierge_receipts",
-  // The service (and its task) the server creates for a non-medical appointment.
   "Automatisch aus nichtmedizinischem Termin erstellt":
     "generated_service_note_from_non_medical_appointment",
 };

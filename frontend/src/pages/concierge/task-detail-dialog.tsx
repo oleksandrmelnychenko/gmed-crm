@@ -327,7 +327,6 @@ function dateOnly(value: string | null) {
   return formatAppDate(value) || value;
 }
 
-/** "1.234,56 €" in every UI language (owner money format). */
 function expenseMoney(value: string, currency: string) {
   const amount = Number(value);
   if (!Number.isFinite(amount)) return `${value} ${currency}`;
@@ -337,7 +336,6 @@ function expenseMoney(value: string, currency: string) {
 function expenseStatusClassName(status: ConciergeExpenseItem["status"]) {
   if (status === "posted") return "border-emerald-200 bg-emerald-50 text-emerald-700";
   if (status === "rejected") return "border-rose-200 bg-rose-50 text-rose-700";
-  // A reversal closes a posted expense; it is not an error (slate, as in finance).
   if (status === "reversed") return "border-slate-200 bg-slate-50 text-slate-700";
   return "border-amber-200 bg-amber-50 text-amber-700";
 }
@@ -495,7 +493,6 @@ export function ConciergeTaskDetailDialog({
 }) {
   const labels = copy[lang];
   const { user } = useAuth();
-  // The order link only helps people who may open orders.
   const canOpenOrders = hasCapability(user, "orders.view");
   const canOpenLeads = hasCapability(user, "leads.view");
   const canOpenServices = hasCapability(user, "services.view");
@@ -624,9 +621,6 @@ export function ConciergeTaskDetailDialog({
       return;
     }
 
-    // Keep the expense action responsive even while its server context is
-    // loading (or temporarily unavailable). Otherwise the detail dialog is
-    // hidden by openExpenseOnLoad and the click appears to do nothing.
     setExpenseSubject({
       id: task.id,
       patient_name: task.patient_name || "",
@@ -636,13 +630,14 @@ export function ConciergeTaskDetailDialog({
       currency: "EUR",
       status: task.status,
     });
+    let cancelled = false;
     setExpenseLoading(true);
     void Promise.allSettled([
       getTaskExpenseContext(task.id),
       getTaskExpenses(task.id),
     ])
       .then(([contextResult, historyResult]) => {
-        if (expenseLoadSequenceRef.current !== loadSequence) return;
+        if (cancelled || expenseLoadSequenceRef.current !== loadSequence) return;
         if (contextResult.status === "fulfilled") {
           const context = contextResult.value;
           setExpenseSubject({
@@ -664,8 +659,12 @@ export function ConciergeTaskDetailDialog({
         }
       })
       .finally(() => {
-        if (expenseLoadSequenceRef.current === loadSequence) setExpenseLoading(false);
+        if (!cancelled && expenseLoadSequenceRef.current === loadSequence) setExpenseLoading(false);
       });
+    return () => {
+      cancelled = true;
+      expenseLoadSequenceRef.current += 1;
+    };
   }, [canReadTaskExpenses, detail?.item, labels.expenseLoadFailed, open]);
 
   useEffect(() => {
@@ -922,8 +921,6 @@ export function ConciergeTaskDetailDialog({
     const closeStatus = subtaskCloseStatus(status);
     const openChildren = closeStatus ? openSubtaskCount(detail.item, relatedTasks) : 0;
     if (openChildren > 0 && closeStatus) {
-      // Completing or cancelling a parent with open sub-tasks is a decision,
-      // not a side effect.
       setParentCloseRequest({
         task: detail.item,
         openCount: openChildren,
@@ -965,9 +962,6 @@ export function ConciergeTaskDetailDialog({
       }
     } catch (statusError) {
       setError(conciergeTaskErrorMessage(statusError, lang, labels.status));
-      // A refusal by the server (start-day rule, rights, conflict) keeps the
-      // task as it is, so the select shows the real status again (release QA
-      // 2026-11-13, A5); a network or server error keeps the choice to retry.
       if (statusError instanceof ApiRequestError && (statusError.status ?? 500) < 500) {
         setPendingStatus("");
       }
@@ -1031,7 +1025,7 @@ export function ConciergeTaskDetailDialog({
         ? { ...current, history: payload.history }
         : current);
     } catch {
-      // The next full load shows the history; the expense itself is saved.
+      void 0;
     }
   }
 
@@ -1056,9 +1050,6 @@ export function ConciergeTaskDetailDialog({
       ]);
       clearApiCache(`/tasks/${taskId}/expenses`);
       onChanged();
-      // The history gets «Добавлен расход» on the server (release QA
-      // 2026-11-13, A4). Only the history is replaced: a new task object
-      // would reset the open receipt dialog.
       void refreshHistory();
       return response;
     } catch (submitError) {
@@ -1165,7 +1156,6 @@ export function ConciergeTaskDetailDialog({
                 </div>
               </TaskDetailSection>
 
-              {/* A service task is booked with the partner here ("Забронировано" → "Подтверждено"). */}
               {detail.item.concierge_service_id && !detail.item.archived_at ? (
                 <div className="flex flex-wrap justify-end gap-2" data-testid="task-detail-service-booking">
                   <ConciergeServiceBookingActionById
@@ -1182,7 +1172,6 @@ export function ConciergeTaskDetailDialog({
               {(detail.item.concierge_service_id && canOpenServices) || (detail.item.patient_id && detail.item.patient_name) || (detail.item.order_id && canOpenOrders) || (detail.item.lead_id && canOpenLeads) || (detail.item.provider_id && detail.item.provider_name) || (detail.item.project_id && detail.item.project_name) || detail.item.task_audience === "external" ? (
                 <TaskDetailSection icon={Link2} title={labels.links}>
                   <div className="divide-y divide-border/60">
-                    {/* A service task links back to its concierge service (booking reference, budget, notes). */}
                     {detail.item.concierge_service_id && canOpenServices ? (
                       <StaffLink to={`/services?service=${detail.item.concierge_service_id}`} data-testid="task-detail-service-link" className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20">
                         <span className="flex shrink-0 items-center justify-center text-foreground"><ReceiptText className="size-5" /></span>
@@ -1190,7 +1179,6 @@ export function ConciergeTaskDetailDialog({
                         <ExternalLink className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-[var(--brand)]" />
                       </StaffLink>
                     ) : null}
-                    {/* Generated order work (checklist, appointment concierge tasks) links back to its order. */}
                     {detail.item.order_id && canOpenOrders ? (
                       <StaffLink to={`/orders/${encodeURIComponent(detail.item.order_id)}`} data-testid="task-detail-order-link" className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20">
                         <span className="flex shrink-0 items-center justify-center text-foreground"><ClipboardList className="size-5" /></span>
@@ -1353,7 +1341,6 @@ export function ConciergeTaskDetailDialog({
                             <span className={cn("block break-words", item.is_completed && "text-muted-foreground line-through")}>{item.label}</span>
                             <time className="mt-0.5 block text-[10px] font-normal text-muted-foreground">{dateTime(item.created_at)}</time>
                           </span>
-                          {/* The assignee ticks every step but renames or deletes only its own (owner decision 2026-11-12). */}
                           {canCollaborate && !detail.item.archived_at && canEditConciergeChecklistItem(detail.item, item, user?.id, user?.role) ? (
                             <div className="flex shrink-0 items-center gap-0.5">
                               <Button type="button" size="icon-sm" variant="ghost" className="size-7" aria-label={labels.edit} onClick={() => { setEditingChecklistId(item.id); setChecklistDraft(item.label); }}><Pencil /></Button>
@@ -1475,7 +1462,6 @@ export function ConciergeTaskDetailDialog({
         lang={lang}
         onDone={() => setParentCloseRequest(null)}
         onCancel={() => {
-          // Nothing changed: the select shows the real status again.
           if (parentCloseRequest && !parentCloseRequest.archive) setPendingStatus("");
           setParentCloseRequest(null);
         }}
@@ -1485,8 +1471,6 @@ export function ConciergeTaskDetailDialog({
         lang={lang}
         onDone={() => setOpenChecklistRequest(null)}
         onCancel={() => {
-          // The task stays open: the select shows the real status again
-          // (release QA 2026-11-13, A5).
           setPendingStatus("");
           setOpenChecklistRequest(null);
         }}

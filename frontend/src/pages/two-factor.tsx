@@ -19,9 +19,6 @@ function TwoFactorContent({ embedded, title, children }: { embedded: boolean; ti
   return embedded ? <div className="space-y-3">{children}</div> : <Section icon={ShieldCheck} title={title}>{children}</Section>;
 }
 
-/**
- * Standalone page kept as an alias of the "Two-factor" section on /account.
- */
 export function TwoFactorPage() {
   const { t } = useLang();
   const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
@@ -33,22 +30,13 @@ export function TwoFactorPage() {
   );
 }
 
-/**
- * Self-service enrolment of an authenticator app: a QR code drawn in the
- * browser (the otpauth URI carries the secret and is never sent elsewhere),
- * the otpauth link for the app on the same device and the manual key.
- * After a change the session is refreshed, so a role that must use a second
- * factor leaves (or enters) the enrolment-only session at once.
- */
 export function TwoFactorSection({
   onEnrolled,
   hideRequiredBanner = false,
   embedded = false,
 }: {
   onEnrolled?: () => void;
-  /** The enrolment gate says "mandatory" in its intro already (QA E2-07). */
   hideRequiredBanner?: boolean;
-  /** The account card already supplies its section title and frame. */
   embedded?: boolean;
 } = {}) {
   const { t } = useLang();
@@ -59,8 +47,6 @@ export function TwoFactorSection({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // A refused code is said under the code field, which is marked and focused: at the top
-  // of the card it stood 600 px above the field on a phone (QA 2026-12-08, T9-11).
   const [codeError, setCodeError] = useState("");
   const codeRef = useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState("");
@@ -87,7 +73,6 @@ export function TwoFactorSection({
       clearApiCache();
       await load();
     } catch (cause) {
-      // Server refusals in the UI language, never "Sign in again" & co.
       const message = twoFactorErrorMessage(cause, t);
       if (at === "code" && codeRef.current) {
         setCodeError(message);
@@ -113,7 +98,6 @@ export function TwoFactorSection({
       setEnrolment(null);
       setCode("");
       setNotice(l("twofactor_confirmed"));
-      // A new access token without the enrolment-only restriction.
       await refreshAuthSession();
       await refreshUser().catch(() => null);
       onEnrolled?.();
@@ -123,7 +107,6 @@ export function TwoFactorSection({
     run(async () => {
       await apiFetch("/me/totp/disable", { method: "POST", body: JSON.stringify({ code }) });
       setCode("");
-      // A role that must use a factor is sent to the setup at once.
       await refreshAuthSession();
       await refreshUser().catch(() => null);
     }, "code");

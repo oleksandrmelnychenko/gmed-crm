@@ -29,7 +29,6 @@ const formFooter = createElement(SheetFormFooter, {
   onCancel: () => undefined,
 });
 
-// The server snapshot of the UI language is Russian.
 const noChanges = t("ru").common_save_no_changes;
 
 describe("sheet footers of a sheet that saves only changes", () => {

@@ -57,10 +57,6 @@ function numberFromUnknown(value: unknown) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
-/**
- * How a consent of the lead came, as the conversion records it (owner 2026-10-30): in the cabinet,
- * recorded by staff in the client's form with how the client gave it, or the wizard's paper toggle.
- */
 export type LeadConsentWay = { via: "cabinet" | "staff" | "paper"; how: string | null; note: string | null };
 
 export function leadConsentWay(value: unknown): LeadConsentWay | null {
@@ -71,7 +67,6 @@ export function leadConsentWay(value: unknown): LeadConsentWay | null {
   return { via, how: stringFromUnknown(record.how), note: stringFromUnknown(record.note) };
 }
 
-/** «в кабинете», «Записал сотрудник · лично · примечание» or «на бумаге»; null without a way. */
 export function leadConsentWayLabel(way: LeadConsentWay | null, tx: (ru: string, de: string) => string): string | null {
   if (!way) return null;
   if (way.via === "cabinet") return tx("в кабинете", "im Kundenkabinett");
@@ -80,7 +75,6 @@ export function leadConsentWayLabel(way: LeadConsentWay | null, tx: (ru: string,
     ?? tx("Записал сотрудник", "Von Mitarbeitenden eingetragen");
 }
 
-// Consents given (true = granted); the opt-out is a refusal and keeps the plain precedence.
 const CONSENT_KEYS = new Set([
   "consent_privacy_practices",
   "consent_healthcare",
@@ -99,11 +93,6 @@ export function createPatientLeadOrigin(detail: PatientDetail) {
   );
   const string = (key: string) => stringFromUnknown(value(key));
   const boolean = (key: string) => {
-    // A consent is on record when either source says so: the conversion
-    // wrote the staff toggle (a paper consent) into the profile, the cabinet's
-    // consent reaches the profile since 2026-10-25 and the lead row (the
-    // snapshot) carries both. A stale `false` of one copy never hides the
-    // other's `true` (QA 2026-10-25, patient card «Данные первичного обращения»).
     if (CONSENT_KEYS.has(key)) {
       const recorded = [profile[key], snapshot[key]].filter((item): item is boolean => typeof item === "boolean");
       if (recorded.length === 0) return null;
@@ -160,8 +149,6 @@ export function createPatientLeadOrigin(detail: PatientDetail) {
     });
 
   const sourceLeadId = detail.source_lead_id ?? stringFromUnknown(snapshot["id"]);
-  // A lead has no number of its own: the card names it by the person and the
-  // date of the request instead of its UUID (QA B-17, 2026-10-11).
   const sourceLeadName = [snapshot["first_name"], snapshot["last_name"]]
     .map(stringFromUnknown)
     .filter(Boolean)

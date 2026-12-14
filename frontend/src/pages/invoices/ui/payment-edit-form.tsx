@@ -27,21 +27,14 @@ import { GuardedDateInput } from "./guarded-date-input";
 type PaymentEditFormProps = {
   lang: string;
   payment: InvoicePaymentTransaction;
-  /**
-   * What the invoice asks for from this receipt: open balance plus this
-   * payment. More is recorded as the recipient's credit (overpayment).
-   */
   maxAmount: number;
   currency?: string;
-  /** Counterparty invoice: the overpayment stays with the invoice recipient, not a patient. */
   counterparty?: boolean;
   methodLabels: Record<string, string>;
   busy: boolean;
   cancelLabel: string;
   onCancel: () => void;
-  /** Reports whether the correction differs from the recorded payment. */
   onDirtyChange?: (dirty: boolean) => void;
-  /** Advance: its VAT categories, so the corrected receipt can be split by hand (owner 2026-11-15). */
   splitCategories?: AdvanceCategory[] | null;
   onSubmit: (payload: ReturnType<typeof buildPaymentCorrectionPayload> & { category_split?: ReturnType<typeof paymentSplitPayload> }) => void;
 };
@@ -89,7 +82,6 @@ export function PaymentEditForm({
   const splitActive = splitShown && split !== null;
   const splitInvalid = splitActive && paymentSplitProblem(splitCategories ?? [], amount, split ?? {}, lang) !== null;
   const formProblem = paymentCorrectionProblem(form, payment);
-  // Changing only the VAT split is a correction too.
   const problem = formProblem === "unchanged" && splitActive && form.reason.trim() ? null : formProblem;
   const overpayment = paymentCorrectionOverpayment(form, maxAmount);
   const set = (patch: Partial<PaymentCorrectionForm>) => {
@@ -179,7 +171,6 @@ export function PaymentEditForm({
         </p>
       ) : null}
       <div className="flex justify-end gap-2">
-        {/* Closes only this form, not the invoice card around it. */}
         <Button type="button" variant="outline" data-inline-cancel="" onClick={onCancel}>
           {cancelLabel}
         </Button>

@@ -1,12 +1,5 @@
 import { formatAppDate } from "@/lib/app-time-zone";
 
-/**
- * Document versions in the lists (fix-98, owner 2026-11-16): one row per
- * document — its current version — with the earlier versions as subdued
- * sub-rows the row's toggle opens, and the signature state of the current
- * version («Не отправлено на подпись» / «Отправлено на подпись …» /
- * «Подписан …»).
- */
 export type DocumentSignatureState = "not_sent" | "sent" | "signed";
 
 export type VersionedDocument = {
@@ -20,7 +13,6 @@ export type VersionedDocument = {
   previous_versions?: readonly VersionedDocument[] | null;
 };
 
-/** A sub-row: an earlier version shown under the document it belongs to. */
 export type PreviousVersionRow<T> = T & { previous_version_of: string };
 
 export function previousVersionsOf<T extends VersionedDocument>(document: T): T[] {
@@ -31,13 +23,11 @@ export function isPreviousVersionRow<T extends object>(row: T): row is PreviousV
   return typeof (row as { previous_version_of?: unknown }).previous_version_of === "string";
 }
 
-/** The sub-rows of an expanded document, marked as earlier versions. */
 export function previousVersionRows<T extends VersionedDocument>(document: T, expanded: ReadonlySet<string>): PreviousVersionRow<T>[] {
   if (!expanded.has(document.id)) return [];
   return previousVersionsOf(document).map((version) => ({ ...version, previous_version_of: document.id }));
 }
 
-/** Insert the expanded documents' earlier versions right after each document. */
 export function withPreviousVersionRows<T extends VersionedDocument>(rows: readonly T[], expanded: ReadonlySet<string>): T[] {
   if (expanded.size === 0) return [...rows];
   return rows.flatMap((row) => (isPreviousVersionRow(row) ? [row] : [row, ...previousVersionRows(row, expanded)]));
@@ -47,7 +37,6 @@ export type DocumentChip = { label: string; tone: "amber" | "sky" | "emerald" | 
 
 const tx = (lang: string, ru: string, de: string) => (lang === "de" ? de : ru);
 
-/** The signature chip of a current version; null for a document not made to be signed. */
 export function signatureStateChip(document: VersionedDocument, lang: string): DocumentChip | null {
   switch (document.signature_state) {
     case "not_sent":
@@ -65,11 +54,9 @@ export function signatureStateChip(document: VersionedDocument, lang: string): D
   }
 }
 
-/** The state of an earlier version: signed on its date, else replaced by the next one. */
 export function previousVersionChip(version: VersionedDocument, lang: string): DocumentChip {
   const signed = formatAppDate(version.signed_at ?? "");
   if (version.signed_at && signed) return { label: `${tx(lang, "Подписан", "Unterschrieben")} ${signed}`, tone: "emerald", testId: "version-signed" };
-  // Every earlier version has a newer one, whatever status it is stored with.
   return { label: tx(lang, "Заменён", "Ersetzt"), tone: "muted", testId: "version-replaced" };
 }
 
@@ -83,7 +70,6 @@ export function expandVersionsLabel(count: number, expanded: boolean, lang: stri
     : `${tx(lang, "Прошлые версии", "Frühere Versionen")}: ${count}`;
 }
 
-/** Current versions still to go out for signature («Ждут отправки на подпись: N»). */
 export function countNotSentForSignature(documents: readonly VersionedDocument[]): number {
   return documents.filter((document) => document.signature_state === "not_sent").length;
 }
@@ -107,7 +93,6 @@ export function parseSignatureStateFilter(value: string | null | undefined): str
   return SIGNATURE_STATE_FILTER_VALUES.includes(value as DocumentSignatureState) ? (value as string) : "";
 }
 
-/** The Einverständniserklärung templates whose row offers «Изменить согласия». */
 const CONSENT_FORM_TEMPLATES = ["privacy_consents", "consent_data_release_child", "consent_data_release_single"];
 
 export function isPatientConsentFormRow(

@@ -7,25 +7,22 @@ import { useLang } from "@/lib/i18n";
 import { citizenshipPlaceholder } from "@/lib/citizenship-field-label";
 import { cn } from "@/lib/utils";
 
-/**
- * Normalises citizenships to unique upper-case ISO 3166-1 alpha-2 codes, the
- * form `leads.citizenships` / `patients.citizenships` store (owner decision
- * 2026-10-03: a person may hold several citizenships).
- */
 export function normalizeCitizenships(values: readonly string[]): string[] {
   const known = new Set(COUNTRY_CODES);
+  const seen = new Set<string>();
   const result: string[] = [];
   for (const value of values) {
     const code = value.trim().toUpperCase();
-    if (known.has(code) && !result.includes(code)) result.push(code);
+    if (known.has(code) && !seen.has(code)) {
+      seen.add(code);
+      result.push(code);
+    }
   }
   return result;
 }
 
-// The label every citizenship field carries (client decision 2026-11-02).
 export { CITIZENSHIP_FIELD_LABELS, CITIZENSHIP_PLACEHOLDERS, citizenshipFieldLabel, citizenshipPlaceholder } from "@/lib/citizenship-field-label";
 
-/** Picks several citizenships from the ISO country list; chips remove one. */
 export function CitizenshipMultiSelect({
   value,
   onChange,
@@ -39,13 +36,11 @@ export function CitizenshipMultiSelect({
 }: {
   value: readonly string[];
   onChange: (next: string[]) => void;
-  /** Defaults to the one staff placeholder «Выберите страны» in the display language. */
   placeholder?: string;
   disabled?: boolean;
   className?: string;
   id?: string;
   invalid?: boolean;
-  /** Language of the country names; defaults to the UI language. */
   lang?: string;
   maxItems?: number;
 }) {
@@ -67,8 +62,6 @@ export function CitizenshipMultiSelect({
     );
   };
 
-  // One field: the chosen countries as chips in a row, then the picker that
-  // adds the next one (owner 2026-10-07: chips inline, no greyed-out look).
   return (
     <div
       className={cn(

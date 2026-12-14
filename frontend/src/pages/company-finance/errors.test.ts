@@ -8,7 +8,6 @@ function apiError(
   status: number,
   body: { error?: string; message?: string; [key: string]: unknown },
 ) {
-  // apiFetch puts `message` (else `error`) into the Error text.
   return new ApiRequestError(body.message ?? body.error ?? "", {
     status,
     code: body.error ?? "http_error",

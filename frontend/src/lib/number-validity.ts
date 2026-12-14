@@ -1,11 +1,5 @@
 import type { FormEvent } from "react";
 
-/**
- * Browser validation bubbles of number fields come in the browser's language
- * (a Ukrainian browser says «Значення має бути меншим…» inside the Russian
- * interface, QA C-09). These props replace them with a message in the
- * interface language; the bound itself still comes from `min`/`max`.
- */
 type ValidityLang = "de" | "ru" | string;
 
 export function numberValidityMessage(

@@ -10,15 +10,6 @@ import type { Lang } from "@/lib/i18n";
 import { generateDocument } from "@/pages/documents/data/document-api";
 import type { TemplateCatalogResponse } from "@/pages/documents/model/types";
 
-/**
- * A document for a lead from one of the agency's imported templates (owner
- * request 2026-11-11): the templates saved under «Документы → Импорт
- * шаблона» are offered in the lead's documents too, filled with the lead's
- * data. Shown only to the roles that generate documents and only when at
- * least one imported template is active.
- */
-
-// The server lets the CEO and the patient manager generate (`generate_document`).
 const GENERATING_ROLES = ["ceo", "patient_manager"];
 
 type ImportedTemplateOption = { id: string; label: string; language: string };
@@ -32,7 +23,6 @@ export function LeadTemplateDocument({
   leadId: string;
   lang: Lang;
   disabled?: boolean;
-  /** The id of the created document; the caller reloads the lead's list. */
   onGenerated: (documentId: string) => void;
 }) {
   const { user } = useAuth();
@@ -62,7 +52,6 @@ export function LeadTemplateDocument({
           imported.some((template) => template.id === current) ? current : (imported[0]?.id ?? ""),
         );
       })
-      // Without the catalog the block simply is not offered.
       .catch(() => undefined);
     return () => {
       active = false;

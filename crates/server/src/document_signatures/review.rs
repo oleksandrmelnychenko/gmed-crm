@@ -1,4 +1,3 @@
-//! Delivery and manager-recorded acknowledgement, never a digital signature.
 use super::*;
 use gmed_domain::role::Role;
 
@@ -111,8 +110,6 @@ async fn record(
     if acknowledged && (sent_id.is_none() || body.sent_event_id != sent_id) {
         return Err(error(StatusCode::CONFLICT, "review_delivery_changed"));
     }
-    // Repeated manual clicks are idempotent. Resending electronically creates
-    // its own event and requires a fresh acknowledgement.
     if acknowledged || sent.is_none() {
         sqlx::query("INSERT INTO document_review_events(id,document_id,kind,actor_id,sent_event_id,test_mode) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
             .bind(Uuid::new_v4()).bind(id).bind(&body.kind).bind(auth.user_id)

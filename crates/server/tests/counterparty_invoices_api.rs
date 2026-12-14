@@ -1,6 +1,3 @@
-//! Integration tests for Task D: Outgoing invoices to clinics/providers,
-//! doctors, and any person/entity in the system (`invoice_scope = 'counterparty'`).
-
 use crate::support;
 
 use axum::body::Body;
@@ -187,7 +184,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     let (_patient_id, patient_user_id) = seed_patient_with_portal_user(&pool, ceo_id, &tag).await;
     let patient_auth = bearer(patient_user_id, "patient");
 
-    // 1. Directory search works for Billing and is denied for PatientManager.
     let (pm_dir_status, _) = json_request(
         &app,
         "GET",
@@ -212,8 +208,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         .iter()
         .find(|item| item["entity_type"] == "provider" && item["provider_id"] == json!(provider_id))
         .unwrap_or_else(|| panic!("expected provider in directory: {dir_body}"));
-    // The dialog sends the address it shows, so the directory hands over
-    // every line of it.
     assert_eq!(provider_item["address_supplement"], "Haus 3, Verwaltung");
     assert_eq!(provider_item["address_street"], "Klinikstraße 10");
     assert!(
@@ -224,8 +218,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         "expected provider_doctor in directory: {dir_body}"
     );
 
-    // An open request is a recipient; a converted one is offered as its
-    // patient, and a deleted (anonymised) one not at all.
     let mut lead_ids = Vec::new();
     for status in ["new", "converted", "deleted"] {
         let lead_id: Uuid = sqlx::query_scalar(
@@ -260,7 +252,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(listed_leads.len(), 1, "{lead_dir}");
     assert_eq!(listed_leads[0]["entity_id"], json!(lead_ids[0]));
 
-    // 2. PatientManager cannot create a counterparty invoice.
     let request_id = Uuid::new_v4();
     let clinic_payload = json!({
         "request_id": request_id,
@@ -294,7 +285,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     .await;
     assert_eq!(pm_create_status, StatusCode::FORBIDDEN);
 
-    // 3. Billing creates clinic/provider invoice (201) + idempotent replay (200) with same request_id.
     let (create_status, clinic_inv) = json_request(
         &app,
         "POST",
@@ -327,9 +317,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(replay_status, StatusCode::OK, "{replay_inv}");
     assert_eq!(replay_inv["id"], clinic_inv["id"]);
 
-    // 4. RBAC: PatientManager gets 403 on GET detail and does not see it in list;
-    //    patient portal `/me/invoices` never returns counterparty invoices;
-    //    CEO & Billing can access it and filter by scope=counterparty.
     let (pm_get_status, _) = json_request(
         &app,
         "GET",
@@ -367,8 +354,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     )
     .await;
     assert_eq!(ceo_get_status, StatusCode::OK);
-    // A typed counterparty line without a tax profile is a manual VAT rate,
-    // not «Исторические данные» (QA T5-19).
     assert_eq!(
         ceo_detail["line_items"][0]["vat_source"], "manual",
         "{ceo_detail}"
@@ -405,7 +390,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
             .any(|row| row["id"] == json!(clinic_invoice_id))
     );
 
-    // 5. Reject portal visibility changes on counterparty invoices with 422.
     let (vis_status, _) = json_request(
         &app,
         "POST",
@@ -416,7 +400,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     .await;
     assert_eq!(vis_status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 6. Edit draft free-form line items & language via GET/PUT /invoices/{id}/draft.
     let (draft_get_status, draft_editor) = json_request(
         &app,
         "GET",
@@ -465,7 +448,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(updated_draft["total_vat"], "228");
     assert_eq!(updated_draft["total_gross"], "1428");
 
-    // 7. Release draft -> PDF + ZUGFeRD XML (verifying BT-10 BuyerReference & BT-48 VAT ID).
     let (release_status, released) = json_request(
         &app,
         "POST",
@@ -506,7 +488,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert!(bt10_pos < seller_pos);
     assert!(xml.contains(r#"<ram:ID schemeID="VA">DE987654321</ram:ID>"#));
 
-    // 8. Company financials includes counterparty receivable.
     let (fin_status, fin_body) = json_request(
         &app,
         "GET",
@@ -528,7 +509,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         "counterparty balance missing from company financials: {fin_body}"
     );
 
-    // 9. Payment + partial credit note + credit note PDF + dunning + dunning PDF.
     let (pay_status, pay_body) = json_request(
         &app,
         "POST",
@@ -575,8 +555,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(cn_pdf_status, StatusCode::OK);
     assert!(cn_pdf.starts_with(b"%PDF-"));
 
-    // The payment term has run out: the first reminder goes to the clinic
-    // and the invoice becomes overdue with it.
     sqlx::query("UPDATE invoices SET due_date = CURRENT_DATE - 1 WHERE id = $1")
         .bind(clinic_invoice_id)
         .execute(&pool)
@@ -612,7 +590,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(dun_pdf_status, StatusCode::OK);
     assert!(dun_pdf.starts_with(b"%PDF-"));
 
-    // 10. Doctor invoice: create, release, cancel (Storno) + Storno PDF.
     let (doc_create_status, doc_inv) = json_request(
         &app,
         "POST",
@@ -667,7 +644,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(storno_pdf_status, StatusCode::OK);
     assert!(storno_pdf.starts_with(b"%PDF-"));
 
-    // 11. Custom counterparty invoice + credit transfer isolation between two different recipients.
     let (custom_a_status, custom_a) = json_request(
         &app,
         "POST",
@@ -726,7 +702,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(custom_b_status, StatusCode::CREATED, "{custom_b}");
     let custom_b_id = Uuid::parse_str(custom_b["id"].as_str().unwrap()).unwrap();
 
-    // Release both custom invoices and overpay custom_a to create a credit balance.
     for id in [custom_a_id, custom_b_id] {
         let (st, _) = json_request(
             &app,
@@ -754,7 +729,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     .await;
     assert_eq!(overpay_status, StatusCode::CREATED, "{overpay_body}");
 
-    // Attempting to transfer credit from Partner Alpha to Partner Beta MUST fail!
     let (cross_transfer_status, cross_body) = json_request(
         &app,
         "POST",
@@ -779,10 +753,6 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     );
 }
 
-/// A clinic invoice may name the order it was earned on. The link is
-/// internal: the order's patient figures stay as they were, the margin grows
-/// by the issued invoice net of its credit notes, and only the roles that see
-/// the margin see the block.
 #[tokio::test]
 async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -819,7 +789,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The patient's own released invoice of the order: 100 net.
     let patient_invoice_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                order_id, patient_id, invoice_number, invoice_type, status,
@@ -856,7 +825,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         })
     };
 
-    // An order that does not exist is refused.
     let (unknown_status, unknown_body) = json_request(
         &app,
         "POST",
@@ -876,8 +844,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         "{unknown_body}"
     );
 
-    // Created with the order: the detail and the list name it, the invoice
-    // itself stays outside the patient and the order.
     let (create_status, linked) = json_request(
         &app,
         "POST",
@@ -915,7 +881,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         .find(|row| row["id"] == json!(linked_id))
         .unwrap_or_else(|| panic!("linked invoice is found by the order number: {list}"));
     assert_eq!(listed["related_order_number"], json!(order_number));
-    // The order's own invoice list is the patient's invoices only.
     let (order_list_status, order_list) = json_request(
         &app,
         "GET",
@@ -934,7 +899,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         "{order_list}"
     );
 
-    // A draft earns nothing yet.
     let (draft_status, draft_economics) =
         json_request(&app, "GET", &economics_path, &billing_auth, None).await;
     assert_eq!(draft_status, StatusCode::OK, "{draft_economics}");
@@ -968,7 +932,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     );
     assert_eq!(issued["actual"]["margin_net"], "1100");
     assert_eq!(issued["actual"]["margin_percent"], "100");
-    // Everything about the patient's invoices is as before the link.
     let without_margin = |economics: &Value| {
         let mut actual = economics["actual"].as_object().unwrap().clone();
         actual.remove("margin_net");
@@ -979,7 +942,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     assert_eq!(issued["warnings"], baseline["warnings"], "{issued}");
     assert_eq!(issued["planned"], baseline["planned"], "{issued}");
 
-    // A credit note takes its share back.
     let (credit_status, credit_body) = json_request(
         &app,
         "POST",
@@ -1002,7 +964,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     assert_eq!(credited["counterparty_income"]["outstanding_gross"], "952");
     assert_eq!(credited["actual"]["margin_net"], "900");
 
-    // The patient manager of the order sees neither the block nor the margin.
     let (pm_status, pm_economics) =
         json_request(&app, "GET", &economics_path, &pm_auth, None).await;
     assert_eq!(pm_status, StatusCode::OK, "{pm_economics}");
@@ -1016,8 +977,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     );
     assert_eq!(pm_economics["actual"]["recognized_revenue_net"], "100");
 
-    // The link is set, changed and removed on an existing invoice — also on
-    // a released one — and every change is in the audit trail.
     let link_path = format!("/api/v1/invoices/{linked_id}/related-order");
     let (pm_link_status, _) = json_request(
         &app,
@@ -1081,7 +1040,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     .unwrap();
     assert_eq!(link_audits, 2);
 
-    // A patient invoice is never linked this way.
     let (patient_link_status, patient_link) = json_request(
         &app,
         "PUT",
@@ -1102,7 +1060,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         .await;
     assert!(refused.is_err(), "the database refuses the link too");
 
-    // An invoice in another currency is listed, not counted.
     let (usd_status, usd_invoice) = json_request(
         &app,
         "POST",
@@ -1161,10 +1118,6 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     );
 }
 
-/// Owner 2026-12-09 (QA T5-41): the pass-through lines (Durchlaufende
-/// Posten) of a counterparty invoice are billed on at cost; they are listed
-/// with the income but stay out of the order margin, like the patient's
-/// pass-through services.
 #[tokio::test]
 async fn counterparty_invoice_passthrough_lines_stay_out_of_the_order_margin() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1188,7 +1141,6 @@ async fn counterparty_invoice_passthrough_lines_stay_out_of_the_order_margin() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The patient's own released invoice of the order: 100 net.
     sqlx::query(
         r#"INSERT INTO invoices (
                order_id, patient_id, invoice_number, invoice_type, status,
@@ -1203,7 +1155,6 @@ async fn counterparty_invoice_passthrough_lines_stay_out_of_the_order_margin() {
     .await
     .unwrap();
 
-    // 190 own service and 200 hotel costs billed on at cost: 390 net.
     let (create_status, created) = json_request(
         &app,
         "POST",
@@ -1256,11 +1207,9 @@ async fn counterparty_invoice_passthrough_lines_stay_out_of_the_order_margin() {
     assert_eq!(income["passthrough_revenue_net"], "200");
     assert_eq!(income["agency_revenue_net"], "190");
     assert_eq!(income["invoices"][0]["passthrough_revenue_net"], "200");
-    // Margin 100 of the patient + 190 of the clinic, not 490.
     assert_eq!(issued["actual"]["margin_net"], "290", "{issued}");
     assert_eq!(issued["actual"]["margin_percent"], "100");
 
-    // A credit note on the hotel line lowers the pass-through part only.
     let (credit_status, credit_body) = json_request(
         &app,
         "POST",
@@ -1286,9 +1235,6 @@ async fn counterparty_invoice_passthrough_lines_stay_out_of_the_order_margin() {
     assert_eq!(credited["actual"]["margin_net"], "290", "{credited}");
 }
 
-/// QA 2026-12-08 T5-11: the cash of a counterparty invoice that names an
-/// order is booked on that order, so the accounting register shows it; a
-/// reversal keeps the order of the entries it reverses.
 #[tokio::test]
 async fn counterparty_invoice_cash_is_booked_on_its_order() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1387,7 +1333,6 @@ async fn counterparty_invoice_cash_is_booked_on_its_order() {
         "{payment_entries:?}"
     );
 
-    // The register names the order of the payment.
     let (ledger_status, ledger) = json_request(
         &app,
         "GET",
@@ -1414,8 +1359,6 @@ async fn counterparty_invoice_cash_is_booked_on_its_order() {
         "{ledger_rows:?}"
     );
 
-    // The link is removed afterwards: the reversal of the old payment stays
-    // on the order it reverses, a new payment is booked without an order.
     let (unlink_status, unlinked) = json_request(
         &app,
         "PUT",
@@ -1473,10 +1416,6 @@ async fn counterparty_invoice_cash_is_booked_on_its_order() {
     );
 }
 
-/// QA 2026-12-08 T5-27: a counterparty invoice of 0,00 took a number and
-/// read «Оплачен» at once. Its release is refused; the draft keeps no
-/// number. A patient final with nothing left after advances is untouched
-/// (order_billing_cycles_api covers it).
 #[tokio::test]
 async fn counterparty_invoice_without_an_amount_is_not_released() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -1536,7 +1475,6 @@ async fn counterparty_invoice_without_an_amount_is_not_released() {
     assert!(number.is_none(), "{number:?}");
     assert!(!released);
 
-    // An invoice with an amount is released as before.
     let (priced_status, priced) = json_request(
         &app,
         "POST",
@@ -1558,9 +1496,6 @@ async fn counterparty_invoice_without_an_amount_is_not_released() {
     assert_eq!(priced_released["status"], "sent");
 }
 
-/// QA T9-15 (owner 2026-12-09: no Ukrainian at all): a new invoice or a draft
-/// save refuses `uk` as document language; a draft that kept a `uk` saved
-/// before still loads, previews and is released in German.
 #[tokio::test]
 async fn ukrainian_is_no_document_language_but_a_stored_one_still_loads() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -1628,7 +1563,6 @@ async fn ukrainian_is_no_document_language_but_a_stored_one_still_loads() {
         "{put_body}"
     );
 
-    // A draft saved in Ukrainian before still loads and previews, in German.
     sqlx::query("UPDATE invoices SET recipient_language = 'uk' WHERE id = $1")
         .bind(invoice_id)
         .execute(&pool)
@@ -1678,9 +1612,6 @@ async fn ukrainian_is_no_document_language_but_a_stored_one_still_loads() {
     assert_eq!(stored_language, "de");
 }
 
-/// QA 2026-12-08 T5-37: `{}` on the order link or on the internal note
-/// cleared them. A body without the field is refused and both stay; an
-/// explicit `null` still clears.
 #[tokio::test]
 async fn an_empty_body_keeps_the_order_link_and_the_internal_note() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1767,7 +1698,6 @@ async fn an_empty_body_keeps_the_order_link_and_the_internal_note() {
     );
     assert_eq!(audits().await, 0, "nothing changed, nothing audited");
 
-    // An explicit null still removes them, each with its audit row.
     let (unlink_status, unlinked) = json_request(
         &app,
         "PUT",
@@ -1790,8 +1720,6 @@ async fn an_empty_body_keeps_the_order_link_and_the_internal_note() {
     assert_eq!(audits().await, 2);
 }
 
-/// QA 2026-12-08 T5-17: «Dr» did not find a doctor or a patient by the
-/// title; the search reads the title as well, with or without its dots.
 #[tokio::test]
 async fn recipient_search_finds_doctors_and_patients_by_title() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1854,9 +1782,6 @@ async fn recipient_search_finds_doctors_and_patients_by_title() {
     }
 }
 
-/// QA 2026-12-08 T5-29: an invoice to a doctor printed the clinic's street
-/// but not the clinic. The directory hands the clinic name over in the
-/// address supplement the dialog sends, so the released invoice names it.
 #[tokio::test]
 async fn doctor_recipient_is_addressed_at_the_clinic() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -1890,7 +1815,6 @@ async fn doctor_recipient_is_addressed_at_the_clinic() {
         json!(format!("{clinic}, Haus 3, Verwaltung"))
     );
 
-    // What the dialog sends for an unchanged directory pick.
     let (create_status, created) = json_request(
         &app,
         "POST",

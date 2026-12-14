@@ -2,11 +2,6 @@ import { useEffect } from "react";
 
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
-/**
- * Opens the case workspace for the given case. The former embedded case sheet
- * was removed with the roster inline editor (single case UI); this component
- * keeps the modal-style API for callers and redirects to `/cases/{id}`.
- */
 export function CaseWorkspaceModal({
   open,
   caseId,

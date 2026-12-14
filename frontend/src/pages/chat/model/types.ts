@@ -25,7 +25,6 @@ export interface Message {
   to_user: string;
   patient_id?: string | null;
   message: string | null;
-  /** Old end-to-end envelope; messages are encrypted on the server since 2026-10-07. */
   is_e2e?: boolean;
   e2e_algorithm?: string | null;
   e2e_ciphertext?: string | null;

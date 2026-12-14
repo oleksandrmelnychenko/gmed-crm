@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Check, CircleAlert, ClipboardPen, FileText, LoaderCircle, Upload, Printer } from "lucide-react";
 
@@ -37,17 +37,8 @@ import { LeadPayerPaperQuestionnaireDialog } from "./lead-payer-paper-questionna
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
 const ACCEPTED_TYPES = "application/pdf,image/jpeg,image/png";
-/** Roles the server lets file a lead's documents and record a paper signature. */
 const FILING_ROLES = new Set(["ceo", "patient_manager"]);
 
-/**
- * The staff paper path of a third-party payer (DEV re-check V-A7): beside the
- * payer link, which goes out by e-mail only, staff identify a payer without
- * e-mail (or who prefers paper) themselves — (a) upload the payer's identity
- * document ("Ausweis (Zahler/in)") with its optional data, (b) create the
- * Selbstauskunft as a paper form and record it «Подписано на бумаге» with the
- * scan. Both count for the readiness check `payer_identified`.
- */
 export function LeadPayerPaperPath({
   embedded = false,
   onDocumentCountChange,
@@ -68,16 +59,13 @@ export function LeadPayerPaperPath({
   leadId: string;
   identification: PayerIdentificationStatus;
   payerName: string;
-  /** A company, an organisation or an insurer pays: the copy is its contact person's ID or its register extract. */
   organisation?: boolean;
   canEdit: boolean;
   disabled?: boolean;
   lang: "de" | "ru";
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** The payer's identification changed: the declaration is read afresh. */
   onChanged?: () => void;
-  /** Opens a document in the wizard's preview (a download without it). */
   onOpenDocument?: (documentId: string, title: string) => void;
 }) {
   const { user } = useAuth();
@@ -91,14 +79,18 @@ export function LeadPayerPaperPath({
   const [fields, setFields] = useState<PayerIdentityFields>(EMPTY_PAYER_IDENTITY_FIELDS);
   const [answersOpen, setAnswersOpen] = useState(false);
   const activeLead = useRef(leadId);
-  activeLead.current = leadId;
+  const countCallback = useRef(onDocumentCountChange);
+  useLayoutEffect(() => {
+    activeLead.current = leadId;
+    countCallback.current = onDocumentCountChange;
+  }, [leadId, onDocumentCountChange]);
 
   const reload = useCallback(async () => {
     try {
       const next = await fetchPayerPaperDocuments(leadId);
       if (activeLead.current === leadId) setDocuments(next);
     } catch {
-      // The list is a convenience: the status line still says what is missing.
+      void 0;
     }
   }, [leadId]);
 
@@ -112,10 +104,7 @@ export function LeadPayerPaperPath({
     [documents, identification.payer_since],
   );
   const documentCount = identity.length + (selfDisclosure ? 1 : 0);
-  const countCallback = useRef(onDocumentCountChange);
-  countCallback.current = onDocumentCountChange;
   useEffect(() => { countCallback.current?.(documentCount); }, [leadId, documentCount]);
-  // The server's flags also count the replaced payer's papers.
   const onlyPreviousPapers = previous.length > 0 && documentCount === 0 && !identification.statement_sent;
   const line = onlyPreviousPapers ? payerPreviousPapersLine(tx) : payerIdentificationLine(identification, tx);
   const disclosureDone = identification.statement_sent
@@ -142,9 +131,6 @@ export function LeadPayerPaperPath({
     setNotice("");
     try {
       await uploadPayerIdentity(leadId, file, payerName, fields, organisation);
-      // The copy's ID data fill the paper answers' identity document — the
-      // contact person's for an organisation (DEV QA 2026-10-30). Sent
-      // answers stay as they are; staff reopen them to change.
       const answers: Record<string, string> = payerIdentityAnswersPatch(fields);
       const holder = fields.holder?.trim() ?? "";
       if (organisation && holder && !fields.registerExtract) {
@@ -234,7 +220,6 @@ export function LeadPayerPaperPath({
       ) : null}
 
       <ol className="divide-y divide-border/70 rounded-lg border border-border/70 bg-card">
-        {/* (b) The Selbstauskunft: the link's questionnaire or the paper form signed by hand. */}
         <li className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2" data-testid="lead-payer-paper-self-disclosure" data-done={disclosureDone ? "true" : "false"}>
           <div className="min-w-0 flex-1">
             <p className="break-words text-sm font-medium text-foreground">
@@ -261,7 +246,6 @@ export function LeadPayerPaperPath({
               </button>
             ) : null}
           </div>
-          {/* Answers staff entered from paper still need the payer's signed form (owner 2026-10-30). */}
           {mayFile && (!identification.statement_sent || identification.statement_by_staff) && !selfDisclosure?.signed_at ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -292,8 +276,6 @@ export function LeadPayerPaperPath({
           ) : null}
         </li>
 
-        {/* (c) The answers of the signed paper form, entered by staff into the payer's own
-            questionnaire (owner rule 2026-10-29, DEV QA 2026-10-30): they count like the link's. */}
         {!identification.statement_sent || identification.statement_by_staff ? (
           <li className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2" data-testid="lead-payer-paper-answers" data-done={identification.statement_by_staff ? "true" : "false"}>
             <div className="min-w-0 flex-1">
@@ -329,7 +311,6 @@ export function LeadPayerPaperPath({
           </li>
         ) : null}
 
-        {/* (a) The payer's identity document. */}
         <li className="min-w-0 space-y-2 px-3 py-2" data-testid="lead-payer-paper-identity" data-done={identityDone ? "true" : "false"}>
           <div className="flex min-w-0 flex-wrap items-start gap-2">
             <div className="min-w-0 flex-1">
@@ -396,7 +377,6 @@ export function LeadPayerPaperPath({
                   onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 />
               </label>
-              {/* An organisation hands over its contact person's ID or its register extract (DEV QA 2026-10-30). */}
               {organisation ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="min-w-0 space-y-1.5">
@@ -456,7 +436,6 @@ export function LeadPayerPaperPath({
                     onChange={(event) => patchField("number", event.target.value)}
                   />
                 </label>
-                {/* The same country list as every other issuing country (QA 2026-10-25, F-F3). */}
                 <label className="min-w-0 space-y-1.5" data-testid="lead-payer-paper-id-country">
                   <span className={cn(tokens.text.label, "block font-mono")}>{tx("Страна выдачи", "Ausstellungsstaat")}</span>
                   <CountrySelect

@@ -1,20 +1,5 @@
-//! The own fields of a service kind (owner decision 2026-11-12, concierge QA
-//! D-6): a restaurant booking asks for persons, dietary notes and a preferred
-//! time; a transfer for the flight or train number, the pickup and drop-off
-//! place and a luggage or wheelchair note; tickets for an event for its name,
-//! the number of seats and the seat category. Every other service keeps the
-//! generic form and stores no details.
-//!
-//! The kind is not a second picker: it follows the service kind for rides
-//! (transfer, chauffeur) and otherwise the partner category the service
-//! already carries (gastronomy → restaurant, culture and sport → tickets).
-//! The fields live in `concierge_services.details` (JSONB object); this module
-//! is their schema: it validates types and lengths of what a client sends and
-//! returns only the fields of the service's current kind.
-
 use serde_json::{Map, Value};
 
-/// Server code of a refused `details` object.
 pub(crate) const DETAILS_INVALID_CODE: &str = "concierge_service_details_invalid";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,11 +11,8 @@ pub(crate) enum DetailsKind {
 
 #[derive(Clone, Copy, Debug)]
 enum FieldType {
-    /// Free text, trimmed, at most this many characters.
     Text(usize),
-    /// A whole number from 1 to this maximum.
     Count(i64),
-    /// A time of day "HH:MM" (Europe/Berlin, like every time of the app).
     TimeOfDay,
 }
 
@@ -107,8 +89,6 @@ impl DetailsKind {
     }
 }
 
-/// The kind whose own fields a service has: rides by their service kind,
-/// everything else by its partner category; `None` keeps the generic form.
 pub(crate) fn details_kind(service_kind: &str, taxonomy_code: Option<&str>) -> Option<DetailsKind> {
     if matches!(service_kind, "transfer" | "chauffeur") {
         return Some(DetailsKind::Transfer);
@@ -138,10 +118,6 @@ fn is_time_of_day(value: &str) -> bool {
     matches!((digits(0..2), digits(3..5)), (Some(hour), Some(minute)) if hour < 24 && minute < 60)
 }
 
-/// Checks the `details` a client sent against the schema of `kind` and
-/// returns the object to store. `null` and empty values clear a field; a
-/// field of another kind, a wrong type or a too long text is refused. A
-/// service without own fields accepts only an empty object.
 pub(crate) fn validate_details(kind: Option<DetailsKind>, value: &Value) -> Result<Value, String> {
     let entries = match value {
         Value::Null => return Ok(Value::Object(Map::new())),
@@ -199,9 +175,6 @@ pub(crate) fn validate_details(kind: Option<DetailsKind>, value: &Value) -> Resu
     Ok(Value::Object(stored))
 }
 
-/// The stored details a reader gets: only the fields of the service's current
-/// kind (a service moved to another category keeps its old values stored but
-/// no longer shows them).
 pub(crate) fn visible_details(kind: Option<DetailsKind>, stored: Option<&Value>) -> Value {
     let mut visible = Map::new();
     if let (Some(kind), Some(Value::Object(entries))) = (kind, stored) {
@@ -216,8 +189,6 @@ pub(crate) fn visible_details(kind: Option<DetailsKind>, stored: Option<&Value>)
     Value::Object(visible)
 }
 
-/// The `details_kind` and `details` of a service row (columns
-/// `service_kind`, `taxonomy_node_code`, `details`).
 pub(crate) fn details_json(row: &sqlx::postgres::PgRow) -> (Value, Value) {
     use sqlx::Row;
     let service_kind = row.try_get::<String, _>("service_kind").unwrap_or_default();

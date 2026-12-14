@@ -4,8 +4,6 @@ import { creditNoteReleases, invoiceListAmounts, paymentCorrectionLimit } from "
 
 describe("invoice list amounts", () => {
   it("add up after an advance and a credit note (QA D-33)", () => {
-    // INV-20261011-0002: 1.192,63 issued, credit note 113,05, advance 550,
-    // cash 529,58.
     const row = invoiceListAmounts({
       total_gross: "1192.63",
       credited_amount: "113.05",
@@ -35,8 +33,6 @@ describe("invoice list amounts", () => {
 
 describe("payment correction limit", () => {
   it("is the corrected total minus advances and the other receipts (QA D-07)", () => {
-    // 550 invoice, receipts 200 + 400 (overpaid by 50): the 400 may become
-    // 350 without overpaying.
     const invoice = {
       total_gross: "550",
       credited_amount: "0",
@@ -110,7 +106,6 @@ describe("credit note releases", () => {
     };
     expect(creditNoteReleases(mixed, 100, 100)).toEqual({ prepayment: 0, supplierCost: 100 });
     expect(creditNoteReleases(mixed, 100)).toEqual({ prepayment: 0, supplierCost: 0 });
-    // Part of the line, and more than the invoice keeps: the cap still applies.
     expect(creditNoteReleases(mixed, 40, 40).supplierCost).toBe(40);
     expect(creditNoteReleases(mixed, 590, 30).supplierCost).toBe(90);
   });

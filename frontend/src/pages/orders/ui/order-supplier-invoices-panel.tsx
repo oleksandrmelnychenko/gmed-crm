@@ -56,11 +56,6 @@ export type SupplierInvoiceMetrics = {
   liability: number;
 };
 
-/**
- * Count, paid count and gross of the tab's summary without cancelled
- * invoices: a cancelled one stays listed, struck through, and counts nowhere
- * (QA T3-16: «Всего» and «Оплачено 0 / 2» included it).
- */
 export function activeSupplierInvoiceTotals(invoices: readonly { status: string; amount_gross?: unknown }[]) {
   const active = invoices.filter((invoice) => invoice.status !== "cancelled");
   return {
@@ -87,10 +82,6 @@ export type SupplierInvoicesPanelLabels = {
   cancel: string;
 };
 
-/**
- * Strips repeated Kostenübernahme / outlay boilerplate when the linked order
- * line only echoes the provider name already shown beside it.
- */
 export function distinctLinkedServiceLabel(
   serviceDescription: string | null | undefined,
   providerName: string | null | undefined,
@@ -113,10 +104,6 @@ export function distinctLinkedServiceLabel(
   return cleanService;
 }
 
-/**
- * Payment badge only when it adds new information beyond the invoice status
- * (unpaid invoices under review/expected/approved do not repeat "Не оплачено").
- */
 export function supplierInvoicePayerChip(
   invoice: Pick<ExternalInvoice, "paid_by" | "provider_settlement_status">,
   lang: Lang,
@@ -143,10 +130,6 @@ export function supplierInvoicePayerChip(
   return null;
 }
 
-/**
- * One contextual figure under the gross amount: open allocation, open partner
- * liability, payment day, or VAT breakdown when VAT is non-zero.
- */
 export function supplierInvoiceSubAmount(
   invoice: Pick<
     ExternalInvoice,
@@ -300,14 +283,6 @@ export type OrderSupplierInvoicesPanelProps = {
   onPayViaCompanyBalance: (invoiceId: string) => void;
 };
 
-/**
- * Clinic & partner incoming invoices section on the Order detail page.
- * Follows the Leads Wizard progressive-disclosure grammar:
- * - Single card header with compact non-zero figures (no 7-box metric grid).
- * - Divided scannable rows with chevron + icon + aligned sub-lines.
- * - No repeated provider/service/boilerplate text or zero-value strips.
- * - Green primary next-step action, quiet red ghost cancel, expandable `.t-acc` details.
- */
 export function OrderSupplierInvoicesPanel({
   orderId,
   currency,
@@ -474,7 +449,6 @@ export function OrderSupplierInvoicesPanel({
               ? externalInvoiceStatusTransitions(invoice.status, canDecidePayment)
               : [];
             const positiveTransitions = transitions.filter((status) => status !== "cancelled");
-            // A basket Kostenübernahme and its supplier invoice leave together, in the basket.
             const basketOutlay = Boolean(
               linkedService?.basket_item &&
                 linkedService.is_cost_passthrough &&
@@ -487,8 +461,6 @@ export function OrderSupplierInvoicesPanel({
                 (numberFromUnknown(invoice.allocated_receivable_gross) ?? 0) > 0);
             const showDeliverButton =
               canManage && !invoice.service_delivered && invoice.status !== "cancelled";
-            // Keep service linking one click away when no service is linked yet;
-            // already-linked invoices keep the combobox cleanly inside Details.
             const showInlineServiceSelect =
               canManage && !invoice.order_leistung_id && invoice.status !== "cancelled";
             const showActionRow =
@@ -582,7 +554,6 @@ export function OrderSupplierInvoicesPanel({
                 )}
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  {/* Sub-lines start cleanly under the invoice number on sm+: chevron (3.5) + icon (4) + 2 gaps (1.5) = 2.625rem */}
                   <div className="min-w-0 flex-1 space-y-1 pl-3 sm:pl-[2.625rem]">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <h3 className="m-0 -ml-3 min-w-0 sm:-ml-[2.625rem]">

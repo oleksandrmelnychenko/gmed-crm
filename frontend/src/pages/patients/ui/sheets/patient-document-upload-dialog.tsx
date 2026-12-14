@@ -74,7 +74,6 @@ type PatientDocumentUploadDialogProps = {
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
   onError: (message: string) => void;
-  /** «Загрузить новый»: the form starts with the old document's type and chain. */
   initialForm?: DocumentUploadFormState | null;
 };
 
@@ -465,7 +464,6 @@ function DocumentDetailsSection({
           <Input
             id="document-art"
             value={form.art}
-            // A new version keeps the type of the document it replaces.
             readOnly={Boolean(form.replacesDocumentId)}
             onChange={(event) =>
               setForm((current) => ({ ...current, art: event.target.value }))

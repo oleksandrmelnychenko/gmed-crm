@@ -2,21 +2,12 @@ import { ApiRequestError, apiFetch, apiFetchFile } from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/contact-validation";
 import { isKnownNoMailEmail } from "@/lib/email-domain-check";
 
-// `minor`: a minor patient who co-signs next to the legal representatives
-// (optional, from about 14 years and capable of understanding; never required).
-// `payer`: the Kostenübernehmer of a cost coverage declaration.
 export type SignerRole = "client" | "minor" | "payer" | "agency" | "other";
-// `positions` are the signature frames the server sent to Skribble for this
-// signer; it fills them itself and ignores any the client sends.
 export type Signer = { first_name: string; last_name: string; email: string; role: SignerRole; positions?: unknown[] };
 export type SignatureStatus = "submitting" | "submission_unknown" | "pending" | "completed" | "needs_review" | "declined" | "withdrawn" | "expired" | "error";
 export type SignatureLevel = "AES" | "QES";
-// `payer_package`: the payer's own package (self-disclosure, cost coverage,
-// patient statement, payer copy of the cost estimate): payer and GMED sign,
-// never the patient side (the self-disclosure holds the payer's ID data).
 export type SignerPolicy = "flexible" | "client_only" | "agency_only" | "both_parties" | "payer_and_agency" | "payer_package";
 export type DeliveryChannel = "skribble" | "email" | "portal" | "in_person" | "post";
-/** One document of a request, in bundle order; the source has position 0. */
 export type SignatureRequestMember = {
   document_id: string; position: number; page_start: number | null; page_count: number | null;
   result_document_id: string | null; accessible: boolean; title: string | null; template: string | null; version: number | null;
@@ -28,8 +19,6 @@ export type SignatureRequest = {
   result_document_id: string | null; has_report: boolean; last_error: string | null; created_at: string;
   updated_at?: string;
   can_withdraw?: boolean;
-  // Owner decision 2026-09-28 (Q9): untrackable requests can be given up,
-  // `needs_review` is accepted or rejected; both with a reason.
   can_abandon?: boolean;
   can_resolve_review?: boolean;
   can_record_delivery?: boolean;
@@ -48,7 +37,6 @@ export type SignatureRequest = {
   delivery_channel?: DeliveryChannel | null;
   evidence: { signatures?: { email: string; status: string; signed_at: string | null }[] };
 };
-/** `required: false` marks a slot the package may leave empty (e.g. the patient form of a repeat order). */
 export type SigningPackage = { template: string; templates?: string[]; required?: boolean; documents: { id: string; title: string; version: number; template?: string | null }[] };
 export type OnboardingManifest = {
   expected_count: number;
@@ -64,12 +52,10 @@ export type SignatureState = {
   minimum_level?: SignatureLevel;
   scope?: { patient_id: string | null; lead_id: string | null };
   electronic_form_excluded?: string | null;
-  /** Staff may upload the scan of a copy signed on paper for this document. */
   can_sign_on_paper?: boolean;
   ineligible_reason: string | null; requests: SignatureRequest[];
   suggested_signers?: Signer[];
   review_package?: { template: "privacy_information" | "cost_estimate"; documents: { id: string; title: string; version: number }[] } | null;
-  // Preset companions of this document, in bundle order (suggestions only).
   signing_packages?: SigningPackage[];
 };
 export type PackageCandidate = {
@@ -98,26 +84,20 @@ export type PackageDraft = {
 };
 
 export const isSignaturePending = (status: SignatureStatus) => ["submitting", "submission_unknown", "pending"].includes(status);
-/** Whether the signers of a sent request sign in frames placed in the document, or have to place their signature themselves. */
 export const signatureFrameCoverage = (signers: Signer[]): "all" | "some" | "none" => {
   const framed = signers.filter((signer) => (signer.positions?.length ?? 0) > 0).length;
   return framed === 0 ? "none" : framed === signers.length ? "all" : "some";
 };
 export const fetchSignatureState = (id: string) => apiFetch<SignatureState>(`/documents/${id}/signature-requests`, { forceFresh: true });
 export const fetchPackageCandidates = (documentId: string) => apiFetch<PackageCandidates>(`/signature-packages/candidates?document_id=${encodeURIComponent(documentId)}`, { forceFresh: true });
-// Every PDF of a package is malware-scanned before anything is sent, and a
-// standalone scanner start takes several seconds. Aborting at the default
-// timeout cancelled a request that would have succeeded moments later.
 const CREATE_SIGNATURE_REQUEST_TIMEOUT_MS = 90_000;
 export const createSignatureRequest = (id: string, signers: Signer[], attachmentDocumentId?: string, signingDocumentIds: string[] = []) => apiFetch<{ id: string }>(`/documents/${id}/signature-requests`, { method: "POST", timeoutMs: CREATE_SIGNATURE_REQUEST_TIMEOUT_MS, body: JSON.stringify({ signers, ...(attachmentDocumentId ? { attachment_document_id: attachmentDocumentId } : {}), ...(signingDocumentIds.length ? { signing_document_ids: signingDocumentIds } : {}) }) });
-/** Stores the scan of the copy signed on paper as the signed next version of the document. */
 export function recordPaperSignature(documentId: string, scan: File, signedOn: string) {
   const form = new FormData();
   form.set("file", scan);
   if (signedOn) form.set("signed_on", signedOn);
   return apiFetch<{ ok: boolean; document_id: string; replaced_document_id: string; signed_at: string }>(
     `/documents/${documentId}/paper-signature`,
-    // The scan is malware-scanned before it is stored.
     { method: "POST", body: form, timeoutMs: CREATE_SIGNATURE_REQUEST_TIMEOUT_MS },
   );
 }
@@ -135,7 +115,6 @@ export const signatureAction = (id: string, action: "refresh" | "withdraw") => a
 export const abandonSignatureRequest = (id: string, reason: string) => apiFetch(`/document-signature-requests/${id}/abandon`, { method: "POST", body: JSON.stringify({ reason }) });
 export const resolveSignatureReview = (id: string, decision: "accept" | "reject", reason: string) => apiFetch(`/document-signature-requests/${id}/resolve-review`, { method: "POST", body: JSON.stringify({ decision, reason }) });
 export const recordSignatureDelivery = (id: string, channel: DeliveryChannel) => apiFetch(`/document-signature-requests/${id}/delivered`, { method: "POST", body: JSON.stringify({ channel }) });
-/** A reason for an abandon or review decision: 10 to 2000 characters (server rule). */
 export const signatureReasonValid = (reason: string | null | undefined) => { const length = (reason ?? "").trim().length; return length >= 10 && length <= 2000; };
 export type SignatureConnection = { configured: boolean; region: "DE"; mode: "demo" | "live"; username: string | null; source: "database" | "environment" };
 export const fetchSignatureConnection = () => apiFetch<SignatureConnection>("/document-signatures/connection", { forceFresh: true });
@@ -161,7 +140,6 @@ export function validSigners(signers: Signer[]) {
       return name.length > 0 && encoder.encode(name).length <= 120
         && !Array.from(name).some(c => c.charCodeAt(0) < 32 || (c.charCodeAt(0) >= 127 && c.charCodeAt(0) <= 159));
     });
-    // A domain already known to receive no mail is refused by the server (signer_email_domain_no_mail).
     return namesValid && isValidEmailAddress(s.email) && !isKnownNoMailEmail(s.email)
       && ["client", "minor", "payer", "agency", "other"].includes(s.role);
   })
@@ -170,10 +148,8 @@ export function validSigners(signers: Signer[]) {
 
 const isPatientSide = (role: SignerRole) => role === "client" || role === "minor";
 
-/** The package needs what its strictest document needs (mirrors the server). */
 export function combinedSignerPolicy(policies: SignerPolicy[]): SignerPolicy | "conflict" {
   if (policies.includes("agency_only")) return policies.every(policy => policy === "agency_only") ? "agency_only" : "conflict";
-  // Everybody invited reads the whole PDF: the payer's documents go out only with each other (QA 2026-10-31).
   const ofThePayer = (policy: SignerPolicy) => policy === "payer_package" || policy === "payer_and_agency";
   if (policies.some(ofThePayer)) {
     if (!policies.every(ofThePayer)) return "conflict";
@@ -184,7 +160,6 @@ export function combinedSignerPolicy(policies: SignerPolicy[]): SignerPolicy | "
   return "flexible";
 }
 
-/** Server rule per policy; `null` when the signers fit. */
 export function signerPolicyError(policy: SignerPolicy | "conflict", signers: Signer[]): string | null {
   if (policy === "conflict") return "signature_policy_conflict";
   const has = (role: SignerRole) => signers.some(signer => signer.role === role);
@@ -192,7 +167,6 @@ export function signerPolicyError(policy: SignerPolicy | "conflict", signers: Si
   if (has("minor") && !hasClient) return "minor_needs_representative";
   if (policy === "client_only" && !(hasClient && signers.every(signer => isPatientSide(signer.role)))) return "patient_signature_only";
   if (policy === "agency_only" && !signers.every(signer => signer.role === "agency")) return "agency_signature_only";
-  // The payer signs its own documents only.
   if ((policy === "both_parties" || policy === "flexible") && hasPayer) return "signature_policy_conflict";
   if (policy === "both_parties" && !(hasClient && hasAgency)) return "both_contract_parties_required";
   if (policy === "payer_and_agency" && !(hasPayer && hasAgency && !hasClient)) return "payer_and_agency_required";
@@ -200,12 +174,10 @@ export function signerPolicyError(policy: SignerPolicy | "conflict", signers: Si
   return null;
 }
 
-/** § 126a BGB: the package level is the highest minimum of its documents. */
 export function packageMinimumLevel(levels: SignatureLevel[]): SignatureLevel {
   return levels.includes("QES") || levels.length === 0 ? "QES" : "AES";
 }
 
-/** Informational attachments the selected documents require (companions). */
 export function requiredAttachmentTemplates(documents: Pick<PackageCandidate, "companion">[]) {
   return [...new Set(documents.flatMap(document => document.companion ? [document.companion] : []))];
 }
@@ -213,22 +185,15 @@ export function requiredAttachmentTemplates(documents: Pick<PackageCandidate, "c
 export type PackageWarning = {
   document_id?: string;
   kind: "no_frames" | "pending_elsewhere" | "ineligible" | "electronic_form_excluded" | "too_large" | "too_many" | "policy_conflict";
-  /** The server's `ineligible_reason` of an `ineligible` document. */
   reason?: string;
 };
 
-/**
- * Reasons why the consent form is not offered for an electronic signature: the person has not chosen
- * its options in the cabinet, or changed the choice after the document was generated (2026-10-12).
- */
 export const CONSENT_CHOICE_REASONS: ReadonlySet<string> = new Set([
   "consent_choice_missing",
   "consent_choice_changed",
-  // A choice without the three consents the service runs on (QA 2026-10-12, A2-02).
   "consent_choice_incomplete",
 ]);
 
-/** Problems the composer shows before sending. Only `no_frames` does not block. */
 export function packageWarnings(selected: PackageCandidate[], limits: PackageCandidates["limits"]): PackageWarning[] {
   const warnings: PackageWarning[] = [];
   for (const document of selected) {
@@ -237,7 +202,6 @@ export function packageWarnings(selected: PackageCandidate[], limits: PackageCan
     else if (document.ineligible_reason) warnings.push({ document_id: document.id, kind: "ineligible", reason: document.ineligible_reason });
     if (!document.has_frames) warnings.push({ document_id: document.id, kind: "no_frames" });
   }
-  // The merged PDF is slightly larger than the sum of its parts; warn early.
   const total = selected.reduce((sum, document) => sum + (document.size ?? 0), 0);
   if (total > limits.max_bundle_bytes) warnings.push({ kind: "too_large" });
   if (selected.length > limits.max_documents) warnings.push({ kind: "too_many" });
@@ -247,7 +211,6 @@ export function packageWarnings(selected: PackageCandidate[], limits: PackageCan
 
 export const blockingWarning = (warning: PackageWarning) => warning.kind !== "no_frames";
 
-/** Codes of the lead gates (risk assessment, sanctions, blocked country) that refuse a signature. */
 export const SIGNATURE_GATE_CODES: ReadonlySet<string> = new Set([
   "risk_review_required",
   "sanctions_review_pending",
@@ -255,13 +218,6 @@ export const SIGNATURE_GATE_CODES: ReadonlySet<string> = new Set([
   "blocked_country",
 ]);
 
-/**
- * Why a lead gate refused a signature (paper signature, "Подтвердить подпись",
- * a signature request), in RU/DE: the risk assessment waits or rejected the
- * lead, a possible sanctions match waits for the CEO, a confirmed match, or a
- * blocked country. `null` for any other code (QA 2026-10-10: the refusal said
- * only "Действие не выполнено").
- */
 export function signatureGateText(
   code: string | null | undefined,
   tx: (ru: string, de: string) => string,
@@ -297,12 +253,10 @@ export function signatureGateText(
   }
 }
 
-/** The gate text of a refused request (an `ApiRequestError` with a gate code), else `null`. */
 export function signatureGateErrorText(error: unknown, tx: (ru: string, de: string) => string): string | null {
   if (!(error instanceof ApiRequestError)) return null;
   const body = error.body as { error?: unknown; code?: unknown; rejected?: unknown; countries_label?: unknown } | null | undefined;
   const code = typeof body?.error === "string" ? body.error : typeof body?.code === "string" ? body.code : error.code;
-  // The confirmation by one click refuses like a paper signature (QA 2026-10-31).
   if (code === "document_superseded" || code === "signature_already_pending") return signatureErrorText(code, tx);
   return signatureGateText(code, tx, {
     rejected: body?.rejected === true,
@@ -310,7 +264,6 @@ export function signatureGateErrorText(error: unknown, tx: (ru: string, de: stri
   });
 }
 
-/** RU/DE text for server error codes of the signing workflow. */
 export function signatureErrorText(
   code: string | null | undefined,
   tx: (ru: string, de: string) => string,
@@ -414,7 +367,6 @@ export function signatureErrorText(
     case "signature_scan_failed":
       return tx("Файл не прошёл проверку на вредоносное содержимое.", "Die Datei hat die Schadsoftware-Prüfung nicht bestanden.");
     case "payer_gate_blocked":
-      // QA 2026-10-31 (D-11): the dialog said only «Действие не выполнено».
       return tx("GMED подписывает последним: сначала заполните раздел «Кто платит».", "GMED unterschreibt zuletzt: Zuerst den Abschnitt „Wer zahlt“ ausfüllen.");
     case "document_already_signed":
       return tx("Документ уже подписан.", "Das Dokument ist bereits unterschrieben.");
@@ -428,19 +380,11 @@ export function signatureErrorText(
   }
 }
 
-/**
- * The patient side's known people of a lead (parents, guardians, authorised
- * representatives with a name), as signers to pick from when staff add
- * «Законный представитель / сторона пациента» by hand (QA 2026-10-25, F-F6:
- * the second custody parent was an empty row). Read from the lead's
- * representation (`GET /leads/{id}/portal-intake`); [] when unreadable.
- */
 export async function fetchLeadRepresentativeSigners(leadId: string): Promise<Signer[]> {
   const value = await apiFetch<unknown>(`/leads/${encodeURIComponent(leadId)}/portal-intake`, { forceFresh: true });
   return representativeSigners(value);
 }
 
-/** `representatives` of the portal state as patient-side signers; people without a name are left out. */
 export function representativeSigners(value: unknown): Signer[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
   const list = (value as { representatives?: unknown }).representatives;
@@ -456,11 +400,6 @@ export function representativeSigners(value: unknown): Signer[] {
   });
 }
 
-/**
- * The known patient-side people not yet among the signers, once each:
- * suggestions first (the document's, the package's), then the lead's
- * representatives. A person counts as present by e-mail, else by name.
- */
 export function knownClientSigners(sources: readonly (readonly Signer[] | null | undefined)[], current: readonly Signer[]): Signer[] {
   const name = (signer: Signer) => `${signer.first_name} ${signer.last_name}`.trim().toLocaleLowerCase();
   const email = (signer: Signer) => signer.email.trim().toLowerCase();

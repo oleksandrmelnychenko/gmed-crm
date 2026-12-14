@@ -38,7 +38,6 @@ const inputClass =
 const datePillClass =
   "inline-flex items-center rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700";
 
-/** The narrative fields (no untersuchungsbefund / Verlauf) in display order. */
 type NarrativeFieldKey =
   | "anamnese_aktuelle"
   | "anamnese_vorgeschichte"
@@ -54,7 +53,6 @@ function narrativeFields(tx: Bilingual): Array<{ key: NarrativeFieldKey; label: 
     { key: "anamnese_vegetative", label: tx("Вегетативный анамнез", "Vegetative Anamnese") },
     { key: "anamnese_sozial", label: tx("Социальный анамнез", "Sozialanamnese") },
     { key: "beurteilung", label: tx("Оценка", "Beurteilung") },
-    // Shown beside the assessment, in the last cell of the two-column form.
     { key: "anamnese_familie", label: tx("Семейный анамнез", "Familienanamnese") },
   ];
 }
@@ -68,10 +66,6 @@ const NARRATIVE_READ_ORDER: NarrativeFieldKey[] = [
   "beurteilung",
 ];
 
-/**
- * The points the clinic asks in every anamnesis. A new version starts with
- * them as real, editable text (owner decision 2026-10-01), not as a hint.
- */
 export const NARRATIVE_FIELD_TEMPLATES = {
   anamnese_vorgeschichte: "Vorerkrankungen:\n\nRisikofaktoren:",
   anamnese_vegetative: "Appetit:\nTrinkmenge:\nWasserlassen:\nStuhlgang:\nSchlaf:",
@@ -95,13 +89,6 @@ function isNarrativeTemplateLabel(line: string): boolean {
   );
 }
 
-/**
- * An anamnesis block as the card reads it: the template labels nobody filled
- * in are left out, a block of unfilled labels only becomes empty. A label
- * counts as filled when text follows it on its line or on the lines below
- * (before the next template label). Mirrors `without_unfilled_template_labels`
- * of the medical summary PDF; the editor keeps the full template.
- */
 export function withoutUnfilledTemplateLabels(text: string | null | undefined): string {
   if (!text) return "";
   const lines = text.split(/\r?\n/);
@@ -117,7 +104,6 @@ export function withoutUnfilledTemplateLabels(text: string | null | undefined): 
   return kept.join("\n").trim();
 }
 
-/** A blank version: no id (new INSERT), active by default, the standard points pre-written. */
 function blankVersion(): ClinicalNarrative {
   return {
     id: null,
@@ -159,12 +145,6 @@ export function editNarrativeVersion(version: ClinicalNarrative): ClinicalNarrat
   };
 }
 
-/**
- * Specializations of the edited version after the selection changed. A newly
- * added one starts from its anamnesis template of the directory: a template
- * with yes/no questions opens as a checklist, any other as text. Texts and
- * answers that were already entered stay as they are.
- */
 export function selectedNarrativeSpecializations(
   previous: ClinicalNarrativeSpecialization[],
   selected: SpecializationItem[],
@@ -191,11 +171,6 @@ export function selectedNarrativeSpecializations(
   });
 }
 
-/**
- * The checklist shown for a specialization of the edited version: the stored
- * one, or - for a text saved before its template became a checklist - an
- * unanswered one that keeps that text as the free text below the questions.
- */
 export function narrativeSpecializationChecklist(
   item: ClinicalNarrativeSpecialization,
   options: SpecializationItem[],
@@ -204,13 +179,10 @@ export function narrativeSpecializationChecklist(
   if (stored) return stored;
   const template = options.find((option) => option.id === item.id)?.anamnesis_template?.trim();
   if (!template || !isChecklistTemplate(template)) return null;
-  // A list of questions typed by hand before checklists existed is a template
-  // itself, not something said about the patient: it is not kept as free text.
   const legacyText = isUnansweredChecklistNotation(item.narrative_text) ? "" : item.narrative_text ?? "";
   return emptySpecializationChecklist(template, legacyText);
 }
 
-/** First non-empty field, used as a one-line preview in the history list. */
 function versionSnippet(version: ClinicalNarrative): string {
   for (const key of NARRATIVE_READ_ORDER) {
     const value = withoutUnfilledTemplateLabels(version[key]);
@@ -265,8 +237,6 @@ export function AnamneseSection({
   const [history, setHistory] = useState<ClinicalNarrative[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  // Refresh the history list whenever the active version changes while the
-  // history panel is open (a save just landed), so it never shows a stale list.
   useEffect(() => {
     if (!historyOpen) return;
     let alive = true;
@@ -288,7 +258,6 @@ export function AnamneseSection({
     return () => {
       alive = false;
     };
-    // active drives the refresh; loadHistory/tx are stable enough for this use.
   }, [historyOpen, active]);
 
   function toggleHistory() {
@@ -311,7 +280,6 @@ export function AnamneseSection({
     setEditing(editNarrativeVersion(version));
   }
 
-  // The answers are stored together with the readable text composed from them.
   function updateSpecializationChecklist(specializationId: string, next: SpecializationChecklist) {
     setEditing((current) =>
       current
@@ -382,9 +350,6 @@ export function AnamneseSection({
     }
   }
 
-  // The saved version reads in clinical order: the family anamnesis belongs
-  // to the anamnesis blocks, before the assessment. Unfilled template labels
-  // ("Appetit:", "Familienstand:" …) are not shown (QA B-04 follow-up).
   const activeNonEmpty = active
     ? NARRATIVE_READ_ORDER.flatMap((key) => {
         const field = fields.find((item) => item.key === key);

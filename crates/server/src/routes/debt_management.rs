@@ -9,11 +9,6 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-/// The patient's open invoices with what each still asks for once the money
-/// GMED holds for its debtor is counted: the rule of reminders, the statement
-/// and the portal (`invoice_amount_to_pay`). An invoice a paid advance covers
-/// is no debt; the panels showed the gross figure next to a reminder for the
-/// net one (QA 2026-10-31, R3-11).
 pub(crate) struct NetOpenInvoice {
     pub(crate) invoice_id: Uuid,
     pub(crate) order_id: Option<Uuid>,
@@ -56,7 +51,6 @@ pub(crate) async fn load_net_open_invoices(
     Ok(invoices)
 }
 
-/// [`load_net_open_invoices`] for the invoices of several orders.
 pub(crate) async fn load_net_open_order_invoices(
     state: &AppState,
     order_ids: &[Uuid],
@@ -95,8 +89,6 @@ pub(crate) async fn load_net_open_order_invoices(
         .collect()
 }
 
-/// Overdue invoices that still ask for money (all currencies) and the open
-/// amount summed only within `currency` so mixed currencies are never added.
 pub(crate) fn net_debt_figures_for_currency<'a>(
     invoices: impl Iterator<Item = &'a NetOpenInvoice>,
     currency: &str,
@@ -311,9 +303,6 @@ pub(crate) async fn load_patient_debt_management_state(
         .get(&primary_currency)
         .copied()
         .unwrap_or(Decimal::ZERO);
-    // Which invoices are overdue and to whom they went (a third-party payer's
-    // invoice counts too): the re-check panel names them instead of saying
-    // "no overdue debt" next to a count (QA D2-08). Debt never blocks.
     let overdue_invoices = sqlx::query(
         r#"SELECT id, invoice_number, due_date, UPPER(currency) AS currency,
                   recipient_snapshot ->> 'name' AS recipient_name,

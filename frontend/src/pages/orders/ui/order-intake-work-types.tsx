@@ -46,26 +46,30 @@ export function OrderIntakeWorkTypes({ data, specializations, workTypes, loading
 }) {
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const ids = data.specialization_ids ?? [];
+  const idSet = new Set(ids);
   const selected = data.selected_work_type_ids ?? [];
   const labels = new Map([...(data.catalog_snapshot?.specializations ?? []), ...specializations].map(item => [item.id, intakeSpecializationName(item, lang)]));
   const knownWorkTypes = new Map([...(data.catalog_snapshot?.work_types ?? []), ...workTypes].map(item => [item.id, item]));
-  const unavailable = selected.filter(id => !workTypes.some(item => item.id === id));
+  const workTypeIdSet = new Set(workTypes.map(item => item.id));
+  const unavailable = selected.filter(id => !workTypeIdSet.has(id));
+  const unavailableSet = new Set(unavailable);
   return <Section icon={ListTree} title={tx("Специализации и виды работ", "Fachrichtungen und Leistungsarten")} className="rounded-xl border border-border/70 bg-card p-4">
     <Field label={tx("Специализации", "Fachrichtungen")}>
       <NativeComboboxSelect aria-label={tx("Добавить специализацию", "Fachrichtung hinzufügen")} className="w-full sm:max-w-xl" disabled={disabled || loading} value="" onChange={event => {
-        if (event.target.value && !ids.includes(event.target.value)) onChange({ specialization_ids: [...ids, event.target.value] });
+        if (event.target.value && !idSet.has(event.target.value)) onChange({ specialization_ids: [...ids, event.target.value] });
       }}>
         <option value="">{tx("Добавить специализацию", "Fachrichtung hinzufügen")}</option>
-        {specializations.map(item => <option key={item.id} disabled={ids.includes(item.id)} value={item.id}>{intakeSpecializationName(item, lang)}</option>)}
+        {specializations.map(item => <option key={item.id} disabled={idSet.has(item.id)} value={item.id}>{intakeSpecializationName(item, lang)}</option>)}
       </NativeComboboxSelect>
     </Field>
     {ids.length ? <div className="flex flex-wrap gap-1.5">{ids.map(id => <Badge key={id} variant="outline" className={`h-7 max-w-full gap-1.5 ${specializationChipClass(labels.get(id) ?? id)}`}>
       <span className="truncate">{labels.get(id) ?? data.catalog_snapshot?.specializations.find(item => item.id === id)?.name_de ?? id}</span>
       <button type="button" disabled={disabled || loading} aria-label={`${tx("Удалить специализацию", "Fachrichtung entfernen")}: ${labels.get(id) ?? id}`} onClick={() => {
         const remaining = ids.filter(value => value !== id);
+        const remainingSet = new Set(remaining);
         onChange({ specialization_ids: remaining, selected_work_type_ids: selected.filter(value => {
           const item = knownWorkTypes.get(value);
-          return remaining.length > 0 && (!item || item.specialization_ids.some(id => remaining.includes(id)));
+          return remaining.length > 0 && (!item || item.specialization_ids.some(specId => remainingSet.has(specId)));
         }) });
       }}><X className="size-3.5" /></button>
     </Badge>)}</div> : null}
@@ -76,7 +80,7 @@ export function OrderIntakeWorkTypes({ data, specializations, workTypes, loading
     </div>
     {!loading && !error && unavailable.length ? <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
       <span>{tx("Некоторые выбранные виды работ больше недоступны. Удалите их и выберите актуальные.", "Einige gewählte Leistungsarten sind nicht mehr verfügbar. Entfernen Sie diese und wählen Sie aktuelle Leistungen.")}</span>
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange({ selected_work_type_ids: selected.filter(id => !unavailable.includes(id)) })}>{tx("Убрать недоступные", "Nicht verfügbare entfernen")}</Button>
+      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange({ selected_work_type_ids: selected.filter(id => !unavailableSet.has(id)) })}>{tx("Убрать недоступные", "Nicht verfügbare entfernen")}</Button>
     </div> : null}
     {loading ? <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{tx("Загрузка видов работ…", "Leistungsarten werden geladen…")}</p> : error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">{error}<Button type="button" variant="outline" size="sm" onClick={reload}><RefreshCw className="size-3.5" />{tx("Повторить", "Erneut versuchen")}</Button></div> : workTypes.length ?
       <SelectedWorkTypesSummary workTypes={workTypes} specializationLabels={labels} lang={lang} tx={tx} selection={{ ids: selected, onChange: next => { if (!disabled) onChange({ selected_work_type_ids: next }); } }} /> :

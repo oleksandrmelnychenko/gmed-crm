@@ -22,7 +22,6 @@ describe("patientTimelineItemLabels (QA 2026-10-12 B-26b)", () => {
       statusLabel,
       "ru",
     );
-    // One language: the Russian UI names the form in Russian (QA B3-03).
     expect(labels.title).toBe("Ramipril · 5 mg · Таблетки");
     expect(labels.status).toBe("Активно");
   });

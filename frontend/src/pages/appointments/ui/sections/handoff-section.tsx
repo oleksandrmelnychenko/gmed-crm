@@ -202,12 +202,10 @@ function AppointmentHandoffSectionContent({
         body: JSON.stringify({
           user_id: followUpAssigneeId,
           remind_at: toRfc3339(remindAt),
-          // Stored language-neutral; every reader sees it in their UI language.
           title: followUpReminderStoredTitle(preset.id) ?? followUpPresetTitle(preset.id),
           description: followUpReminderStoredNote("appointment", detail.patient_pid, detail.title),
         }),
       });
-      // Visible confirmation: the reminder does not show up in this tab.
       toast.success(
         `${followUpPresetTitle(preset.id)}: ${
           lang === "de" ? "Erinnerung angelegt" : "напоминание создано"

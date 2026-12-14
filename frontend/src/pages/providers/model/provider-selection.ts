@@ -2,7 +2,6 @@ import type { ProviderTaxonomyNode, ProviderType } from "@/pages/providers/model
 
 type InsuranceCoverageItem = { id?: string | null; name?: string | null };
 
-/** Minimal shape needed to match a provider against a type + taxonomy category. */
 export type ProviderTaxonomyCarrier = {
   id: string;
   name: string;
@@ -10,13 +9,10 @@ export type ProviderTaxonomyCarrier = {
   address_city?: string | null;
   taxonomy_node_id?: string | null;
   taxonomy_node_ids?: string[];
-  /** Assigned nodes + all their ancestors; used for parent-category filtering. */
   taxonomy_filter_ids?: string[];
   taxonomy_node?: { id?: string | null } | null;
   taxonomy_path?: Array<{ id?: string | null }>;
-  /** Insurances this provider accepts (medical providers only). */
   insurance_providers?: InsuranceCoverageItem[];
-  /** Insurances accepted by doctors linked to this provider relationship. */
   doctor_insurance_providers?: InsuranceCoverageItem[];
   doctors?: Array<{ insurance_providers?: InsuranceCoverageItem[] } | null>;
 };
@@ -29,7 +25,6 @@ function providerInsuranceCoverageItems(provider: ProviderTaxonomyCarrier) {
   ];
 }
 
-/** Deduped {id,name} list of every insurance accepted by the given providers. */
 export function collectInsuranceOptions<TProvider extends ProviderTaxonomyCarrier>(
   providers: readonly TProvider[],
 ): Array<{ id: string; name: string }> {
@@ -57,7 +52,6 @@ export function providerMatchesInsurance(
   );
 }
 
-/** Every taxonomy node id a provider belongs to (assigned node + ancestors + path). */
 export function providerTaxonomyIdList(provider: ProviderTaxonomyCarrier): string[] {
   return [
     provider.taxonomy_node_id ?? "",
@@ -85,14 +79,6 @@ export function providerMatchesTaxonomy(
   return new Set(providerTaxonomyIdList(provider)).has(selected);
 }
 
-/**
- * Returns only the taxonomy categories that contain at least one provider of the given type
- * — plus the ancestor chain of each (so the cascade tree stays connected to its root) and
- * the ancestor chain of the current selection (so a chosen category never disappears).
- *
- * Returns all nodes unchanged while there are no providers yet (loading), so the picker is
- * not emptied prematurely.
- */
 export function selectAvailableTaxonomyNodes<TProvider extends ProviderTaxonomyCarrier>(
   taxonomyNodes: ProviderTaxonomyNode[],
   providers: readonly TProvider[],

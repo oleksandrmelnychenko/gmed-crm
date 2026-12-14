@@ -1,15 +1,3 @@
-//! Integration tests for the payer's signature package (owner decisions
-//! 2026-10-06, phase 3b): the gate (every blocked reason, the patient's
-//! consent to pass the cost estimate on), preparing the four documents
-//! (self-disclosure, Kostenübernahmeerklärung, statement about the payer, the
-//! payer's copy of the cost estimate without any line text), sending them as
-//! one QES request signed by the payer and GMED only, the outdated reasons,
-//! completion (live and DEMO), what the payer and the paying parent see, the
-//! roles, conversion and purge. A local stand-in for the eusend API carries
-//! the payer link's e-mails and a mock Skribble server on loopback stands in
-//! for the signature provider; the real APIs are never called. Synthetic data
-//! only (Viktor Zahler, Mia/Anna/Ben Muster, Beispiel GmbH, example.com).
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -44,7 +32,6 @@ const QUESTIONNAIRE: &str = "/api/v1/public/payer-link/questionnaire";
 const CONSENT: &str = "/api/v1/public/payer-link/consent";
 const IDENTITY: &str = "/api/v1/public/payer-link/identity-document";
 const SUBMIT: &str = "/api/v1/public/payer-link/submit";
-/// What the client's cost estimate says and the payer must never read.
 const SECRET_LINES: [&str; 3] = [
     "Organisation der Kardiologie-Termine bei Dr. Beispiel",
     "Zweitmeinung Onkologie Beispielklinikum",
@@ -53,7 +40,6 @@ const SECRET_LINES: [&str; 3] = [
 
 static NEXT_PEER: AtomicU32 = AtomicU32::new(1);
 
-/// A peer address of its own for every request (the payer link's limiter).
 fn peer() -> ConnectInfo<SocketAddr> {
     let n = NEXT_PEER.fetch_add(1, Ordering::Relaxed);
     ConnectInfo(SocketAddr::from((
@@ -66,8 +52,6 @@ fn bearer(user_id: Uuid, role: &str) -> String {
     let token = jwt::issue_access_token(TEST_SECRET, user_id, role, Uuid::new_v4()).unwrap();
     format!("Bearer {token}")
 }
-
-// ---------------------------------------------------------------- mail API
 
 #[derive(Clone, Default)]
 struct FakeMailApi {
@@ -93,8 +77,6 @@ async fn start_fake_mail_api() -> (String, FakeMailApi) {
     });
     (format!("http://{address}"), fake)
 }
-
-// ---------------------------------------------------------------- Skribble
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -134,7 +116,6 @@ impl Mock {
             .expect("create payload")
     }
 
-    /// Everybody signed, now.
     fn sign(&self, request_id: Uuid) {
         let remote = self.remote(request_id).expect("remote request");
         let mut requests = self.requests.lock().unwrap();
@@ -257,11 +238,8 @@ async fn mock_handler(State(mock): State<Mock>, request: AxumRequest) -> Respons
     }
 }
 
-// ---------------------------------------------------------------- app
-
 struct App {
     suite: support::TestSuiteContext,
-    /// The state with the mock provider; the worker polls through it.
     state: AppState,
     app: Router,
     fake: FakeMailApi,
@@ -323,7 +301,6 @@ impl App {
     }
 }
 
-/// `demo`: the provider's demo account (signatures without legal effect).
 async fn app(demo: bool) -> Option<App> {
     let suite = support::suite_context(TEST_SECRET).await?;
     let mut users = Vec::new();
@@ -447,7 +424,6 @@ async fn as_payer(
     )
 }
 
-/// The text of a stored PDF, whitespace collapsed.
 async fn pdf_text(app: &App, document_id: &Value) -> String {
     let request = Request::builder()
         .method("GET")
@@ -466,8 +442,6 @@ async fn pdf_text(app: &App, document_id: &Value) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-
-// ---------------------------------------------------------------- fixtures
 
 fn viktor() -> Value {
     json!({
@@ -515,7 +489,6 @@ fn person_answers() -> Value {
     })
 }
 
-/// A lead (Mia Muster) with its own login; the lead and the login's bearer.
 async fn lead(app: &App, tag: &str) -> (Uuid, String) {
     let (status, created) = with_login(
         app,
@@ -548,9 +521,6 @@ async fn request_sent(app: &App, lead_id: Uuid) {
 }
 
 async fn name_payer(app: &App, lead_id: Uuid, patient: &str, payer: Value) -> Value {
-    // Another payer in place of one with answers or papers is the person's
-    // confirmed choice, as the cabinet sends it after its dialog (release QA
-    // 2026-11-11, F2); the first naming ignores the key.
     let mut payer = payer;
     payer["payer_replacement_confirmed"] = json!(true);
     let (status, body) = with_login(
@@ -578,7 +548,6 @@ async fn cost_estimate_consent(app: &App, lead_id: Uuid, login: &str, consent: b
     body
 }
 
-/// Viktor answers through his link and sends his answers; the link token.
 async fn payer_submits(app: &App, lead_id: Uuid) -> String {
     let (status, sent) = with_login(
         app,
@@ -655,7 +624,6 @@ async fn payer_submits(app: &App, lead_id: Uuid) -> String {
     token
 }
 
-/// A framework contract and the lead's order; the order and its number.
 async fn lead_order(app: &App, lead_id: Uuid) -> (Uuid, String) {
     let tag = Uuid::new_v4().simple().to_string();
     let contract_id: Uuid = sqlx::query_scalar(
@@ -683,8 +651,6 @@ async fn lead_order(app: &App, lead_id: Uuid) -> (Uuid, String) {
     (order_id, number)
 }
 
-/// The client's Kostenvoranschlag of the order, with lines the payer must
-/// never read; `replace` makes a new version of an earlier one.
 async fn client_estimate(
     app: &App,
     lead_id: Uuid,
@@ -794,7 +760,6 @@ async fn request_status(pool: &PgPool, id: Uuid) -> String {
         .unwrap()
 }
 
-/// Waits for the background creation of the request until it is pending.
 async fn until_pending(app: &App, id: Uuid) {
     for _ in 0..200 {
         match request_status(app.pool(), id).await.as_str() {
@@ -819,7 +784,6 @@ async fn until_pending(app: &App, id: Uuid) {
     );
 }
 
-/// Polls the provider until the request is completed.
 async fn until_completed(app: &App, id: Uuid) {
     for _ in 0..100 {
         if request_status(app.pool(), id).await == "completed" {
@@ -840,8 +804,6 @@ async fn until_completed(app: &App, id: Uuid) {
     );
 }
 
-/// A lead whose payer Viktor sent his answers, with the patient's consents,
-/// an order and the client's cost estimate: ready to prepare.
 struct Ready {
     lead_id: Uuid,
     patient: String,
@@ -878,8 +840,6 @@ fn slot<'a>(package: &'a Value, slot: &str) -> &'a Value {
         .unwrap()
 }
 
-// ---------------------------------------------------------------- tests
-
 #[tokio::test]
 async fn the_payer_signs_four_documents_with_one_qes() {
     let Some(app) = app(false).await else { return };
@@ -888,7 +848,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     let (lead_id, patient) = lead(&app, "main").await;
     let path = package_path(lead_id);
 
-    // Nobody else pays: no package.
     let body = package(&app, lead_id).await;
     assert!(body["mode"].is_null(), "{body}");
     assert_eq!(body["blocked_reason"], "no_third_party");
@@ -897,8 +856,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     assert_eq!(body["signature_enabled"], true);
     assert_eq!(body["languages"], json!(["de", "en", "fr", "it"]));
 
-    // Viktor is named: the cabinet asks for both consents of the lead, the
-    // consent to pass the cost estimate on right after the contact consent.
     let mut without_consent = viktor();
     without_consent["contact_consent"] = json!(false);
     let request = name_payer(&app, lead_id, &patient, without_consent).await;
@@ -946,7 +903,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     assert_eq!(refused["code"], "payer_not_submitted");
     assert_eq!(refused["error"], "payer_not_submitted");
 
-    // Viktor answers through his link.
     let token = payer_submits(&app, lead_id).await;
     let body = package(&app, lead_id).await;
     assert_eq!(
@@ -973,8 +929,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     assert!(declaration["declaration"]["cost_estimate_consent_at"].is_null());
     assert!(declaration["status"]["payer_package"].is_null());
 
-    // The patient agrees (while the payer's identity is the payer's own
-    // answer, the consent stays the patient's).
     let request = cost_estimate_consent(&app, lead_id, &patient, true).await;
     assert_eq!(request["payer"]["answered_by_payer"], true, "{request}");
     let consent_at = request["payer"]["cost_estimate_consent_at"].clone();
@@ -986,7 +940,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
             .contains(&json!("payer_cost_estimate_consent")),
         "{request}"
     );
-    // Recorded once.
     let again = cost_estimate_consent(&app, lead_id, &patient, true).await;
     assert_eq!(again["payer"]["cost_estimate_consent_at"], consent_at);
     let audited: Vec<Value> = sqlx::query_scalar(
@@ -1024,7 +977,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     );
     assert!(body["payer_identification"]["qes_signed_at"].is_null());
 
-    // Prepare: four fresh documents in slot order.
     let prepared = prepare(&app, lead_id).await;
     let package_id = prepared["package"]["id"].clone();
     assert_eq!(prepared["package"]["status"], "prepared", "{prepared}");
@@ -1077,7 +1029,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     assert_eq!(audited["package_id"], package_id);
     assert_eq!(audited["mode"], "link");
     assert_eq!(audited["document_ids"].as_array().unwrap().len(), 4);
-    // The Kostenübernahmeerklärung names the payer of now.
     let (_, declaration) = with_login(
         &app,
         "GET",
@@ -1094,8 +1045,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     );
     assert_eq!(declaration["status"]["payer_package"]["outdated"], false);
 
-    // The payer's copy of the cost estimate: service types and amounts, the
-    // totals of the client's estimate, nothing of its lines.
     let text = pdf_text(&app, &slot(&prepared, "cost_estimate")["document_id"]).await;
     assert!(
         text.contains("Anlage zur Kostenübernahmeerklärung"),
@@ -1141,7 +1090,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     );
     assert!(text.contains("Onkel"), "{text}");
 
-    // Without a GMED signer the package cannot be sent.
     let (status, refused) = send(&app, lead_id, json!({ "package_id": package_id })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "agency_signer_missing");
@@ -1157,7 +1105,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     .await;
     assert!(status.is_client_error(), "{refused}");
 
-    // Send: one request, the payer and GMED only, QES.
     let (status, sent) = send(
         &app,
         lead_id,
@@ -1232,7 +1179,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     .await;
     assert_eq!(declaration["status"]["payer_package"]["status"], "pending");
     assert!(declaration["status"]["payer_package"]["sent_at"].is_string());
-    // The payer sees one line: no titles, ids or request data.
     let (status, opened) =
         as_payer(&app, "GET", OPEN, &[("X-Payer-Link", token.as_str())], None).await;
     assert_eq!(status, StatusCode::OK, "{opened}");
@@ -1247,7 +1193,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
         .collect::<Vec<_>>();
     keys.sort();
     assert_eq!(keys, ["sent_at", "signed_at", "status"]);
-    // Only for the address the payer confirmed.
     sqlx::query("UPDATE lead_payer_signature_packages SET signer_email = 'someone@example.com' WHERE lead_id = $1 AND superseded_at IS NULL")
         .bind(lead_id)
         .execute(pool)
@@ -1261,7 +1206,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
         .await
         .unwrap();
 
-    // Out for signature: neither a second send nor a new preparation.
     let (status, refused) = send(&app, lead_id, json!({ "package_id": package_id })).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "payer_package_pending");
@@ -1276,8 +1220,6 @@ async fn the_payer_signs_four_documents_with_one_qes() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "payer_package_pending");
 
-    // Signed: every document signed, the Kostenübernahmeerklärung counts,
-    // the QES identifies the payer.
     app.mock.sign(request_id);
     until_completed(&app, request_id).await;
     let body = package(&app, lead_id).await;
@@ -1327,8 +1269,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     let lead_id = ready.lead_id;
     agency_signer(&app).await;
 
-    // Every change of what the documents were made from is named; sending is
-    // refused with the reasons until the documents are prepared again.
     let assert_outdated = |reason: &'static str| {
         let app = &app;
         async move {
@@ -1368,8 +1308,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     };
 
     let first = prepare(&app, lead_id).await;
-    // The client signs the estimate on paper: the scan is the same estimate,
-    // the payer's documents stay as prepared (release QA 2026-11-11).
     let (status, signed) = sign_on_paper(&app, document_uuid(&ready.estimate)).await;
     assert_eq!(status, StatusCode::OK, "{signed}");
     let unchanged = package(&app, lead_id).await;
@@ -1379,11 +1317,9 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
         "{unchanged}"
     );
     assert_eq!(unchanged["package"]["id"], first["package"]["id"]);
-    // A new version of the client's estimate.
     client_estimate(&app, lead_id, ready.order_id, Some(&signed["document_id"])).await;
     let second = assert_outdated("cost_estimate_changed").await;
     assert_ne!(first["package"]["id"], second["package"]["id"]);
-    // The earlier documents got new versions; the earlier row is superseded.
     assert_eq!(slot(&second, "self_disclosure")["version"], 2, "{second}");
     let current: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM lead_payer_signature_packages WHERE lead_id = $1 AND superseded_at IS NULL",
@@ -1394,7 +1330,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     .unwrap();
     assert_eq!(current, 1);
 
-    // Why the payer pays, as the patient states it.
     let (status, body) = with_login(
         &app,
         "POST",
@@ -1406,9 +1341,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_outdated("patient_statement_changed").await;
 
-    // The patient withdraws the consent to pass the cost estimate on: the
-    // prepared package must not go out (Art. 7(3) DSGVO); it cannot be
-    // prepared again until the consent is given again.
     cost_estimate_consent(&app, lead_id, &ready.patient, false).await;
     let body = package(&app, lead_id).await;
     assert!(
@@ -1429,7 +1361,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
         "{body}"
     );
 
-    // Staff correct the payer's address: another version of the payer.
     let (_, stored) = with_login(
         &app,
         "GET",
@@ -1472,7 +1403,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_outdated("payer_changed").await;
 
-    // A document of the package lost its file.
     let body = package(&app, lead_id).await;
     let document = Uuid::parse_str(
         slot(&body, "patient_statement")["document_id"]
@@ -1487,7 +1417,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
         .unwrap();
     assert_outdated("document_replaced").await;
 
-    // The payer's answers were sent again.
     sqlx::query("UPDATE lead_payer_statements SET submitted_at = now() WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -1495,7 +1424,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
         .unwrap();
     let last = assert_outdated("payer_answers_changed").await;
 
-    // A withdrawn request: sent again from the same documents.
     let (status, sent) = send(
         &app,
         lead_id,
@@ -1534,8 +1462,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     assert_eq!(status, StatusCode::ACCEPTED, "{resent}");
     assert_ne!(resent["package"]["request_id"], request_id.to_string());
 
-    // The client's estimate belongs to the complete initial client packet.
-    // It is independent of the payer's copy and its separate packet.
     let payer_package = package(&app, lead_id).await;
     let client_estimate = payer_package["cost_estimate_document_id"].clone();
     let client_email: String = sqlx::query_scalar("SELECT email FROM leads WHERE id=$1")
@@ -1559,8 +1485,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     assert_eq!(incomplete["error"], "onboarding_package_incomplete");
     assert_eq!(incomplete["onboarding_manifest"]["expected_count"], 6);
 
-    // The client chooses the core consents before their PDFs are generated —
-    // before the request is sent (after it only a withdrawal, owner 2026-10-26).
     sqlx::query("UPDATE leads SET portal_submitted_at = NULL WHERE id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -1578,7 +1502,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{chosen}");
-    // The patient form records the latest sent answers, after the edits above.
     request_sent(&app, lead_id).await;
     let mut client_documents = Vec::new();
     let mut attachments = Vec::new();
@@ -1613,9 +1536,6 @@ async fn a_change_makes_the_package_outdated_and_it_is_prepared_again() {
             client_documents.push(generated["id"].clone());
         }
     }
-    // The complete packet includes the framework contract: GMED may sign it
-    // only after the payer's cost assumption. Signing the payer's copy must
-    // leave the client's own estimate unsigned and available for its packet.
     let payer_request = Uuid::parse_str(resent["package"]["request_id"].as_str().unwrap()).unwrap();
     until_pending(&app, payer_request).await;
     app.mock.sign(payer_request);
@@ -1687,8 +1607,6 @@ async fn roles_conversion_and_purge() {
     let lead_id = ready.lead_id;
     let path = package_path(lead_id);
 
-    // Sales and the CEO assistant read, the patient manager prepares,
-    // billing does not even read.
     for role in ["sales", "ceo_assistant"] {
         let (status, body) = with_login(&app, "GET", &path, &app.staff(role), None).await;
         assert_eq!(status, StatusCode::OK, "{role}: {body}");
@@ -1722,8 +1640,6 @@ async fn roles_conversion_and_purge() {
     assert_eq!(refused["code"], "payer_package_not_prepared");
     prepare(&app, lead_id).await;
 
-    // The consent endpoint: the lead's own login, or staff recording how the
-    // client gave it (owner 2026-10-29); only with a third party.
     let consent = format!("/api/v1/me/lead-requests/{lead_id}/payer/cost-estimate-consent");
     let (status, refused) = with_login(
         &app,
@@ -1755,7 +1671,6 @@ async fn roles_conversion_and_purge() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "no_third_party_payer");
-    // Withdrawn, the package is blocked again; given anew, it is open.
     let request = cost_estimate_consent(&app, lead_id, &ready.patient, false).await;
     assert!(request["payer"]["cost_estimate_consent_at"].is_null());
     let body = package(&app, lead_id).await;
@@ -1773,7 +1688,6 @@ async fn roles_conversion_and_purge() {
     cost_estimate_consent(&app, lead_id, &ready.patient, true).await;
     assert!(package(&app, lead_id).await["blocked_reason"].is_null());
 
-    // Another payer named in the cabinet: the consents go with the old one.
     let request = name_payer(&app, other_lead, &other_patient, viktor()).await;
     assert!(request["payer"]["contact_consent_at"].is_string());
     let request = cost_estimate_consent(&app, other_lead, &other_patient, true).await;
@@ -1786,8 +1700,6 @@ async fn roles_conversion_and_purge() {
         "{request}"
     );
 
-    // Converted: readable, never prepared again; the package stays (GwG
-    // evidence).
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
            VALUES ($1, 'Mia', 'Muster', DATE '1990-01-01', 'female', $2) RETURNING id"#,
@@ -1818,9 +1730,6 @@ async fn roles_conversion_and_purge() {
     assert_eq!(refused["code"], "lead_converted");
 }
 
-/// QA 2026-10-31: the patient's consent binds every way the payer's copy of
-/// the cost estimate leaves GMED, and withdrawing it stops what is out for
-/// signature, at the provider as well (Art. 7 Abs. 3 DSGVO).
 #[tokio::test]
 async fn a_withdrawn_cost_estimate_consent_stops_the_invitation() {
     let Some(app) = app(false).await else { return };
@@ -1877,7 +1786,6 @@ async fn a_withdrawn_cost_estimate_consent_stops_the_invitation() {
         "WITHDRAWN"
     );
 
-    // The composer is no way around the consent.
     let copy: Uuid = sqlx::query_scalar(
         r#"SELECT id FROM documents WHERE lead_id = $1
              AND generated_template_id = 'payer_cost_estimate'
@@ -1904,8 +1812,6 @@ async fn a_withdrawn_cost_estimate_consent_stops_the_invitation() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "cost_estimate_consent_missing");
-    // Nor is the payer's copy, or the declaration that carries it as annex,
-    // made without the consent (QA 2026-11-03, D-B1).
     let order_id: Uuid =
         sqlx::query_scalar("SELECT id FROM orders WHERE source_lead_id = $1 LIMIT 1")
             .bind(lead_id)
@@ -1931,7 +1837,6 @@ async fn a_withdrawn_cost_estimate_consent_stops_the_invitation() {
         );
     }
 
-    // Given anew, the copy can go out.
     cost_estimate_consent(&app, lead_id, &ready.patient, true).await;
     let (status, created) = with_login(
         &app,
@@ -1994,7 +1899,6 @@ async fn a_demo_signature_identifies_nobody_and_signs_nothing() {
     let body = package(&app, lead_id).await;
     assert_eq!(body["package"]["status"], "signed", "{body}");
     assert_eq!(body["package"]["test_mode"], true);
-    // No legal effect: the documents stay unsigned, the QES is a test one.
     for document in body["package"]["documents"].as_array().unwrap() {
         assert!(document["signed_at"].is_null(), "{document}");
     }
@@ -2036,7 +1940,6 @@ async fn an_organisation_signs_through_its_representative() {
     )
     .await;
     cost_estimate_consent(&app, lead_id, &patient, true).await;
-    // The company's answers, as its link would have stored them.
     sqlx::query(
         r#"INSERT INTO lead_payer_statements (
                lead_id, source, payer_key, privacy_ack_at, privacy_text_version, contact_channels,
@@ -2147,8 +2050,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
         logins.push(bearer(user, "patient"));
     }
     let (anna, ben) = (&logins[0], &logins[1]);
-    // Signing the payer's contractual package is beyond the short first
-    // inquiry: both joint custodians have full identity data and copies.
     sqlx::query("INSERT INTO lead_gwg_declarations(lead_id,custody) VALUES($1,'joint') ON CONFLICT(lead_id) DO UPDATE SET custody=EXCLUDED.custody")
         .bind(child).execute(pool).await.unwrap();
     for (contact, first_name) in [(mother, "Anna"), (father, "Ben")] {
@@ -2209,7 +2110,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
         }),
     )
     .await;
-    // The paying parent is the payer: neither consent is asked of her.
     let missing = request["progress"]["missing_for_submit"]
         .as_array()
         .unwrap();
@@ -2217,9 +2117,7 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
         !missing.contains(&json!("payer_cost_estimate_consent")),
         "{request}"
     );
-    // The order exists first: the declaration writes its payer onto it.
     let (order_id, _) = lead_order(&app, child).await;
-    // Her answers, as her cabinet section would have stored them.
     sqlx::query(
         r#"INSERT INTO lead_payer_statements (
                lead_id, source, payer_key, privacy_ack_at, privacy_text_version, contact_channels,
@@ -2263,10 +2161,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
         saved["declaration"]["cost_estimate_consent_required"], false,
         "{saved}"
     );
-    // Named as a third party, the mother is one of the minor's
-    // representatives: she is recorded as the paying representative — the
-    // contracting party, never a third-party payer (owner decision
-    // 2026-10-19) — and her data are read from her representative row.
     assert_eq!(
         saved["declaration"]["payer_kind"], "representative",
         "{saved}"
@@ -2295,7 +2189,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
         "{saved}"
     );
 
-    // The order names her as contracting party, not as Kostenübernehmer.
     let (name, role): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT payer_contact_name, payer_role FROM orders WHERE id = $1")
             .bind(order_id)
@@ -2305,7 +2198,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
     assert_eq!(name.as_deref(), Some("Anna Muster"));
     assert_eq!(role.as_deref(), Some("contracting_party"));
 
-    // No package of a third-party payer and no Kostenübernahmeerklärung.
     client_estimate(&app, child, order_id, None).await;
     let body = package(&app, child).await;
     assert_eq!(body["blocked_reason"], "payer_is_representative", "{body}");
@@ -2323,7 +2215,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "payer_is_representative", "{refused}");
 
-    // The Einzelauftrag names no Kostenübernehmer and no Schuldbeitritt.
     let (status, generated) = with_login(
         &app,
         "POST",
@@ -2341,7 +2232,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
     assert!(!text.contains("Kostenübernehmer"), "{text}");
     assert!(!text.contains("Schuldbeitritt"), "{text}");
 
-    // A minor does not pay himself: staff cannot say so either.
     let (status, refused) = with_login(
         &app,
         "POST",
@@ -2352,7 +2242,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "payer_self_minor", "{refused}");
-    // The father is named directly; somebody who is no representative is not.
     let (status, saved) = with_login(
         &app,
         "POST",
@@ -2373,8 +2262,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
             .await
             .unwrap();
     assert_eq!(name.as_deref(), Some("Ben Muster"));
-    // The mother's cabinet is not asked for a third party's consents: the
-    // father who pays is the contracting party (DEV report 2026-10-19).
     let (status, request) = with_login(
         &app,
         "GET",
@@ -2411,7 +2298,6 @@ async fn a_paying_parent_signs_the_same_package_and_is_identified_on_the_own_lin
     let _ = ben;
 }
 
-/// `POST /documents/{id}/paper-signature` by the CEO with a synthetic scan.
 async fn sign_on_paper(app: &App, document_id: Uuid) -> (StatusCode, Value) {
     let boundary = format!("----gmed-boundary-{}", Uuid::new_v4().simple());
     let mut body = Vec::new();
@@ -2447,10 +2333,6 @@ fn document_uuid(value: &Value) -> Uuid {
     Uuid::parse_str(value.as_str().unwrap()).unwrap()
 }
 
-/// QA 2026-10-25: the Kostenübernahmeerklärung signed on paper is a signed
-/// version of the package's document, not a replacement — the package shows
-/// it and counts as signed; and the payer's copy of the estimate carries its
-/// own number in the quote's series.
 #[tokio::test]
 async fn a_paper_signed_declaration_is_the_same_package_document() {
     let Some(app) = app(false).await else { return };
@@ -2460,10 +2342,6 @@ async fn a_paper_signed_declaration_is_the_same_package_document() {
     agency_signer(&app).await;
     let prepared = prepare(&app, lead_id).await;
 
-    // The payer's copy is numbered in the client's quote series with the
-    // suffix `-Z`; the client's estimate keeps its own number.
-    // (This fixture's order has no quote, so the client's estimate carries a
-    // plain document number; the copy still gets a number of its own.)
     let client_number = document_number(pool, document_uuid(&ready.estimate)).await;
     let copy_number = document_number(
         pool,
@@ -2485,8 +2363,6 @@ async fn a_paper_signed_declaration_is_the_same_package_document() {
     .await;
     assert!(form_number.starts_with("DOC-"), "{form_number}");
 
-    // The payer signed the Kostenübernahmeerklärung on paper; staff upload
-    // the scan: version 2 of the same document.
     let declaration = slot(&prepared, "cost_coverage");
     let recorded = document_uuid(&declaration["document_id"]);
     assert_eq!(declaration["version"], 1);
@@ -2536,7 +2412,6 @@ async fn a_paper_signed_declaration_is_the_same_package_document() {
     assert_eq!(declaration["status"]["payer_package"]["status"], "signed");
     assert_eq!(declaration["status"]["payer_package"]["outdated"], false);
 
-    // A new unsigned version of a package document is still a replacement.
     let statement = document_uuid(&slot(&body, "patient_statement")["document_id"]);
     let (status, generated) = with_login(
         &app,
@@ -2567,9 +2442,6 @@ async fn a_paper_signed_declaration_is_the_same_package_document() {
     );
 }
 
-/// QA 2026-10-25: a Kostenvoranschlag made before the last change of the
-/// order's prepayment terms is outdated — the document says so, it cannot be
-/// signed on paper, and the payer's package waits for a fresh estimate.
 #[tokio::test]
 async fn an_estimate_made_before_the_prepayment_changed_is_outdated() {
     let Some(app) = app(false).await else { return };
@@ -2586,7 +2458,6 @@ async fn an_estimate_made_before_the_prepayment_changed_is_outdated() {
     assert_eq!(document["terms_current"], true, "{document}");
     assert!(package(&app, lead_id).await["blocked_reason"].is_null());
 
-    // Staff require a prepayment after the estimate was generated.
     sqlx::query(
         "UPDATE orders SET prepayment_required = true, prepayment_amount = 200.00 WHERE id = $1",
     )
@@ -2622,7 +2493,6 @@ async fn an_estimate_made_before_the_prepayment_changed_is_outdated() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "cost_estimate_outdated");
 
-    // A fresh estimate shows the prepayment and is current again.
     let fresh = client_estimate(&app, lead_id, ready.order_id, Some(&ready.estimate)).await;
     let fresh_id = document_uuid(&fresh);
     let (_, document) = with_login(&app, "GET", &document_path(fresh_id), &app.ceo(), None).await;
@@ -2638,7 +2508,6 @@ async fn an_estimate_made_before_the_prepayment_changed_is_outdated() {
         json!([]),
         "{prepared}"
     );
-    // Unrelated documents say nothing about terms.
     let (_, document) = with_login(
         &app,
         "GET",

@@ -11,7 +11,6 @@ import {
 import { recipientDrafts, recipientsToSend, type RecipientDraft } from "@/pages/patient-lead/lead-trusted-persons-model";
 import type { PatientConsentChange, PatientConsentState } from "../data/patient-consent-choices-api";
 
-/** What the editor holds: the options and the trusted persons. */
 export type PatientConsentDraft = {
   choices: ConsentFormChoices;
   persons: RecipientDraft[];
@@ -26,17 +25,10 @@ export function consentDraftOf(state: PatientConsentState): PatientConsentDraft 
   };
 }
 
-/**
- * Whether the newest choice lacks one of the three consents the service runs on (no consent form
- * yet, an older record): the editors then offer them, since the server saves a choice only with
- * all three (`consent_core_required`, QA T6-02). Once given they are withdrawn only by the privacy
- * request, so they are never offered for unticking.
- */
 export function coreConsentsMissing(state: PatientConsentState): boolean {
   return !hasCoreConsents(state.requested?.choices ?? NO_CONSENT_FORM_CHOICES);
 }
 
-/** Who a trusted person is, as the server compares them: the name (case, spaces) and the date of birth. */
 export function personKey(person: Pick<ConsentRecipient, "name" | "birth_date">): string {
   return `${person.name.trim().replace(/\s+/g, " ").toLowerCase()}|${person.birth_date ?? ""}`;
 }
@@ -49,11 +41,6 @@ function scopeSet(person: Pick<ConsentRecipient, "scope_codes">): Set<string> {
   return new Set(codes.filter((code) => (DETAILED as readonly string[]).includes(code)));
 }
 
-/**
- * Whether the change only withdraws (`consent_choices::patient::only_withdraws`): no channel is
- * ticked that was not, nobody is named who was not, no scope is wider. A withdrawal applies at once
- * and needs no new consent text.
- */
 export function onlyWithdraws(choices: ConsentFormChoices, persons: readonly ConsentRecipient[], state: PatientConsentState): boolean {
   const before = state.requested;
   if (!before) return false;
@@ -67,7 +54,6 @@ export function onlyWithdraws(choices: ConsentFormChoices, persons: readonly Con
   });
 }
 
-/** The body of the save; `named_recipients` follows the persons. */
 export function changeToSend(
   draft: PatientConsentDraft,
   state: PatientConsentState,
@@ -85,7 +71,6 @@ export function changeToSend(
   };
 }
 
-/** Whether the draft differs from the newest choice. */
 export function draftChanged(draft: PatientConsentDraft, state: PatientConsentState): boolean {
   const before = state.requested;
   const sent = recipientsToSend(draft.persons) as ConsentRecipient[];
@@ -103,14 +88,12 @@ function stripEmpty(person: ConsentRecipient): ConsentRecipient {
   return recipientsToSend(recipientDrafts([person]))[0] as ConsentRecipient;
 }
 
-/** The persons the screens list: what applies, then the additions waiting for the signature. */
 export function listedPersons(state: PatientConsentState): { applies: ConsentRecipient[]; waiting: ConsentRecipient[] } {
   const requested = state.requested?.recipients ?? [];
   const waiting = requested.filter((_, index) => state.pending.recipients[index]);
   return { applies: state.effective.recipients, waiting };
 }
 
-/** The consent forms staff renew after a change. */
 export function documentsToRenew(state: PatientConsentState): string[] {
   return state.documents.filter((document) => document.needs_new_version).map((document) => document.id);
 }

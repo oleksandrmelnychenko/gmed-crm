@@ -1,15 +1,3 @@
-/**
- * The own fields of a concierge service kind (owner decision 2026-11-12,
- * concierge QA D-6): restaurant (persons, preferred time, dietary notes),
- * transfer (flight or train number, pickup and drop-off place, luggage or
- * wheelchair note) and tickets for an event (event, seats, seat category).
- *
- * The kind is no second picker: rides follow the service kind (transfer,
- * chauffeur), everything else the partner category already chosen
- * (gastronomy → restaurant, culture and sport → tickets). Mirrors
- * `crates/server/src/routes/concierge_services/details.rs`, which validates
- * the same schema; the server is the authority.
- */
 import type { Lang } from "@/lib/i18n";
 
 export type ServiceDetailsKind = "restaurant" | "transfer" | "tickets";
@@ -26,10 +14,8 @@ export type ServiceDetailsKey =
   | "seats"
   | "seat_category";
 
-/** The stored fields as the API returns them. */
 export type ServiceDetails = Partial<Record<ServiceDetailsKey, string | number>>;
 
-/** The inputs of a form: every field as text. */
 export type ServiceDetailsForm = Record<ServiceDetailsKey, string>;
 
 export type ServiceDetailsFieldType = "count" | "time" | "text" | "textarea";
@@ -37,7 +23,6 @@ export type ServiceDetailsFieldType = "count" | "time" | "text" | "textarea";
 export type ServiceDetailsField = {
   key: ServiceDetailsKey;
   type: ServiceDetailsFieldType;
-  /** Longest text, or the largest count. */
   max: number;
 };
 
@@ -69,7 +54,6 @@ const RESTAURANT_CATEGORIES = new Set([
 ]);
 const TICKET_CATEGORIES = new Set(["nonmedical_culture", "nonmedical_sport"]);
 
-/** The kind whose own fields a service has; `null` keeps the generic form. */
 export function serviceDetailsKind(
   serviceKind: string | null | undefined,
   taxonomyCode: string | null | undefined,
@@ -80,7 +64,6 @@ export function serviceDetailsKind(
   return null;
 }
 
-/** The code of the chosen category; the stored code when the node is not in the list. */
 export function taxonomyCodeOf(
   taxonomyNodeId: string,
   nodes: ReadonlyArray<{ id: string; code: string }>,
@@ -116,10 +99,6 @@ export function serviceDetailsFormFrom(details: ServiceDetails | null | undefine
   return form;
 }
 
-/**
- * What the form sends: the trimmed fields of the kind, counts as numbers,
- * empty fields left out; a service without own fields sends `{}`.
- */
 export function serviceDetailsPayload(
   kind: ServiceDetailsKind | null,
   form: ServiceDetailsForm,
@@ -161,7 +140,6 @@ export function serviceDetailsTitle(kind: ServiceDetailsKind, lang: Lang) {
   return TITLES[kind][lang];
 }
 
-/** The first input the server would refuse, said in the form's language; `null` when all fit. */
 export function serviceDetailsError(
   kind: ServiceDetailsKind | null,
   form: ServiceDetailsForm,
@@ -196,7 +174,6 @@ export function serviceDetailsError(
 
 export type ServiceDetailsRow = { key: ServiceDetailsKey; label: string; value: string };
 
-/** The filled fields of the service's kind, for a detail view or the portal. */
 export function serviceDetailsRows(
   kind: string | null | undefined,
   details: ServiceDetails | null | undefined,

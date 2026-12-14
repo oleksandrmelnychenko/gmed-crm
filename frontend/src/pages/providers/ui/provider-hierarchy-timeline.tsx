@@ -32,7 +32,6 @@ type ProviderTimelineVisualNode = {
 
 type FlattenProviderTimelineOptions = {
   collapsedNodeIds?: ReadonlySet<string>;
-  /** @deprecated Use collapsedNodeIds. Kept for compatible callers. */
   collapsedRootIds?: ReadonlySet<string>;
 };
 
@@ -457,9 +456,6 @@ function TimelineNode({
         {item.ancestorHasNext.map((hasNext, levelDepth) => {
           if (!hasNext || levelDepth === 0 || levelDepth >= depth) return null;
 
-          // Pass-through rail for an ancestor level that continues below.
-          // The -6px top bridges the 6px gap between rows, keeping the
-          // line continuous without poking outside the list container.
           return (
             <span
               key={levelDepth}
@@ -475,7 +471,6 @@ function TimelineNode({
         })}
         {depth > 0 ? (
           <>
-            {/* Own rail: elbow for the last sibling, tee otherwise. */}
             <span
               aria-hidden="true"
               className={cn("absolute hidden w-px sm:block", tone.rail)}
@@ -485,7 +480,6 @@ function TimelineNode({
                   : { left: currentCenter, top: -6, bottom: 0 }
               }
             />
-            {/* Horizontal stub from the rail to the row card. */}
             <span
               aria-hidden="true"
               className={cn("absolute hidden h-px sm:block", tone.rail)}

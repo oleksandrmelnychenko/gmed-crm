@@ -21,7 +21,6 @@ import {
 } from "./model";
 import { FormSection, usePersonnelLabels } from "./personnel-ui";
 
-/** Creates a personnel file or edits its master data (never its documents), in a right sheet. */
 export function EmployeeDialog({
   open,
   employee,
@@ -29,7 +28,6 @@ export function EmployeeDialog({
   onSaved,
 }: {
   open: boolean;
-  /** Absent: create a new personnel file. */
   employee?: PersonnelEmployee | null;
   onClose: () => void;
   onSaved: (employee: PersonnelEmployee) => void;
@@ -71,7 +69,6 @@ export function EmployeeDialog({
         label: linkableUserLabel(user, knownRoleLabel(user.role, t)),
       })),
     ];
-    // The currently linked user is not "linkable" any more; keep it selectable.
     if (employee?.user_id && !users.some((user) => user.id === employee.user_id)) {
       options.splice(1, 0, { value: employee.user_id, label: employee.user_name ?? employee.user_id });
     }
@@ -191,7 +188,6 @@ export function EmployeeDialog({
                 ) : null}
               </FormSection>
               <FormSection icon={Link2} title={t.personnel_user_link}>
-                {/* Hundreds of accounts: a picker with a search box (QA 2026-11-12 D-9). */}
                 <NativeComboboxSelect
                   value={form.user_id}
                   aria-label={t.personnel_user_link}

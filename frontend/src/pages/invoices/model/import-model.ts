@@ -78,12 +78,10 @@ export function blankImportFields(): InvoiceImportFields {
     amount_net: "", amount_vat: "", amount_gross: "", currency: "" };
 }
 
-/** The review form starts with EUR when the document names no currency (QA 2026-12-08 T5-33). */
 export function importFieldsWithDefaultCurrency(fields: InvoiceImportFields): InvoiceImportFields {
   return fields.currency.trim() ? fields : { ...fields, currency: "EUR" };
 }
 
-/** Whether a form field still holds what was recognized (amounts compared by value, "42.50" = "42,50"). */
 export function importFieldIsRecognized(key: keyof InvoiceImportFields, value: string, preview: InvoiceImportPreview): boolean {
   const recognized = preview.fields[key];
   if (typeof recognized !== "string") return false;
@@ -96,17 +94,12 @@ export function importFieldsFromPreview(preview: InvoiceImportPreview): InvoiceI
   return Object.fromEntries(Object.keys(blankImportFields()).map((key) => {
     const value = preview.fields[key as keyof InvoiceImportFields];
     if (typeof value !== "string") return [key, ""];
-    // Recognized amounts ("119.00") shown as staff type money ("119,00",
-    // owner 2026-11-11); anything unreadable stays as recognized.
     return [key, IMPORT_AMOUNT_KEYS.has(key) && importMoneyCents(value) !== null
       ? moneyInputText(importMoneyCents(value)! / 100)
       : value];
   })) as InvoiceImportFields;
 }
 
-// Form amounts are typed in the German money format like every money field
-// (owner 2026-11-11): "1.234,56", "1234,56" or "1234.56"; English grouping,
-// signs and more than two decimals are refused.
 export function importMoneyCents(value: string): number | null {
   const normalized = normalizeMoneyInput(value) ?? "";
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
@@ -115,7 +108,6 @@ export function importMoneyCents(value: string): number | null {
   return Number.isSafeInteger(cents) && cents <= 99_999_999_999_999 ? cents : null;
 }
 
-/** A supplier invoice is never dated after today in Berlin; the server refuses it (QA 2026-12-08, T5-05). */
 export function importInvoiceDateInFuture(fields: Pick<InvoiceImportFields, "invoice_date">, today = appDateKey()): boolean {
   return Boolean(fields.invoice_date) && fields.invoice_date > today;
 }

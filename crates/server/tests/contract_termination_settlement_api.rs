@@ -44,8 +44,6 @@ fn auth_header(user_id: Uuid, role: &str) -> String {
     format!("Bearer {token}")
 }
 
-/// A contract becomes "signed" only with its signed document (owner decision
-/// 2026-10-11): record the scan, then set the status.
 async fn sign_framework_contract(
     app: &axum::Router,
     pool: &PgPool,
@@ -245,9 +243,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     .await
     .unwrap();
 
-    // 2 h interpreter delivered (142.80), one doctor appointment still planned
-    // (cancelled on termination), the organisation flat fee still planned but
-    // due in full (535.50).
     let delivered = seed_service(
         &pool,
         order_id,
@@ -291,7 +286,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "quote: {quote:?}");
     let quote_id = quote["id"].as_str().unwrap().to_string();
-    // Interpreter hours approved after the quote: billed from the order line.
     let late_hours = seed_service(
         &pool,
         order_id,
@@ -304,7 +298,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     )
     .await;
 
-    // Paid advance of 200.
     let advance_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                order_id, patient_id, invoice_number, invoice_type, status, due_date,
@@ -325,7 +318,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     let accrued = cents(14280) + cents(53550) + cents(7140);
     let paid = cents(20000);
 
-    // Preview: nothing written, same figures as the later snapshot.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -369,7 +361,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     );
     assert_eq!(service_status(&pool, planned).await, "planned");
 
-    // Termination during the running order.
     let (status, terminated) = json_request(
         &app,
         "POST",
@@ -388,7 +379,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     assert_eq!(money(&settlements[0]["paid_gross"]), paid);
     assert_eq!(money(&settlements[0]["balance_gross"]), accrued - paid);
     assert_eq!(money(&settlements[0]["uninvoiced_gross"]), accrued);
-    // The issued advance is named beside «invoiced» (QA T2-02).
     assert_eq!(
         money(&settlements[0]["advance_invoiced_gross"]),
         cents(20000)
@@ -419,7 +409,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(preview_after["open_orders"].as_array().unwrap().len(), 0);
 
-    // Settlement views.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -502,7 +491,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     );
     assert_eq!(workspace_order["termination_settlement"]["status"], "open");
 
-    // Not balanced yet: plain settle is refused, a write-off needs a note.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -547,9 +535,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
         "interpreter invoice: {body:?}"
     );
 
-    // Final invoice: quote lines for the delivered service and the flat fee,
-    // the late interpreter hours from the order line, the cancelled doctor
-    // appointment is left out; the paid advance is applied.
     let (status, final_invoice) = json_request(
         &app,
         "POST",
@@ -591,7 +576,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
         direct_lines[0]["source_order_leistung_id"],
         late_hours.to_string()
     );
-    // The draft reserves the services; they are invoiced when it is released.
     for service in [delivered, flat_fee, late_hours] {
         assert_ne!(service_status(&pool, service).await, "invoiced");
     }
@@ -609,7 +593,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     assert_eq!(replay["id"], final_invoice_id);
     assert_eq!(replay["idempotent_replay"], true);
 
-    // Release, collect the rest, then close the settlement.
     let (status, sent) = json_request(
         &app,
         "POST",
@@ -622,7 +605,6 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     for service in [delivered, flat_fee, late_hours] {
         assert_eq!(service_status(&pool, service).await, "invoiced");
     }
-    // Releasing the final invoice credits the paid advance automatically.
     assert_eq!(money(&sent["prepayment_applied_amount"]), paid);
     assert_eq!(
         sent["prepayment_allocations"][0]["advance_invoice_id"],
@@ -768,11 +750,6 @@ async fn terminating_a_contract_without_activity_closes_the_empty_settlement() {
     assert_eq!(settlement_status, "settled");
 }
 
-/// A stopped order releases what was still scheduled for it, like a manual
-/// order cancellation: upcoming appointments are cancelled, and so are past
-/// ones nothing shows to have taken place (QA T2-06); a past visit with a
-/// booked interpreter stays open for the report. Pending amount amendments
-/// are rejected.
 #[tokio::test]
 async fn contract_termination_cancels_upcoming_appointments_and_pending_amendments() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -841,8 +818,6 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
     };
     let upcoming = appointment(today + chrono::Duration::days(7), "confirmed").await;
     let past = appointment(today - chrono::Duration::days(7), "confirmed").await;
-    // Past and unfinished, but an interpreter is booked on it: it may have
-    // taken place and stays open for the interpreter's report.
     let interpreter_id = seed_user(&pool, &format!("{tag}-int"), "interpreter").await;
     let past_booked: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
@@ -870,9 +845,6 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
     .await
     .unwrap();
 
-    // The preview names the appointments the termination cancels, in date
-    // order: the past one that never took place and the upcoming one, not
-    // the past one with a booked interpreter (QA 2026-10-11 C-15, QA T2-06).
     let (status, preview) = json_request(
         &app,
         "GET",
@@ -941,10 +913,6 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
     assert_eq!(order_status, "cancelled");
 }
 
-/// A completed order (already in the final follow-up phase, or with a terminal
-/// status) is left alone by the termination: it is neither previewed nor
-/// stopped nor settled and keeps its status, phase and services. Running
-/// orders are stopped and settled as before.
 #[tokio::test]
 async fn contract_termination_leaves_completed_orders_untouched() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1004,7 +972,6 @@ async fn contract_termination_leaves_completed_orders_untouched() {
             .unwrap()
         }
     };
-    // Finished and paid, stage 5/5 "follow-up": still `active`.
     let followup_order = seed_order(format!("ORD-FUP-{tag}"), "followup", "active").await;
     let followup_billed = seed_service(
         &pool,
@@ -1116,9 +1083,6 @@ async fn contract_termination_leaves_completed_orders_untouched() {
     assert_eq!(settled_orders, vec![running_order]);
 }
 
-/// An unconfirmed intake draft (e.g. a repeat intake) linked to the contract is
-/// not stopped or settled on termination: it is detached from the contract so
-/// the intake continues and later needs a new contract.
 #[tokio::test]
 async fn contract_termination_detaches_unconfirmed_drafts_without_settling_them() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1220,7 +1184,6 @@ async fn contract_termination_detaches_unconfirmed_drafts_without_settling_them(
     )
     .await;
 
-    // The preview lists only the running order; the draft is not settled.
     let (status, preview) = json_request(
         &app,
         "GET",
@@ -1289,12 +1252,6 @@ async fn contract_termination_detaches_unconfirmed_drafts_without_settling_them(
     assert_eq!(revision, 1);
 }
 
-/// The settlement uses the account-statement basis and bills exactly what is
-/// not invoiced yet, also when an earlier invoice came from a legacy quote line
-/// without a service link: the flat fee of 1,000 € was already invoiced that
-/// way, only 29.30 € of interpreter time is open. Before, "create final
-/// invoice" billed the flat fee again (1,000 €) and the settlement and the
-/// patient card disagreed by the uninvoiced amount.
 #[tokio::test]
 async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_balance() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1351,7 +1308,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
     .fetch_one(&pool)
     .await
     .unwrap();
-    // Flat fee 840.34 net + 19 % = 1,000.00; interpreter 24.62 net = 29.30.
     for (description, price) in [
         ("Organisation der Behandlung", cents(84034)),
         ("Dolmetscherleistung", cents(2462)),
@@ -1370,7 +1326,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
         .await
         .unwrap();
     }
-    // Released invoice from a hand-written quote: its line names no service.
     let legacy_invoice_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                order_id, patient_id, invoice_number, invoice_type, status, due_date,
@@ -1436,7 +1391,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
     assert_eq!(money(&current["unmatched_invoiced_gross"]), Decimal::ZERO);
     assert_eq!(money(&current["balance_gross"]), cents(32930));
 
-    // The patient card (staff account statement) owes the same amount.
     let statement_balance = |statement: &Value| money(&statement["summary"]["calculated_balance"]);
     let (status, statement) = json_request(
         &app,
@@ -1458,7 +1412,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
         "{statement:?}"
     );
 
-    // The final invoice bills exactly the open 29.30, not the flat fee again.
     let (status, final_invoice) = json_request(
         &app,
         "POST",
@@ -1480,7 +1433,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
     );
     let final_invoice_id = final_invoice["id"].as_str().unwrap().to_string();
 
-    // The draft is still not released: the balance does not move.
     let (status, settlement) = json_request(
         &app,
         "GET",
@@ -1506,7 +1458,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
     .await;
     assert_eq!(statement_balance(&statement), cents(32930));
 
-    // Released: the settlement and the patient balance still agree.
     let (status, sent) = json_request(
         &app,
         "POST",
@@ -1550,7 +1501,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
             .any(|movement| movement["kind"] == "termination_uninvoiced")
     );
 
-    // A credit note lowers the claim; it does not reopen the service.
     let (status, credit) = json_request(
         &app,
         "POST",
@@ -1589,9 +1539,6 @@ async fn termination_settlement_matches_legacy_invoice_lines_and_the_patient_bal
     assert_eq!(statement_balance(&statement), cents(22930));
 }
 
-/// A service invoiced in advance but never delivered did not accrue: the
-/// settlement owes it back to the patient until a credit note corrects the
-/// invoice (status audit Q7).
 #[tokio::test]
 async fn termination_credits_services_invoiced_in_advance_but_not_delivered() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1647,7 +1594,6 @@ async fn termination_credits_services_invoiced_in_advance_but_not_delivered() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // Delivered and invoiced: 840.34 net + 19 % = 1,000.00.
     let delivered: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency,
@@ -1660,7 +1606,6 @@ async fn termination_credits_services_invoiced_in_advance_but_not_delivered() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // Invoiced in advance, never delivered: hotel at cost, 481.50.
     let hotel: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency,
@@ -1734,7 +1679,6 @@ async fn termination_credits_services_invoiced_in_advance_but_not_delivered() {
         hotel.to_string()
     );
     assert_eq!(settlement["can_settle"], false);
-    // The stopped order is audited with the termination.
     let audited: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_log WHERE action = 'terminate_order_for_contract' AND entity_id = $1",
     )
@@ -1744,8 +1688,6 @@ async fn termination_credits_services_invoiced_in_advance_but_not_delivered() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Crediting the hotel line moves the amount from "to credit" into the
-    // invoice correction; the balance still asks for the refund.
     let (status, credit) = json_request(
         &app,
         "POST",
@@ -1782,8 +1724,6 @@ async fn termination_credits_services_invoiced_in_advance_but_not_delivered() {
     );
 }
 
-/// Approved package overage is part of what a stopped order owes: it was lost
-/// on termination and cancellation (QA 2026-11-01, T3-1, T3-2).
 #[tokio::test]
 async fn termination_settles_and_bills_approved_package_overage() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1939,7 +1879,6 @@ async fn termination_settles_and_bills_approved_package_overage() {
         invoice["id"].as_str()
     );
 
-    // The draft now carries it: counted once, and nothing is billable twice.
     let (status, settlement) = json_request(&app, "GET", &settlement_path, &billing, None).await;
     assert_eq!(status, StatusCode::OK, "{settlement}");
     assert_eq!(

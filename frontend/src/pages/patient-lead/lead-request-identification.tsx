@@ -66,11 +66,6 @@ import {
 import { identificationFieldLabel, type LeadRequestText } from "./lead-request-text";
 import { useServerDraftSync } from "./lead-request-server-sync";
 
-// The lead's own statements for the GwG identification sheet (owner spec
-// "Patientenformular", 2026-10-05). They are one record on the server and are
-// asked in several sections of the step "data".
-
-/** The statements as typed, with what the server refused. */
 export type IdentificationForm = {
   draft: IdentificationDraft;
   set: <Field extends IdentificationField>(field: Field, value: IdentificationDraft[Field]) => void;
@@ -80,11 +75,6 @@ export type IdentificationForm = {
 
 type RefusedValues = { values: RejectedIdentification; codes: Partial<Record<IdentificationField, string>> };
 
-/**
- * Autosave of the statements: only what changed, after the draft has rested.
- * A refused value (an expired document) stays out until the patient changes
- * it, and it does not hold back the other statements.
- */
 export function useIdentificationForm({
   request,
   text,
@@ -99,8 +89,8 @@ export function useIdentificationForm({
   onSaveState: (state: SaveState) => void;
 }): IdentificationForm {
   const [draft, setDraft] = useState<IdentificationDraft>(() => draftFromIdentification(request.identification));
-  const savedRef = useRef<IdentificationDraft>(draftFromIdentification(request.identification));
-  const queuedDraftRef = useRef<IdentificationDraft>(draftFromIdentification(request.identification));
+  const savedRef = useRef<IdentificationDraft>(draft);
+  const queuedDraftRef = useRef<IdentificationDraft>(draft);
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
   const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
@@ -117,7 +107,6 @@ export function useIdentificationForm({
         let failed = false;
         let rejected = stillRejectedIdentification(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        // Each round either saves or sets one more refused field aside.
         for (;;) {
           const patch = scopedDraftPatch(identificationPatch(savedRef.current, snapshot, rejected), fields);
           if (Object.keys(patch).length === 0) break;
@@ -157,7 +146,6 @@ export function useIdentificationForm({
   );
 
   useAutosave(draft, save);
-  // The other parent saved meanwhile (the request was re-read): untouched fields follow.
   useServerDraftSync({
     incoming: draftFromIdentification(request.identification),
     draft,
@@ -172,12 +160,10 @@ export function useIdentificationForm({
     set: (field, value) => setDraft((current) => withIdentificationField(current, field, value)),
     update: (change) => setDraft(change),
     errorFor: (field) => {
-      // The message belongs to the refused value: it goes as soon as the patient changes it.
       const value = refused.values[field];
       if (value === undefined || value !== identificationValue(field, draft)) return undefined;
       if (refused.codes[field] === "id_document_expired") return text.idDocumentExpired;
       if (refused.codes[field] === "health_consent_required") return text.healthConsentRequired;
-      // Say which rule the number broke, as the payer link does (QA 2026-11-11 V-06).
       const code = refused.codes[field];
       return (code ? text.idDocumentRules[code] : undefined) ?? text.invalidField;
     },
@@ -193,13 +179,8 @@ function controlProps(form: IdentificationForm, field: IdentificationField) {
   };
 }
 
-/**
- * Whom a parent or guardian answers for (owner 2026-10-27: «ти вже починаєш
- * путатись»): the questions name the person instead of "the patient".
- */
 export const IdentificationSubjectContext = createContext<string | null>(null);
 
-/** A statement with its label and the server's objection, if any. */
 export function IdentificationFormField({
   form,
   field,
@@ -218,7 +199,6 @@ export function IdentificationFormField({
   required?: boolean;
   question?: boolean;
   className?: string;
-  /** A more exact sentence than the form's own objection (a date the field did not take). */
   error?: string;
   children: ReactNode;
 }) {
@@ -238,7 +218,6 @@ export function IdentificationFormField({
   );
 }
 
-/** A one-line statement. */
 export function IdentificationTextInput({
   form,
   field,
@@ -262,7 +241,6 @@ export function IdentificationTextInput({
   );
 }
 
-/** A statement that needs a few sentences. */
 export function IdentificationTextArea({
   form,
   field,
@@ -279,7 +257,6 @@ export function IdentificationTextArea({
   return (
     <textarea
       {...controlProps(form, field)}
-      // 16 px on phones: a smaller text makes iOS zoom into the field.
       className={cn(textareaClass, "text-base md:text-sm")}
       rows={rows}
       maxLength={maxLength}
@@ -291,7 +268,6 @@ export function IdentificationTextArea({
   );
 }
 
-/** One choice of a list as a statement (block F's reason, block J's kind of link). */
 export function IdentificationChoiceSelect({
   form,
   field,
@@ -320,7 +296,6 @@ export function IdentificationChoiceSelect({
   );
 }
 
-/** A country as a statement; the select carries the label itself. */
 export function IdentificationCountrySelect({
   form,
   field,
@@ -345,11 +320,6 @@ export function IdentificationCountrySelect({
   );
 }
 
-/**
- * The data of the lead's own identity document, typed next to the scan.
- * Since 2026-11-21 (owner) only for staff filling in the form for the
- * client: the client uploads the copy only.
- */
 export function IdentityDocumentDataFields({
   form,
   text,
@@ -360,8 +330,6 @@ export function IdentityDocumentDataFields({
   lang: string;
 }) {
   const pickerLang = lang === "de" || lang === "ru" || lang === "uk" || lang === "en" ? lang : undefined;
-  // A date the field does not take (31.02., a date of issue in the future) says what is wrong
-  // at the field (QA 2026-11-10, finding 4); an expired document keeps the server's own sentence.
   const issuedBounds = { min: "1900-01-01", max: appDateKey() };
   const refusals = {
     id_issued_on: useDateRefusal(lang, form.draft.id_issued_on, issuedBounds),
@@ -408,7 +376,6 @@ export function IdentityDocumentDataFields({
   );
 }
 
-/** How the team may get in touch: any of e-mail, phone and messenger. */
 export function ContactChannelsField({ form, text }: { form: IdentificationForm; text: LeadRequestText }) {
   return (
     <div role="group" aria-labelledby="lead-request-contact_channels-label" data-testid="lead-request-contact-channels">
@@ -423,7 +390,6 @@ export function ContactChannelsField({ form, text }: { form: IdentificationForm;
           >
             <input
               type="checkbox"
-              // Named by the visible text, never by the raw value «on» (labels audit 2026-10-26, S1).
               aria-label={text.contactChannelOptions[channel]}
               className={checkboxClass}
               checked={form.draft.contact_channels.includes(channel)}
@@ -437,12 +403,6 @@ export function ContactChannelsField({ form, text }: { form: IdentificationForm;
   );
 }
 
-/**
- * The identity document (trigger flow 2026-10-07): a photo or scan of it
- * only — GMED enters the document's data from the copy. The upload needs the
- * request consent first (the server refuses it otherwise). `title` and
- * `intro` let follow-up block I ask for a new copy with the same parts.
- */
 export function IdentityDocumentSection({
   request,
   text,
@@ -460,17 +420,15 @@ export function IdentityDocumentSection({
   title?: string;
   intro?: string;
   bare?: boolean;
-  /** The copies to list; all of the lead's by default (block I lists only the new ones). */
   documents?: LeadRequest["identity_documents"];
 }) {
   const consentReady = consentGiven(request, INQUIRY_CONSENT);
   const consentNoteAbove = useContext(ConsentNoteAboveContext);
-  // The copies count to the request's file limit like the medical documents.
   const full = uploadLimitReached(request);
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement | null>(null);
-  // A copy GMED refused is shown with its reason until a new one replaces it (QA 2026-10-25, G F-G4).
+  const uploadRequestRef = useRef(0);
   const shownDocuments = identityDocumentsInStep(request, documents ?? request.identity_documents ?? []);
   const hasCurrent = shownDocuments.current.length > 0;
   const allReused = hasCurrent && shownDocuments.current.every(isReusedIdentityDocument);
@@ -485,9 +443,9 @@ export function IdentityDocumentSection({
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0) return;
+    const uploadRequest = ++uploadRequestRef.current;
     setUploading(true);
     const nextErrors: string[] = [];
-    // Reserve the whole selection before navigation can queue a submission.
     await enqueue(async () => {
       for (const file of files) {
         if (file.size === 0) {
@@ -508,9 +466,12 @@ export function IdentityDocumentSection({
           );
         }
       }
+    }).finally(() => {
+      if (uploadRequestRef.current === uploadRequest) {
+        setErrors(Array.from(new Set(nextErrors)));
+        setUploading(false);
+      }
     });
-    setErrors(Array.from(new Set(nextErrors)));
-    setUploading(false);
   }
 
   async function remove(documentId: string) {
@@ -560,7 +521,6 @@ export function IdentityDocumentSection({
             type="button"
             variant={hasCurrent ? "outline" : "default"}
             aria-label={uploading ? text.uploading : actionLabel}
-            // The label is a sentence: on a phone it may wrap instead of widening the page.
             className="cabinet-upload-action h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
             disabled={!consentReady || uploading || full}
             onClick={() => fileInput.current?.click()}
@@ -589,7 +549,6 @@ export function IdentityDocumentSection({
       </div>
     </>
   );
-  // Inside a follow-up block the block's own section carries the title.
   return bare ? body : (
     <Section
       compact
@@ -610,11 +569,6 @@ export function IdentityDocumentSection({
   );
 }
 
-/**
- * The legal questions of the money laundering act (trigger flow 2026-10-07):
- * each is answered with yes or no only. The details of a "yes" are asked in
- * the follow-up blocks when GMED needs them.
- */
 export function LegalQuestionsSection({
   form,
   text,
@@ -625,9 +579,7 @@ export function LegalQuestionsSection({
   form: IdentificationForm;
   text: LeadRequestText;
   guardian: boolean;
-  /** A child is not asked about an own public office (owner 2026-10-24): only the related and the sanctions question. */
   minor?: boolean;
-  /** Without its own card (inside follow-up block L). */
   bare?: boolean;
 }) {
   const questions = (
@@ -651,7 +603,6 @@ export function LegalQuestionsSection({
   return bare ? questions : <Section icon={Scale} title={text.sectionLegal}>{questions}</Section>;
 }
 
-/** A list of countries as a statement (block F's former citizenships). */
 export function IdentificationCountriesSelect({
   form,
   field,

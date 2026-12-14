@@ -1,9 +1,3 @@
-/**
- * The company finance endpoints answer with English messages (`error`) or
- * machine codes; the page shows them in the user's language. Unknown texts
- * are shown as sent.
- */
-
 import { formatMoneyAmount } from "@/lib/money";
 
 type Pair = [de: string, ru: string];
@@ -124,7 +118,6 @@ const MESSAGES: Record<string, Pair> = {
     "Дата перевода не может быть в будущем.",
   ],
   "value is too long": ["Ein Eingabewert ist zu lang.", "Одно из значений слишком длинное."],
-  // Payouts to partners / providers (QA D3-02: no raw English texts).
   "invalid payment method": ["Ungültige Zahlungsart.", "Недопустимый способ оплаты."],
   "invalid paid_on; expected yyyy-mm-dd": ["Bitte ein gültiges Zahlungsdatum angeben.", "Укажите корректную дату выплаты."],
   "payment date cannot be in the future": [
@@ -187,7 +180,6 @@ const MESSAGES: Record<string, Pair> = {
     "Diese Umbuchung wurde bereits mit anderen Angaben gesendet. Seite neu laden.",
     "Этот перевод уже отправлен с другими данными. Обновите страницу.",
   ],
-  // Unassigned supplier invoice correction & cancellation (unassigned_invoices.rs).
   "invoice supplier is required (at most 500 characters)": [
     "Bitte einen Lieferanten angeben (höchstens 500 Zeichen).",
     "Укажите поставщика (не более 500 символов).",
@@ -236,7 +228,6 @@ const MESSAGES: Record<string, Pair> = {
     "Für die Auswahl eines Arztes muss ein Leistungserbringer angegeben werden.",
     "Для выбора врача необходимо указать поставщика.",
   ],
-  // An incoming invoice due before its own date (QA 2026-12-08, T5-36).
   "due date cannot be before the invoice date": [
     "Das Fälligkeitsdatum darf nicht vor dem Rechnungsdatum liegen.",
     "Срок оплаты не может быть раньше даты счёта.",
@@ -349,7 +340,6 @@ const MESSAGES: Record<string, Pair> = {
     "Die Rechnung konnte nicht storniert werden.",
     "Не удалось отменить счёт.",
   ],
-  // Concierge receipt review and storno (QA 2026-11-12 C-5).
   "reverse the patient invoice allocation before reversing this expense": [
     "Der Beleg ist bereits in einer Patientenrechnung weiterberechnet. Zuerst diese Rechnung stornieren oder gutschreiben, dann die Auslage stornieren.",
     "Расход уже перевыставлен пациенту в счёте. Сначала отмените этот счёт или оформите по нему кредит-ноту, затем сторнируйте расход.",
@@ -428,14 +418,12 @@ function errorBody(error: unknown): Record<string, unknown> | null {
   return null;
 }
 
-/** Machine code of an error answer (`error` field), lower case. */
 export function companyFinanceErrorCode(error: unknown): string {
   const body = errorBody(error);
   const code = body?.error;
   return typeof code === "string" ? code : "";
 }
 
-/** The account balance an error answer names, as a number. */
 export function companyFinanceErrorBalance(
   error: unknown,
   field: "available_balance" | "balance_after" = "available_balance",
@@ -468,8 +456,6 @@ export function localizeCompanyFinanceError(
       ? `Eine Kasse kann nicht ins Minus gehen. Verfügbar:${amount || " –"}.`
       : `Касса не может уйти в минус. Доступно:${amount || " –"}.`;
   }
-  // A Concierge receipt posted onto an order with pass-through lines names
-  // the order service it pays (owner 2026-11-30).
   if (code === "external_invoice_service_required") {
     return de
       ? "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."

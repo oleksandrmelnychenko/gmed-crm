@@ -50,13 +50,6 @@ const LEGACY_CONCIERGE_TRANSFER_COMPLETED_SOURCES = [
   "Completed airport arrival step. Driver waited at hotel lobby and escorted patient to admission desk. Completed concierge-linked transfer.",
 ] as const;
 
-/**
- * Appointment screen permissions from the capability registry. Only the two
- * assignment-side flags stay role-bound: responding to an interpreter
- * assignment and submitting the visit report are the assignee's own actions
- * (the server accepts both from the booked `interpreter`,
- * `teamlead_interpreter`, or `ceo`).
- */
 export function appointmentPermissions(actor?: Actor): AppointmentPermissions {
   const role = actorRole(actor);
   const can = (capability: string) => hasCapability(actor, capability);
@@ -65,15 +58,10 @@ export function appointmentPermissions(actor?: Actor): AppointmentPermissions {
   const coordinates = can("appointments.status");
   const approvesReports = can("appointments.report.approve");
   const submitsReports = can("appointments.report.submit");
-  // The service checklist belongs to the roles that run the service workflow.
   const managesChecklist = coordinates || (canEdit && can("services.edit"));
-  // The CEO assistant reads both and changes neither (QA 2026-11-01).
   const assistant = role === "ceo_assistant";
   return {
     canViewPage: canView,
-    // The interpreter team lead only assigns and replaces interpreters: the
-    // server refuses a visit created by this role and gives it no patient
-    // list to choose from (release QA D R-04).
     canCreate: canEdit && role !== "teamlead_interpreter",
     canEditSchedule: canEdit,
     canDelete: can("appointments.delete"),
@@ -104,11 +92,6 @@ export function appointmentPermissions(actor?: Actor): AppointmentPermissions {
   };
 }
 
-/**
- * A concierge sees a medical appointment only as a blocked slot. The server
- * refuses to reschedule it, to manage its checklist or communications and to
- * assign an interpreter there, so the detail view offers none of that.
- */
 export function blockedSlotPermissions(
   permissions: AppointmentPermissions,
 ): AppointmentPermissions {
@@ -127,15 +110,6 @@ export function blockedSlotPermissions(
   };
 }
 
-/**
- * The permissions for one appointment. A concierge sees a medical appointment
- * only as a blocked slot, and the server reports per appointment whether the
- * caller may change it (`can_edit`): the team lead reviews reports of the
- * team's appointments but changes only those of its own patients, so every
- * change action is withheld there while report review stays — and booking
- * another interpreter, which the server reports apart
- * (`can_assign_interpreter`, owner decision 2026-11-10).
- */
 export function appointmentRecordPermissions(
   permissions: AppointmentPermissions,
   record:
@@ -150,7 +124,6 @@ export function appointmentRecordPermissions(
 ): AppointmentPermissions {
   if (!record) return permissions;
   const blockedScoped = record.is_blocked ? blockedSlotPermissions(permissions) : permissions;
-  // A cancelled appointment closed its reminders; the server takes no new ones.
   const scoped =
     record.status === "cancelled"
       ? { ...blockedScoped, canManageReminders: false }
@@ -169,10 +142,6 @@ export function appointmentRecordPermissions(
   };
 }
 
-/**
- * Whether the calendar may drag or resize this appointment. The server
- * refuses to reschedule a completed or cancelled appointment.
- */
 export function canRescheduleAppointmentItem(
   canEditSchedule: boolean,
   item: { is_blocked?: boolean; can_edit?: boolean; status?: string | null },
@@ -185,11 +154,6 @@ export function canRescheduleAppointmentItem(
   );
 }
 
-/**
- * The server completes a reminder for the coordinating roles (CEO, Patient
- * Manager) or for the user it is addressed to; everyone else gets a 404, so
- * the "mark complete" action is only offered to them.
- */
 export function canCompleteAppointmentReminder(
   reminder: { user_id: string; is_completed: boolean },
   canManageReminders: boolean,
@@ -202,13 +166,6 @@ export function canCompleteAppointmentReminder(
   );
 }
 
-/**
- * The appointments page is read-only without `appointments.edit`, but the
- * interpreter can still respond to assignments and submit visit reports on
- * it, so a "view only" banner above those working buttons would be wrong.
- * Those assignee-owned controls open a `WritableScope` inside the page scope
- * (report sheet, assignment response); everything else stays disabled.
- */
 export function appointmentsReadOnlyScope(actor?: Actor) {
   const permissions = appointmentPermissions(actor);
   return {
@@ -235,9 +192,7 @@ type TimelineDetail = {
   doctor_name: string | null;
   interpreter_name: string | null;
   interpreter_response: string | null;
-  /** The interpreter's question or the reason for declining. */
   interpreter_response_comment?: string | null;
-  /** When the interpreter was booked or answered last, if the server knows. */
   interpreter_state_at?: string | null;
   created_at: string;
 };
@@ -425,7 +380,6 @@ function localizeKnownTimelineText(
       return item.label;
     }
   }
-  // Generated concierge tasks, reminders and checklist items.
   const lang = getLang();
   const title = localizeTaskTitle(value, lang);
   return title === value ? localizeTaskNote(value, lang) : title;
@@ -439,7 +393,6 @@ function formatInterpreterMobileAgendaDateLabel(
   if (date === todayDate) return todayLabel;
   const day = formatAppDate(date);
   if (!day) return date;
-  // The weekday and "DD.MM.YYYY" ("Montag, 28.09.2026").
   const weekday = appDateTimeFormat(getLang() === "de" ? "de-DE" : "ru-RU", {
     weekday: "long",
   }).format(dateOrInstant(date));
@@ -461,12 +414,9 @@ export function buildInterpreterMobileAgendaSections<
   items: T[],
   todayDate: string,
   todayLabel = translateCatalog(getLang()).dash_patients_today,
-  /** The loaded window of days: a visit that began before it is not listed under earlier days. */
   range?: { dateFrom?: string | null; dateTo?: string | null },
 ): InterpreterMobileAgendaSection<T>[] {
   const grouped = new Map<string, T[]>();
-  // A visit over several days stands under each of its days; on a later day
-  // it has been running since midnight and sorts first.
   const sorted = items
     .filter((item) => item.status !== "cancelled")
     .flatMap((item) =>
@@ -512,15 +462,6 @@ export function canResubmitInterpreterReport(params: {
   );
 }
 
-/**
- * Report controls for one appointment. Submitting a report, updating one while
- * it is still pending review, or resubmitting a returned one belongs to the
- * interpreter assigned to the visit: the server accepts
- * `POST /appointments/{id}/report` from that user only. Reviewers see
- * approve/reject while the latest report is pending; a team lead booked as the
- * interpreter leaves the review to someone else (the server answers 403),
- * while the CEO may review their own report directly.
- */
 export function appointmentReportActions(params: {
   permissions: Pick<
     AppointmentPermissions,
@@ -723,8 +664,6 @@ export function buildAppointmentTimelineEvents(args: {
     },
   ];
 
-  // The slot is a Berlin wall-clock time without an offset. As an instant it
-  // is shown (and sorted) like every other entry, whatever zone the browser is in.
   const slotAt =
     berlinLocalInputToIso(`${detail.date}T${detail.time_start ?? "09:00"}`) ??
     detail.date;
@@ -764,9 +703,6 @@ export function buildAppointmentTimelineEvents(args: {
   if (detail.interpreter_name || detail.interpreter_response) {
     events.push({
       id: `interpreter:${detail.id}`,
-      // The booking or the answer happened when it was recorded, not at the
-      // time of the visit (QA D-17); a booking made with the appointment has
-      // the appointment's own creation time.
       occurredAt: detail.interpreter_state_at || detail.created_at,
       title: !detail.interpreter_name
         ? labels.appointments_timeline_interpreter_pending
@@ -780,8 +716,6 @@ export function buildAppointmentTimelineEvents(args: {
       detail: [
         detail.interpreter_name,
         detail.interpreter_response ? responseLabel(detail.interpreter_response) : "",
-        // What the interpreter asked or why they declined (owner 2026-11-28:
-        // the manager saw the answer in the timeline, not its comment).
         detail.interpreter_response_comment ? `«${detail.interpreter_response_comment}»` : "",
       ]
         .filter(Boolean)
@@ -937,8 +871,6 @@ export function buildAppointmentTimelineEvents(args: {
     }
   }
 
-  // Entries mix "Z" and "+00:00" offsets (and a bare date as a fallback), so
-  // they are ordered by instant, not by their text.
   const instantOf = (value: string) => {
     const time = dateOrInstant(value).getTime();
     return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
@@ -948,11 +880,6 @@ export function buildAppointmentTimelineEvents(args: {
     .toSorted((left, right) => instantOf(right.occurredAt) - instantOf(left.occurredAt));
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useAppointmentSelectors()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const APPOINTMENT_SELECTOR_LANGUAGE_HELPERS = {
   buildAppointmentTimelineEvents,
   buildInterpreterMobileAgendaSections,

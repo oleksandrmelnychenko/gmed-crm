@@ -613,8 +613,6 @@ async fn seed_appointment(
     .await
 }
 
-/// A completed two-hour visit five days ago, starting at `time_start`. Visits
-/// of one patient or interpreter must not overlap.
 #[allow(clippy::too_many_arguments)]
 async fn seed_appointment_at(
     pool: &PgPool,
@@ -1418,8 +1416,6 @@ async fn ceo_assistant_can_open_reports_forecasting_and_risk_workspaces() {
     );
 }
 
-/// A draft invoice is not issued: it is neither billed nor owed, so it raises
-/// no outstanding-balance risk. A released invoice does.
 #[tokio::test]
 async fn billing_risks_count_released_invoices_not_drafts() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1976,7 +1972,6 @@ async fn reports_workspace_returns_role_scoped_sections() {
             .any(|row| row["country"] == "UA")
     );
     assert_eq!(sales_body["service_types"][0]["gross_total"], Value::Null);
-    // Provider revenue is an amount like any other (QA E-24, 2026-10-11).
     for row in sales_body["medical_providers"].as_array().unwrap() {
         assert_eq!(row["gross_service_volume"], Value::Null, "{row}");
     }
@@ -2456,8 +2451,6 @@ async fn reports_workspace_exposes_billing_and_sales_kpi_scorecards() {
         "now() - interval '2 days'",
     )
     .await;
-    // An older lead with the country as free text counts as the same
-    // country (QA E3-06).
     seed_lead(
         &pool,
         admin_id,
@@ -2511,8 +2504,6 @@ async fn reports_workspace_exposes_billing_and_sales_kpi_scorecards() {
             - json_money(&baseline_billing_kpis["outstanding_receivables_total"]),
         595.0,
     );
-    // One receivables definition: the billing scorecard shows the figure of
-    // the company finance page ("Долг пациентов").
     let (position_status, position) = json_request(
         &app,
         "GET",
@@ -2632,8 +2623,6 @@ async fn reports_workspace_exposes_billing_and_sales_kpi_scorecards() {
     assert!(top_countries.iter().any(|row| {
         row["country"] == "UA" && row["lead_count"].as_i64().unwrap_or_default() >= 3
     }));
-    // Names are folded into ISO codes; "not specified" is null, never the
-    // English word "Unknown".
     assert!(
         top_countries
             .iter()
@@ -2847,7 +2836,6 @@ async fn sales_medical_provider_report_hides_partner_revenue_and_restricted_expo
     assert_eq!(row["active_orders"], 1);
     assert_eq!(row["delivered_items"], 2);
     assert_eq!(row["doctor_count"], 1);
-    // Sales sees no amounts, provider revenue included (QA E-24, 2026-10-11).
     assert_eq!(row["gross_service_volume"], Value::Null, "{row}");
     assert_eq!(row["taxonomy_node_code"], "medical_reha_clinics");
     assert!(
@@ -3662,8 +3650,6 @@ async fn assistant_sales_and_it_admin_scorecards_stay_within_their_capabilities(
     )
     .await;
 
-    // Finance keys of the billing preset and care keys of the clinical presets
-    // must never appear on the assistant, sales or IT admin scorecards.
     let finance_keys = [
         "outstanding_receivables_total",
         "overdue_invoice_count",
@@ -3800,8 +3786,6 @@ async fn interpreter_scorecards_count_pending_reports_instead_of_reading_fully_a
     )
     .await;
     seed_interpreter_report(&pool, approved_visit, interpreter_id).await;
-    // Later the same day: the patient's and the interpreter's visits must not
-    // overlap.
     let pending_visit = seed_appointment_at(
         &pool,
         patient_id,
@@ -3825,9 +3809,6 @@ async fn interpreter_scorecards_count_pending_reports_instead_of_reading_fully_a
     .await
     .unwrap();
 
-    // Both visits are completed with two booked hours each and the approved
-    // report covers one of them: the old utilisation figure could read as a
-    // fully approved month. The approval rate compares submitted hours.
     let (status, own) = json_request(
         &app,
         "GET",
@@ -3858,9 +3839,6 @@ async fn interpreter_scorecards_count_pending_reports_instead_of_reading_fully_a
     );
 }
 
-/// Release QA E F-1: the dashboard statistics carry company euro totals.
-/// Roles without the finance right (Sales, interpreter team lead) keep the
-/// rows and counts and get no amount; a finance role still gets them.
 #[tokio::test]
 async fn dashboard_statistics_hide_amounts_from_roles_without_finance_right() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -3947,10 +3925,6 @@ async fn seed_upcoming_appointment(
     .unwrap()
 }
 
-/// QA final-C S1-C1 2026-11-13: the dashboard list of upcoming appointments
-/// follows the row scope of `/appointments` — a patient manager sees only the
-/// visits of its own patients, the interpreter team lead only its team
-/// context.
 #[tokio::test]
 async fn upcoming_appointments_follow_the_appointment_row_scope() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -4023,9 +3997,6 @@ async fn upcoming_appointments_follow_the_appointment_row_scope() {
     assert!(!seen.contains(&visit_two.to_string()), "{body}");
 }
 
-/// QA final-C S1-C2 2026-11-13: Billing reads the order pipeline without the
-/// clinical side — medical visits come as blocked slots (date, time, status)
-/// and the care team keeps only non-medical providers, no doctors.
 #[tokio::test]
 async fn billing_order_pipeline_hides_medical_visits_and_doctors() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -4111,7 +4082,6 @@ async fn billing_order_pipeline_hides_medical_visits_and_doctors() {
     assert!(!body.contains(&format!("Visit {tag}")), "{body}");
     assert!(!body.contains(&format!("Doctor {tag}")), "{body}");
 
-    // The CEO still reads the whole clinical picture.
     let (status, pipeline) = json_request(
         &app,
         "GET",

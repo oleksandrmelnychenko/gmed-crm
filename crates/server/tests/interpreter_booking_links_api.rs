@@ -63,7 +63,6 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// A manual assignment, as a manager makes it.
 async fn assign_manually(pool: &PgPool, patient_id: Uuid, user_id: Uuid, assigned_by: Uuid) {
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
@@ -132,7 +131,6 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     })
 }
 
-/// The manager books the interpreter on a new appointment of the patient.
 async fn book(fx: &Fixture, interpreter_id: Uuid, date: NaiveDate, title: &str) -> Uuid {
     let (status, body) = json_request(
         &fx.app,
@@ -157,7 +155,6 @@ async fn book(fx: &Fixture, interpreter_id: Uuid, date: NaiveDate, title: &str) 
     Uuid::parse_str(body["id"].as_str().unwrap()).unwrap()
 }
 
-/// An appointment written directly, as older data or another flow leaves it.
 async fn seed_booked_visit(fx: &Fixture, interpreter_id: Uuid, date: NaiveDate) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO appointments (
@@ -178,7 +175,6 @@ async fn seed_booked_visit(fx: &Fixture, interpreter_id: Uuid, date: NaiveDate) 
     .unwrap()
 }
 
-/// `(source, active)` of the user's link to the patient.
 async fn link(fx: &Fixture, user_id: Uuid) -> Option<(String, bool)> {
     sqlx::query_as::<_, (String, bool)>(
         r#"SELECT source, revoked_at IS NULL
@@ -196,7 +192,6 @@ fn booking_link(active: bool) -> Option<(String, bool)> {
     Some(("interpreter_booking".to_string(), active))
 }
 
-/// Audit actions about the user's link to the patient, oldest first.
 async fn link_audit(fx: &Fixture, user_id: Uuid) -> Vec<(String, Value)> {
     sqlx::query_as::<_, (String, Value)>(
         r#"SELECT action, context
@@ -253,7 +248,6 @@ async fn booking_grants_the_link_and_taking_the_interpreter_off_revokes_it() {
     assert_eq!(audit[0].0, "grant_booking_patient_access");
     assert_eq!(audit[0].1["cause"], "create_appointment");
 
-    // Replacing the interpreter ends the first link and links the replacement.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -270,7 +264,6 @@ async fn booking_grants_the_link_and_taking_the_interpreter_off_revokes_it() {
     assert_eq!(audit.last().unwrap().0, "end_booking_patient_access");
     assert_eq!(audit.last().unwrap().1["reason"], "no_active_booking");
 
-    // A new booking grants the link again.
     book(&fx, interpreter, today() + Duration::days(10), "Follow-up").await;
     assert_eq!(link(&fx, interpreter).await, booking_link(true));
     assert_eq!(patient_card(&fx, interpreter).await, StatusCode::OK);
@@ -301,7 +294,6 @@ async fn cancelling_declining_and_deleting_end_the_link_only_without_another_boo
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The second visit still keeps the link.
     assert_eq!(link(&fx, interpreter).await, booking_link(true));
 
     let interpreter_bearer = bearer(interpreter, "interpreter");
@@ -316,7 +308,6 @@ async fn cancelling_declining_and_deleting_end_the_link_only_without_another_boo
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(link(&fx, interpreter).await, booking_link(false));
 
-    // Taking the visit back links the interpreter again.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -377,7 +368,6 @@ async fn expiry_sweep_ends_links_after_the_configured_days_and_keeps_manual_link
     };
 
     assert_eq!(sweep(today()).await, 0);
-    // The link lasts 14 days after the last booked appointment.
     assert_eq!(sweep(visit_date + Duration::days(13)).await, 0);
     assert_eq!(link(&fx, interpreter).await, booking_link(true));
     assert_eq!(sweep(visit_date + Duration::days(14)).await, 1);
@@ -388,13 +378,11 @@ async fn expiry_sweep_ends_links_after_the_configured_days_and_keeps_manual_link
     assert_eq!(ended.1["cause"], "expiry_sweep");
     assert_eq!(ended.1["access_days"], 14);
     assert_eq!(ended.1["last_booking_date"], visit_date.to_string());
-    // A manual assignment never expires, whatever the bookings say.
     assert_eq!(
         link(&fx, manual_interpreter).await,
         Some(("manual".to_string(), true))
     );
 
-    // Admins change the window in the system settings.
     sqlx::query("UPDATE system_settings SET value = '30' WHERE key = $1")
         .bind(interpreter_booking_links::ACCESS_DAYS_SETTING)
         .execute(&fx.pool)
@@ -487,7 +475,6 @@ async fn a_managers_revocation_is_not_undone_by_bookings() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(link(&fx, interpreter).await, booking_link(false));
 
-    // Neither the interpreter's response nor a new booking grants it back.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -502,7 +489,6 @@ async fn a_managers_revocation_is_not_undone_by_bookings() {
     assert_eq!(link(&fx, interpreter).await, booking_link(false));
     assert_eq!(patient_card(&fx, interpreter).await, StatusCode::FORBIDDEN);
 
-    // A manager's new assignment lifts it.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -530,7 +516,6 @@ async fn booked_visit_stays_workable_without_the_patient_link() {
     assert_eq!(link(&fx, interpreter).await, None);
     assert_eq!(patient_card(&fx, interpreter).await, StatusCode::FORBIDDEN);
 
-    // Being booked on the visit opens the visit and its report by itself.
     let interpreter_bearer = bearer(interpreter, "interpreter");
     let (status, body) = json_request(
         &fx.app,
@@ -551,8 +536,6 @@ async fn booked_visit_stays_workable_without_the_patient_link() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // Booking an interpreter on a visit whose access days are over grants no
-    // link at all.
     let other_past_visit = seed_booked_visit(&fx, interpreter, today() - Duration::days(20)).await;
     let (status, body) = json_request(
         &fx.app,
@@ -566,7 +549,6 @@ async fn booked_visit_stays_workable_without_the_patient_link() {
     assert_eq!(link(&fx, late_interpreter).await, None);
 }
 
-/// The backfill statement of the migration, re-run on synthetic history.
 fn backfill_sql() -> &'static str {
     let migration =
         include_str!("../../../migrations/20260928100000_interpreter_booking_patient_links.sql");
@@ -583,7 +565,6 @@ async fn backfill_marks_only_links_a_booking_unambiguously_granted() {
         return;
     };
     let pool = &fx.pool;
-    // The audit trail reaches back before the patient existed.
     sqlx::query(
         r#"INSERT INTO audit_log (user_id, action, entity_type, created_at)
            VALUES (NULL, 'backfill_test_horizon', 'test', now() - interval '400 days')"#,
@@ -641,12 +622,10 @@ async fn backfill_marks_only_links_a_booking_unambiguously_granted() {
         }
     };
 
-    // Created with the interpreter and linked by the same manager right away.
     let booked = seed_user(pool, &format!("{tag}-a"), "interpreter").await;
     booked_at(booked, granted_at, 7).await;
     insert_link(booked, fx.pm_id, granted_at + Duration::seconds(1)).await;
 
-    // Assigned to an existing visit: the booking audit event is the evidence.
     let reassigned = seed_user(pool, &format!("{tag}-b"), "interpreter").await;
     let visit = booked_at(reassigned, granted_at - Duration::days(3), 15).await;
     let reassigned_at = granted_at + Duration::hours(2);
@@ -663,7 +642,6 @@ async fn backfill_marks_only_links_a_booking_unambiguously_granted() {
     .unwrap();
     insert_link(reassigned, fx.pm_id, reassigned_at).await;
 
-    // Booked, but a manager also assigned them by hand: stays manual.
     let also_manual = seed_user(pool, &format!("{tag}-c"), "interpreter").await;
     booked_at(also_manual, granted_at, 8).await;
     insert_link(also_manual, fx.pm_id, granted_at + Duration::seconds(1)).await;
@@ -679,7 +657,6 @@ async fn backfill_marks_only_links_a_booking_unambiguously_granted() {
     .await
     .unwrap();
 
-    // Booked, but the link was granted at another time by someone else.
     let unrelated = seed_user(pool, &format!("{tag}-d"), "interpreter").await;
     booked_at(unrelated, granted_at, 9).await;
     insert_link(unrelated, fx.pm_id, granted_at + Duration::days(1)).await;
@@ -713,7 +690,6 @@ async fn backfill_marks_only_links_a_booking_unambiguously_granted() {
     expected.sort();
     assert_eq!(marked, expected);
 
-    // The history is kept; the sweep then ends what no booking keeps alive.
     assert_eq!(
         interpreter_booking_links::end_expired_links(pool, today())
             .await
@@ -730,8 +706,6 @@ async fn backfill_leaves_links_manual_when_the_audit_trail_is_incomplete() {
         return;
     };
     let pool = &fx.pool;
-    // The oldest retained audit event is younger than the patient: a manual
-    // assignment could have been purged, so nothing is marked.
     sqlx::query("UPDATE patients SET created_at = now() - interval '900 days' WHERE id = $1")
         .bind(fx.patient_id)
         .execute(pool)
@@ -774,7 +748,6 @@ async fn backfill_leaves_links_manual_when_the_audit_trail_is_incomplete() {
     );
 }
 
-/// Reported hours of a report payload (a decimal string).
 fn hours_of(report: &Value) -> f64 {
     report["hours"]
         .as_str()
@@ -783,10 +756,6 @@ fn hours_of(report: &Value) -> f64 {
         .expect("decimal hours")
 }
 
-/// QA C-13: taken off a visit, the interpreter keeps reading the reports it
-/// wrote there (hours, visit date and time, the decision and its reason, its
-/// own text), read-only; a report still open is returned with the change;
-/// the visit card and the patient follow the booking.
 #[tokio::test]
 async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     let tag = format!("booking-link-own-report-{}", Uuid::new_v4().simple());
@@ -807,7 +776,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
         .unwrap();
     assert_eq!(patient_card(&fx, interpreter).await, StatusCode::OK);
 
-    // First report returned with a reason, the second one handed in.
     let report_path = format!("/api/v1/appointments/{visit}/report");
     let (status, body) = json_request(
         &fx.app,
@@ -838,8 +806,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let latest_report_id = body["id"].as_str().unwrap().to_string();
 
-    // The manager takes the interpreter off the visit. An approved report
-    // would hold the interpreter there; the one handed in is returned.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -859,7 +825,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The visit card and the patient are closed to the interpreter now.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -871,7 +836,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(patient_card(&fx, interpreter).await, StatusCode::FORBIDDEN);
 
-    // Its own latest report stays readable, read-only, without visit details.
     let (status, report) =
         json_request(&fx.app, "GET", &report_path, &interpreter_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{report}");
@@ -894,7 +858,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     assert!(!payload.contains("Cardiology consultation"), "{payload}");
     assert!(!payload.contains(&format!("Patient {tag}")), "{payload}");
 
-    // Both reports stay in its list, the returned one with the reason.
     let (status, list) = json_request(
         &fx.app,
         "GET",
@@ -923,7 +886,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
         "{list}"
     );
 
-    // The report cannot be changed without the booking.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -934,7 +896,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The team lead and the manager read the report as before.
     for reader in [&teamlead_bearer, &fx.pm] {
         let (status, report) = json_request(&fx.app, "GET", &report_path, reader, None).await;
         assert_eq!(status, StatusCode::OK, "{report}");
@@ -943,7 +904,6 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
         assert!(report.get("read_only").is_none(), "{report}");
     }
 
-    // Another interpreter never reads it.
     let stranger = seed_user(&fx.pool, &format!("{tag}-other"), "interpreter").await;
     let (status, body) = json_request(
         &fx.app,

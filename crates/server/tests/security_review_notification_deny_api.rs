@@ -1,8 +1,3 @@
-//! Security review 2026-12-11 (F-035, F-067, F-089, F-118): a staff notice
-//! that names a patient is neither written for a recipient whose explicit
-//! rules deny that patient (or the document), nor shown to a reader whose
-//! deny came after it was written. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -174,8 +169,6 @@ async fn notices(pool: &PgPool, user: Uuid, kind: &str, entity_id: Uuid) -> i64 
     .unwrap()
 }
 
-/// F-035: a due appointment reminder is not delivered to a recipient whose
-/// explicit rules deny the visit's patient.
 #[tokio::test]
 async fn appointment_reminder_is_held_back_from_a_denied_recipient() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -224,8 +217,6 @@ async fn appointment_reminder_is_held_back_from_a_denied_recipient() {
     );
 }
 
-/// F-067: the validity notice skips a manager denied the patient or the
-/// document; when every assigned manager is denied, the next tier is told.
 #[tokio::test]
 async fn document_validity_notice_skips_denied_managers() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -305,7 +296,6 @@ async fn document_validity_notice_skips_denied_managers() {
     assert_eq!(notices(&pool, allowed, kind, shared_doc).await, 1);
     assert_eq!(notices(&pool, patient_denied, kind, shared_doc).await, 0);
     assert_eq!(notices(&pool, document_denied, kind, shared_doc).await, 0);
-    // The only assigned manager is denied: every other manager hears instead.
     assert_eq!(notices(&pool, patient_denied, kind, lonely_doc).await, 0);
     assert_eq!(notices(&pool, allowed, kind, lonely_doc).await, 1);
     let recipients: Vec<Uuid> = sqlx::query_scalar(
@@ -318,8 +308,6 @@ async fn document_validity_notice_skips_denied_managers() {
     assert_eq!(recipients, vec![allowed]);
 }
 
-/// F-089: the medication review notice skips a manager denied the patient
-/// and falls back to the CEO when no assigned manager is left.
 #[tokio::test]
 async fn medication_expiry_notice_skips_a_denied_manager() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -379,8 +367,6 @@ async fn medication_expiry_notice_skips_a_denied_manager() {
     assert_eq!(fallback, 1);
 }
 
-/// F-118: a portal identity upload is not announced (with the patient's
-/// name and the document) to a manager denied the patient.
 #[tokio::test]
 async fn portal_identity_upload_notice_skips_a_denied_manager() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -416,8 +402,6 @@ async fn portal_identity_upload_notice_skips_a_denied_manager() {
     assert_eq!(notices(&pool, denied, "patient_upload", document).await, 0);
 }
 
-/// Re-read: a notice written before the deny disappears from the reader's
-/// list and unread count and can no longer be marked read.
 #[tokio::test]
 async fn notification_list_hides_a_patient_denied_after_delivery() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -510,7 +494,6 @@ async fn notification_list_hides_a_patient_denied_after_delivery() {
             .unwrap();
     assert!(still_unread);
 
-    // The CEO keeps every notice: no rules apply to it.
     let ceo_notice: Uuid = sqlx::query_scalar(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
            VALUES ($1, 'medication_expiry_confirmation', 'Medication review', 'Synthetic', 'patient', $2)

@@ -29,16 +29,7 @@ type PatientRelationsTabProps = {
   onCreateRelation: () => void;
   onDeleteRelation: (relationId: string) => void;
   onEditRelation: (relation: RelationItem) => void;
-  /**
-   * The same person is a patient already (full name and date of birth, owner decision
-   * 2026-10-28): staff link the relation to that record. Given only to staff who manage relations.
-   */
   onLinkRelation?: (relation: RelationItem) => void;
-  /**
-   * «Новая заявка для этого человека» (owner 2026-10-25): a relation without an
-   * own patient record becomes a lead prefilled from what GMED holds. Given
-   * only when the user may create leads; a linked relation offers «Открыть пациента».
-   */
   onNewRequestForPerson?: (relation: RelationItem) => void;
   onOpenPatient: (patientId: string) => void;
   relationTypeLabel: (value: string) => string;
@@ -46,10 +37,6 @@ type PatientRelationsTabProps = {
   tabLoading: boolean;
 };
 
-/**
- * The notes the lead conversion writes («Email: …», «Geburtsdatum: 1985-05-02»):
- * labels in the UI language and every ISO date as DD.MM.YYYY.
- */
 export function localizeRelationNotes(value: string | null | undefined, lang: "de" | "ru") {
   if (!value) return "";
   const labels =
@@ -63,13 +50,11 @@ export function localizeRelationNotes(value: string | null | undefined, lang: "d
     .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3.$2.$1");
 }
 
-/** «1972-07-05» → «05.07.1972»; anything else as given. */
 export function isoDateToGerman(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value.trim();
 }
 
-/** The contact's citizenships as country names («Польша, Австрия»), or "" (QA round 14). */
 export function relationCitizenshipsLabel(
   relation: Pick<RelationItem, "citizenships">,
   lang: string,
@@ -80,10 +65,6 @@ export function relationCitizenshipsLabel(
     .join(", ");
 }
 
-/**
- * The question before a relation is deleted: it names the person and, for the
- * default payer, says that the invoices then go to the patient (QA T6-20).
- */
 export function relationDeleteConfirmText(
   relation: Pick<RelationItem, "related_display_name" | "related_name" | "is_default_payer">,
   lang: string,
@@ -117,7 +98,6 @@ export function PatientRelationsTab({
   tabLoading,
 }: PatientRelationsTabProps) {
   const { lang, t } = useLang();
-  // The relation asked about before it is deleted (QA T6-20: a bare browser «Удалить»).
   const [pendingDelete, setPendingDelete] = useState<RelationItem | null>(null);
   const newRequestLabel = lang === "de" ? "Neue Anfrage für diese Person" : "Новая заявка для этого человека";
   const linkLabel = lang === "de" ? "Verknüpfen" : "Привязать";
@@ -177,7 +157,6 @@ export function PatientRelationsTab({
         accessor: (relation) => relation.related_patient_pid ?? "",
         sortable: true,
         searchable: true,
-        // Room for the link suggestion «P-… · Привязать».
         width: 210,
         render: (relation) => {
           if (relation.related_patient_pid) {
@@ -292,7 +271,6 @@ export function PatientRelationsTab({
     [formatDateTime, l, lang, linkLabel, onLinkRelation, relationTypeLabel, t],
   );
 
-  // Also offered in the empty state: the table toolbar only exists once there is a row.
   const newRelationButton = canManageRelations ? (
     <Button
       type="button"

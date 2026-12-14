@@ -1,7 +1,3 @@
-//! Personnel files (Personalakte, § 8 BVV): archive names, immutability,
-//! versions, the hash chain, the employee's own file, the scan intake,
-//! retention and the audit export. Synthetic data only.
-
 use crate::support;
 
 use std::io::Cursor;
@@ -159,7 +155,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     let employee_id = id_of(&employee);
     let documents_path = format!("/api/v1/personnel/employees/{employee_id}/documents");
 
-    // Preview and archive a monthly timesheet scanned as "Scan100.pdf".
     let (status, preview) = send(
         &ctx.app,
         "GET",
@@ -194,7 +189,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     assert_eq!(timesheet["archived_late"], true);
     let timesheet_id = id_of(&timesheet);
 
-    // A second file for the same month gets a distinct name.
     let (status, duplicate) = upload(
         &ctx.app,
         &documents_path,
@@ -212,7 +206,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     );
     assert_eq!(duplicate["chain_seq"], 2);
 
-    // Monthly categories need a month, dated ones a date; GIF is refused.
     let (status, _) = upload(
         &ctx.app,
         &documents_path,
@@ -239,7 +232,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Download returns the archived bytes under the archive name.
     let (status, bytes) = send_raw(
         &ctx.app,
         "GET",
@@ -251,7 +243,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, PDF);
 
-    // The database refuses any change to an archived document.
     let uuid = Uuid::parse_str(&timesheet_id).unwrap();
     for statement in [
         "UPDATE personnel_documents SET archive_file_name = 'Other_2026_05_X.pdf' WHERE id = $1",
@@ -272,7 +263,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
             "{statement}: {error}"
         );
     }
-    // Deletion is off by default, so a tombstone is refused too.
     let error = sqlx::query(
         "UPDATE personnel_documents SET deleted_at = now(), deleted_by = $2, delete_reason = 'x' WHERE id = $1",
     )
@@ -282,21 +272,18 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     .await
     .unwrap_err();
     assert!(error.to_string().contains("disabled"), "{error}");
-    // The employee cannot be deleted while the file has documents.
     let error = sqlx::query("DELETE FROM employees WHERE id = $1")
         .bind(Uuid::parse_str(&employee_id).unwrap())
         .execute(&ctx.pool)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("cannot be deleted"), "{error}");
-    // The journal is append-only.
     let error = sqlx::query("DELETE FROM personnel_document_events")
         .execute(&ctx.pool)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("append-only"), "{error}");
 
-    // A correction is a new version with a reason; the original stays.
     let (status, _) = upload(
         &ctx.app,
         &documents_path,
@@ -388,7 +375,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
         assert!(actions.contains(&action), "{action} in {actions:?}");
     }
 
-    // The verifier recomputes the database's chain links and passes.
     let (status, run) = send(
         &ctx.app,
         "POST",
@@ -401,7 +387,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     assert_eq!(run["status"], "passed", "{run}");
     assert!(run["documents_checked"].as_i64().unwrap() >= 3);
 
-    // The time-stamping authority is preset; the test never calls it.
     let (status, settings) = send(&ctx.app, "GET", "/api/v1/personnel/settings", &ceo, None).await;
     assert_eq!(status, StatusCode::OK, "{settings}");
     assert_eq!(settings["tsa_url"], "https://timestamp.sectigo.com");
@@ -410,7 +395,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
         .await
         .unwrap();
 
-    // An anchor without a TSA is recorded as such.
     let (status, anchor) = send(
         &ctx.app,
         "POST",
@@ -422,7 +406,6 @@ async fn ceo_archives_documents_under_generated_names_and_nothing_can_change_the
     assert_eq!(status, StatusCode::OK, "{anchor}");
     assert_eq!(anchor["tsa_status"], "disabled");
 
-    // Tampering behind the triggers is detected.
     sqlx::query("ALTER TABLE personnel_documents DISABLE TRIGGER personnel_documents_immutable")
         .execute(&ctx.pool)
         .await
@@ -495,7 +478,6 @@ async fn only_the_ceo_reaches_personnel_files_and_employees_see_only_their_own()
     );
     let sick_note_id = id_of(&sick_note);
 
-    // A patient account cannot be linked.
     let patient_id = seed_user(&ctx.pool, "patient").await;
     let (status, _) = send(
         &ctx.app,
@@ -548,7 +530,6 @@ async fn only_the_ceo_reaches_personnel_files_and_employees_see_only_their_own()
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} create");
     }
 
-    // The IT admin cannot flip personnel settings through the admin page.
     let it_admin = bearer(seed_user(&ctx.pool, "it_admin").await, "it_admin");
     for value in ["true", "1"] {
         let (status, _) = send(
@@ -575,7 +556,6 @@ async fn only_the_ceo_reaches_personnel_files_and_employees_see_only_their_own()
     .unwrap();
     assert_eq!(enabled, json!(false));
 
-    // The linked employee sees their own file (sick notes included, no notes).
     let own = bearer(interpreter_id, "interpreter");
     let (status, me) = send(&ctx.app, "GET", "/api/v1/me", &own, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -620,7 +600,6 @@ async fn only_the_ceo_reaches_personnel_files_and_employees_see_only_their_own()
     .unwrap();
     assert_eq!(viewed, 2);
 
-    // Another employee neither has a file nor sees this one.
     let other = bearer(other_id, "interpreter");
     let (status, _) = send(&ctx.app, "GET", "/api/v1/personnel/me", &other, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -663,7 +642,6 @@ async fn scans_go_through_the_intake_and_keep_their_arrival_time() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{item}");
     let item_id = id_of(&item);
-    // The scan account cannot read the queue back.
     let (status, _) = send(&ctx.app, "GET", "/api/v1/personnel/intake", &scanner, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = send_raw(
@@ -675,7 +653,6 @@ async fn scans_go_through_the_intake_and_keep_their_arrival_time() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // Interpreters cannot drop files.
     let interpreter = bearer(seed_user(&ctx.pool, "interpreter").await, "interpreter");
     let (status, _) = upload(
         &ctx.app,
@@ -744,7 +721,6 @@ async fn scans_go_through_the_intake_and_keep_their_arrival_time() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "an item is archived once");
 
-    // A wrong scan is discarded with a reason.
     let (_, wrong) = upload(
         &ctx.app,
         "/api/v1/personnel/intake",
@@ -826,7 +802,6 @@ async fn completeness_retention_and_export() {
     assert_eq!(old_warning["retention_until"], "2019-12-31");
     let warning_id = id_of(&old_warning);
 
-    // January: the timesheet arrived late, the payslip is missing.
     let (status, matrix) = send(
         &ctx.app,
         "GET",
@@ -846,7 +821,6 @@ async fn completeness_retention_and_export() {
     assert_eq!(row["cells"]["2026-01"]["entgeltabrechnung"], "missing");
     assert_eq!(row["cells"]["2026-02"]["stundenzettel"], "missing");
 
-    // Retention: listed as due, refused while deletion is disabled.
     let (status, due) = send(
         &ctx.app,
         "GET",
@@ -884,7 +858,6 @@ async fn completeness_retention_and_export() {
     .await;
     assert_eq!(status, StatusCode::OK, "{settings}");
     assert_eq!(settings["deletion_enabled"], true);
-    // A legal hold blocks deletion.
     let hold_path = format!("/api/v1/personnel/documents/{warning_id}/legal-hold");
     let (status, _) = send(
         &ctx.app,
@@ -912,7 +885,6 @@ async fn completeness_retention_and_export() {
         Some(json!({ "legal_hold": false })),
     )
     .await;
-    // A document still inside its retention period is refused.
     let (status, body) = send(
         &ctx.app,
         "POST",
@@ -940,7 +912,6 @@ async fn completeness_retention_and_export() {
     )
     .await;
     assert_eq!(status, StatusCode::GONE);
-    // The tombstone keeps the chain verifiable.
     let (_, run) = send(
         &ctx.app,
         "POST",
@@ -963,7 +934,6 @@ async fn completeness_retention_and_export() {
     .await
     .unwrap();
 
-    // Export: archive names, index, manifest and report.
     let (status, zip_bytes) = send_raw(
         &ctx.app,
         "POST",
@@ -1084,7 +1054,6 @@ async fn profile_documents_are_imported_once_as_copies() {
     let (_, importable) = send(&ctx.app, "GET", &list_path, &ceo, None).await;
     assert_eq!(importable[0]["imported"], true);
 
-    // The archive keeps its own copy.
     let (status, bytes) = send_raw(
         &ctx.app,
         "GET",
@@ -1096,7 +1065,6 @@ async fn profile_documents_are_imported_once_as_copies() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, PDF);
 
-    // Only the CEO imports.
     let manager = bearer(
         seed_user(&ctx.pool, "patient_manager").await,
         "patient_manager",

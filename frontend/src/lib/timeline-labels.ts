@@ -2,7 +2,6 @@ import { knownDocumentCodeLabel } from "./required-document-labels";
 
 type L = (key: string) => string;
 
-// Known backend entity_type codes -> localized label.
 const ENTITY_TYPE_MAP: Record<string, string> = {
   patient: "timeline_entity_patient",
   case: "timeline_entity_case",
@@ -39,7 +38,6 @@ const ENTITY_TYPE_MAP: Record<string, string> = {
   quote: "timeline_entity_quote",
 };
 
-// Timeline category codes commonly used by the backend.
 const CATEGORY_MAP: Record<string, string> = {
   clinical: "timeline_category_clinical",
   diagnosis: "timeline_category_diagnosis",
@@ -76,7 +74,6 @@ const CATEGORY_MAP: Record<string, string> = {
   orders: "timeline_category_orders",
   cases: "timeline_category_cases",
   workflow: "timeline_category_workflow",
-  // Compliance rows of the patient timeline (patients.rs timeline query).
   privacy_request: "timeline_category_privacy_request",
   consent: "timeline_category_consent",
   dsgvo_export: "timeline_category_dsgvo_export",
@@ -84,12 +81,7 @@ const CATEGORY_MAP: Record<string, string> = {
   legal_status: "timeline_category_legal",
   feedback: "timeline_category_feedback",
   lifecycle: "timeline_category_lifecycle",
-  // A profile edit of the patient card (`changed_fields` of `update_patient`).
   profile: "timeline_category_profile",
-  // Codes of the other timeline rows (patients.rs `get_patient_timeline`,
-  // QA 2026-10-12 B-26b): order services, contracts, relations, invoice
-  // types, appointment types, translation request sources, recommendation
-  // types and the patient checklists.
   leistung: "timeline_category_service",
   framework_contract: "timeline_category_framework_contract",
   relation: "timeline_category_relation",
@@ -105,8 +97,6 @@ const CATEGORY_MAP: Record<string, string> = {
   medication_review: "timeline_category_recommendation_medication_review",
   patient_intake: "timeline_source_patient_intake",
   patient_custom: "timeline_source_patient_custom",
-  // The checklist (workflow stage) of a process task, never the humanized
-  // code "Order Discovery" (QA 2026-10-12 round 3, B-26b).
   order_discovery: "timeline_source_order_discovery",
   order_intake: "workflow_group_order_intake",
   order_execution: "workflow_group_order_execution",
@@ -115,11 +105,6 @@ const CATEGORY_MAP: Record<string, string> = {
   other: "timeline_category_other",
 };
 
-/**
- * Category codes that mean different things for different rows ("medical" is
- * an appointment type and a document category): the row's entity type picks
- * the label.
- */
 const ENTITY_CATEGORY_MAP: Record<string, Record<string, string>> = {
   appointment: {
     medical: "timeline_category_appointment_medical",
@@ -132,18 +117,12 @@ const ENTITY_CATEGORY_MAP: Record<string, Record<string, string>> = {
   },
 };
 
-/**
- * Categories of clinical card rows (card entries, medical orders, risk
- * scores): their labels live under the keys of the card forms.
- */
 const CLINICAL_CATEGORY_KEY_PREFIXES = [
   "patients_label_card_",
   "patients_label_order_",
   "patients_label_score_",
 ];
 
-// Statuses of timeline rows that the general status labels of the card do
-// not name; `localizeTimelineStatus` returns "" for the others.
 const STATUS_MAP: Record<string, string> = {
   recorded: "timeline_status_recorded",
   logged: "timeline_status_logged",
@@ -183,7 +162,6 @@ const STATUS_MAP: Record<string, string> = {
   no_show: "timeline_status_no_show",
   waived: "timeline_status_waived",
   ready: "timeline_status_ready",
-  // Allergy severity (free text, usually one of these).
   low: "timeline_status_severity_low",
   medium: "timeline_status_severity_medium",
   high: "timeline_status_severity_high",
@@ -196,11 +174,6 @@ const STATUS_MAP: Record<string, string> = {
   schwer: "timeline_status_severity_severe",
 };
 
-/**
- * The label of a timeline status the card's general status labels do not
- * name (clinical "recorded", service "delivered", quote "accepted", …), or ""
- * so the caller falls back to them.
- */
 export function localizeTimelineStatus(value: string | null | undefined, l: L): string {
   const code = value?.trim().toLowerCase() ?? "";
   const key = STATUS_MAP[code];
@@ -209,10 +182,6 @@ export function localizeTimelineStatus(value: string | null | undefined, l: L): 
   return localized === key ? "" : localized;
 }
 
-/**
- * The fields a profile edit names (`changed_fields` of the `update_patient`
- * audit row): only field names, never values (QA B-26, 2026-10-11).
- */
 const PROFILE_FIELD_KEYS: Record<string, string> = {
   title: "timeline_profile_field_title",
   first_name: "timeline_profile_field_first_name",
@@ -241,7 +210,6 @@ const PROFILE_FIELD_KEYS: Record<string, string> = {
   emergency_contact_relation: "timeline_profile_field_emergency_contact_relation",
   passport_number: "timeline_profile_field_passport_number",
   passport_expiry: "timeline_profile_field_passport_expiry",
-  // The identity document's data of the profile (QA T6-13: shown as «Id Issued On»).
   id_document_type: "timeline_profile_field_id_document_type",
   id_issuing_authority: "timeline_profile_field_id_issuing_authority",
   id_issuing_country: "timeline_profile_field_id_issuing_country",
@@ -252,7 +220,6 @@ const PROFILE_FIELD_KEYS: Record<string, string> = {
 
 const PROFILE_UPDATED_PREFIX = "Profile updated:";
 
-// Titles the server writes for compliance and file-status events.
 const COMPLIANCE_TITLE_KEYS: Record<string, string> = {
   "DSGVO data export": "timeline_title_dsgvo_export",
   "Patient anonymized": "timeline_title_patient_anonymized",
@@ -278,7 +245,6 @@ const COMPLIANCE_TITLE_KEYS: Record<string, string> = {
   "Patient file deactivated": "timeline_title_patient_deactivated",
 };
 
-// Source labels (who created the event).
 const SOURCE_MAP: Record<string, string> = {
   system: "timeline_source_system",
   patient_manager: "timeline_source_patient_manager",
@@ -296,11 +262,7 @@ const SOURCE_MAP: Record<string, string> = {
   medical: "timeline_source_medical",
   payment: "timeline_source_payment",
   "medical report": "timeline_source_medical_report",
-  // The visibility of a document row: the document card's own wording, so a
-  // draft reads "may be released to the patient", not "seen by the patient"
-  // (QA 2026-10-12 B-26b).
   "patient visible": "patients_patient_visible",
-  // Relation types (`patient_relations.relation_type`).
   spouse: "timeline_source_relation_spouse",
   child: "timeline_source_relation_child",
   sibling: "timeline_source_relation_sibling",
@@ -310,7 +272,6 @@ const SOURCE_MAP: Record<string, string> = {
   caregiver: "timeline_source_relation_caregiver",
   friend: "timeline_source_relation_friend",
   other: "timeline_source_relation_other",
-  // Privacy requests: type and review action of the compliance rows.
   erasure: "timeline_source_privacy_erasure",
   restriction: "timeline_source_privacy_restriction",
   "third party revoke": "timeline_source_privacy_third_party_revoke",
@@ -322,18 +283,15 @@ const SOURCE_MAP: Record<string, string> = {
   approve: "timeline_source_review_approve",
   reject: "timeline_source_review_reject",
   hold: "timeline_source_review_hold",
-  // Recommendation priorities.
   low: "timeline_source_priority_low",
   normal: "timeline_source_priority_normal",
   high: "timeline_source_priority_high",
   urgent: "timeline_source_priority_urgent",
-  // Staff roles of checklist owners and assignments.
   "ceo assistant": "timeline_source_role_ceo_assistant",
   "teamlead interpreter": "timeline_source_role_teamlead_interpreter",
   "it admin": "timeline_source_role_it_admin",
   sales: "timeline_source_role_sales",
   cave: "timeline_source_cave",
-  // Document visibility codes (`documents.visibility`) the document rows send.
   "released internal": "timeline_source_released_internal",
   "released external": "timeline_source_released_external",
   "finance cost estimate": "timeline_source_finance_cost_estimate",
@@ -364,13 +322,11 @@ function lookupOrHumanize(
   const trimmed = value.normalize("NFKC").replace(/\s+/g, " ").trim();
   if (!trimmed) return "";
   const key = trimmed.toLowerCase();
-  // The maps are keyed in either form: "patient_visible" and "patient visible".
   const entry = map[key] ?? map[key.replace(/[_-]+/g, " ")] ?? map[key.replace(/[\s-]+/g, "_")];
   if (entry) {
     const localized = l(entry);
     if (localized !== entry) return localized;
   }
-  // snake_case code → humanize; already-human text → leave alone
   if (/^[a-z0-9][a-z0-9_-]*$/.test(trimmed)) return humanizeFallback(trimmed);
   return trimmed;
 }
@@ -387,12 +343,8 @@ export function localizeTimelineCategory(
   l: L,
 ): string {
   const code = value?.trim().toLowerCase() ?? "";
-  // A document row carries its category or type code ("provider_template",
-  // "finance_cost_coverage", "visa_invitation_letter"): the document labels
-  // of the catalogs name them (QA B-26).
   if (code && !CATEGORY_MAP[code]) {
     const documentLabel = knownDocumentCodeLabel(code, l);
-    // An untranslated catalog key comes back as the key itself.
     if (documentLabel && !/^[a-z0-9_]+$/.test(documentLabel)) return documentLabel;
     for (const prefix of CLINICAL_CATEGORY_KEY_PREFIXES) {
       const key = `${prefix}${code}`;
@@ -403,7 +355,6 @@ export function localizeTimelineCategory(
   return lookupOrHumanize(CATEGORY_MAP, value, l);
 }
 
-/** The category of one timeline row, read with the row's entity type. */
 export function localizeTimelineItemCategory(
   entityType: string | null | undefined,
   value: string | null | undefined,
@@ -418,7 +369,6 @@ export function localizeTimelineItemCategory(
   return localizeTimelineCategory(value, l);
 }
 
-/** The field names of a profile edit, in the UI language. */
 export function localizeProfileFieldList(fields: string, l: L): string {
   return fields
     .split(",")
@@ -440,7 +390,6 @@ export function localizeTimelineSource(
   return value
     .split("·")
     .map((part) => {
-      // A consent row names its consent type (`dsgvo_data_transfer`, …).
       const code = part.trim().toLowerCase();
       if (/^[a-z0-9_]+$/.test(code) && !SOURCE_MAP[code] && !SOURCE_MAP[code.replace(/_/g, " ")]) {
         const consentKey = `consents_type_${code}`;
@@ -453,10 +402,6 @@ export function localizeTimelineSource(
     .join(" · ");
 }
 
-/**
- * Fixed titles the server writes for timeline rows: the clinical record
- * activity in German, placeholders in English (QA 2026-10-12 B-26b).
- */
 const EXACT_TITLE_KEYS: Record<string, string> = {
   "Diagnosen aktualisiert": "timeline_title_clinical_diagnoses_updated",
   "Medikation aktualisiert": "timeline_title_clinical_medications_updated",
@@ -476,7 +421,6 @@ const EXACT_TITLE_KEYS: Record<string, string> = {
   Medication: "timeline_title_medication",
 };
 
-/** "Prefix: rest" titles; the rest is a number or a name and stays. */
 const TITLE_PREFIX_KEYS: Array<[string, string]> = [
   ["Invoice visibility:", "timeline_title_invoice_visibility"],
   ["Translation request:", "timeline_title_translation_request"],
@@ -489,7 +433,6 @@ function localizedOrNull(key: string, l: L): string | null {
   return localized === key ? null : localized;
 }
 
-/** "Interpreter preference: <name> -> <preference>". */
 function localizeInterpreterPreferenceTitle(value: string, l: L): string | null {
   const match = /^Interpreter preference:\s*(.*?)\s*->\s*([a-z_]+)$/.exec(value);
   if (!match) return null;
@@ -500,7 +443,6 @@ function localizeInterpreterPreferenceTitle(value: string, l: L): string | null 
   return `${prefix}: ${name} → ${preference}`;
 }
 
-/** "Drug match <status>: <medication>". */
 function localizeDrugMatchTitle(value: string, l: L): string | null {
   const match = /^Drug match ([a-z_]+):\s*(.*)$/.exec(value);
   if (!match) return null;
@@ -522,8 +464,6 @@ export function localizeTimelineTitle(
     return localized === value ? humanizeFallback(value.replace(/^workflow_item_/, "")) : localized;
   }
 
-  // "Profile updated: phone_primary, email" — a profile edit names the
-  // changed fields (never their values).
   if (value.startsWith(PROFILE_UPDATED_PREFIX)) {
     const prefix = l("timeline_title_profile_updated");
     const fields = localizeProfileFieldList(value.slice(PROFILE_UPDATED_PREFIX.length), l);
@@ -553,7 +493,6 @@ export function localizeTimelineTitle(
   const drugMatchTitle = localizeDrugMatchTitle(value, l);
   if (drugMatchTitle) return drugMatchTitle;
 
-  // "Consent: <type>" — the consent type is a key such as dsgvo_data_transfer.
   const consentMatch = /^Consent:\s*([a-z0-9_]+)$/.exec(value);
   if (consentMatch) {
     const typeKey = `consents_type_${consentMatch[1]}`;
@@ -592,7 +531,6 @@ export function localizeTimelineTitle(
       "workflow_item_followup_plan",
     "Confirm final document release and patient communication":
       "workflow_item_final_release",
-    // Checklist items of the automatic concierge workflow of an appointment.
     "Confirm travel / service booking details":
       "generated_concierge_checklist_confirm_booking",
     "Coordinate provider, transfer, hotel or VIP service":
@@ -601,7 +539,6 @@ export function localizeTimelineTitle(
       "generated_concierge_checklist_support_patient",
     "Collect confirmations, receipts and handoff notes":
       "generated_concierge_checklist_collect_confirmations",
-    // Checklist events of the patient timeline.
     "Workflow checklist item created": "timeline_title_workflow_item_created",
     "Workflow checklist item completed": "timeline_title_workflow_item_completed",
     "Workflow checklist item marked not required":
@@ -615,7 +552,6 @@ export function localizeTimelineTitle(
     ["Dunning second:", "timeline_title_dunning_second"],
     ["Dunning final:", "timeline_title_dunning_final"],
     ["Anamnese:", "timeline_title_anamnesis"],
-    // Tasks and reminders the appointment creates for its concierge.
     ["Coordinate concierge service:", "generated_task_coordinate_concierge_service"],
     ["Collect concierge receipts:", "generated_task_collect_concierge_receipts"],
     ["Upcoming concierge service:", "generated_reminder_upcoming_concierge_service"],

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Info, Share2, ShieldCheck, UsersRound } from "lucide-react";
 import { cabinetStaffText, useCabinetStaffMode } from "./lead-request-staff-mode";
 import { Button } from "@/components/ui/button";
@@ -22,9 +22,6 @@ import { disclosureConsentText, disclosureSubject, disclosureWording, trustedPer
 
 export function DisclosureStep({ request, text: common, lang, enqueue, onChange, nav }: StepProps) {
   const { user } = useAuth();
-  // Staff record the client's decision with how the client gave it, also after the send (owner
-  // 2026-10-29): nothing saves on its own, only «Record the consent». The client's saved consent
-  // shows as given, whoever of the client's side saved it.
   const staffMode = useCabinetStaffMode();
   const viewerId = staffMode ? undefined : user?.id;
   const text = trustedPersonsText(lang);
@@ -32,10 +29,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const [draft, setDraft] = useState(() => disclosureDraft(request, viewerId));
   const serverKey = JSON.stringify([request.disclosure ?? null, request.trusted_persons ?? null, request.disclosure_company_name ?? null]);
   const [seenServerKey, setSeenServerKey] = useState(serverKey);
-  // Only what this person changed here is theirs to save (QA 2026-10-31, B-2: the idle tab of the
-  // other parent wrote its old copy back, with a new consent in that parent's name). Set by the
-  // person's input alone, never read off the draft: a saved draft differs from the server's in
-  // `answered` and the like, and then looked edited for good.
   const [editedHere, setEditedHere] = useState(false);
   const editedRef = useRef(false);
   const markEdited = (edited: boolean) => {
@@ -49,7 +42,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef<Promise<boolean> | null>(null);
-  // The last save only held the step (a missing entry, nothing sent).
   const held = useRef(false);
   const flushers = useContext(AutosaveFlushContext);
   const ownMinor = choiceOnlyByGuardian(request);
@@ -58,70 +50,51 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const companyName = request.disclosure_company_name?.trim() || request.disclosure?.company_name?.trim() || "GMED";
   const personName = [request.personal_data.first_name, request.personal_data.last_name].filter(Boolean).join(" ");
   const [attempted, setAttempted] = useState(false);
-  // The consent refers to the final list: a change of the list unticks it, and the step says so
-  // once, until the box is ticked again (QA 2026-10-24, A-8).
   const [consentReset, setConsentReset] = useState(false);
-  // The person and field the server refused (422 `consent_recipients_invalid` with `field`/`index`).
   const [serverProblem, setServerProblem] = useState<{ index: number; field: RecipientField } | null>(null);
-  // Sent requests are read-only (owner 2026-10-26); only a withdrawal stays open: "no" for
-  // everybody, or a saved person removed.
   const locked = Boolean(request.submitted_at) && !staffMode;
-  // The «No» shown by default is saved nowhere yet: staff record it like any answer (DEV QA 2026-10-30).
   const defaultNoPending = staffMode && !request.disclosure && acceptedDefaultNo(draft, request) !== draft;
-  // A blank row is there already: "add a person" would be wrong, what is missing in it is meant.
   const problemMessage = (current: NonNullable<typeof problem>) =>
     current === "consent" ? text.consentRequired
       : current === "required" && draft.persons.length > 0 ? text.invalid
         : text[current];
 
-  // The draft and the request as they are now, also between renders: a save
-  // started while another one runs judges what was typed meanwhile, not the
-  // closure of an earlier render.
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const requestRef = useRef(request);
-  requestRef.current = request;
-  // The save of the newest render, for the flusher, the timer and a save that waited for another.
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  useLayoutEffect(() => {
+    requestRef.current = request;
+  }, [request]);
   const latest = useRef<{ save: (recorded?: StaffConsentRecord | null) => Promise<boolean>; draft: DisclosureDraft }>({ save: () => Promise.resolve(true), draft });
 
   const save = useCallback(async (recorded: StaffConsentRecord | null = null): Promise<boolean> => {
     held.current = false;
     if (saving.current) {
-      // Typed during the save: saved right after it, never dropped.
       const ok = await saving.current;
       return ok ? latest.current.save(recorded) : false;
     }
-    // Nobody saves by passing by, also not on leaving the step (QA 2026-10-31, B-2): not answered
-    // counts as «No» anyway (owner 2026-10-22), a click on the shown «No» is an answer.
     if (!editedRef.current && !recorded) return true;
     const base = requestRef.current;
-    // Recorded by staff, the «No» shown by default is the client's answer too (DEV QA 2026-10-30).
     const current = recorded ? acceptedDefaultNo(draftRef.current, base) : draftRef.current;
     if (ownMinor) return true;
     if (!disclosureChanged(current, base, viewerId)) {
-      // Back at the saved state: nothing of this person's is pending, the server's state follows again.
       markEdited(false);
       return true;
     }
     const problemNow = disclosureProblem(current);
     if (problemNow) {
-      // The step stays: every missing entry is marked at its field. Nothing was sent, so no
-      // save failed (the page shows no "could not be saved" notice, QA 2026-11-10, A-2).
       setAttempted(true);
       setError(problemMessage(problemNow));
       held.current = true;
       return false;
     }
-    // Staff save only with how the client gave the decision (server: 422 `consent_recorded_how_required`).
     if (staffMode && !recorded) {
       setError(cabinetStaffText(lang).recordFirst);
       return false;
     }
-    // After the send only a withdrawal is saved; the server refuses anything else too (not from staff).
     if (base.submitted_at && !staffMode && !onlyWithdraws(current, base)) {
-      // The request was sent meanwhile (the other parent, another tab): what was typed here can
-      // never be saved. It goes, the step shows what GMED has, and nobody is held on the step for
-      // it (QA 2026-11-10, A-1: the locked view has no field left to correct).
       const stored = disclosureDraft(base, viewerId);
       draftRef.current = stored;
       markEdited(false);
@@ -135,7 +108,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
       try {
         const baseline = disclosureDraft(base, viewerId);
         const saved = await enqueue(() => saveLeadTrustedPersons(base.lead_id, disclosureToSend(current, asLeadCabinetLang(lang) ?? "ru"), recorded));
-        // The server's state for what stayed as sent; an edit made while the save ran stays and is saved next.
         const merged = mergeDisclosureDraft(draftRef.current, current, disclosureDraft(saved, viewerId), baseline);
         if (JSON.stringify(draftRef.current) === JSON.stringify(current)) markEdited(false);
         draftRef.current = merged;
@@ -147,7 +119,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
       } catch (cause) {
         const body = errorBody(cause);
         const code = body?.code;
-        // The person and field the server named, marked at that field (owner 2026-10-26).
         const field = code === CONSENT_RECIPIENTS_INVALID ? recipientFieldOfServer(body?.field) : null;
         const index = field ? draftIndexOfSent(current.persons, body?.index) : null;
         setServerProblem(field && index !== null ? { index, field } : null);
@@ -171,17 +142,15 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
     return pending;
   }, [ownMinor, problemMessage, text, enqueue, lang, staffMode, viewerId, onChange, common.errors.request_failed, common.sentChangeRefused]);
 
-  // Leaving via a tab, Next or another child's request saves a valid choice
-  // in the shared queue. A failed/incomplete draft stays visible for correction.
-  latest.current = { save, draft };
+  useLayoutEffect(() => {
+    latest.current = { save, draft };
+  }, [save, draft]);
   useEffect(() => {
     const flush = { save: () => latest.current.save(), version: () => JSON.stringify(latest.current.draft), held: () => held.current };
     flushers?.add(flush);
     return () => { flushers?.delete(flush); };
   }, [flushers]);
   useEffect(() => {
-    // Only an explicit, complete decision is saved; viewing another parent's
-    // choice does not turn it into this parent's consent. Staff save by recording only.
     if (!changed || !editedHere || problem || ownMinor || staffMode) return;
     const timer = window.setTimeout(() => { void latest.current.save(); }, 700);
     return () => window.clearTimeout(timer);
@@ -195,7 +164,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   useInAppNavigationBlocker(changed || busy);
 
   function update(patch: Partial<DisclosureDraft>) {
-    // The ref first: a save that ends in this moment merges with what is typed now.
     const next = { ...draftRef.current, ...patch };
     draftRef.current = next;
     markEdited(true);
@@ -206,16 +174,11 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
 
   if (ownMinor) return <p className="text-sm text-muted-foreground" data-testid="lead-request-guardian-only">{common.guardianOnly}</p>;
 
-  // Only a save state gets a chip: the chosen radio already shows the answer, also the default
-  // "no" (owner decision 2026-10-22), so no "(default)" chip next to it (labels audit 2026-10-26, A4/B9).
   const state = busy || changed || request.disclosure ? <StatusChip tone={busy || changed ? "warning" : "success"} role="status" data-testid="trusted-persons-save-state">
     {!busy && !changed ? <Check aria-hidden="true" /> : null}
     {busy ? common.saving : changed ? text.unsaved : text.saved}
   </StatusChip> : null;
-  // The other parent's saved choice is named once as a sentence; the own one needs no receipt (A2).
-  // Staff see no such sentence: they record the client's own choice.
   const savedByOther = request.disclosure && viewerId && request.disclosure.chosen_by !== viewerId ? request.disclosure : null;
-  // After the send: the decision read-only; changes and withdrawals via GMED (owner 2026-10-26).
   const lockedAllow = draft.allowDisclosure === true;
 
   if (locked) return <section className="flex flex-col gap-3" data-testid="lead-request-disclosure-step">
@@ -230,7 +193,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
           <StatusChip tone={lockedAllow ? "success" : "neutral"} className="rounded-lg whitespace-normal text-left">{lockedAllow ? text.yes : wording.no}</StatusChip>
         </div>
         {lockedAllow ? <>
-          {/* Sent is sent (owner 2026-10-26): no removal or withdrawal here, only via GMED. */}
           <TrustedPersonsList persons={recipientsToSend(draft.persons)} lang={lang} disabled={busy} />
           <div data-testid="disclosure-locked-via-gmed">
             <InfoNote>{text.lockedWithdrawHint}</InfoNote>
@@ -249,7 +211,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   return <section className="flex flex-col gap-3" data-testid="lead-request-disclosure-step">
     <CabinetSection icon={Share2} title={text.title} accessory={state}>
       <div className="space-y-3" data-testid="trusted-persons-form">
-        {/* A child's parents read "your child … to you as parents" in the introduction already (B10). */}
         {actsAsGuardian(request) && !choosesForChild(request) ? <div className="flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/40 p-3 text-sm leading-6">
           <ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <p>{text.representativeContext(personName)}</p>
@@ -264,8 +225,6 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
               busy && "cursor-wait",
             )}>
               <input type="radio" name={`disclosure-${request.lead_id}`} aria-label={allow ? text.yes : wording.no} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" checked={draft.allowDisclosure === allow} data-testid={allow ? "disclosure-yes" : "disclosure-no"} onChange={() => { setConsentReset(false); update({ allowDisclosure: allow, consentGiven: false, answered: true }); }}
-                // The default "no" is shown as chosen already: a click on it changes nothing, yet
-                // it is the person's own answer and is saved as such (QA 2026-10-25, E-13).
                 onClick={() => { if (draftRef.current.allowDisclosure === allow && !draftRef.current.answered) update({ answered: true }); }} />
               <span className="min-w-0 break-words">{allow ? text.yes : wording.no}</span>
             </label>)}
@@ -284,12 +243,9 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
       <CabinetSection icon={ShieldCheck} title={text.consentHeading}>
         <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/25 p-3 text-sm leading-6 sm:p-3.5">
           <input type="checkbox" aria-label={disclosureConsentText(lang, companyName, disclosureSubject(request))} className={`${checkboxClass} mt-1 shrink-0`} checked={draft.consentGiven} disabled={busy} data-testid="disclosure-consent"
-            // Marked once a step change was held for it: «Next» then leads to the box itself, not
-            // to the message under the long text (QA 2026-11-10, A-2).
             aria-invalid={attempted && problem === "consent" ? true : undefined} onChange={(event) => { setConsentReset(false); update({ consentGiven: event.currentTarget.checked }); }} />
           <span className="min-w-0 break-words">{disclosureConsentText(lang, companyName, disclosureSubject(request))}</span>
         </label>
-        {/* The consent staff recorded says when it was given, as the single consents do (owner 2026-10-30). */}
         {staffMode && !changed && !busy && draft.consentGiven && request.disclosure?.consent_given ? <div data-testid="disclosure-consent-given">
           <ConsentGivenChip>{common.consentGivenAt(formatPortalTimestamp(request.disclosure.chosen_at))}</ConsentGivenChip>
         </div> : null}

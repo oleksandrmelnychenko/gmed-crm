@@ -7,12 +7,9 @@ export type DetachedDocumentRef = { id: string; title: string };
 export type DetachedDocument = {
   documentId: string;
   title: string;
-  /** The documents the window pages through: the list it was opened from. */
   list: readonly DetachedDocumentRef[] | null;
 };
 
-// One movable document window for the whole staff app (owner 2026-11-30):
-// it stays open across pages and dialogs until staff close it.
 let current: DetachedDocument | null = null;
 const listeners = new Set<() => void>();
 
@@ -42,7 +39,6 @@ export function closeDetachedDocument() {
   emit();
 }
 
-// The window belongs to the signed-in account: a sign-out or another account closes it.
 onSessionEnd(closeDetachedDocument);
 
 function subscribe(listener: () => void) {

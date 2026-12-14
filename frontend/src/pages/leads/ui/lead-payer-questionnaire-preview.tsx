@@ -13,7 +13,6 @@ import { billingStatements } from "../model/lead-gwg-statements";
 import { payerQuestionnaireGroups, type Tx } from "../model/lead-payer-link";
 import { PayerAnswersGroup } from "./lead-gwg-statements";
 
-/** The submitted payer answers already returned by the staff API; no requests or writes. */
 export function LeadPayerQuestionnairePreview({ state, tx }: { state: LeadPayerLinkState; tx: Tx }) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
@@ -42,7 +41,6 @@ export function LeadPayerQuestionnairePreview({ state, tx }: { state: LeadPayerL
 
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card" data-testid="lead-payer-questionnaire-preview">
-      {/* A plain card header (owner 2026-10-19: no green band): title, then when it came. */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border/50 px-3 py-2">
         <AdminSectionTitle icon={ListCheck} variant="mono">{tx("Заполненная анкета плательщика", "Ausgefüllte Angaben des Zahlers")}</AdminSectionTitle>
         <p className="text-xs leading-5 text-muted-foreground sm:ml-auto">{received}</p>

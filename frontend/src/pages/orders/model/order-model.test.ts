@@ -59,7 +59,6 @@ describe("externalInvoiceStatusTransitions", () => {
       "cancelled",
     ]);
     expect(externalInvoiceCreateStatuses(false)).toEqual(["expected", "received", "cancelled"]);
-    // QA T5-40: approval is its own step, also for Billing and the CEO.
     expect(externalInvoiceCreateStatuses(true)).toEqual(["expected", "received", "paid", "cancelled"]);
   });
 });
@@ -68,17 +67,14 @@ describe("order workspace dates", () => {
   it("shows every date as DD.MM.YYYY, whatever the staff language", () => {
     expect(formatDate("2026-09-27", "ru-RU")).toBe("27.09.2026");
     expect(formatDateOnly("2026-09-27", "ru-RU")).toBe("27.09.2026");
-    // 14:05 in Berlin (CEST, UTC+2).
     const timestamp = "2026-09-27T12:05:00Z";
     expect(formatDateTime(timestamp, "ru-RU")).toBe("27.09.2026 14:05");
     expect(formatDateOnly(timestamp, "de-DE")).toBe("27.09.2026");
   });
 
   it("shows timestamps in Berlin time whatever the browser zone", () => {
-    // 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(formatDateTime("2026-09-27T21:30:00Z", "ru-RU")).toBe("27.09.2026 23:30");
     expect(formatDate("2026-09-27T21:30:00Z")).toBe("27.09.2026");
-    // 00:30 in Berlin, still 27 Sep in UTC.
     expect(formatDateTime("2026-09-27T22:30:00Z", "de-DE")).toBe("28.09.2026 00:30");
     expect(formatDateOnly("2026-09-27T22:30:00Z", "de-DE")).toBe("28.09.2026");
   });
@@ -106,7 +102,6 @@ describe("order workspace dates", () => {
 
   it("does not show a time for date-only values", () => {
     expect(formatDateTime("2026-09-27", "ru-RU")).toBe("27.09.2026");
-    // A date stored as a UTC-midnight timestamp is not "27.09.2026, 03:00".
     expect(formatDateTime("2026-09-27T00:00:00+00:00", "ru-RU")).toBe("27.09.2026");
     expect(formatDateTime("2026-09-27T00:00:00Z", "de-DE")).toBe("27.09.2026");
     expect(formatDate("2026-09-27T00:00:00.000Z")).toBe("27.09.2026");
@@ -208,14 +203,11 @@ describe("summarizeLeistungMetrics", () => {
         line("planned"),
         line("delivered", { delivered_at: "2026-10-01T10:00:00Z" }),
         line("approved", { delivered_at: "2026-10-01T10:00:00Z", approved_at: "2026-10-02T10:00:00Z" }),
-        // Invoiced in advance, never delivered.
         line("invoiced"),
         line("cancelled", { delivered_at: "2026-10-01T10:00:00Z" }),
-        // Basket actuals stay out while the order has estimate lines.
         line("delivered", { delivered_at: "2026-10-01T10:00:00Z", basket_item: true }),
       ]),
     ).toBe(238);
-    // Without estimate lines the billed basket items are the order total.
     expect(
       sumDeliveredLeistungGross([
         line("delivered", { delivered_at: "2026-10-01T10:00:00Z", basket_item: true }),
@@ -264,7 +256,6 @@ describe("leistungLineAmounts / sumLeistungGross", () => {
       vat: 45.13,
       gross: 282.63,
     });
-    // Pass-through costs carry no VAT even with a rate on the line.
     expect(leistungLineAmounts(line("planned", "1", "100", "19", true)).gross).toBe(100);
   });
 
@@ -272,7 +263,6 @@ describe("leistungLineAmounts / sumLeistungGross", () => {
     expect(
       sumLeistungGross([
         line("planned", "1", "550", "0"),
-        // An approved amendment of +150 EUR gross at 19 %.
         line("approved", "1", "126.05", "19"),
         line("cancelled", "3", "80", "19"),
       ]),
@@ -325,7 +315,6 @@ describe("supplier invoice service options", () => {
       line("cancelled", { is_cost_passthrough: true, status: "cancelled" }),
     ];
     expect(supplierInvoiceServiceOptions(lines).map((item) => item.id)).toEqual(["passthrough", "clinic"]);
-    // A line linked before stays selectable.
     expect(supplierInvoiceServiceOptions(lines, "own").map((item) => item.id)).toEqual(["own", "passthrough", "clinic"]);
   });
 

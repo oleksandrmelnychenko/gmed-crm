@@ -1,7 +1,3 @@
-//! Mollie online payment (owner 2026-11-28): the key form, the patient's pay
-//! button, the webhook booking and the pay link behind the invoice QR code,
-//! against a stand-in Mollie API.
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -73,7 +69,6 @@ async fn webhook(app: &Router, id: &str) -> StatusCode {
     app.clone().oneshot(request).await.unwrap().status()
 }
 
-/// What the stand-in Mollie API created and reports.
 #[derive(Clone, Default)]
 struct FakeMollie {
     payments: Arc<Mutex<HashMap<String, Value>>>,
@@ -195,12 +190,10 @@ async fn start_fake_mollie() -> (String, FakeMollie) {
     (format!("http://{address}"), fake)
 }
 
-/// The connection is one row per database: the tests of this file take turns.
 static CONNECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Ctx {
     _turn: tokio::sync::MutexGuard<'static, ()>,
-    /// Owns the test database; dropping it drops the database.
     _suite: support::TestSuiteContext,
     state: gmed_server::state::AppState,
     app: Router,
@@ -225,7 +218,6 @@ async fn context(console_url: &str) -> Option<Ctx> {
     let app = gmed_server::build_app(state.clone()).layer(Extension(ConnectInfo(
         SocketAddr::from(([127, 0, 0, 1], 41100)),
     )));
-    // One connection for the whole database: tests of this file share it.
     sqlx::query("DELETE FROM mollie_provider_connection")
         .execute(&suite.pool)
         .await
@@ -267,7 +259,6 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// A patient with a portal login and one released invoice of 119.00.
 struct Seeded {
     patient_user: Uuid,
     invoice_id: Uuid,
@@ -443,7 +434,6 @@ async fn patient_pays_online_and_the_webhook_books_the_payment_once() {
     let patient = bearer(seeded.patient_user, "patient");
     let invoice_id = seeded.invoice_id;
 
-    // Not connected: no button, and the start is refused.
     let (_, list) = call(&ctx.app, "GET", "/api/v1/me/invoices", Some(&patient), None).await;
     assert_eq!(list[0]["online_payment_available"], false, "{list}");
     let start_path = format!("/api/v1/me/invoices/{invoice_id}/mollie-payment");
@@ -486,12 +476,10 @@ async fn patient_pays_online_and_the_webhook_books_the_payment_once() {
         format!("https://console.example.com/invoices?invoice={invoice_id}&mollie={payment_id}")
     );
 
-    // A second click opens the same checkout.
     let (_, again) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
     assert_eq!(again["payment_id"], started["payment_id"]);
     assert_eq!(ctx.fake.created_count(), 1);
 
-    // Another patient's invoice is not found.
     let stranger = bearer(
         seed_user(&ctx.pool, &tag("mollie-stranger"), "patient").await,
         "patient",
@@ -499,7 +487,6 @@ async fn patient_pays_online_and_the_webhook_books_the_payment_once() {
     let (status, _) = call(&ctx.app, "POST", &start_path, Some(&stranger), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Paid: two webhook calls and the return page book it once.
     ctx.fake.set_status("tr_fake1", "paid");
     assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
     assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
@@ -532,7 +519,6 @@ async fn patient_pays_online_and_the_webhook_books_the_payment_once() {
     .await
     .unwrap();
     assert_eq!(status_after, "paid");
-    // 23:30 UTC is already the next day in Berlin.
     assert_eq!(
         received_on,
         chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap()
@@ -543,7 +529,6 @@ async fn patient_pays_online_and_the_webhook_books_the_payment_once() {
     let (status, body) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // An id Mollie never heard of from GMED changes nothing.
     assert_eq!(webhook(&ctx.app, "tr_unknown").await, StatusCode::OK);
     assert_eq!(webhook(&ctx.app, "../etc").await, StatusCode::OK);
 }
@@ -573,7 +558,6 @@ async fn a_canceled_payment_books_nothing_and_a_changed_amount_books_what_mollie
             .is_empty()
     );
 
-    // A canceled checkout is not reused.
     let (_, second) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
     assert_ne!(second["payment_id"], first["payment_id"]);
     let second_id = second["checkout_url"]
@@ -584,7 +568,6 @@ async fn a_canceled_payment_books_nothing_and_a_changed_amount_books_what_mollie
         .unwrap()
         .to_string();
 
-    // Billing books a bank transfer of 50 meanwhile; Mollie then takes 119.
     let billing_id = seed_user(&ctx.pool, &tag("mollie-billing"), "billing").await;
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
@@ -630,8 +613,6 @@ async fn a_third_party_invoice_is_not_the_patients_to_pay_online() {
         .execute(&ctx.pool)
         .await
         .unwrap();
-    // The recipient is frozen at release: the third party's invoice is issued
-    // to it from the start.
     let invoice_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                 order_id, patient_id, invoice_number, invoice_type, status, due_date,
@@ -718,15 +699,12 @@ async fn the_pay_link_shows_number_and_amount_only_and_pays_without_sign_in() {
     let (status, started) = call(&ctx.app, "POST", &path, None, None).await;
     assert_eq!(status, StatusCode::OK, "{started}");
     let sent = ctx.fake.last_created();
-    // A .test console is not reachable for Mollie: no webhook, the page polls.
     assert!(sent.get("webhookUrl").is_none(), "{sent}");
     assert_eq!(
         sent["redirectUrl"],
         format!("https://console.gmed-health.test/pay/{token}?done=1")
     );
 
-    // Paid (booked by the patient's own poll path or the webhook): the link
-    // shows paid and takes no second payment.
     ctx.fake.set_status("tr_fake1", "paid");
     assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
     let (_, page) = call(&ctx.app, "GET", &path, None, None).await;
@@ -741,7 +719,6 @@ async fn the_pay_link_shows_number_and_amount_only_and_pays_without_sign_in() {
             .unwrap();
     assert_eq!(payments, vec![(None,)]);
 
-    // Mollie disconnected: printed links say online payment is unavailable.
     let other = seed_patient_invoice(&ctx, &tag("mollie-link-off")).await;
     let other_token = "ef".repeat(32);
     sqlx::query(
@@ -820,7 +797,6 @@ async fn releasing_an_invoice_with_mollie_connected_stores_its_pay_link() {
         }
     };
 
-    // Mollie not connected: the invoice is issued without a pay link.
     let without = draft(ctx.pool.clone(), seeded.invoice_id).await;
     let (status, body) = release(without).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -896,7 +872,6 @@ async fn money_paid_on_a_cancelled_invoice_is_noted_once_for_billing() {
             .await
             .is_empty()
     );
-    // Decided: a retry asks Mollie nothing more.
     let reads = *ctx.fake.reads.lock().unwrap();
     assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
     assert_eq!(*ctx.fake.reads.lock().unwrap(), reads);
@@ -927,7 +902,6 @@ async fn a_payment_the_key_cannot_read_is_noted_and_booked_once_it_can() {
         None,
     )
     .await;
-    // Mollie retries on the error.
     assert_eq!(
         webhook(&ctx.app, "tr_fake1").await,
         StatusCode::SERVICE_UNAVAILABLE
@@ -948,7 +922,6 @@ async fn a_payment_the_key_cannot_read_is_noted_and_booked_once_it_can() {
 
 #[tokio::test]
 async fn back_from_the_pay_link_checkout_the_page_reads_the_payment_and_hides_the_button() {
-    // A .test console gets no webhook: only the page books the payment.
     let Some(ctx) = context("https://console.gmed-health.test").await else {
         return;
     };
@@ -967,7 +940,6 @@ async fn back_from_the_pay_link_checkout_the_page_reads_the_payment_and_hides_th
     let (status, _) = call(&ctx.app, "POST", &path, None, None).await;
     assert_eq!(status, StatusCode::OK);
 
-    // An abandoned checkout keeps the button; right after the return it waits.
     let (_, page) = call(&ctx.app, "GET", &path, None, None).await;
     assert_eq!(page["state"], "payable");
     let (_, page) = call(&ctx.app, "GET", &format!("{path}?done=1"), None, None).await;
@@ -981,12 +953,9 @@ async fn back_from_the_pay_link_checkout_the_page_reads_the_payment_and_hides_th
     assert_eq!(ctx.fake.created_count(), 1);
 
     ctx.fake.set_status("tr_fake1", "pending");
-    // Unauthenticated plain GET polls within the 10-second debounce window use
-    // cached status instead of hammering Mollie on every reload (FIN-12).
     let (_, cached_page) = call(&ctx.app, "GET", &path, None, None).await;
     assert_eq!(cached_page["state"], "payable");
 
-    // Once the debounce window elapses, plain GET polls sync Mollie again.
     sqlx::query("UPDATE mollie_payments SET last_synced_at = now() - interval '15 seconds' WHERE mollie_id = 'tr_fake1'")
         .execute(&ctx.pool)
         .await
@@ -1038,7 +1007,6 @@ async fn chargebacks_external_refunds_and_authorized_payments_alert_billing_and_
     let patient = bearer(seeded.patient_user, "patient");
     let start_path = format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id);
 
-    // 1. Authorized payment whose capture is refused flags billing and stays in progress.
     let (status, started) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
     assert_eq!(status, StatusCode::OK, "{started}");
     ctx.fake.patch_payment(
@@ -1051,12 +1019,10 @@ async fn chargebacks_external_refunds_and_authorized_payments_alert_billing_and_
         booking_problem(&ctx.pool, "tr_fake1").await.as_deref(),
         Some("authorized_capture_required")
     );
-    // Starting another payment while authorized is blocked.
     let (status, conflict) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
     assert_eq!(conflict["code"], "mollie_payment_in_progress");
 
-    // 2. Once captured -> paid, booking clears `booking_problem` and books once.
     *ctx.fake.capture_succeeds.lock().unwrap() = true;
     assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
     assert_eq!(booking_problem(&ctx.pool, "tr_fake1").await, None);
@@ -1065,8 +1031,6 @@ async fn chargebacks_external_refunds_and_authorized_payments_alert_billing_and_
         1
     );
 
-    // 3. Post-booking webhook with chargeback & external refund alerts billing
-    //    and appears in staff invoice detail (and never in patient detail).
     ctx.fake.patch_payment(
         "tr_fake1",
         json!({
@@ -1156,7 +1120,6 @@ async fn mollie_payments_cannot_be_edited_but_manual_mollie_refunds_are_accepted
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // Issue a credit note first so cash is refundable, then record a manual refund via `mollie`.
     let (status, cn) = call(
         &ctx.app,
         "POST",
@@ -1200,8 +1163,6 @@ async fn expired_open_checkout_is_replaced_and_reconciler_books_missed_webhooks(
     let patient = bearer(seeded.patient_user, "patient");
     let start_path = format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id);
 
-    // Start checkout, cancel it in Mollie WITHOUT delivering a webhook:
-    // clicking Pay again must verify with Mollie and create a fresh checkout.
     let (status, first) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     ctx.fake.set_status("tr_fake1", "canceled");
@@ -1210,8 +1171,6 @@ async fn expired_open_checkout_is_replaced_and_reconciler_books_missed_webhooks(
     assert_ne!(second["payment_id"], first["payment_id"]);
     assert_eq!(ctx.fake.created_count(), 2);
 
-    // Mark second checkout paid in Mollie without calling the webhook;
-    // the background reconciler picks it up and books it.
     ctx.fake.set_status("tr_fake2", "paid");
     let reconciled =
         gmed_server::payments::mollie_payments::reconcile_pending_payments(&ctx.state, 0).await;

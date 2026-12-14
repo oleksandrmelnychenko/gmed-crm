@@ -18,22 +18,24 @@ const names: Record<string, [string, string]> = {
   consent_data_release_single: ["Согласие единственного представителя ребёнка", "Einwilligung der alleinigen Vertretung des Kindes"],
 };
 
-/** Full initial composition, including existing evidence and missing forms.
- * A paper scan is selected only by an explicit checkbox or the select-all action. */
 export function OnboardingSignatureManifest({ manifest, documentId, selectedIds = [], paperIds = [], availableIds = [], onSelect, onPreview, disabled }: {
   manifest: OnboardingManifest; documentId?: string; selectedIds?: string[]; paperIds?: string[];
   availableIds?: string[]; onSelect?: (ids: string[], paperIds: string[]) => void;
-  /** Shows the document of a row in the preview: the rows of a sent package open. */
   onPreview?: (id: string) => void; disabled?: boolean;
 }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const outdatedIds = useContext(OutdatedSignatureDocuments);
-  const isOutdated = (item: OnboardingManifest["items"][number]) => Boolean(item.document_id && outdatedIds.includes(item.document_id));
+  const outdatedIdSet = new Set(outdatedIds);
+  const selectedIdSet = new Set(selectedIds);
+  const paperIdSet = new Set(paperIds);
+  const availableIdSet = new Set(availableIds);
+  const isOutdated = (item: OnboardingManifest["items"][number]) => Boolean(item.document_id && outdatedIdSet.has(item.document_id));
   const incomplete = manifest.items.some(item => isOutdated(item) || (item.state !== "signed" &&
-    (item.state !== "ready" || item.pending_elsewhere || !item.document_id || !selectedIds.includes(item.document_id))));
-  const selectable = manifest.items.filter(item => item.document_id && availableIds.includes(item.document_id)
+    (item.state !== "ready" || item.pending_elsewhere || !item.document_id || !selectedIdSet.has(item.document_id))));
+  const selectable = manifest.items.filter(item => item.document_id && availableIdSet.has(item.document_id)
     && !isOutdated(item) && !item.pending_elsewhere && (item.state === "ready" || (item.state === "signed" && item.paper_signed)));
+  const selectableSet = new Set(selectable);
   return <section data-onboarding-manifest className="space-y-3 rounded-xl border border-border/70 bg-muted/20 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <AdminSectionTitle icon={PackageCheck}>{tx("Полный комплект первичного оформления", "Vollständige Erstaufnahme")}</AdminSectionTitle>
@@ -47,8 +49,8 @@ export function OnboardingSignatureManifest({ manifest, documentId, selectedIds 
     <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70 bg-card">
       {manifest.items.map(item => {
         const id = item.document_id;
-        const checked = Boolean(id && (item.paper_signed ? paperIds.includes(id) : selectedIds.includes(id)));
-        const canSelect = Boolean(onSelect && id && selectable.includes(item));
+        const checked = Boolean(id && (item.paper_signed ? paperIdSet.has(id) : selectedIdSet.has(id)));
+        const canSelect = Boolean(onSelect && id && selectableSet.has(item));
         return <li key={item.template} className="min-w-0 space-y-1.5 px-3 py-2">
           <div className="flex min-w-0 items-start gap-2">
           {onSelect ? <input type="checkbox" className="mt-1 size-4 shrink-0 accent-[var(--brand)]"
@@ -57,7 +59,6 @@ export function OnboardingSignatureManifest({ manifest, documentId, selectedIds 
             onChange={event => {
               if (!id) return;
               const ids = event.target.checked ? [...new Set([...selectedIds, id])]
-                // A paper-signed main document leaves the package too: the re-sign may go without it.
                 : id === documentId && !item.paper_signed ? selectedIds : selectedIds.filter(other => other !== id);
               const paper = event.target.checked && item.paper_signed ? [...new Set([...paperIds, id])] : paperIds.filter(other => other !== id);
               onSelect?.(ids, paper);

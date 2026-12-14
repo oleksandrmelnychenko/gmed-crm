@@ -9,9 +9,6 @@ import { ID_DOCUMENT_DATA_FIELDS, draftFromQuestionnaire, isIdDocumentDataField 
 import { IdentityStep } from "./payer-link-steps";
 import { payerLinkText } from "./payer-link-text";
 
-// Owner 2026-11-21: the payer's own link asks for the photo or scan of the identity document
-// only; staff enter its data (type, number, authority, country, dates).
-
 const uploads: UploadControl = { documents: [], busy: false, errors: [], upload: () => undefined, remove: () => undefined };
 
 function render(documentData: boolean, lang: "ru" | "de" | "uk" = "ru") {

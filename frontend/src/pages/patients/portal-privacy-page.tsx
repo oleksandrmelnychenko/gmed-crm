@@ -43,19 +43,10 @@ type RequestType =
   | "portability"
   | "objection";
 
-/**
- * An erasure that waits for running orders and invoices: the patient reads a
- * neutral "carried out once current orders are completed", not a retention
- * block (QA 2026-10-12 B2-10).
- */
 function waitsForOpenBusiness(item: Pick<PortalPrivacyRequest, "status" | "hold_reason">) {
   return item.status === "retention_hold" && item.hold_reason === "open_business";
 }
 
-/**
- * A completed request for a copy of the data (Art. 15) or for a
- * machine-readable copy (Art. 20): the patient fetches it with the export.
- */
 function completedDataCopy(item: Pick<PortalPrivacyRequest, "status" | "request_type">) {
   return (
     ["completed", "executed"].includes(item.status) &&
@@ -77,13 +68,11 @@ const PORTAL_PRIVACY_REALTIME_EVENTS = [
 
 interface PatientPrivacyState {
   requests: PortalPrivacyRequest[];
-  /** Empty until the patient picks a type: no legal request is pre-chosen. */
   requestType: RequestType | "";
   reason: string;
   loading: boolean;
   refreshing: boolean;
   submitting: boolean;
-  /** The data export started from a completed request for a copy. */
   exportBusy: boolean;
   notice: string;
   error: string;
@@ -368,7 +357,6 @@ export function PatientPrivacyPage() {
                   </div>
 
                   {completedDataCopy(item) ? (
-                    // A completed request for a copy carries no file: the copy
                     // is the export, offered right here (global QA 2026-11-10).
                     <div
                       className={cn("flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm text-foreground", tokens.surface.mutedCard)}
@@ -412,10 +400,6 @@ export function PatientPrivacyPage() {
   );
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   privacyRequestSourceLabel,
 };

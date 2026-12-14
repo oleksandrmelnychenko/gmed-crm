@@ -203,9 +203,6 @@ async fn seed_document(
     .unwrap()
 }
 
-/// An erasure through the register, the only way since the direct
-/// `…/anonymize` endpoint was retired: recorded by GMED (no identity check
-/// needed), approved and executed. Returns the execution's response.
 async fn erase_through_register(app: &axum::Router, patient_id: Uuid, bearer: &str) -> Value {
     let (status, body) = json_request(
         app,
@@ -301,7 +298,6 @@ async fn patient_manager_can_manage_patient_consents_and_export_contains_history
     assert!(history.iter().any(|item| item["granted"] == true));
     assert!(history.iter().any(|item| item["granted"] == false));
 
-    // The copy holds the clinical record too (QA 2026-11-01).
     sqlx::query(
         "INSERT INTO patient_clinical_warnings (patient_id, kind, label) VALUES ($1, 'allergie', 'Penicillin')",
     )
@@ -660,7 +656,6 @@ async fn patient_manager_erasure_request_can_be_reviewed_and_executed() {
     assert_eq!(body["status"], "approved");
     assert_eq!(body["identity_verification_required"], true);
 
-    // The patient filed it: no erasure before the identity check is recorded.
     let execute_path = format!("/api/v1/admin/compliance/privacy-requests/{request_id}/execute");
     let (status, body) = json_request(
         &app,
@@ -681,7 +676,6 @@ async fn patient_manager_erasure_request_can_be_reviewed_and_executed() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A stored realtime event repeats a title with the name (QA 2026-11-01, Y3 BUG-1).
     sqlx::query(
         r#"INSERT INTO realtime_events (event_type, entity_type, entity_id, patient_id, payload)
            VALUES ('task.created', 'task', $1, $1, '{"title": "named"}')"#,
@@ -702,7 +696,6 @@ async fn patient_manager_erasure_request_can_be_reviewed_and_executed() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["request_type"], "erasure");
     assert_eq!(body["execution"]["mode"], "erasure");
-    // Events after the erasure are of the anonymised record.
     let realtime_events: i64 =
         sqlx::query_scalar(
             "SELECT count(*) FROM realtime_events WHERE patient_id = $1 AND event_type = 'task.created'",
@@ -723,7 +716,6 @@ async fn patient_manager_erasure_request_can_be_reviewed_and_executed() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // is_active and the lifecycle stay in step: an erased file is inactive.
     assert_eq!(
         patient_row
             .try_get::<String, _>("lifecycle_status")
@@ -736,7 +728,6 @@ async fn patient_manager_erasure_request_can_be_reviewed_and_executed() {
             .unwrap()
     );
 
-    // The anonymised shell is neither reactivated nor edited.
     let ceo_auth = auth_header_for(admin_id, "ceo");
     let (status, body) = json_request(
         &app,
@@ -877,9 +868,6 @@ async fn patient_manager_erasure_request_can_be_reviewed_and_executed() {
     assert_eq!(audit_count, 4);
 }
 
-/// QA 2026-10-31: a login's chat is one conversation over every record it
-/// reaches. Erasing one child redacts the chat of the login that goes with
-/// the child, not the guardian's, who still has the other child.
 #[tokio::test]
 async fn erasing_a_patient_keeps_the_chat_of_a_guardian_with_another_child() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -934,9 +922,6 @@ async fn erasing_a_patient_keeps_the_chat_of_a_guardian_with_another_child() {
     assert!(guardian_active);
 }
 
-/// QA 2026-11-01 (R5-3): the parent's history of the erased child is gone with
-/// the record, so a login that stays is told it was done, naming nobody. A
-/// login that went with the patient gets nothing.
 #[tokio::test]
 async fn erasure_tells_a_requester_whose_login_stays() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1076,7 +1061,6 @@ async fn restriction_request_updates_legal_status_and_queue_is_assignment_scoped
     assert_eq!(legal_status["processing_restricted"], true);
     assert_eq!(legal_status["processing_restriction_request_id"], request_a);
 
-    // The restriction is enforced, not just recorded: edits are locked …
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1086,7 +1070,6 @@ async fn restriction_request_updates_legal_status_and_queue_is_assignment_scoped
     )
     .await;
     assert_eq!(status, StatusCode::LOCKED);
-    // … recommendations too, they are clinical data (QA 2026-11-01) …
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1097,7 +1080,6 @@ async fn restriction_request_updates_legal_status_and_queue_is_assignment_scoped
     .await;
     assert_eq!(status, StatusCode::LOCKED, "{body}");
 
-    // … the patient's documents are kept unchanged (no edit, no file deletion) …
     let document_id = seed_document(&pool, patient_a, pm_a, &tag, "internal").await;
     let (status, body) = json_request(
         &app,
@@ -1118,7 +1100,6 @@ async fn restriction_request_updates_legal_status_and_queue_is_assignment_scoped
     .await;
     assert_eq!(status, StatusCode::LOCKED, "{body}");
 
-    // … but taking access away stays possible: it only narrows processing.
     let interpreter = seed_user(&pool, &format!("{tag}-int"), "interpreter").await;
     seed_patient_assignment(&pool, patient_a, interpreter, admin_id).await;
     let (status, body) = json_request(
@@ -1148,7 +1129,6 @@ async fn restriction_request_updates_legal_status_and_queue_is_assignment_scoped
     assert!(revoked["revoked_at"].is_string());
     assert_eq!(revoked["source"], "manual");
 
-    // … lifting needs a reason …
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1170,7 +1150,6 @@ async fn restriction_request_updates_legal_status_and_queue_is_assignment_scoped
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["restricted"], false);
 
-    // … and afterwards the record is editable again.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1340,9 +1319,6 @@ async fn third_party_revoke_request_can_be_executed_by_patient_manager_and_revok
         .unwrap();
     assert_eq!(legal_status["third_party_sharing_request_id"], request_id);
     assert_eq!(legal_status["third_party_document_shares_revoked_count"], 1);
-    // The withdrawn DSGVO data transfer and Schweigepflichtsentbindung untick
-    // their legal-status items until consents signed later exist (owner
-    // decision 2026-10-12).
     assert_eq!(legal_status["dsgvo_signed"], false, "{legal_status}");
     assert_eq!(
         legal_status["confidentiality_release_signed"], false,
@@ -1504,8 +1480,6 @@ async fn third_party_revoke_request_can_be_executed_by_patient_manager_and_revok
 
 #[tokio::test]
 async fn it_admin_picks_dsgvo_patients_by_number_and_name_only() {
-    // QA E-41 (2026-10-11): the IT admin handles data-subject requests but
-    // has no patient access; its picker gets the number and the name only.
     let Some((app, pool, admin_id)) = test_context().await else {
         return;
     };
@@ -1608,7 +1582,6 @@ async fn access_request_is_fulfilled_manually_and_records_the_art_12_steps() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // An extension needs a reason and is granted only once.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1634,7 +1607,6 @@ async fn access_request_is_fulfilled_manually_and_records_the_art_12_steps() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A patient manager may close an access request; the record is untouched.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1646,8 +1618,6 @@ async fn access_request_is_fulfilled_manually_and_records_the_art_12_steps() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["execution"]["mode"], "manual_fulfilment");
 
-    // The patient's portal login is told that the request is done (owner
-    // decision 2026-11-10); the manager who handled it gets no such notice.
     let notified: Vec<(Uuid, Option<String>)> = sqlx::query_as(
         r#"SELECT user_id, params->>'request_type'
            FROM user_notifications
@@ -1692,7 +1662,6 @@ async fn incident_register_tracks_the_72_hour_decision() {
     let reporter = auth_header_for(interpreter, "interpreter");
     let manager = auth_header_for(it_admin, "it_admin");
 
-    // Any member of staff can report, but only compliance reads the register.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1721,7 +1690,6 @@ async fn incident_register_tracks_the_72_hour_decision() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Closing without the report or the reason for not reporting is refused.
     let path = format!("/api/v1/admin/compliance/incidents/{incident_id}");
     let (status, _) = json_request(
         &app,
@@ -1751,10 +1719,6 @@ async fn incident_register_tracks_the_72_hour_decision() {
     assert_eq!(body["authority_deadline_missed"], false);
 }
 
-/// QA B-23 a: requests take the snapshot of the patient's retention; an
-/// erasure is neither approved nor executed (nor run through the direct
-/// endpoint) while the medical documentation must be kept (§ 630f BGB,
-/// Art. 17 Abs. 3 lit. b DSGVO); holding it restricts processing instead.
 #[tokio::test]
 async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_instead() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1772,7 +1736,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     let it = auth_header_for(it_admin_id, "it_admin");
     let ceo = auth_header_for(admin_id, "ceo");
 
-    // A clinical entry keeps the medical documentation for decades.
     let retention_until: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
         r#"UPDATE patients
            SET clinical_retention_until = date_trunc('second', now()) + interval '30 years'
@@ -1784,7 +1747,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     .await
     .unwrap();
 
-    // Filed in the portal and recorded by staff: both inherit the snapshot.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1814,7 +1776,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     assert!(body["retention_until"].is_string(), "{body}");
     assert_eq!(body["created_via"], "admin_compliance_workspace");
 
-    // The patient's history lists both; the erasure is marked as blocked.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1834,7 +1795,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     assert_eq!(erasure["created_via"], "patient_self_service");
     assert!(erasure["patient_retention_until"].is_string());
 
-    // Approving is refused with the date and the legal basis.
     let review = format!("/api/v1/admin/compliance/privacy-requests/{erasure_id}/review");
     let (status, body) = json_request(
         &app,
@@ -1851,8 +1811,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     assert_eq!(&display[2..3], ".");
     assert!(body["legal_basis"].as_str().unwrap().contains("630f"));
 
-    // The old direct endpoint is retired: no erasure outside the register,
-    // and nothing is recorded.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1877,7 +1835,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     .unwrap();
     assert_eq!(erasure_requests, 1);
 
-    // An erasure approved before the clinical entry is not executed either.
     sqlx::query(
         r#"UPDATE patient_privacy_requests
            SET status = 'approved',
@@ -1914,7 +1871,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     assert!(!anonymized);
     assert_eq!(request_status, "approved");
 
-    // Holding it until the retention ends restricts the processing instead.
     let reason = "Medical documentation must be kept (§ 630f BGB); processing is restricted.";
     let (status, body) = json_request(
         &app,
@@ -1953,7 +1909,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
         erasure_id.to_string()
     );
 
-    // A second request of the same type is refused with a code the UI translates.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1966,11 +1921,6 @@ async fn erasure_waits_for_the_clinical_retention_and_restricts_processing_inste
     assert_eq!(body["error"], "privacy_request_open_exists");
 }
 
-/// QA B-23 addendum: the erasure leaves no name or content on the patient's
-/// documents (generated name, file name, people named on it, extracted text,
-/// template bindings, translations, import drafts), removes the extra
-/// contacts and the notifications that name the patient and switches the
-/// portal login off. Invoices keep their documents (§ 147 AO).
 #[tokio::test]
 async fn erasure_removes_names_and_content_from_the_patients_documents() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2044,8 +1994,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The translation generated as a document of its own; it names no patient
-    // (as one made from a lead's document), so only its source leads to it.
     let translated_document = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -2080,8 +2028,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .await
     .unwrap();
 
-    // Relations: a relative no business record names, and the father who
-    // pays the order (Kostenträger of the business record).
     let relative: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patient_relations (
                 patient_id, related_name, relation_type, is_emergency_contact, phone, notes,
@@ -2107,7 +2053,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // A completed order: an open one would hold the erasure (audit item 6).
     let order_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, created_by,
                                payer_patient_relation_id)
@@ -2121,7 +2066,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The order preparation keeps copies of the record and the identity.
     let facts = json!({
         "insurance_type": "private",
         "insurance_provider": "Beispiel Versicherung",
@@ -2167,7 +2111,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .execute(&pool)
     .await
     .unwrap();
-    // The order document is kept (§ 257 HGB); its stored context is not.
     let order_document = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -2219,7 +2162,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .await
     .unwrap();
 
-    // Free text of tasks and appointments names the patient (audit item 1/15).
     let appointment_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (patient_id, appointment_type, title, date, status, notes, created_by)
            VALUES ($1, 'medical', $2, CURRENT_DATE + 7, 'planned', $3, $4)
@@ -2266,9 +2208,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .execute(&pool)
     .await
     .unwrap();
-    // A checklist item near its limit repeats a short phone number: with the
-    // longer label in its place the text is cut to the 500 characters the
-    // column allows, and the erasure does not fail on it.
     let short_phone = format!("+{}", 100_000_000 + Uuid::new_v4().as_u128() % 900_000_000);
     sqlx::query(
         "INSERT INTO patient_contacts (patient_id, contact_kind, value) VALUES ($1, 'phone', $2)",
@@ -2290,8 +2229,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .execute(&pool)
     .await
     .unwrap();
-    // A file attached to the task: the stored file goes, the row stays as the
-    // record that a file was there, without the name.
     let attachment_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO concierge_operational_task_attachments (
                 task_id, file_name, mime_type, file_size, storage_key,
@@ -2306,8 +2243,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The task history (append-only) keeps an edited comment's earlier text
-    // and the attachment name; the erasure may change the text values only.
     let comment_ref = Uuid::new_v4();
     let history_event: Uuid = sqlx::query_scalar(
         r#"INSERT INTO concierge_operational_task_events (task_id, event_type, actor_id, payload)
@@ -2325,8 +2260,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // Shared internal notes link to no patient: the full name and the e-mail
-    // address are replaced, a first name alone (anyone's) stays.
     let named_note: Uuid = sqlx::query_scalar(
         r#"INSERT INTO internal_notes (title, body, created_by, updated_by)
            VALUES ($1, $2, $3, $3) RETURNING id"#,
@@ -2346,7 +2279,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // QA 2026-11-01 (R5-1): the recommendation and the record's notes name him too.
     let recommendation: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patient_recommendations (patient_id, title, note_intern)
            VALUES ($1, $2, $3) RETURNING id"#,
@@ -2365,8 +2297,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // QA 2026-11-01 (X2 bug 1): the structured sections, the version history
-    // (append-only) and the feedback name him too.
     let diagnosis: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patient_diagnoses (patient_id, label) VALUES ($1, $2) RETURNING id"#,
     )
@@ -2447,8 +2377,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .await
     .unwrap();
 
-    // Another patient's file names the erased person: as a spouse (nothing
-    // else names that relation) and as the payer of his completed order.
     let other_patient = seed_patient(&pool, admin_id, &format!("{tag}-other")).await;
     let mut linked = Vec::new();
     for (relation_type, phone) in [("spouse", "+49 30 3333333"), ("relative", "+49 30 4444444")] {
@@ -2484,8 +2412,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     .await
     .unwrap();
 
-    // The erasure runs through the register only (the direct endpoint is
-    // retired): recorded, approved and executed by the CEO.
     let body = erase_through_register(&app, patient_id, &auth_header_for(admin_id, "ceo")).await;
     assert_eq!(body["execution"]["erased_documents"], 2, "{body}");
     assert_eq!(body["execution"]["disabled_portal_accounts"], 1, "{body}");
@@ -2503,8 +2429,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
         }),
         "{body}"
     );
-    // Tasks and appointments keep dates and statuses; the patient is the
-    // anonymised label in their text.
     let anon = body["execution"]["anonymized_name"]
         .as_str()
         .unwrap()
@@ -2519,7 +2443,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
         ("internal_notes", 1),
         ("task_attachments_deleted", 1),
         ("recommendations", 1),
-        // Verlauf, diagnosis, warning, medication, the episode's reason.
         ("clinical_notes", 5),
         ("clinical_versions", 2),
         ("feedback", 1),
@@ -2677,7 +2600,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
             "edited": true,
         })
     );
-    // The exception ends with the erasure: an ordinary update is refused.
     let refused = sqlx::query(
         r#"UPDATE concierge_operational_task_events
            SET payload = jsonb_set(payload, '{body}', '"changed"')
@@ -2736,9 +2658,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
             .unwrap();
     assert_eq!(request_reason, Some(format!("Termin für {anon}")));
 
-    // The other patient's file: the spouse entry is gone; the payer of his
-    // order stays for that order, without phone and notes, unlinked from the
-    // erased record (no released invoice froze it).
     let linked_rows = sqlx::query(
         "SELECT id, related_patient_id, phone, notes, is_emergency_contact FROM patient_relations WHERE id = ANY($1)",
     )
@@ -2762,8 +2681,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
         "{body}"
     );
 
-    // The relative is gone; the payer of the order stays with the name and
-    // billing address the business record needs, without phone and notes.
     let relations = sqlx::query(
         r#"SELECT id, related_name, phone, notes, address_street,
                   is_emergency_contact, is_default_payer
@@ -2794,8 +2711,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
             .unwrap();
     assert_eq!(order_payer, Some(payer));
 
-    // The order preparation keeps no copy of the record or the identity; the
-    // GwG answers and the order's content stay.
     let (data, prepared, baseline, confirmed, snapshot): (Value, Value, Value, Value, Value) =
         sqlx::query_as(
             r#"SELECT data, prepared_data, baseline_facts, confirmed_facts, confirmation_snapshot
@@ -2847,7 +2762,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     assert_eq!(order_context["facts"]["insurance_number"], "");
     assert_eq!(order_context["order_id"], order_id.to_string());
 
-    // The translation generated from an erased document lost its file and text.
     let (translation_key, translation_text, translation_reason): (
         Option<String>,
         Option<String>,
@@ -2914,7 +2828,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
         .unwrap();
     assert_eq!(sticker_reason.as_deref(), Some("dsgvo_erasure"));
 
-    // The invoice keeps its document as it was (§ 147 AO).
     let (invoice_name, invoice_key): (String, Option<String>) =
         sqlx::query_as("SELECT auto_name, storage_key FROM documents WHERE id = $1")
             .bind(invoice)
@@ -2970,12 +2883,6 @@ async fn erasure_removes_names_and_content_from_the_patients_documents() {
     assert!(!active);
 }
 
-/// Audit 2026-10-01, item 6: an erasure is not executed while the business
-/// with the patient is open — a running order, an invoice with an amount to
-/// settle, an invoice draft. The refusal names them with a code the UI
-/// translates; the request stays and the handler can hold or reject it.
-/// Runs `statement` (binding `$1`) in a transaction with the erasure setting
-/// on, as the erasure does; commits when it succeeds.
 async fn update_task_history_in_erasure(
     pool: &PgPool,
     statement: &'static str,
@@ -3002,7 +2909,6 @@ async fn update_task_history_in_erasure(
     }
 }
 
-/// Runs one statement on a version-history row as the erasure would.
 async fn update_clinical_history_in_erasure(
     pool: &PgPool,
     statement: &'static str,
@@ -3042,7 +2948,6 @@ async fn clinical_history_stays_append_only_except_for_text_in_the_erasure() {
         assert!(error.to_string().contains("immutable"), "{error}");
     };
 
-    // Outside the erasure nothing changes, not even a text.
     immutable(
         sqlx::query(
             r#"UPDATE patient_clinical_versions
@@ -3054,8 +2959,6 @@ async fn clinical_history_stays_append_only_except_for_text_in_the_erasure() {
         .await
         .unwrap_err(),
     );
-    // In the erasure: no other column, no number, no new key, no delete, and
-    // a NULL snapshot stays NULL.
     for statement in [
         "UPDATE patient_clinical_versions SET section = 'other' WHERE id = $1",
         "UPDATE patient_clinical_versions SET created_at = now() - interval '1 day' WHERE id = $1",
@@ -3070,7 +2973,6 @@ async fn clinical_history_stays_append_only_except_for_text_in_the_erasure() {
                 .unwrap_err(),
         );
     }
-    // Texts may change there.
     let changed = update_clinical_history_in_erasure(
         &pool,
         r#"UPDATE patient_clinical_versions
@@ -3089,8 +2991,6 @@ async fn clinical_history_stays_append_only_except_for_text_in_the_erasure() {
             .unwrap();
     assert_eq!(snapshot, json!({ "label": "ANON-0000", "count": 1 }));
 
-    // The medication evidence: source_identifiers is a free object, its texts
-    // may change in the erasure and nothing else (QA 2026-11-01, Y3 BUG-2).
     let document_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -3193,7 +3093,6 @@ async fn task_history_stays_append_only_except_for_text_in_the_erasure() {
         assert!(error.to_string().contains("append-only"), "{error}");
     };
 
-    // Outside the erasure nothing changes, not even a text.
     append_only(
         sqlx::query(
             r#"UPDATE concierge_operational_task_events
@@ -3205,8 +3104,6 @@ async fn task_history_stays_append_only_except_for_text_in_the_erasure() {
         .await
         .unwrap_err(),
     );
-    // In the erasure: no other column, no number, no new or removed key, no
-    // delete.
     for statement in [
         "UPDATE concierge_operational_task_events SET event_type = 'edited' WHERE id = $1",
         "UPDATE concierge_operational_task_events SET created_at = now() - interval '1 day' WHERE id = $1",
@@ -3222,7 +3119,6 @@ async fn task_history_stays_append_only_except_for_text_in_the_erasure() {
                 .unwrap_err(),
         );
     }
-    // Texts may change there, also inside an array.
     let changed = update_task_history_in_erasure(
         &pool,
         r#"UPDATE concierge_operational_task_events
@@ -3244,7 +3140,6 @@ async fn task_history_stays_append_only_except_for_text_in_the_erasure() {
         payload,
         json!({ "previous_body": "ANON-0000", "count": 1, "tags": ["b"] })
     );
-    // The setting ends with its transaction.
     append_only(
         sqlx::query(
             r#"UPDATE concierge_operational_task_events
@@ -3256,8 +3151,6 @@ async fn task_history_stays_append_only_except_for_text_in_the_erasure() {
         .await
         .unwrap_err(),
     );
-    // The scrub helper cuts a changed text to the limit of its key and leaves
-    // the rest alone.
     let scrubbed: Value = sqlx::query_scalar(
         r#"SELECT gmed_scrub_jsonb_text(
                   $1, '(^|[^[:alnum:]_])(Anna Muster)(?=[^[:alnum:]_]|$)', '\1ANON-12345678',
@@ -3303,8 +3196,6 @@ async fn erasure_waits_for_open_orders_and_invoices() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // An unconfirmed order draft is no business yet (QA 2026-10-31): only the
-    // order above is named below.
     sqlx::query(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, intake_state, created_by)
            VALUES ($1, $2, 'discovery', 'active', 'draft', $3)"#,
@@ -3373,7 +3264,6 @@ async fn erasure_waits_for_open_orders_and_invoices() {
     assert_eq!(body["open_invoice_drafts"], 1);
     assert_eq!(body["open_orders_label"], order_number);
 
-    // Nothing changed: the record keeps its name, the request stays approved.
     let (first_name, anonymized, request_status): (String, bool, String) = sqlx::query_as(
         r#"SELECT p.first_name, (p.legal_status->>'anonymized_at') IS NOT NULL, pr.status
            FROM patients p
@@ -3388,7 +3278,6 @@ async fn erasure_waits_for_open_orders_and_invoices() {
     assert!(!anonymized);
     assert_eq!(request_status, "approved");
 
-    // The handler can still put it on hold with a reason.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -3404,10 +3293,6 @@ async fn erasure_waits_for_open_orders_and_invoices() {
     assert_eq!(body["status"], "retention_hold");
 }
 
-/// QA 2026-10-12 B3-11: the CEO Assistant reads everything and writes
-/// nothing — the DSGVO register (requests and their history, consents and
-/// revocations, Art. 19 recipients, the incident register, the patient
-/// lookup) answers its reads; every change stays refused.
 #[tokio::test]
 async fn ceo_assistant_reads_the_dsgvo_register_and_changes_nothing() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -3483,7 +3368,6 @@ async fn ceo_assistant_reads_the_dsgvo_register_and_changes_nothing() {
     .await;
     assert_eq!(lookup[0]["id"], patient_id.to_string(), "{lookup}");
 
-    // Every write stays with the handlers.
     for (path, body) in [
         (
             format!("/api/v1/admin/compliance/patient/{patient_id}/privacy-requests"),

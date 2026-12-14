@@ -1,28 +1,3 @@
-//! Patient links that exist because an interpreter is booked on one of the
-//! patient's appointments (`patient_assignments.source = 'interpreter_booking'`).
-//!
-//! Booking an interpreter links them to the patient: the basic patient card,
-//! the documents released without an appointment and the patient chat. Such a
-//! link lives only as long as the booking. It ends as soon as the interpreter
-//! has no active booking on the patient's appointments (taken off the visit,
-//! declined, the visit cancelled or deleted), or `interpreter_booking_access_days`
-//! (default 14) after the date of the last booked appointment, whichever comes
-//! first; a new booking grants it again. An ended link is revoked, so every
-//! patient access check (`revoked_at IS NULL`) treats it as no access.
-//!
-//! A manual assignment by a manager (`source = 'manual'`) is never granted or
-//! ended here. Neither is a link a manager revoked by hand
-//! (`manually_revoked_at = revoked_at`): a booking or the interpreter's
-//! response does not grant it back; a manager's new assignment does (owner
-//! decision 2026-09-28). Appointment-level access that comes from the booking itself
-//! (opening the booked visit, submitting its interpreter report) does not
-//! depend on the link.
-//!
-//! Every grant and end is audited in the transaction that changes the link.
-//! The changes lock the link row first and check the bookings in a later
-//! statement, so a booking committed concurrently is either seen by the check
-//! or re-grants the link after the end commits.
-
 use std::collections::BTreeSet;
 
 use chrono::NaiveDate;
@@ -33,19 +8,13 @@ use uuid::Uuid;
 use crate::audit;
 use crate::state::AppState;
 
-/// System setting: days after the last booked appointment that a booking
-/// link lasts.
 pub const ACCESS_DAYS_SETTING: &str = "interpreter_booking_access_days";
 pub const DEFAULT_ACCESS_DAYS: i64 = 14;
 pub const MAX_ACCESS_DAYS: i64 = 365;
 const EXPIRY_SWEEP_INTERVAL_SECS: u64 = 15 * 60;
 
-/// `(patient_id, interpreter_id)` of a booking.
 pub type BookingPair = (Uuid, Uuid);
 
-/// An appointment keeps the link alive while the interpreter is booked on it
-/// (not declined, the visit not cancelled) and its date plus the access days
-/// has not been reached. `$days` and `$today` are bound by the caller.
 fn active_booking_sql(patient: &str, interpreter: &str, days: &str, today: &str) -> String {
     format!(
         r#"EXISTS (
@@ -66,7 +35,6 @@ fn normalize_access_days(raw: Option<&str>) -> i64 {
         .unwrap_or(DEFAULT_ACCESS_DAYS)
 }
 
-/// The configured access days (default 14).
 pub async fn access_days(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
     let raw =
         sqlx::query_scalar::<_, String>("SELECT value::text FROM system_settings WHERE key = $1")
@@ -85,10 +53,6 @@ fn unique_pairs(pairs: &[BookingPair]) -> Vec<BookingPair> {
         .collect()
 }
 
-/// Links each interpreter to the patient of a booking that still counts. An
-/// active link stays as it is (a manual one stays manual); a missing or
-/// revoked one becomes a booking link. `cause` names the booking action for
-/// the audit trail.
 pub async fn grant_in_tx(
     conn: &mut PgConnection,
     pairs: &[BookingPair],
@@ -113,9 +77,6 @@ pub async fn grant_in_tx(
         if !counts {
             continue;
         }
-        // ON CONFLICT locks an existing row even when it is left unchanged.
-        // A link a manager revoked by hand stays revoked (its current
-        // revocation is the manual one) until a manager assigns it again.
         let granted = sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
                VALUES ($1, $2, $3, 'interpreter_booking')
@@ -156,7 +117,6 @@ pub async fn grant_in_tx(
     Ok(())
 }
 
-/// The booked `(patient, interpreter)` pairs of these appointments.
 pub async fn booked_pairs_in_tx(
     conn: &mut PgConnection,
     appointment_ids: &[Uuid],
@@ -177,8 +137,6 @@ pub async fn booked_pairs_in_tx(
         .collect()
 }
 
-/// Ends the booking links of these pairs that no booking keeps alive any
-/// more; call it after the booking change, in the same transaction.
 pub async fn end_unbooked_in_tx(
     conn: &mut PgConnection,
     pairs: &[BookingPair],
@@ -207,8 +165,6 @@ pub async fn end_unbooked_in_tx(
     end_links_without_booking(conn, &link_ids, actor, cause, crate::app_time::today()).await
 }
 
-/// Revokes the locked booking links that no active booking within the access
-/// days keeps alive, auditing each one.
 async fn end_links_without_booking(
     conn: &mut PgConnection,
     link_ids: &[Uuid],
@@ -268,10 +224,6 @@ async fn end_links_without_booking(
     Ok(ended.len() as u64)
 }
 
-/// Ends every booking link whose interpreter has no active booking on the
-/// patient any more or whose last booking lies `access_days` or more before
-/// `today` (the German date). Links locked by a running booking change are
-/// left to the next sweep.
 pub async fn end_expired_links(
     pool: &gmed_db::DbPool,
     today: NaiveDate,
@@ -300,8 +252,6 @@ pub async fn end_expired_links(
 
 pub fn spawn_expiry_sweeper(state: AppState) {
     tokio::spawn(async move {
-        // The first tick runs at startup, so links a migration or downtime
-        // left behind end right away.
         let mut interval =
             tokio::time::interval(std::time::Duration::from_secs(EXPIRY_SWEEP_INTERVAL_SECS));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

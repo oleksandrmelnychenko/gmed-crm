@@ -23,9 +23,7 @@ type ScopedOrderDetailProps = {
   statusLabel: (value: string) => string;
   lineStatusLabel: (value: string) => string;
   formatDate: (value: string | null | undefined) => string;
-  /** Role of the viewer; only a concierge records its service lines as delivered. */
   viewerRole?: string | null;
-  /** Records a service line as delivered; the page reloads the order afterwards. */
   onDeliverLine?: (lineId: string) => void;
   deliveringLineId?: string | null;
   error?: string | null;
@@ -60,12 +58,6 @@ const copy = {
   },
 } as const;
 
-/**
- * Read-only order view for the roles that see only their part of an order
- * (concierge: service lines, interpreter team lead: interpreter lines). The
- * server already reduced the payload; this view renders nothing else. The
- * only action is the concierge recording a service line as delivered.
- */
 export function ScopedOrderDetail({
   detail,
   lang,

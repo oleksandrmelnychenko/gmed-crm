@@ -14,12 +14,9 @@ describe("consentRowStatus", () => {
   });
 
   it("tells a renewed grant from a withdrawn one", () => {
-    // A renewal closes the previous grant (revoked_at is set) without withdrawing consent.
     expect(
       consentRowStatus({ granted: true, revoked_at: past, expires_at: future }, { granted: true }, now),
     ).toBe("superseded");
-    // The grant a revocation closed reads "valid until revoked": the
-    // revocation is listed once, as its own row (QA 2026-10-12 B2-13).
     expect(
       consentRowStatus({ granted: true, revoked_at: past, expires_at: future }, { granted: false }, now),
     ).toBe("ended");

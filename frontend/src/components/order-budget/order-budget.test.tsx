@@ -101,19 +101,16 @@ describe("order budget indicator", () => {
   });
 
   it("does not bill a paid advance a second time with the invoice it covers", () => {
-    // DEV A-20261114-0004: 2.000 € advance paid, nothing set off, an interim of 1.428 €.
     const paidAdvance = budget({ invoiced_own_services_gross: "1190", invoiced_own_services_advance_gross: "1190" });
     const covered = orderBudgetState(paidAdvance, { basis: "invoiced", deltaGross: 1000 });
     expect(covered.kind).toBe("ok");
     expect(text(orderBudgetText(covered, "ru"))).toBe(
       "По договору 2.000,00 € · выставлено 1.190,00 € · остаток 810,00 €",
     );
-    // Only what goes beyond the advance adds to the figure.
     const beyond = orderBudgetState(paidAdvance, { basis: "invoiced", deltaGross: 1428 });
     expect(text(orderBudgetText(beyond, "ru"))).toBe(
       "По договору 2.000,00 € · выставлено 1.190,00 € → 1.428,00 € · остаток 572,00 €",
     );
-    // The plan is not touched by advances.
     expect(orderBudgetState(paidAdvance, { deltaGross: 238 }).projected).toBe(2088);
   });
 
@@ -161,8 +158,6 @@ describe("order budget indicator", () => {
   });
 
   it("works on the totals the concierge receives (owner 2026-11-17)", () => {
-    // The server's allowlist for the concierge: no contract details,
-    // invoiced amounts, visit fee or free units.
     const totals: OrderBudget = {
       order_id: "order-1",
       currency: "EUR",
@@ -176,7 +171,6 @@ describe("order budget indicator", () => {
       over_by_gross: null,
       concierge_vat_rate: "19",
     };
-    // A 200 € concierge sale price (238 € gross) would run over.
     const html = renderToStaticMarkup(
       <OrderBudgetLine
         budget={totals}
@@ -195,7 +189,6 @@ describe("order budget indicator", () => {
   });
 
   it("previews a typed service with its discount (QA 2026-11-19, S1-3)", () => {
-    // 3 h × 95,00 at 10 %: 256,50 + 48,74 = 305,24, not 339,15.
     expect(serviceLineDeltaGross({ quantity: "3", unitPrice: "95", vatRate: "19", discountPercent: "10" })).toBe(305.24);
     expect(serviceLineDeltaGross({ quantity: "3", unitPrice: "95", vatRate: "19", discountPercent: "" })).toBe(339.15);
     expect(serviceLineDeltaGross({ quantity: "1", unitPrice: "1200", vatRate: "19", isCostPassthrough: true })).toBe(0);

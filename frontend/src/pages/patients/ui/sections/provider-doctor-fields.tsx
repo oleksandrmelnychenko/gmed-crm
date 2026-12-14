@@ -19,7 +19,6 @@ function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
-/** Provider + doctor attribution selector, reused by every section's form. */
 export function ProviderDoctorFields({
   value,
   providers,
@@ -72,7 +71,6 @@ export function ProviderDoctorFields({
           onChange={(event) => {
             const id = event.target.value || null;
             const doctor = doctors.find((d) => d.id === id);
-            // The chosen provider stays as chosen; the list is only filtered to its branch.
             onChange({
               ...value,
               doctor_id: id,

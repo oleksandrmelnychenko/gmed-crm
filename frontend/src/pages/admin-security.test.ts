@@ -24,7 +24,6 @@ describe("security page leftovers (QA E2-01, E2-06)", () => {
   it("names a single revoked session in the singular", () => {
     expect(securitySessionStatus(true, ru)).toBe("Отозвана");
     expect(securitySessionStatus(true, de)).toBe("Widerrufen");
-    // Same gender as "Отозвана" (a session), not "Активен" (QA E2-06 leftover).
     expect(securitySessionStatus(false, ru)).toBe("Активна");
     expect(securitySessionStatus(false, de)).toBe("Aktiv");
   });

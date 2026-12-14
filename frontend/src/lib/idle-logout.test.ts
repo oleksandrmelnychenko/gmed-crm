@@ -19,7 +19,6 @@ import {
 
 const MINUTE = 60_000;
 
-/** A tracker on a hand-moved clock with a shared stamp, like two tabs of one origin. */
 function harness(limitMinutes: number, shared?: { stamp: number | null }) {
   const clock = { now: 1_000_000 };
   const storage = shared ?? { stamp: null as number | null };
@@ -58,7 +57,6 @@ describe("idle logout", () => {
     expect(resolveIdleLogoutMinutes(undefined, 45)).toBe(45);
     expect(resolveIdleLogoutMinutes("15", 240)).toBe(240);
     expect(resolveIdleLogoutMinutes("15", 0)).toBe(0);
-    // A server without the setting leaves the build-time value in charge.
     expect(resolveIdleLogoutMinutes("15", null)).toBe(15);
     expect(resolveIdleLogoutMinutes("15", undefined)).toBe(15);
   });
@@ -72,7 +70,6 @@ describe("idle logout", () => {
     expect(idlePhase(start, start + 117 * MINUTE, 120)).toEqual({ kind: "active", warningAt: start + 118 * MINUTE });
     expect(idlePhase(start, start + 118 * MINUTE, 120)).toEqual({ kind: "warning", deadline: start + 120 * MINUTE });
     expect(idlePhase(start, start + 120 * MINUTE, 120)).toEqual({ kind: "expired" });
-    // A limit within the warning window signs out without a dialog.
     expect(idlePhase(start, start + 30_000, 1)).toEqual({ kind: "active", warningAt: null });
   });
 
@@ -90,14 +87,12 @@ describe("idle logout", () => {
     const { clock, onIdle, warnings, tracker } = harness(15);
     const start = clock.now;
     clock.now = start + 12 * MINUTE;
-    // The next check is planned for the moment the warning is due.
     expect(tracker.check()).toBe(30_000);
     clock.now = start + 13 * MINUTE - 10_000;
     expect(tracker.check()).toBe(10_000);
     clock.now = start + 13 * MINUTE;
     expect(tracker.check()).toBe(1_000);
     expect(warnings).toEqual([start + 15 * MINUTE]);
-    // Input while the dialog is open does not end it on its own.
     tracker.activity();
     clock.now = start + 15 * MINUTE;
     tracker.check();
@@ -125,7 +120,7 @@ describe("idle logout", () => {
     first.clock.now += 13 * MINUTE;
     first.tracker.check();
     expect(first.warnings).toHaveLength(1);
-    shared.stamp = first.clock.now; // another tab wrote a fresh stamp
+    shared.stamp = first.clock.now;
     first.tracker.check();
     expect(first.warnings.at(-1)).toBeNull();
   });
@@ -161,7 +156,7 @@ describe("idle logout", () => {
   it("the first input after a sleep past the limit signs out instead of reviving the session (F-124)", () => {
     const { clock, storage, onIdle, tracker } = harness(15);
     const stampBefore = storage.stamp;
-    clock.now += 16 * MINUTE; // the computer slept, no check ran
+    clock.now += 16 * MINUTE;
     tracker.activity();
     expect(onIdle).toHaveBeenCalledTimes(1);
     expect(storage.stamp).toBe(stampBefore);
@@ -224,7 +219,6 @@ describe("idle limit across a browser restart (F-124)", () => {
     stubStorage({ gmed_last_activity: String(now - 121 * MINUTE) });
     expect(isStoredSessionIdleExpired(120, now)).toBe(true);
     expect(isStoredSessionIdleExpired(180, now)).toBe(false);
-    // 0 = the timer is off.
     expect(isStoredSessionIdleExpired(0, now)).toBe(false);
   });
 

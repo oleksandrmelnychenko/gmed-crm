@@ -332,7 +332,6 @@ describe("the end date in appointment forms", () => {
     });
     expect(hasAppointmentFormChanges({ ...form, endDate: "" }, form)).toBe(true);
     expect(hasAppointmentFormChanges({ ...form }, form)).toBe(false);
-    // An end date on the visit's own day is none.
     expect(buildEditAppointmentForm({ ...overnight, end_date: "2026-12-01" }).endDate).toBe("");
   });
 
@@ -349,7 +348,6 @@ describe("the end date in appointment forms", () => {
       timeStart: "20:00",
       timeEnd: "21:00",
     });
-    // A stay without times: a follow-up without times.
     expect(
       followUpSourceSlot({ ...overnight, end_date: "2026-12-03", time_start: null, time_end: null }),
     ).toEqual({ date: "2026-12-01", timeStart: null, timeEnd: null });

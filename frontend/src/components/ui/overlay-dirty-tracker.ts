@@ -1,4 +1,3 @@
-/** Tracks values, rather than whether a field has ever received an input event. */
 export function createOverlayDirtyTracker() {
   const fields = new Map<unknown, { initial: string; current: string }>()
 

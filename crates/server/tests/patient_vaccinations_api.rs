@@ -1,7 +1,3 @@
-//! Vaccinations («Impfungen») of the patient's clinical record: CRUD, the
-//! per-disease status overview, RBAC like the other clinical sections, the
-//! version trail and the transaction-coupled audit rows. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -129,14 +125,12 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     let manager = bearer(manager_id, "patient_manager");
     let base = format!("/api/v1/patients/{patient_id}/vaccinations");
 
-    // Empty record: no default diseases, no preset status (owner 2026-12-10).
     let (status, body) = json_request(&app, "GET", &base, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"], json!([]));
     assert_eq!(body["overview"], json!([]));
     assert_eq!(body["updated_at"], Value::Null);
 
-    // Validation.
     for (payload, case) in [
         (
             json!({"disease": "tetanus", "dose_type": "booster"}),
@@ -167,7 +161,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{case}: {body}");
     }
 
-    // A proof of another patient is refused.
     let other_patient = seed_patient(&pool, admin_id, &format!("{tag}-other")).await;
     let foreign_proof = seed_document(&pool, other_patient, admin_id).await;
     let (status, body) = json_request(
@@ -180,7 +173,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Create two hepatitis B doses and a tetanus booster with its proof.
     let proof = seed_document(&pool, patient_id, admin_id).await;
     let (status, created) = json_request(
         &app,
@@ -231,7 +223,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     );
     assert!(body["updated_at"].is_string());
 
-    // Edit: the third primary dose completes hepatitis B once it is changed.
     let hep_id = body["items"]
         .as_array()
         .unwrap()
@@ -264,8 +255,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     assert_eq!(hep["required_doses"], 3, "{hep}");
     assert_eq!(hep["primary_done"], 3, "{hep}");
 
-    // The patient reads the overview and the last change in the portal:
-    // statuses and dates only, and only diseases on record.
     let patient_user_id = seed_user(&pool, &format!("{tag}-self"), "patient").await;
     assign(&pool, patient_id, patient_user_id, admin_id).await;
     let (status, portal) = json_request(
@@ -299,8 +288,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     }
     assert!(!text.contains(&proof.to_string()));
 
-    // The vaccinating site from our directory: provider and doctor ids, the
-    // free texts dropped; an unknown provider or a doctor alone is refused.
     let provider_id: Uuid = sqlx::query_scalar(
         "INSERT INTO providers (name, provider_type) VALUES ($1, 'medical') RETURNING id",
     )
@@ -349,7 +336,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     assert_eq!(flu["doctor_title"], "Dr.");
     assert_eq!(flu["administered_by"], Value::Null);
     assert_eq!(flu["administered_doctor"], Value::Null);
-    // Not from our directory: free-text practice and doctor.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -382,7 +368,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // An entry of another patient is not found through this patient.
     let ceo_id = seed_user(&pool, &tag, "ceo").await;
     let (status, _) = json_request(
         &app,
@@ -394,7 +379,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Delete is a soft delete; the last update date moves forward with it.
     let (_, before_delete) = json_request(&app, "GET", &base, &manager, None).await;
     let updated_before =
         chrono::DateTime::parse_from_rfc3339(before_delete["updated_at"].as_str().unwrap())
@@ -436,7 +420,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // 4 creates + 2 updates + 2 deletes = 8 versions and audit rows.
     let versions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM patient_clinical_versions WHERE patient_id = $1 AND section = 'vaccinations'",
     )
@@ -509,14 +492,12 @@ async fn vaccinations_follow_the_clinical_record_access_rules() {
     assert_eq!(status, StatusCode::OK, "{created}");
     let id = created["id"].as_str().unwrap();
 
-    // Interpreters never see clinical data, assigned or not.
     let interpreter = bearer(interpreter_id, "interpreter");
     let (status, _) = json_request(&app, "GET", &base, &interpreter, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = json_request(&app, "POST", &base, &interpreter, Some(entry.clone())).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // An unassigned manager neither reads nor writes.
     let outsider = bearer(outsider_id, "patient_manager");
     let (status, _) = json_request(&app, "GET", &base, &outsider, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -530,7 +511,6 @@ async fn vaccinations_follow_the_clinical_record_access_rules() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Billing does not write clinical entries.
     let billing = bearer(billing_id, "billing");
     for (path, payload) in [
         (base.clone(), entry.clone()),
@@ -551,9 +531,6 @@ async fn vaccinations_follow_the_clinical_record_access_rules() {
     assert_eq!(rows, 1);
 }
 
-/// The proof goes through the real `/documents/upload` with the form the card
-/// sends: stored as an internal medical document of the patient, accepted as
-/// the entry's proof, closed to the assigned interpreter.
 #[tokio::test]
 async fn vaccination_proof_upload_is_an_internal_medical_document() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {

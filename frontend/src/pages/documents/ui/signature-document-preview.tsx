@@ -9,8 +9,6 @@ import { useLang } from "@/lib/i18n";
 import { signaturePreviewError, signaturePreviewErrorMessage, type SignaturePreviewError } from "./signature-preview-error";
 
 export type SignaturePreviewSource = { id: string; title: string; kind: "signing" | "review" };
-// `packageDocuments` lists every PDF of one signing package, in sending order.
-// They render as one continuous scroll; `onReady` reports each of them.
 type Props = { documentId: string; onReady: (id: string) => void; packageDocuments?: SignaturePreviewSource[] };
 type LoadedPdf = { source: SignaturePreviewSource | null; id: string; pdf: PDFDocumentProxy };
 
@@ -44,7 +42,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
   const pageRef = useRef<HTMLDivElement>(null);
   const currentPageRef = useRef(1);
   const textId = useId();
-  // The component is keyed by its document ids, so the first list stays valid.
   const [sources] = useState<SignaturePreviewSource[] | null>(() => packageDocuments && packageDocuments.length > 1 ? packageDocuments : null);
   const pageCount = pdfs?.reduce((total, loaded) => total + loaded.pdf.numPages, 0) ?? 0;
 
@@ -60,8 +57,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
       const targets = sources?.map(source => ({ source, id: source.id })) ?? [{ source: null, id: documentId }];
       const loaded = await Promise.all(targets.map(async target => {
         const file = await apiFetchFile(`/documents/${target.id}/download`, { cache: "no-store", signal: controller.signal });
-        // Stored PDFs may be served as application/octet-stream. Validate their
-        // actual bytes with the PDF parser rather than relying on the HTTP type.
         const data = await file.blob.arrayBuffer();
         if (controller.signal.aborted) throw new DOMException("aborted", "AbortError");
         const loadingTask = pdfjs.getDocument({
@@ -69,7 +64,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
           standardFontDataUrl: `${resources}standard_fonts/`, wasmUrl: `${resources}wasm/`, iccUrl: `${resources}iccs/`,
         });
         loadingTasks.push(loadingTask);
-        // Encrypted PDFs need to be unlocked before they can be sent for signing.
         loadingTask.onPassword = () => { if (!controller.signal.aborted) setError("password"); void loadingTask.destroy(); };
         return { ...target, pdf: await loadingTask.promise };
       }));
@@ -96,7 +90,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
     container?.replaceChildren();
     void (async () => {
       const textByPage: string[] = [];
-      // Pages are numbered through the whole package, as the recipient scrolls it.
       const pages = pdfs.flatMap((loaded, index) => Array.from({ length: loaded.pdf.numPages }, (_, offset) => ({ loaded, index, documentPage: offset + 1 })));
       for (const [pageIndex, { loaded, index, documentPage }] of pages.entries()) {
         const currentPage = pageIndex + 1;
@@ -111,7 +104,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
         if (cancelled) return;
         const natural = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: width / natural.width * zoom });
-        // Limit backing-store allocation on very large pages/high-DPI displays.
         const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(16_000_000 / (viewport.width * viewport.height)));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
@@ -136,7 +128,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
         tasks.delete(task);
         if (cancelled) return;
 
-        // A text-layer error must not hide an already rendered page.
         const text = await page.getTextContent().catch(() => null);
         if (text) textByPage.push(text.items.map(item => "str" in item ? item.str : "").join(" "));
       }
@@ -147,7 +138,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
       window.requestAnimationFrame(() => {
         const viewport = viewportRef.current;
         const restoredPage = container?.querySelector<HTMLElement>(`[data-pdf-page="${pageToRestore}"]`);
-        // Page 1 keeps the natural top, where a package shows its first header.
         if (!viewport || !restoredPage || pageToRestore === 1) return;
         const top = viewport.scrollTop + restoredPage.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
         viewport.scrollTo({ top });
@@ -163,8 +153,6 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
 
     const updateCurrentPage = () => {
       const pages = container.querySelectorAll<HTMLElement>("[data-pdf-page]");
-      // A zoom change empties the container before the new render starts;
-      // reading it then would reset the page to restore to page 1.
       if (pages.length === 0) return;
       const marker = viewport.getBoundingClientRect().top + Math.min(120, viewport.clientHeight * 0.25);
       let nextPage = 1;

@@ -33,9 +33,6 @@ export function toCalendarEvent(
 ): EventInput {
   const timed = Boolean(item.time_start);
   const lastDay = appointmentLastDay(item);
-  // A visit over several days ends on its last day; an all-day event ends
-  // exclusively, on the day after it. A timed one without an end time takes
-  // its last day in full.
   let end: string | undefined;
   if (timed) {
     end = item.time_end

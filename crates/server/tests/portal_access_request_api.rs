@@ -1,7 +1,3 @@
-//! Integration tests for «Passwort vergessen?» on the sign-in page (owner
-//! 2026-12-09): a client asks for new access, the CEO and the patient
-//! managers are notified, a new password closes the request. Synthetic data.
-
 use crate::support;
 
 use std::net::SocketAddr;
@@ -120,8 +116,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
         .unwrap();
 
     let path = "/api/v1/auth/access-request";
-    // A malformed address is refused; an unknown one gets the same answer as
-    // a known one and stores nothing.
     let (status, _) = request(&app, "POST", path, None, Some(json!({ "email": "nope" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, body) = request(
@@ -135,7 +129,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_eq!(body["status"], "received");
 
-    // A staff login is never matched.
     let (status, _) = request(
         &app,
         "POST",
@@ -153,7 +146,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
             .unwrap();
     assert_eq!(staff_requests, 0);
 
-    // The lead asks (address case does not matter): CEO and manager are told.
     let (status, _) = request(
         &app,
         "POST",
@@ -167,7 +159,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
     assert_eq!(access_notices(pool, ceo_id, lead_id).await, 1);
     assert_eq!(access_notices(pool, sales_id, lead_id).await, 0);
 
-    // A repeat within the window notifies nobody again.
     let (status, _) = request(
         &app,
         "POST",
@@ -187,7 +178,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
     .unwrap();
     assert_eq!(open, 1);
 
-    // The lead row shows the open request.
     let (status, lead) = request(
         &app,
         "GET",
@@ -203,7 +193,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
         lead["portal_account"]
     );
 
-    // A new one-time password closes it.
     let (status, issued) = request(
         &app,
         "POST",
@@ -227,8 +216,6 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
         lead["portal_account"]
     );
 
-    // A parent's login: the request goes to the child's request and its
-    // guardian row shows it; a direct password change closes it.
     let parent_id = seed_user(pool, "access-request-parent", "patient").await;
     sqlx::query(
         "INSERT INTO lead_portal_access (lead_id, user_id, kind, created_by)
@@ -300,7 +287,6 @@ async fn access_requests_respect_minor_login_converted_scope_and_deleted_child()
     ));
     let path = "/api/v1/auth/access-request";
 
-    // 1. A minor lead's closed own login must not open an unclosable request or notify staff.
     let minor_email = format!("{tag}-minor@example.com");
     let minor_birth = gmed_server::app_time::today() - chrono::Duration::days(365 * 10);
     let (status, minor_lead) = request(
@@ -349,9 +335,6 @@ async fn access_requests_respect_minor_login_converted_scope_and_deleted_child()
     assert_eq!(access_notices(pool, unassigned_pm, minor_lead_id).await, 0);
     assert_eq!(access_notices(pool, ceo_id, minor_lead_id).await, 0);
 
-    // 2. A guardian on a converted child patient notifies only CEO and that
-    //    patient's assigned manager (not unassigned managers), and legacy
-    //    untrimmed user emails still match via lower(btrim(email)).
     let child_patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (
                patient_id, first_name, last_name, birth_date, gender, lifecycle_status, created_by
@@ -414,8 +397,6 @@ async fn access_requests_respect_minor_login_converted_scope_and_deleted_child()
     assert_eq!(access_notices(pool, ceo_id, minor_lead_id).await, 1);
     assert_eq!(access_notices(pool, unassigned_pm, minor_lead_id).await, 0);
 
-    // 3. Once the converted child patient is deleted, a new request after
-    //    closing the previous one opens nothing and notifies nobody.
     sqlx::query("UPDATE users SET password_hash = 'rotated-hash' WHERE id = $1")
         .bind(guardian_id)
         .execute(pool)

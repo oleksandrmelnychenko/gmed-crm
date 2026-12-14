@@ -27,10 +27,6 @@ type DialogRootProps = DialogPrimitive.Root.Props & {
   allowImplicitDismissal?: boolean
   dirty?: boolean
   requireChanges?: boolean
-  /**
-   * Offered as "save and close" in the unsaved-changes prompt. The handler
-   * saves and closes the dialog itself; on failure it keeps the dialog open.
-   */
   onSaveBeforeDismiss?: () => void
 }
 
@@ -129,8 +125,6 @@ function Dialog({
   const updateField = React.useCallback((key: unknown, previous: string, current: string) => {
     const previousDirty = dirtyTracker.isDirty()
     dirtyTracker.update(key, previous, current)
-    // Native capture runs before React commits the field value. Publish after
-    // its onChange handler, while getCurrentDirty can still read synchronously.
     if (previousDirty !== dirtyTracker.isDirty()) {
       window.setTimeout(() => setInternalDirty(dirtyTracker.isDirty()), 0)
     }
@@ -175,7 +169,6 @@ function Dialog({
         return
       }
 
-      // Escape in a list or picker over the dialog closes that list only.
       if (!nextOpen && isAuxiliaryOverlayEscape(eventDetails.reason, eventDetails.event)) {
         eventDetails.cancel()
         return
@@ -260,12 +253,8 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      // Base UI otherwise omits nested backdrops, leaving the parent wizard undimmed.
       forceRender
       className={cn(
-        // No backdrop-filter on the animated overlay: animating opacity over a
-        // full-viewport blur layer flashes the whole page in Chrome on macOS
-        // (compositor promote/demote glitch at animation start and end).
         "fixed inset-0 isolate z-50 touch-none bg-[color-mix(in_srgb,var(--overlay,#000)_20%,transparent)] duration-100 motion-reduce:animate-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
@@ -290,7 +279,6 @@ function DialogContent({
   overlayClassName?: string
   showOverlay?: boolean
   showCloseButton?: boolean
-  /** Accessible name of the X button in a page with its own language (lead cabinet). */
   closeLabel?: string
 }) {
   const { t } = useLang()

@@ -8,12 +8,10 @@ import type {
   TerminationSettlementStatus,
 } from "./api";
 
-/** Amounts below half a cent count as zero (decimal strings may carry noise). */
 const EPSILON = 0.005;
 
 export type SettlementBalanceTone = "owed" | "refund" | "even";
 
-/** Parses a decimal string ("749.7", "-12,50") into a number; invalid → 0. */
 export function toAmount(value: unknown): number {
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   const numeric = Number(String(value ?? "").trim().replace(",", "."));
@@ -24,7 +22,6 @@ export function isPositiveAmount(value: unknown) {
   return toAmount(value) >= EPSILON;
 }
 
-/** Positive balance = patient owes, negative = refund due, zero = settled even. */
 export function settlementBalanceTone(balance: unknown): SettlementBalanceTone {
   const amount = toAmount(balance);
   if (amount >= EPSILON) return "owed";
@@ -72,8 +69,6 @@ export function finalInvoiceStatusLabel(status: string, lang: Lang) {
   return lang === "de" ? labels[1] : labels[0];
 }
 
-// Same wording as the order page (service lines) and the supplier invoices
-// (third-party costs), so a status reads the same everywhere.
 const SERVICE_LINE_STATUS_LABELS: Record<string, [ru: string, de: string]> = {
   planned: ["Запланировано", "Geplant"],
   delivered: ["Оказано", "Erbracht"],
@@ -108,10 +103,6 @@ export function countDueInFull(lines: TerminationSettlementLine[]) {
   return lines.filter((line) => line.due_in_full).length;
 }
 
-/**
- * "Create final invoice" needs an open settlement with something to bill now,
- * or its final invoice draft (the server returns the existing draft).
- */
 export function canCreateFinalInvoice(
   settlement: Pick<TerminationSettlement, "status" | "current"> & {
     final_invoice?: TerminationSettlement["final_invoice"];
@@ -122,7 +113,6 @@ export function canCreateFinalInvoice(
   return isPositiveAmount(settlement.current.billable_gross ?? settlement.current.uninvoiced_gross);
 }
 
-/** Amount the final invoice will bill, for the action label. */
 export function finalInvoiceAmount(settlement: Pick<TerminationSettlement, "current">) {
   return toAmount(settlement.current.billable_gross ?? settlement.current.uninvoiced_gross);
 }
@@ -152,7 +142,6 @@ const SETTLEMENT_WARNING_LABELS: Record<string, [ru: string, de: string]> = {
   ],
 };
 
-/** Translates backend warning codes of a termination settlement into RU/DE copy. */
 export function settlementWarningLabel(warning: string, lang: Lang): string {
   const labels = SETTLEMENT_WARNING_LABELS[warning];
   if (labels) return lang === "de" ? labels[1] : labels[0];
@@ -161,7 +150,6 @@ export function settlementWarningLabel(warning: string, lang: Lang): string {
     : "Обнаружено расхождение при расчёте. Проверьте услуги и счета этого заказа.";
 }
 
-/** User-facing message for final-invoice / settle failures. */
 export function settlementActionErrorMessage(error: unknown, lang: Lang, fallback: string) {
   const de = lang === "de";
   if (error instanceof ApiRequestError) {

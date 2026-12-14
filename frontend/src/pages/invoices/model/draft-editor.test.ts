@@ -179,7 +179,6 @@ describe("running total of the draft lines (QA 2026-11-15, A-1/A-5)", () => {
   });
 });
 
-// Owner 2026-11-17: a final draft bills the delivered quantity and shows it against the estimate.
 describe("final draft against the estimate", () => {
   const finalDraft: DraftEditorPayload = {
     ...positions,
@@ -213,11 +212,9 @@ describe("final draft against the estimate", () => {
     expect(draftFinalLineComparison(finalDraft, finalDraft.quote_lines[0], form)).toMatchObject({
       estimate: 3, actual: 5, difference: 2, differenceGross: 142.8, aboveEstimate: true, recorded: true,
     });
-    // 5 h = 357,00 and the kept service 95,20 against the estimate 214,20.
     expect(draftFinalSummary(finalDraft, form)).toEqual({ estimate: 214.2, actual: 452.2, difference: 238 });
   });
 
-  // verify2-A S3-2/S3-9: the draft's own total, its rows and the budget count the services outside the estimate.
   it("counts the kept services outside the estimate in the total and the own-services budget", () => {
     const withPassthrough: DraftEditorPayload = {
       ...finalDraft,
@@ -272,8 +269,6 @@ describe("final draft against the estimate", () => {
       ],
     };
     const form = draftFormFrom(linkedAndFractional);
-    // The line's own part is 0.5 h; with the kept day of 2 h the actual is
-    // 2.5 h (owner 2026-12-09, QA T4-10): −0.5 h at 85.50 € net + 19% VAT = −50.87 €.
     expect(draftFinalLineComparison(linkedAndFractional, linkedAndFractional.quote_lines[0], form)).toMatchObject({
       estimate: 3,
       actual: 2.5,
@@ -283,7 +278,6 @@ describe("final draft against the estimate", () => {
       aboveEstimate: false,
       notDelivered: false,
     });
-    // Without the kept day: −2.5 h = −254.36 € (not 2.5 × 101.75 = −254.38 €).
     const dayDropped: DraftEditorPayload = {
       ...linkedAndFractional,
       order_service_lines: [
@@ -300,9 +294,7 @@ describe("final draft against the estimate", () => {
 
 describe("advance split rounding like the server (QA2 A S3-6)", () => {
   it("takes the cent net whose VAT reaches the gross", () => {
-    // 87,40 at 19 %: no cent net reaches it; the server keeps 73,45 + 13,95.
     expect(amountsForGross(87.4, 19)).toEqual({ net: 73.45, vat: 13.95, gross: 87.4 });
-    // 101,75 at 19 %: 85,50 + 16,25 (plain division would give 85,50 too).
     expect(amountsForGross(101.75, 19)).toEqual({ net: 85.5, vat: 16.25, gross: 101.75 });
   });
 });
@@ -347,7 +339,6 @@ describe("VAT choices of a counterparty line (QA 2026-12-08, T5-06)", () => {
   });
 });
 
-// QA 2026-12-08 T5-16: adding an empty position turned the totals into 0,00.
 describe("draftFreeFormRunningTotals", () => {
   it("leaves a position that cannot be read yet out of the running totals", () => {
     const priced = { ...blankFreeFormLine("l0"), description: "Beratung", quantity: "1", unitPriceNet: "10,00", vatRate: "19", vatCategory: "standard" };
@@ -355,7 +346,6 @@ describe("draftFreeFormRunningTotals", () => {
     expect(draftFreeFormRunningTotals([priced, empty])).toEqual({ net: 10, vat: 1.9, gross: 11.9 });
     expect(draftFreeFormRunningTotals([priced, { ...priced, key: "l2", unitPriceNet: "5" }])).toEqual({ net: 15, vat: 2.85, gross: 17.85 });
     expect(draftFreeFormRunningTotals([empty])).toEqual({ net: 0, vat: 0, gross: 0 });
-    // Saving still needs every position readable.
     expect(draftFreeFormTotals([priced, empty])).toBeNull();
   });
 });

@@ -1,4 +1,3 @@
-//! Operational signer progress never changes a document's legal signature.
 use super::*;
 use gmed_domain::role::Role;
 
@@ -30,9 +29,6 @@ pub(super) fn summary(signers: &[Signer], evidence: &Value) -> Value {
         "agency_signed": count(Some("agency"), true), "agency_total": count(Some("agency"), false) })
 }
 
-/// Called in the same transaction as persisting verified evidence, after the
-/// lease-guarded request update acquired its row lock. A poll/webhook retry
-/// therefore cannot create duplicate notices, even after provider regression.
 pub(super) async fn notify_client_signatures(
     state: &AppState,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -71,8 +67,6 @@ pub(super) async fn notify_client_signatures(
             access_token_jti: Uuid::nil(),
             access_token_expires_at: Utc::now(),
         };
-        // Recheck current document scope: a sender may have lost assignment
-        // or received a different role since sending the invitation.
         if let Err(response) = signature_document_access(state, &auth, source, false).await {
             if response.status().is_server_error() {
                 return Err(sqlx::Error::Protocol(

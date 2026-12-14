@@ -1,7 +1,3 @@
-//! Interpreter for several appointments of an order at once (planning stage
-//! 5) and the planning readiness rule "an interpreter on every open medical
-//! appointment". Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -139,7 +135,6 @@ fn day(offset: i64) -> NaiveDate {
     gmed_server::app_time::today() + Duration::days(offset)
 }
 
-/// An appointment of the order (or of another order) without an interpreter.
 async fn seed_visit(
     fx: &Fixture,
     order_id: Uuid,
@@ -279,11 +274,8 @@ async fn batch_books_every_appointment_with_one_notification_and_audit_per_appoi
     assert_eq!(notices[0]["batch_count"], 3);
     assert_eq!(notices[0]["batch_last_date"], day(6).to_string());
 
-    // The audit trail written in the transaction is immediately visible.
     assert_eq!(batch_audit_count(&fx, &ids).await, 3);
 
-    // Booking the same interpreter again (a double click) is not news for
-    // them and changes nothing: no notification, no further audit rows.
     let (status, body) = assign_batch(&fx, &fx.pm, Some(interpreter), &ids).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(booking_notifications(&fx, interpreter).await.len(), 1);
@@ -292,7 +284,6 @@ async fn batch_books_every_appointment_with_one_notification_and_audit_per_appoi
     }
     assert_eq!(batch_audit_count(&fx, &ids).await, 3);
 
-    // A day with one new visit next to booked ones audits only the new one.
     let fourth = seed_visit(&fx, fx.order_id, "medical", day(5), "14:00", "15:00").await;
     let (status, body) =
         assign_batch(&fx, &fx.pm, Some(interpreter), &[first, second, fourth]).await;
@@ -324,7 +315,6 @@ async fn batch_is_all_or_nothing_for_a_foreign_or_conflicting_appointment() {
     assert_eq!(interpreter_of(&fx, own).await, None);
     assert!(booking_notifications(&fx, interpreter).await.is_empty());
 
-    // The interpreter is booked elsewhere at the time of the second visit.
     let elsewhere_patient = seed_patient(&fx.pool, &format!("{}-else", fx.tag), fx.pm_id).await;
     sqlx::query(
         r#"INSERT INTO appointments (
@@ -358,7 +348,6 @@ async fn batch_refuses_a_blocked_interpreter_and_a_caller_without_rights() {
     };
     let visit = seed_visit(&fx, fx.order_id, "medical", day(9), "09:00", "10:00").await;
 
-    // An interpreter who is not active cannot be booked.
     let inactive = seed_user(&fx.pool, &format!("{}-off", fx.tag), "interpreter").await;
     sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
         .bind(inactive)
@@ -369,7 +358,6 @@ async fn batch_refuses_a_blocked_interpreter_and_a_caller_without_rights() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(interpreter_of(&fx, visit).await, None);
 
-    // A blocked interpreter is not booked either, and nothing changes.
     let blocked = seed_user(&fx.pool, &format!("{}-blocked", fx.tag), "interpreter").await;
     sqlx::query(
         "INSERT INTO interpreter_profile_details (user_id, status, employment_kind) VALUES ($1, 'blocked', 'internal')",
@@ -386,7 +374,6 @@ async fn batch_refuses_a_blocked_interpreter_and_a_caller_without_rights() {
 
     let interpreter = seed_user(&fx.pool, &fx.tag, "interpreter").await;
 
-    // Sales and interpreters do not assign interpreters.
     let sales = seed_user(&fx.pool, &fx.tag, "sales").await;
     let (status, _) = assign_batch(&fx, &bearer(sales, "sales"), Some(interpreter), &[visit]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -399,7 +386,6 @@ async fn batch_refuses_a_blocked_interpreter_and_a_caller_without_rights() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A patient manager without the patient cannot change its appointments.
     let stranger = seed_user(&fx.pool, &format!("{}-x", fx.tag), "patient_manager").await;
     let (status, body) = assign_batch(
         &fx,
@@ -503,10 +489,8 @@ async fn readiness_needs_an_interpreter_on_every_open_medical_appointment() {
 
     let first = seed_visit(&fx, fx.order_id, "medical", day(12), "09:00", "10:00").await;
     let second = seed_visit(&fx, fx.order_id, "medical", day(13), "09:00", "10:00").await;
-    // A transfer without an interpreter does not hold the plan.
     seed_visit(&fx, fx.order_id, "non_medical", day(13), "11:00", "12:00").await;
 
-    // One booked visit out of two is not enough any more.
     let (status, body) = assign_batch(&fx, &fx.pm, Some(interpreter), &[first]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let planning = readiness(&fx).await;
@@ -530,7 +514,6 @@ async fn readiness_needs_an_interpreter_on_every_open_medical_appointment() {
     assert_eq!(planning["interpreter_confirmation_ready"], false);
     assert_eq!(planning["interpreter_unconfirmed"], 2);
 
-    // Accepting one booking leaves the other one open.
     sqlx::query("UPDATE appointments SET interpreter_response = 'accepted' WHERE id = $1")
         .bind(first)
         .execute(&fx.pool)
@@ -547,7 +530,6 @@ async fn readiness_needs_an_interpreter_on_every_open_medical_appointment() {
         .unwrap();
     assert_eq!(readiness(&fx).await["interpreter_confirmation_ready"], true);
 
-    // A declined booking counts as missing again.
     sqlx::query("UPDATE appointments SET interpreter_response = 'declined' WHERE id = $1")
         .bind(second)
         .execute(&fx.pool)
@@ -572,7 +554,6 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
     let visit = seed_visit(&fx, fx.order_id, "medical", day(-1), "09:00", "10:00").await;
     let second = seed_visit(&fx, fx.order_id, "medical", day(-1), "11:00", "12:00").await;
 
-    // Only the CEO themselves appears in the interpreter picker and suggestions.
     let (status, ceo_meta) = json_request(
         &fx.app,
         "GET",
@@ -645,7 +626,6 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
             .any(|item| item["interpreter_id"] == ceo_id.to_string())
     );
 
-    // PM and Teamlead cannot assign CEO; CEO cannot assign another CEO.
     let (status, _) = assign_batch(&fx, &fx.pm, Some(ceo_id), &[visit]).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = assign_batch(&fx, &teamlead_bearer, Some(ceo_id), &[visit]).await;
@@ -653,7 +633,6 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
     let (status, _) = assign_batch(&fx, &ceo_bearer, Some(other_ceo_id), &[visit]).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // CEO self-assignment on the order batch immediately marks the booking accepted.
     let (status, body) = assign_batch(&fx, &ceo_bearer, Some(ceo_id), &[visit]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(interpreter_of(&fx, visit).await, Some(ceo_id));
@@ -665,7 +644,6 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
             .unwrap();
     assert_eq!(response.as_deref(), Some("accepted"));
 
-    // Single-appointment endpoint also accepts CEO self-assignment and auto-accepts.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -683,8 +661,6 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
             .unwrap();
     assert_eq!(second_response.as_deref(), Some("accepted"));
 
-    // CEO booked as interpreter can submit a visit report, edit it while
-    // pending, and approve it directly; editing after approval is refused.
     let (status, report) = json_request(
         &fx.app,
         "POST",
@@ -747,8 +723,6 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{edit_after_approve}");
 
-    // Team lead can also edit their own pending report, but still cannot
-    // self-approve it (4-eyes separation stays enforced for non-CEO roles).
     let (status, body) = assign_batch(&fx, &teamlead_bearer, Some(teamlead_id), &[second]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
@@ -814,8 +788,6 @@ async fn a_planner_keeps_the_ceo_on_visits_the_ceo_already_holds() {
     let (status, body) = assign_batch(&fx, &ceo_bearer, Some(ceo_id), &[held]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The day sheet sends the booked interpreter again: the planner's save
-    // of a day the CEO is booked on passes and changes nothing.
     let (status, body) = assign_batch(&fx, &fx.pm, Some(ceo_id), &[held]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(interpreter_of(&fx, held).await, Some(ceo_id));
@@ -827,8 +799,6 @@ async fn a_planner_keeps_the_ceo_on_visits_the_ceo_already_holds() {
             .unwrap();
     assert_eq!(response.as_deref(), Some("accepted"));
 
-    // A visit the CEO does not hold is still the CEO's to take: refused by
-    // name, and the whole save changes nothing.
     let (status, body) = assign_batch(&fx, &fx.pm, Some(ceo_id), &[held, free]).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["failures"].as_array().unwrap().len(), 1, "{body}");
@@ -836,7 +806,6 @@ async fn a_planner_keeps_the_ceo_on_visits_the_ceo_already_holds() {
     assert_eq!(body["failures"][0]["appointment_id"], json!(free));
     assert_eq!(interpreter_of(&fx, free).await, None);
 
-    // The single-visit endpoint follows the same rule.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -888,8 +857,6 @@ async fn approval_needs_the_hours_the_reviewer_saw_and_a_reversed_report_is_file
     assert_eq!(status, StatusCode::CREATED, "{report}");
     let first_id = report["id"].as_str().unwrap().to_string();
 
-    // The interpreter corrects the hours while the reviewer still looks at
-    // the first ones: the approval of hours nobody saw is refused.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -927,8 +894,6 @@ async fn approval_needs_the_hours_the_reviewer_saw_and_a_reversed_report_is_file
     .await;
     assert_eq!(status, StatusCode::OK, "{approved}");
 
-    // The billing of the approved report is reversed: it no longer counts
-    // as the visit's report, so the interpreter files a new one.
     sqlx::query(
         r#"UPDATE interpreter_reports
            SET billing_reversed_at = now(),
@@ -962,8 +927,6 @@ async fn approval_needs_the_hours_the_reviewer_saw_and_a_reversed_report_is_file
     assert_eq!(kept_status, "approved");
 }
 
-/// The suggestions of one visit, by interpreter, in the order the server
-/// ranks them.
 async fn suggestion_ranks(fx: &Fixture, visit: Uuid) -> Vec<(String, bool)> {
     let (status, body) = json_request(
         &fx.app,
@@ -986,8 +949,6 @@ async fn suggestion_ranks(fx: &Fixture, visit: Uuid) -> Vec<(String, bool)> {
         .collect()
 }
 
-// QA T2-05: whoever declined the visit is never the recommendation, also
-// after the visit went to someone else; taking it back clears the mark.
 #[tokio::test]
 async fn an_interpreter_who_declined_the_visit_is_ranked_last() {
     let Some(fx) = fixture().await else {
@@ -995,8 +956,6 @@ async fn an_interpreter_who_declined_the_visit_is_ranked_last() {
     };
     let declining = seed_user(&fx.pool, &format!("{}-a", fx.tag), "interpreter").await;
     let other = seed_user(&fx.pool, &format!("{}-b", fx.tag), "interpreter").await;
-    // The declining interpreter worked with the patient before: without the
-    // decline he would lead the list.
     let earlier = seed_visit(&fx, fx.order_id, "medical", day(-10), "09:00", "10:00").await;
     sqlx::query(
         "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'accepted', status = 'completed' WHERE id = $1",
@@ -1019,7 +978,6 @@ async fn an_interpreter_who_declined_the_visit_is_ranked_last() {
         "{ranks:?}"
     );
 
-    // Booked and declined: last, marked.
     sqlx::query(
         "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'declined' WHERE id = $1",
     )
@@ -1036,7 +994,6 @@ async fn an_interpreter_who_declined_the_visit_is_ranked_last() {
     );
     assert!(!ranks[position(&ranks, other)].1);
 
-    // Given to another interpreter since: the logged decline still counts.
     sqlx::query(
         r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
            VALUES ($1, 'interpreter_response', 'appointment', $2,
@@ -1063,7 +1020,6 @@ async fn an_interpreter_who_declined_the_visit_is_ranked_last() {
         "{ranks:?}"
     );
 
-    // Taking the booking back clears the mark.
     sqlx::query(
         "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'accepted' WHERE id = $1",
     )

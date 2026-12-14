@@ -1,18 +1,3 @@
-//! Notices to the patient's portal logins about their invoices (owner
-//! 2026-11-10: the patient is told about every event that concerns them): an
-//! invoice was issued, a payment was recorded on it, a credit note was issued
-//! for it.
-//!
-//! The invoice's portal switches decide: a hidden invoice — or a credit note
-//! not shown in the portal — notifies nobody, hidden amounts leave the amount
-//! out of the text and of `params`. Title and text are stored in the
-//! language every stored patient notice uses (`crate::patient_notice_language`:
-//! the login's language, else the patient's, else English), so the portal
-//! can show them as they are;
-//! `params` carries the facts and the notice links to the invoice
-//! (`entity_type = 'invoice'`). A notice never fails the money action it
-//! follows: an error is logged.
-
 use rust_decimal::Decimal;
 use serde_json::json;
 use sqlx::Row;
@@ -24,10 +9,8 @@ pub(super) const KIND_INVOICE_ISSUED: &str = "invoice_issued";
 pub(super) const KIND_PAYMENT_RECORDED: &str = "invoice_payment_recorded";
 pub(super) const KIND_CREDIT_NOTE_ISSUED: &str = "invoice_credit_note_issued";
 
-/// What happened to the invoice.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PatientInvoiceNotice {
-    /// The draft was released: the invoice is in the portal now.
     Issued,
     PaymentRecorded {
         amount_gross: Decimal,
@@ -48,9 +31,6 @@ impl PatientInvoiceNotice {
     }
 }
 
-/// Title and text of a notice in `language` (`ru`, `uk`, `en`, else German).
-/// `amount` is the formatted amount, `None` when amounts are hidden from the
-/// patient.
 fn notice_text(
     notice: PatientInvoiceNotice,
     language: &str,
@@ -165,8 +145,6 @@ fn notice_text(
     }
 }
 
-/// Title and text of a notice in every language of the stored patient
-/// notices: `(title, body)`.
 fn notice_texts(
     notice: PatientInvoiceNotice,
     number: &str,
@@ -185,9 +163,6 @@ fn notice_texts(
     )
 }
 
-/// Tells the patient's portal logins about `notice`, unless the invoice (or
-/// the credit note) is hidden from the portal. Called after the commit of the
-/// action; never fails it.
 pub(super) async fn notify_patient(
     state: &AppState,
     invoice_id: Uuid,
@@ -217,8 +192,6 @@ async fn try_notify_patient(
     else {
         return Ok(());
     };
-    // The portal lists issued invoices the patient may see; a draft and a
-    // hidden invoice are not there, so nothing points at them.
     let status = row.try_get::<String, _>("status").unwrap_or_default();
     if !row.try_get::<bool, _>("portal_visible").unwrap_or(false)
         || !row.try_get::<bool, _>("released").unwrap_or(false)
@@ -260,9 +233,6 @@ async fn try_notify_patient(
     };
     let amount_text = amounts_visible
         .then(|| super::format_invoice_pdf_money(&amount_gross.to_string(), &currency));
-    // Worded per login by the rule every patient notice follows
-    // (`crate::patient_notice_language`): the login's language, else the
-    // patient's, else English.
     let (title, body) = notice_texts(notice, &number, amount_text.as_deref());
     let params = if amounts_visible {
         json!({
@@ -341,7 +311,6 @@ mod tests {
             body,
             "Wir haben eine Zahlung über 300,00 € zur Rechnung INV-1 erhalten."
         );
-        // An unknown language reads German, like the invoice.
         assert_eq!(
             notice_text(notice, "fr", "INV-1", None).0,
             "Zahlung eingegangen"
@@ -378,7 +347,6 @@ mod tests {
                 );
             }
         }
-        // Every language of the shared rule has its wording.
         let (title, body) = notice_texts(notices[1], "INV-7", Some("40,00 €"));
         assert_eq!(title.de, "Zahlung eingegangen");
         assert_eq!(title.ru, "Оплата получена");

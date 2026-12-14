@@ -17,7 +17,6 @@ const txDe = (_ru: string, de: string) => de;
 
 type AnyProps = { id?: string; children?: ReactNode; onChange?: (event: { target: { value: string } }) => void };
 
-/** The element with this id in the notice's own tree (the notice has no hooks). */
 function findById(node: ReactNode, id: string): ReactElement<AnyProps> | null {
   if (Array.isArray(node)) {
     for (const child of node) {

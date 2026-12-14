@@ -15,11 +15,6 @@ type PortalRequestPillProps = {
   lang: "ru" | "de";
 };
 
-/**
- * «Новый запрос» in a collapsed list row (owner 2026-12-10): the open portal
- * requests of the patient or lead, the oldest first; the chip opens the place
- * where staff handle the oldest one.
- */
 export function PortalRequestPill({ requests, subject, role, lang }: PortalRequestPillProps) {
   if (!requests || requests.length === 0) return null;
   const oldest = requests[0];

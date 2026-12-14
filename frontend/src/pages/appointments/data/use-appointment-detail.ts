@@ -136,7 +136,6 @@ export function appointmentDetailReducer(
   };
 }
 
-/** Empty rows for a resource group, as its state field patch. */
 const EMPTY_DETAIL_RESOURCE_PATCH: Record<
   AppointmentDetailResourceGroup,
   () => Partial<AppointmentDetailState>
@@ -149,10 +148,6 @@ const EMPTY_DETAIL_RESOURCE_PATCH: Record<
   communications: () => ({ detailCommunications: [] }),
 };
 
-/**
- * Start of a detail (re)load for a new resource key: no resource group
- * counts as loaded, attempted or in flight any more.
- */
 export function beginAppointmentDetailLoad(): Partial<AppointmentDetailState> {
   return {
     detailLoading: true,
@@ -163,16 +158,6 @@ export function beginAppointmentDetailLoad(): Partial<AppointmentDetailState> {
   };
 }
 
-/**
- * `GET /appointments/{id}` answered for `resourceKey`. The resource groups
- * for the same key are requested in parallel and may already have settled
- * (a refresh bumps the key while the previous detail is still shown), so
- * only groups not loaded for `resourceKey` are cleared: they still hold the
- * previous key's rows. Clearing everything here wiped a just-approved
- * report or a just-added checklist item until the page was reloaded,
- * because their groups already counted as loaded and were not requested
- * again.
- */
 export function applyLoadedAppointmentDetail(
   current: AppointmentDetailState,
   loaded: {
@@ -185,7 +170,6 @@ export function applyLoadedAppointmentDetail(
   const patch: Partial<AppointmentDetailState> = {
     detail: loaded.detail,
     detailAssignments: loaded.assignments,
-    // Keep an extended-resource error that already arrived for this load.
     detailError: loaded.assignmentsError || current.detailError,
     detailLoading: false,
   };
@@ -197,7 +181,6 @@ export function applyLoadedAppointmentDetail(
   return patch;
 }
 
-/** The resource groups in `groups` were requested for `resourceKey`. */
 export function markAppointmentDetailResourceGroupsRequested(
   current: AppointmentDetailState,
   groups: AppointmentDetailResourceGroup[],
@@ -258,10 +241,6 @@ export function settleAppointmentDetailResourceResults(
   return { detailPatch, firstErrorMessage, loadedGroups };
 }
 
-/**
- * Store a settled resource request for `resourceKey`: the fulfilled groups
- * count as loaded for that key and no requested group stays in flight.
- */
 export function applyAppointmentDetailResourceSettlement(
   current: AppointmentDetailState,
   pendingGroups: AppointmentDetailResourceGroup[],
@@ -298,8 +277,6 @@ export function useAppointmentDetail({
   permissions,
 }: UseAppointmentDetailOptions) {
   const { appointmentText } = useAppointmentLabels();
-  // The team lead reads his team's visits without being a curator: the curators
-  // request only answered 403 in the console (QA 2026-11-12, B S3-9).
   const readsCurators = useAuth().user?.role !== "teamlead_interpreter";
   const { settleAppointmentDetailResourceResults } = useLanguageHelpers();
   const [detailState, dispatchDetailState] = useReducer(
@@ -322,7 +299,7 @@ export function useAppointmentDetail({
     detailServices,
     detailCommunications,
   } = detailState;
-  const detailResourceRequestKeysRef = useRef(createDetailResourceKeyState());
+  const detailResourceRequestKeysRef = useRef<Record<AppointmentDetailResourceGroup, string> | null>(null);
   const detailResourceRequestGenerationRef = useRef(0);
   const setDetailError = useCallback(
     (nextValue: SetStateAction<string>) => {
@@ -438,8 +415,6 @@ export function useAppointmentDetail({
               `/patients/${appointmentDetail.patient_id}/assignments`,
             );
           } catch (assignmentsFailure) {
-            // A team lead opens the appointments of his team without being
-            // assigned to the patient: no curators to show, not a failure.
             if (!(assignmentsFailure instanceof ApiRequestError && assignmentsFailure.status === 403)) {
               assignmentsError = appointmentText(
                 "appointments_failed_to_load_extended_appointment_data",
@@ -487,10 +462,6 @@ export function useAppointmentDetail({
     selectedId,
   ]);
 
-  // On a refresh `detail` still holds the previous load when the key changes,
-  // so the groups for the new key are requested alongside
-  // `GET /appointments/{id}` and can settle first (see
-  // `applyLoadedAppointmentDetail`).
   useEffect(() => {
     if (
       !selectedId ||
@@ -503,9 +474,14 @@ export function useAppointmentDetail({
       return;
     }
 
+    const requestKeys =
+      detailResourceRequestKeysRef.current ?? createDetailResourceKeyState();
+    if (!detailResourceRequestKeysRef.current) {
+      detailResourceRequestKeysRef.current = requestKeys;
+    }
     const pendingGroups = selectUnattemptedAppointmentDetailResourceGroups(
       missingDetailResourceGroups,
-      detailResourceRequestKeysRef.current,
+      requestKeys,
       currentDetailResourceKey,
     );
     if (pendingGroups.length === 0) {
@@ -515,9 +491,11 @@ export function useAppointmentDetail({
     function loadExtendedDetailResources() {
       const requestGeneration =
         detailResourceRequestGenerationRef.current;
+      const nextRequestKeys = { ...requestKeys };
       for (const group of pendingGroups) {
-        detailResourceRequestKeysRef.current[group] = currentDetailResourceKey;
+        nextRequestKeys[group] = currentDetailResourceKey;
       }
+      detailResourceRequestKeysRef.current = nextRequestKeys;
       dispatchDetailState((current) =>
         markAppointmentDetailResourceGroupsRequested(
           current,
@@ -541,7 +519,7 @@ export function useAppointmentDetail({
         }
         const requestStillCurrent = pendingGroups.some(
           (group) =>
-            detailResourceRequestKeysRef.current[group] ===
+            detailResourceRequestKeysRef.current?.[group] ===
             currentDetailResourceKey,
         );
         if (!requestStillCurrent) {
@@ -593,10 +571,6 @@ export function useAppointmentDetail({
   };
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   settleAppointmentDetailResourceResults,
 };

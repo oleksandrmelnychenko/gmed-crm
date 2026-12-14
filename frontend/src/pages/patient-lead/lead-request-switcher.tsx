@@ -8,13 +8,6 @@ import type { LeadRequest } from "./lead-request-api";
 import type { AutosaveFlush } from "./lead-request-parts";
 import { actsAsVormund, type LeadRequestText } from "./lead-request-text";
 
-/**
- * Flushes any registered autosave handlers of the current request before
- * switching to another family member's request. Valid edits are persisted,
- * while an incomplete, held, or rejected draft never traps the user on the
- * current request. Returns `false` if no switch should occur (same request or
- * superseded by a newer click).
- */
 export async function flushAndSwitchRequest({
   fromLeadId,
   toLeadId,
@@ -46,7 +39,6 @@ function personInitials(name: string): string {
   );
 }
 
-/** Full display name of the person a lead request belongs to. */
 export function requestPersonName(request: Pick<LeadRequest, "personal_data">): string {
   return [request.personal_data.first_name, request.personal_data.last_name]
     .map((part) => part?.trim())
@@ -54,7 +46,6 @@ export function requestPersonName(request: Pick<LeadRequest, "personal_data">): 
     .join(" ");
 }
 
-/** Role badge text explaining whether a request is the login's own or for a child / represented person. */
 export function requestRoleLabel(
   request: Pick<LeadRequest, "access_kind" | "minor" | "representation">,
   text: LeadRequestText,
@@ -68,7 +59,6 @@ export function requestRoleLabel(
   return text.requestSwitcher.roleOwn;
 }
 
-/** Contextual heading for the multi-request switcher bar. */
 export function requestSwitcherHeading(
   requests: readonly Pick<LeadRequest, "access_kind" | "minor" | "representation">[],
   text: LeadRequestText,
@@ -88,13 +78,6 @@ export function requestSwitcherHeading(
   return text.requestSwitcher.headingGeneric;
 }
 
-/**
- * Prominent 1-click switcher for family / multi-request logins in the Lead Cabinet
- * (e.g. a parent's own request alongside one or more minor children's requests).
- *
- * Preserves `role="tablist"` / `role="tab"` with the person's exact name as
- * accessible `aria-label` while clearly distinguishing own vs child requests.
- */
 export function LeadRequestSwitcher({
   requests,
   selectedLeadId,

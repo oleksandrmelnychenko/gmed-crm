@@ -1,26 +1,12 @@
 import { apiFetch } from "@/lib/api";
 import { uiText, type Lang } from "@/lib/i18n";
 
-/**
- * Reader for the chat's former end-to-end encryption.
- *
- * End-to-end encryption was given up by the owner's decision of 2026-10-07:
- * messages and attachments are now encrypted at rest with the server's keys
- * and are readable on every device right after login. This module only opens
- * old end-to-end messages in a browser that still holds the device key it
- * created at the time, so the chat can hand them back to the server once
- * (see `pages/chat/model/e2e-rescue.ts`). It never creates or registers a
- * device key and cannot encrypt anything.
- */
-
 export const CHAT_E2E_ALGORITHM = "p256-hkdf-aes256gcm-v1";
 
-/** List preview of an old end-to-end message while it is being opened. */
 export function chatE2EPreviewText(lang?: Lang) {
   return uiText("chat_e2e_preview", lang);
 }
 
-/** Placeholder for an old end-to-end message this browser cannot open. */
 export function chatE2EUnavailableText(lang?: Lang) {
   return uiText("chat_e2e_unavailable", lang);
 }
@@ -106,7 +92,6 @@ function transactionComplete(transaction: IDBTransaction) {
 async function openKeyDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return null;
   const request = indexedDB.open(KEY_DATABASE_NAME, KEY_DATABASE_VERSION);
-  // Same schema as the end-to-end chat used, so existing device keys open.
   request.onupgradeneeded = () => {
     const database = request.result;
     if (!database.objectStoreNames.contains(KEY_STORE)) {
@@ -212,11 +197,6 @@ async function deriveDecryptionKey(
   const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, [
     "deriveKey",
   ]);
-  // Per-message key (derived with this message's unique 16-byte salt). Making
-  // it extractable allows handing ONLY this single message's K_msg to the
-  // server during legacy rescue so the server cryptographically verifies the
-  // AES-GCM tag before replacing e2e_ciphertext, without ever exposing the
-  // user's ECDH private key or any other message's key.
   return crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt: toBufferSource(salt), info: HKDF_INFO },
     hkdfKey,
@@ -277,11 +257,6 @@ async function validateMessageKeyEnvelope(envelope: MessageKeyEnvelope, expected
   return envelope;
 }
 
-/**
- * Looks up the public half of a device key that was registered for `userId`.
- * Historical keys are immutable, so a lookup by fingerprint is all an old
- * message needs. Returns null when the server has no such key.
- */
 export async function fetchMessageKeyByFingerprint(
   userId: string,
   fingerprint: string,
@@ -325,8 +300,6 @@ async function importLegacyMessageKeysOnce(ownerUserId: string) {
     try {
       if (!legacy || legacy.fingerprint !== fingerprint || legacy.algorithm !== CHAT_E2E_ALGORITHM ||
           await fingerprintPublicKey(base64ToBytes(legacy.publicKey)) !== fingerprint) continue;
-      // The first key ring was not bound to an account: import a key only
-      // when the server registered it for this account.
       const registered = await fetchMessageKeyByFingerprint(ownerUserId, fingerprint);
       if (!registered || registered.public_key !== legacy.publicKey) continue;
       await storeMessageKey({
@@ -339,7 +312,6 @@ async function importLegacyMessageKeysOnce(ownerUserId: string) {
       });
       delete remaining[fingerprint];
     } catch (error) {
-      // Keep the only copy when verification or durable storage fails.
       importError = error;
     }
   }
@@ -349,16 +321,11 @@ async function importLegacyMessageKeysOnce(ownerUserId: string) {
       else localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ ...ring, keys: remaining }));
     }
   } catch {
-    // Imported copies are already durable; cleanup is retried on the next import.
+    void 0;
   }
   if (importError) throw importError;
 }
 
-/**
- * Moves device keys of the first chat version from local storage into the
- * protected key store, so their old messages can still be opened. Runs once
- * per account and page session; a failed import is retried on the next call.
- */
 export function importLegacyMessageKeys(ownerUserId: string) {
   if (!ownerUserId) return Promise.resolve();
   const pending = legacyImports.get(ownerUserId);
@@ -371,7 +338,6 @@ export function importLegacyMessageKeys(ownerUserId: string) {
   return promise;
 }
 
-/** The private device key this browser holds for an old message, if any. */
 export async function getLocalMessageKey(ownerUserId: string, fingerprint: string | null | undefined) {
   if (!ownerUserId || !fingerprint) return null;
   return getStoredKey(ownerUserId, fingerprint);

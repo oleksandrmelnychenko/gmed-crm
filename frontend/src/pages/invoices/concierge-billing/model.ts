@@ -1,8 +1,3 @@
-/**
- * Billing work list of concierge services ready to bill (owner 2026-11-12,
- * decision 8): `GET /concierge-billing-queue`. Read only; Billing bills a
- * service from the patient's billing tab.
- */
 export type ConciergeBillingQueueItem = {
   id: string;
   patient_id: string;
@@ -17,22 +12,13 @@ export type ConciergeBillingQueueItem = {
   completed_at: string | null;
   quantity: string;
   unit_price: string | null;
-  /** quantity × unit price; null when the service has no sale price. */
   sale_price: string | null;
   currency: string;
-  /** A live draft of the billing tab already bills the service (F-C8). */
   draft_invoice_id?: string | null;
-  /** A live invoice re-bills a receipt of the service at cost (QA D-02). */
   receipt_invoice_id?: string | null;
   receipt_invoice_number?: string | null;
 };
 
-/**
- * What the queue row offers (screens QA 2026-11-12, F-C8): a service without
- * a sale price is set on the service first (the billing tab does not offer
- * it), one on a draft opens that draft, the rest is billed on the patient's
- * billing tab.
- */
 export type ConciergeQueueAction =
   | { kind: "set_price"; href: string }
   | { kind: "open_draft"; href: string }
@@ -40,7 +26,6 @@ export type ConciergeQueueAction =
   | { kind: "bill"; href: string };
 
 export function conciergeQueueAction(item: ConciergeBillingQueueItem): ConciergeQueueAction {
-  // One billing path per concierge cost: its receipt is already re-billed.
   if (item.receipt_invoice_id) {
     return {
       kind: "billed_by_receipt",
@@ -55,7 +40,6 @@ export function conciergeQueueAction(item: ConciergeBillingQueueItem): Concierge
   return { kind: "bill", href: patientBillingHref(item.patient_id) };
 }
 
-/** The service on the Services page, where its sale price is set. */
 export function conciergeServiceHref(serviceId: string): string {
   return `/services?service=${encodeURIComponent(serviceId)}`;
 }
@@ -66,7 +50,6 @@ export type ConciergeBillingQueue = {
   truncated: boolean;
 };
 
-/** Roles the server answers (Billing, CEO, CEO assistant, PM for own patients). */
 const QUEUE_ROLES = new Set(["billing", "ceo", "ceo_assistant", "patient_manager"]);
 
 export function canReadConciergeBillingQueue(role: string | null | undefined): boolean {
@@ -81,7 +64,6 @@ export function patientLabel(item: Pick<ConciergeBillingQueueItem, "patient_name
 
 export type ConciergeQueuePatientOption = { id: string; label: string };
 
-/** The patients of the list for the filter, sorted by label, each once. */
 export function conciergeQueuePatients(items: ConciergeBillingQueueItem[]): ConciergeQueuePatientOption[] {
   const byId = new Map<string, string>();
   for (const item of items) {
@@ -92,7 +74,6 @@ export function conciergeQueuePatients(items: ConciergeBillingQueueItem[]): Conc
     .sort((left, right) => left.label.localeCompare(right.label, "de"));
 }
 
-/** Keeps the initial unfiltered patient dropdown populated while adding any patient loaded by server filter. */
 export function mergeConciergeQueuePatients(
   base: readonly ConciergeQueuePatientOption[],
   extra: readonly ConciergeQueuePatientOption[],
@@ -111,12 +92,10 @@ export function filterConciergeQueue(items: ConciergeBillingQueueItem[], patient
   return patientId ? items.filter((item) => item.patient_id === patientId) : items;
 }
 
-/** Where Billing bills the service: the patient's billing tab. */
 export function patientBillingHref(patientId: string): string {
   return `/patients/${encodeURIComponent(patientId)}?tab=billing`;
 }
 
-/** Badge text of the tab: nothing for 0, «99+» above 99. */
 export function conciergeQueueBadge(count: number): string | null {
   if (!Number.isFinite(count) || count <= 0) return null;
   return count > 99 ? "99+" : String(Math.floor(count));

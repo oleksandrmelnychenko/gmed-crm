@@ -35,7 +35,6 @@ const bindingGroupIcons: Record<BindingGroup, LucideIcon> = {
 
 let serviceLineKeySequence = 0;
 
-/** Stable client-side key: index keys lose input state when a middle row is removed. */
 function nextServiceLineKey(): string {
   serviceLineKeySequence += 1;
   return `line-${serviceLineKeySequence}`;
@@ -496,7 +495,6 @@ export function DocumentTemplateBindingFields({
   bindings: DocumentBindingForm;
   lang: "de" | "ru";
   templateId: string;
-  /** The patient the document is generated for (uploads of the due-diligence form). */
   patientId?: string | null;
   useOrderServices?: boolean;
   onChange: (key: string, value: string) => void;

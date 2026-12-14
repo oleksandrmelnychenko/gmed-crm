@@ -1,10 +1,5 @@
 import { asLeadCabinetLang } from "./lead-request-text";
 
-// Owner tasks 2026-10-29 (TASK-46F1, TASK-CD80): the start date is asked as the wished date,
-// the services are «Дополнительная поддержка» with a description each, the general comment
-// is «Индивидуальные пожелания». The descriptions are the website's «Подробнее» texts
-// (gmed-web-site, appointment.newPatient.services.*Details); the website has none for the
-// interpreter, the translation and the visa, so those are written in the same style.
 const TEXT = {
   ru: {
     period: "Предпочитаемая дата начала обследования и/или лечения?", from: "Дата",

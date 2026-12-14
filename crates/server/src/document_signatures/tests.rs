@@ -40,7 +40,6 @@ fn consent_documents_require_only_the_patient_side_signature() {
         "privacy_consents",
         "consent_data_release_child",
         "consent_data_release_single",
-        // The lead's patient form: a declaration of the client alone.
         "lead_self_disclosure",
     ] {
         assert_eq!(
@@ -53,7 +52,6 @@ fn consent_documents_require_only_the_patient_side_signature() {
         signer_policy_for_parts(None, None, "lead_self_disclosure"),
         SignerPolicy::ClientOnly
     );
-    // Inside the lead's package the contract still needs GMED as well.
     assert_eq!(
         SignerPolicy::combine([SignerPolicy::BothParties, SignerPolicy::ClientOnly]),
         Ok(SignerPolicy::BothParties)
@@ -112,13 +110,10 @@ fn cost_coverage_is_signed_by_the_payer_and_gmed() {
         SignerPolicy::PayerAndAgency.validate(&both),
         Err("payer_and_agency_required")
     );
-    // The declaration is the payer's: the patient side does not sign it.
     assert_eq!(
         SignerPolicy::PayerAndAgency.validate(&[client.clone(), payer.clone(), agency.clone()]),
         Err("payer_and_agency_required")
     );
-    // Everybody invited reads the whole PDF: nothing of the patient side and
-    // no other document goes out with it (owner rule 2026-10-06, QA 2026-10-31).
     for other in [
         SignerPolicy::BothParties,
         SignerPolicy::ClientOnly,
@@ -135,8 +130,6 @@ fn cost_coverage_is_signed_by_the_payer_and_gmed() {
         SignerPolicy::combine([SignerPolicy::PayerAndAgency]),
         Ok(SignerPolicy::PayerAndAgency)
     );
-    // A consent is never signed by the payer, nor any other document that is
-    // not the payer's.
     assert_eq!(
         SignerPolicy::ClientOnly.validate(&[client.clone(), payer.clone()]),
         Err("patient_signature_only")
@@ -148,7 +141,6 @@ fn cost_coverage_is_signed_by_the_payer_and_gmed() {
             "{policy:?}"
         );
     }
-    // The payer signs before GMED, like the client.
     let entries = provider::signature_entries(&[agency, payer]);
     assert_eq!(entries[0]["sequence"], 2);
     assert_eq!(entries[1]["sequence"], 1);
@@ -166,7 +158,6 @@ fn the_payers_package_is_signed_by_the_payer_and_gmed_only() {
             SignerPolicy::PayerPackage,
             "{template}"
         );
-        // An uploaded copy is recognised by its type as well.
         assert_eq!(
             signer_policy_for_parts(None, None, template),
             SignerPolicy::PayerPackage
@@ -189,7 +180,6 @@ fn the_payers_package_is_signed_by_the_payer_and_gmed_only() {
         SignerPolicy::PayerPackage.validate(&[payer.clone(), agency.clone()]),
         Ok(())
     );
-    // Never the patient side: the self-disclosure holds the payer's ID data.
     for signers in [
         vec![payer.clone(), agency.clone(), client.clone()],
         vec![payer.clone(), agency.clone(), minor],
@@ -202,8 +192,6 @@ fn the_payers_package_is_signed_by_the_payer_and_gmed_only() {
             Err("payer_package_signers_required")
         );
     }
-    // With the Kostenübernahmeerklärung the package stays the payer's; with
-    // any other document it cannot be one PDF.
     assert_eq!(
         SignerPolicy::combine([SignerPolicy::PayerPackage, SignerPolicy::PayerAndAgency]),
         Ok(SignerPolicy::PayerPackage)
@@ -658,7 +646,6 @@ async fn rejected_authentication_refreshes_the_token_without_replaying_creation(
     }
 }
 
-// Opt in explicitly; unlike legacy suites, this never silently passes without PostgreSQL.
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_ADMIN_URL pointing to an isolated test PostgreSQL server"]
 async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
@@ -679,10 +666,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
         .connect_with(options.database(&database))
         .await
         .unwrap();
-    // Old seeded invoices have lines absent from their seeded quotes. The
-    // 20260819113000 billing backfill rejects that unrelated demo history.
-    // Build the full schema, but detach these fixture-only quote links before
-    // that migration. No migration SQL or application database is changed.
     let mut before_billing = sqlx::migrate!("../../migrations");
     before_billing.migrations = std::borrow::Cow::Owned(
         before_billing
@@ -701,8 +684,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    // Production migrations disable bootstrap accounts. This isolated fixture
-    // authenticates that CEO and must explicitly activate its notice recipient.
     sqlx::query("UPDATE users SET is_active=true WHERE id=$1")
         .bind(actor)
         .execute(&pool)
@@ -837,8 +818,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
         assert_signature_file_protected(&app, &pool, source_id).await;
         let before_count = mock.creates.load(Ordering::SeqCst);
         if matches!(scenario, "live" | "demo") {
-            // Partial client signature: notify immediately, before GMED signs,
-            // while keeping the document legally unsigned (especially DEMO).
             mock.value.lock().unwrap()["signatures"][0]["status_code"] = json!("SIGNED");
             for _ in 0..2 {
                 sqlx::query(
@@ -850,8 +829,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
                 .unwrap();
                 assert!(poll_one(&state, Some(request_id)).await.unwrap());
             }
-            // A poll that learns nothing new backs off (up to an hour after
-            // three unchanged hours) and leaves `updated_at` alone.
             sqlx::query("UPDATE document_signature_requests SET next_poll_at=now(), updated_at=now()-interval '3 hours' WHERE id=$1")
                 .bind(request_id)
                 .execute(&pool)
@@ -936,8 +913,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
             remote["document_id"] = json!(Uuid::new_v4());
         }
         if scenario == "live" {
-            // A 429 during reconciliation must retain the active request,
-            // unlike a 429 that rejects its initial creation.
             mock.auth_status.store(429, Ordering::SeqCst);
             assert!(poll_one(&state, Some(request_id)).await.unwrap());
             let limited = sqlx::query(
@@ -1003,8 +978,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
                 .oneshot(delete_file_request(source_id))
                 .await
                 .unwrap();
-            // A document that was sent to the provider is delivery evidence
-            // and stays, even when nobody signed it.
             assert_eq!(
                 deleted.status(),
                 StatusCode::CONFLICT,
@@ -1048,8 +1021,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
             assert!(summary.get("evidence").is_none());
         }
         if demo {
-            // A new request on a DEMO result must take precedence over its old
-            // completed request, which is also part of this document's history.
             let newer = Uuid::new_v4();
             sqlx::query("INSERT INTO document_signature_requests(id,source_document_id,requested_by,source_sha256,source_context,signers,provider_account,test_mode,status,created_at) SELECT $2,$3,requested_by,source_sha256,source_context,signers,provider_account,test_mode,'pending',created_at + interval '1 second' FROM document_signature_requests WHERE id=$1")
                 .bind(request_id).bind(newer).bind(document_id).execute(&pool).await.unwrap();
@@ -1187,7 +1158,6 @@ async fn postgres_end_to_end_archival_retry_acl_versions_and_demo() {
             .unwrap();
         assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
     }
-    // Connection configuration is encrypted, admin-only, and cannot strand active requests.
     verify_review_package_and_manager_acknowledgement(&pool, &auth, &mut created_keys).await;
     onboarding_tests::verify_initial_manifest_and_paper_opt_in(
         &pool,
@@ -1363,7 +1333,6 @@ async fn verify_partial_notification_acl(
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].0, manager);
     tx.rollback().await.unwrap();
-    // Transaction rollback cannot leave a bell notice without its evidence.
     let mut tx = pool.begin().await.unwrap();
     let notices = progress::notify_client_signatures(state, &mut tx, &row, &signers(), &evidence)
         .await
@@ -1457,8 +1426,6 @@ async fn verify_review_package_and_manager_acknowledgement(
             .body(Body::from(body.to_string()))
             .unwrap()
     };
-    // The informational document itself is never sent for signature; its state
-    // says so, so the client shows the reason instead of a composer.
     let info_state = app
         .clone()
         .oneshot(
@@ -1588,7 +1555,6 @@ async fn verify_review_package_and_manager_acknowledgement(
             .status(),
         StatusCode::FORBIDDEN
     );
-    // If PUT timed out without recipients, reconciliation must not invite twice.
     sqlx::query("UPDATE document_signature_attachments SET stage='inviting' WHERE request_id=$1")
         .bind(request_id)
         .execute(pool)
@@ -1739,7 +1705,6 @@ async fn verify_signer_defaults(state: &AppState, auth: &AuthUser) {
         .unwrap();
     assert_eq!(suggested[0].email, "erika@example.org");
     assert_eq!(serde_json::to_value(&suggested[1]).unwrap(), agency);
-    // Even when an individual document is shared, the patient profile must not leak.
     let denied = defaults::suggested(state, &manager, &source, SignerPolicy::Flexible)
         .await
         .unwrap();
@@ -1833,7 +1798,6 @@ fn visual_signature_frames_are_sent_only_for_signers_that_have_them() {
         json!([{"page":"0","x":71,"y":113,"width":170,"height":30}])
     );
     assert!(entries[1].get("visual_signature").is_none());
-    // Client-supplied frames are discarded; only the server fills them in.
     let cleaned = normalize_signers(signers).unwrap();
     assert!(cleaned.iter().all(|signer| signer.positions.is_empty()));
 }

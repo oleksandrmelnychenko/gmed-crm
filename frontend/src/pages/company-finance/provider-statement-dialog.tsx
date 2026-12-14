@@ -82,7 +82,6 @@ const copy = {
   },
 } as const;
 
-// One money style app-wide ("1.234,56 €", see lib/money), whatever the UI language.
 function formatMoney(value: string | null | undefined, currency: string, _locale: string) {
   void _locale;
   return formatMoneyAmount(value ?? 0, currency);
@@ -177,7 +176,6 @@ export function ProviderStatementDialog({
                 [text.paid, statement.summary.paid_gross, "positive"],
                 [text.reversed, statement.summary.reversed_gross, "negative"],
                 [text.expected, statement.summary.expected_gross, "warning"],
-                // Not charged until approved (QA T5-39).
                 ...(Number(statement.summary.in_review_gross ?? 0) > 0
                   ? [[text.inReview, statement.summary.in_review_gross ?? "0", "warning"] as const]
                   : []),

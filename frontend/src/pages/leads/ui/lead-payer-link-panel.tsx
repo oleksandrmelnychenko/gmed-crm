@@ -41,20 +41,11 @@ const PACKAGE_TONES: Record<PayerPackageStatus, StatusChipTone> = {
   needs_review: "warning", declined: "error", withdrawn: "neutral", expired: "warning", error: "error",
 };
 
-/** The lead's language as a language of the invitation; German when it is none of the three (Ukrainian included). */
 export function payerLinkLanguageOf(value: string | null | undefined): PayerLinkLanguage {
   const code = (value ?? "").trim().toLowerCase().split(/[-_]/)[0];
   return PAYER_LINK_LANGUAGES.find((language) => language === code) ?? "de";
 }
 
-/**
- * "Zahler-Link" in the payer section (contract phase 3a, 6.1): the state of
- * the payer's own link with its times, the language of the invitation, send,
- * send again (with "reopen for correction" once the payer answered) and
- * revoke, each disabled with the reason; a note instead for a paying parent
- * who answers in the cabinet. Amounts belong in the cost estimate. Writes only for
- * `canEdit` (leads.edit); the server checks the same.
- */
 export function LeadPayerLinkPanel({
   leadId,
   state,
@@ -76,25 +67,14 @@ export function LeadPayerLinkPanel({
   controller: Pick<LeadPayerLinkController, "send" | "revoke" | "reload">;
   canEdit: boolean;
   disabled?: boolean;
-  /** Saves the payer's pending edit; false when it could not (the link would name the old payer). */
   beforePrepare?: () => Promise<boolean>;
-  /** The lead's language: the first choice for the invitation. */
   leadLanguage?: string | null;
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** After a link went out: the server marked the payer as informed. */
   onSent?: () => void;
-  /**
-   * The payer's signature package from the declaration's status (phase 3b):
-   * named once the payer has answered; null while none is prepared, absent
-   * (undefined) on an older server — then nothing is shown.
-   */
   packageSummary?: PayerPackageSummary | null;
-  /** Label of the step where the payer signature package lives. */
   packageStepLabel?: string;
-  /** The lead has sent the request; before that "теперь можно отправить ссылку" is not said (QA 2026-10-25). */
   leadSubmitted?: boolean;
-  /** Opens a document of the lead (the wizard's preview): the archived identity document of a previous payer. */
   onOpenDocument?: (documentId: string, title: string) => void;
 }) {
   const [language, setLanguage] = useState<PayerLinkLanguage | null>(null);
@@ -102,10 +82,7 @@ export function LeadPayerLinkPanel({
   const [busy, setBusy] = useState<"prepare" | "send" | "revoke" | "manual" | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  // The question asked before revoking, before a new link replaces one the payer is filling in,
-  // or before the CEO issues a code by hand.
   const [confirm, setConfirm] = useState<"revoke" | "resend" | "manual" | null>(null);
-  // The code issued by hand: in memory for this lead only, gone once its dialog closes.
   const [issued, setIssued] = useState<{ leadId: string; data: PayerLinkIssuedCode } | null>(null);
 
   const [share, setShare] = useState<{ leadId: string; data: PayerLinkShare } | null>(null);
@@ -163,13 +140,11 @@ export function LeadPayerLinkPanel({
     try {
       const next = await controller.send({ language: chosenLanguage, reopen: false, token: currentShare.token });
       setReopen(false);
-      // The invitation informed the payer (Art. 14 DSGVO): the declaration says so now.
       onSent?.();
       const email = next?.link?.email ?? link?.email ?? "";
       setNotice(email ? tx(`Ссылка отправлена на ${email}`, `Link gesendet an ${email}`) : tx("Ссылка отправлена", "Link gesendet"));
     } catch (cause) {
       setError(message(cause));
-      // Refresh delivery metadata; a prepared link survives mail failures.
       void controller.reload();
     } finally {
       setBusy(null);
@@ -205,7 +180,6 @@ export function LeadPayerLinkPanel({
       setError(message(cause));
     } finally {
       setBusy(null);
-      // The history line and the button follow the server.
       void controller.reload();
     }
   }
@@ -227,7 +201,6 @@ export function LeadPayerLinkPanel({
       </div>
 
       <LeadPayerQuestionnairePreview key={leadId} state={state} tx={tx} />
-      {/* The payer's link takes the copy only (owner 2026-11-21): staff enter its data here. */}
       {canEdit ? (
         <LeadPayerIdentityDocumentData
           leadId={leadId}
@@ -288,7 +261,6 @@ export function LeadPayerLinkPanel({
             </div>
           ) : null}
           {actions.highlight ? (
-            // Its own line, not glued to the "no link yet" chip (QA 2026-10-25).
             <div>
               <StatusChip tone="success" className="rounded-lg" data-testid="lead-payer-link-ready">
                 {tx(
@@ -321,7 +293,6 @@ export function LeadPayerLinkPanel({
                   disabled={locked || !actions.sendEnabled}
                   data-highlight={actions.highlight ? "true" : undefined}
                   onClick={() => {
-                    // Creating another link replaces the current invitation.
                     if (actions.sendKind === "resend") setConfirm("resend");
                     else void prepare();
                   }}
@@ -372,9 +343,6 @@ export function LeadPayerLinkPanel({
       )}
 
       {state.previous_questionnaires.length > 0 ? (
-        // The sent statements of previous payers (QA 2026-10-25, map item 95): one
-        // collapsed line each, newest first; the archived identity document opens
-        // through the wizard's document preview.
         <ul className="space-y-1 border-t border-border/50 pt-3" data-testid="lead-payer-link-previous">
           {state.previous_questionnaires.map((entry) => {
             const summary = previousQuestionnaireSummary(entry, tx);
@@ -406,7 +374,6 @@ export function LeadPayerLinkPanel({
                         disabled={disabled}
                         data-testid="lead-payer-link-previous-document"
                         onClick={() => {
-                          // The wizard's preview when it is wired; a download of the archived copy otherwise.
                           if (onOpenDocument) onOpenDocument(documentId, summary.title);
                           else downloadDocumentFile(documentId, `${summary.title}.pdf`).catch((cause) => setError(message(cause)));
                         }}

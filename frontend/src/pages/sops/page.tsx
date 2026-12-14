@@ -197,12 +197,6 @@ function sopAccentClass(status: string | null | undefined) {
   return "bg-sky-500";
 }
 
-/**
- * A labelled form field. `htmlFor` names the control the label belongs to;
- * `groupId` turns the field into a named group of checkboxes (each checkbox
- * keeps its own label). Labels are never nested (QA E-11: the controls had
- * no accessible names).
- */
 function Field({
   label,
   className,
@@ -532,23 +526,25 @@ function useSopsPageContent() {
     };
   }, [canCreate, canOpenPage, canReviewQueue, text.failLoad, version]);
 
+  const targetRoleSet = useMemo(() => new Set(form.targetRoles), [form.targetRoles]);
+  const targetUserIdSet = useMemo(() => new Set(form.targetUserIds), [form.targetUserIds]);
+
   const filteredUsers = useMemo(() => {
-    if (form.targetRoles.length === 0) return eligibleUsers;
+    if (targetRoleSet.size === 0) return eligibleUsers;
     return eligibleUsers.filter(
       (item) =>
-        form.targetRoles.includes(item.role) || form.targetUserIds.includes(item.id),
+        targetRoleSet.has(item.role) || targetUserIdSet.has(item.id),
     );
-  }, [eligibleUsers, form.targetRoles, form.targetUserIds]);
+  }, [eligibleUsers, targetRoleSet, targetUserIdSet]);
 
-  // A long staff list gets a search; ticked people stay visible (QA 2026-11-12 B-14).
   const [directUserQuery, setDirectUserQuery] = useState("");
   const directUserRows = useMemo(() => {
     const base = filteredUsers.length > 0 ? filteredUsers : eligibleUsers;
     const needle = directUserQuery.trim().toLocaleLowerCase();
     if (!needle) return base;
     return base.filter((item) =>
-      form.targetUserIds.includes(item.id) || item.name.toLocaleLowerCase().includes(needle));
-  }, [directUserQuery, eligibleUsers, filteredUsers, form.targetUserIds]);
+      targetUserIdSet.has(item.id) || item.name.toLocaleLowerCase().includes(needle));
+  }, [directUserQuery, eligibleUsers, filteredUsers, targetUserIdSet]);
 
   const visibleItems = useMemo(() => {
     const term = librarySearch.trim().toLowerCase();
@@ -582,8 +578,6 @@ function useSopsPageContent() {
     [items, selectedItemId],
   );
 
-  // A SOP notification opens its SOP (`/sops?sop=<id>`, QA 2026-11-12 B-04);
-  // the parameter is consumed so the next click on the same notice opens it again.
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedSopId = searchParams.get("sop");
   useEffect(() => {
@@ -1040,8 +1034,6 @@ function useSopsPageContent() {
             />
           </AdminTableCard>
 
-          {/* The roles an author may address; readers who write no SOP see
-              nothing here (QA 2026-11-12 B-10: no "Не указано", no developer text). */}
           {allowedTargetRoles.length > 0 ? (
           <div className="min-w-0 space-y-3">
             <AdminTableCard
@@ -1145,7 +1137,6 @@ function useSopsPageContent() {
                     <SummaryLine label={text.columns.ack} value={ackLabel(selectedItem.my_ack_status)} />
                     <SummaryLine label={text.pendingAck} value={selectedItem.pending_ack_count} />
                     <SummaryLine label={text.acknowledged} value={selectedItem.acknowledged_count} />
-                    {/* After approval the route is done: name who approved it and when (QA 2026-11-12 B-13). */}
                     <SummaryLine label={text.columns.approval} value={selectedItem.approved_by_name ? [selectedItem.approved_by_name, selectedItem.approved_at ? formatDate(selectedItem.approved_at, t) : ""].filter(Boolean).join(", ") : approvalRoleLabel(selectedItem.approval_required_role)} />
                     <SummaryLine label={text.myStatus} value={ackLabel(selectedItem.my_ack_status)} />
                   </div>
@@ -1332,8 +1323,6 @@ function useSopsPageContent() {
                     </Badge>
                   }
                 >
-                  {/* Columns that shrink with the dialog: a 40-character name without spaces widened
-                      both lists past a phone screen (QA 2026-12-08, T8-25). */}
                   <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                     <Field label={text.formTargetRoles} groupId="sop-form-target-roles" className="min-w-0">
                       <div
@@ -1352,7 +1341,7 @@ function useSopsPageContent() {
                                 type="checkbox"
                                 aria-label={roleLabel(role)}
                                 className={checkboxClass}
-                                checked={form.targetRoles.includes(role)}
+                                checked={targetRoleSet.has(role)}
                                 onChange={(event) =>
                                   setForm((current) => ({
                                     ...current,
@@ -1397,7 +1386,7 @@ function useSopsPageContent() {
                               type="checkbox"
                               aria-label={`${item.name} · ${roleLabel(item.role)}`}
                               className={checkboxClass}
-                              checked={form.targetUserIds.includes(item.id)}
+                              checked={targetUserIdSet.has(item.id)}
                               onChange={(event) =>
                                 setForm((current) => ({
                                   ...current,
@@ -1477,7 +1466,6 @@ function useSopsPageContent() {
                   </div>
                 </AdminTableCard>
               ) : null}
-              {/* The reviewer reads what is approved (QA 2026-11-12 B-13). */}
               {reviewItem ? (
                 <AdminTableCard icon={BookOpen} title={text.detailBody}>
                   <div className="space-y-3 p-3.5">

@@ -39,12 +39,6 @@ type CancelWithReversalResponse = {
   billing_reversals?: { credit_notes?: IssuedCreditNote[] }[];
 };
 
-/**
- * Confirms cancelling a visit with an approved interpreter report: the
- * report's billing is reversed in the same transaction (its order line is
- * cancelled, with a credit note when a released invoice bills it — CEO and
- * billing only). The report stays approved as the record of the hours.
- */
 export function AppointmentBillingReversalDialog() {
   const request = useAppointmentBillingReversalRequest();
   const { lang } = useLang();

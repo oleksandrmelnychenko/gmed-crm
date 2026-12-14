@@ -244,9 +244,7 @@ describe("isMinor", () => {
     expect(isMinor("not-a-date", today)).toBe(false);
   });
   it("counts the birthday by the Berlin date", () => {
-    // 00:30 on 8 Jul in Berlin, still 7 Jul in UTC: the 18th birthday has begun.
     expect(isMinor("2008-07-08", new Date("2026-07-07T22:30:00Z"))).toBe(false);
-    // 23:30 on 8 Jul in Berlin, already 9 Jul in Kyiv: not yet 18.
     expect(isMinor("2008-07-09", new Date("2026-07-08T21:30:00Z"))).toBe(true);
   });
 });
@@ -292,7 +290,6 @@ describe("wizardUpdatePayload", () => {
     expect(payload).not.toHaveProperty("legal_sex");
     expect(payload).not.toHaveProperty("first_name");
     expect(payload).not.toHaveProperty("date_of_birth");
-    // free-text/array fields are still present so clearing works
     expect(payload).toHaveProperty("primary_concern_text", "");
     expect(payload).toHaveProperty("services");
   });
@@ -479,9 +476,8 @@ describe("Phase B order lines (#8)", () => {
     const estimate = costEstimate([
       line({ description: "MRT", quantity: "2", unitPrice: "100", vatRate: "19" }),
       line({ description: "Beratung", quantity: "1", unitPrice: "50", vatRate: "7" }),
-      line({ description: "", quantity: "5", unitPrice: "999", vatRate: "19" }), // invalid -> ignored
+      line({ description: "", quantity: "5", unitPrice: "999", vatRate: "19" }),
     ]);
-    // net = 2*100 + 1*50 = 250; vat = 38 + 3.5 = 41.5; gross = 291.5
     expect(estimate.net).toBe(250);
     expect(estimate.vat).toBe(41.5);
     expect(estimate.gross).toBe(291.5);
@@ -491,18 +487,15 @@ describe("Phase B order lines (#8)", () => {
     const estimate = costEstimate([
       line({ description: "X", quantity: "3", unitPrice: "10,10", vatRate: "19" }),
     ]);
-    // net = 30.3; vat = 5.757 -> 5.76; gross = 36.06
     expect(estimate.net).toBe(30.3);
     expect(estimate.vat).toBe(5.76);
     expect(estimate.gross).toBe(36.06);
   });
 
   it("rounds VAT midpoints half up per line like the server quote", () => {
-    // 2.5 h x 95 EUR = 237.50 net; 19 % VAT = 45.125 -> 45.13; gross 282.63.
     expect(costEstimate([
       line({ description: "Dolmetscher", quantity: "2,5", unitPrice: "95", vatRate: "19" }),
     ])).toEqual({ net: 237.5, vat: 45.13, gross: 282.63 });
-    // 0.5 h + 4.5 h: VAT 9.025 -> 9.03 and 81.225 -> 81.23 before summing.
     expect(costEstimate([
       line({ description: "A", quantity: "0.5", unitPrice: "95", vatRate: "19" }),
       line({ description: "B", quantity: "4.5", unitPrice: "95", vatRate: "19" }),
@@ -691,7 +684,6 @@ describe("the agency's confirmation of the order (walk-through 2026-10-24)", () 
   it("waits for the client's signature, which the server asks first", () => {
     expect(agencyOrderConfirmationBlocked(false, false)).toBe(true);
     expect(agencyOrderConfirmationBlocked(true, false)).toBe(false);
-    // A confirmation already made can be taken back.
     expect(agencyOrderConfirmationBlocked(false, true)).toBe(false);
     expect(agencyOrderConfirmationBlocked(true, true)).toBe(false);
   });

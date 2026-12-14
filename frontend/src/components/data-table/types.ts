@@ -67,7 +67,6 @@ export type ColumnDef<T> = {
   id: string;
   label: string;
   accessor: (row: T) => unknown;
-  /** The value the column sorts by when it differs from the shown/filtered one (e.g. last name first). */
   sortAccessor?: (row: T) => unknown;
   filterType?: FilterFieldType;
   filterOptions?: FilterOption[] | ((rows: readonly T[]) => FilterOption[]);
@@ -77,12 +76,10 @@ export type ColumnDef<T> = {
   required?: boolean;
   pinned?: "left" | "right";
   width?: number;
-  /** Minimum width for a flexible column that fills the remaining table space. */
   minWidth?: number;
   group?: string;
   render?: (row: T) => ReactNode;
   headerRender?: () => ReactNode;
-  /** Horizontal alignment. Defaults to "right" for number-typed columns. */
   align?: "left" | "right";
   cellClassName?: string;
   ariaLabel?: string;

@@ -1,5 +1,5 @@
 import { Wallet, UserRound, Phone, MapPin, ShieldCheck } from "lucide-react";
-import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 
 import { CitizenshipMultiSelect } from "@/components/ui/citizenship-multi-select";
 import { useCabinetStaffMode } from "./lead-request-staff-mode";
@@ -21,9 +21,7 @@ import { isValidEmailAddress } from "@/lib/contact-validation";
 import { isKnownNoMailEmail } from "@/lib/email-domain-check";
 import { payerPhoneAcceptable } from "@/lib/payer-phone";
 
-/** The server's refusal of an address whose domain accepts no mail (`email_address::EMAIL_DOMAIN_NO_MAIL`). */
 const EMAIL_DOMAIN_NO_MAIL = "email_domain_no_mail";
-/** The same refusal named for the payer's address (`payer_email_domain_no_mail`). */
 const PAYER_EMAIL_DOMAIN_NO_MAIL = "payer_email_domain_no_mail";
 import { PERSON_CITY_MAX, PERSON_NAME_MAX } from "@/lib/person-fields";
 
@@ -97,27 +95,12 @@ import { SummaryRows } from "./lead-request-send-step";
 import { answeredPayerRows, payerAnsweredByPayer } from "./lead-request-summary";
 import { LEAD_CABINET_LANGS, asLeadCabinetLang, leadRequestText, payerFieldLabel, type LeadRequestText } from "./lead-request-text";
 
-/**
- * The person's own changes of an answer about the payer. Only those are saved
- * (QA 2026-10-31, C S1-1): a draft built from another copy (the recipient of
- * step 3, a parent's own data) differs from the stored payer by itself, and
- * merely opening the step once overwrote what staff had entered. Held by the
- * form that takes the changes, so it outlives a part that is mounted anew.
- */
 export type PayerEdits = MutableRefObject<{ made: number; handled: number }>;
 
 export function usePayerEdits(): PayerEdits {
   return useRef({ made: 0, handled: 0 });
 }
 
-/**
- * The autosave of "who pays" (owner request 2026-10-05): the whole answer is
- * sent once the person changed it (`edits`), the draft has rested and differs
- * from the saved one; a refused answer is not repeated until it changes. Once the payer answered on the
- * own link, nothing is sent: the request is loaded afresh and the block turns
- * read-only. Shared by the payer form and by the invoice recipient who pays
- * (step 3, owner spec 2026-10-11), whose answer is built from the recipient.
- */
 export function usePayerAutosave({
   request,
   draft,
@@ -134,56 +117,48 @@ export function usePayerAutosave({
   draft: PayerDraft;
   editsRef: PayerEdits;
   enabled?: boolean;
-  /**
-   * The texts of the confirmation asked before a third party on file as payer is replaced
-   * (release QA 2026-11-11, F2). Without them nothing is asked and the server's refusal stands.
-   */
   text?: LeadRequestText;
-  /** The person already confirmed the replacement where the answer was given. */
   replacementConfirmed?: boolean;
-  /** Follow-up block L: the own economic interest is sent also after the payer answered. */
   ownAccountOnly?: boolean;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }): {
   fieldError: string | null;
-  /** The server's code of the refusal at `fieldError` (null without one). */
   fieldErrorCode: string | null;
-  /** The last server state the autosave knows and the last queued draft: the baseline of a server sync. */
   savedRef: MutableRefObject<PayerDraft>;
   queuedDraftRef: MutableRefObject<PayerDraft>;
 } {
-  // An older server knows only a person as payer, with the relationship in words.
   const typed = knowsPayerType(request);
-  // The payer answered on the own link: nothing is sent from the cabinet.
-  const answeredRef = useRef(payerAnsweredByPayer(request));
-  answeredRef.current = payerAnsweredByPayer(request);
-  const savedRef = useRef<PayerDraft>(draftFromPayer(request.payer));
-  const queuedDraftRef = useRef(savedRef.current);
+  const answered = payerAnsweredByPayer(request);
+  const answeredRef = useRef(answered);
+  const initialSaved = draftFromPayer(request.payer);
+  const savedRef = useRef<PayerDraft>(initialSaved);
+  const queuedDraftRef = useRef<PayerDraft>(initialSaved);
   const rejectedRef = useRef<string | null>(null);
-  const patientBirthRef = useRef(request.personal_data.date_of_birth);
-  patientBirthRef.current = request.personal_data.date_of_birth;
+  const patientBirth = request.personal_data.date_of_birth;
+  const patientBirthRef = useRef(patientBirth);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [fieldErrorCode, setFieldErrorCode] = useState<string | null>(null);
-  // A parent who pays is not asked to agree that GMED contacts them (the
-  // parent is the payer); a server that still lists the consent as missing
-  // (an older one) gets the box, or the request could not be sent.
   const serverAsksConsent = request.progress.missing_for_submit.includes("payer_contact_consent");
-  // A parent of the minor who pays is the contracting party (owner decision
-  // 2026-10-19): no consent is asked about that parent in any login.
   const parentPaying = request.payer?.payer_kind === "representative";
-  // The payer on file as the save finds it, and how the person is asked before it is replaced.
-  const payerRef = useRef(request.payer);
-  payerRef.current = request.payer;
-  const parentsRef = useRef(request.representation?.representatives);
-  parentsRef.current = request.representation?.representatives;
-  const templateRef = useRef(request.access_kind === "guardian" ? request.payer_self_template ?? null : null);
-  templateRef.current = request.access_kind === "guardian" ? request.payer_self_template ?? null : null;
+  const requestPayer = request.payer;
+  const payerRef = useRef(requestPayer);
+  const parents = request.representation?.representatives;
+  const parentsRef = useRef(parents);
+  const template = request.access_kind === "guardian" ? request.payer_self_template ?? null : null;
+  const templateRef = useRef(template);
   const confirmedRef = useRef(replacementConfirmed);
-  confirmedRef.current = replacementConfirmed;
   const textRef = useRef(text);
-  textRef.current = text;
+  useLayoutEffect(() => {
+    answeredRef.current = answered;
+    patientBirthRef.current = patientBirth;
+    payerRef.current = requestPayer;
+    parentsRef.current = parents;
+    templateRef.current = template;
+    confirmedRef.current = replacementConfirmed;
+    textRef.current = text;
+  }, [answered, patientBirth, requestPayer, parents, template, replacementConfirmed, text]);
 
   const save = useCallback(
     (snapshot: PayerDraft) => {
@@ -195,13 +170,11 @@ export function usePayerAutosave({
       return runDraftSave(enqueue, fields, async () => {
         if (!enabled || (answeredRef.current && !ownAccountOnly) || !edited()) return true;
         const edition = editsRef.current.made;
-        // Without the box the consent is left out: the server keeps what it has.
         const withConsent = (!snapshot.guardian_pays && !parentPaying) || serverAsksConsent;
         const input = payerInput(snapshot, typed, withConsent);
         const key = JSON.stringify(input);
         if (key === JSON.stringify(payerInput(savedRef.current, typed, withConsent))) {
           editsRef.current.handled = edition;
-          // Back at the saved answer: an answer the server refused in between is no error any more.
           if (rejectedRef.current !== null) {
             rejectedRef.current = null;
             setFieldError(null);
@@ -211,31 +184,24 @@ export function usePayerAutosave({
         }
         if (!input) return false;
         if (key === rejectedRef.current) return false;
-        // A third party is stored once it has a name, never empty in place of the
-        // patient (QA 2026-10-11 A-08a: that cleared the patient's payment method).
         if (!payerAnswerSavable(savedRef.current, snapshot, typed)) return false;
-        // An address the server would refuse is not sent: the field says so at once.
         if (input.email && !isValidEmailAddress(input.email)) {
           rejectedRef.current = key;
           setFieldError("payer_email");
           onSaveState("error");
           return false;
         }
-        // So is a new phone that is no phone number (owner decision 2026-10-22); a stored one may stay.
         if (!payerPhoneAcceptable(input.phone, savedRef.current.phone)) {
           rejectedRef.current = key;
           setFieldError("payer_phone");
           onSaveState("error");
           return false;
         }
-        // A domain known to receive no mail is refused too; the field's domain warning says why.
         if (input.email && isKnownNoMailEmail(input.email)) {
           rejectedRef.current = key;
           onSaveState("error");
           return false;
         }
-        // A parent or grandparent is older than the patient (QA 2026-11-10, finding 10): a date
-        // of birth that says otherwise is not sent, and the field says why.
         if (payerBornAfterPatient(snapshot, patientBirthRef.current)) {
           rejectedRef.current = key;
           setFieldError("payer_date_of_birth");
@@ -243,8 +209,6 @@ export function usePayerAutosave({
           onSaveState("error");
           return false;
         }
-        // The third party on file is replaced only after the person read who pays now and what
-        // goes with the change (release QA 2026-11-11, F2); declined, nothing is sent.
         const askReplacement = () => {
           const words = textRef.current;
           return Boolean(words) && window.confirm(words!.recipient.payerReplaceConfirm(payerOnFileName(payerRef.current)));
@@ -268,7 +232,6 @@ export function usePayerAutosave({
           try {
             next = await saveLeadPayer(request.lead_id, input, confirmed);
           } catch (refusal) {
-            // Another third party with answers, files or prepared papers is on file: asked here.
             if (confirmed || errorBody(refusal)?.code !== PAYER_REPLACEMENT_UNCONFIRMED) throw refusal;
             if (!askReplacement()) return keptPayer();
             next = await saveLeadPayer(request.lead_id, input, true);
@@ -281,12 +244,9 @@ export function usePayerAutosave({
           onChange(next);
           return true;
         } catch (cause) {
-          // The refused answer is not repeated until the patient changes it.
           rejectedRef.current = cause instanceof ApiRequestError && cause.status === 422 ? key : null;
           const body = errorBody(cause);
           if (body?.code === PAYER_ANSWERED_BY_PAYER) {
-            // The payer has answered in the meantime: the request is loaded
-            // afresh and the block turns read-only; nothing was saved.
             answeredRef.current = true;
             try {
               const fresh = await fetchMyLeadRequest(request.lead_id);
@@ -296,14 +256,13 @@ export function usePayerAutosave({
                 return true;
               }
             } catch {
-              // The next load of the page shows the state.
+              void 0;
             }
             onSaveState("error");
             return false;
           }
           const field = body?.field;
           setFieldError(PAYER_FIELDS.includes(field as PayerField) ? (field as PayerField) : "payer");
-          // Tolerant: a refusal without a code reads as "invalid" (QA 2026-10-24, B-3).
           setFieldErrorCode(typeof body?.code === "string" ? body.code : null);
           onSaveState("error");
           return false;
@@ -317,20 +276,6 @@ export function usePayerAutosave({
   return { fieldError, fieldErrorCode: fieldError ? fieldErrorCode : null, savedRef, queuedDraftRef };
 }
 
-/**
- * "Who pays" in step 3 (owner spec 2026-10-11, "Patientenformular" sections
- * 5 and 6): asked when the invoice recipient does not pay. One answer of a
- * list — the patient himself (where it makes sense), the paying parent, a
- * person or an organisation (a company, organisation or insurer of an older
- * request counts as an organisation) — then the payer's data: a person's
- * name, citizenships, birth date and relationship to the patient, an
- * organisation's name, legal form, register number, contact person and why
- * the payment goes through it; contact, residence or seat, and the consents
- * to contact the payer and to pass the cost estimate on. The answer is saved
- * as a whole; the server keeps it in the lead's payer declaration, where the
- * sanctions screening picks it up. With `ownAccountOnly` (follow-up block L)
- * only the own economic interest is asked.
- */
 export function PayerSection({
   request,
   text,
@@ -348,37 +293,25 @@ export function PayerSection({
   request: LeadRequest;
   text: LeadRequestText;
   lang: string;
-  /** The GwG statements; absent on a server that does not know them yet. */
   identification?: IdentificationForm;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
-  /**
-   * Only the own economic interest (follow-up block L, owner 2026-10-09): asked with the
-   * enhanced check, saved with the answer "who pays" as before.
-   */
   ownAccountOnly?: boolean;
-  /** The answers "who pays" offers in step 3. */
   choices?: readonly PayerChoice[];
-  /** Step 3's answers: a stored payer that does not fit them is shown unanswered. */
   flow?: RecipientFlow | null;
   recipient?: RecipientDraft | null;
-  /** The label of the list instead of "who is the payer?" ("the payer is", owner 2026-10-11). */
   question?: string;
 }) {
   const guardian = request.access_kind === "guardian";
   const typed = knowsPayerType(request);
-  // A parent's own data on file: the parent may answer "I pay".
   const template = guardian && typed ? (request.payer_self_template ?? null) : null;
-  // The other parent of the minor, for "the other parent pays".
-  // For staff (none of the parents) the one besides the parent who receives the invoice (owner 2026-10-30).
   const otherParent = typed && choices.includes("other_parent") ? otherParentOf(request, recipient?.representative_id) : null;
   const answered = payerAnsweredByPayer(request);
   const [draft, setDraftState] = useState<PayerDraft>(() => {
     const parentPays = payerAnswer(request.payer, template) === "guardian";
     const fits = !flow || !recipient || payerFitsFlow(flow, request.payer, recipient, parentPays, request.representation?.representatives);
     const stored = fits ? draftFromPayer(request.payer, template) : unansweredPayerDraft(request.payer);
-    // A stored answer the list does not offer is no answer here.
     const choice = payerChoiceOf(stored);
     return ownAccountOnly || !choice || choices.includes(choice) ? stored : unansweredPayerDraft(request.payer);
   });
@@ -388,8 +321,6 @@ export function PayerSection({
     setDraftState(change);
   };
   const { fieldError, fieldErrorCode, savedRef, queuedDraftRef } = usePayerAutosave({ request, draft, editsRef, enqueue, onChange, onSaveState, ownAccountOnly, text });
-  // The other parent saved the payer meanwhile (the request was re-read): the untouched fields
-  // follow, a field being typed in keeps its value and says so. Not once the payer answered.
   useServerDraftSync({
     incoming: draftFromPayer(request.payer),
     draft,
@@ -399,29 +330,20 @@ export function PayerSection({
     idOf: (field) => `lead-request-${payerFieldOfDraft(field)}`,
     enabled: !answered,
   });
-  // E-mail, phone and residence of a third party are required, not of the paying parent.
   const contactRequired = (name: "payer_email" | "payer_phone" | "payer_country" | "payer_city") =>
     payerContactRequired(draft, request, name);
-  // "Same as phone": the messenger number follows the phone.
   const [messengerSameAsPhone, setMessengerSameAsPhone] = useState(
     () => Boolean(draft.messenger) && draft.messenger === draft.phone,
   );
   const serverAsksConsent = request.progress.missing_for_submit.includes("payer_contact_consent");
-  // Never about a parent of the minor who pays (owner decision 2026-10-19).
   const consentAsked = typed
     && ((!draft.guardian_pays && !(draft.representative_id && payerTypeOf(draft) === "person")
       && request.payer?.payer_kind !== "representative") || serverAsksConsent);
   const costConsent = { request, text, lang, enqueue, onChange, onSaveState };
-  // A date of birth the field did not take says what is wrong (QA 2026-11-10, finding 4).
   const payerBirth = useDateRefusal(lang, draft.date_of_birth, { min: "1900-01-01", max: appDateKey() });
-  // The consent to contact the payer belongs to the person named: a changed name or date of birth
-  // unticks it. Said at the box, not done silently (QA 2026-11-10, finding 11).
   const [consentAskedAgain, setConsentAskedAgain] = useState(false);
 
-  // Block L asks the own economic interest also after the payer answered
-  // through its own link; the server saves that answer alone (QA 2026-11-04 B S1).
   if (answered && !ownAccountOnly) {
-    // The paying parent answers as the payer: no consent to send oneself the cost estimate.
     const parentPays = payerAnswer(request.payer, template) === "guardian";
     return (
       <Section icon={Wallet} title={text.sectionPayer}>
@@ -432,7 +354,6 @@ export function PayerSection({
           <div data-testid="lead-request-payer-readonly">
             <SummaryRows rows={answeredPayerRows(request, text)} />
           </div>
-          {/* So is the consent to pass the cost estimate on: it stays the lead's to give or take back. */}
           {costEstimateConsentAsked(request, parentPays) ? <CostEstimateConsent {...costConsent} /> : null}
         </div>
       </Section>
@@ -440,7 +361,6 @@ export function PayerSection({
   }
 
   const set = <K extends keyof PayerDraft>(field: K, value: PayerDraft[K]) => {
-    // Another name or date of birth is another person to the consents: they are asked again.
     const identityChanged = payerIdentityKey(withPayerField(draft, field, value)) !== payerIdentityKey(draft);
     if (identityChanged && (draft.contact_consent || request.payer?.cost_estimate_consent_at)) setConsentAskedAgain(true);
     else if (field === "contact_consent" && value === true) setConsentAskedAgain(false);
@@ -450,14 +370,11 @@ export function PayerSection({
   const choose = (next: string) => {
     if (next === choice) return;
     setDraft((current) => withPayerChoice(current, next, template, otherParent));
-    // Why somebody pays was said about the payer of the answer before.
     if (identification?.draft.payment_background) identification.set("payment_background", "");
   };
-  // The other parent pays: a representative named by id, no third party's form (owner decision 2026-10-19).
   const thirdParty = draft.payer_kind === "third_party" && choice !== "other_parent";
   const payerType = typed ? payerTypeOf(draft) : "person";
   const organisation = payerType !== "person";
-  // The organisation mask (trigger flow): a server that sends its keys knows it.
   const orgMask = typed && knowsOrganisationMask(request);
   const consentAt = request.payer?.contact_consent_at ?? null;
   const errorFor = (field: PayerField) =>
@@ -503,7 +420,6 @@ export function PayerSection({
                 className="sm:max-w-[calc(50%-0.5rem)]"
                 value={draft.acts_on_own_account}
                 text={text}
-                // The server keeps an answer once given; it can be changed, not taken back.
                 keepAnswer
                 invalid={Boolean(errorFor("payer_own_account"))}
                 onChange={(ownAccount) => set("acts_on_own_account", ownAccount)}
@@ -533,7 +449,6 @@ export function PayerSection({
     );
   }
 
-  // Several cards (owner 2026-10-09): who pays, the payer, contact, residence and the consents.
   return (
     <div className="space-y-3" data-testid="lead-request-payer">
       <Section icon={Wallet} title={text.recipient.payerSection}>
@@ -568,8 +483,6 @@ export function PayerSection({
           <Section icon={UserRound} title={text.payerBlockPerson}>
             <div className={cn("grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3", !organisation && "2xl:grid-cols-4")}>
               {organisation ? (
-                // The organisation mask: an organisation has a name, a legal form, a register number
-                // and a contact person; no date of birth and no citizenship.
                 <>
                   <LabeledField {...field("payer_organisation_name", true, "sm:col-span-2")}>
                     <Input
@@ -615,7 +528,6 @@ export function PayerSection({
                       </LabeledField>
                     </>
                   ) : null}
-                  {/* Why the payment goes through the organisation (owner 2026-10-11), instead of a relationship. */}
                   {identification ? (
                     <PaymentReasonField identification={identification} text={text} />
                   ) : null}
@@ -694,7 +606,6 @@ export function PayerSection({
                           ))}
                         </NativeComboboxSelect>
                       </LabeledField>
-                      {/* "Other" says in words what the list does not offer. */}
                       {draft.relationship_kind === "other" ? (
                         <LabeledField
                           id="lead-request-payer_relationship"
@@ -719,9 +630,6 @@ export function PayerSection({
           </Section>
           <Section icon={Phone} title={text.payerBlockContact}>
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-              {/* Contact (owner request 2026-10-07): e-mail and phone are required of a third person, the
-                  messenger is not. An organisation needs the e-mail (QA 2026-10-11 A-35: it answers on its
-                  own link, which goes there); its phone is optional. */}
               <LabeledField {...field("payer_email", organisation ? orgMask : contactRequired("payer_email"))}>
                 <Input
                   {...fieldProps("payer_email")}
@@ -745,7 +653,6 @@ export function PayerSection({
                     setDraft((current) => ({
                       ...current,
                       phone,
-                      // "Same as phone" keeps the two numbers equal.
                       messenger: messengerSameAsPhone ? phone : current.messenger,
                     }));
                   }}
@@ -767,10 +674,8 @@ export function PayerSection({
               ) : null}
             </div>
           </Section>
-          {/* A person lives somewhere, an organisation has its seat (QA 2026-10-10). */}
           <Section icon={MapPin} title={organisation ? text.payerSeat : text.payerResidence}>
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-              {/* The country of the seat is what the screening of an organisation works with. */}
               <LabeledField {...field("payer_country", organisation || contactRequired("payer_country"))}>
                 <CountrySelect
                   value={draft.country || null}
@@ -836,7 +741,6 @@ export function PayerSection({
                     onChange={(checked) => set("contact_consent", checked)}
                   />
                 ) : null}
-                {/* Below the contact consent, saved on its own: about the third party the server has stored. */}
                 {costEstimateConsentAsked(request, draft.guardian_pays) ? <CostEstimateConsent {...costConsent} /> : null}
               </div>
             </Section>
@@ -847,11 +751,6 @@ export function PayerSection({
   );
 }
 
-/**
- * Why the payment goes through the organisation (owner spec 2026-10-11): the
- * reason of an organisation that pays, stored as the lead's statement
- * `payment_background` (what follow-up block B asks of a third party).
- */
 export function PaymentReasonField({ identification, text }: { identification: IdentificationForm; text: LeadRequestText }) {
   const error = identification.errorFor("payment_background");
   return (
@@ -859,7 +758,6 @@ export function PaymentReasonField({ identification, text }: { identification: I
       id="lead-request-payment_background"
       label={text.recipient.paymentReason}
       error={error}
-      // Optional since 2026-10-24 (owner): the organisation states it on its own link.
       className="sm:col-span-2 lg:col-span-3"
     >
       <IdentificationTextArea form={identification} field="payment_background" maxLength={2000} rows={3} />
@@ -867,7 +765,6 @@ export function PaymentReasonField({ identification, text }: { identification: I
   );
 }
 
-/** The payer's messenger / WhatsApp number with "same as phone" on the label's line. */
 export function MessengerField({
   text,
   label,
@@ -890,7 +787,6 @@ export function MessengerField({
       id="lead-request-payer_messenger"
       label={label}
       error={invalid ? text.invalidField : undefined}
-      // "Same as phone" sits on the label's line, so the field is as tall as its neighbours.
       aside={
         <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 py-1 text-xs text-muted-foreground sm:min-h-0 sm:gap-1.5 sm:py-0">
           <input
@@ -920,7 +816,6 @@ export function MessengerField({
   );
 }
 
-/** The consent that GMED contacts the payer and tells them the patient's name: part of the answer, needed to send. */
 export function PayerContactConsent({
   text,
   guardian,
@@ -936,8 +831,6 @@ export function PayerContactConsent({
   error?: string;
   onChange: (checked: boolean) => void;
 }) {
-  // Staff record the client's consent with how the client gave it, like the other consents
-  // (owner 2026-10-30): the box is ticked only once the way is recorded; a withdrawal needs none.
   const staffMode = useCabinetStaffMode();
   const [recordOpen, setRecordOpen] = useState(false);
   const change = (next: boolean) => {
@@ -967,7 +860,6 @@ export function PayerContactConsent({
           <RequiredMark />
         </span>
       </label>
-      {/* Indented to the text of the label: the checkbox and its gap. */}
       <div className="space-y-1 pl-7 text-xs text-muted-foreground">
         {checked && consentAt ? (
           <p>
@@ -996,13 +888,6 @@ export function PayerContactConsent({
   );
 }
 
-/**
- * The consent that GMED sends the third-party payer the cost estimate — the
- * types of services and the amounts, nothing medical (contract phase 3b,
- * 11.7). The lead's own word about the payer the server has stored: saved at
- * once on its own route, not with the answer "who pays", so it can still be
- * given or taken back once the payer answered and the block is read-only.
- */
 export function CostEstimateConsent({
   request,
   text,
@@ -1020,15 +905,12 @@ export function CostEstimateConsent({
   onSaveState: (state: SaveState) => void;
   className?: string;
 }) {
-  // The answer on its way: the box shows it until the server's comes back.
   const [pending, setPending] = useState<boolean | null>(null);
   const [failed, setFailed] = useState(false);
   const leadId = request.lead_id;
   const givenAt = request.payer?.cost_estimate_consent_at ?? null;
   const checked = pending ?? Boolean(givenAt);
   const id = "lead-request-payer_cost_estimate_consent";
-  // Staff record the client's consent with how the client gave it (owner 2026-10-29); a
-  // withdrawal needs no record.
   const staffMode = useCabinetStaffMode();
   const [recordOpen, setRecordOpen] = useState(false);
 
@@ -1047,13 +929,12 @@ export function CostEstimateConsent({
     } catch (cause) {
       setFailed(true);
       onSaveState("error");
-      // Nobody else pays any more (GMED changed the payer): the request is loaded afresh.
       if (errorBody(cause)?.code === NO_THIRD_PARTY_PAYER) {
         try {
           const fresh = await fetchMyLeadRequest(leadId);
           if (fresh) onChange(fresh);
         } catch {
-          // The next load of the page shows the state.
+          void 0;
         }
       }
     } finally {
@@ -1083,8 +964,6 @@ export function CostEstimateConsent({
           <RequiredMark />
         </span>
       </label>
-      {/* Indented to the text of the label: the checkbox and its gap. The consent stays
-          required; its explanatory line went (QA 2026-10-10). */}
       {checked && givenAt ? (
         <div className="pl-7 text-xs text-muted-foreground">
           <ConsentGivenChip>{text.consentGivenAt(formatPortalTimestamp(givenAt))}</ConsentGivenChip>

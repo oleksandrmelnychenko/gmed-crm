@@ -1,27 +1,11 @@
-//! Signature places read from the PDF itself.
-//!
-//! The document generators record where each party signs. A document generated
-//! before they did has no record, so its signers would have to place their
-//! signature by hand. For those documents the places are found in the page
-//! text, in the two shapes the generators draw:
-//!
-//! * a caption `Unterschrift …` under a signature rule (contracts, orders, cost
-//!   estimates): the frame sits on the rule;
-//! * `Unterschrift: ______` on one line (consents, releases, the EDD sheet): the
-//!   frame covers the underline.
-//!
-//! Any other mention of the word is ignored, so body text never gets a frame.
 use pdf_extract::{MediaBox, OutputDev, OutputError, Path, PathOp, Transform};
 
 use crate::routes::documents::SignatureAnchor;
 
 const PT_PER_MM: f64 = 72.0 / 25.4;
-/// Glyphs whose baselines differ by less than this are one line of text.
 const SAME_LINE_PT: f64 = 1.5;
-/// A filled bar thinner than this is a rule, not a box.
 const RULE_MAX_HEIGHT_PT: f64 = 1.5;
 const RULE_MIN_WIDTH_PT: f64 = 60.0;
-/// How far above its caption a signature rule may be.
 const RULE_ABOVE_CAPTION_MAX_MM: f64 = 25.0;
 const RULE_CAPTION_X_TOLERANCE_MM: f64 = 3.0;
 const FRAME_MAX_WIDTH_MM: f64 = 60.0;
@@ -68,8 +52,6 @@ impl OutputDev for Collector {
         _media_box: &MediaBox,
         _art_box: Option<(f64, f64, f64, f64)>,
     ) -> Result<(), OutputError> {
-        // Pages arrive in order, numbered from 1; keep the index equal to the
-        // zero-based page number even if one is skipped.
         while self.pages.len() < page_num.max(1) as usize {
             self.pages.push(Page::default());
         }
@@ -130,7 +112,6 @@ impl OutputDev for Collector {
                     points.push((x, y));
                     points.push((x + width, y + height));
                 }
-                // A rule has no curves.
                 PathOp::CurveTo(..) => return Ok(()),
                 PathOp::Close => {}
             }
@@ -159,10 +140,8 @@ impl OutputDev for Collector {
     }
 }
 
-/// One line of page text with the glyph each character came from.
 struct Line<'a> {
     text: String,
-    /// Glyph of every byte of `text`; `None` for a space added between words.
     owners: Vec<Option<&'a Glyph>>,
     y: f64,
 }
@@ -214,12 +193,8 @@ fn mm(points: f64) -> f32 {
     (points / PT_PER_MM) as f32
 }
 
-/// How far below a line its wrapped rest or the signer's caption may stand.
 const NEXT_LINE_MAX_MM: f64 = 9.0;
 
-/// The underline that follows `Unterschrift:`: on the same line, or at the
-/// start of the next one when the line was wrapped. Returns the line that
-/// holds the underline, where it starts and how long it is.
 fn underline_after(
     lines: &[Line<'_>],
     line_index: usize,
@@ -244,8 +219,6 @@ fn underline_after(
     (length >= 3).then_some((line_index, line.text.len() - after_colon.len(), length))
 }
 
-/// Who signs on an underline: named in brackets after it or in the caption
-/// below it; the reviewer of the EDD sheet signs for the agency.
 fn underline_role(lines: &[Line<'_>], holder: usize, tail: &str, before: &str) -> &'static str {
     let named = |text: &str| {
         if text.contains("Personensorgeberechtigte/r 2") {
@@ -268,8 +241,6 @@ fn underline_role(lines: &[Line<'_>], holder: usize, tail: &str, before: &str) -
     named(tail).or(below).unwrap_or("client")
 }
 
-/// The signature places of a generated PDF, read from its text. Empty when the
-/// PDF has none or cannot be read.
 pub(crate) fn detect_signature_anchors(pdf: &[u8]) -> Vec<SignatureAnchor> {
     let collected = std::panic::catch_unwind(|| {
         let document = pdf_extract::Document::load_mem(pdf).ok()?;
@@ -282,7 +253,6 @@ pub(crate) fn detect_signature_anchors(pdf: &[u8]) -> Vec<SignatureAnchor> {
     };
 
     let mut anchors: Vec<SignatureAnchor> = Vec::new();
-    // Whether the anchor at the same index sits on a captioned signature rule.
     let mut rule_captions: Vec<bool> = Vec::new();
     let mut guardians = 0;
     for (page_index, page) in collector.pages.iter().enumerate() {
@@ -320,7 +290,6 @@ pub(crate) fn detect_signature_anchors(pdf: &[u8]) -> Vec<SignatureAnchor> {
                         false,
                     )
                 } else {
-                    // A caption under a signature rule.
                     let Some(rule) = page
                         .rules
                         .iter()
@@ -343,8 +312,6 @@ pub(crate) fn detect_signature_anchors(pdf: &[u8]) -> Vec<SignatureAnchor> {
                         || named.contains("Zahler")
                         || named.contains("ahlende")
                     {
-                        // The payer: "Kostenübernehmer" on older documents,
-                        // "Zahler/in" / "zahlende Person" since 2026-11-10.
                         "payer"
                     } else if named.contains("Vertreter") {
                         REPRESENTATIVE
@@ -385,14 +352,8 @@ pub(crate) fn detect_signature_anchors(pdf: &[u8]) -> Vec<SignatureAnchor> {
     anchors
 }
 
-/// Placeholder role of a rule captioned for a legal representative.
 const REPRESENTATIVE: &str = "representative";
 
-/// Several people sign for the client side of a contract when the parents are
-/// the party or represent the child: each has a rule of its own. They are
-/// numbered in reading order (`guardian_1`, `guardian_2`, …), as the
-/// generators record them, so every signer gets a frame of its own. A single
-/// `Auftraggeber` rule on a page stays the `client` frame.
 fn number_representatives(
     anchors: &mut [SignatureAnchor],
     rule_captions: &[bool],
@@ -410,7 +371,6 @@ fn number_representatives(
     party.retain(|index| several || anchors[*index].role == REPRESENTATIVE);
     party.sort_by(|a, b| {
         let (a, b) = (&anchors[*a], &anchors[*b]);
-        // Rows from the top of the page, then left to right.
         (b.y_mm.round() as i64, a.x_mm.round() as i64)
             .cmp(&(a.y_mm.round() as i64, b.x_mm.round() as i64))
     });

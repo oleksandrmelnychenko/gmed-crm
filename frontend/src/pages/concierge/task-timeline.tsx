@@ -50,8 +50,6 @@ export function TaskTimeline({ tasks, lang, now, onOpen, onStatusChange, availab
           {rows.map(({ task, depth }) => {
             const { start, end } = conciergeTaskInterval(task);
             const statusLabel = task.archived_at ? (lang === "ru" ? "В архиве" : "Archiviert") : labels[task.status];
-            // The bar runs from the planned start (or creation) to the deadline,
-            // completion, or today while the task is still open.
             const span = taskTimelineSpan(task, now);
             const columns = span ? taskTimelineColumns(span, days) : null;
             const target = task.status === "in_progress" ? "on_hold" : "in_progress";

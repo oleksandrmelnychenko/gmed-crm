@@ -73,7 +73,6 @@ const FACT_LABELS: Record<keyof IntakeFacts, [string, string]> = {
 const DOC_KINDS = [
   ["framework_contract", "Рамочный договор", "Rahmenvertrag"], ["single_order", "Заказ", "Einzelauftrag"],
   ["order_cost_estimate", "Согласование стоимости", "Kostenvereinbarung"],
-  // The VKS lists medical work types only; the agency's Kostenvoranschlag is order_cost_estimate.
   ["cost_estimate", "Предварительный расчёт медицинских расходов", "Vorläufige medizinische Kostenkalkulation"],
   ["privacy_consents", "Согласие на обработку данных", "Datenschutz-Einwilligung"],
   ["confidentiality_release", "Освобождение от врачебной тайны", "Schweigepflichtentbindung"],
@@ -133,11 +132,15 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     setReadiness(current => {
       if (!current) return current;
       const updated = { ...current, requires_recheck: true };
+      const checksByKey = new Map<string, (typeof next.checks)[number]>();
+      for (const item of next.checks) {
+        if (!checksByKey.has(item.key)) checksByKey.set(item.key, item);
+      }
       for (const key of ["compliance_ready", "confidentiality_release_ready", "identity_ready", "document_pack_ready"] as const) {
-        const check = next.checks.find(item => item.key === key);
+        const check = checksByKey.get(key);
         if (check) updated[key] = check.status === "passed";
       }
-      const passport = next.checks.find(check => check.key === "passport");
+      const passport = checksByKey.get("passport");
       if (passport && "expiry" in passport) updated.passport_expiry = passport.expiry;
       return updated;
     });
@@ -213,8 +216,6 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     const prepared = await prepare(data);
     const previous = documents.find(doc => doc.order_id === prepared.order_id && doc.generated_template_id === kind && doc.is_latest_version && doc.status !== "archived");
     const f = data.facts;
-    // Only `cost_estimate` supports Russian/English/Spanish; all German legal
-    // templates accept `de` only (the server refuses `ru` with 422).
     const templateLanguage = kind === "cost_estimate" ? lang : "de";
     await generateDocument({ template_id: kind, patient_id: patient.id, order_id: prepared.order_id,
       language: templateLanguage, replace_document_id: previous?.id,
@@ -243,7 +244,6 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     loading: workCatalog.loading,
     failed: Boolean(workCatalog.error),
   }), tx, workTypesStepLabel);
-  // The catalog's manual order first; a snapshot service no longer in the active catalog follows.
   const orderCatalogIds = new Set(catalog.map(item => item.id));
   const orderCatalog = [...catalog, ...[...new Map((data?.catalog_snapshot?.services ?? []).map(item => [item.id, item])).values()].filter(item => !orderCatalogIds.has(item.id))];
   const amount = intakeTotal(data?.lines ?? []);
@@ -258,7 +258,6 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     return true;
   });
   const selectedDocumentKind = availableDocKinds.some(([kind]) => kind === documentKind) ? documentKind : "single_order";
-  // The VKS cannot be created without medical work types; agency services never replace them.
   const documentBlockedHint = selectedDocumentKind === "cost_estimate" ? costEstimateHint : null;
   const selectedContract = contracts.find(contract => contract.id === data?.contract_id);
   const factsChanged = data && workspace ? changedFacts(workspace.baseline_facts, data.facts) : [];
@@ -266,7 +265,6 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     if (value === undefined || value === null || value === "") return tx("Не указано", "Nicht angegeben");
     if (typeof value === "boolean") return value ? tx("Да", "Ja") : tx("Нет", "Nein");
     if (key === "insurance_type") return ({ private: tx("Частная", "Privat"), public: tx("Государственная", "Gesetzlich"), foreign: tx("Иностранная", "Ausländisch"), self_pay: tx("Без страховки / самостоятельно", "Selbstzahler") })[value] ?? value;
-    // Stored as an ISO code or a legacy name such as "Germany".
     if (key === "address_country") return countryNameForDisplay(value, lang) || value;
     return value;
   };
@@ -281,9 +279,10 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
         confidentiality_release: "confidentiality_release",
         enhanced_due_diligence: "enhanced_due_diligence",
       };
+      const currentDocumentIds = new Set(fresh.current_document_ids);
       for (const doc of docs) {
         const kind = kinds[doc.generated_template_id ?? ""];
-        if (kind && doc.signed_at && doc.is_latest_version && fresh.current_document_ids.includes(doc.id) && doc.compliance_kind !== kind) {
+        if (kind && doc.signed_at && doc.is_latest_version && currentDocumentIds.has(doc.id) && doc.compliance_kind !== kind) {
           await markDocumentSigned(doc.id, kind, doc.signed_at);
         }
       }
@@ -418,8 +417,6 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
               documentTitle={doc => { const label = DOC_KINDS.find(([kind]) => kind === doc.generated_template_id); return label ? label[language + 1] : doc.auto_name; }}
               onDownload={doc => void run(async () => { await downloadDocumentFile(doc.id, doc.auto_name); })}
               onReview={reviewEvidence}
-              // The scan is stored as the signed version with its compliance kind;
-              // the preparation re-reads its checks.
               onSigned={() => void run(async () => { await persist(data, "review_documents"); await refreshDocuments(); })}
             />
           </OrderWizardSection>

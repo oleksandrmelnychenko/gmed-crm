@@ -1,7 +1,3 @@
-//! Owner decisions of 2026-09-28 on appointments, interpreter bookings and
-//! reports, reminders and checklists (status reference
-//! docs/architecture/statuses/02_care-tasks_ua.md). Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -52,7 +48,6 @@ fn unique_tag(prefix: &str) -> String {
     format!("{prefix}-{}", Uuid::new_v4().simple())
 }
 
-/// A date relative to today in Germany, as the server counts days.
 fn berlin_date(offset_days: i64) -> chrono::NaiveDate {
     gmed_server::app_time::today() + chrono::Duration::days(offset_days)
 }
@@ -114,7 +109,6 @@ async fn seed_patient_assignment(pool: &PgPool, patient_id: Uuid, user_id: Uuid,
     .unwrap();
 }
 
-/// An internal appointment (no provider needed) at a fixed slot.
 #[allow(clippy::too_many_arguments)]
 async fn seed_slot(
     pool: &PgPool,
@@ -184,7 +178,6 @@ async fn interpreter_response_of(pool: &PgPool, appointment_id: Uuid) -> Option<
         .unwrap()
 }
 
-/// The JSON bodies of a user's notifications of one kind, oldest first.
 async fn notifications_of(pool: &PgPool, user_id: Uuid, kind: &str) -> Vec<Value> {
     sqlx::query_scalar::<_, Option<String>>(
         "SELECT body FROM user_notifications WHERE user_id = $1 AND kind = $2 ORDER BY created_at, id",
@@ -201,11 +194,6 @@ async fn notifications_of(pool: &PgPool, user_id: Uuid, kind: &str) -> Vec<Value
     })
     .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Q7: a declined booking frees the interpreter's slot, is not counted as
-// booked, and booking the same interpreter again asks for a new answer.
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn declined_booking_frees_the_slot_and_rebooking_resets_the_answer() {
@@ -243,14 +231,12 @@ async fn declined_booking_frees_the_slot_and_rebooking_resets_the_answer() {
 
     let (status, body) = assign_interpreter(&app, &bearer, declined, interpreter_id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // While the first booking holds the slot, the overlapping one is refused.
     let (status, body) = assign_interpreter(&app, &bearer, other, interpreter_id).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     let (status, body) = respond(&app, &interpreter_bearer, declined, "declined").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The conflict check ignores the declined booking ...
     let (status, body) = json_request(
         &app,
         "GET",
@@ -263,11 +249,9 @@ async fn declined_booking_frees_the_slot_and_rebooking_resets_the_answer() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["interpreter_conflict_count"], 0, "{body}");
-    // ... and the interpreter can be booked on the overlapping visit.
     let (status, body) = assign_interpreter(&app, &bearer, other, interpreter_id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Only the active booking counts as booked.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -279,7 +263,6 @@ async fn declined_booking_frees_the_slot_and_rebooking_resets_the_answer() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["summary"]["appointments_next_30_days"], 1, "{body}");
 
-    // Accepting the declined booking again would double-book the slot now.
     let (status, body) = respond(&app, &interpreter_bearer, declined, "accepted").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(
@@ -287,7 +270,6 @@ async fn declined_booking_frees_the_slot_and_rebooking_resets_the_answer() {
         Some("declined")
     );
 
-    // Booking the same interpreter again on a free slot asks for a new answer.
     let later = seed_slot(
         &pool,
         first_patient,
@@ -320,7 +302,6 @@ async fn declined_booking_frees_the_slot_and_rebooking_resets_the_answer() {
             .await
             .unwrap();
     assert_eq!(comment, None);
-    // Re-assigning an interpreter who accepted keeps the answer.
     let (status, body) = respond(&app, &interpreter_bearer, later, "accepted").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = assign_interpreter(&app, &bearer, later, interpreter_id).await;
@@ -346,10 +327,6 @@ async fn set_status(
     )
     .await
 }
-
-// ---------------------------------------------------------------------------
-// Q2: interpreters are notified about their own bookings.
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn interpreters_hear_about_booking_changes_of_their_own_visits() {
@@ -378,7 +355,6 @@ async fn interpreters_hear_about_booking_changes_of_their_own_visits() {
     let booked = notifications_of(&pool, first, "interpreter_booking_assigned").await;
     assert_eq!(booked.len(), 1, "{booked:?}");
     assert_eq!(booked[0]["appointment_title"], "Notice visit");
-    // Re-confirming the standing booking is no news.
     let (status, _) = assign_interpreter(&app, &bearer, appointment_id, first).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -388,7 +364,6 @@ async fn interpreters_hear_about_booking_changes_of_their_own_visits() {
         1
     );
 
-    // Rescheduling the visit tells the booked interpreter, with the old slot.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -411,7 +386,6 @@ async fn interpreters_hear_about_booking_changes_of_their_own_visits() {
     assert_eq!(moved[0]["previous_time_start"], "09:00");
     assert_eq!(moved[0]["time_start"], "11:00");
 
-    // Booking another interpreter: the first is taken off, the second booked.
     let (status, body) = assign_interpreter(&app, &bearer, appointment_id, second).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -420,7 +394,6 @@ async fn interpreters_hear_about_booking_changes_of_their_own_visits() {
             .len(),
         1
     );
-    // The unbooked interpreter's notification carries no link to the visit.
     let removed_entity: Option<Uuid> = sqlx::query_scalar(
         "SELECT entity_id FROM user_notifications WHERE user_id = $1 AND kind = 'interpreter_booking_removed'",
     )
@@ -436,7 +409,6 @@ async fn interpreters_hear_about_booking_changes_of_their_own_visits() {
         1
     );
 
-    // Cancelling the visit tells the booked interpreter only.
     let (status, body) = set_status(&app, &bearer, appointment_id, "cancelled").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -497,10 +469,6 @@ async fn an_automatically_rejected_report_is_announced_to_its_interpreter() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Q6: a team lead booked as interpreter reports; someone else reviews.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn a_booked_team_lead_reports_but_cannot_review_its_own_report() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -549,7 +517,6 @@ async fn a_booked_team_lead_reports_but_cannot_review_its_own_report() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
         assert_eq!(body["code"], "interpreter_report_self_review", "{body}");
     }
-    // Another team lead approves.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -560,11 +527,6 @@ async fn a_booked_team_lead_reports_but_cannot_review_its_own_report() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
-
-// ---------------------------------------------------------------------------
-// Q8: an appointment with a billed approved report is not cancelled until the
-// billing is reversed.
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn cancelling_a_visit_with_a_billed_report_needs_the_billing_reversed() {
@@ -616,7 +578,6 @@ async fn cancelling_a_visit_with_a_billed_report_needs_the_billing_reversed() {
     .await
     .unwrap();
 
-    // Approved but not billed yet: still refused, no order line named.
     let (status, body) = set_status(&app, &bearer, appointment_id, "cancelled").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "appointment_cancel_billed_report");
@@ -644,7 +605,6 @@ async fn cancelling_a_visit_with_a_billed_report_needs_the_billing_reversed() {
         "Dolmetscherstunden synthetic"
     );
 
-    // Once the billing line is reversed, the visit can be cancelled.
     sqlx::query(
         "UPDATE order_leistungen SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'Synthetic reversal' WHERE id = $1",
     )
@@ -656,11 +616,6 @@ async fn cancelling_a_visit_with_a_billed_report_needs_the_billing_reversed() {
     let (status, body) = set_status(&app, &bearer, appointment_id, "cancelled").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
-
-// ---------------------------------------------------------------------------
-// Q12: due reminders are delivered once as notifications. Q13: cancellation
-// closes checklist items and reminders "without completion".
-// ---------------------------------------------------------------------------
 
 async fn seed_reminder(
     pool: &PgPool,
@@ -749,7 +704,6 @@ async fn due_reminders_are_delivered_once_and_cancellation_closes_without_comple
         true,
     )
     .await;
-    // Billing never works on appointments: its (legacy) reminder is not delivered.
     let ineligible = seed_reminder(
         &pool,
         appointment_id,
@@ -786,8 +740,6 @@ async fn due_reminders_are_delivered_once_and_cancellation_closes_without_comple
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Q13: an open checklist item and the open reminders close without
-    // completion when the appointment is cancelled; the completed one stays.
     let checklist_id: Uuid = sqlx::query_scalar(
         "INSERT INTO appointment_checklists (appointment_id, phase, item_text) VALUES ($1, 'preparation', 'Synthetic step') RETURNING id",
     )
@@ -834,14 +786,9 @@ async fn due_reminders_are_delivered_once_and_cancellation_closes_without_comple
         };
         assert_eq!(reminder["closed_reason"], expected, "{reminder}");
     }
-    // A cancelled appointment's reminders are never delivered afterwards.
     gmed_server::routes::appointments::run_appointment_reminder_delivery_once(&ctx.state).await;
     assert_eq!(reminder_notifications(&pool, manager, future).await, 0);
 }
-
-// ---------------------------------------------------------------------------
-// Q9 / Q14: work-center review rules.
-// ---------------------------------------------------------------------------
 
 async fn create_task(
     app: &axum::Router,
@@ -900,7 +847,6 @@ async fn task_notification_titles(pool: &PgPool, user_id: Uuid, kind: &str) -> V
     .unwrap()
 }
 
-/// QA C-25: the manager learned of a cancelled task only by looking.
 #[tokio::test]
 async fn the_assignee_hears_when_the_author_cancels_its_task() {
     let Some((app, pool, _admin_id, ceo_bearer)) = test_context().await else {
@@ -915,7 +861,6 @@ async fn the_assignee_hears_when_the_author_cancels_its_task() {
         task_notification_titles(&pool, manager, "operational_task_cancelled").await,
         vec!["Task cancelled".to_string()]
     );
-    // Its own task cancelled by itself: nobody to tell.
     let own = create_task(
         &app,
         &auth_header_for(manager, "patient_manager"),
@@ -961,10 +906,8 @@ async fn closing_subtasks_applies_the_review_rule_per_child_and_assignees_hear_d
         Some(&parent_id),
     )
     .await;
-    // A sub-task of the CEO: the manager is not its reviewer.
     let ceo_child = create_task(&app, &ceo_bearer, "CEO child", concierge, Some(&parent_id)).await;
 
-    // The assignee hands its sub-task in; the author accepts it.
     let (status, started) =
         change_task_status(&app, &concierge_bearer, &own_child, "in_progress").await;
     assert_eq!(status, StatusCode::OK, "{started}");
@@ -981,8 +924,6 @@ async fn closing_subtasks_applies_the_review_rule_per_child_and_assignees_hear_d
         change_task_status(&app, &concierge_bearer, &returned, "review").await;
     assert_eq!(status, StatusCode::OK, "{in_review}");
 
-    // Cancelling the parent: the manager closes what it reviews, the CEO's
-    // sub-task stays open and is reported as skipped.
     let (status, closed) = json_request(
         &app,
         "POST",
@@ -1009,7 +950,6 @@ async fn closing_subtasks_applies_the_review_rule_per_child_and_assignees_hear_d
             .collect::<Vec<_>>(),
         vec!["open", "cancelled"]
     );
-    // The assignee hears the decision on the sub-task it had handed in.
     assert_eq!(
         task_notification_titles(&pool, concierge, "operational_task_review_decision").await,
         vec![
@@ -1056,15 +996,10 @@ async fn the_ceo_assistant_reads_concierge_tasks_but_changes_only_its_own() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // A task the assistant created stays in its hands.
     let own = create_task(&app, &assistant_bearer, "Assistant own", concierge, None).await;
     let (status, body) = change_task_status(&app, &assistant_bearer, &own, "cancelled").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
-
-// ---------------------------------------------------------------------------
-// Q5: open appointment requests can be withdrawn (portal) or cancelled (staff).
-// ---------------------------------------------------------------------------
 
 async fn portal_request(app: &axum::Router, patient_bearer: &str, care_path_kind: &str) -> String {
     let (status, body) = json_request(
@@ -1098,7 +1033,6 @@ async fn open_appointment_requests_can_be_withdrawn_or_cancelled() {
     let patient_bearer = auth_header_for(patient_user, "patient");
     let manager_bearer = auth_header_for(manager, "patient_manager");
 
-    // An approved request the patient no longer needs: withdrawn in the portal.
     let approved = portal_request(&app, &patient_bearer, "regular").await;
     let (status, body) = json_request(
         &app,
@@ -1129,7 +1063,6 @@ async fn open_appointment_requests_can_be_withdrawn_or_cancelled() {
     .await
     .unwrap();
     assert_eq!(withdrawn, 1);
-    // Twice is refused; so is a request of someone else.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1140,7 +1073,6 @@ async fn open_appointment_requests_can_be_withdrawn_or_cancelled() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Staff cancel a requested one, with a reason the patient sees.
     let requested = portal_request(&app, &patient_bearer, "regular").await;
     let other_patient_user = seed_user(&pool, &format!("{tag}-other"), "patient").await;
     let (status, _) = json_request(
@@ -1196,7 +1128,6 @@ async fn open_appointment_requests_can_be_withdrawn_or_cancelled() {
     .fetch_one(&pool)
     .await
     .unwrap_or(0);
-    // The audit channel writes asynchronously; both rows arrive.
     if audited < 2 {
         support::wait_until("request cancellation audit rows", || {
             let pool = pool.clone();
@@ -1218,10 +1149,6 @@ async fn open_appointment_requests_can_be_withdrawn_or_cancelled() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Q10: a cancelled order closes its open checklist items; its steps lock.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn cancelling_an_order_closes_its_checklist_and_locks_its_steps() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -1239,7 +1166,6 @@ async fn cancelling_an_order_closes_its_checklist_and_locks_its_steps() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // Creating the checklist opens its template items with tasks.
     let (status, checklist) = json_request(
         &app,
         "GET",
@@ -1285,7 +1211,6 @@ async fn cancelling_an_order_closes_its_checklist_and_locks_its_steps() {
             assert_eq!(task_status, "cancelled");
         }
     }
-    // Such an item cannot be reopened.
     let item_id: Uuid =
         sqlx::query_scalar("SELECT id FROM workflow_checklist_items WHERE order_id = $1 LIMIT 1")
             .bind(order_id)
@@ -1303,7 +1228,6 @@ async fn cancelling_an_order_closes_its_checklist_and_locks_its_steps() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "order_checklist_closed", "{body}");
 
-    // The steps are locked.
     for (path, payload) in [
         ("execution-flow", json!({ "arrival_status": "arrived" })),
         (
@@ -1366,9 +1290,6 @@ async fn open_checklist_work(pool: &PgPool, order_id: Uuid) -> (i64, i64) {
     .unwrap()
 }
 
-/// QA F05 (2026-11-13): a cancelled or completed order got open checklist
-/// items and tasks by a first look, a custom item, reopening a passed-stage
-/// item, or reopening the item's task in the work center.
 #[tokio::test]
 async fn closed_orders_get_no_new_or_reopened_checklist_work() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -1379,7 +1300,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
 
     for status in ["cancelled", "completed"] {
         let order_id = seed_order_with_status(&pool, patient_id, admin_id, &tag, status).await;
-        // A first look seeds nothing.
         let (code, checklist) = json_request(
             &app,
             "GET",
@@ -1396,7 +1316,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
                 .await
                 .unwrap();
         assert_eq!(items, 0, "{status}: {checklist}");
-        // No custom item either.
         let (code, body) = json_request(
             &app,
             "POST",
@@ -1414,7 +1333,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
         );
     }
 
-    // An active order gets its checklist, then is cancelled.
     let order_id = seed_order_with_status(&pool, patient_id, admin_id, &tag, "active").await;
     let (code, checklist) = json_request(
         &app,
@@ -1445,9 +1363,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
     .unwrap();
     assert!(!linked.is_empty(), "{checklist}");
 
-    // An item resolved as a passed stage (not by the cancellation) stays closed.
-    // Since the eager work-center tasks, stages before the order's phase are
-    // closed as passed without a task of their own.
     let passed_item: Uuid = sqlx::query_scalar(
         r#"SELECT id FROM workflow_checklist_items
            WHERE order_id = $1 AND linked_task_id IS NULL
@@ -1475,8 +1390,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
     assert_eq!(code, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "order_checklist_closed", "{body}");
 
-    // Reopening the cancelled task of an `order_cancelled` item in the work
-    // center is refused as a whole: task and item stay closed.
     let (cancelled_item, task_id) = linked[0];
     let updated_at: chrono::DateTime<chrono::Utc> =
         sqlx::query_scalar("SELECT updated_at FROM tasks WHERE id = $1")
@@ -1509,7 +1422,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
     assert_eq!(reason.as_deref(), Some("order_cancelled"));
     assert_eq!(open_checklist_work(&pool, order_id).await, (0, 0));
 
-    // A later look at the cancelled order seeds nothing new.
     let (code, checklist) = json_request(
         &app,
         "GET",
@@ -1522,10 +1434,6 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
     assert_eq!(open_checklist_work(&pool, order_id).await, (0, 0));
 }
 
-/// QA F10 (2026-11-13): the trigger `archive_repeat_intake_orders` is gone; a
-/// repeat lead's failed outcome written directly no longer flips its draft
-/// order to `cancelled` without `cancelled_at` (the application withdraws
-/// such orders itself).
 #[tokio::test]
 async fn a_repeat_lead_failing_no_longer_cancels_orders_by_trigger() {
     let Some((_app, pool, admin_id, _bearer)) = test_context().await else {
@@ -1579,10 +1487,6 @@ async fn a_repeat_lead_failing_no_longer_cancels_orders_by_trigger() {
     assert_eq!(status, "active");
 }
 
-// ---------------------------------------------------------------------------
-// Q11: a recommendation's status and clinical lifecycle stay in step.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn recommendation_status_and_lifecycle_follow_each_other() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -1604,7 +1508,6 @@ async fn recommendation_status_and_lifecycle_follow_each_other() {
     let id = created["id"].as_str().unwrap().to_string();
     assert_eq!(created["status"], "active");
 
-    // The patient reports it done in the portal: the clinical tab follows.
     let (status, decided) = json_request(
         &app,
         "POST",
@@ -1615,8 +1518,6 @@ async fn recommendation_status_and_lifecycle_follow_each_other() {
     .await;
     assert_eq!(status, StatusCode::OK, "{decided}");
     assert_eq!(decided["status"], "completed");
-    // The outcome tracking is staff-only (QA C-12): the portal answer leaves
-    // it out, the clinical tab shows it.
     assert!(decided.get("lifecycle_status").is_none(), "{decided}");
     let (status, listed) = json_request(
         &app,
@@ -1635,7 +1536,6 @@ async fn recommendation_status_and_lifecycle_follow_each_other() {
         .expect("staff sees the recommendation");
     assert_eq!(staff_view["lifecycle_status"], "erfolg");
 
-    // The clinical tab records "not done": the status follows.
     let update = format!("/api/v1/patients/{patient_id}/recommendations/{id}/update");
     let (status, updated) = json_request(
         &app,
@@ -1649,7 +1549,6 @@ async fn recommendation_status_and_lifecycle_follow_each_other() {
     assert_eq!(updated["status"], "cancelled");
     assert_eq!(updated["lifecycle_status"], "nicht_erfolgt");
 
-    // Contradicting changes are refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1660,7 +1559,6 @@ async fn recommendation_status_and_lifecycle_follow_each_other() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The database refuses a disagreeing pair outright.
     let refused = sqlx::query(
         "UPDATE patient_recommendations SET lifecycle_status = 'aktiv' WHERE id = $1::uuid",
     )

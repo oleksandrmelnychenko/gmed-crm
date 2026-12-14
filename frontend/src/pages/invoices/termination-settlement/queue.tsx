@@ -27,7 +27,6 @@ import {
 } from "./model";
 import { FinalInvoiceLink, SettlementActions } from "./ui";
 
-/** Billing queue: final settlements of orders stopped by a contract termination. */
 export function TerminationSettlementQueue({
   onOpenInvoice,
 }: {
@@ -122,10 +121,6 @@ export function TerminationSettlementQueue({
       id: "actions",
       label: tx("Действия", "Aktionen"),
       accessor: () => "",
-      // Both buttons side by side ("Создать финальный счёт · 1.000,00 €" and
-      // "Закрыть расчёт"). When they wrap anyway (a larger amount, German, a
-      // narrowed column, an error banner) the row grows with them: a wrapped
-      // button must never lie over the next patient's row (QA C-1).
       width: 440,
       cellClassName: "min-w-0",
       render: (row) => (

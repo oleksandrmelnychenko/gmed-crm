@@ -1,6 +1,6 @@
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   Check,
@@ -45,26 +45,14 @@ import { SECTION_ANCHORS, type SectionAnchor, type StepId } from "./lead-request
 import type { LeadRequestText } from "./lead-request-text";
 import { useServerConflictDismiss, useServerConflictNotice } from "./lead-request-server-sync";
 
-// Building blocks the steps and sections of the lead cabinet share.
-
-/** The steps of the cabinet; "follow_up" ("Ergänzende Angaben") only while the server opened blocks. */
 export type Step = StepId;
 
 export { SECTION_ANCHORS, type SectionAnchor };
 
-/**
- * Opens a step (after the open one has saved) and shows a section or a field
- * of it; a link into the step on screen only shows the field.
- */
 export type CabinetGoTo = (step: StepId, target?: CabinetTarget) => void;
 
-/** The page's step navigation for sections deep in a step; `null` outside the cabinet page. */
 export const CabinetGoToContext = createContext<CabinetGoTo | null>(null);
 
-/**
- * The way from a box that names another section to that section. Nothing
- * where the cabinet page does not navigate (a section rendered on its own).
- */
 export function GoToSectionButton({
   step,
   anchor,
@@ -74,7 +62,6 @@ export function GoToSectionButton({
 }: {
   step: StepId;
   anchor: SectionAnchor;
-  /** The first missing field of the section: the cursor is put there. */
   field?: string;
   label: string;
   testId?: string;
@@ -98,30 +85,14 @@ export function GoToSectionButton({
   );
 }
 
-/**
- * Whether "Next" (or "send") of the step on screen was pressed: only then do
- * the yellow lists and the "required" messages of empty fields show (owner
- * 2026-10-09, QA 2026-10-10).
- */
 export const MissingShownContext = createContext(false);
 
-/**
- * The step says "consent first" once above its uploads (labels audit 2026-10-26, A6): an upload
- * inside it stays disabled without repeating the note.
- */
 export const ConsentNoteAboveContext = createContext(false);
 
-/**
- * The keys the step on screen still misses, once its "Next" was pressed, and
- * the word for an empty required field: every field whose id is
- * `lead-request-<key>` then says so below itself, not only the yellow list at
- * the top (QA 2026-10-22: a parent on a phone did not see which field was meant).
- */
 export const StepMissingContext = createContext<{ keys: ReadonlySet<string>; message: string } | null>(null);
 
 const FIELD_ID_PREFIX = "lead-request-";
 
-/** The "required" message of a field the step still misses after "Next"; undefined otherwise. */
 export function useStepMissingError(id: string): string | undefined {
   const missing = useContext(StepMissingContext);
   if (!missing || !id.startsWith(FIELD_ID_PREFIX)) return undefined;
@@ -139,35 +110,23 @@ export function errorMessage(error: unknown, text?: LeadRequestText): string {
     if (code === "health_consent_required") return text.healthConsentRequired;
     if (code === "dob_staff_only") return text.dobStaffOnly;
     if (code === "lead_request_guardian_only") return text.guardianOnly;
-    // The request is with GMED: said in words, with whom to ask (QA 2026-11-10, A-1).
     if (code === "request_already_sent") return text.sentChangeRefused;
     if (error instanceof ApiRequestError && error.status === 413) return text.errors.file_too_large;
-    // The limit as the server states it (`max_documents`), not a number of the cabinet's own.
     if (code === "too_many_documents" && typeof body?.max_documents === "number") return text.tooManyDocuments(body.max_documents);
-    // An iPhone photo (HEIC): how to send it as JPG.
     if (code === "unsupported_file_type" && body?.format === "heic") return text.errors.heic_not_supported;
     return (code && text.errors[code]) || text.errors.request_failed;
   }
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Runs the requests of one lead request one after another; see `useRequestQueue`. */
 export type RequestQueue = <Result>(task: () => Promise<Result>) => Promise<Result>;
 
-/**
- * The cabinet's writes answer with the whole request, and the page shows the
- * last answer. The parts of the form save on their own, so two answers could
- * arrive in the wrong order and leave an older state on screen. Through this
- * queue one write starts when the one before has answered.
- */
 export function createRequestQueue(): RequestQueue {
   let tail: Promise<unknown> = Promise.resolve();
-  // Settles once every write queued so far that is not an upload batch has answered.
   let writesTail: Promise<unknown> = Promise.resolve();
   let uploadBatches = 0;
   const run = <Result,>(task: () => Promise<Result>, upload: boolean) => {
     const result = tail.then(task);
-    // A failed write is the caller's to report; the next one still runs.
     tail = result.catch(() => undefined);
     if (upload) {
       uploadBatches += 1;
@@ -189,20 +148,11 @@ export function createRequestQueue(): RequestQueue {
 type QueueLanes = { upload: RequestQueue; read: RequestQueue; uploading: () => boolean };
 const queueLanes = new WeakMap<RequestQueue, QueueLanes>();
 
-/**
- * An upload batch in the queue: like any write, but a read through
- * `readAfterWrites` does not wait for it (a long batch must not keep a part
- * that is opened again from showing its form).
- */
 export function enqueueUploadBatch<Result>(enqueue: RequestQueue, task: () => Promise<Result>): Promise<Result> {
   const lanes = queueLanes.get(enqueue);
   return lanes ? lanes.upload(task) : enqueue(task);
 }
 
-/**
- * A read that never overtakes a save still in flight, but passes upload batches.
- * `uploadsPending` says whether a batch was still running when the read was queued.
- */
 export async function readAfterWrites<Result>(
   enqueue: RequestQueue,
   task: () => Promise<Result>,
@@ -220,78 +170,49 @@ export function useRequestQueue(): RequestQueue {
 export type AutosaveFlush = {
   save: () => Promise<boolean>;
   version: () => string | undefined;
-  /**
-   * True when the last `save` held the step without sending anything (a consent box still
-   * empty, marked at its field): the step stays, but no save failed, so the page shows no
-   * "could not be saved" notice (QA 2026-11-10, A-2).
-   */
   held?: () => boolean;
 };
 export const AutosaveFlushContext = createContext<Set<AutosaveFlush> | null>(null);
 
-/**
- * A field tells its step that it shows an entry the form does not take (a date that does not
- * exist): the step then does not say "saved" (verification 2026-11-10). `key` names the field,
- * `refused` is its state now.
- */
 export const StepRefusedEntryContext = createContext<((key: object, refused: boolean) => void) | null>(null);
 
-/**
- * Changes the newest request: `update` gets the request as it is by then, so a
- * part that stores one field (a consent, a summary) never writes a copy of the
- * render its answer started from over the saves of the other parts.
- */
 export type RequestPatch = (update: (current: LeadRequest) => LeadRequest) => void;
 export const RequestPatchContext = createContext<RequestPatch | null>(null);
 
-/**
- * The way a part changes one field of the request: through the page's patch when
- * it offers one, else through `onChange` with the request as the part saw it last.
- */
 export function useRequestPatch(onChange: (request: LeadRequest) => void, request: LeadRequest): RequestPatch {
   const patch = useContext(RequestPatchContext);
   const latest = useRef(request);
-  latest.current = request;
+  useLayoutEffect(() => {
+    latest.current = request;
+  }, [request]);
   return useCallback<RequestPatch>((update) => {
     if (patch) patch(update);
     else onChange(update(latest.current));
   }, [patch, onChange]);
 }
-/** Told after an autosave went through: a "could not be saved" notice may be over. */
 export const AutosaveSavedContext = createContext<(() => void) | null>(null);
-/**
- * How often a step change was refused because an entry could not be saved, while the page's
- * notice says so; 0 otherwise. The step then names the fields to check (QA 2026-11-10, findings 8, 23).
- */
 export const SaveBlockedContext = createContext(0);
 
-/** An unchanged form can be left while uploads continue in its request queue. */
 export function runDraftSave<Result>(enqueue: RequestQueue, fields: ReadonlySet<string>, task: () => Promise<Result>) {
   return fields.size === 0 ? task() : enqueue(task);
 }
 
 const AUTOSAVE_DELAY_MS = 700;
 
-/**
- * Autosave of a part of the form: `save` runs once the draft has rested for
- * 700 ms, and at once when the step is left, so the last entry before "next"
- * is not lost. `save` itself sends only what changed.
- */
 export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => Promise<boolean> | boolean) {
   const flushers = useContext(AutosaveFlushContext);
   const onSaved = useContext(AutosaveSavedContext);
   const onSavedRef = useRef(onSaved);
-  onSavedRef.current = onSaved;
   const latest = useRef({ draft, save });
   const flushed = useRef<{ draft: Draft } | null>(null);
-  latest.current = { draft, save };
-  // The entry is lost when the tab is closed or the phone drops the page
-  // before the delay ran out, a save answered or a refused one was corrected.
+  useLayoutEffect(() => {
+    onSavedRef.current = onSaved;
+    latest.current = { draft, save };
+  }, [onSaved, draft, save]);
   const track = useUnsavedGuard(draft, save);
 
   useEffect(() => {
     const saveLatest = async () => {
-      // Include typing that happened while an earlier save was in flight.
       for (;;) {
         const current = latest.current;
         try {
@@ -321,18 +242,11 @@ export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => Prom
   }, [draft, save, track]);
 
   useEffect(() => () => {
-    // Navigation already saved this snapshot. React may batch the server's
-    // normalized draft with unmounting; sending the old snapshot again would
-    // overwrite that correction before the new step mounts.
     if (flushed.current && JSON.stringify(flushed.current.draft) === JSON.stringify(latest.current.draft)) return;
     void Promise.resolve(latest.current.save(latest.current.draft)).catch(() => undefined);
   }, []);
 }
 
-/**
- * A section of the cabinet as a card (owner 2026-10-09): a header line with the
- * marker and the title, the fields below, on the grey background of the step.
- */
 export function CabinetSection({
   title,
   icon = FileText,
@@ -361,7 +275,6 @@ export function CabinetSection({
   );
 }
 
-/** Shared explanatory note for the cabinet, including its conditional steps. */
 export function CabinetHint({ children, testId, className }: { children: ReactNode; testId?: string; className?: string }) {
   return (
     <div role="note" data-testid={testId} className={cn("flex min-w-0 items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground", className)}>
@@ -371,7 +284,6 @@ export function CabinetHint({ children, testId, className }: { children: ReactNo
   );
 }
 
-/** Consent metadata uses the same amber chip as the staff wizard. */
 export function ConsentGivenChip({ children }: { children: ReactNode }) {
   return (
     <StatusChip tone="warning">
@@ -381,10 +293,6 @@ export function ConsentGivenChip({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * "Give the consent first" next to an uploader: an amber note with a sign, so
- * the reason why the button is disabled is seen at once (owner 2026-10-09).
- */
 export function ConsentNeededNote({ children }: { children: ReactNode }) {
   return (
     <p
@@ -398,11 +306,6 @@ export function ConsentNeededNote({ children }: { children: ReactNode }) {
   );
 }
 
-/** The bottom bar of a step, as in the staff lead wizard: progress and save state above the buttons. */
-/**
- * The buttons of a step and its save state. No "step n of m" here: the step list
- * (desktop) or the line under the dots (phone) says it once (labels audit 2026-10-26, A5).
- */
 export function StepFooter({
   status,
   children,
@@ -411,7 +314,6 @@ export function StepFooter({
   children: ReactNode;
 }) {
   return (
-    // The step's flex gap separates content from the sticky bar without a scrolling colour strip.
     <div
       data-cabinet-step-footer=""
       className="sticky bottom-0 z-10 -mx-2.5 mt-auto shrink-0 bg-card sm:-mx-5"
@@ -442,7 +344,6 @@ export function FormField({
   error?: string;
   required?: boolean;
   className?: string;
-  /** Another label than the field's own (the child's phone in a parent's login). */
   label?: string;
   children: ReactNode;
 }) {
@@ -459,10 +360,6 @@ export function FormField({
   );
 }
 
-/**
- * The asterisk of a required field. The word joiner keeps it on the line of
- * the last word: a long question must not end with an asterisk of its own line.
- */
 export function RequiredMark() {
   return (
     <span aria-hidden="true" className="ml-0.5 text-destructive">
@@ -471,10 +368,6 @@ export function RequiredMark() {
   );
 }
 
-/**
- * A label, its control and the error below it. `question` shows the label as
- * a sentence to read (the legal questions) instead of a short field name.
- */
 export function LabeledField({
   id,
   label,
@@ -491,14 +384,11 @@ export function LabeledField({
   required?: boolean;
   question?: boolean;
   className?: string;
-  /** A small control on the label's line, at its right end (e.g. "same as phone"); the field keeps its height. */
   aside?: ReactNode;
   children: ReactNode;
 }) {
   const stepMissing = useStepMissingError(id);
-  // Another parent (or GMED) changed this field while it was being typed in (owner 2026-10-23).
   const serverChanged = useServerConflictNotice(id);
-  // Seen: the notice goes as soon as the person is in the field (QA 2026-10-24, B-7).
   const dismissServerChanged = useServerConflictDismiss(id);
   const shownError = error ?? (required ? stepMissing : undefined);
   const labelElement = (
@@ -532,7 +422,6 @@ export function LabeledField({
   );
 }
 
-/** A yes/no answer: the same select as the insurance question, empty until answered. */
 export function YesNoSelect({
   id,
   value,
@@ -546,7 +435,6 @@ export function YesNoSelect({
   value: string;
   text: LeadRequestText;
   onChange: (answer: string) => void;
-  /** An answer that cannot be taken back: the list then offers only yes and no. */
   keepAnswer?: boolean;
   className?: string;
   invalid?: boolean;
@@ -585,7 +473,6 @@ export function SaveIndicator({ state, text }: { state: SaveState; text: LeadReq
   );
 }
 
-/** A consent checkbox: checking gives the consent with the shown text, unchecking withdraws it. */
 export function ConsentCheckbox({
   request,
   purpose,
@@ -608,19 +495,15 @@ export function ConsentCheckbox({
   onChange: (request: LeadRequest) => void;
   testId: string;
   privacyLink?: boolean;
-  /** The required consent was not given when Next was pressed: said at the box itself. */
   invalidText?: string | null;
-  /** The consent can be withdrawn in the cabinet after the request was sent (the health-data consent). */
   withdrawAfterSend?: boolean;
 }) {
   const consent = request.consents[purpose];
   const given = consentGiven(request, purpose);
-  // Staff record a consent the client gave them, saying how (owner 2026-10-29).
   const staffMode = useCabinetStaffMode();
   const [recordOpen, setRecordOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // The answer carries only the consent: only that field changes, in the newest request.
   const patch = useRequestPatch(onChange, request);
 
   async function toggle(checked: boolean, recorded: StaffConsentRecord | null = null) {
@@ -629,7 +512,6 @@ export function ConsentCheckbox({
       setRecordOpen(true);
       return;
     }
-    // After the send the withdrawal says what follows (owner 2026-11-10); before it, the short question.
     const afterSend = Boolean(request.submitted_at) && !staffMode;
     if (!checked && !window.confirm(afterSend && withdrawAfterSend ? text.healthConsentWithdrawConfirm : text.consentWithdrawConfirm)) return;
     setBusy(true);
@@ -646,7 +528,6 @@ export function ConsentCheckbox({
         setRecordOpen(false);
       } else {
         const result = await enqueue(() => revokeLeadConsent(request.lead_id, purpose));
-        // Only the own consent is withdrawn here: one the other parent or representative gave stays.
         if (result.revoked === false && afterSend) setError(text.consentWithdrawNotYours);
         else withConsent(null, new Date().toISOString());
       }
@@ -666,10 +547,7 @@ export function ConsentCheckbox({
           aria-invalid={invalidText && !given ? true : undefined}
           aria-describedby={invalidText && !given ? `${testId}-error` : undefined}
           className={cn(checkboxClass, "mt-0.5")}
-          // While staff say how the client consented the tick shows, unsaved until recorded.
           checked={given || (staffMode && recordOpen)}
-          // Sent is sent (owner 2026-10-26): the box of a given consent is locked. The health-data
-          // consent has its own "withdraw" below (owner 2026-11-10), the others go through GMED.
           disabled={busy || !consent || (Boolean(request.submitted_at) && given && !staffMode)}
           onChange={(event) => {
             if (staffMode && recordOpen && !given && !event.target.checked) {
@@ -681,7 +559,6 @@ export function ConsentCheckbox({
         />
         <span className="min-w-0 leading-relaxed sm:leading-snug">{label}</span>
       </label>
-      {/* Keep privacy link & receipt outside `<label>` so tapping the link on mobile never toggles consent. */}
       {privacyLink || (given && consent?.given_at) ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-1 sm:pl-7">
           {privacyLink ? (
@@ -704,13 +581,9 @@ export function ConsentCheckbox({
           onRecord={(recorded) => void toggle(true, recorded)} onCancel={() => setRecordOpen(false)} />
       ) : null}
       {invalidText && !given && !staffMode ? <p id={`${testId}-error`} role="alert" className="mt-1.5 text-xs font-medium text-destructive">{invalidText}</p> : null}
-      {/* The box is locked once the request is sent, while the consent text speaks of a withdrawal
-          in the portal: how it is withdrawn now is said here (QA 2026-11-10, finding 9). */}
       {Boolean(request.submitted_at) && given && !staffMode && !withdrawAfterSend ? (
         <p className="mt-1.5 text-xs leading-5 text-muted-foreground" data-testid={`${testId}-after-send`}>{text.consentWithdrawAfterSend}</p>
       ) : null}
-      {/* The consent to process health data is withdrawn here also after the send, as its text
-          promises (owner 2026-11-10): an action of its own, with what follows said first. */}
       {Boolean(request.submitted_at) && given && !staffMode && withdrawAfterSend ? (
         <div className="mt-2 space-y-2" data-testid={`${testId}-withdraw`}>
           <p className="text-xs leading-5 text-muted-foreground">{text.healthConsentWithdrawHint}</p>
@@ -736,11 +609,6 @@ export function ConsentCheckbox({
   );
 }
 
-/**
- * What a step (or a follow-up block) still misses, in words: shown at its
- * top, so the person sees it without going to the summary. Nothing while
- * nothing is missing.
- */
 export function MissingList({
   title,
   labels,
@@ -751,9 +619,7 @@ export function MissingList({
   title: string;
   labels: readonly string[];
   testId: string;
-  /** The step the items are answered in; with `fields`, every item leads to its field. */
   step?: StepId;
-  /** The key of each label (same order); `null` for a label without a field of its own. */
   fields?: readonly (string | null)[];
 }) {
   const goTo = useContext(CabinetGoToContext);
@@ -787,11 +653,6 @@ export function MissingList({
   );
 }
 
-/**
- * One missing item as a link to its field (owner report 2026-10-21): a click
- * opens the step that answers it, whichever step is on screen, and puts the
- * cursor into the field.
- */
 export function MissingItemLink({
   field,
   onClick,
@@ -804,7 +665,6 @@ export function MissingItemLink({
   return (
     <button
       type="button"
-      // `align-top`: a wrapped item keeps the list bullet beside its first line.
       className="inline-flex min-h-10 items-center py-1 text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline sm:min-h-0 sm:py-0"
       data-testid="lead-request-missing-item"
       data-field={field}
@@ -815,11 +675,6 @@ export function MissingItemLink({
   );
 }
 
-/**
- * Uploads of one kind with a button and the list (identity copy, proofs):
- * files above 25 MB are refused here, the rest goes one after another through
- * `upload`. The uploads need the request consent first.
- */
 export function FileUploadField({
   id,
   label,
@@ -845,7 +700,6 @@ export function FileUploadField({
   consentReady: boolean;
   text: LeadRequestText;
   enqueue: RequestQueue;
-  /** Direct upload: the field queues the complete selection as one operation. */
   upload: (file: File) => Promise<void>;
   remove: (documentId: string) => Promise<void>;
   testId: string;
@@ -859,10 +713,8 @@ export function FileUploadField({
     if (files.length === 0) return;
     setUploading(true);
     const nextErrors: string[] = [];
-    // Reserve all files together so a follow-up submit cannot split the batch.
     await enqueueUploadBatch(enqueue, async () => {
       for (const file of files) {
-        // An empty file is said as such, not as a failed action (QA 2026-11-10, finding 10).
         if (file.size === 0) {
           nextErrors.push(text.fileEmpty(file.name));
           continue;
@@ -881,9 +733,10 @@ export function FileUploadField({
           );
         }
       }
+    }).finally(() => {
+      setErrors(Array.from(new Set(nextErrors)));
+      setUploading(false);
     });
-    setErrors(Array.from(new Set(nextErrors)));
-    setUploading(false);
   }
 
   return (
@@ -941,11 +794,6 @@ export function FileUploadField({
   );
 }
 
-/** The uploaded files of a kind (medical documents, copies of the identity document) with "remove". */
-/**
- * The sent request is read-only (owner 2026-10-26): one hint where the form
- * would be edited — changes go through the person's contact at GMED.
- */
 export function SentLockHint({ text, className }: { text: LeadRequestText; className?: string }) {
   return (
     <StatusChip
@@ -963,7 +811,6 @@ export function SentLockHint({ text, className }: { text: LeadRequestText; class
   );
 }
 
-/** The wizard's compact information panel. */
 export function InfoNote({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
     <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200" data-testid={testId}>
@@ -973,7 +820,6 @@ export function InfoNote({ children, testId }: { children: ReactNode; testId?: s
   );
 }
 
-/** Status chip for an identity document card header on step "Document". */
 export function IdentityDocumentStatusChip({
   documents,
   refusedCount,
@@ -1011,7 +857,6 @@ export function IdentityDocumentStatusChip({
   );
 }
 
-/** Calm confirmation shown when an already-uploaded passport is reused on this request. */
 export function IdentityDocumentReusedNotice({
   own,
   text,
@@ -1047,9 +892,7 @@ export function UploadedFileList({
   emptyText: string;
   testId: string;
   onRemove: (documentId: string) => void;
-  /** Copies GMED could not use: greyed, marked and each with its reason, never removable here. */
   refused?: readonly RefusedIdentityCopy[];
-  /** The viewer's own documents: «from your other request»; another person's (the other parent's) or staff: «from another request». */
   own?: boolean;
 }) {
   if (refused.length > 0 && documents.length === 0) {
@@ -1078,7 +921,6 @@ export function UploadedFileList({
       </div>
     );
   }
-  // Nothing uploaded yet: no empty frame (owner 2026-10-09); the list stays for its test id.
   if (documents.length === 0) return <ul hidden data-testid={testId} aria-label={emptyText} />;
   return (
     <ul className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card" data-testid={testId}>

@@ -1,12 +1,3 @@
-//! Invoice side of the Mollie online payment (owner 2026-11-28,
-//! docs/superpowers/specs/2026-11-28-mollie-payments-design.md):
-//!
-//! * which of the signed-in patient's invoices they may pay online: issued,
-//!   shown in the portal with amounts, and their own debt (not a third
-//!   party's, not the other parent's: owner decisions 2026-11-12/13);
-//! * booking a paid Mollie payment exactly once, through the same journal,
-//!   accounting entries, follow-ups and audit as a payment billing records.
-
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -24,8 +15,6 @@ use crate::routes::me::resolve_self_patient_id;
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// The SQL deciding that a third party (Kostenübernehmer) pays the invoice,
-/// as the portal list shows it. `i` = invoices, `o` = orders.
 const THIRD_PARTY_PAYER_SQL: &str = r#"COALESCE((i.recipient_snapshot ->> 'is_payer')::boolean, false)
     AND (CASE WHEN i.payer_patient_id IS NOT NULL
                    OR i.payer_patient_relation_id IS NOT NULL
@@ -33,8 +22,6 @@ const THIRD_PARTY_PAYER_SQL: &str = r#"COALESCE((i.recipient_snapshot ->> 'is_pa
               THEN i.payer_role ELSE o.payer_role END)
         IS NOT DISTINCT FROM 'cost_bearer'"#;
 
-/// Of `invoice_ids`, the ones the signed-in patient (`auth.user_id`) may pay
-/// online themselves, by the portal's rules; the amount check comes after.
 pub(crate) async fn invoices_payable_by_viewer(
     state: &AppState,
     viewer_user_id: Uuid,
@@ -70,8 +57,6 @@ pub(crate) async fn invoices_payable_by_viewer(
         .collect())
 }
 
-/// The signed-in patient may pay this invoice online (404 when it is not
-/// theirs or not shown, 409 when someone else pays it).
 pub(crate) async fn require_payable_by_patient(
     state: &AppState,
     auth: &AuthUser,
@@ -112,9 +97,7 @@ pub(crate) async fn require_payable_by_patient(
     Ok(())
 }
 
-/// The paid Mollie payment as GMED books it.
 pub(crate) struct OnlineReceipt<'a> {
-    /// `mollie_payments.id`; also the journal's idempotency key.
     pub mollie_payment_row_id: Uuid,
     pub amount_gross: Decimal,
     pub reference: &'a str,
@@ -125,16 +108,11 @@ pub(crate) struct OnlineReceipt<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BookingResult {
-    /// Newly booked on the invoice.
     Booked(Uuid),
-    /// Already booked by an earlier sync or webhook.
     AlreadyBooked,
-    /// The invoice is cancelled or draft and cannot take payments.
     InvoiceClosed,
 }
 
-/// Books a paid Mollie payment on its invoice once, atomically marking the
-/// `mollie_payments` row `paid` together with `payment_transaction_id`.
 pub(crate) async fn book_mollie_payment(
     state: &AppState,
     receipt: &OnlineReceipt<'_>,
@@ -173,12 +151,9 @@ pub(crate) async fn book_mollie_payment(
         return Ok(BookingResult::AlreadyBooked);
     }
     let invoice_id: Uuid = online.get("invoice_id");
-    // The patient who paid in the portal; for a pay link (no sign-in) the
-    // invoice's author, as the journal names a user for every receipt.
     let actor_id: Uuid = online
         .get::<Option<Uuid>, _>("created_by")
         .unwrap_or_else(|| online.get("invoice_created_by"));
-    // The order's advance lock before the invoice row, as a manual payment.
     if let Some(order_id) = online.get::<Option<Uuid>, _>("order_id") {
         advance_rows::lock_order_advances(&mut transaction, order_id)
             .await
@@ -227,14 +202,10 @@ pub(crate) async fn book_mollie_payment(
             payment_method: "mollie",
             payment_reference: Some(receipt.reference.to_string()),
             received_on,
-            // Paid through the link on the PDF, without a sign-in: the
-            // journal's user is the invoice's author, so say who paid.
             note: online
                 .get::<Option<Uuid>, _>("created_by")
                 .is_none()
                 .then(|| "Online-Zahlung über Mollie (Zahlungslink ohne Anmeldung)".to_string()),
-            // The money is in; more than the open amount is an overpayment
-            // billing settles as any other.
             accept_overpayment: true,
             payer_name: None,
             category_split: None,
@@ -250,9 +221,6 @@ pub(crate) async fn book_mollie_payment(
     } = match recorded {
         Ok(recorded) => recorded,
         Err(response) if response.status() == StatusCode::CONFLICT => {
-            // A cancelled invoice takes no payment: the money waits for
-            // billing (refund or another invoice).
-            // Noted once on the row, so later syncs stop here.
             drop(transaction);
             crate::payments::mollie_payments::mark_booking_problem(
                 state,
@@ -287,7 +255,6 @@ pub(crate) async fn book_mollie_payment(
         .await
         .map_err(|e| failed(e, "commit"))?;
 
-    // Follow-ups as after a payment billing records, on behalf of the actor.
     let auth = AuthUser {
         selected_patient_id: None,
         user_id: actor_id,
@@ -331,9 +298,6 @@ pub(crate) async fn book_mollie_payment(
     Ok(BookingResult::Booked(payment_id))
 }
 
-/// Sets `online_payment_available` on the patient's invoice payloads: Mollie
-/// connected, the viewer's own debt, and money left to pay. Best effort: a
-/// failure shows no button.
 pub(crate) async fn mark_online_payment(
     state: &AppState,
     viewer_user_id: Uuid,

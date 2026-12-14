@@ -92,7 +92,7 @@ function safeSetPointerCapture(element: HTMLElement, pointerId: number) {
   try {
     element.setPointerCapture(pointerId);
   } catch {
-    // Ignore synthetic events or pointers that are no longer active.
+    void 0;
   }
 }
 
@@ -102,16 +102,10 @@ function safeReleasePointerCapture(element: HTMLElement, pointerId: number) {
       element.releasePointerCapture(pointerId);
     }
   } catch {
-    // Ignore synthetic events without active pointer capture.
+    void 0;
   }
 }
 
-/**
- * An image of a lead document with zoom (owner 2026-11-30: phone photos of
- * documents must be readable): wheel, pinch-to-zoom, and buttons zoom around
- * the pointer/midpoint, double click or touch double-tap toggles 1× / 2.5×,
- * and dragging pans the zoomed image without fighting browser scroll.
- */
 export function ZoomableImage({ src, alt, tx }: { src: string; alt: string; tx: (ru: string, de: string) => string }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef(MIN_ZOOM_SCALE);
@@ -158,7 +152,6 @@ export function ZoomableImage({ src, alt, tx }: { src: string; alt: string; tx: 
       return;
     }
     box.style.touchAction = "none";
-    // Keep the point under the pointer (or the centre) where it is.
     const rect = box.getBoundingClientRect();
     const pointX = (clientX ?? rect.left + rect.width / 2) - rect.left;
     const pointY = (clientY ?? rect.top + rect.height / 2) - rect.top;
@@ -169,7 +162,9 @@ export function ZoomableImage({ src, alt, tx }: { src: string; alt: string; tx: 
   };
 
   const zoomRef = useRef(zoomTo);
-  zoomRef.current = zoomTo;
+  useEffect(() => {
+    zoomRef.current = zoomTo;
+  });
 
   useEffect(() => {
     const box = boxRef.current;
@@ -178,7 +173,6 @@ export function ZoomableImage({ src, alt, tx }: { src: string; alt: string; tx: 
       event.preventDefault();
       zoomRef.current(scaleRef.current * (event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP), event.clientX, event.clientY);
     };
-    // Prevent iOS Safari proprietary pinch gestures from zooming the page instead of the image.
     const preventSafariGesture = (event: Event) => {
       event.preventDefault();
     };

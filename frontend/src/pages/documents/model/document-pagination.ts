@@ -10,7 +10,6 @@ const DOCUMENT_WORDS: PluralWords = {
   de: ["Dokument", "Dokumente"],
 };
 
-/** "3 документа" / "3 Dokumente" under a document list (QA 2026-11-12 A-12). */
 export function formatDocumentCount(lang: Lang, count: number) {
   return formatCount(lang, count, DOCUMENT_WORDS);
 }

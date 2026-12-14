@@ -47,7 +47,6 @@ export type AppointmentWorkflowSummary = {
 export type InterpreterMobileAgendaItem = {
   id: string;
   date: string;
-  /** The visit's last day when it ends on a later day than `date`. */
   end_date?: string | null;
   time_start: string | null;
   time_end?: string | null;
@@ -106,14 +105,9 @@ export type AppointmentListItem = {
   id: string;
   title: string;
   date: string;
-  /**
-   * The visit's last day ("YYYY-MM-DD") when it ends on a later day than
-   * `date`; null or absent for a visit that ends on its first day.
-   */
   end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
-  /** Takes its days as a whole (a hospital stay); no times (client list 2026-12-10). */
   all_day?: boolean;
   type: AppointmentKind;
   care_path_kind: AppointmentCarePathKind | null;
@@ -135,10 +129,6 @@ export type AppointmentListItem = {
   owner_role: string | null;
   interpreter_id: string | null;
   interpreter_name: string | null;
-  /**
-   * The visit needs an interpreter: its own mark, else the planning of its
-   * order. Absent from an older server.
-   */
   interpreter_needed?: boolean;
   recurrence_series_id: string | null;
   recurrence_frequency: AppointmentRecurrenceFrequency | null;
@@ -149,26 +139,8 @@ export type AppointmentListItem = {
   recurrence_index: number;
   recurrence_series_size: number;
   is_blocked: boolean;
-  /**
-   * Whether the caller may change this appointment (edit, reschedule, status,
-   * interpreter, checklist, reminders, communication), decided by the server
-   * with the same rule it enforces. An interpreter team lead sees the team's
-   * appointments but changes only those of assigned patients, own ones or
-   * the ones it is booked on. Absent in older payloads: the role decides.
-   */
   can_edit?: boolean;
-  /**
-   * Whether the caller may book or replace the interpreter: everybody who may
-   * change the appointment, and the interpreter team lead for every
-   * appointment of the team, where `can_edit` is false (owner decision
-   * 2026-11-10). Absent in older payloads: `can_edit` decides.
-   */
   can_assign_interpreter?: boolean;
-  /**
-   * Whether the patient card will open for the caller. The interpreter team
-   * lead sees the team's visits without being assigned to their patients, so
-   * no link to the card is offered there. Absent in older payloads: offered.
-   */
   can_open_patient?: boolean;
 };
 
@@ -234,20 +206,13 @@ export type RecurringLineageHistoryItem = {
 };
 
 export type AppointmentDetail = AppointmentListItem & {
-  /** The interpreter's note to a "needs clarification" or declined answer. */
   interpreter_response_comment?: string | null;
-  /**
-   * When the interpreter was booked or answered last (from the audit trail);
-   * absent for a booking made with the appointment itself.
-   */
   interpreter_state_at?: string | null;
   category: string | null;
   preparation_notes: string | null;
   followup_notes: string | null;
   notes: string | null;
-  /** The visit's own line in the patient's treatment plan (owner 2026-11-14). */
   patient_plan_text?: string | null;
-  /** Printed under the visit's day in the treatment plan («Bitte nüchtern …»). */
   patient_preparation_note?: string | null;
   order_id: string | null;
   order_number: string | null;
@@ -344,18 +309,9 @@ export type InterpreterOption = {
   id: string;
   name: string;
   role: string;
-  /**
-   * False for a blocked, terminated or (external) AVV-less interpreter: kept
-   * for filters and existing bookings, not offered for new ones (server
-   * `assignment_eligibility`, owner decision 2026-09-28).
-   */
   assignable?: boolean;
 };
 
-/**
- * Interpreters a picker offers: the assignable ones plus the one already
- * selected, so an existing booking stays visible.
- */
 export function assignableInterpreterOptions(
   interpreters: readonly InterpreterOption[],
   selectedId?: string | null,
@@ -371,7 +327,6 @@ export type ChecklistItem = {
   item_text: string;
   is_completed: boolean;
   completed_at: string | null;
-  /** Closed without completion (see model/closure.ts). */
   closed_reason?: string | null;
 };
 
@@ -384,9 +339,7 @@ export type ReminderEntry = {
   description: string | null;
   is_completed: boolean;
   completed_at: string | null;
-  /** Closed without completion (see model/closure.ts). */
   closed_reason?: string | null;
-  /** When the reminder was delivered as a notification. */
   sent_at?: string | null;
 };
 
@@ -417,12 +370,6 @@ export type ReportSummary = {
   billing_service_key?: string | null;
 };
 
-/**
- * One of the interpreter's own reports (`GET /appointments/my-reports`):
- * hours, the visit's date and time, the review decision with its note and
- * the report text. After the interpreter was taken off the visit the report
- * stays readable (`read_only`), the appointment itself does not.
- */
 export type OwnInterpreterReport = {
   id: string;
   appointment_id: string;
@@ -450,7 +397,6 @@ export type TaskEntry = {
   assigned_to_role: string;
   assigned_by: string;
   assigned_by_name: string;
-  /** Creator role: decides who may review (complete) the task. */
   assigned_by_role?: string;
   patient_id: string | null;
   order_id: string | null;
@@ -459,7 +405,6 @@ export type TaskEntry = {
   priority: string;
   status: string;
   completed_at: string | null;
-  /** Set while the task is archived; its status is frozen until restored. */
   archived_at?: string | null;
   created_at: string;
   updated_at: string;
@@ -467,7 +412,6 @@ export type TaskEntry = {
 
 export type ConciergeServiceEntry = {
   id: string;
-  /** The title is a placeholder hiding a medical appointment or provider. */
   title_redacted?: boolean;
   linked_task_id?: string | null;
   allowed_statuses?: string[];
@@ -666,11 +610,6 @@ export type AppointmentFormState = {
   additionalDoctors?: AppointmentAdditionalDoctor[];
   ownerUserId: string;
   interpreterId: string;
-  /**
-   * The visit's own mark «an interpreter is needed». Left out (or null) while
-   * nobody ticked or unticked it: the planning of the visit's order decides
-   * then, and nothing is sent to the server.
-   */
   interpreterNeeded?: boolean | null;
   orderId: string;
   appointmentType: AppointmentKind;
@@ -679,22 +618,13 @@ export type AppointmentFormState = {
   checklistPhase: string;
   title: string;
   date: string;
-  /**
-   * The day the visit ends when that is a later day than `date`; empty for a
-   * visit that ends on its first day.
-   */
   endDate: string;
   timeStart: string;
   timeEnd: string;
-  /** «Весь день»: no times, the visit takes its days as a whole. */
   allDay?: boolean;
   location: string;
   category: string;
   notes: string;
-  /**
-   * The visit's line and preparation note in the patient's treatment plan.
-   * Only the edit form carries them; left out, nothing is sent.
-   */
   patientPlanText?: string;
   patientPreparationNote?: string;
   skipMedicalProviderBinding: boolean;
@@ -761,10 +691,6 @@ export type BillingHandoffKind =
   | "payment_confirmation"
   | "other";
 
-/**
- * A handoff to billing. It is a task for the billing assignee: billing cannot
- * open appointments, so it is never reminded about one.
- */
 export type BillingHandoffFormState = {
   kind: BillingHandoffKind;
   title: string;
@@ -915,6 +841,5 @@ export type HandoffStakeholder = {
   name: string;
   role: string;
   badges: string[];
-  /** The server accepts a reminder about this appointment for the person. */
   canReceiveReminder: boolean;
 };

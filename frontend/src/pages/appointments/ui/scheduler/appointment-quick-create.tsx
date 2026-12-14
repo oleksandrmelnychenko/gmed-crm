@@ -28,16 +28,12 @@ import { useScheduleWarnings } from "../../model/schedule-warnings";
 import type { AppointmentFormState, ConflictSummary, PatientSummary } from "../../model/types";
 
 type AppointmentQuickCreateProps = {
-  /** The form as the full sheet would start it: patient/order context, date and time. */
   seed: AppointmentFormState;
-  /** Where the click was (viewport pixels): the popover opens next to it. */
   anchor: { x: number; y: number };
   patients: PatientSummary[];
   lang: string;
   onClose: () => void;
-  /** Created: the calendar reloads and shows the notice (conflict warnings, if any). */
   onCreated: (notice: string) => void;
-  /** «Больше полей…»: the full sheet, with everything chosen here filled in. */
   onMore: (form: AppointmentFormState) => void;
 };
 
@@ -46,12 +42,6 @@ function patientLabel(patient: PatientSummary) {
   return name ? `${patient.patient_id} · ${name}` : patient.patient_id;
 }
 
-/**
- * Quick visit from the calendar (owner 2026-11-14: «клікнув і робиш туди
- * прийомчик»): patient, specialization → clinic → doctor, duration chips,
- * «Нужен переводчик», the patient's order; the clash with an existing visit
- * is named before saving; «Сохранить» creates it without the big sheet.
- */
 export function AppointmentQuickCreate({
   seed,
   anchor,
@@ -79,7 +69,6 @@ export function AppointmentQuickCreate({
   const busyRef = useRef(false);
   const { orders, loaded: ordersLoaded } = usePatientOrderOptionsState(patientId);
 
-  // The patient's only open order is taken by default, as in the full sheet.
   useEffect(() => {
     if (!ordersLoaded) return;
     if (orderId && orders.some((order) => order.id === orderId)) return;
@@ -111,16 +100,12 @@ export function AppointmentQuickCreate({
       appointmentType: seed.appointmentType,
       title: effectiveTitle,
       timeEnd,
-      // The full sheet fills the place from the provider the same way.
       location: isMedical ? (doctor?.providerName ?? seed.location) : seed.location,
-      // An unticked box leaves the visit to its order's planning.
       interpreterNeeded: isMedical && interpreterNeeded ? true : null,
     }),
     [seed, isMedical, patientId, orderId, doctor, effectiveTitle, timeEnd, interpreterNeeded],
   );
 
-  // The server's conflict check for this patient, doctor and time, named
-  // before anything is saved.
   useEffect(() => {
     if (!patientId || !seed.date || !seed.timeStart || !timeEnd) {
       setConflictLines([]);

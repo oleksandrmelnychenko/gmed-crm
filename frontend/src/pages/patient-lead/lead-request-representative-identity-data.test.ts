@@ -6,7 +6,6 @@ import {
   representativeIdPatch,
 } from "./lead-request-representative-identity-data";
 
-// Synthetic values of the ICAO Doc 9303 specimen, never a real document.
 const empty = representativeIdDraft(null);
 const stored = representativeIdDraft({
   id_document_type: "passport",
@@ -35,7 +34,6 @@ describe("a representative's document data in the cabinet", () => {
     expect(
       representativeIdPatch(stored, draft, { id_valid_until: { value: "2020-01-01", code: "id_document_expired" } }),
     ).toEqual({ id_issuing_authority: "Stadt Musterstadt" });
-    // A cleared field is sent empty.
     expect(representativeIdPatch(stored, { ...stored, id_document_number: "" })).toEqual({ id_document_number: "" });
     expect(representativeIdPatch(empty, empty)).toEqual({});
   });

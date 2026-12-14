@@ -23,8 +23,6 @@ export function greetingFor(name: string, tr: Record<string, string>) {
       : hour < 18
         ? tr.dash_greeting_afternoon ?? tr.dash_greeting ?? tr.common_unknown
         : tr.dash_greeting_evening ?? tr.dash_greeting ?? tr.common_unknown;
-  // The whole name: its first word alone greets «CEO» for the CEO assistant
-  // or «Patient» for a patient manager when the account has a role name.
   return name.trim() ? `${prefix}, ${name.trim()}` : prefix;
 }
 
@@ -52,7 +50,6 @@ export function formatDay(iso: string) {
   }
 }
 
-/** "DD.MM.YYYY", like every date in the UI. */
 export function formatShortDate(iso: string) {
   return formatAppDate(iso) || iso.slice(0, 10);
 }
@@ -97,11 +94,6 @@ export function apptStatusToChart(by: Record<string, number> | undefined, tr: Re
   ];
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useDashboardFormatters()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const DASHBOARD_FORMATTER_LANGUAGE_HELPERS = {
   formatDay,
   formatMonth,

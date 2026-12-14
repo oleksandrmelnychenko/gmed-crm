@@ -609,9 +609,6 @@ async fn leads_list_supports_search_and_status_filters() {
     assert_eq!(items[0]["qualification_status"], "archived");
 }
 
-/// QA 2026-10-12, A2-05: the lead list finds a lead by its full name as the
-/// row shows it ("Mia MusterAR"), in any order and case, also with an empty
-/// middle name between the two.
 #[tokio::test]
 async fn leads_list_search_matches_the_full_name_word_by_word() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -982,7 +979,6 @@ async fn patients_list_search_matches_contact_full_name_and_insurance() {
     let tag = unique_tag("psearch");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
 
-    // Give the patient distinctive contact + insurance identifiers to search by.
     let email = format!("mail-{tag}@example.org");
     let phone = format!("PHN-{tag}");
     let insurance = format!("INS-{tag}");
@@ -999,7 +995,6 @@ async fn patients_list_search_matches_contact_full_name_and_insurance() {
     .await
     .unwrap();
 
-    // Widened search scope: each identifier must now match (regression for search-scope audit).
     assert!(
         patient_search_matches(&app, &bearer, &format!("mail-{tag}"), patient_id).await,
         "email should be searchable"
@@ -1022,7 +1017,6 @@ async fn patients_list_search_matches_contact_full_name_and_insurance() {
         .await,
         "full name (first + last) should match via concatenation"
     );
-    // Word by word, in any order (QA 2026-10-12, A2-05).
     assert!(
         patient_search_matches(
             &app,
@@ -1033,28 +1027,22 @@ async fn patients_list_search_matches_contact_full_name_and_insurance() {
         .await,
         "full name in reverse order should match word by word"
     );
-    // No digits: the phone digit matching must not match the tag's digits.
     assert!(
         !patient_search_matches(&app, &bearer, "First zzznomatchforthispatient", patient_id).await,
         "every word must occur"
     );
-    // Existing per-column coverage must still work.
     assert!(
         patient_search_matches(&app, &bearer, &format!("PT-{tag}"), patient_id).await,
         "patient_id should still be searchable"
     );
-    // Negative control: an unrelated token must not match. Uses no digits so the
-    // phone digit-matching can't coincidentally match the tag's uuid digits.
     assert!(
         !patient_search_matches(&app, &bearer, "zzznomatchforthispatient", patient_id).await,
         "non-matching token must not return the patient"
     );
 
-    // German umlaut/eszett tolerance: a query typed without a German keyboard (ASCII
-    // digraphs ue/oe/ae/ss) must match stored text that contains the real umlauts.
     let de_tag = unique_tag("psearch-de");
     let de_patient = seed_patient(&pool, admin_id, &de_tag).await;
-    let de_surname = format!("Müßner-{de_tag}"); // contains ü and ß
+    let de_surname = format!("Müßner-{de_tag}");
     sqlx::query("UPDATE patients SET last_name = $2 WHERE id = $1")
         .bind(de_patient)
         .bind(&de_surname)
@@ -1069,13 +1057,11 @@ async fn patients_list_search_matches_contact_full_name_and_insurance() {
         patient_search_matches(&app, &bearer, &format!("MUESSNER-{de_tag}"), de_patient).await,
         "German digraph matching must be case-insensitive"
     );
-    // And the real umlaut surname is still found by its own patient_id row.
     assert!(
         patient_search_matches(&app, &bearer, &format!("PT-{de_tag}"), de_patient).await,
         "patient_id still matches alongside German-folded name search"
     );
 
-    // Phone format tolerance: a formatted number is found by its bare digits.
     sqlx::query("UPDATE patients SET phone_primary = $2 WHERE id = $1")
         .bind(patient_id)
         .bind("+49 170 1234567")
@@ -1135,7 +1121,6 @@ async fn order_detail_includes_provider_and_doctor_chain_for_leistungen() {
     };
     let billing_bearer = auth_header_for(billing_id, "billing");
 
-    // A role with the medical view reads the whole chain.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1152,8 +1137,6 @@ async fn order_detail_includes_provider_and_doctor_chain_for_leistungen() {
     assert_eq!(leistungen[0]["provider_name"], format!("Clinic {tag}"));
     assert_eq!(leistungen[0]["doctor_name"], format!("Doctor {tag}"));
 
-    // Billing bills the clinic's services and reads the clinic; the doctor is
-    // medical data, which Billing does not see.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1537,7 +1520,6 @@ async fn external_invoice_deadline_scheduler_marks_overdue_and_notifies_billing(
     )
     .await;
 
-    // Approving a supplier invoice is a finance decision.
     let finance_bearer = auth_header_for(billing_id, "billing");
     let due_date = (gmed_server::app_time::today() - chrono::Duration::days(3)).to_string();
 
@@ -1560,7 +1542,6 @@ async fn external_invoice_deadline_scheduler_marks_overdue_and_notifies_billing(
     assert_eq!(status, StatusCode::CREATED);
     let external_invoice_id =
         Uuid::parse_str(created_body["id"].as_str().expect("external invoice id")).unwrap();
-    // In review until approved (QA T5-40).
     let (status, approved) = json_request(
         &app,
         "POST",
@@ -1774,9 +1755,6 @@ async fn appointments_calendar_week_returns_every_day_of_a_busy_week() {
 
     let tag = unique_tag("apt-busy-week");
     let provider_id = seed_provider(&pool, &tag).await;
-    // Week of Monday 2025-10-06: five appointments on Monday, 205 on Friday.
-    // Newest-first with a 200-row cap returned only Friday. The week lies in the
-    // past, so every still-planned visit is also an attention item.
     let monday_ids: Vec<Uuid> = sqlx::query_scalar(
         r#"WITH busy_patients AS (
                INSERT INTO patients (
@@ -1834,7 +1812,6 @@ async fn appointments_calendar_week_returns_every_day_of_a_busy_week() {
         }
     }
 
-    // An open-ended list keeps the newest-first order and the smaller cap.
     let (status, body) = json_request(&app, "GET", "/api/v1/appointments", &bearer, None).await;
     assert_eq!(status, StatusCode::OK);
     let items = body.as_array().unwrap();
@@ -3254,7 +3231,6 @@ async fn approved_interpreter_report_auto_creates_order_leistung_from_agency_cat
     let report_id = body["id"].as_str().unwrap().to_string();
 
     let pm_bearer = auth_header_for(pm_id, "patient_manager");
-    // The reviewer's note is kept with an approval, not only with a rejection.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3305,16 +3281,12 @@ async fn approved_interpreter_report_auto_creates_order_leistung_from_agency_cat
         leistungen[0]["agency_service_id"],
         agency_service_id.to_string()
     );
-    // The billing line references the report instead of copying its text.
     let report_text = format!("Interpreter completed support for {tag}");
     let notes = leistungen[0]["notes"].as_str().unwrap_or_default();
     assert!(notes.contains(&format!("Bericht: {report_id}")), "{notes}");
     assert!(notes.contains("Stunden: 2,5"), "{notes}");
     assert!(!notes.contains(&report_text), "{notes}");
 
-    // A line written before the change still stores the copied text. Billing
-    // (no medical view) reads and searches it without the text; roles with
-    // medical access keep the history as stored.
     sqlx::query(
         "UPDATE order_leistungen SET notes = notes || E'\\nReport: ' || $2 WHERE id = $1::uuid",
     )
@@ -3401,8 +3373,6 @@ struct InterpreterReportFixture<'a> {
 }
 
 impl InterpreterReportFixture<'_> {
-    /// Books a confirmed appointment on the order, lets the interpreter report
-    /// `hours` and the patient manager approve it. Returns the report id.
     async fn approved_report(&self, date: &str, hours: f64) -> String {
         let appointment_id = seed_appointment(
             self.pool,
@@ -3495,10 +3465,6 @@ async fn order_service_state(pool: &PgPool, leistung_id: Uuid) -> (String, Strin
     )
 }
 
-/// QA 2026-11-01 (R3 BUG-1, double billing): a free-text interpreter line on an
-/// issued invoice already billed the hours, like a catalog line: the report
-/// draws its hours from that line and adds nothing up to its quantity. The
-/// line is a pool several reports draw from, so it names no single report.
 #[tokio::test]
 async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3541,7 +3507,6 @@ async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() 
         2,
     )
     .await;
-    // Invoiced ahead of the work: a line delivered by hand is work of its own.
     sqlx::query("UPDATE order_leistungen SET status = 'invoiced' WHERE id = $1")
         .bind(free_text)
         .execute(&pool)
@@ -3584,10 +3549,6 @@ async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() 
     assert_eq!(lines, 1);
 }
 
-/// Seeds an order with one planned 5 h interpreter line whose catalog row
-/// carries `interpreter_hours` but whose key snapshot is an old generated key
-/// (DEV/PROD 2026-12-10). Returns the order, the planned line and the fixture
-/// ids (patient, provider, doctor, PM, interpreter).
 async fn seed_order_with_old_keyed_interpreter_line(
     pool: &PgPool,
     admin_id: Uuid,
@@ -3643,10 +3604,6 @@ async fn seed_order_with_old_keyed_interpreter_line(
     )
 }
 
-/// Owner 2026-12-10: the planned hourly line kept an old generated key snapshot
-/// while its catalog row now carries `interpreter_hours`. A 2 h report on the
-/// 5 h planned line still bills that line (2 h approved at the planned 60 €,
-/// 3 h stay planned on a new line) and adds no line at the 95 € catalog price.
 #[tokio::test]
 async fn interpreter_report_bills_a_planned_line_with_an_old_key_snapshot() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3701,8 +3658,6 @@ async fn interpreter_report_bills_a_planned_line_with_an_old_key_snapshot() {
     );
 }
 
-/// A storno of the planned rest leaves the visit's approved hours alone: the
-/// rest is not split from the visit's line.
 #[tokio::test]
 async fn cancelling_the_planned_interpreter_rest_keeps_the_approved_report_line() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3748,11 +3703,6 @@ async fn cancelling_the_planned_interpreter_rest_keeps_the_approved_report_line(
     assert_eq!(linked.map(|id| id.to_string()), Some(report));
 }
 
-/// An approved interpreter report consumes the order's planned interpreter
-/// line instead of adding a second one: the quote and invoice show the actual
-/// hours once. With fewer hours than planned the rest stays planned on a new
-/// line for the next visits (owner 2026-12-10). Only when no planned
-/// interpreter line is left is a new line created.
 #[tokio::test]
 async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -3836,8 +3786,6 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
         interpreter_id,
     };
 
-    // 4 h planned, 2.5 h reported: the oldest planned line becomes 2.5 h
-    // approved, the 1.5 h rest stays planned on a new line.
     let first_report = fixture.approved_report("2026-04-21", 2.5).await;
     let (status, quantity, report) = order_service_state(&pool, first_planned).await;
     assert_eq!(status, "approved");
@@ -3893,21 +3841,18 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
         "{consumed}"
     );
 
-    // The next report consumes the oldest planned line: the 1.5 h rest.
     let second_report = fixture.approved_report("2026-04-22", 1.5).await;
     let (status, quantity, report) = order_service_state(&pool, first_rest.0).await;
     assert_eq!(status, "approved");
     assert_eq!(quantity.parse::<f64>().unwrap(), 1.5);
     assert_eq!(report.map(|id| id.to_string()), Some(second_report));
 
-    // Then the next planned line: 3 h become 3 h approved.
     let third_report = fixture.approved_report("2026-04-23", 3.0).await;
     let (status, quantity, report) = order_service_state(&pool, second_planned).await;
     assert_eq!(status, "approved");
     assert_eq!(quantity.parse::<f64>().unwrap(), 3.0);
     assert_eq!(report.map(|id| id.to_string()), Some(third_report));
 
-    // No planned interpreter line left: a new approved line is created.
     let fourth_report = fixture.approved_report("2026-04-24", 1.0).await;
     let created: (Uuid, String, String) = sqlx::query_as(
         "SELECT id, status, quantity::text FROM order_leistungen
@@ -3922,7 +3867,6 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
     assert_eq!(created.2.parse::<f64>().unwrap(), 1.0);
     assert_eq!(order_service_state(&pool, other_planned).await.0, "planned");
 
-    // The scheduler finds nothing left to bill and never duplicates a line.
     let state = AppState::new(
         pool.clone(),
         TEST_SECRET,
@@ -3942,7 +3886,6 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // first_planned, its rest, second_planned, the extra visit, other.
     assert_eq!(lines, 5);
     assert_eq!(interpreter_hours.parse::<f64>().unwrap(), 8.0);
 
@@ -3964,9 +3907,6 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
     .await;
 }
 
-/// QA3 C S1-2: a delivered interpreter line is an earlier visit. A new report
-/// never overwrites its hours: it adds its own line on the order tariff
-/// (discount and tax profile of the order's interpreter line).
 #[tokio::test]
 async fn approved_interpreter_report_keeps_a_delivered_line_and_adds_its_own() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -4076,9 +4016,6 @@ async fn approved_interpreter_report_keeps_a_delivered_line_and_adds_its_own() {
     assert_eq!(interpreter_hours.parse::<f64>().unwrap(), 4.5);
 }
 
-/// Owner 2026-11-13 (release QA D-02): approved interpreter hours below the
-/// plan only lower the amount, so the signed estimate stays current; hours
-/// above the plan raise it, and the estimate is outdated.
 #[tokio::test]
 async fn approved_interpreter_hours_outdate_the_signed_estimate_only_above_the_plan() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -4102,9 +4039,6 @@ async fn approved_interpreter_hours_outdate_the_signed_estimate_only_above_the_p
     )
     .await;
 
-    // An order with 4 planned hours at 60 € and an accepted quote for them;
-    // the interpreter reports `hours`, the PM approves. Returns the order's
-    // outdated-estimate gate.
     let outdated_after_report = |suffix: &'static str, date: &'static str, hours: f64| {
         let app = app.clone();
         let pool = pool.clone();
@@ -4189,18 +4123,13 @@ async fn approved_interpreter_hours_outdate_the_signed_estimate_only_above_the_p
         }
     };
 
-    // 1,5 h instead of the planned 4 h: the estimate stays current.
     let below = outdated_after_report("below", "2026-04-21", 1.5).await;
     assert!(below.is_null(), "{below}");
 
-    // 5 h instead of 4 h: the client has not signed for the extra hour.
     let above = outdated_after_report("above", "2026-04-22", 5.0).await;
     assert_eq!(above["reasons"], json!(["lines"]), "{above}");
 }
 
-/// Staff with `orders.edit` can cancel a planned line (e.g. the rest of an
-/// interpreter block) and, since 2026-09-29, an approved line no released
-/// invoice bills; the reason is kept and audited.
 #[tokio::test]
 async fn staff_cancel_order_services_with_a_reason() {
     let Some((app, pool, admin_id, _bearer)) = test_context().await else {
@@ -4445,8 +4374,6 @@ async fn completed_medical_appointment_auto_creates_order_leistung_from_agency_c
         auto_notes.contains("Automatisch aus dem abgeschlossenen medizinischen Termin erstellt"),
         "{auto_notes}"
     );
-    // Readable notes: the appointment stays linked by reference, the notes
-    // show no raw IDs, catalog keys or ISO dates.
     assert!(
         !auto_notes.contains(&appointment_id.to_string()),
         "{auto_notes}"
@@ -4482,9 +4409,6 @@ async fn completed_medical_appointment_auto_creates_order_leistung_from_agency_c
     );
 }
 
-/// QA3 C S2-4: «Добавить в смету» at a visit adds a planned line linked to the
-/// appointment. Completing the visit delivers that line; no second
-/// «Organisation der Behandlung» comes on top.
 #[tokio::test]
 async fn a_line_added_for_a_visit_is_delivered_by_its_completion_without_a_duplicate() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -4534,7 +4458,6 @@ async fn a_line_added_for_a_visit_is_delivered_by_its_completion_without_a_dupli
     .await;
 
     let pm_bearer = auth_header_for(pm_id, "patient_manager");
-    // Even a line staff typed by hand belongs to the visit once it is linked.
     let (status, created) = json_request(
         &app,
         "POST",
@@ -4554,7 +4477,6 @@ async fn a_line_added_for_a_visit_is_delivered_by_its_completion_without_a_dupli
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let line_id = created["id"].as_str().unwrap().to_string();
 
-    // A second line for the same visit is refused.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -4630,8 +4552,6 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
         "2026-01-01",
     )
     .await;
-    // The quote planned one treatment organisation and, separately, a block of
-    // three for later visits; an unrelated planned line must stay untouched.
     let planned_single = seed_planned_order_service(
         &pool,
         order_id,
@@ -4701,7 +4621,6 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The planned single line is delivered by the appointment; nothing is added.
     let consumed = sqlx::query(
         r#"SELECT status, quantity::text AS quantity, source_medical_appointment_id,
                   provider_id, doctor_id, notes
@@ -4733,7 +4652,6 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
             .contains("Geplante Leistung durch den abgeschlossenen medizinischen Termin erbracht"),
         "{consumed_notes}"
     );
-    // The appointment stays linked by reference; the notes are readable text.
     assert!(
         !consumed_notes.contains(&appointment_ids[0].to_string()),
         "{consumed_notes}"
@@ -4761,9 +4679,6 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
     })
     .await;
 
-    // The next appointments each deliver one unit of the planned block of
-    // three: the block keeps the remaining units, the delivered unit gets a
-    // line of its own with the block's terms; the last unit is the block.
     let complete = |appointment_id: Uuid| {
         let app = app.clone();
         let pm_bearer = pm_bearer.clone();
@@ -4853,7 +4768,6 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
     .unwrap();
     assert_eq!(block_appointment, Some(appointment_ids[3]));
 
-    // Three units planned, three delivered: nothing counted twice.
     let delivered_units: rust_decimal::Decimal = sqlx::query_scalar(
         r#"SELECT COALESCE(SUM(quantity), 0) FROM order_leistungen
            WHERE order_id = $1 AND agency_service_id = $2 AND status = 'delivered'"#,
@@ -4873,10 +4787,6 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
     assert_eq!(line_count, 5);
 }
 
-/// QA T2-07 (owner 2026-12-09): one completed visit is one full unit of the
-/// treatment organisation. A planned remainder of 0,75 (after 0,25 delivered
-/// by hand) is topped up to one unit, and 0,25 delivered by hand never covers
-/// a later visit.
 #[tokio::test]
 async fn a_visit_bills_one_full_treatment_organization_unit() {
     let Some((app, pool, admin_id, _bearer)) = test_context().await else {
@@ -4907,7 +4817,6 @@ async fn a_visit_bills_one_full_treatment_organization_unit() {
         "2026-01-01",
     )
     .await;
-    // 0,25 of the planned unit was delivered by hand; 0,75 stays planned.
     let manual = seed_planned_order_service(
         &pool,
         order_id,
@@ -4970,7 +4879,6 @@ async fn a_visit_bills_one_full_treatment_organization_unit() {
         assert_eq!(status, StatusCode::OK);
     }
 
-    // The first visit takes the 0,75 remainder, topped up to one unit.
     let first = sqlx::query(
         r#"SELECT status, quantity::text AS quantity, source_medical_appointment_id, notes
            FROM order_leistungen WHERE id = $1"#,
@@ -4997,8 +4905,6 @@ async fn a_visit_bills_one_full_treatment_organization_unit() {
         "{notes}"
     );
 
-    // The second visit is not covered by the 0,25 delivered by hand: it gets a
-    // line of one unit of its own.
     let second: Vec<String> = sqlx::query_scalar(
         r#"SELECT quantity::text FROM order_leistungen
            WHERE order_id = $1 AND source_medical_appointment_id = $2"#,
@@ -5262,7 +5168,6 @@ async fn patient_portal_account_activation_without_package_links_account() {
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let email = format!("{tag}@portal.example");
 
-    // No service package is needed for a patient account (owner 2026-12-13).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -6164,8 +6069,6 @@ async fn appointment_payload_reports_whether_the_caller_can_change_it() {
     seed_patient_assignment(&pool, own_patient_id, teamlead_id, admin_id).await;
     seed_patient_assignment(&pool, team_patient_id, concierge_id, admin_id).await;
 
-    // A visit of the team (a booked interpreter) for a patient the team lead
-    // is not assigned to, and a visit of the team lead's own patient.
     let team_visit = seed_appointment(
         &pool,
         team_patient_id,
@@ -6240,8 +6143,6 @@ async fn appointment_payload_reports_whether_the_caller_can_change_it() {
         }
     };
 
-    // The team lead opens the team visit to review its report but cannot
-    // change it; the server refuses the edit the flag withholds.
     let teamlead_bearer = auth_header_for(teamlead_id, "teamlead_interpreter");
     assert!(!detail_can_edit(teamlead_bearer.clone(), team_visit).await);
     assert!(detail_can_edit(teamlead_bearer.clone(), own_visit).await);
@@ -6258,8 +6159,6 @@ async fn appointment_payload_reports_whether_the_caller_can_change_it() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The CEO changes every appointment; the booked interpreter has no
-    // appointments.edit; the concierge sees the medical visit as a blocked slot.
     assert!(detail_can_edit(admin_bearer.clone(), team_visit).await);
     assert!(!detail_can_edit(auth_header_for(interpreter_id, "interpreter"), team_visit).await);
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
@@ -6303,8 +6202,6 @@ async fn patient_detail_view_audit_logs_visible_fields_for_role_filtered_payload
     assert!(body.get("notes").is_none());
     assert_eq!(body["functional_labels"][0], "vip");
     assert_eq!(body["functional_labels"][1], "high_risk");
-    // The card is told which groups are hidden for the role, so it shows
-    // "hidden" instead of "not set" or an unstarted legal status (QA B-14).
     let hidden = body["hidden_fields"].as_array().expect("hidden_fields");
     for group in ["insurance", "address", "passport", "legal_status", "notes"] {
         assert!(
@@ -6376,8 +6273,6 @@ async fn patient_detail_view_audit_logs_visible_fields_for_role_filtered_payload
 
 #[tokio::test]
 async fn ceo_assistant_reads_the_catalogues_and_tabs_its_pages_use() {
-    // QA E-41 (2026-10-11): the read-only assistant opened pages whose filters
-    // and tabs stayed empty because the catalogue/meta reads answered 403.
     let Some((app, pool, admin_id, _)) = test_context().await else {
         return;
     };
@@ -6400,7 +6295,6 @@ async fn ceo_assistant_reads_the_catalogues_and_tabs_its_pages_use() {
         let (status, body) = json_request(&app, "GET", &path, &assistant, None).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
-    // Interpreters read the provider catalogues of the provider page too.
     for role in ["interpreter", "teamlead_interpreter"] {
         let bearer = auth_header_for(seed_user(&pool, &format!("{tag}-{role}"), role).await, role);
         for path in [
@@ -6412,7 +6306,6 @@ async fn ceo_assistant_reads_the_catalogues_and_tabs_its_pages_use() {
             assert_eq!(status, StatusCode::OK, "{role} {path}: {body}");
         }
     }
-    // Recommendations are clinical: the technical admin gets none of them.
     let it_admin = auth_header_for(seed_user(&pool, &tag, "it_admin").await, "it_admin");
     let (status, _) = json_request(
         &app,
@@ -6425,9 +6318,6 @@ async fn ceo_assistant_reads_the_catalogues_and_tabs_its_pages_use() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// Owner decision 2026-10-11: the CEO Assistant reads the whole patient card
-/// (insurance, labels, address, passport, emergency contact, legal status,
-/// notes) and changes nothing.
 #[tokio::test]
 async fn ceo_assistant_reads_the_whole_patient_card_and_changes_nothing() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -6516,12 +6406,9 @@ async fn ceo_assistant_reads_the_whole_patient_card_and_changes_nothing() {
     assert_eq!(detail["address_street"], "Musterstr. 1");
     assert_eq!(detail["emergency_contact_name"], "Ben Muster");
     assert_eq!(detail["passport_number"], "C01X00T47");
-    // Nothing of the card is hidden from the assistant any more (QA E-29 named
-    // the hidden groups before the owner opened the whole card).
     let hidden = detail["hidden_fields"].as_array().expect("hidden_fields");
     assert!(hidden.is_empty(), "{hidden:?}");
 
-    // Read-only: the server refuses every change of the card.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -6756,8 +6643,6 @@ async fn patient_manager_can_fetch_patient_label_payload() {
     for (key, value, description) in [
         ("agency_name", "GMED Ops", "Agency name"),
         ("agency_care_of", "c/o GMED Ops", "Agency care of"),
-        // A multi-line address is stored as a JSONB string with an escaped
-        // line break; the label must return the decoded newline.
         (
             "agency_address",
             "Main Street 1\n10115 Berlin",
@@ -6965,8 +6850,6 @@ async fn patient_label_pdf_prints_the_word_sheet_and_single_labels() {
     let (status, _) = bytes_request(&app, "GET", &path("a4-poster"), &pm_bearer).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The CEO assistant reads the card and may print; roles without the card
-    // (Billing, interpreters) and a PM without the patient may not.
     let assistant_id = seed_user(&pool, &tag, "ceo_assistant").await;
     let (status, _) = bytes_request(
         &app,
@@ -7267,7 +7150,6 @@ async fn concierge_preparation_is_due_ahead_of_the_service_and_skips_billing() {
     .unwrap();
     assert_eq!(prep_lead, 2.0);
 
-    // Billing is never reminded about an appointment it cannot open.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -8926,7 +8808,6 @@ async fn assign_interpreter_creates_patient_assignment_idempotently() {
     let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
     let interpreter_id = seed_user(&pool, &tag, "interpreter").await;
 
-    // An upcoming visit: the booking link lasts until 14 days after it.
     let visit_date = (gmed_server::app_time::today() + chrono::Duration::days(5)).to_string();
     let appointment_id = seed_appointment(
         &pool,
@@ -9043,8 +8924,6 @@ async fn reminders_can_be_created_by_pm_and_completed_by_assignee() {
         "2026-04-25",
     )
     .await;
-    // The reminder goes to the interpreter who runs the visit: an interpreter
-    // only linked to the patient does not reach the appointment.
     sqlx::query("UPDATE appointments SET interpreter_id = $2 WHERE id = $1")
         .bind(appointment_id)
         .bind(interpreter_id)
@@ -9165,8 +9044,6 @@ async fn reminder_recipients_must_be_able_to_work_on_the_appointment() {
     let (status, body) = remind(assigned_concierge).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // Linked to the patient but not booked on this visit: the interpreter
-    // could neither see nor complete the reminder.
     let (status, body) = remind(other_interpreter).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
@@ -9179,9 +9056,6 @@ async fn reminder_recipients_must_be_able_to_work_on_the_appointment() {
         body["message"],
         "The selected user has no access to this appointment or its patient"
     );
-    // Billing has no appointments.view: it could neither see nor complete a
-    // reminder about this medical visit (it learns about it through the
-    // billing handoff).
     let (status, body) = remind(billing).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
@@ -9189,12 +9063,9 @@ async fn reminder_recipients_must_be_able_to_work_on_the_appointment() {
         "This role does not take part in this appointment's preparation"
     );
     assert_eq!(body["error"], "reminder_role_not_involved");
-    // The CEO assistant is an active user but read-only: the same reason, not
-    // "must be an active user" (QA C-11).
     let (status, body) = remind(assistant).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "reminder_role_not_involved");
-    // Somebody who is no active staff member at all.
     sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
         .bind(unassigned_concierge)
         .execute(&pool)
@@ -9204,7 +9075,6 @@ async fn reminder_recipients_must_be_able_to_work_on_the_appointment() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "reminder_target_inactive");
 
-    // A declined booking no longer counts.
     sqlx::query("UPDATE appointments SET interpreter_response = 'declined' WHERE id = $1")
         .bind(appointment_id)
         .execute(&pool)
@@ -10018,7 +9888,6 @@ async fn appointment_completion_is_blocked_when_checklist_items_remain_open() {
             .unwrap_or_default()
             .contains("open checklist")
     );
-    // The refusal names the open items (QA 2026-11-11 L2).
     assert_eq!(body["code"], "appointment_completion_open_checklist");
     assert_eq!(
         body["open_checklist_items"][0]["item_text"],
@@ -10071,7 +9940,6 @@ async fn appointment_completion_opens_on_the_appointment_date() {
     .await;
     let status_path = format!("/api/v1/appointments/{future_id}/status");
 
-    // Statuses other than completed still move a future appointment forward.
     for next in ["confirmed", "in_progress"] {
         let (status, body) = json_request(
             &app,
@@ -10115,7 +9983,6 @@ async fn appointment_completion_opens_on_the_appointment_date() {
     .unwrap();
     assert_eq!(billed, 0);
 
-    // Cancelling a future appointment stays possible.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -10127,7 +9994,6 @@ async fn appointment_completion_opens_on_the_appointment_date() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(appointment_status(&pool, future_id).await, "cancelled");
 
-    // Same-day completion is allowed.
     let today_id = seed_appointment(
         &pool,
         patient_id,
@@ -10182,7 +10048,6 @@ async fn reported_appointments_cannot_be_moved_to_a_future_date() {
         })
     };
 
-    // Completed appointments keep the existing rule: no rescheduling at all.
     let completed_id = seed_appointment(
         &pool,
         patient_id,
@@ -10204,8 +10069,6 @@ async fn reported_appointments_cannot_be_moved_to_a_future_date() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // An in-progress appointment with a submitted interpreter report counts as
-    // delivered: it may not move to a day that has not come yet.
     let reported_id = seed_appointment(
         &pool,
         patient_id,
@@ -10245,7 +10108,6 @@ async fn reported_appointments_cannot_be_moved_to_a_future_date() {
             .unwrap();
     assert_eq!(stored_date, today);
 
-    // Correcting a reported appointment within the past stays possible.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -10256,7 +10118,6 @@ async fn reported_appointments_cannot_be_moved_to_a_future_date() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A planned appointment can still be moved into the future.
     let planned_id = seed_appointment(
         &pool,
         patient_id,
@@ -10381,7 +10242,6 @@ async fn interpreter_reports_open_on_the_appointment_date() {
         "2026-01-01",
     )
     .await;
-    // Approval bills the hours by consuming this planned line.
     let planned_line = seed_planned_order_service(
         &pool,
         order_id,
@@ -10448,7 +10308,6 @@ async fn interpreter_reports_open_on_the_appointment_date() {
             .unwrap();
     assert_eq!(report_count, 0);
 
-    // A pending report that predates the rule cannot be approved either ...
     let early_report: Uuid = sqlx::query_scalar(
         r#"INSERT INTO interpreter_reports (appointment_id, interpreter_id, hours, report_text)
            VALUES ($1, $2, 2.5, 'submitted before the date rule')
@@ -10489,7 +10348,6 @@ async fn interpreter_reports_open_on_the_appointment_date() {
         ("planned".to_string(), "4".to_string(), None)
     );
 
-    // ... but it can still be rejected.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -10500,7 +10358,6 @@ async fn interpreter_reports_open_on_the_appointment_date() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Same day: submit and approval go through and bill the hours.
     let today_id = book(format!("Same-day interpreting {tag}"), today.to_string()).await;
     let (status, body) = json_request(
         &app,
@@ -10619,11 +10476,6 @@ async fn recurring_completion_scope_is_rejected_while_it_contains_future_occurre
     );
 }
 
-/// Appointment tasks follow the work-center rules (no exemption): the
-/// assignee takes the task to review, the creator closes it, every change
-/// needs the current `updated_at`, is written to the task history and
-/// notifies the creator. The legacy `/tasks/{id}/status` path runs the same
-/// handler as `/concierge-operational-items/{id}/status`.
 #[tokio::test]
 async fn tasks_can_be_created_for_appointment_and_completed_through_review() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -10689,7 +10541,6 @@ async fn tasks_can_be_created_for_appointment_and_completed_through_review() {
     assert_eq!(items[0]["priority"], "high");
     let created_at_version = items[0]["updated_at"].clone();
 
-    // Without the optimistic-lock token the status cannot change.
     let status_path = format!("/api/v1/tasks/{task_id}/status");
     let (status, body) = json_request(
         &app,
@@ -10701,7 +10552,6 @@ async fn tasks_can_be_created_for_appointment_and_completed_through_review() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The assignee cannot skip the review step.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -10724,7 +10574,6 @@ async fn tasks_can_be_created_for_appointment_and_completed_through_review() {
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["status"], "in_progress");
 
-    // A stale token is a concurrent change.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -10746,7 +10595,6 @@ async fn tasks_can_be_created_for_appointment_and_completed_through_review() {
     assert_eq!(status, StatusCode::OK, "{in_review}");
     assert_eq!(in_review["status"], "review");
 
-    // The creator reviews and closes the task through the work-center path.
     let (status, completed) = json_request(
         &app,
         "POST",
@@ -10791,8 +10639,6 @@ async fn tasks_can_be_created_for_appointment_and_completed_through_review() {
     .unwrap();
     assert_eq!(creator_notifications, 2, "one per assignee status change");
 
-    // An archived task cannot change its status any more. An archive always
-    // records who archived the task.
     sqlx::query("UPDATE tasks SET archived_at = now(), archived_by = $2 WHERE id = $1")
         .bind(task_uuid)
         .bind(pm_id)
@@ -11053,7 +10899,6 @@ async fn teamlead_books_an_interpreter_but_keeps_the_ownership() {
         }
     };
 
-    // An interpreter cannot work on (edit) an appointment, so it cannot own one.
     let (status, body) = create(Some(interpreter_id)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
@@ -11305,7 +11150,6 @@ async fn teamlead_cannot_reassign_owner_to_patient_manager_during_reschedule() {
         }
     };
 
-    // An interpreter cannot work on (edit) an appointment, so it cannot own one.
     let (status, body) = reassign(interpreter_id).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
@@ -11623,8 +11467,6 @@ async fn concierge_service_update_and_completion_flow_sets_ready_for_billing() {
         "Concierge can only update operational service fields"
     );
 
-    // Owner decision 2026-11-12: the concierge may set the internal cost
-    // estimate of an existing service, and nothing of the protected fields.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -11859,8 +11701,6 @@ async fn concierge_service_billing_follows_delivery_and_history_blocks_delete() 
     .await
     .unwrap();
 
-    // The form resends the unchanged draft billing status; completing the
-    // service still hands it to billing.
     let update_path = format!("/api/v1/concierge-services/{service_id}/update");
     for next in ["in_service", "completed"] {
         let (status, body) = json_request(
@@ -11881,7 +11721,6 @@ async fn concierge_service_billing_follows_delivery_and_history_blocks_delete() 
             .unwrap();
     assert_eq!(billing, "ready");
 
-    // Completing the appointment does not bill the cancelled service.
     sqlx::query("UPDATE appointment_checklists SET is_completed = true WHERE appointment_id = $1")
         .bind(appointment_id)
         .execute(&pool)
@@ -11908,7 +11747,6 @@ async fn concierge_service_billing_follows_delivery_and_history_blocks_delete() 
         ("cancelled".to_string(), "draft".to_string(), true)
     );
 
-    // Key custody history keeps the service from being deleted.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -11998,8 +11836,6 @@ async fn billing_can_only_update_financial_fields_on_concierge_service() {
         })),
     )
     .await;
-    // Billing readiness follows the service task (owner decision 2026-09-28):
-    // a planned service is not ready for billing.
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     let (status, body) = json_request(
@@ -12389,9 +12225,6 @@ async fn providers_list_and_detail_include_non_medical_concierge_activity() {
             })
     );
 
-    // Sales holds no `patients.view`: the registry stays readable, but nothing
-    // about the patients behind it (linked patients, interactions, the last
-    // contact) is returned.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -12789,10 +12622,6 @@ async fn assigned_interpreter_can_update_response_and_non_assignee_cannot() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-/// The CEO answers a booking in the interpreter's place (owner 2026-11-28):
-/// the interpreter said yes or no by phone. The interpreter is told, a
-/// clarification stays the interpreter's own question, and the patient card
-/// shows each visit with the answer given to it.
 #[tokio::test]
 async fn the_ceo_answers_a_booking_in_the_interpreters_place() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -12870,7 +12699,6 @@ async fn the_ceo_answers_a_booking_in_the_interpreters_place() {
         1
     );
 
-    // The same answer again tells the interpreter nothing new.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -12891,7 +12719,6 @@ async fn the_ceo_answers_a_booking_in_the_interpreters_place() {
         1
     );
 
-    // The interpreter reads the answer per visit in the patient card.
     let interpreter_bearer = auth_header_for(interpreter_id, "interpreter");
     let (status, visits) = json_request(
         &app,
@@ -13065,7 +12892,6 @@ async fn interpreter_reports_and_clarifications_notify_whoever_acts_next() {
     assert_eq!(approved.len(), 1);
     assert!(approved[0]["notes"].is_null());
 
-    // A second appointment: the interpreter asks for clarification.
     let second_id = seed_appointment(
         &pool,
         patient_id,
@@ -13141,7 +12967,6 @@ async fn interpreter_reports_and_clarifications_notify_whoever_acts_next() {
     assert!(detail["interpreter_response_comment"].is_null(), "{detail}");
 }
 
-/// Audit rows of one action on one appointment, oldest first.
 async fn appointment_audit(pool: &PgPool, appointment_id: Uuid, action: &str) -> Vec<Value> {
     sqlx::query_scalar::<_, Value>(
         r#"SELECT context FROM audit_log
@@ -13216,7 +13041,6 @@ async fn declined_bookings_notify_the_coordinators_and_status_changes_are_audite
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    // The coordinator learns about the refusal once, with the reason.
     let declined = notifications_of(&pool, manager_id, "interpreter_booking_declined").await;
     assert_eq!(declined.len(), 1, "{declined:?}");
     assert_eq!(declined[0]["comment"], "Krank");
@@ -13234,7 +13058,6 @@ async fn declined_bookings_notify_the_coordinators_and_status_changes_are_audite
     assert_eq!(responses[0]["from"], "pending");
     assert_eq!(responses[0]["to"], "declined");
 
-    // Every status change leaves an audit row with the old and the new status.
     let manager_bearer = auth_header_for(manager_id, "patient_manager");
     for next in ["confirmed", "cancelled"] {
         let (status, body) = json_request(
@@ -13254,7 +13077,6 @@ async fn declined_bookings_notify_the_coordinators_and_status_changes_are_audite
     assert_eq!(changes[1]["from"], "confirmed");
     assert_eq!(changes[1]["to"], "cancelled");
 
-    // A cancelled visit closed its reminders and takes no new one.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -13322,7 +13144,6 @@ async fn submitted_interpreter_reports_survive_appointment_changes() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // The interpreter who reported the visit cannot decline it any more.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -13333,7 +13154,6 @@ async fn submitted_interpreter_reports_survive_appointment_changes() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // Deleting would delete the report waiting for approval.
     let (status, body) = json_request(
         &app,
         "DELETE",
@@ -13344,7 +13164,6 @@ async fn submitted_interpreter_reports_survive_appointment_changes() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // Moving the time keeps the booking confirmed by the report.
     let update_path = format!("/api/v1/appointments/{appointment_id}/update");
     let update = |interpreter_id: Uuid| {
         json!({
@@ -13368,8 +13187,6 @@ async fn submitted_interpreter_reports_survive_appointment_changes() {
             .unwrap();
     assert_eq!(response.as_deref(), Some("accepted"));
 
-    // Booking another interpreter through the edit form returns the old
-    // interpreter's pending report, as the assignment endpoint does.
     let (status, body) =
         json_request(&app, "POST", &update_path, &bearer, Some(update(second_id))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -13386,7 +13203,6 @@ async fn submitted_interpreter_reports_survive_appointment_changes() {
     assert_eq!(rejections.len(), 1, "{rejections:?}");
     assert_eq!(rejections[0]["reason"], "interpreter_changed");
 
-    // Without an open report the appointment can be deleted again.
     let (status, body) = json_request(
         &app,
         "DELETE",
@@ -13639,7 +13455,6 @@ async fn tasks_created_from_the_appointment_page_notify_their_assignee() {
         .fetch_one(&pool)
         .await
         .unwrap();
-        // Self-assigned work needs no notification.
         assert_eq!(count, expected);
     }
 }
@@ -14087,8 +13902,6 @@ async fn patient_relation_reverse_row_follows_create_update_and_delete() {
         return;
     };
 
-    // Client list 2026-12-10: linking patient A to patient B names A back on
-    // B's record, and that row follows A's edits and the delete.
     let tag = unique_tag("patient-relation-reverse");
     let husband_id = seed_patient(&pool, admin_id, &tag).await;
     let wife_id = seed_patient(&pool, admin_id, &format!("{tag}-wife")).await;
@@ -14152,7 +13965,6 @@ async fn patient_relation_reverse_row_follows_create_update_and_delete() {
         ["sibling"]
     );
 
-    // A type that names nobody back takes the reverse row away.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -14199,7 +14011,6 @@ async fn patient_relation_reverse_row_follows_create_update_and_delete() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // A parent row carries the other record's representation: it stays.
     let rows = reverse_rows(pool.clone()).await;
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
@@ -14211,7 +14022,6 @@ async fn patient_relation_reverse_row_follows_create_update_and_delete() {
         .await
         .unwrap();
 
-    // A row the other record keeps for itself is never overwritten.
     sqlx::query(
         "INSERT INTO patient_relations (patient_id, related_patient_id, related_name, relation_type)
          VALUES ($1, $2, 'Own row', 'friend')",
@@ -14244,9 +14054,6 @@ async fn patient_relation_accepts_friend_type() {
         return;
     };
 
-    // "friend" is offered by the relationship editor and allowed by the backend
-    // validator; the DB CHECK constraint must accept it too (regression: it used to
-    // violate the constraint and fail with a generic "creation error").
     let tag = unique_tag("patient-relation-friend");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
 
@@ -14305,9 +14112,6 @@ async fn patient_profile_updates_structured_legal_status() {
 
     let tag = unique_tag("patient-legal-status");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
-    // DSGVO consent and the confidentiality release follow signed documents
-    // only (owner decision 2026-10-12); the profile save re-sends them
-    // unchanged.
     support::seed_signed_consent_document(&pool, patient_id, "dsgvo", admin_id).await;
     support::seed_signed_consent_document(&pool, patient_id, "confidentiality_release", admin_id)
         .await;
@@ -14470,8 +14274,6 @@ async fn patient_timeline_includes_compliance_audit_events() {
     seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
     let pm_bearer = auth_header_for(pm_id, "patient_manager");
 
-    // DSGVO consent follows a signed document only (owner decision
-    // 2026-10-12); the contract status is a legal-status change on its own.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -14539,9 +14341,6 @@ async fn patient_timeline_includes_compliance_audit_events() {
     );
 }
 
-/// QA B-26: a phone change saved through the profile editor (which re-sends
-/// the unchanged legal status) is a "profile updated" event naming the
-/// field, never a legal-status change; the audit keeps field names only.
 #[tokio::test]
 async fn profile_edit_names_the_changed_fields_and_is_no_legal_status_change() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -14604,7 +14403,6 @@ async fn profile_edit_names_the_changed_fields_and_is_no_legal_status_change() {
     );
     assert_eq!(context["legal_status_updated"], false);
     assert_eq!(context["legal_status_changed_keys"], json!([]));
-    // No copy of the patient's data in the append-only log.
     assert!(old_value.is_none() && new_value.is_none());
     assert!(!context.to_string().contains("7654321"));
 
@@ -14632,11 +14430,6 @@ async fn profile_edit_names_the_changed_fields_and_is_no_legal_status_change() {
     );
 }
 
-/// QA 2026-10-12 B2-13: the profile editor saves a record that has a
-/// nationality but no citizenship list and no contact rows with the
-/// citizenship filled from the nationality and the phone and e-mail as
-/// contacts. Changing only the phone names only the phone — not
-/// "Citizenships, Contacts, Phone".
 #[tokio::test]
 async fn editor_phone_change_of_an_older_record_names_only_the_phone() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -14707,10 +14500,6 @@ async fn editor_phone_change_of_an_older_record_names_only_the_phone() {
     );
 }
 
-/// Profile saves audited before the timeline named the changed fields (no
-/// `changed_fields`, `legal_status_updated` set on every save of the editor)
-/// read as a plain profile edit; a legacy save that changed the contract
-/// status still reads as a legal-status change.
 #[tokio::test]
 async fn legacy_profile_saves_read_as_profile_edits_unless_the_legal_status_changed() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -15022,8 +14811,6 @@ async fn patient_service_report_aggregates_order_leistungen_and_respects_rbac() 
     assert_eq!(body["summary"]["service_count"], 2);
     assert_eq!(body["summary"]["delivered_count"], 2);
     assert_eq!(body["summary"]["approved_count"], 1);
-    // The pass-through line is re-billed at 0 % whatever VAT it was bought
-    // with: 100 (80 + 25 %) + 100 (2 × 50, no VAT).
     assert_eq!(body["summary"]["total_gross"], "200");
     assert_eq!(
         body["summary"]["first_service_at"],
@@ -15087,13 +14874,6 @@ async fn patient_service_report_aggregates_order_leistungen_and_respects_rbac() 
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(forbidden_body["message"], "Insufficient permissions");
 }
-
-// --- EPIC 2: Partnerkliniken / Service Providers --------------------------------------------
-// The block below cements Excel rows 8, 9, 14, 17 and the PM/Concierge non-medical handoff:
-// create+round-trip via API (instead of the SQL-only seed helpers above), validation negatives,
-// role enforcement on POST, kooperationsvertrag JSONB visibility for Billing, and the
-// provider-level filters that the existing `providers_list_supports_country_and_doctor_filters`
-// suite did not exercise (fachbereich, city, has_contract).
 
 #[tokio::test]
 async fn pm_can_create_provider_doctor_and_service_via_api_and_round_trip() {
@@ -15214,7 +14994,6 @@ async fn pm_can_create_provider_doctor_and_service_via_api_and_round_trip() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // An update without the key keeps the anamnesis template; an explicit null clears it.
     let managed_specialization_template = |list: &Value| {
         list.as_array()
             .expect("specialization list")
@@ -15696,7 +15475,6 @@ async fn pm_can_create_provider_doctor_and_service_via_api_and_round_trip() {
     assert_eq!(status, StatusCode::CREATED);
     let staff_id = Uuid::parse_str(staff_body["id"].as_str().unwrap()).unwrap();
 
-    // Round-trip the entire payload through GET /providers/{id}.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -15839,7 +15617,6 @@ async fn pm_can_create_provider_doctor_and_service_via_api_and_round_trip() {
             .any(|row| row["contact_kind"] == "email" && row["contact_type"] == "work")
     );
 
-    // Suppress the pool-only `admin_id` unused-warning if tests later evolve.
     let _ = admin_id;
 }
 
@@ -15851,7 +15628,6 @@ async fn create_provider_rejects_invalid_name_and_provider_type() {
     let tag = unique_tag("provider-create-validation");
     let _ = (&pool, tag.as_str());
 
-    // Missing/empty name.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -15871,7 +15647,6 @@ async fn create_provider_rejects_invalid_name_and_provider_type() {
             .contains("name")
     );
 
-    // Invalid provider_type enum.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -16126,7 +15901,6 @@ async fn create_doctor_and_service_validate_required_fields_and_date_windows() {
     let provider_id = seed_provider(&pool, &tag).await;
     let _ = admin_id;
 
-    // Doctor: empty name.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -16144,7 +15918,6 @@ async fn create_doctor_and_service_validate_required_fields_and_date_windows() {
             .contains("name")
     );
 
-    // Doctor: invalid licensing_valid_until format.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -16165,7 +15938,6 @@ async fn create_doctor_and_service_validate_required_fields_and_date_windows() {
             .contains("date")
     );
 
-    // Service: negative price.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -16186,7 +15958,6 @@ async fn create_doctor_and_service_validate_required_fields_and_date_windows() {
             .contains("price")
     );
 
-    // Service: valid_to before valid_from.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -16248,8 +16019,6 @@ async fn billing_can_read_kooperationsvertrag_jsonb_via_provider_detail() {
     assert_eq!(detail["id"], provider_id.to_string());
     assert_eq!(detail["kooperationsvertrag"], kooperationsvertrag);
 
-    // The list endpoint must also surface `has_contract = true` once the JSONB is populated,
-    // so Billing dashboards can filter for clinics with active cooperation terms.
     let (status, list) = json_request(
         &app,
         "GET",
@@ -16276,8 +16045,6 @@ async fn providers_list_supports_provider_level_fachbereich_city_and_contract_fi
 
     let tag = unique_tag("provider-extra-filters");
 
-    // Three providers: two medical (one cardio + Berlin + contract, one neuro + Munich + no
-    // contract) and one non-medical decoy that should never match.
     let cardio_id =
         seed_provider_with_type(&pool, &format!("{tag}-cardio"), "medical", "Germany").await;
     let neuro_id =
@@ -16314,7 +16081,6 @@ async fn providers_list_supports_provider_level_fachbereich_city_and_contract_fi
     .await
     .unwrap();
 
-    // Provider-level Fachbereich filter (distinct from doctor_fachbereich already covered).
     let (status, body) = json_request(
         &app,
         "GET",
@@ -16334,7 +16100,6 @@ async fn providers_list_supports_provider_level_fachbereich_city_and_contract_fi
         "Cardiology fachbereich filter must exclude neuro provider"
     );
 
-    // City filter — provider-level address_city.
     let (status, body) =
         json_request(&app, "GET", "/api/v1/providers?city=Munich", &bearer, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -16342,7 +16107,6 @@ async fn providers_list_supports_provider_level_fachbereich_city_and_contract_fi
     assert!(items.iter().any(|row| row["id"] == neuro_id.to_string()));
     assert!(!items.iter().any(|row| row["id"] == cardio_id.to_string()));
 
-    // has_contract=true → only cardio_id (which has kooperationsvertrag JSONB).
     let (status, body) = json_request(
         &app,
         "GET",
@@ -16356,7 +16120,6 @@ async fn providers_list_supports_provider_level_fachbereich_city_and_contract_fi
     assert!(items.iter().any(|row| row["id"] == cardio_id.to_string()));
     assert!(!items.iter().any(|row| row["id"] == neuro_id.to_string()));
 
-    // has_contract=false → only neuro_id.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -16432,14 +16195,6 @@ async fn providers_list_supports_minimum_rating_filter() {
         "expected avg_rating 4.5, got {avg_rating}"
     );
 }
-
-// --- EPIC 1: Patientenakte ------------------------------------------------------------------
-// Closes Excel rows 1, 2, 3 and 5 for the patient registry. The existing suite seeds patients
-// via a raw SQL helper and only round-trips a minimal subset of fields; these tests cement
-// `POST /patients` validation, a full 22-field round-trip, the `P-YYYYMMDD-NNNN` sequence
-// format, the 4 anamnese sub-endpoints that were never exercised (`vorerkrankungen`,
-// `allergien`, `impfstatus`, `pain`), the timeline filters Excel row 3 requires, and the CEO
-// Vollzugriff + audit-log rule from row 5.
 
 #[tokio::test]
 async fn create_patient_rejects_missing_and_invalid_required_fields() {
@@ -16846,8 +16601,6 @@ async fn pm_can_create_patient_with_full_payload_and_round_trip_via_get_patient(
         "patient_id must follow P-YYYYMMDD-NNNN format, got {returned_patient_id}"
     );
 
-    // The create handler does not auto-assign the PM — the PM needs an explicit assignment to
-    // read the record back. Seed one and then GET the full detail.
     seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
 
     let (status, detail) = json_request(
@@ -16916,7 +16669,6 @@ async fn patient_id_sequence_generates_unique_human_readable_codes() {
             .expect("patient_id present")
             .to_string();
 
-        // Format: P-YYYYMMDD-NNNN
         let parts: Vec<&str> = code.split('-').collect();
         assert_eq!(parts.len(), 3, "unexpected patient_id format: {code}");
         assert_eq!(parts[0], "P");
@@ -17138,7 +16890,6 @@ async fn case_pain_records_section_round_trip_with_all_twelve_fields_via_api() {
     assert_eq!(status, StatusCode::CREATED);
     let case_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
 
-    // Cement the entire 12-field pain block exactly as described in the Anamnese PDF.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -17436,7 +17187,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
     )
     .await;
 
-    // Seed an old appointment that must fall out of the 30d range.
     sqlx::query(
         r#"INSERT INTO appointments (
                 patient_id, provider_id, doctor_id, title, status, date, appointment_type,
@@ -17463,7 +17213,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
     )
     .await;
 
-    // Plain read with no filters must surface both categories.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -17503,7 +17252,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
             .any(|entry| entry["value"] == "medical")
     );
 
-    // entity_type filter — only appointments remain.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -17529,7 +17277,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
         "entity facets must remain navigable while an entity filter is active"
     );
 
-    // category filter (appointment category = medical) still yields rows.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -17546,7 +17293,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
             .all(|item| item["category"] == "medical" && item["entity_type"] == "appointment")
     );
 
-    // range filter drops the 2024 appointment, only the 2026-04-18 slot survives 30d window.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -17564,8 +17310,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
         "range=30d must exclude the 2024 slot"
     );
 
-    // Source (provider name) filter is an exact match against the concatenated
-    // `"<Clinic> · <Doctor>"` source_label built by the timeline CTE.
     let source_label = format!("Clinic {tag} · Doctor {tag}");
     let (status, body) = json_request(
         &app,
@@ -17590,8 +17334,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
             .all(|item| item["source_label"] == source_label)
     );
 
-    // `search=` applies ILIKE fuzzy matching across title + source_label, so a clinic
-    // substring still returns the row without forcing the exact full label.
     let clinic_substring = format!("Clinic {tag}");
     let (status, body) = json_request(
         &app,
@@ -17611,7 +17353,6 @@ async fn patient_timeline_supports_entity_type_category_source_and_range_filters
         "search filter by clinic substring must match seeded appointment"
     );
 
-    // Invalid range returns 422 — cement the whitelist.
     let (status, _) = json_request(
         &app,
         "GET",
@@ -17645,7 +17386,6 @@ async fn ceo_can_update_unassigned_patient_and_audit_log_records_the_mutation() 
     };
 
     let tag = unique_tag("ceo-update-audit");
-    // Seed a brand-new admin so that CEO has zero assignment rows pointing at the patient.
     let patient_owner = seed_user(&pool, &format!("{tag}-other-admin"), "patient_manager").await;
     let patient_id = seed_patient(&pool, patient_owner, &tag).await;
 
@@ -17669,7 +17409,6 @@ async fn ceo_can_update_unassigned_patient_and_audit_log_records_the_mutation() 
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Verify the mutation is visible through GET.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -17684,7 +17423,6 @@ async fn ceo_can_update_unassigned_patient_and_audit_log_records_the_mutation() 
     assert_eq!(detail["gender"], "diverse");
     assert_eq!(detail["notes"], "Updated by CEO without assignment");
 
-    // Audit log records the `update_patient` domain event with the caller as actor.
     support::wait_until("update_patient audit entry", || async {
         let exists: Option<Uuid> = sqlx::query_scalar(
             r#"SELECT entity_id
@@ -17777,9 +17515,6 @@ async fn seed_order_line(
     description: &str,
     notes: &str,
 ) -> Uuid {
-    // The catalog snapshot trigger fills the service key from the linked
-    // catalog service (and clears it on a line without one), so a keyed line
-    // links the catalog entry.
     sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                 order_id, description, quantity, unit_price, vat_rate, provider_id,
@@ -17925,7 +17660,6 @@ async fn concierge_and_interpreter_team_lead_read_only_their_part_of_an_order() 
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.to_string().contains(&order_id.to_string()), "{body}");
-    // Reading does not open any write.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -17936,9 +17670,6 @@ async fn concierge_and_interpreter_team_lead_read_only_their_part_of_an_order() 
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The interpreter team lead is not assigned to the patient: an order
-    // without interpreter involvement stays closed, while interpreter hours or
-    // an interpreter appointment put an order into the team context.
     let teamlead_id = seed_user(&pool, &format!("{tag}-t"), "teamlead_interpreter").await;
     let interpreter_id = seed_user(&pool, &format!("{tag}-i"), "interpreter").await;
     let teamlead = auth_header_for(teamlead_id, "teamlead_interpreter");
@@ -18022,7 +17753,6 @@ async fn concierge_and_interpreter_team_lead_read_only_their_part_of_an_order() 
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // Roles with the full view are unchanged.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -18036,7 +17766,6 @@ async fn concierge_and_interpreter_team_lead_read_only_their_part_of_an_order() 
     assert_eq!(line_ids(&detail).len(), 3);
     assert!(line_ids(&detail).contains(&medical_line.to_string()));
 
-    // The interpreter still has no order access at all.
     let (status, _) = json_request(
         &app,
         "GET",
@@ -18104,7 +17833,6 @@ async fn concierge_marks_only_service_lines_delivered() {
         "",
     )
     .await;
-    // The agency's own transfer has no partner; it is a service line too.
     let agency_line = seed_order_line(
         &pool,
         order_id,
@@ -18137,7 +17865,6 @@ async fn concierge_marks_only_service_lines_delivered() {
     seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
     let concierge = auth_header_for(concierge_id, "concierge");
 
-    // The concierge's order part lists both service lines.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -18168,7 +17895,6 @@ async fn concierge_marks_only_service_lines_delivered() {
     let (status, _) = json_request(&app, "POST", &deliver(Uuid::new_v4()), &concierge, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // The patient manager keeps delivering any line.
     let manager_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
     let (status, body) = json_request(
@@ -18271,7 +17997,6 @@ async fn cancelled_service_lines_do_not_hold_the_order_pipeline_open() {
             .cloned()
             .unwrap()
     };
-    // The cancelled line is neither undelivered nor waiting for an invoice.
     assert_eq!(stage("execution")["state"], "done", "{pipeline}");
     assert_eq!(
         stage("closure")["missing"],

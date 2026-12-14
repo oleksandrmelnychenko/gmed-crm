@@ -14,15 +14,10 @@ import { staffTrustedPersonError, trustedPersonToSend } from "../model/lead-staf
 
 type Tx = (ru: string, de: string) => string;
 
-/** What the dialog does: add a person, or change the stored one at `index` of the cabinet list. */
 export type StaffTrustedPersonTarget =
   | { kind: "add"; draft: RecipientDraft }
   | { kind: "edit"; index: number; stored: LeadPortalConsentRecipient; draft: RecipientDraft };
 
-/**
- * «Получает информацию (в форму согласия)» of the one «Добавить лицо» (owner 2026-11-30):
- * on — a trusted person (consent recipient); off — a GMED contact.
- */
 export function ReceivesInformationToggle({ tx, checked, disabled, onChange }: {
   tx: Tx;
   checked: boolean;
@@ -38,10 +33,6 @@ export function ReceivesInformationToggle({ tx, checked, disabled, onChange }: {
   );
 }
 
-/**
- * Staff add or change a trusted person with the cabinet's full data set
- * (owner 2026-11-18), recorded with how the client gave the consent.
- */
 export function StaffTrustedPersonDialog({ leadId, target, lang, tx, onClose, onSaved, onAsContact }: {
   leadId: string;
   target: StaffTrustedPersonTarget;
@@ -49,7 +40,6 @@ export function StaffTrustedPersonDialog({ leadId, target, lang, tx, onClose, on
   tx: Tx;
   onClose: () => void;
   onSaved: () => void;
-  /** «Получает информацию» switched off: the person becomes a GMED contact instead (owner 2026-11-30). */
   onAsContact?: (draft: RecipientDraft) => void;
 }) {
   const [persons, setPersons] = useState<RecipientDraft[]>([target.draft]);

@@ -41,8 +41,6 @@ export function BreakfastEditor({ stay, lang, editable, onSaved, onDirty }: { st
   }
   async function save() {
     if (!changed || busy) return;
-    // German money format with thousands separators ("1.234,50"), like every
-    // money field (concierge QA 2026-11-12 D-7); unreadable text fails below.
     const amount = draft.amount.trim() ? moneyInputPayload(draft.amount) ?? "invalid" : "";
     if ((draft.count && (!/^\d+$/.test(draft.count) || Number(draft.count) < 1 || Number(draft.count) > 100000))
       || (paid && amount && (moneyCents(amount) === null || moneyCents(amount)! > 999999999999n))) { setError(labels.invalid); return; }

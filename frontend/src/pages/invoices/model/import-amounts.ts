@@ -11,7 +11,6 @@ export type InvoiceVatCalculation = {
 export const defaultInvoiceVatCalculation = (): InvoiceVatCalculation => ({ selection: "manual", customRate: "", base: "amount_net" });
 export const invoiceVatRate = (calculation: InvoiceVatCalculation) => calculation.selection === "custom" ? calculation.customRate : calculation.selection;
 
-// Four decimal places in a percentage, with all amount arithmetic in cents.
 function scaledVatRate(value: string): bigint | null {
   const normalized = value.trim().replace(",", ".");
   if (!/^\d{1,3}(?:\.\d{1,4})?$/.test(normalized)) return null;
@@ -21,7 +20,6 @@ function scaledVatRate(value: string): bigint | null {
 }
 
 export const validInvoiceVatRate = (value: string) => scaledVatRate(value) !== null;
-// Shown as staff type money ("119,00", owner 2026-11-11); importMoneyCents reads it back.
 const formatCents = (cents: bigint) => `${cents / 100n},${String(cents % 100n).padStart(2, "0")}`;
 const roundDivide = (value: bigint, divisor: bigint) => (value + divisor / 2n) / divisor;
 
@@ -41,6 +39,5 @@ export function applyInvoiceVatCalculation(fields: InvoiceImportFields, calculat
   if (calculation.selection === "manual") return fields;
   const amounts = calculateInvoiceAmounts(fields[calculation.base], invoiceVatRate(calculation), calculation.base)
     ?? { amount_net: "", amount_vat: "", amount_gross: "" };
-  // Preserve the user's active input, including a decimal comma or an unfinished value.
   return { ...fields, ...amounts, [calculation.base]: fields[calculation.base] };
 }

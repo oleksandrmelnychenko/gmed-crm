@@ -78,13 +78,11 @@ type PatientRelationEditorSheetProps = {
   onError: (message: string) => void;
 };
 
-
 type RelationEditorState = {
   form: RelationFormState;
   busy: boolean;
   patientSearch: string;
   error: string;
-  /** Staff set the organisation box themselves; the name no longer suggests it. */
   organisationTouched: boolean;
 };
 
@@ -191,12 +189,10 @@ function PatientRelationEditorSheet({
       form: editingRelation ? relationToForm(editingRelation) : blankRelationForm(),
       patientSearch: "",
       error: "",
-      // A saved relation keeps its answer; only a new one follows the typed name.
       organisationTouched: Boolean(editingRelation),
     });
   }, [editingRelation, open]);
 
-  // The server already filters by `search`; just drop the patient being edited.
   const comboboxPatients = useMemo(
     () => patientOptions.filter((option) => option.id !== selfPatientId),
     [patientOptions, selfPatientId],
@@ -207,8 +203,6 @@ function PatientRelationEditorSheet({
     [form.relatedPatientId, patientOptions],
   );
 
-  // In edit mode the linked patient may be inactive / outside the current search
-  // results; expose its option (and label) so the selection always renders.
   const editingLinkedOption =
     editingRelation?.related_patient_id &&
     !comboboxPatients.some((option) => option.id === editingRelation.related_patient_id)
@@ -329,7 +323,6 @@ function PatientRelationEditorSheet({
             onChange={(event) => {
               const nextPatientId = event.target.value;
               if (!nextPatientId) {
-                // Unlink → standalone contact: clear the auto-filled name too.
                 dispatchRelationState((current) => ({
                   form: { ...current.form, relatedPatientId: "", relatedName: "" },
                 }));
@@ -403,7 +396,6 @@ function PatientRelationEditorSheet({
                   form: {
                     ...current.form,
                     relatedName,
-                    // A legal form in a new contact's name ticks the box until staff decide.
                     isOrganisation: current.organisationTouched
                       ? current.form.isOrganisation
                       : relationNameSuggestsOrganisation(relatedName),
@@ -466,7 +458,6 @@ function PatientRelationEditorSheet({
             {t.patient_relation_emergency_contact}
           </label>
 
-          {/* A linked patient record is a person; only a separate contact can be an organisation. */}
           {form.relatedPatientId ? null : (
             <label className="flex min-h-9 items-center gap-2 rounded-lg border border-input bg-muted/40 px-3 py-2 text-sm text-foreground md:col-span-2">
               <input
@@ -488,7 +479,6 @@ function PatientRelationEditorSheet({
             </label>
           )}
 
-          {/* A separate person's identity data (client decision 2026-11-02); a linked record keeps its own. */}
           {form.relatedPatientId || form.isOrganisation ? null : (
             <>
               <FormField label={tx("Дата рождения", "Geburtsdatum")} htmlFor="relation-birth-date">
@@ -594,7 +584,6 @@ function PatientRelationEditorSheet({
             />
           </FormField>
           <FormField label={tx("Страна", "Land")}>
-            {/* ISO code like every other address; an old free-text value stays selectable as written. */}
             <CountrySelect
               aria-label={tx("Страна", "Land")}
               value={form.addressCountry}

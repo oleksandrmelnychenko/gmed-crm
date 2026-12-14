@@ -23,20 +23,17 @@ import { pdfPreviewBlob } from "@/pages/documents/data/document-api";
 import { canPreviewInline } from "./model";
 import { localizePersonnelError } from "./server-errors";
 
-/** Server message in the UI language (see `server-errors.ts`), or `fallback`. */
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message
     ? localizePersonnelError(error.message, getLang())
     : fallback;
 }
 
-/** Translated category name; the archive label (e.g. "Stundenzettel") when unknown. */
 export function categoryLabel(t: Translations, code: string, fallback?: string): string {
   const tr = t as unknown as Record<string, string | undefined>;
   return tr[`personnel_category_${code}`] ?? fallback ?? code;
 }
 
-/** Short category name for narrow column headers (completeness matrix). */
 export function categoryShortLabel(t: Translations, code: string, fallback?: string): string {
   const tr = t as unknown as Record<string, string | undefined>;
   return tr[`personnel_category_short_${code}`] ?? categoryLabel(t, code, fallback);
@@ -47,14 +44,12 @@ export function sourceLabel(t: Translations, source: string): string {
   return tr[`personnel_source_${source}`] ?? source;
 }
 
-/** The archive file name, monospaced: it is the legally relevant identifier. */
 export function ArchiveName({ name, className }: { name: string; className?: string }) {
   return (
     <span className={cn("break-all font-mono text-xs text-foreground", className)}>{name}</span>
   );
 }
 
-/** Muted one-line notice (the app's read-only banner look). */
 export function MutedNote({
   icon: Icon,
   children,
@@ -78,7 +73,6 @@ export function MutedNote({
   );
 }
 
-/** Section title at the start of a table toolbar (like the providers' interaction history). */
 export function TableTitle({ children, count, icon }: { children: ReactNode; count?: number; icon: LucideIcon }) {
   return (
     <>
@@ -91,11 +85,6 @@ export function TableTitle({ children, count, icon }: { children: ReactNode; cou
   );
 }
 
-/**
- * The eye-icon preview column of the app's document tables. Personnel files
- * are not GMed documents, so the shared column (with its e-signature action)
- * is not used here.
- */
 export function previewColumn<T>({
   label,
   getTitle,
@@ -133,7 +122,6 @@ export function previewColumn<T>({
   };
 }
 
-/** Icon-only row action of the app's tables (ghost, 3.5 icon, title + aria-label). */
 export function RowIconAction({
   icon: Icon,
   label,
@@ -173,12 +161,6 @@ export function RowIconAction({
 
 type LoadedFile = { blob: Blob; contentType: string; filename: string | null };
 
-/**
- * Shows a stored file in the app's document preview shell (the API needs the
- * bearer token, so a plain link cannot open it). A PDF is drawn by pdf.js;
- * images and text go to a fully sandboxed frame through a blob URL. TIFF and
- * unknown types are offered as a download only.
- */
 export function FilePreviewDialog({
   open,
   fileName,
@@ -192,7 +174,6 @@ export function FilePreviewDialog({
   mimeType: string;
   load: () => Promise<LoadedFile>;
   onClose: () => void;
-  /** Shown after the MIME type, e.g. that the access is logged. */
   note?: ReactNode;
 }) {
   const { errorMessage } = usePersonnelLabels();
@@ -217,8 +198,6 @@ export function FilePreviewDialog({
         if (cancelled) return;
         setFile(loaded);
         if (canPreviewInline(mimeType)) {
-          // The blob type is forced to the stored type, never the response's.
-          // A PDF is drawn by pdf.js, and only when the bytes are a real PDF.
           if (mimeType === "application/pdf") {
             const pdf = await pdfPreviewBlob(loaded.blob);
             const data = pdf ? await pdf.arrayBuffer() : null;
@@ -240,11 +219,9 @@ export function FilePreviewDialog({
     return () => {
       cancelled = true;
       if (objectUrl) {
-        const urlToRevoke = objectUrl;
-        window.setTimeout(() => URL.revokeObjectURL(urlToRevoke), 60_000);
+        URL.revokeObjectURL(objectUrl);
       }
     };
-    // `load` is recreated by callers on every render; the file is identified by name.
   }, [open, fileName, mimeType]);
 
   const isImage = mimeType.startsWith("image/");
@@ -335,7 +312,6 @@ export function FilePreviewDialog({
   );
 }
 
-/** Asks for a mandatory reason before a recorded action (discard, delete, legal hold). */
 export function ReasonDialog({
   open,
   icon,
@@ -353,7 +329,6 @@ export function ReasonDialog({
   description?: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
-  /** The reason may stay empty (e.g. releasing a legal hold). */
   optional?: boolean;
   onConfirm: (reason: string) => Promise<void>;
   onClose: () => void;
@@ -440,7 +415,6 @@ export function ReasonDialog({
   );
 }
 
-/** Compact field group with a divider between adjacent sections. */
 export function FormSection({ title, icon, hint, children }: { title: ReactNode; icon: LucideIcon; hint?: ReactNode; children: ReactNode }) {
   return (
     <section className="space-y-2 border-b border-border/60 pb-3 last:border-b-0 last:pb-0">
@@ -453,11 +427,6 @@ export function FormSection({ title, icon, hint, children }: { title: ReactNode;
   );
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `usePersonnelLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const PERSONNEL_LANGUAGE_HELPERS = {
   errorMessage,
 };

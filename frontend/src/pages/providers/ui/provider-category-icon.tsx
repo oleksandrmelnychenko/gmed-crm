@@ -16,15 +16,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/**
- * Picks a distinct icon for a provider from its type + most-specific taxonomy
- * category key. Medical providers use the stethoscope; non-medical providers get
- * a category-specific icon instead of a single generic building.
- *
- * `categoryKey` is matched by keyword, so any taxonomy key that contains the
- * category word works (e.g. "nonmedical_hotels", "nonmedical_spa_wellness"); pass
- * the provider's most-specific taxonomy node key (or a space-joined set of keys).
- */
 export function providerCategoryIcon(
   providerType: string | null | undefined,
   categoryKey: string | null | undefined,
@@ -48,7 +39,6 @@ export function providerCategoryIcon(
   return Building2;
 }
 
-/** Convenience wrapper that renders the resolved provider-category icon. */
 export function ProviderCategoryIcon({
   providerType,
   categoryKey,

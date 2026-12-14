@@ -24,16 +24,10 @@ type OrderVisitEditSheetProps = {
   lang: string;
   orderPeriod?: VisitOrderPeriod | null;
   onClose: () => void;
-  /** Saved: the notice to show (conflicts, a confirmation the move took back). */
   onSaved: (notice: string) => void;
-  /** The visit could not be opened for editing. */
   onError: (message: string) => void;
 };
 
-/**
- * The appointment page's editor for a visit of the order, opened right in the
- * order's «План и приёмы» (owner 2026-11-30: «чому РЕДІРЕКТ?»).
- */
 export default function OrderVisitEditSheet({
   orderId,
   appointmentId,
@@ -47,7 +41,6 @@ export default function OrderVisitEditSheet({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const { t } = useLang();
   const { user } = useAuth();
-  // Same provider scope as the add-visit picker: no pharmacies (QA T2-28).
   const { providers, taxonomyNodes, staff, interpreters, providersError, metadataLoading } =
     useAppointmentsMetadata({
       failedLoadMessage: t.common_failed_load,
@@ -70,17 +63,14 @@ export default function OrderVisitEditSheet({
     return () => {
       cancelled = true;
     };
-    // Loaded once per opened visit.
   }, [appointmentId]);
 
   useEffect(() => {
     if (detail && !permissions.canEditSchedule) {
       onError(tx("Этот приём нельзя изменить.", "Dieser Termin kann nicht geändert werden."));
     }
-    // Checked once the visit is loaded.
   }, [detail]);
 
-  // Opened with its lists loaded: the form is not changed after it opened.
   if (!detail || metadataLoading) {
     return (
       <Sheet
@@ -106,8 +96,6 @@ export default function OrderVisitEditSheet({
   const handleSaved = async (notice: string) => {
     clearApiCache("/appointments");
     let reset = "";
-    // A confirmed visit moved to another day, time, clinic or doctor is
-    // planned again on the server (QA 2026-11-30 D-6): say so.
     if (detail.status === "confirmed") {
       try {
         const fresh = await apiFetch<AppointmentDetail>(
@@ -116,7 +104,7 @@ export default function OrderVisitEditSheet({
         );
         if (fresh.status === "planned") reset = confirmationResetNotice(lang);
       } catch {
-        // The list reloads anyway and shows the status.
+        void 0;
       }
     }
     notifyOrderBudgetChanged(orderId);

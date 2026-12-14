@@ -39,7 +39,20 @@ export default defineConfig(({ mode, command }) => {
     cacheDir: process.env.VITE_CACHE_DIR || 'node_modules/.vite',
     plugins: [
       react(),
-      babel({ presets: [reactCompilerPreset()] }),
+      babel({
+        parallel: true,
+        // Keep node_modules excluded (default when `exclude` is omitted) and also
+        // skip pure static translation/copy tables that contain no JSX or React hooks.
+        exclude: [
+          /[\\/]node_modules[\\/]/,
+          /[\\/]src[\\/]lib[\\/]i18n[\\/](?:de|ru)\.ts$/,
+          /[\\/]src[\\/]lib[\\/]i18n[\\/]catalogs[\\/]/,
+          /[\\/]src[\\/]pages[\\/]patient-lead[\\/]lead-request-text\.ts$/,
+          /[\\/]src[\\/]pages[\\/]payer-link[\\/]payer-link-text\.ts$/,
+          /[\\/]src[\\/]lib[\\/]notification-copy\.ts$/,
+        ],
+        presets: [reactCompilerPreset()],
+      }),
       tailwindcss(),
       {
         name: 'pdf-preview-resources',
@@ -92,6 +105,45 @@ export default defineConfig(({ mode, command }) => {
           changeOrigin: true,
           ws: true,
           rewrite: (requestPath) => requestPath.replace(/^\/livekit/, ''),
+        },
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-router|react-router-dom)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: 'vendor-mui',
+                test: /[\\/]node_modules[\\/](?:@mui|@emotion)[\\/]/,
+                includeDependenciesRecursively: false,
+                priority: 30,
+              },
+              {
+                name: 'vendor-charts',
+                test: /[\\/]node_modules[\\/](?:recharts|d3-[^\\/]+|victory-vendor)[\\/]/,
+                includeDependenciesRecursively: false,
+                priority: 30,
+              },
+              {
+                name: 'vendor-calendar',
+                test: /[\\/]node_modules[\\/](?:@fullcalendar|@full-ui|temporal-polyfill)[\\/]/,
+                includeDependenciesRecursively: false,
+                priority: 30,
+              },
+              {
+                name: 'vendor-pdfjs',
+                test: /[\\/]node_modules[\\/]pdfjs-dist[\\/]/,
+                includeDependenciesRecursively: false,
+                priority: 30,
+              },
+            ],
+          },
         },
       },
     },

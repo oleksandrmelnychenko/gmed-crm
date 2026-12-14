@@ -26,7 +26,6 @@ const STAFF_LANG_EVENT = "gmed-lang-change";
 let memoryPortalLang: PortalLang | null = null;
 let syncingStaffLang = false;
 
-// Some isolated component tests mock `@/lib/auth` with only `useAuth`.
 const useSafeOptionalAuthUser: () => ReturnType<typeof authModule.useOptionalAuthUser> =
   Object.prototype.hasOwnProperty.call(authModule, "useOptionalAuthUser")
     ? authModule.useOptionalAuthUser
@@ -46,7 +45,7 @@ function syncStaffLangStorage(next: "de" | "ru"): void {
       window.localStorage.setItem(STAFF_LANG_KEY, next);
       window.dispatchEvent(new Event(STAFF_LANG_EVENT));
     } catch {
-      // Ignore storage errors.
+      void 0;
     } finally {
       syncingStaffLang = false;
     }
@@ -136,7 +135,7 @@ function readStoredPortalLang(): PortalLang | null {
       const stored = parseExplicitPortalLang(window.localStorage.getItem(PORTAL_LANG_KEY));
       if (stored) return stored;
     } catch {
-      // Fall back to in-memory selection when localStorage is unavailable.
+      void 0;
     }
   }
   return memoryPortalLang;
@@ -153,7 +152,7 @@ export function setPortalLang(next: PortalLang): void {
     try {
       window.localStorage.setItem(PORTAL_LANG_KEY, normalized);
     } catch {
-      // Ignore storage quota / privacy-mode errors.
+      void 0;
     }
   }
   if ((normalized === "de" || normalized === "ru") && getLang() !== normalized) {
@@ -167,14 +166,13 @@ export function setPortalLang(next: PortalLang): void {
   }
 }
 
-/** Clears the local portal override (intended for isolated unit tests). */
 export function resetPortalLang(): void {
   memoryPortalLang = null;
   if (typeof window !== "undefined") {
     try {
       window.localStorage.removeItem(PORTAL_LANG_KEY);
     } catch {
-      // Ignore storage errors.
+      void 0;
     }
     window.dispatchEvent(new CustomEvent(PORTAL_LANG_EVENT));
   }
@@ -190,7 +188,7 @@ export async function persistPortalLanguage(next: PortalLang): Promise<void> {
     clearApiCache("/me/profile");
     clearApiCache("/auth/me");
   } catch {
-    // Local preference still takes effect immediately if offline or unauthenticated.
+    void 0;
   }
 }
 
@@ -207,7 +205,6 @@ function subscribePortalLang(onStoreChange: () => void) {
 
   const handleStaffLangChange = () => {
     if (syncingStaffLang) return;
-    // Keep DE/RU in lockstep when staff language toggles directly; preserve EN/ES.
     const stored = readStoredPortalLang();
     if (stored === "de" || stored === "ru") {
       const staffLang = getLang();
@@ -216,7 +213,7 @@ function subscribePortalLang(onStoreChange: () => void) {
         try {
           window.localStorage.setItem(PORTAL_LANG_KEY, staffLang);
         } catch {
-          // Ignore storage errors.
+          void 0;
         }
       }
     }
@@ -255,8 +252,6 @@ export function usePortalLang(): {
     getServerStoredPortalLangSnapshot,
   );
 
-  // If the patient has no explicit local override yet, honor EN/ES from their
-  // saved account preference; DE/RU already sync through `useLang()`.
   const userPortalOnlyLang = parseExplicitPortalLang(user?.preferred_language);
   const portalLang: PortalLang =
     storedOverride ??

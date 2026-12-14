@@ -22,10 +22,6 @@ use crate::routes::patients::{
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// The version of a document the portal hands out (`documents d`, QA
-/// 2026-10-31): never one staff archived, and only the current one, so the
-/// unsigned original is gone once the signed version is there. A draft stays:
-/// staff may release one on purpose, and only a share opens it.
 pub(crate) const PORTAL_CURRENT_DOCUMENT_SQL: &str = "d.status <> 'archived' \
      AND NOT EXISTS (SELECT 1 FROM documents newer WHERE newer.replaces_document_id = d.id)";
 
@@ -46,12 +42,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Why the password must be replaced, so the gate tells a brand-new account
-/// "set your own password" instead of "your password was reset or has
-/// expired" (QA E2-07): `initial` — the first sign-in of an account with the
-/// password it was given (no earlier password in the history and no earlier
-/// session), `reset` — an administrator reset it, `expired` — it is older
-/// than the configured expiry. `None` when no change is pending.
 fn password_change_reason(
     change_required: bool,
     reset_required: bool,
@@ -134,7 +124,6 @@ async fn get_me(
                         "patient_number": row.get::<String, _>("patient_id"),
                         "access_kind": if row.get::<String,_>("source") == "lead_guardian" { "guardian" } else { "self" },
                         "has_active_subscription": row.get::<bool, _>("has_active_subscription"),
-                        // New actions are closed, agreed visits and the chat stay (owner 2026-11-10).
                         "subscription_paused": row.get::<bool, _>("subscription_paused"),
                         "name": format!("{} {}", row.get::<String, _>("first_name"), row.get::<String, _>("last_name")),
                     })).collect::<Vec<_>>(),
@@ -160,20 +149,12 @@ async fn get_me(
                     .flatten(),
                 "password_change_required": password_change_required,
                 "password_change_reason": password_change_reason,
-                // The session reaches only the two-factor setup until a factor
-                // is enrolled (mandatory for CEO, IT Admin and PM).
                 "totp_enrolment_required": totp_enrolment_required,
                 "has_personnel_file": has_personnel_file,
-                // Patient logins: `lead` while the login reaches only requests
-                // (the lead cabinet), else `patient`; null for staff. The
-                // requests the login fills in (2026-10-03).
                 "portal_mode": portal_mode,
                 "lead_portal": lead_portal,
                 "patients": patients,
-                // Minutes without input before the browser signs out (CEO
-                // setting, 0 = off); every signed-in role reads it here.
                 "idle_logout_minutes": settings.idle_logout_minutes,
-                // Off until the LiveKit server is configured; no call button then.
                 "video_calls_enabled": state.video.is_some(),
             }))
             .into_response()
@@ -254,11 +235,7 @@ async fn list_my_privacy_requests(
                         "requested_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("requested_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
                         "reviewed_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("reviewed_at").unwrap_or_default().map(|value| value.to_rfc3339()),
                         "executed_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("executed_at").unwrap_or_default().map(|value| value.to_rfc3339()),
-                        // Art. 12 Abs. 4 DSGVO: why the request was refused or
-                        // put on hold. The internal review note is not shown.
                         "decision_reason": row.try_get::<Option<String>, _>("decision_reason").unwrap_or_default(),
-                        // `open_business`: the erasure waits for running orders
-                        // and invoices, not for a retention period (QA 2026-10-12 B2-10).
                         "hold_reason": row.try_get::<Option<String>, _>("hold_reason").unwrap_or_default(),
                     })
                 })
@@ -316,8 +293,6 @@ async fn create_my_privacy_request(
     let due_days = load_numeric_setting(&state, "patient_erasure_due_days", 30).await;
     let due_at = Utc::now() + Duration::days(due_days.max(1));
 
-    // Like a request staff records, it takes a snapshot of the retention of
-    // the patient's medical documentation for the review.
     let request_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO patient_privacy_requests (
                 patient_id, requested_by, request_type, source, status, reason, due_at, context,
@@ -398,8 +373,6 @@ async fn create_my_privacy_request(
         ),
     };
 
-    // Like every portal request: the patient's managers, every CEO while the
-    // patient has no manager (owner 2026-12-10).
     let recipients =
         super::portal_requests::patient_request_recipients(&state.db, patient_id, None)
             .await
@@ -494,8 +467,6 @@ async fn export_my_data(
             Err(resp) => return resp,
         };
 
-    // The patient's own download: staff-only internal notes stay out (the
-    // staff handler of an Art. 15 request exports them).
     match crate::routes::admin_compliance::export_patient_data_response(
         &state,
         patient_id,
@@ -522,8 +493,6 @@ async fn list_my_document_alerts(
         Ok(value) => value,
         Err(resp) => return resp,
     };
-    // A cabinet staff closed (owner decision 2026-11-30) says nothing about
-    // the patient's document pack: the state of a patient without rules.
     match crate::routes::patient_portal_closure::gate_for(&state, patient_id).await {
         Ok(gate) if gate.is_closed() => {
             return Json(serde_json::json!({
@@ -579,10 +548,6 @@ async fn list_my_document_alerts(
     Json(payload).into_response()
 }
 
-/// Documents released to the patient. The portal gets what was published —
-/// the file, its type and source, and the release and confirmation state —
-/// not the staff's working data: the document's processing notes (`notes`)
-/// and the name of the staff member who released it stay internal.
 async fn list_my_documents(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -897,9 +862,6 @@ pub(crate) async fn resolve_linked_patient_id(
     let user_id = auth.user_id;
     let today = crate::app_time::today();
     if let Some(patient_id) = auth.selected_patient_id {
-        // An explicit context never falls back to another child or to email matching.
-        // Request-time coming-of-age check: guardian access expires at 00:00
-        // Berlin time on the 18th birthday without waiting for the hourly job (CAB-07).
         let allowed = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(
                  SELECT 1 FROM patient_assignments a JOIN patients p ON p.id = a.patient_id
@@ -974,9 +936,6 @@ pub(crate) async fn resolve_linked_patient_id(
         return Ok(Some(patient_id));
     }
 
-    // Serialize the first-run fallback per user, then re-check every predicate
-    // inside the same transaction. A concurrent explicit revocation must win
-    // over email matching and must never be silently reactivated.
     let mut tx = state.db.begin().await.map_err(|e| {
         tracing::error!(error = %e, user_id = %user_id, "begin first patient email link");
         err(
@@ -1057,8 +1016,6 @@ pub(crate) async fn resolve_linked_patient_id(
         return Ok(None);
     }
 
-    // Auto-link fallback only for adult patients (minors must never receive
-    // an own login by email match) and only with an explicit audit row (CAB-07).
     let email_rows = sqlx::query(
         r#"SELECT p.id AS patient_id, u.name AS user_name,
                   btrim(concat_ws(' ', p.first_name, p.last_name)) AS patient_name
@@ -1142,8 +1099,6 @@ pub(crate) async fn resolve_linked_patient_id(
         )
     })?;
 
-    // A concurrent explicit assignment/revocation may have won the conflict.
-    // Only an active row is accepted; a revoked conflict remains revoked.
     let confirmed = if inserted.is_some() {
         audit::write_in_transaction(
             &mut tx,
@@ -1289,8 +1244,6 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
         .into_response()
 }
 
-/// The patient already has an open request of this type; the portal says so
-/// in the patient's language.
 fn own_privacy_request_open_exists() -> axum::response::Response {
     (
         StatusCode::CONFLICT,

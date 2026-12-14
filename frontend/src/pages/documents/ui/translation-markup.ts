@@ -1,14 +1,3 @@
-/**
- * Conversion between the translation markup the PDF renderer understands and
- * the HTML of the visual editor.
- *
- * The markup is line based, exactly like `render_translation_markup` on the
- * server: every line is one block, `## ` is a heading, `- ` a bullet, `1. ` a
- * numbered item, an empty line a paragraph gap, and `**bold**` works inside a
- * single line only. Bold is therefore closed and reopened at every line break
- * when serialising, which the old textarea left to the user.
- */
-
 export type MarkupNode = {
   nodeType: number;
   nodeName: string;
@@ -19,7 +8,6 @@ export type MarkupNode = {
 
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
-// Browsers insert no-break spaces while editing; they are ordinary spaces here.
 const NBSP = new RegExp(String.fromCharCode(160), "g");
 
 type Run = { text: string; bold: boolean };
@@ -28,7 +16,6 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Same rule as the server: an opening `**` without a closing one stays literal. */
 function parseBoldRuns(text: string): Run[] {
   const runs: Run[] = [];
   let rest = text;
@@ -96,8 +83,6 @@ export function markupToHtml(markup: string): string {
     else out.push(`<p>${inlineHtml(body)}</p>`);
   }
   closeList();
-  // A trailing empty paragraph is what the editor itself adds after Enter;
-  // keep at least one block so the caret has somewhere to go.
   return out.join("") || "<p><br></p>";
 }
 
@@ -107,7 +92,6 @@ function isBoldElement(node: MarkupNode) {
   return weight === "bold" || weight === "bolder" || Number(weight) >= 600;
 }
 
-/** Flattens inline content into runs; `<br>` becomes a line break run. */
 function collectRuns(node: MarkupNode, bold: boolean, runs: Run[]) {
   if (node.nodeType === TEXT_NODE) {
     const text = (node.textContent ?? "").replace(NBSP, " ").replace(/\n/g, " ");
@@ -123,13 +107,10 @@ function collectRuns(node: MarkupNode, bold: boolean, runs: Run[]) {
   for (const child of Array.from(node.childNodes)) collectRuns(child, nextBold, runs);
 }
 
-/** Runs to markup lines, closing `**` at every line break. */
 function runsToLines(runs: Run[]): string[] {
   const lines: string[] = [];
   let current = "";
   let open = false;
-  // Spaces after bold text are held back so they land outside the markers
-  // ("**text** next", never "**text **next").
   let held = "";
   const close = () => {
     if (open) current += "**";
@@ -178,7 +159,6 @@ function plainText(node: MarkupNode) {
   return (node.textContent ?? "").replace(NBSP, " ").replace(/\s+/g, " ").trim();
 }
 
-/** Serialises the editor's DOM back into markup. */
 export function htmlToMarkup(root: MarkupNode): string {
   const lines: string[] = [];
   const pushInline = (node: MarkupNode, prefix: string) => {

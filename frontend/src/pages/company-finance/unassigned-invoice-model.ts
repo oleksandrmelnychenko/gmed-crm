@@ -2,11 +2,6 @@ import { moneyInputProblem, parseMoneyInput, type MoneyInputProblem } from "@/li
 
 import type { CompanyProviderLiability } from "./types";
 
-/**
- * A supplier invoice without an order (company cost, or a patient cost not
- * assigned to an order yet) can be corrected or cancelled by CEO and billing
- * while it is unpaid and not cancelled (owner decision 2026-09-28).
- */
 export function canCorrectUnassignedInvoice(
   liability: Pick<CompanyProviderLiability, "order_id" | "paid_by" | "company_paid_gross" | "status">,
 ) {
@@ -24,10 +19,6 @@ export type UnassignedInvoiceAmountValidation =
   | { kind: "invalid"; problem: MoneyInputProblem }
   | { kind: "valid"; net: number; vat: number; gross: number };
 
-/**
- * Validates the three optional correction amount inputs strictly so invalid
- * strings never turn into `NaN` (which `JSON.stringify` serializes as `null`).
- */
 export function validateUnassignedInvoiceAmounts(
   netInput: string,
   vatInput: string,

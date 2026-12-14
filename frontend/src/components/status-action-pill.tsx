@@ -10,7 +10,6 @@ import { cn } from "@/lib/utils";
 
 type StatusActionPillProps = {
   isActive: boolean;
-  /** Without it the pill only shows the status (the viewer may not change it). */
   onToggle?: () => Promise<void>;
   activeLabel: string;
   inactiveLabel: string;

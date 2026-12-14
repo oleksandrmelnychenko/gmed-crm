@@ -16,12 +16,6 @@ function tabFrom(value: string | null): ApiTab {
   return value === "email" || value === "payments" ? value : "signature";
 }
 
-/**
- * API connections: the one menu item for external services (owner decision
- * 2026-10-05). One tab per service: the electronic signature (Skribble access
- * and who signs for GMED), the outgoing e-mail (eusend) and the online
- * payment of invoices (Mollie, owner 2026-11-28).
- */
 export function AdminApiConnectionsPage() {
   const { user } = useAuth();
   const { lang, t } = useLang();
@@ -44,9 +38,6 @@ export function AdminApiConnectionsPage() {
         onValueChange={(value) => setParams(value === "signature" ? {} : { tab: String(value) }, { replace: true })}
         className="min-w-0 max-w-3xl gap-3"
       >
-        {/* The list's own height rule is `group-data-horizontal/tabs:h-8`; a plain
-            `h-auto` does not override it, so on a phone the second tab wrapped
-            out of the 32px row and lay over the card heading (QA 2026-11-10, E F-9). */}
         <TabsList className="w-max max-w-full flex-wrap justify-start gap-1 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto">
           {([
             ["signature", FileSignature, tx("Электронная подпись · Skribble", "Elektronische Signatur · Skribble")],

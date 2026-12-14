@@ -1,8 +1,3 @@
-//! Electronic signature packages (owner decisions 2026-10-01): several
-//! documents of one patient or lead are signed once as one PDF. A mock
-//! Skribble server on loopback stands in for the provider; the real API is
-//! never called. Synthetic data only.
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -32,8 +27,6 @@ const PEER: std::net::SocketAddr = std::net::SocketAddr::V4(std::net::SocketAddr
     40124,
 ));
 
-// ---------------------------------------------------------------- mock
-
 #[derive(Clone, Default)]
 struct Mock {
     requests: Arc<Mutex<HashMap<String, Value>>>,
@@ -44,7 +37,6 @@ struct Mock {
 }
 
 impl Mock {
-    /// The provider's request for a GMED request ID.
     fn remote(&self, request_id: Uuid) -> Option<String> {
         let prefix = format!("gmed:{request_id}:");
         self.requests
@@ -273,9 +265,6 @@ async fn call(
     )
 }
 
-// ---------------------------------------------------------------- fixtures
-
-/// A valid PDF with `pages` pages and optional filler bytes.
 fn pdf(pages: usize, filler: usize, signed: bool) -> Vec<u8> {
     let mut document = Document::with_version("1.5");
     let pages_id = document.new_object_id();
@@ -288,7 +277,6 @@ fn pdf(pages: usize, filler: usize, signed: bool) -> Vec<u8> {
         })));
     }
     if filler > 0 {
-        // Incompressible synthetic bytes.
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
         let bytes = (0..filler)
             .map(|_| {
@@ -376,7 +364,6 @@ fn anchor(role: &str, page: usize) -> Value {
     json!({"role":role,"page":page,"x_mm":25.0,"y_mm":40.0,"width_mm":60.0,"height_mm":10.5})
 }
 
-/// Uploads a PDF for the patient and marks it as a generated document.
 async fn upload(env: &Env, patient_id: Uuid, doc: Doc<'_>) -> Uuid {
     upload_bytes(
         env,
@@ -457,10 +444,6 @@ async fn upload_bytes(
         template,
         "privacy_consents" | "consent_data_release_child" | "consent_data_release_single"
     ) {
-        // As generated after the patient (for a minor: a parent) chose the
-        // options in the cabinet: only such a consent form goes into an
-        // electronic package (2026-10-12; the minor's forms since QA
-        // 2026-10-12, A2-06).
         let choice = own_consent_choice(&env.pool, patient_id).await;
         sqlx::query(
             "UPDATE documents SET generated_bindings = generated_bindings || jsonb_build_object('_own_consent_choice', $2::jsonb) WHERE id = $1",
@@ -474,9 +457,6 @@ async fn upload_bytes(
     id
 }
 
-/// The patient's own choice of the consent form options (as the lead cabinet
-/// saves it), the current one or a new one, in the form a generated consent
-/// form records it.
 async fn own_consent_choice(pool: &PgPool, patient_id: Uuid) -> Value {
     let existing: Option<(Uuid, Value, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT id, choices, chosen_at FROM consent_form_choices WHERE patient_id = $1 ORDER BY seq DESC LIMIT 1",
@@ -505,8 +485,6 @@ async fn own_consent_choice(pool: &PgPool, patient_id: Uuid) -> Value {
     json!({ "id": id, "choices": choices, "chosen_at": chosen_at, "source": "lead_portal" })
 }
 
-/// A choice a parent saved in the lead cabinet, recorded in a consent form
-/// that belongs to the lead (the form is generated with it).
 async fn bind_lead_consent_choice(env: &Env, document_id: Uuid, lead_id: Uuid) {
     let (id, choices, chosen_at): (Uuid, Value, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
         r#"INSERT INTO consent_form_choices (template_id, lead_id, choices, access_kind,
@@ -551,7 +529,6 @@ async fn status_of(pool: &PgPool, id: Uuid) -> String {
         .unwrap()
 }
 
-/// Waits for the background creation, reconciles attachments, until pending.
 async fn until_pending(env: &Env, id: Uuid) {
     for _ in 0..200 {
         match status_of(&env.pool, id).await.as_str() {
@@ -580,7 +557,6 @@ async fn send_package(env: &Env, body: Value) -> Uuid {
     Uuid::parse_str(value["id"].as_str().unwrap()).unwrap()
 }
 
-/// Notifications of one kind for the requesting staff member (every CEO gets one too).
 async fn notified(env: &Env, kind: &str, entity: Uuid) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM user_notifications WHERE kind=$1 AND entity_id=$2 AND user_id=$3",
@@ -593,9 +569,6 @@ async fn notified(env: &Env, kind: &str, entity: Uuid) -> i64 {
     .unwrap()
 }
 
-/// [`notified`] after a poll the server started in the background (withdraw,
-/// refresh): the notice is written after the status commit, so the status can
-/// be visible a moment before the notice is.
 async fn notified_after_background_poll(env: &Env, kind: &str, entity: Uuid) -> i64 {
     for _ in 0..100 {
         if notified(env, kind, entity).await > 0 {
@@ -613,8 +586,6 @@ async fn count(pool: &PgPool, sql: &'static str, id: Uuid) -> i64 {
         .await
         .unwrap()
 }
-
-// ---------------------------------------------------------------- tests
 
 #[tokio::test]
 async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
@@ -670,7 +641,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
     .await;
     let consents = upload(&env, patient, Doc::new("privacy_consents", 1)).await;
     let information = upload(&env, patient, Doc::new("privacy_information", 1)).await;
-    // A patient manager whose access to one member is denied must not see the bundle.
     let manager = seed_user(&env.pool, "patient_manager").await;
     sqlx::query("INSERT INTO staff_user_access_rules(user_id,granted_for_role,resource_type,scope_type,resource_id,capability,effect,reason,granted_by) VALUES ($1,'patient_manager','document','record',$2,'view','deny','package ACL test',$3)")
         .bind(manager).bind(order).bind(env.admin_id).execute(&env.pool).await.unwrap();
@@ -722,7 +692,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
     .await;
     until_pending(&env, id).await;
 
-    // One invitation for the whole package with a generic subject and index.
     let payload = env.mock.payload(id);
     assert_eq!(
         payload["title"],
@@ -751,7 +720,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
         .bind(id).fetch_all(&env.pool).await.unwrap().iter().map(|r| (r.get(0), r.get(1))).collect();
     assert_eq!(members, vec![(3, 3), (6, 1), (7, 1)]);
 
-    // While out for signature, no member may be versioned or archived, nor sent again.
     let (status, body) = call(
         &env.app,
         "POST",
@@ -776,7 +744,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
     assert_eq!(body["error"], "signature_already_pending");
     assert_eq!(body["document_ids"][0], consents.to_string());
 
-    // The panel of any member shows the whole package.
     let (status, state) = call(
         &env.app,
         "GET",
@@ -798,7 +765,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
     assert!(poll_request_now(&env.state, id).await.unwrap());
     assert_eq!(status_of(&env.pool, id).await, "completed");
 
-    // One canonical bundle; no per-member copies, no new versions.
     let result: Uuid = sqlx::query_scalar(
         "SELECT result_document_id FROM document_signature_requests WHERE id=$1",
     )
@@ -848,7 +814,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
         "deny"
     );
 
-    // Business effects in the same transaction.
     let contract_row = sqlx::query("SELECT status, signed_at FROM framework_contracts WHERE id=$1")
         .bind(contract_id)
         .fetch_one(&env.pool)
@@ -874,8 +839,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
             "treatment_contract"
         ]
     );
-    // The QES sets the card's DSGVO and confidentiality items (owner decision
-    // 2026-10-12: they follow signed documents only).
     let legal_status: Value = sqlx::query_scalar("SELECT legal_status FROM patients WHERE id=$1")
         .bind(patient)
         .fetch_one(&env.pool)
@@ -907,12 +870,10 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
         ]
     );
 
-    // Audit: one row per document, written with the business change.
     assert_eq!(count(&env.pool, "SELECT count(*) FROM audit_log WHERE action='document_signature_requested' AND context->>'request_id'=$1::text", id).await, 5);
     assert_eq!(count(&env.pool, "SELECT count(*) FROM audit_log WHERE action='document_signature_effects_applied' AND context->>'request_id'=$1::text", id).await, 4);
     assert_eq!(notified(&env, "signature_completed", result).await, 1);
 
-    // The signed bundle and its evidence are immutable.
     assert!(
         sqlx::query("UPDATE documents SET storage_key='tampered' WHERE id=$1")
             .bind(result)
@@ -955,7 +916,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
         .execute(&env.pool)
         .await
         .expect("metadata stays editable");
-    // Test (DEMO) evidence has no legal value and stays erasable.
     let (demo_request, demo_result) = (Uuid::new_v4(), Uuid::new_v4());
     sqlx::query("INSERT INTO documents(id,patient_id,auto_name,art,mime_type,storage_key,version_root_document_id,uploaded_by,ursprung) VALUES ($1,$2,'TEST – Evidence','signature_evidence','application/pdf','demo-key',$1,$3,'electronic_signature')")
         .bind(demo_result).bind(patient).bind(env.admin_id).execute(&env.pool).await.unwrap();
@@ -966,9 +926,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
         .execute(&env.pool)
         .await
         .expect("test evidence can be erased");
-    // Before this change every member of a package got its own signed copy,
-    // linked only through its member row. Test copies of that kind stay
-    // erasable; live ones are protected like any signed original.
     let mut old_copies = Vec::new();
     for (request, member) in [(demo_request, release), (id, release)] {
         let copy = Uuid::new_v4();
@@ -1000,7 +957,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
     sqlx::query("UPDATE document_signature_members SET result_document_id=$3 WHERE request_id=$1 AND document_id=$2")
         .bind(id).bind(release).bind(result).execute(&env.pool).await.unwrap();
 
-    // § 312f BGB: staff record how the signers got their copy.
     let (status, body) = call(
         &env.app,
         "POST",
@@ -1020,7 +976,6 @@ async fn package_is_signed_once_and_members_link_to_the_canonical_bundle() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "recorded once");
 
-    // Retention at the provider stays off by default, then deletes archived requests.
     assert_eq!(
         retention::delete_archived_at_provider(&env.state)
             .await
@@ -1059,13 +1014,11 @@ async fn review_accept_promotes_and_storage_errors_are_retried() {
     let information = upload(&env, patient, Doc::new("privacy_information", 1)).await;
     let client = json!([signer("Erika", "erika@example.org", "client")]);
 
-    // AES is allowed for consents.
     let id = send_package(&env, json!({"document_ids":[release, consents],"attachment_ids":[information],"signers":client,"level":"AES"})).await;
     until_pending(&env, id).await;
     assert_eq!(env.mock.payload(id)["quality"], "AES");
     env.mock.set_status(id, "SIGNED");
 
-    // A storage read error while archiving is transient: retried, not review.
     let key: String = sqlx::query_scalar("SELECT storage_key FROM documents WHERE id=$1")
         .bind(consents)
         .fetch_one(&env.pool)
@@ -1089,7 +1042,6 @@ async fn review_accept_promotes_and_storage_errors_are_retried() {
         .bind(patient).fetch_one(&env.pool).await.unwrap();
     assert_eq!(consent["level"], "AES");
 
-    // A member that changed during signing parks the result in review.
     let second = seed_patient(&env.pool, env.admin_id, "1975-02-03").await;
     let release = upload(&env, second, Doc::new("confidentiality_release", 1)).await;
     let consents = upload(&env, second, Doc::new("privacy_consents", 1)).await;
@@ -1100,7 +1052,6 @@ async fn review_accept_promotes_and_storage_errors_are_retried() {
     )
     .await;
     until_pending(&env, id).await;
-    // Simulates a change that bypassed the guard (e.g. a direct correction).
     sqlx::query("INSERT INTO documents(id,patient_id,auto_name,art,mime_type,storage_key,version_root_document_id,replaces_document_id,version_number,uploaded_by) SELECT gen_random_uuid(),patient_id,'Replacement',art,mime_type,storage_key,version_root_document_id,id,2,uploaded_by FROM documents WHERE id=$1")
         .bind(consents).execute(&env.pool).await.unwrap();
     env.mock.set_status(id, "SIGNED");
@@ -1205,7 +1156,6 @@ async fn withdrawal_creates_no_consent_and_staff_are_notified() {
         1
     );
 
-    // Abandoning a request the provider knows withdraws it there first.
     let id = send_package(&env, json!({"document_ids":[release, consents],"attachment_ids":[information],"signers":[signer("Erika", "erika@example.org", "client")]})).await;
     until_pending(&env, id).await;
     sqlx::query(
@@ -1248,12 +1198,10 @@ async fn request_past_its_deadline_is_withdrawn_at_the_provider_and_closed_as_ex
     let expires_at = (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339();
     let id = send_package(&env, json!({"document_ids":[release],"attachment_ids":[information],"signers":[signer("Erika", "erika@example.org", "client")],"expires_at":expires_at})).await;
     until_pending(&env, id).await;
-    // The provider's own expiry is an opt-in feature there: it is not asked for.
     let payload = env.mock.payloads.lock().unwrap().last().cloned().unwrap();
     assert!(payload.get("expires_at").is_none(), "{payload}");
     assert!(payload.get("expiration_date").is_none(), "{payload}");
 
-    // Before the deadline the request stays open.
     poll_request_now(&env.state, id).await.unwrap();
     assert_eq!(status_of(&env.pool, id).await, "pending");
     assert!(env.mock.withdrawals.lock().unwrap().is_empty());
@@ -1279,7 +1227,6 @@ async fn request_past_its_deadline_is_withdrawn_at_the_provider_and_closed_as_ex
         .await,
         0
     );
-    // Closed for good: the worker does not pick it up again.
     assert!(!poll_request_now(&env.state, id).await.unwrap());
 }
 
@@ -1379,7 +1326,6 @@ async fn package_validation_matrix_and_rbac() {
     let (_, value) = post(json!({"document_ids":[surety],"signers":both_parties()})).await;
     assert_eq!(value["statute"], "§ 766 S. 2 BGB");
 
-    // The Kostenübernehmer signs the cost coverage declaration in its own frame.
     let coverage = upload(
         &env,
         patient,
@@ -1390,9 +1336,6 @@ async fn package_validation_matrix_and_rbac() {
     let (status, value) = post(json!({"document_ids":[coverage],"signers":both_parties()})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(value["error"], "payer_and_agency_required");
-    // Everybody invited reads the whole PDF: the payer signs nothing of the
-    // patient side, least of all the estimate with the medical calculation
-    // that goes with it (owner rule 2026-10-06, QA 2026-10-31).
     let paying = json!([
         signer("Paul", "payer@example.org", "payer"),
         signer("Max", "max@example.org", "agency")
@@ -1435,7 +1378,6 @@ async fn package_validation_matrix_and_rbac() {
         1
     );
 
-    // Total size: the merged PDF may not exceed 18 MB.
     let big_a = upload_bytes(
         &env,
         patient,
@@ -1461,7 +1403,6 @@ async fn package_validation_matrix_and_rbac() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{value}");
     assert_eq!(value["error"], "signature_bundle_too_large");
 
-    // RBAC: other roles never send; a patient manager needs the patient assignment.
     let billing = seed_user(&env.pool, "billing").await;
     let (status, _) = call(
         &env.app,
@@ -1512,9 +1453,6 @@ async fn package_validation_matrix_and_rbac() {
     assert_eq!(status, StatusCode::ACCEPTED, "{value}");
 }
 
-/// TASK-FB4D: the cost estimate of an order travels with the order, and the
-/// medical cost calculation goes along as an attachment whenever the order
-/// has one.
 #[tokio::test]
 async fn single_order_package_takes_its_cost_estimate_and_the_calculation_when_there_is_one() {
     let Some(env) = env().await else { return };
@@ -1554,7 +1492,6 @@ async fn single_order_package_takes_its_cost_estimate_and_the_calculation_when_t
     of_order(estimate, order).await;
     of_order(other_estimate, other_order).await;
 
-    // The composer starts with the order and its own cost estimate.
     let presets = |document: Uuid| {
         let app = env.app.clone();
         let bearer = env.ceo.clone();
@@ -1572,10 +1509,8 @@ async fn single_order_package_takes_its_cost_estimate_and_the_calculation_when_t
         }
     };
     assert_eq!(presets(order_document).await, json!([estimate]));
-    // A cost estimate on its own suggests nothing more.
     assert_eq!(presets(estimate).await, json!([]));
 
-    // No medical cost calculation for this order: the package goes without one.
     let without = send_package(
         &env,
         json!({"document_ids":[order_document, estimate],"signers":both_parties()}),
@@ -1609,7 +1544,6 @@ async fn single_order_package_takes_its_cost_estimate_and_the_calculation_when_t
     }
     assert_eq!(status_of(&env.pool, without).await, "withdrawn");
 
-    // Once the order has a calculation it is mandatory again, and only its own counts.
     let calculation = upload(&env, patient, Doc::new("cost_estimate", 1)).await;
     let other_calculation = upload(&env, patient, Doc::new("cost_estimate", 1)).await;
     of_order(calculation, order).await;
@@ -1646,7 +1580,6 @@ async fn single_order_package_takes_its_cost_estimate_and_the_calculation_when_t
     );
 }
 
-/// Posts a scan to `/documents/{id}/paper-signature`.
 async fn paper_signature(
     env: &Env,
     document: Uuid,
@@ -1688,12 +1621,6 @@ async fn paper_signature(
     )
 }
 
-/// The consent form prints its boxes empty since 2026-10-11; with an
-/// electronic signature nobody could tick them (2026-10-12). Only a form
-/// generated with the patient's own choice from the cabinet goes into an
-/// electronic package; one without a choice, or with a choice the patient has
-/// changed since, is refused (staff: "Пациент ещё не выбрал согласия …") and
-/// stays open for the paper signature.
 #[tokio::test]
 async fn a_consent_form_without_the_patients_own_choice_is_signed_on_paper_only() {
     let Some(env) = env().await else { return };
@@ -1745,10 +1672,6 @@ async fn a_consent_form_without_the_patients_own_choice_is_signed_on_paper_only(
         )
     };
 
-    // Generated before the patient chose: the patient has a choice now, so
-    // the form needs a new version — "changed", not "not chosen yet" (DEV QA
-    // 2026-10-30). Without any choice it stays "missing" (unit test
-    // `the_adult_and_the_minors_consent_forms_need_the_own_choice`).
     set_choice(json!({})).await;
     assert_eq!(candidate_reason().await, "consent_choice_changed");
     let (status, body) = send().await;
@@ -1766,16 +1689,13 @@ async fn a_consent_form_without_the_patients_own_choice_is_signed_on_paper_only(
     assert_eq!(status, StatusCode::OK, "{state}");
     assert_eq!(state["ineligible_reason"], "consent_choice_changed");
     assert_eq!(state["can_sign_on_paper"], true);
-    // Staff bindings that "preselect" channels are no choice of the patient.
     set_choice(json!({"consent_email": true, "consent_whatsapp": true})).await;
     assert_eq!(candidate_reason().await, "consent_choice_changed");
 
-    // Generated with the patient's own choice: offered.
     let choice = own_consent_choice(&env.pool, patient).await;
     set_choice(json!({ "_own_consent_choice": choice })).await;
     assert_eq!(candidate_reason().await, Value::Null);
 
-    // The patient chooses again: the form shows the old choice.
     sqlx::query(
         r#"INSERT INTO consent_form_choices (template_id, patient_id, choices, access_kind, source,
                                              language, text_version, chosen_at)
@@ -1791,7 +1711,6 @@ async fn a_consent_form_without_the_patients_own_choice_is_signed_on_paper_only(
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "consent_choice_changed");
 
-    // A choice is history: never changed in place.
     let changed =
         sqlx::query("UPDATE consent_form_choices SET choices = '{}'::jsonb WHERE patient_id = $1")
             .bind(patient)
@@ -1799,7 +1718,6 @@ async fn a_consent_form_without_the_patients_own_choice_is_signed_on_paper_only(
             .await;
     assert!(changed.is_err(), "a consent choice is append-only");
 
-    // Paper stays possible: the patient ticks the boxes on the printed copy.
     let scan = pdf(1, 0, false);
     let (status, value) = paper_signature(
         &env,
@@ -1811,10 +1729,6 @@ async fn a_consent_form_without_the_patients_own_choice_is_signed_on_paper_only(
     assert!(status.is_success(), "{status} {value}");
 }
 
-/// QA 2026-10-12: the consent form declares the choice of the person who made
-/// it in the cabinet — for a minor a parent (A2-06) — so that person must be
-/// among the signers; and a recorded choice without the three consents the
-/// service runs on is no consent to sign electronically (A2-02).
 #[tokio::test]
 async fn the_parent_who_chose_must_sign_and_an_incomplete_choice_is_not_signed() {
     let Some(env) = env().await else { return };
@@ -1835,7 +1749,6 @@ async fn the_parent_who_chose_must_sign_and_an_incomplete_choice_is_not_signed()
             .anchors(json!([anchor("guardian_1", 0), anchor("guardian_2", 0)])),
     )
     .await;
-    // The mother chose in the cabinet (her login's and her contact's address).
     sqlx::query(
         r#"UPDATE documents
            SET generated_bindings = jsonb_set(generated_bindings,
@@ -1864,8 +1777,6 @@ async fn the_parent_who_chose_must_sign_and_an_incomplete_choice_is_not_signed()
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert_eq!(body["error"], "minor_signers_required", "{body}");
     }
-    // A choice attributed to another person remains refused even when both
-    // valid guardians are present: guardian identity cannot replace the chooser rule.
     sqlx::query("UPDATE documents SET generated_bindings = jsonb_set(generated_bindings, '{_own_consent_choice,chosen_by_emails}', '[\"other@example.org\"]'::jsonb) WHERE id=$1")
         .bind(child).execute(&env.pool).await.unwrap();
     let (status, body) = call(
@@ -1879,7 +1790,6 @@ async fn the_parent_who_chose_must_sign_and_an_incomplete_choice_is_not_signed()
     assert_eq!(body["document_id"], child.to_string());
     sqlx::query("UPDATE documents SET generated_bindings = jsonb_set(generated_bindings, '{_own_consent_choice,chosen_by_emails}', '[\"anna@example.org\"]'::jsonb) WHERE id=$1")
         .bind(child).execute(&env.pool).await.unwrap();
-    // Both legal representatives sign under joint custody.
     send_package(
         &env,
         json!({
@@ -1892,8 +1802,6 @@ async fn the_parent_who_chose_must_sign_and_an_incomplete_choice_is_not_signed()
     )
     .await;
 
-    // A choice saved before the rule, without "doctors to GMED": no consent
-    // to sign electronically; paper stays possible.
     let adult = seed_patient(&env.pool, env.admin_id, "1985-07-07").await;
     let consents = upload(&env, adult, Doc::new("privacy_consents", 1)).await;
     sqlx::query(
@@ -1932,9 +1840,6 @@ async fn the_parent_who_chose_must_sign_and_an_incomplete_choice_is_not_signed()
     assert_eq!(body["error"], "consent_choice_incomplete");
 }
 
-/// TASK-FB4D: a document signed on paper. The scan becomes the signed next
-/// version, and the contract and the order follow as after an electronic
-/// signature.
 #[tokio::test]
 async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_effects() {
     let Some(env) = env().await else { return };
@@ -1976,7 +1881,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
     let tomorrow = (today + chrono::Duration::days(1)).to_string();
     let pdf_scan = ("scan.pdf", "application/pdf", &scan[..]);
 
-    // Refusals leave the document as it is.
     for (document, file, signed_on, code) in [
         (
             information,
@@ -2007,7 +1911,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{code}: {value}");
         assert_eq!(value["error"], code, "{value}");
     }
-    // A document that is out for electronic signature is not signed on paper too.
     let pending = send_package(
         &env,
         json!({"document_ids":[consents],"signers":[signer("Erika", "erika@example.org", "client")]}),
@@ -2027,7 +1930,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
         0
     );
 
-    // The contract: the scan replaces the generated PDF as its signed version.
     let (status, value) = paper_signature(
         &env,
         contract,
@@ -2072,8 +1974,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
         row.get::<Option<String>, _>("ursprung").as_deref(),
         Some("paper_signature")
     );
-    // The signed version is the same document: its name and number, not the
-    // scan's file name (QA 2026-10-11 B-07).
     assert_eq!(row.get::<String, _>("original_filename"), contract_filename);
     assert_eq!(row.get::<String, _>("auto_name"), contract_name);
     assert_eq!(
@@ -2114,7 +2014,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
         .await,
         1
     );
-    // The replaced version cannot be signed again; neither can the signed one.
     for (document, code) in [
         (contract, "document_superseded"),
         (signed, "document_already_signed"),
@@ -2124,7 +2023,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
         assert_eq!(value["error"], code, "{value}");
     }
 
-    // The order: a paper copy carries the signatures of both parties; a photo is accepted too.
     let png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
     let (status, value) = paper_signature(
         &env,
@@ -2141,7 +2039,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
             .await
             .unwrap();
     assert!(signed_patient && signed_agency);
-    // The panel offers the paper path only while it is possible.
     let (_, state) = call(
         &env.app,
         "GET",
@@ -2153,10 +2050,6 @@ async fn paper_signature_stores_the_scan_as_the_signed_version_with_the_same_eff
     assert_eq!(state["can_sign_on_paper"], false, "{state}");
 }
 
-/// QA 2026-10-11 B-07, B-19: a generated Schweigepflichtsentbindung gets the
-/// readable sequential number (`SE-YYYYMMDD-NNNNNN`); signed on paper, its
-/// signed version keeps the document's unified name and file name and its
-/// number with a version suffix, whatever the scan's file is called.
 #[tokio::test]
 async fn a_paper_signed_version_keeps_the_unified_name_and_number() {
     let Some(env) = env().await else { return };
@@ -2222,7 +2115,6 @@ async fn a_paper_signed_version_keeps_the_unified_name_and_number() {
     assert_eq!(signed_file, draft_file);
     assert!(!signed_file.contains("schweigepflicht-signed-scan"));
     assert_eq!(signed_number, format!("{number}-V02"));
-    // The scan's own name stays in the audit trail.
     assert_eq!(
         count(
             &env.pool,
@@ -2236,9 +2128,6 @@ async fn a_paper_signed_version_keeps_the_unified_name_and_number() {
     );
 }
 
-/// A document generated before the generators recorded their signature places
-/// has its frames found in the PDF itself; inside a package they move to the
-/// pages the document takes in the merged bundle.
 #[tokio::test]
 async fn frames_of_older_generated_documents_are_found_and_follow_the_bundle_pages() {
     let Some(env) = env().await else { return };
@@ -2254,8 +2143,6 @@ async fn frames_of_older_generated_documents_are_found_and_follow_the_bundle_pag
     .fetch_one(&env.pool)
     .await
     .unwrap();
-    // The lead chose the consent form options in the cabinet: the form is
-    // generated with that choice and may be signed electronically.
     sqlx::query(
         r#"INSERT INTO consent_form_choices (template_id, lead_id, choices, access_kind, source,
                                              language, text_version)
@@ -2293,7 +2180,6 @@ async fn frames_of_older_generated_documents_are_found_and_follow_the_bundle_pag
     .await
     .unwrap();
     assert!(recorded > 0, "the generator records its signature places");
-    // As generated before the frames were recorded.
     sqlx::query(
         "UPDATE documents SET generated_bindings = generated_bindings - '_signature_anchors' WHERE id=$1",
     )
@@ -2355,14 +2241,10 @@ async fn frames_of_older_generated_documents_are_found_and_follow_the_bundle_pag
     );
 }
 
-/// Owner decision 2026-10-25 (map item 94, QA 2026-10-31): under joint custody
-/// the paying parent is the only Auftraggeber: a package of contract documents
-/// goes to that parent alone, one with the child's consent to both parents.
 #[tokio::test]
 async fn the_paying_parent_signs_a_contract_package_alone() {
     let Some(env) = env().await else { return };
     let holder = seed_patient(&env.pool, env.admin_id, "1990-01-01").await;
-    // A repeat order: no initial onboarding packet is asked.
     sqlx::query(
         "INSERT INTO framework_contracts (patient_id, contract_number, signed_at, status, created_by)
          VALUES ($1, $2, now(), 'signed', $3)",
@@ -2439,10 +2321,8 @@ async fn the_paying_parent_signs_a_contract_package_alone() {
     let bernd = || signer("Bernd", "bernd@example.org", "client");
     let agency = || signer("Max", "max@example.org", "agency");
     for body in [
-        // Not the other parent, and not both: the contract names one party.
         json!({"document_ids":[order],"signers":[bernd(), agency()]}),
         json!({"document_ids":[order],"signers":[anna(), bernd(), agency()]}),
-        // The child's consent keeps every custody parent.
         json!({"document_ids":[order, child],"signers":[anna(), agency()]}),
     ] {
         let (status, value) = call(
@@ -2481,8 +2361,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
     .fetch_one(&env.pool)
     .await
     .unwrap();
-    // GMED countersigns a lead's contract only with a complete payer declaration.
-    // A child does not pay himself: the paying parent is named (2026-10-19).
     sqlx::query(
         "INSERT INTO lead_payer_declarations (lead_id, payer_kind, payer_representative_id, source_of_funds)
          VALUES ($1, 'representative', $2, 'employment')",
@@ -2492,8 +2370,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
     .execute(&env.pool)
     .await
     .unwrap();
-    // This is the contracting stage, beyond the short first inquiry: both
-    // joint custodians have their complete identity and a document copy.
     sqlx::query("INSERT INTO lead_gwg_declarations(lead_id,custody) VALUES($1,'joint')")
         .bind(lead)
         .execute(&env.pool)
@@ -2529,8 +2405,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
         .execute(&env.pool)
         .await
         .unwrap();
-    // A parent chose the consent options in the lead cabinet (QA 2026-10-12,
-    // A2-06): the child's form records that choice.
     bind_lead_consent_choice(&env, ids[2], lead).await;
     let (contract, order, child, information) = (ids[0], ids[1], ids[2], ids[3]);
 
@@ -2565,17 +2439,11 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
             .map(|s| s["email"].as_str().unwrap().to_string())
             .collect()
     };
-    // Staff named the mother as the paying parent: she alone contracts and
-    // signs the contract (map item 94, re-check V-A2). The package suggests
-    // the signers of all its documents: the father signs the child's consent
-    // in it, so he is suggested too, after the contracting mother.
     assert_eq!(
         guardians(&candidates),
         ["anna@example.org", "bernd@example.org"]
     );
 
-    // Once the child's patient form exists (the request was sent) it joins
-    // the preset after the order; the guardians sign it like the consent.
     let form = upload(
         &env,
         holder,
@@ -2615,9 +2483,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
         ["anna@example.org", "bernd@example.org"]
     );
 
-    // An old, incomplete legacy request cannot omit the required patient
-    // form and estimate. The current composer sends all five explicitly,
-    // with the client signers the package suggested (no manual addition).
     let mut signers: Vec<Value> = candidates["suggested_signers"]
         .as_array()
         .unwrap()
@@ -2642,7 +2507,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
     )
     .await;
     until_pending(&env, id).await;
-    // No two signers share a frame: the second guardian signs guardian_2 only.
     let put: Vec<Value> = env
         .mock
         .requests
@@ -2671,8 +2535,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
         2,
         "second guardian: both guardian_2 declarations"
     );
-    // The father is not a signer of the contract: none of his frames lies on
-    // the contract (page 0 of the bundle), the client frame there is Anna's.
     assert_eq!(created[0]["email"], "anna@example.org");
     assert_eq!(created[1]["email"], "bernd@example.org");
     let pages = |index: usize| -> Vec<String> {
@@ -2696,8 +2558,6 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
         .await
         .unwrap();
     assert_eq!(compliance, "signed");
-    // The child's Einverständniserklärung carries the Schweigepflichtsentbindung:
-    // the conversion counts it for both requirements (owner decision 2026-10-12).
     let (status, detail) = call(
         &env.app,
         "GET",
@@ -2721,15 +2581,10 @@ async fn minor_lead_package_uses_the_guardians_declaration_and_both_guardians() 
     );
 }
 
-/// Owner decision 2026-10-12: a QES of the minor's Einverständniserklärung
-/// sets DSGVO consent and the confidentiality release on the patient card and
-/// grants both consents.
 #[tokio::test]
 async fn qes_of_a_child_consent_form_sets_both_legal_status_items() {
     let Some(env) = env().await else { return };
     let patient = seed_patient(&env.pool, env.admin_id, "2016-03-03").await;
-    // Native patients may name their legal representative through relations,
-    // without a source lead or a trusted-contacts snapshot.
     sqlx::query(
         "UPDATE patients SET intake_profile = '{\"custody\":\"sole_parent\"}'::jsonb WHERE id=$1",
     )
@@ -2775,7 +2630,6 @@ async fn qes_of_a_child_consent_form_sets_both_legal_status_items() {
         consent_types,
         ["dsgvo_data_transfer", "schweigepflicht_release"]
     );
-    // The signed version of the form keeps the compliance kind `dsgvo`.
     let kinds: Vec<String> = sqlx::query_scalar(
         "SELECT compliance_kind FROM documents
          WHERE patient_id=$1 AND signed_at IS NOT NULL AND compliance_kind IS NOT NULL
@@ -2790,13 +2644,6 @@ async fn qes_of_a_child_consent_form_sets_both_legal_status_items() {
     assert!(kinds.iter().all(|kind| kind == "dsgvo"), "{kinds:?}");
 }
 
-/// Phase 3b (owner decisions 2026-10-06): the payer's own documents — the
-/// self-disclosure with the payer's identity data, the statement about the
-/// payer, the payer's copy of the cost estimate — are signed by the payer and
-/// GMED only, with a QES, never in one PDF with a document the patient side
-/// signs. The client's preset never takes the payer's copy, the client's
-/// estimate and the payer's copy are out for signature at the same time, and
-/// the payer's copy carries no medical cost calculation.
 #[tokio::test]
 async fn the_payers_documents_never_reach_the_patient_side() {
     let Some(env) = env().await else { return };
@@ -2868,7 +2715,6 @@ async fn the_payers_documents_never_reach_the_patient_side() {
     assert_eq!(listed["signer_policy"], "payer_package");
     assert_eq!(listed["minimum_level"], "QES");
 
-    // The order with the client's estimate and the payer's copy of it.
     let order: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, created_by)
            VALUES ($1, $2, 'execution', 'active', $3) RETURNING id"#,
@@ -2906,7 +2752,6 @@ async fn the_payers_documents_never_reach_the_patient_side() {
     assert_eq!(status, StatusCode::OK, "{candidates}");
     assert_eq!(candidates["preset_document_ids"], json!([estimate]));
 
-    // Both out for signature at once: two documents, two requests.
     let client = send_package(
         &env,
         json!({"document_ids":[estimate],"signers":both_parties()}),
@@ -2932,7 +2777,6 @@ async fn the_payers_documents_never_reach_the_patient_side() {
         .collect::<Vec<_>>();
     assert_eq!(emails, ["viktor.zahler@example.com", "max@example.org"]);
 
-    // A medical cost calculation of the order is never the payer's.
     let calculation = upload(&env, patient, Doc::new("cost_estimate", 1)).await;
     let second_copy = upload(
         &env,

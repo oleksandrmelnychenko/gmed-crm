@@ -44,13 +44,10 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   const [scope, setScope] = useState<InvoiceImportScope>(
     initialPatientId || initialOrderId ? "patient_order" : "company",
   );
-  // null allows OCR matching; an empty string is an explicit manual clear.
   const [manualPatientId, setManualPatientId] = useState<string | null>(initialPatientId || orders.find((order) => order.id === initialOrderId)?.patient_id || null);
   const [orderId, setOrderId] = useState(initialOrderId);
-  // The order service the supplier cost belongs to (QA E-3 2026-11-30).
   const [orderServiceId, setOrderServiceId] = useState("");
   const [orderServices, setOrderServices] = useState<{ orderId: string; services: Leistung[] } | null>(null);
-  // Bumped when the server asks for a service the loaded list did not require.
   const [orderServicesReload, setOrderServicesReload] = useState(0);
   const [fields, setFields] = useState(() => importFieldsWithDefaultCurrency(blankImportFields()));
   const [vatCalculation, setVatCalculation] = useState(defaultInvoiceVatCalculation);
@@ -82,7 +79,10 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       mounted.current = false;
       generation.current += 1;
       request.current?.abort();
-      if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
+      if (currentUrl.current) {
+        URL.revokeObjectURL(currentUrl.current);
+        currentUrl.current = "";
+      }
       const orphan = uncommittedDocumentId.current;
       if (orphan) {
         uncommittedDocumentId.current = "";
@@ -115,8 +115,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     ? supplierInvoiceServiceOptions(orderServices.services)
     : [];
   const linkedOrderServiceId = serviceOptions.some((service) => service.id === orderServiceId) ? orderServiceId : "";
-  // «Услуга заказа» is mandatory while the order has pass-through lines
-  // (owner 2026-11-30); nothing is saved before the order's lines are known.
   const orderServicesLoaded = Boolean(orderId) && orderServices?.orderId === orderId;
   const orderServiceRequired = orderServicesLoaded && supplierInvoiceServiceRequired(orderServices?.services);
   const supplierRequired = scope === "company" || !orderId;
@@ -174,7 +172,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   }
 
   async function selectFile(nextFile?: File) {
-    if (!nextFile || saving) return;
+    if (!nextFile || saving || saveInProgress.current) return;
     nextFile = normalizeInvoiceFile(nextFile);
     const xml = isInvoiceXml(nextFile);
     if (!(["application/pdf", "image/png", "image/jpeg"].includes(nextFile.type) || xml) || nextFile.size === 0 || nextFile.size > (xml ? 5 : 25) * 1024 * 1024) {
@@ -188,17 +186,19 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       setError("");
       try {
         if (!(await discardUncommittedSource(pendingOriginal))) {
-          setError(replaceOriginalFailed);
+          if (mounted.current) setError(replaceOriginalFailed);
           return;
         }
       } finally {
         saveInProgress.current = false;
-        setSaving(false);
+        if (mounted.current) setSaving(false);
       }
     }
+    if (!mounted.current) return;
     if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
-    currentUrl.current = URL.createObjectURL(nextFile);
-    setPreviewUrl(currentUrl.current);
+    const nextPreviewUrl = URL.createObjectURL(nextFile);
+    currentUrl.current = nextPreviewUrl;
+    setPreviewUrl(nextPreviewUrl);
     setFile(nextFile);
     if (manualPatientId === null) setOrderId("");
     setFields(importFieldsWithDefaultCurrency(blankImportFields()));
@@ -211,12 +211,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     void recognize(nextFile);
   }
 
-  /**
-   * Deletes an uploaded original that no invoice uses. Nothing on the server
-   * removes such an original later, so a failed delete keeps its id in
-   * `uncommittedDocumentId`: the next save, file change or close tries again
-   * instead of leaving it behind. The form itself is editable again either way.
-   */
   async function discardUncommittedSource(sourceId: string): Promise<boolean> {
     if (!sourceId) return true;
     if (mounted.current) {
@@ -225,8 +219,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     try {
       await discardInvoiceImportSource(sourceId);
     } catch (failure) {
-      // 404: gone; 409: already deleted, used by an invoice or kept as evidence.
-      // A retry cannot delete it either.
       const settled = failure instanceof ApiRequestError && (failure.status === 404 || failure.status === 409);
       if (!settled) return false;
     }
@@ -239,7 +231,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     const orphan = uncommittedDocumentId.current || documentId;
     uncommittedDocumentId.current = "";
     if (orphan) {
-      // Best effort: the dialog closes whatever the delete answers.
       void discardInvoiceImportSource(orphan).catch(() => {});
     }
     onClose();
@@ -254,8 +245,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     setError("");
     let uploadedSourceId = "";
     try {
-      // An original left by an earlier failed save goes first; the new upload
-      // carries the current client, order and invoice fields.
       const pendingOriginal = uncommittedDocumentId.current;
       if (pendingOriginal && !(await discardUncommittedSource(pendingOriginal))) {
         setError(replaceOriginalFailed);
@@ -281,8 +270,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       if (orphanedId) {
         await discardUncommittedSource(orphanedId);
       }
-      // The order got a pass-through line since its lines were loaded: load
-      // them again so the service can be chosen.
       const serviceMissing = failure instanceof ApiRequestError && failure.code === "external_invoice_service_required";
       if (mounted.current && serviceMissing) {
         setOrderServicesReload((value) => value + 1);
@@ -291,8 +278,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
         const generic = scope === "company"
           ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
           : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen.");
-        // A refusal with a reason names it (QA 2026-12-08, T5-05: a future
-        // invoice date read as the generic text).
         setError(failure instanceof ApiRequestError && failure.status === 409
           ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
           : failure instanceof ApiRequestError && failure.status === 422

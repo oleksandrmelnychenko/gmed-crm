@@ -1,7 +1,3 @@
-//! Owner decision 2026-09-28: the concierge task is the single source of truth
-//! of a concierge service (Q1), billing moves forward only and billed amounts
-//! are locked (Q3), appointment cancellation keeps staff services and partner
-//! bookings (Q4), and portal requests are authored by staff (Q15).
 use crate::support;
 
 use axum::body::Body;
@@ -223,7 +219,6 @@ async fn the_service_follows_its_task_and_stays_in_the_workspace() {
     let concierge = auth_header_for(fx.concierge_id, "concierge");
     let service_id = create_staff_service(&ctx.app, &fx, None).await;
 
-    // The assignee starts the service: the task is created and started.
     let (status, body) = update_service(
         &ctx.app,
         &concierge,
@@ -238,7 +233,6 @@ async fn the_service_follows_its_task_and_stays_in_the_workspace() {
     let (_, task_status, _) = task_of(&ctx.pool, service_id).await;
     assert_eq!(task_status, "in_progress");
 
-    // Only the task's author completes it (work-center rules).
     let (status, body) = update_service(
         &ctx.app,
         &concierge,
@@ -249,8 +243,6 @@ async fn the_service_follows_its_task_and_stays_in_the_workspace() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "concierge_service_task_author");
 
-    // Completing the task in the work center completes the service and hands
-    // it to billing; the service stays in the concierge workspace.
     let (status, body) = move_task(&ctx.app, &ctx.pool, &pm, service_id, "completed").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -285,7 +277,6 @@ async fn the_service_follows_its_task_and_stays_in_the_workspace() {
     .unwrap();
     assert!(derived_audit >= 1);
 
-    // Reopening the task reopens the service; readiness goes back to draft.
     let (status, body) = move_task(&ctx.app, &ctx.pool, &pm, service_id, "in_progress").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -293,7 +284,6 @@ async fn the_service_follows_its_task_and_stays_in_the_workspace() {
         ("in_service".to_string(), "draft".to_string())
     );
 
-    // Cancelling the service on its surface cancels the task and waives it.
     let (status, body) =
         update_service(&ctx.app, &pm, service_id, json!({ "status": "cancelled" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -301,7 +291,6 @@ async fn the_service_follows_its_task_and_stays_in_the_workspace() {
     let (_, task_status, _) = task_of(&ctx.pool, service_id).await;
     assert_eq!(task_status, "cancelled");
 
-    // A service status that contradicts its task is refused by the database.
     let contradiction =
         sqlx::query("UPDATE concierge_services SET status = 'planned' WHERE id = $1")
             .bind(service_id)
@@ -322,7 +311,6 @@ async fn billing_moves_forward_and_billed_services_are_locked() {
     let billing = auth_header_for(billing_id, "billing");
     let service_id = create_staff_service(&ctx.app, &fx, None).await;
 
-    // Readiness follows the task.
     let (status, body) = update_service(
         &ctx.app,
         &billing,
@@ -354,7 +342,6 @@ async fn billing_moves_forward_and_billed_services_are_locked() {
         json!(["billed", "settled"])
     );
 
-    // Amounts are locked; resending them unchanged is fine.
     let (status, body) = update_service(
         &ctx.app,
         &billing,
@@ -373,7 +360,6 @@ async fn billing_moves_forward_and_billed_services_are_locked() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // No way back from billed; waived only from draft or ready.
     for next in ["draft", "ready", "waived"] {
         let (status, body) = update_service(
             &ctx.app,
@@ -385,9 +371,6 @@ async fn billing_moves_forward_and_billed_services_are_locked() {
         assert_eq!(status, StatusCode::CONFLICT, "{next}: {body}");
     }
 
-    // A billed service stays completed (concierge QA B S2-2): its task is not
-    // reopened, neither in the work center nor through the service form, and
-    // the service is not cancelled.
     let (status, body) = move_task(&ctx.app, &ctx.pool, &pm, service_id, "in_progress").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "concierge_service_billed_reopen");
@@ -546,7 +529,6 @@ async fn appointment_cancellation_keeps_staff_services_and_partner_bookings() {
                 == "appointments_attention_reason_concierge_booking_decision_count")
     );
 
-    // The concierge keeps the booking: the flag is cleared once.
     let keep = format!("/api/v1/concierge-services/{booked_auto}/keep-booking");
     let (status, body) = json_request(&ctx.app, "POST", &keep, &concierge, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -563,10 +545,6 @@ async fn appointment_status(pool: &PgPool, appointment_id: Uuid) -> String {
         .unwrap()
 }
 
-/// QA 2026-12-08 T7-05: the order plan enters a concierge service with its
-/// own calendar slot; cancelling the service cancels that slot (on the form,
-/// in the work center), audited like other appointment cancellations. A slot
-/// with an automatic service or another open service stays.
 #[tokio::test]
 async fn cancelling_an_order_plan_service_cancels_its_calendar_slot() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -605,7 +583,6 @@ async fn cancelling_an_order_plan_service_cancels_its_calendar_slot() {
         }
     };
 
-    // Cancelled on the service form.
     let form_slot = slot("2027-04-10", true).await;
     let form_service = create_staff_service(&ctx.app, &fx, Some(form_slot)).await;
     let (status, body) = update_service(
@@ -639,7 +616,6 @@ async fn cancelling_an_order_plan_service_cancels_its_calendar_slot() {
     })
     .await;
 
-    // Cancelled through its task in the work center.
     let task_slot = slot("2027-04-11", true).await;
     let task_service = create_staff_service(&ctx.app, &fx, Some(task_slot)).await;
     let (status, body) = move_task(&ctx.app, &ctx.pool, &pm, task_service, "cancelled").await;
@@ -647,7 +623,6 @@ async fn cancelling_an_order_plan_service_cancels_its_calendar_slot() {
     assert_eq!(service_state(&ctx.pool, task_service).await.0, "cancelled");
     assert_eq!(appointment_status(&ctx.pool, task_slot).await, "cancelled");
 
-    // A calendar appointment with its automatic service stays.
     let calendar_slot = slot("2027-04-12", false).await;
     let extra_service = create_staff_service(&ctx.app, &fx, Some(calendar_slot)).await;
     let (status, body) = update_service(
@@ -663,7 +638,6 @@ async fn cancelling_an_order_plan_service_cancels_its_calendar_slot() {
         "planned"
     );
 
-    // A slot with two services goes with the last one.
     let shared_slot = slot("2027-04-13", true).await;
     let first = create_staff_service(&ctx.app, &fx, Some(shared_slot)).await;
     let second = create_staff_service(&ctx.app, &fx, Some(shared_slot)).await;
@@ -707,7 +681,6 @@ async fn portal_request_tasks_are_authored_by_the_coordinating_staff_member() {
         }
     };
 
-    // With a concierge assigned to the patient, the concierge coordinates.
     let with_concierge = insert_request(fx.patient_id, Some(fx.concierge_id)).await;
     let (status, body) = update_service(
         &ctx.app,
@@ -726,7 +699,6 @@ async fn portal_request_tasks_are_authored_by_the_coordinating_staff_member() {
     .unwrap();
     assert_eq!(author, (fx.concierge_id, fx.concierge_id));
 
-    // Only a patient manager assigned: the manager authors and works it.
     let other_patient = seed_patient(&ctx.pool, ctx.admin_id, &format!("{tag}-pm")).await;
     assign(&ctx.pool, other_patient, fx.pm_id, ctx.admin_id).await;
     let with_manager = insert_request(other_patient, None).await;
@@ -755,8 +727,6 @@ async fn portal_request_tasks_are_authored_by_the_coordinating_staff_member() {
     assert_eq!(patient_notices, 0);
 }
 
-/// Concierge QA 2026-11-12: a service is not completed before the day it
-/// starts (C-3), and negative amounts are refused on create as on update (D-1).
 #[tokio::test]
 async fn a_future_service_is_not_completed_and_amounts_are_never_negative() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -827,7 +797,6 @@ async fn a_future_service_is_not_completed_and_amounts_are_never_negative() {
     assert_eq!(body["code"], "concierge_service_completion_before_start");
     assert_eq!(service_state(&ctx.pool, service_id).await.0, "in_service");
 
-    // The same rule through the service's task in the work center (fix 39).
     let (status, body) = move_task(&ctx.app, &ctx.pool, &pm, service_id, "completed").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "concierge_service_completion_before_start");
@@ -835,7 +804,6 @@ async fn a_future_service_is_not_completed_and_amounts_are_never_negative() {
     assert_eq!(service_state(&ctx.pool, service_id).await.0, "in_service");
     assert_ne!(task_of(&ctx.pool, service_id).await.1, "completed");
 
-    // Once the service starts today, the task completes it.
     sqlx::query("UPDATE concierge_services SET starts_at = now() WHERE id = $1")
         .bind(service_id)
         .execute(&ctx.pool)
@@ -846,9 +814,6 @@ async fn a_future_service_is_not_completed_and_amounts_are_never_negative() {
     assert_eq!(service_state(&ctx.pool, service_id).await.0, "completed");
 }
 
-/// Owner decision 2026-11-12 (concierge QA D-6): a service kind has its own
-/// fields, validated by kind on the server; a kind without own fields keeps
-/// the generic form.
 #[tokio::test]
 async fn a_transfer_keeps_its_own_fields_validated_by_kind() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -906,7 +871,6 @@ async fn a_transfer_keeps_its_own_fields_validated_by_kind() {
     );
     let service_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
 
-    // The concierge keeps them up to date (operational fields).
     let (status, body) = update_service(
         &ctx.app,
         &concierge,
@@ -920,7 +884,6 @@ async fn a_transfer_keeps_its_own_fields_validated_by_kind() {
         json!({ "flight_number": "LH 1235", "dropoff_place": "Charité" })
     );
 
-    // A hotel has no own fields: none are shown and none are accepted.
     let (status, body) = update_service(
         &ctx.app,
         &pm,
@@ -942,9 +905,6 @@ async fn a_transfer_keeps_its_own_fields_validated_by_kind() {
     assert_eq!(body["error"], "concierge_service_details_invalid");
 }
 
-/// QA final-A F1 (2026-11-13): the task of a transfer names its pickup place
-/// under «Место или адрес», not the partner office the booking copied into
-/// the address; a place staff typed into the task stays.
 #[tokio::test]
 async fn a_transfer_task_shows_the_pickup_place() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -970,9 +930,6 @@ async fn a_transfer_task_shows_the_pickup_place() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let service_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
-    // The service's task is created with the first status change (as in
-    // `the_service_follows_its_task_and_stays_in_the_workspace`): the
-    // assignee starts the ride.
     let (status, body) = update_service(
         &ctx.app,
         &concierge,
@@ -982,7 +939,6 @@ async fn a_transfer_task_shows_the_pickup_place() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (task_id, _, _) = task_of(&ctx.pool, service_id).await;
-    // The partner booking copied the partner's office into the address.
     sqlx::query(
         "UPDATE concierge_services SET service_address = 'Friedrichstr. 100, Berlin' WHERE id = $1",
     )
@@ -1012,7 +968,6 @@ async fn a_transfer_task_shows_the_pickup_place() {
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(location(&list), json!("Flughafen München, Terminal 2"));
 
-    // A place staff typed into the task stays.
     sqlx::query("UPDATE tasks SET location = 'Hotel Bayerischer Hof, Lobby' WHERE id = $1")
         .bind(task_id)
         .execute(&ctx.pool)
@@ -1023,8 +978,6 @@ async fn a_transfer_task_shows_the_pickup_place() {
     assert_eq!(location(&list), json!("Hotel Bayerischer Hof, Lobby"));
 }
 
-/// QA T7-16: service texts have length limits generous enough for real
-/// notes; a text stored before the limits stays while a save keeps it.
 #[tokio::test]
 async fn service_texts_have_length_limits_but_stored_texts_stay_editable() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1055,7 +1008,6 @@ async fn service_texts_have_length_limits_but_stored_texts_stay_editable() {
     assert_eq!(body["field"], "service_notes", "{body}");
     assert_eq!(body["max_length"], 10_000, "{body}");
 
-    // The limit counts characters, not bytes: 4 000 Cyrillic letters pass.
     let mut at_limit = base.clone();
     at_limit["patient_visible_note"] = json!("ж".repeat(4_000));
     at_limit["service_notes"] = json!("x".repeat(10_000));
@@ -1080,8 +1032,6 @@ async fn service_texts_have_length_limits_but_stored_texts_stay_editable() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["field"], "booking_reference", "{body}");
 
-    // A note saved before the limits: an unrelated save keeps it, also when
-    // the form sends it back unchanged.
     let stored_note = "y".repeat(20_000);
     sqlx::query("UPDATE concierge_services SET patient_visible_note = $2 WHERE id = $1")
         .bind(service_id)
@@ -1105,7 +1055,6 @@ async fn service_texts_have_length_limits_but_stored_texts_stay_editable() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Changing it means meeting the limit.
     let (status, body) = update_service(
         &ctx.app,
         &pm,

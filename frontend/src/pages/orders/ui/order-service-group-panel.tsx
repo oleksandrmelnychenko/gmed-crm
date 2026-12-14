@@ -114,7 +114,6 @@ type OrderServiceGroupWizardProps = {
   onLoadProviderDoctors?: (providerId: string) => void | Promise<void>;
   onCreate: (input: CreateOrderServiceGroupInput) => void | Promise<void>;
   onCreated?: () => void;
-  /** Closes the embedding sheet without creating anything. */
   onCancel?: () => void;
 };
 
@@ -182,7 +181,6 @@ export function serviceGroupPriceChoiceLabel(
   recommendedLabel: string,
 ) {
   const numericPrice = Number(choice.unit_price);
-  // Owner money format in every UI language: "120,00 €".
   const price = Number.isFinite(numericPrice)
     ? formatMoneyAmount(numericPrice, choice.currency || "EUR")
     : `${String(choice.unit_price)} ${choice.currency}`;
@@ -193,7 +191,6 @@ export function serviceGroupPriceChoiceLabel(
   }`;
   return [
     price,
-    // The automatic name "2026-04-14 · 180 EUR" repeats price and start date in ISO form.
     priceVersionDisplayName(choice),
     period,
     choice.is_effective ? recommendedLabel : null,

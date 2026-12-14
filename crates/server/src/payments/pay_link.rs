@@ -1,10 +1,3 @@
-//! The pay link behind the QR code on an issued invoice (owner 2026-11-28).
-//!
-//! `/pay/<token>` opens without a sign-in and shows only the invoice number,
-//! the amount to pay and the currency: no name, no services. Its button
-//! starts a fresh Mollie payment of the amount to pay at that moment. The
-//! token is 32 random bytes; only its SHA-256 is stored.
-
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -45,10 +38,6 @@ fn is_token(value: &str) -> bool {
     value.len() == TOKEN_BYTES * 2 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The URL to print on the invoice PDF being stored, or `None` when no QR
-/// belongs on it: Mollie off, nothing to pay (including after unapplied paid
-/// advances of the same order and recipient), or a link issued before (its
-/// token cannot be read back). Runs inside the release transaction.
 pub async fn pay_link_for_pdf(
     conn: &mut sqlx::PgConnection,
     invoice_id: Uuid,
@@ -89,8 +78,6 @@ fn not_found() -> Response {
     )
 }
 
-/// What the page may show of the invoice behind `token`.
-/// `returned`: the payer is back from Mollie (`?done=1`).
 async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Value), Response> {
     if !is_token(token) {
         return Err(not_found());
@@ -116,11 +103,6 @@ async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Va
     let invoice_id: Uuid = row.get("id");
     let connected = mollie_connection::current(state).await.ok().flatten();
 
-    // Sync all unsettled payments for this invoice across all channels
-    // (portal or pay link, up to 14 days for SEPA transfers) when Mollie is
-    // connected, including `unverified` rows and any unbooked `paid` row.
-    // Debounce unauthenticated GET polls (when not returning from Mollie) so
-    // repeated page reloads cannot exhaust outbound Mollie API rate limits.
     let mut in_progress = false;
     let mut sync_failed = false;
     let mut booking_problem: Option<String> = None;
@@ -179,9 +161,6 @@ async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Va
                     status,
                     booking_problem: None,
                 }) => {
-                    // Pending/authorized blocks a second checkout from any channel;
-                    // an abandoned `open` checkout keeps the button unless the payer
-                    // just returned from this pay link's checkout.
                     if matches!(status.as_str(), "pending" | "authorized")
                         || (returned && source == "pay_link" && status == "open")
                     {
@@ -190,8 +169,6 @@ async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Va
                 }
                 Ok(SyncOutcome::Unknown) => {}
                 Err(_) => {
-                    // Mollie could not be reached to confirm whether the active
-                    // checkout succeeded: do not invite a duplicate payment.
                     sync_failed = true;
                 }
             }
@@ -243,7 +220,6 @@ async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Va
     Ok((invoice_id, payload))
 }
 
-/// `GET /public/pay/{token}`: number, amount to pay, currency, state.
 #[derive(serde::Deserialize)]
 struct OpenQuery {
     #[serde(default)]
@@ -259,7 +235,6 @@ async fn open(
     Ok(Json(load(&state, &token, returned).await?.1))
 }
 
-/// `POST /public/pay/{token}`: a Mollie checkout for the amount to pay now.
 async fn pay(
     State(state): State<AppState>,
     Path(token): Path<String>,

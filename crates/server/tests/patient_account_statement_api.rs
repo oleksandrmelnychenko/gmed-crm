@@ -438,8 +438,6 @@ async fn staff_statement_explains_invoices_advances_services_and_external_payers
         "EUR summary: {eur_summary:?}"
     );
     assert_eq!(eur_summary["currency"], "EUR");
-    // The EUR 50 advance is not revenue and must not be counted twice; its
-    // remaining EUR 30 unapplied credit nets the EUR 89 open balance to EUR 59.
     assert_eq!(eur_summary["revenue_gross"], "149");
     assert_eq!(eur_summary["open_balance"], "59");
     assert_eq!(eur_summary["external_receivable_gross"], "500");
@@ -646,10 +644,6 @@ async fn portal_statement_is_self_only_and_redacts_hidden_and_internal_items() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// QA D3-01: an advance (1.000 €, 600 € paid, the open 400 € closed by a
-/// credit note) settled by the final invoice (1.000 €, 600 € of the advance
-/// applied). The services are worth 1.000 €: "invoiced" counts the advance
-/// only with the part no final invoice settled, not 1.600 €.
 #[tokio::test]
 async fn invoiced_total_counts_an_advance_settled_by_its_final_invoice_once() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -743,10 +737,6 @@ async fn invoiced_total_counts_an_advance_settled_by_its_final_invoice_once() {
     }
 }
 
-/// Owner decision 2026-11-12 (QA L18/F15): an invoice a third party
-/// (Kostenübernehmer) receives and pays is not the patient's own debt in the
-/// portal: listed as paid by that payer, kept out of the patient's totals and
-/// summed on its own. The staff statement keeps it in the totals.
 #[tokio::test]
 async fn a_third_party_invoice_stays_out_of_the_patients_portal_balance() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -818,8 +808,6 @@ async fn a_third_party_invoice_stays_out_of_the_patients_portal_balance() {
         .expect("the third party's invoice is listed");
     assert_eq!(listed["paid_by"], "third_party");
     assert_eq!(listed["recipient_name"], "Lukas Beispiel");
-    // Money QA D-05: the payer's invoice is no movement of the patient's
-    // portal account, so the closing balance is the patient's own 100.
     assert_eq!(portal["summary"]["closing_balance"], "100", "{portal}");
     assert_eq!(portal["summary"]["balance_side"], "debit", "{portal}");
     assert!(
@@ -831,7 +819,6 @@ async fn a_third_party_invoice_stays_out_of_the_patients_portal_balance() {
         "{portal}"
     );
 
-    // Money QA D-03: a draft is listed for staff but not counted as invoiced.
     sqlx::query(
         r#"INSERT INTO invoices (
                 order_id, patient_id, invoice_type, status, total_net, total_vat,
@@ -855,8 +842,6 @@ async fn a_third_party_invoice_stays_out_of_the_patients_portal_balance() {
     assert_eq!(staff["summary"]["invoiced_gross"], "350", "{staff}");
     assert_eq!(staff["summary"]["invoice_due"], "350", "{staff}");
     assert!(staff["summary"]["third_party_due"].is_null());
-    // The staff card header leaves it out of the patient's own balance
-    // (QA 2026-11-13 F-x6); both scopes name the open amount.
     assert_eq!(staff["summary"]["third_party_open_due"], "250", "{staff}");
     assert_eq!(portal["summary"]["third_party_open_due"], "250", "{portal}");
 
@@ -872,8 +857,6 @@ async fn a_third_party_invoice_stays_out_of_the_patients_portal_balance() {
     assert_eq!(listed["third_party_payer_name"], "Lukas Beispiel");
 }
 
-/// A parent's login linked to the minor through the guardian access, with its
-/// own relation on the child's record (matched here by the login's e-mail).
 async fn seed_parent(
     pool: &PgPool,
     child: Uuid,
@@ -919,12 +902,6 @@ async fn seed_parent(
     (user_id, relation_id)
 }
 
-/// Owner decision 2026-11-13: a minor's invoice to the contracting parent is
-/// that parent's to pay. The other parent sees it in the portal as paid by
-/// that parent — not in the own balance, no amount due asked, no payment
-/// proof (the portal reads `third_party_payer`), with
-/// `payer_is_representative` / `paid_by_representative` set. The contracting
-/// parent sees the open amount as before.
 #[tokio::test]
 async fn a_non_paying_parent_sees_the_contracting_parents_invoice_as_paid_by_that_parent() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -937,7 +914,6 @@ async fn a_non_paying_parent_sees_the_contracting_parents_invoice_as_paid_by_tha
         .execute(&pool)
         .await
         .unwrap();
-    // The next actions are read with a subscription only.
     support::seed_active_portal_subscription(&pool, child, admin_id).await;
     let (jonas, jonas_relation) = seed_parent(&pool, child, admin_id, &tag, "Jonas Vater").await;
     let (klara, _) = seed_parent(&pool, child, admin_id, &tag, "Klara Mutter").await;
@@ -992,7 +968,6 @@ async fn a_non_paying_parent_sees_the_contracting_parents_invoice_as_paid_by_tha
             .expect("the parent's invoice is in the statement")
     };
 
-    // The mother does not pay it.
     let klara_bearer = auth_header_for(klara, "patient");
     let (status, invoices) = request_json(&app, "/api/v1/me/invoices", &klara_bearer).await;
     assert_eq!(status, StatusCode::OK, "{invoices:?}");
@@ -1015,7 +990,6 @@ async fn a_non_paying_parent_sees_the_contracting_parents_invoice_as_paid_by_tha
         "no payment asked of the mother: {actions}"
     );
 
-    // The father, the contracting parent, sees the open amount.
     let jonas_bearer = auth_header_for(jonas, "patient");
     let (status, invoices) = request_json(&app, "/api/v1/me/invoices", &jonas_bearer).await;
     assert_eq!(status, StatusCode::OK, "{invoices:?}");
@@ -1037,7 +1011,6 @@ async fn a_non_paying_parent_sees_the_contracting_parents_invoice_as_paid_by_tha
         "the father is asked to pay: {actions}"
     );
 
-    // Staff see the invoice in the totals as before.
     let manager_id = seed_user(&pool, &tag, "patient_manager").await;
     assign(&pool, child, manager_id, admin_id).await;
     let (status, staff) = request_json(

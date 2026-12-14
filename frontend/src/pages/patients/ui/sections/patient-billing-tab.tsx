@@ -1,6 +1,6 @@
 import { ServiceDay } from "@/pages/invoices/ui/service-day";
 import { ReleaseDueDateField } from "@/pages/invoices/ui/release-due-date-field";
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Ban, BriefcaseMedical, CheckCircle2, ConciergeBell, Eye, FilePlus2, LoaderCircle, ReceiptText, RefreshCw, Undo2, Wallet } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -72,24 +72,18 @@ type BillingExpense = {
   patient_receivable_gross: string;
   allocated_receivable_gross: string;
   remaining_receivable_gross: string;
-  /** Attributed to an order service billed to the patient: not re-billed. */
   order_service_billed?: boolean;
-  /** Part GMED bears instead of re-billing it (active waivers). */
   waived_receivable_gross?: string;
   rebilling_waivers?: RebillingWaiver[];
   source_order_id: string | null;
   source_order_number: string | null;
-  /** The order of the cost: its own, else the order of its Concierge service. */
   proposed_order_id?: string | null;
   concierge_receipt?: boolean;
-  /** The default text of its re-billing line on the patient invoice. */
   line_description?: string | null;
-  /** The receipt's concierge service and the live invoice that bills it at its sale price (QA D-02). */
   concierge_service_id?: string | null;
   concierge_sale_billed?: boolean;
   concierge_sale_invoice_id?: string | null;
   concierge_sale_invoice_number?: string | null;
-  /** The order's settlement is closed: its waivers stay. */
   settlement_closed?: boolean;
   latest_patient_invoice_id: string | null;
   latest_patient_invoice_number: string | null;
@@ -97,10 +91,6 @@ type BillingExpense = {
   billable: boolean;
 };
 
-/**
- * A supplier cost (part) GMED bears instead of re-billing it to the patient;
- * reversed once to put it back into re-billing (owner 2026-10-12).
- */
 type RebillingWaiver = {
   id: string;
   amount_gross: string;
@@ -148,12 +138,9 @@ type BillingWorkspace = {
   patient_pid: string;
   patient_name: string;
   orders: BillingOrder[];
-  /** Open unbilled delivered/approved services & outlays across all non-cancelled orders. */
   open_services?: BillingOpenService[];
   expenses: BillingExpense[];
-  /** Ready concierge services of the patient (F-C8). */
   concierge_services?: BillingConciergeService[];
-  /** VAT rate of the default tax profile the concierge lines take. */
   concierge_vat_rate?: string | null;
 };
 
@@ -162,10 +149,7 @@ type CreatedInvoice = { id: string; invoice_number: string | null };
 const checkboxClass = "size-4 rounded border-border accent-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function availableQuantity(line: InvoiceLineItem, invoiceType: InvoiceType = "interim") {
-  // An interim never offers what the server refuses on it: the estimated
-  // outlays, a pass-through cost not incurred yet, a line with outdated terms.
   if (invoiceType !== "final") return invoiceLineQuantityAvailable(line, invoiceType);
-  // A final invoice bills the delivered quantity, above or below the quote (owner 2026-11-17).
   const value = Number(line.final_quantity ?? line.remaining_quantity ?? line.quantity);
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
@@ -208,10 +192,6 @@ export function buildDirectOrderServicesPayload(
 
 export const REBILLED_LINE_TEXT_MAX_LENGTH = 500;
 
-/**
- * Billing's own text for the lines of re-billed receipts (QA 2026-12-08
- * T7-06): only an edited, non-empty text that differs from the default.
- */
 export function buildExternalInvoiceDescriptions(
   selectedIds: readonly string[],
   defaults: Readonly<Record<string, string | null | undefined>>,
@@ -259,7 +239,6 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const { user } = useAuth();
   const de = lang === "de";
   const canCreate = ["ceo", "patient_manager", "billing"].includes(user?.role ?? "");
-  // Dropping a cost from re-billing is a finance decision (invoices.finance).
   const canWaive = ["ceo", "billing"].includes(user?.role ?? "");
   const [waiverAction, setWaiverAction] = useState<WaiverAction | null>(null);
   const [waiverReason, setWaiverReason] = useState("");
@@ -270,25 +249,21 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const [orderId, setOrderId] = useState("");
   const [billingCurrency, setBillingCurrency] = useState("EUR");
   const [quoteId, setQuoteId] = useState("");
-  // A new invoice starts as final; interim is offered again (owner 2026-11-18).
   const [invoiceType, setInvoiceType] = useState<InvoiceType>("final");
   const [dueDate, setDueDate] = useState("");
   const [selectedExpenses, setSelectedExpenses] = useState<string[]>([]);
-  // Edited line texts of the selected receipts, by incoming invoice.
   const [expenseTexts, setExpenseTexts] = useState<Record<string, string>>({});
   const [selectedConcierge, setSelectedConcierge] = useState<string[]>([]);
   const [selectedOpenServices, setSelectedOpenServices] = useState<string[]>([]);
   const [openServiceComments, setOpenServiceComments] = useState<Record<string, string>>({});
   const [selectedLines, setSelectedLines] = useState<number[]>([]);
-  // Remarks printed under the selected positions, by quote line index.
   const [lineComments, setLineComments] = useState<Record<number, string>>({});
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const requestIdRef = useRef<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedInvoice | null>(null);
-  // The form is long: the result is shown where the user looks (QA 2026-11-13, D-13: no visible result).
   const createdRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (created) createdRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -430,7 +405,6 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const orderQuotes = quotes.filter(quote => quote.order_id === orderId && !isQuoteClosedForInvoicing(quote.status));
   const quote = orderQuotes.find(item => item.id === quoteId) ?? null;
   const serviceLines = quote?.line_items ?? [];
-  // An unreleased draft reserves the positions this type would bill (owner 2026-11-28).
   const heldDraft = quoteHeldByDraft(quote, invoiceType);
   const currencyOptions = Array.from(new Set(
     [
@@ -446,23 +420,35 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const activeCurrency = order?.currency || billingCurrency;
   const visibleOpenServices = visibleOpenServicesForDraft(workspace?.open_services ?? [], orderId);
   const selectableOpenServices = selectableOpenServicesForDraft(workspace?.open_services ?? [], orderId, activeCurrency);
+  const selectedOpenServiceIds = new Set(selectedOpenServices);
+  const selectedExpenseIds = new Set(selectedExpenses);
+  const selectedConciergeIds = new Set(selectedConcierge);
+  const selectedLineSet = new Set(selectedLines);
+  const ordersById = new Map<string, BillingOrder>();
+  for (const item of workspace?.orders ?? []) {
+    if (!ordersById.has(item.id)) ordersById.set(item.id, item);
+  }
   const activeSelectedOpenServices = quote
     ? []
-    : selectableOpenServices.filter(service => selectedOpenServices.includes(service.id));
+    : selectableOpenServices.filter(service => selectedOpenServiceIds.has(service.id));
   const readyExpenses = (workspace?.expenses ?? []).filter(expense => expense.billable && expense.currency === activeCurrency);
-  const otherExpenses = (workspace?.expenses ?? []).filter(expense => !readyExpenses.some(item => item.id === expense.id));
-  // Ready concierge services at their sale price (F-C8). One without a price
-  // is not offered; staff set it on the service.
+  const readyExpenseIds = new Set(readyExpenses.map(item => item.id));
+  const otherExpenses = (workspace?.expenses ?? []).filter(expense => !readyExpenseIds.has(expense.id));
   const readOnly = !canCreate;
   const conciergeServices = workspace?.concierge_services ?? [];
   const pricedConcierge = conciergeServices.filter(hasSalePrice);
+  const pricedConciergeById = new Map<string, BillingConciergeService>();
+  for (const item of pricedConcierge) {
+    if (!pricedConciergeById.has(item.id)) pricedConciergeById.set(item.id, item);
+  }
   const unpricedConcierge = conciergeServices.filter(service => !hasSalePrice(service) && !service.receipt_invoice_id);
   const conciergeVatRate = workspace?.concierge_vat_rate ?? null;
   const conciergeDraft = { orderId, currency: activeCurrency, selectedExpenseIds: selectedExpenses };
   const billableConciergeIds = selectedConcierge.filter(id => {
-    const service = pricedConcierge.find(item => item.id === id);
+    const service = pricedConciergeById.get(id);
     return Boolean(service) && conciergeServiceState(service as BillingConciergeService, conciergeDraft) === "selectable";
   });
+  const billableConciergeIdSet = new Set(billableConciergeIds);
 
   useEffect(() => {
     if (quoteId && !quotes.some(item => item.id === quoteId && item.order_id === orderId)) {
@@ -491,7 +477,6 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     });
   }, [activeCurrency, orderId, quoteId, quotes, workspace, selectedExpenses]);
 
-  // Delivered services outside the estimate go on the final invoice too.
   const finalExtras = invoiceType === "final" ? quote?.delivered_services_outside_quote ?? [] : [];
   const creditLines = invoiceType === "final"
     ? serviceLines.filter((line) => !(availableQuantity(line, "final") > 0) && Number(line.not_delivered_credit_gross ?? 0) > 0)
@@ -508,17 +493,15 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       - creditTotal,
     )
     : openServicesTotal;
-  const selectedReadyExpenses = readyExpenses.filter(expense => selectedExpenses.includes(expense.id));
+  const selectedReadyExpenses = readyExpenses.filter(expense => selectedExpenseIds.has(expense.id));
   const expenseTotal = selectedReadyExpenses
     .reduce((sum, expense) => sum + Number(expense.remaining_receivable_gross || 0), 0);
-  // The approved overage the server adds to the invoice of the last open lines.
   const billsAllOpenLines = selectedLines.length > 0
-    && serviceLines.every((line, index) => availableQuantity(line, invoiceType) <= 0 || selectedLines.includes(index));
-  // Every line is billed: an interim invoice bills the overage alone (QA 2026-11-01, X3 NEW-1).
+    && serviceLines.every((line, index) => availableQuantity(line, invoiceType) <= 0 || selectedLineSet.has(index));
   const overageOnly = isOverageOnlyInvoice(quote, { invoiceType });
   const overageTotal = billsAllOpenLines || overageOnly ? Number(quote?.open_package_overage_gross ?? 0) : 0;
   const conciergeTotal = billableConciergeIds.reduce((sum, id) => {
-    const service = pricedConcierge.find(item => item.id === id);
+    const service = pricedConciergeById.get(id);
     return sum + (service ? conciergeLineAmounts(service, conciergeVatRate).gross : 0);
   }, 0);
   const total = roundCents(serviceTotal + expenseTotal + overageTotal + conciergeTotal);
@@ -549,8 +532,6 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     setSaving(true);
     setError(null);
     try {
-      // A quote without an open position bills nothing: the draft takes the
-      // ticked costs alone (QA 2026-11-01, it answered «check the positions»).
       const billedQuote =
         selectedLines.length > 0 || (invoiceType === "final" && (finalExtras.length > 0 || creditLines.length > 0)) || overageOnly
           ? quote
@@ -558,10 +539,11 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       const directOrderServices = !billedQuote && activeSelectedOpenServices.length > 0
         ? buildDirectOrderServicesPayload(activeSelectedOpenServices, openServiceComments)
         : null;
+      if (!requestIdRef.current) requestIdRef.current = crypto.randomUUID();
       const invoice = await apiFetch<CreatedInvoice>(`/patients/${patientId}/billing-invoices`, {
         method: "POST",
         body: JSON.stringify({
-          request_id: requestId,
+          request_id: requestIdRef.current,
           order_id: order?.id ?? null,
           quote_id: billedQuote?.id || null,
           currency: activeCurrency,
@@ -586,10 +568,9 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         }),
       });
       setCreated(invoice);
-      // A draft has no number yet (the toast read «Черновик счёта null создан»).
       const number = invoice.invoice_number ? ` ${invoice.invoice_number}` : "";
       toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
-      setRequestId(crypto.randomUUID());
+      requestIdRef.current = crypto.randomUUID();
       setSelectedExpenses([]);
       setExpenseTexts({});
       setSelectedConcierge([]);
@@ -642,19 +623,15 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     }
   }
 
-  // The receipt's concierge service is ticked at its sale price for this draft.
   const conciergeChosenFor = (expense: BillingExpense) =>
-    Boolean(expense.concierge_service_id) && billableConciergeIds.includes(expense.concierge_service_id as string);
+    Boolean(expense.concierge_service_id) && billableConciergeIdSet.has(expense.concierge_service_id as string);
   const activeWaivers = (expense: BillingExpense) =>
     (expense.rebilling_waivers ?? []).filter(waiver => !waiver.reversed_at);
   const expenseState = (expense: BillingExpense) => {
     if (expense.paid_by === "patient") return copy.notRequired;
-    // GMED's cost of an order service: the patient pays the service line.
     if (expense.order_service_billed) return copy.orderService;
-    // One billing path per concierge cost (QA D-02).
     if (expense.concierge_sale_billed) return copy.conciergeSale;
     if (conciergeChosenFor(expense)) return copy.conciergeChosen;
-    // GMED bears the whole rest: nothing of it is (still) on a patient invoice.
     if (Number(expense.remaining_receivable_gross) <= 0
       && Number(expense.waived_receivable_gross ?? 0) > 0
       && Number(expense.allocated_receivable_gross) <= 0) return copy.waived;
@@ -663,11 +640,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     return copy.afterPayment;
   };
   const linkedOrderNumber = (expense: BillingExpense) => expense.proposed_order_id
-    ? workspace?.orders.find(item => item.id === expense.proposed_order_id)?.order_number ?? null
+    ? ordersById.get(expense.proposed_order_id)?.order_number ?? null
     : null;
-  // Ticking expenses or concierge services keeps "Ohne Auftrag" when no single
-  // order is chosen so items from multiple (including completed) orders can be
-  // combined onto one consolidated patient invoice.
   function toggleExpense(expense: BillingExpense, checked: boolean) {
     setCreated(null);
     setSelectedExpenses(current => checked ? [...current, expense.id] : current.filter(id => id !== expense.id));
@@ -681,7 +655,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     setSelectedOpenServices(current => checked ? [...current, service.id] : current.filter(id => id !== service.id));
   }
   const allOpenServicesSelected = selectableOpenServices.length > 0
-    && selectableOpenServices.every(service => selectedOpenServices.includes(service.id));
+    && selectableOpenServices.every(service => selectedOpenServiceIds.has(service.id));
   function toggleAllOpenServices() {
     setCreated(null);
     setSelectedOpenServices(allOpenServicesSelected ? [] : selectableOpenServices.map(service => service.id));
@@ -689,15 +663,13 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const paymentLabel = (expense: BillingExpense) => expense.paid_by === "patient"
     ? copy.patientPaid : Number(expense.company_paid_gross) > 0 ? copy.gmedPaid : copy.unpaid;
   const expenseColumns: ColumnDef<BillingExpense>[] = [
-    { id: "select", label: "", accessor: row => selectedExpenses.includes(row.id), width: 52, required: true, render: row => <input className={checkboxClass} type="checkbox" disabled={!row.billable || row.currency !== activeCurrency || conciergeChosenFor(row) || saving} checked={selectedExpenses.includes(row.id)} aria-label={`${copy.expenses}: ${row.external_invoice_number}`} onChange={event => toggleExpense(row, event.target.checked)} /> },
+    { id: "select", label: "", accessor: row => selectedExpenseIds.has(row.id), width: 52, required: true, render: row => <input className={checkboxClass} type="checkbox" disabled={!row.billable || row.currency !== activeCurrency || conciergeChosenFor(row) || saving} checked={selectedExpenseIds.has(row.id)} aria-label={`${copy.expenses}: ${row.external_invoice_number}`} onChange={event => toggleExpense(row, event.target.checked)} /> },
     { id: "document", label: de ? "Beleg" : "Документ", accessor: row => row.external_invoice_number, width: 190, render: row => <span className="font-mono font-semibold">{row.external_invoice_number}</span> },
     { id: "provider", label: de ? "Leistungserbringer" : "Поставщик", accessor: row => row.provider_name ?? "", width: 210, render: row => row.provider_name || "—" },
     { id: "source", label: copy.source, accessor: row => row.source_order_number ?? linkedOrderNumber(row) ?? "", width: 170, render: row => row.source_order_number ? <span className="font-mono text-xs">{row.source_order_number}</span> : linkedOrderNumber(row) ? <span className="font-mono text-xs" title={copy.viaConciergeService}>{linkedOrderNumber(row)}</span> : <StatusBadge tone="neutral">{de ? "Ohne Auftrag" : "Без заказа"}</StatusBadge> },
     { id: "payment", label: copy.payment, accessor: paymentLabel, width: 135, render: row => <StatusBadge tone={row.paid_by === "patient" ? "info" : Number(row.company_paid_gross) > 0 ? "success" : "neutral"}>{paymentLabel(row)}</StatusBadge> },
     { id: "patient_invoice", label: copy.patientInvoice, accessor: expenseState, width: 190, render: row => row.concierge_sale_billed && row.concierge_sale_invoice_id ? <StaffLink className="text-xs font-semibold text-primary" to={`/invoices?invoice=${row.concierge_sale_invoice_id}`}>{[copy.conciergeSale, row.concierge_sale_invoice_number].filter(Boolean).join(" · ")}</StaffLink> : row.latest_patient_invoice_id ? <StaffLink className="font-mono text-xs font-semibold text-primary" to={`/invoices?invoice=${row.latest_patient_invoice_id}`}>{row.latest_patient_invoice_number || expenseState(row)}</StaffLink> : <StatusBadge tone={row.billable ? "warning" : "neutral"}>{expenseState(row)}</StatusBadge> },
     { id: "amount", label: copy.amount, accessor: row => Number(row.remaining_receivable_gross), width: 145, render: row => <span className="block text-right font-mono font-semibold tabular-nums">{formatMoneyAmount(row.billable ? row.remaining_receivable_gross : row.amount_gross, row.currency)}</span> },
-    // CEO and Billing drop an unbilled rest from re-billing (GMED bears it)
-    // or put a waived part back (owner 2026-10-12).
     { id: "waiver", label: copy.actions, accessor: row => activeWaivers(row).length, width: 230, render: row => {
       const waivers = activeWaivers(row);
       const canWaiveRow = canWaive && row.paid_by !== "patient" && !row.order_service_billed
@@ -724,18 +696,23 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     </div>
     {pricedConcierge.length === 0 ? <p className="px-4 py-5 text-sm text-muted-foreground">{copy.conciergeEmpty}</p> : <div className="divide-y divide-border/60">
       {pricedConcierge.map(service => {
-        // An order the tab does not list (e.g. cancelled) cannot anchor it.
         const state: ConciergeServiceState = service.order_id && !knownOrderIds.has(service.order_id)
           ? "other_order"
           : conciergeServiceState(service, conciergeDraft);
-        const checked = state === "selectable" && selectedConcierge.includes(service.id);
+        const checked = state === "selectable" && selectedConciergeIds.has(service.id);
         const amounts = conciergeLineAmounts(service, conciergeVatRate);
-        const details = [
-          service.service_date ? formatAppDate(service.service_date) : null,
-          service.order_number ?? copy.noOrderShort,
-          <span className="money">{`${formatBillingQuantity(service.quantity)} × ${formatMoneyAmount(service.unit_price ?? "0", service.currency)}`}</span>,
-          conciergeVatRate !== null ? `${de ? "MwSt." : "НДС"} ${conciergeVatRate}%` : null,
-        ].filter(Boolean).map((part, index) => <Fragment key={index}>{index > 0 ? " · " : null}{part}</Fragment>);
+        const formattedServiceDate = service.service_date ? formatAppDate(service.service_date) : "";
+        const rawDetailParts: ({ key: string; content: ReactNode } | null)[] = [
+          formattedServiceDate ? { key: "date", content: formattedServiceDate } : null,
+          { key: "order", content: service.order_number ?? copy.noOrderShort },
+          {
+            key: "amount",
+            content: <span className="money">{`${formatBillingQuantity(service.quantity)} × ${formatMoneyAmount(service.unit_price ?? "0", service.currency)}`}</span>,
+          },
+          conciergeVatRate !== null ? { key: "vat", content: `${de ? "MwSt." : "НДС"} ${conciergeVatRate}%` } : null,
+        ];
+        const detailParts = rawDetailParts.filter((part): part is { key: string; content: ReactNode } => Boolean(part && part.content));
+        const details = detailParts.map((part, index) => <Fragment key={part.key}>{index > 0 ? " · " : null}{part.content}</Fragment>);
         const body = <>
           <span className="min-w-0">
             <span className="block text-sm font-medium">{service.title}</span>
@@ -783,13 +760,18 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     ) : <div className="divide-y divide-border/60">
       {visibleOpenServices.map(service => {
         const currencyMatches = service.currency.toUpperCase() === activeCurrency.toUpperCase();
-        const checked = !readOnly && currencyMatches && selectedOpenServices.includes(service.id);
+        const checked = !readOnly && currencyMatches && selectedOpenServiceIds.has(service.id);
         const orderStatusLabel = copy.orderStatus[service.order_status] ?? service.order_status;
-        const details = [
-          <span className="money">{`${formatBillingQuantity(service.open_quantity)} × ${formatMoneyAmount(service.unit_price, service.currency)}`}</span>,
-          `${de ? "MwSt." : "НДС"} ${service.vat_rate}%`,
-          service.performed_by_name || null,
-        ].filter(Boolean).map((part, index) => <Fragment key={index}>{index > 0 ? " · " : null}{part}</Fragment>);
+        const rawDetailParts: ({ key: string; content: ReactNode } | null)[] = [
+          {
+            key: "amount",
+            content: <span className="money">{`${formatBillingQuantity(service.open_quantity)} × ${formatMoneyAmount(service.unit_price, service.currency)}`}</span>,
+          },
+          { key: "vat", content: `${de ? "MwSt." : "НДС"} ${service.vat_rate}%` },
+          service.performed_by_name ? { key: "performer", content: service.performed_by_name } : null,
+        ];
+        const detailParts = rawDetailParts.filter((part): part is { key: string; content: ReactNode } => part !== null);
+        const details = detailParts.map((part, index) => <Fragment key={part.key}>{index > 0 ? " · " : null}{part.content}</Fragment>);
         const body = <>
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
@@ -848,8 +830,6 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setRevision(value => value + 1)}><RefreshCw className={cn("size-3.5", busy && "animate-spin")} />{copy.retry}</Button>
       </div>
       {readOnly ? <div className="space-y-4 p-4" data-testid="patient-billing-read-only">
-        {/* Read only (e.g. the CEO assistant): what is billable, no billing
-            form and no write control (screens QA 2026-11-12, F-C11). */}
         <p className="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-4 py-3 text-sm text-muted-foreground"><Eye className="size-4 shrink-0" />{copy.readOnly}</p>
         {error ? <Banner tone="error">{error}</Banner> : null}
         {openServicesSection}
@@ -874,7 +854,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
             {serviceLines.map((line, index) => {
               const available = availableQuantity(line, invoiceType);
               if (available <= 0) return null;
-              const checked = selectedLines.includes(index);
+              const checked = selectedLineSet.has(index);
               return <div key={`${quote.id}-${index}`} className={cn(!checked && "bg-muted/15")}><label className="grid cursor-pointer grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">
                 <input className={checkboxClass} type="checkbox" checked={checked} disabled={saving || invoiceType === "final"} onChange={event => setSelectedLines(current => event.target.checked ? [...current, index] : current.filter(value => value !== index))} />
                 <span className="min-w-0"><span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium"><ServiceDay date={line.service_date} /><span className="min-w-0">{line.description}</span></span><span className="mt-1 block text-xs text-muted-foreground"><span className="money">{formatBillingQuantity(available)} × {formatMoneyAmount(line.unit_price, activeCurrency)}</span> · {de ? "MwSt." : "НДС"} {line.vat_rate}%</span></span>

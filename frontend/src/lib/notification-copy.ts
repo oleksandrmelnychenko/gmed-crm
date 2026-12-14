@@ -1,15 +1,3 @@
-/**
- * Notifications in the viewer's language (QA 2026-10-11, A-23/E-16/E-33).
- *
- * The server stores a stable code (`kind`) and the facts of a notification
- * (`params`: names, dates, counts, status codes); this module words them in
- * RU or DE. Rows written before `params` existed carry only an English
- * `title`/`body`: their facts are read back from the known English
- * templates, and a text that matches no template is shown as it is.
- *
- * Kinds handled elsewhere (`components/topbar-data.ts`) keep their own
- * renderers; this module covers every other kind the server writes.
- */
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { formatUiText, t as translationsFor, type Lang, type Translations } from "@/lib/i18n";
 import { humanizeAuditCode } from "@/lib/i18n/audit-code";
@@ -39,7 +27,6 @@ function fill(texts: Texts, lang: Lang, values: Record<string, string | number>)
   return formatUiText(pick(texts, lang), values);
 }
 
-/** A text fact of `params`, or null. */
 function text(item: NotificationFacts, key: string): string | null {
   const value = item.params?.[key];
   if (typeof value === "string") return value.trim() ? value.trim() : null;
@@ -69,14 +56,12 @@ function legacy(value: string | null | undefined, pattern: RegExp): RegExpMatchA
   return value ? pattern.exec(value) : null;
 }
 
-/** "2026-10-14" or an RFC 3339 instant → "14.10.2026"; other text as is. */
 function day(value: string | null): string {
   if (!value) return "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return formatAppDate(`${value}T12:00:00Z`) || value;
   return formatAppDate(value) || value;
 }
 
-/** An RFC 3339 instant → "14.10.2026 20:59" (Berlin); other text as is. */
 function moment(value: string | null): string {
   if (!value) return "";
   return /^\d{4}-\d{2}-\d{2}T/.test(value) ? formatAppDateTime(value) || value : value;
@@ -89,10 +74,6 @@ function sourceLabel(code: string, tr: Translations): string {
     : label;
 }
 
-// ---------------------------------------------------------------------------
-// Leads, risk review, lead cabinet
-// ---------------------------------------------------------------------------
-
 function newLead(item: NotificationFacts, lang: Lang): NotificationCopy {
   const tr = translationsFor(lang);
   const name = text(item, "lead_name") ?? legacy(item.title, /^New lead:\s*([\s\S]*)$/)?.[1]?.trim() ?? "";
@@ -101,20 +82,12 @@ function newLead(item: NotificationFacts, lang: Lang): NotificationCopy {
     title: name
       ? fill({ ru: "Новый лид: {name}", de: "Neuer Lead: {name}" }, lang, { name })
       : pick({ ru: "Новый лид", de: "Neuer Lead" }, lang),
-    // The lead's channel (manual, website, …), not where the person heard of
-    // GMED (the wizard's «Источник обращения»): "Канал" (QA 2026-10-12).
     body: source
       ? fill({ ru: "Канал: {source}", de: "Kanal: {source}" }, lang, { source: sourceLabel(source, tr) })
       : null,
   };
 }
 
-/**
- * Risk review: the title names the lead when the server sends its name
- * (`lead_name`, added on reading — `routes/user_notifications.rs`), so that
- * several waiting reviews can be told apart (QA 2026-11-10, E F-6). Still
- * never a reason or a trigger.
- */
 function riskReviewRequired(item: NotificationFacts, lang: Lang): NotificationCopy {
   const fixed = FIXED_COPY.risk_review_required;
   const name = text(item, "lead_name");
@@ -127,8 +100,6 @@ function riskReviewRequired(item: NotificationFacts, lang: Lang): NotificationCo
 }
 
 const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
-  // The order's plan was released to the patient's portal
-  // (crates/server/src/routes/appointments.rs, owner decision 2026-11-02).
   appointment_plan_released: {
     title: { ru: "Ваш план визитов готов", de: "Ihr Terminplan ist verfügbar" },
     body: {
@@ -136,17 +107,14 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Ihre Termine sind jetzt im Patientenportal sichtbar.",
     },
   },
-  // The requester of an erasure whose login stays for another child (QA 2026-11-01).
   privacy_erasure_completed: {
     title: { ru: "Запрос на удаление выполнен", de: "Löschantrag ausgeführt" },
     body: { ru: "Данные удалены, насколько закон не требует их хранить.", de: "Die Daten wurden gelöscht, soweit keine gesetzliche Aufbewahrungspflicht besteht." },
   },
-  // Risk review (reviewers only; never a reason or a trigger).
   risk_review_required: {
     title: { ru: "Требуется проверка риска", de: "Risikoprüfung erforderlich" },
     body: { ru: "Откройте лид и проверьте оценку риска.", de: "Lead öffnen und die Risikobewertung prüfen." },
   },
-  // Old notices only: no new proposals since the four-eyes rule was removed (owner 2026-10-25).
   risk_decision_proposed: {
     title: {
       ru: "Решение по риску ждёт второго проверяющего",
@@ -157,8 +125,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Den Vorschlag bestätigen oder ablehnen (Vier-Augen-Prinzip).",
     },
   },
-  // A custody change ended a parent's access to the request
-  // (crates/server/src/routes/lead_representatives.rs, 2026-10-23).
   lead_guardian_access_custody_ended: {
     title: { ru: "Доступ родителя закрыт", de: "Zugang eines Elternteils beendet" },
     body: {
@@ -166,8 +132,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Eine Änderung des Sorgerechts hat den Zugang eines Elternteils zur Anfrage beendet.",
     },
   },
-  // The cabinet changed the consent choice or the trusted persons
-  // (crates/server/src/routes/lead_portal_intake.rs).
   lead_consent_choice_changed: {
     title: { ru: "Пациент изменил выбор согласия", de: "Einwilligungsauswahl geändert" },
     body: {
@@ -175,8 +139,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Bitte ein neues Einwilligungsdokument und eine neue Signatureinladung erstellen.",
     },
   },
-  // The patient withdrew the consent to the payer's cost estimate
-  // (crates/server/src/routes/lead_payer_package.rs).
   lead_cost_estimate_consent_withdrawn: {
     title: { ru: "Согласие на передачу сметы отозвано", de: "Einwilligung zur Weitergabe des Kostenvoranschlags widerrufen" },
     body: {
@@ -184,8 +146,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Die Patientenseite hat die Einwilligung zur Weitergabe des Kostenvoranschlags an den Zahler widerrufen. Die offene Signatureinladung wurde gestoppt.",
     },
   },
-  // The reminder to the lead before the automatic deletion did not arrive
-  // (crates/server/src/mail/delivery.rs, owner decision 2026-10-24).
   retention_reminder_email_undelivered: {
     title: { ru: "Напоминание об удалении не доставлено", de: "Erinnerung vor der Löschung nicht zugestellt" },
     body: {
@@ -193,9 +153,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Die E-Mail an den Patienten vor der automatischen Löschung ist nicht angekommen. Bitte den Patienten auf anderem Weg kontaktieren, wenn die Anfrage weitergehen soll.",
     },
   },
-  // The retention sweep deleted a lead the staff were warned about
-  // (crates/server/src/routes/leads.rs, owner request 2026-10-26). It names
-  // nobody: nothing of the lead is left.
   lead_purged_by_retention: {
     title: { ru: "Лид удалён автоматически", de: "Lead automatisch gelöscht" },
     body: {
@@ -210,8 +167,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Die zusätzlichen Angaben zur Anfrage sind eingegangen.",
     },
   },
-  // The lead added documents to the sent request (crates/server/src/routes/lead_portal_intake.rs,
-  // «Dokumente nachreichen», owner 2026-10-26); one unread notice per batch.
   lead_portal_documents_added: {
     title: { ru: "Лид доложил документы", de: "Lead hat Dokumente nachgereicht" },
     body: {
@@ -219,8 +174,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Der Lead hat der gesendeten Anfrage Dokumente hinzugefügt.",
     },
   },
-  // «Passwort vergessen?» on the sign-in page (crates/server/src/routes/portal_access_request.rs,
-  // owner 2026-12-09): the CEO or a patient manager issues a new password.
   portal_access_requested: {
     title: { ru: "Клиент просит новый доступ", de: "Kunde bittet um neuen Zugang" },
     body: {
@@ -237,9 +190,6 @@ const DELIVERY_PROBLEM: Record<string, Texts> = {
   complained: { ru: "письмо отмечено как спам", de: "die E-Mail wurde als Spam gemeldet" },
 };
 
-// A minor turns 18 soon: the parents' access ends on that day and the person
-// needs an own login (crates/server/src/services/coming_of_age.rs, owner
-// request 2026-10-26). Old rows without params fall back to the English text.
 function comingOfAgeSoon(item: NotificationFacts, lang: Lang): NotificationCopy | null {
   const lead = item.kind === "lead_coming_of_age_soon";
   const name = text(item, lead ? "lead_name" : "patient_label");
@@ -268,7 +218,6 @@ function comingOfAgeSoon(item: NotificationFacts, lang: Lang): NotificationCopy 
   return { title, body: `${ends} ${action}` };
 }
 
-// A sign-in or payer-link e-mail did not arrive (crates/server/src/mail/delivery.rs).
 function emailUndelivered(item: NotificationFacts, lang: Lang): NotificationCopy {
   const status = text(item, "delivery_status");
   const reason = status && DELIVERY_PROBLEM[status] ? pick(DELIVERY_PROBLEM[status], lang) : null;
@@ -310,10 +259,6 @@ function leadPayerSubmitted(item: NotificationFacts, lang: Lang): NotificationCo
   };
 }
 
-// ---------------------------------------------------------------------------
-// Incidents and DSGVO
-// ---------------------------------------------------------------------------
-
 function securityIncident(item: NotificationFacts, lang: Lang): NotificationCopy {
   const legacyTitle = legacy(item.title, /^Security incident (\S+):\s*([\s\S]*)$/);
   const reference = text(item, "reference") ?? legacyTitle?.[1] ?? "";
@@ -335,7 +280,6 @@ function securityIncident(item: NotificationFacts, lang: Lang): NotificationCopy
   };
 }
 
-/** An administrator without CEO rights changed an account that reaches patient or finance data. */
 function securityAccountChange(item: NotificationFacts, lang: Lang): NotificationCopy {
   const tr = translationsFor(lang);
   const role = text(item, "role");
@@ -370,7 +314,6 @@ function privacyRequestTypeLabel(type: string, tr: Translations): string {
   return typeof label === "string" ? label : humanizeAuditCode(type);
 }
 
-/** The request type of a row written before `params` (English body). */
 function legacyPrivacyRequestType(body: string | null): string | null {
   if (!body) return null;
   if (/processing restriction request/.test(body)) return "restriction";
@@ -381,8 +324,6 @@ function legacyPrivacyRequestType(body: string | null): string | null {
 
 function privacyRequest(item: NotificationFacts, lang: Lang): NotificationCopy | null {
   const tr = translationsFor(lang);
-  // A request held until a date (for an erasure: the retention of the data) is back in
-  // the queue on that date (crates/server/src/routes/retention.rs, requeue_expired_retention_holds).
   if (text(item, "origin") === "retention_hold_ended") {
     const patient = text(item, "patient_label") ?? "";
     const type = text(item, "request_type");
@@ -450,12 +391,6 @@ function privacyRequest(item: NotificationFacts, lang: Lang): NotificationCopy |
   };
 }
 
-/**
- * The patient is told that the privacy request they filed was completed or
- * refused (crates/server/src/routes/admin_compliance.rs,
- * `notify_patient_of_privacy_outcome`; owner decision 2026-11-10). A data
- * copy is not attached: the patient downloads it with «Export my data».
- */
 function privacyOutcome(item: NotificationFacts, lang: Lang): NotificationCopy {
   const tr = translationsFor(lang);
   const code = text(item, "request_type");
@@ -490,15 +425,10 @@ function privacyOutcome(item: NotificationFacts, lang: Lang): NotificationCopy {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Appointments
-// ---------------------------------------------------------------------------
-
 function appointmentRequest(item: NotificationFacts, lang: Lang): NotificationCopy {
   const patient = text(item, "patient_label")
     ?? legacy(item.title, /^New appointment request:\s*([\s\S]*)$/)?.[1]?.trim()
     ?? "";
-  // The facts of the request, like a service request (owner 2026-12-10).
   const kind = text(item, "appointment_type");
   const kindLabel = kind === "medical"
     ? pick({ ru: "Медицинский запрос", de: "Medizinische Anfrage" }, lang)
@@ -527,7 +457,6 @@ const TRANSLATION_LANGUAGES: Record<string, Texts> = {
   uk: { ru: "на украинский", de: "ins Ukrainische" },
 };
 
-// A document translation the patient asked for in the portal.
 function translationRequest(item: NotificationFacts, lang: Lang): NotificationCopy {
   const patient = text(item, "patient_label");
   const language = text(item, "requested_language");
@@ -582,10 +511,6 @@ function appointmentRequestUpdate(item: NotificationFacts, lang: Lang): Notifica
       : pick(copy.body, lang),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Signatures
-// ---------------------------------------------------------------------------
 
 const SIGNATURE_OUTCOMES: Record<string, { title: Texts; body: Texts }> = {
   declined: {
@@ -685,10 +610,6 @@ function signature(item: NotificationFacts, lang: Lang): NotificationCopy | null
     }),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Patients, documents, chat
-// ---------------------------------------------------------------------------
 
 function medicationExpiry(item: NotificationFacts, lang: Lang): NotificationCopy {
   const facts = legacy(
@@ -813,10 +734,6 @@ function patientAssignment(item: NotificationFacts, lang: Lang): NotificationCop
       };
 }
 
-// ---------------------------------------------------------------------------
-// Recommendations
-// ---------------------------------------------------------------------------
-
 const RECOMMENDATION_DECISIONS: Record<string, Texts> = {
   schedule: { ru: "записаться на приём", de: "Termin vereinbaren" },
   already_done: { ru: "уже сделано", de: "bereits erledigt" },
@@ -861,7 +778,6 @@ function recommendation(item: NotificationFacts, lang: Lang): NotificationCopy |
         body: title ? fill({ ru: "Напоминание: {title}", de: "Erinnerung: {title}" }, lang, { title }) : null,
       };
     }
-    // A dated recommendation (owner 2026-11-28): ahead of its due day and on it.
     case "recommendation_due_soon": {
       const title = text(item, "title");
       const due = day(text(item, "due_date"));
@@ -883,10 +799,6 @@ function recommendation(item: NotificationFacts, lang: Lang): NotificationCopy |
       return null;
   }
 }
-
-// ---------------------------------------------------------------------------
-// SOP
-// ---------------------------------------------------------------------------
 
 function sop(item: NotificationFacts, lang: Lang): NotificationCopy | null {
   const tr = translationsFor(lang);
@@ -942,8 +854,6 @@ function sop(item: NotificationFacts, lang: Lang): NotificationCopy | null {
   return null;
 }
 
-// A document's optional «Gültig bis» is 30 days away or reached
-// (crates/server/src/services/document_validity.rs, owner 2026-11-15).
 function documentValidity(item: NotificationFacts, lang: Lang): NotificationCopy | null {
   const until = day(text(item, "valid_until"));
   const days = num(item, "days_left");
@@ -969,14 +879,6 @@ function documentValidity(item: NotificationFacts, lang: Lang): NotificationCopy
   return { title, body: `${document ? `${document}: ` : ""}${validity} ${action}` };
 }
 
-// ---------------------------------------------------------------------------
-
-/**
- * An existing patient changed the consents in the portal
- * (crates/server/src/routes/patient_consent_choices.rs, 2026-11-16). Since the
- * owner's decision of the same day the server makes the new version of the
- * consent form itself (`params.renewed`): staff send it for signature.
- */
 function patientConsentChoiceChanged(item: NotificationFacts, lang: Lang): NotificationCopy {
   const title: Texts = { ru: "Пациент изменил согласия", de: "Einwilligungen geändert" };
   const body: Texts = flag(item, "renewed") && flag(item, "released_to_portal") === false
@@ -996,7 +898,6 @@ function patientConsentChoiceChanged(item: NotificationFacts, lang: Lang): Notif
   return { title: pick(title, lang), body: pick(body, lang) };
 }
 
-// A patient's birthday today (crates/server/src/services/patient_birthdays.rs, owner 2026-12-10).
 function patientBirthday(item: NotificationFacts, lang: Lang): NotificationCopy {
   const name = text(item, "patient_name") ?? text(item, "patient_code") ?? "";
   const age = num(item, "age");
@@ -1007,10 +908,6 @@ function patientBirthday(item: NotificationFacts, lang: Lang): NotificationCopy 
   };
 }
 
-/**
- * The RU/DE wording of a notification of the kinds above, or null for a kind
- * this module does not know (the caller then shows the stored text).
- */
 export function notificationCopyFromFacts(
   item: NotificationFacts,
   lang: Lang,

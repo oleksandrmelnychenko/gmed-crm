@@ -2,7 +2,6 @@ import { cn } from "@/lib/utils";
 
 export type PageLanguageOption<L extends string> = { value: L; label: string; name: string };
 
-/** DE · EN · UA · RU in the header of a page opened from a link (payer page, pay page). */
 export function PageLanguageSwitch<L extends string>({
   lang,
   label,

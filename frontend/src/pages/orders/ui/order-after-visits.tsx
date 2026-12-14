@@ -57,19 +57,12 @@ type OrderAfterVisitsProps = {
   patientId: string;
   lang: string;
   reloadNonce: number;
-  /** Planners upload papers and sort invoices; others read. */
   canEdit: boolean;
-  /** The order's «Переводчик требуется»: a visit without its own mark follows it. */
   orderRequiresInterpreter?: boolean;
-  /** Show upcoming planned/confirmed visits too (used in the Execution workspace). */
   includeUpcoming?: boolean;
-  /** Allow completing visits inline from the Execution board. */
   canCompleteVisits?: boolean;
-  /** Calendar href to open a visit detail with return_to preserved. */
   appointmentsHref?: string;
-  /** Open the order external invoice sheet pre-filled for this visit (only when permitted). */
   onUploadClinicInvoice?: (visit: VisitClinicInvoiceTarget) => void;
-  /** Document uploaded, linked, or visit completed: notify parent order workspace. */
   onChanged?: () => void;
 };
 
@@ -177,13 +170,6 @@ function fileBaseName(name: string) {
   return name.replace(/\.[^.]+$/, "");
 }
 
-/**
- * «После приёмов» (planning stage 7, owner 2026-11-13): everything collected
- * after a visit, sorted around the visit. The doctor's papers, the
- * interpreter's hours and the clinic invoices (kept apart from the papers;
- * linking them is optional, one invoice may cover several visits) and what
- * comes next. A row «Без приёма» holds what came into the order unsorted.
- */
 export function OrderAfterVisits({
   orderId,
   patientId,
@@ -316,7 +302,6 @@ export function OrderAfterVisits({
         form.append("order_id", orderId);
         form.append("appointment_id", appointmentId);
         form.append("auto_name", fileBaseName(file.name));
-        // A doctor's paper after the visit: conclusion, Arztbrief, Befund.
         form.append("category", "medical");
         form.append("is_medical", "true");
         await uploadDocument(form);

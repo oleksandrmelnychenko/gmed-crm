@@ -31,11 +31,9 @@ describe("recommendedFollowupDate", () => {
   });
 
   it("counts from the Berlin date of the closure anchor and of today", () => {
-    // 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(recommendedFollowupDate({ closure_anchor_at: "2026-09-27T21:30:00Z" }, "post_1w")).toBe(
       "2026-10-04",
     );
-    // 00:30 in Berlin, still 27 Sep in UTC.
     expect(recommendedFollowupDate({ closure_anchor_at: "2026-09-27T22:30:00Z" }, "post_1m")).toBe(
       "2026-10-28",
     );
@@ -79,7 +77,6 @@ describe("followupMilestoneCompletionBlock", () => {
     followup_1m_visits: 0,
     followup_6m_visits: 0,
   };
-  // 12:00 in Berlin on 28 Sep 2026.
   const today = new Date("2026-09-28T10:00:00Z");
 
   it("waits for an open visit of the milestone (QA D-19)", () => {
@@ -111,7 +108,6 @@ describe("followupMilestoneCompletionBlock", () => {
     expect(
       followupMilestoneCompletionBlock(noVisits, { ...form, followup1mDate: "2026-09-28" }, "post_1m", today),
     ).toBeNull();
-    // 00:30 on 29 Sep in Berlin is still 28 Sep in UTC.
     expect(
       followupMilestoneCompletionBlock(
         noVisits,
@@ -121,7 +117,6 @@ describe("followupMilestoneCompletionBlock", () => {
       ),
     ).toBeNull();
     expect(followupMilestoneCompletionBlock(noVisits, blankOrderFollowupForm(), "post_1m", today)).toBeNull();
-    // Clearing the date in the form keeps the saved one.
     expect(
       followupMilestoneCompletionBlock(
         { ...noVisits, followup_1m_date: "2026-10-28" },
@@ -140,7 +135,6 @@ describe("follow-up milestone reminders", () => {
   });
 
   it("reminds at 09:00 Berlin time on the planned date", () => {
-    // Summer time (UTC+2) and winter time (UTC+1).
     expect(followupReminderAt("2026-10-05")).toBe("2026-10-05T07:00:00.000Z");
     expect(followupReminderAt("2026-11-05")).toBe("2026-11-05T08:00:00.000Z");
     expect(followupReminderAt("05.10.2026")).toBeNull();

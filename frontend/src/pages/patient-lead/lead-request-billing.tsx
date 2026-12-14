@@ -61,15 +61,8 @@ import { CabinetSection as Section, LabeledField, RequiredMark, YesNoSelect, err
 import { invoiceToLabel, type LeadRequestText } from "./lead-request-text";
 import { serverDraftChanges, useServerConflicts } from "./lead-request-server-sync";
 
-// Invoice recipient and payment route (owner spec "Patientenformular",
-// sections 7 and 8; contract phase 2). Both are one record on the server,
-// the payer declaration, next to "who pays": that answer may clear section 8
-// or decide who answers it at all, so the form follows the request object.
-
-/** The two sections as typed, with what the server refused. */
 type BillingForm = {
   draft: BillingDraft;
-  /** Who answers section 8, and whether "to the payer" is an answer. */
   context: BillingContext;
   set: <Field extends BillingField>(field: Field, value: BillingDraft[Field]) => void;
   update: (change: (draft: BillingDraft) => BillingDraft) => void;
@@ -78,22 +71,8 @@ type BillingForm = {
 
 type RefusedValues = { values: RejectedBilling; codes: Partial<Record<BillingField, string>> };
 
-/**
- * Per lead, for this page: the patient side's own section 8 the server
- * cleared when another payer was named (QA 2026-10-11 A-08a). Module state,
- * so it survives the step's sections being mounted anew.
- */
 const OWN_ROUTE_SET_ASIDE = new Map<string, { routeBy: PaymentRouteBy; route: Partial<BillingDraft> }>();
 
-/**
- * Autosave of the two sections, like the statements for the identification:
- * only what changed, after the draft has rested; a refused value stays out
- * until it is changed and does not hold back the other fields. When the
- * server says the payer answers section 8 (409), the section is hidden and
- * the request is loaded afresh. Another save — "who pays" — may change the
- * sections on the server: the draft takes those fields over.
- */
-// The client-side refusal of an address whose domain receives no mail.
 const EMAIL_DOMAIN_NO_MAIL = "email_domain_no_mail";
 
 function useBillingForm({
@@ -114,26 +93,20 @@ function useBillingForm({
   onSaveState: (state: SaveState) => void;
 }): BillingForm {
   const [draft, setDraft] = useState<BillingDraft>(() => draftFromBilling(billing));
-  const savedRef = useRef<BillingDraft>(draftFromBilling(billing));
-  const queuedDraftRef = useRef(savedRef.current);
+  const savedRef = useRef<BillingDraft>(draft);
+  const queuedDraftRef = useRef<BillingDraft>(draft);
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
   const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
-  // The server refused section 8 as the payer's: it stays hidden until the request object says otherwise.
   const [routeRefused, setRouteRefused] = useState(false);
   const routeBy: PaymentRouteBy = routeRefused && billing.payment_route_by !== "payer" ? "payer" : billing.payment_route_by;
   const routeByRef = useRef(routeBy);
-  routeByRef.current = routeBy;
-
-  // What "who pays" changed on the server (section 8 cleared, "to the payer"
-  // taken back) replaces the draft's values; the fields being typed stay.
-  // Section 8 the server cleared because another payer was named is kept
-  // aside and given back when the patient side pays again (QA 2026-10-11
-  // A-08a: re-ticking "the recipient is the payer" wiped the payment method).
   const lastRouteByRef = useRef<PaymentRouteBy>(billing.payment_route_by);
-  // The other parent changed a field that is being typed in (owner 2026-10-23): the draft stays, the field says so.
   const draftNowRef = useRef(draft);
-  draftNowRef.current = draft;
+  useEffect(() => {
+    routeByRef.current = routeBy;
+    draftNowRef.current = draft;
+  }, [routeBy, draft]);
   const reportConflicts = useServerConflicts(draft, (field) => `lead-request-${field}`);
   useEffect(() => {
     setRouteRefused(false);
@@ -151,14 +124,12 @@ function useBillingForm({
     lastRouteByRef.current = billing.payment_route_by;
     const kept = OWN_ROUTE_SET_ASIDE.get(request.lead_id);
     if (kept && hasPaymentRoute(incoming)) {
-      // Answered anew: nothing to give back any more.
       OWN_ROUTE_SET_ASIDE.delete(request.lead_id);
       return;
     }
     const restore = ownRouteToRestore(kept, billing.payment_route_by, incoming);
     if (!restore) return;
     OWN_ROUTE_SET_ASIDE.delete(request.lead_id);
-    // The autosave sends it as the patient's answer again.
     setDraft((current) => ({ ...current, ...restore }));
   }, [billing, request.lead_id, reportConflicts]);
 
@@ -172,11 +143,9 @@ function useBillingForm({
         let routeTold = false;
         let rejected = stillRejectedBilling(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        // Each round either saves or sets one more refused field aside.
         for (;;) {
           const patch = scopedDraftPatch(billingPatch(savedRef.current, snapshot, routeByRef.current, rejected), fields);
           if (Object.keys(patch).length === 0) break;
-          // An address the server would refuse is set aside here, like a refusal of the server.
           const typedEmail = (patch as Record<string, unknown>).invoice_email;
           const emailRefused = typeof typedEmail === "string" && typedEmail.trim() && !isValidEmailAddress(typedEmail)
             ? withRejectedBilling(rejected, "invoice_email", snapshot)
@@ -186,7 +155,6 @@ function useBillingForm({
             codes.invoice_email = "email_invalid";
             continue;
           }
-          // So is one whose domain is known to receive no mail (the server refuses it too).
           if (typeof typedEmail === "string" && isKnownNoMailEmail(typedEmail) && rejected.invoice_email === undefined) {
             rejected = withRejectedBilling(rejected, "invoice_email", snapshot) ?? rejected;
             codes.invoice_email = EMAIL_DOMAIN_NO_MAIL;
@@ -208,8 +176,6 @@ function useBillingForm({
           } catch (cause) {
             const body = errorBody(cause);
             if (body?.code === "payment_route_by_payer" && !routeTold) {
-              // The payer answers section 8 now: it goes, and the request is
-              // loaded afresh; section 7 is saved in the next round.
               routeTold = true;
               routeByRef.current = "payer";
               setRouteRefused(true);
@@ -217,7 +183,7 @@ function useBillingForm({
                 const fresh = await fetchMyLeadRequest(request.lead_id);
                 if (fresh) onChange(fresh);
               } catch {
-                // The next load of the page shows the state; nothing else to do here.
+                void 0;
               }
               continue;
             }
@@ -236,7 +202,6 @@ function useBillingForm({
         const wasFailed = failedRef.current;
         failedRef.current = failed || Object.keys(rejected).length > 0;
         if (failedRef.current) onSaveState("error");
-        // After the payer took section 8 over, the page shows the server's state: nothing is pending.
         else if (saved || wasFailed || routeTold) onSaveState("saved");
         return !failedRef.current;
       });
@@ -252,7 +217,6 @@ function useBillingForm({
     set: (field, value) => setDraft((current) => ({ ...current, [field]: value })),
     update: (change) => setDraft(change),
     errorFor: (field) => {
-      // The message belongs to the refused value: it goes as soon as the patient changes it.
       const value = refused.values[field];
       if (value === undefined || value !== billingValue(field, draft)) return undefined;
       if (refused.codes[field] === EMAIL_DOMAIN_NO_MAIL) return emailDomainWarningText(draft.invoice_email, lang);
@@ -261,12 +225,6 @@ function useBillingForm({
   };
 }
 
-/**
- * The sections "invoice recipient" (`part="invoice"`, step "Versicherung &
- * Rechnung") and "payment route" (`part="route"`, follow-up block C, trigger
- * flow 2026-10-07). Section 8 is asked of the patient or the paying parent;
- * when the payer answers it, a note says so.
- */
 export function BillingSections({
   request,
   billing,
@@ -285,21 +243,13 @@ export function BillingSections({
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
-  /**
-   * `invoice`: section 7 as an older server asks it; `method`: only how the
-   * patient side will pay (step 3 since 2026-10-11, after who pays);
-   * `route`: section 8 (follow-up block C).
-   */
   part: "invoice" | "method" | "route";
-  /** Without the own heading: follow-up block C has the same title (QA 2026-10-10). */
   bare?: boolean;
 }) {
   const guardian = request.access_kind === "guardian";
   const form = useBillingForm({ request, billing, text, lang, enqueue, onChange, onSaveState });
-  // The other parent pays and answers section 8 in the own access (owner 2026-10-23).
   const routeNote = guardian && request.payer?.payer_kind === "representative" ? text.paymentRouteByOtherParent : text.paymentRouteByPayer;
   const { draft, context } = form;
-  // The name of the person who pays is offered as account holder once, while the field is empty.
   const offeredRef = useRef(false);
 
   const asks = (field: BillingField) => asksBillingField(field, draft, context);
@@ -351,12 +301,9 @@ export function BillingSections({
         {...control("payment_method")}
         className={selectClass}
         value={draft.payment_method}
-        // A method no longer offered (cryptocurrency, "other") keeps its label until it is changed.
         missingValueLabel={isRemovedPaymentMethod(draft.payment_method) ? text.paymentMethodOptions[draft.payment_method] : undefined}
         onChange={(event) => {
           const method = event.target.value;
-          // The account holder is offered only where the account is asked (block C):
-          // the bare method of the base form stores no account data (QA 2026-10-10).
           const suggestion = offeredRef.current || part !== "route" ? null : billing.account_holder_suggestion;
           if (suggestion?.trim() && asksAccount(method) && !draft.account_holder.trim()) offeredRef.current = true;
           form.update((current) => withPaymentMethod(current, method, suggestion));
@@ -389,7 +336,6 @@ export function BillingSections({
               {text.billingFields.invoice_to}
               <RequiredMark />
             </p>
-            {/* Sentence options stack on phones and share the row when there is room. */}
             <div className="grid gap-2 sm:grid-cols-2">
               {invoiceTargets(context).map((target) => {
                 const checked = draft.invoice_to === target;
@@ -401,7 +347,6 @@ export function BillingSections({
                       checked ? "border-primary/40 bg-primary/10 font-medium text-foreground" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
                     )}
                   >
-                    {/* Named by the visible answer, never by the raw value. */}
                     <input
                       type="radio"
                       id={`lead-request-invoice_to-${target}`}
@@ -425,7 +370,6 @@ export function BillingSections({
               </p>
             ) : null}
           </div>
-          {/* Another address exists only for the answer "another address". */}
           {draft.invoice_to === "other" ? (
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-request-invoice-address">
               <LabeledField {...labeled("invoice_name", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_name", 200)}</LabeledField>
@@ -442,8 +386,6 @@ export function BillingSections({
               {form.errorFor("invoice_email") ? null : <EmailDomainWarning email={draft.invoice_email} lang={lang} />}
             </LabeledField>
           ) : null}
-          {/* How the patient will pay, without the account (owner 2026-10-10): cash or
-              crypto counts for the risk at once; the details are follow-up block C. */}
           {asksPaymentRoute(context.routeBy) && request.follow_up !== undefined ? (
             <div className="sm:max-w-[calc(50%-0.5rem)]" data-testid="lead-request-payment-method-base">
               {paymentMethodField}
@@ -453,8 +395,6 @@ export function BillingSections({
       </Section>
       ) : null}
 
-      {/* How the patient side will pay, without the account (owner 2026-10-10): cash or crypto
-          counts for the risk at once; the details are follow-up block C. */}
       {part === "method" && asksPaymentRoute(context.routeBy) ? (
         <Section icon={Route} title={text.sectionPaymentRoute}>
           <div className="sm:max-w-[calc(50%-0.5rem)]" data-testid="lead-request-payment-method-base">
@@ -463,24 +403,19 @@ export function BillingSections({
         </Section>
       ) : null}
 
-      {/* Nothing to answer here: one muted line, not a card of its own (labels audit 2026-10-26, B7). */}
       {part === "method" && !asksPaymentRoute(context.routeBy) ? (
         <p role="note" className="px-1 text-sm text-muted-foreground" data-testid="lead-request-payment-route-by-payer">{routeNote}</p>
       ) : null}
 
-      {/* Nothing to answer: the note stands as one muted line, not as a card (labels audit 2026-10-26, B7). */}
       {part === "route" ? (
       <RouteFrame bare={bare || !asksPaymentRoute(context.routeBy)} title={text.sectionPaymentRoute}>
         {asksPaymentRoute(context.routeBy) ? (
           <div className="space-y-3" data-testid="lead-request-payment-route">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
               {paymentMethodField}
-              {/* "Other" says in words what the list does not offer. */}
               {asks("payment_method_details") ? (
                 <LabeledField {...labeled("payment_method_details")}>{textInput("payment_method_details", 200)}</LabeledField>
               ) : null}
-              {/* No note on cash: what GMED checks is never told to the lead (no tipping-off). */}
-              {/* The account the payment comes from: with a bank transfer or a card. */}
               {accountAsked ? (
                 <>
                   <LabeledField {...labeled("account_country", "sm:col-start-1")}>{countrySelect("account_country")}</LabeledField>
@@ -500,12 +435,10 @@ export function BillingSections({
                   onChange={(answer) => form.update((current) => withViaThirdParty(current, answer))}
                 />
               </LabeledField>
-              {/* The details exist only for a "yes". */}
               {asks("via_third_party_details") ? (
                 <LabeledField {...labeled("via_third_party_details")}>
                   <textarea
                     {...control("via_third_party_details")}
-                    // 16 px on phones: a smaller text makes iOS zoom into the field.
                     className={cn(textareaClass, "text-base md:text-sm")}
                     rows={3}
                     maxLength={2000}
@@ -516,7 +449,6 @@ export function BillingSections({
                 </LabeledField>
               ) : null}
             </div>
-            {/* Block C asks through whom a payment via a third party goes. */}
             {billing.via_third_party_kind !== undefined || billing.expected_total_eur !== undefined ? (
               <BillingExtras
                 request={request}
@@ -544,12 +476,6 @@ export function BillingSections({
   );
 }
 
-/**
- * Block C's extras (trigger flow 2026-10-07): through whom a payment via a
- * third party goes (a person or a payment service provider). It saves on the
- * billing route on its own, only what changed. The expected total in EUR is
- * no longer asked (owner 2026-10-12: GMED sets the order for the treatment).
- */
 function BillingExtras({
   request,
   billing,
@@ -561,7 +487,6 @@ function BillingExtras({
 }: {
   request: LeadRequest;
   billing: LeadRequestBilling;
-  /** The answer "through a third party?" as typed above. */
   viaThirdParty: boolean;
   text: LeadRequestText;
   enqueue: RequestQueue;
@@ -569,12 +494,11 @@ function BillingExtras({
   onSaveState: (state: SaveState) => void;
 }) {
   const [draft, setDraft] = useState<BillingExtrasDraft>(() => draftFromBillingExtras(billing));
-  const savedRef = useRef<BillingExtrasDraft>(draftFromBillingExtras(billing));
-  const queuedDraftRef = useRef(savedRef.current);
+  const savedRef = useRef<BillingExtrasDraft>(draft);
+  const queuedDraftRef = useRef<BillingExtrasDraft>(draft);
   const refusedRef = useRef<Partial<Record<BillingExtrasField, string>>>({});
   const [refused, setRefused] = useState<Partial<Record<BillingExtrasField, string>>>({});
 
-  // "Through a third party?" answered with no clears the kind on the server: the draft follows.
   useEffect(() => {
     const incoming = draftFromBillingExtras(billing);
     const saved = savedRef.current;
@@ -659,12 +583,10 @@ function BillingExtras({
           </NativeComboboxSelect>
         </LabeledField>
       ) : null}
-      {/* The expected total is no longer asked (owner 2026-10-12): GMED sets the order. */}
     </div>
   );
 }
 
-/** The payment route's section, or only its content inside follow-up block C. */
 function RouteFrame({ bare, title, children }: { bare: boolean; title: string; children: ReactNode }) {
   return bare ? <div>{children}</div> : <Section icon={Landmark} title={title}>{children}</Section>;
 }

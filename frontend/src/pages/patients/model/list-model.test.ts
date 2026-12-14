@@ -12,11 +12,11 @@ import {
 const patients = [
   { insurance_type: "foreign" },
   { insurance_type: "private" },
-  { insurance_type: "private" }, // duplicate
-  { insurance_type: "" }, // blank -> ignored
-  { insurance_type: null }, // null -> ignored
+  { insurance_type: "private" },
+  { insurance_type: "" },
+  { insurance_type: null },
   { insurance_type: "self_pay" },
-  { insurance_type: "AOK" }, // non-type legacy value -> ignored
+  { insurance_type: "AOK" },
 ];
 
 describe("PATIENT_INSURANCE_TYPE_OPTIONS (QA T6-15)", () => {
@@ -103,7 +103,6 @@ describe("trusted patient contacts", () => {
   });
 
   it("sends a separate contact's birth date and citizenships, never a linked record's", () => {
-    // Client decision 2026-11-02: several citizenships per person.
     const contact = {
       ...makePatientTrustedContactForm("mother"),
       name: "Olga",

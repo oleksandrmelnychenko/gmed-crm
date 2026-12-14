@@ -36,7 +36,6 @@ describe("patient notices about visits, services and money (owner decision 2026-
     expect(patientEventFamily({ kind: "concierge_service_status_changed", entity_type: "concierge_service" })).toBe("service");
     expect(patientEventFamily({ kind: "invoice_payment_registered", entity_type: "invoice" })).toBe("money");
     expect(patientEventFamily({ kind: "credit_note_issued", entity_type: null })).toBe("money");
-    // Requests, documents, chat and the rest keep their own notices.
     expect(patientEventFamily({ kind: "appointment_request_update", entity_type: "appointment_request" })).toBeNull();
     expect(patientEventFamily({ kind: "document_release", entity_type: "document" })).toBeNull();
     expect(patientEventFamily({ kind: "direct_message", entity_type: "message_peer" })).toBeNull();
@@ -132,7 +131,6 @@ describe("patient notices about visits, services and money (owner decision 2026-
     expect(notificationHrefForRole(notice("patient_appointment_cancelled", "appointment", null), "patient")).toBe("/appointments");
     expect(notificationHrefForRole(notice("concierge_service_status_changed", "concierge_service", null), "patient")).toBe("/services");
     expect(notificationHrefForRole(notice("invoice_payment_registered", "invoice", null), "patient")).toBe("/invoices");
-    // An entity type the portal does not know yet, or none at all: by the code's family.
     expect(notificationHrefForRole(notice("invoice_payment_registered", "invoice_payment", null), "patient")).toBe("/invoices");
     expect(notificationHrefForRole(notice("appointment_moved", null, null), "patient")).toBe("/appointments");
     expect(notificationHrefForRole(notice("privacy_request_completed", "privacy_request", null), "patient")).toBe("/privacy");
@@ -208,7 +206,6 @@ describe("privacy request outcome for the patient (owner decision 2026-11-10)", 
     expect(ru?.title).toBe("Запрос по приватности отклонён");
     expect(ru?.body).toContain("Причина указана на странице");
     expect(notificationCopyFromFacts(refused, "de")?.title).toBe("Datenschutzanfrage abgelehnt");
-    // Old rows without facts still read in the portal's language.
     expect(notificationCopyFromFacts({ ...refused, params: null }, "ru")?.body).toContain("отклонён");
   });
 });

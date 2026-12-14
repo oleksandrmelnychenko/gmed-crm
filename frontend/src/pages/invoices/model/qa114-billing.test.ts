@@ -135,7 +135,6 @@ describe("QA3 billing rules in the create dialog (qa-fix-114)", () => {
     const cancelled = line({
       description: "Stornierte Leistung",
       quantity: "2",
-      // Even if a stale payload had remaining_quantity > 0, service_cancelled / interim_blocked blocks it.
       remaining_quantity: "2",
       final_quantity: "2",
       service_cancelled: true,
@@ -186,8 +185,6 @@ describe("QA3 billing rules in the create dialog (qa-fix-114)", () => {
   });
 
   it("reads hours paid ahead and partly worked as the hours worked", () => {
-    // Eight hours on an interim, five reported: the line bills nothing more,
-    // three hours come back.
     const hours = line({
       quantity: "8",
       final_quantity: "0",

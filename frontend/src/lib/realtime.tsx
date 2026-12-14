@@ -125,7 +125,7 @@ function writeStoredCursor(key: string, seq: number) {
   try {
     window.localStorage.setItem(key, String(seq));
   } catch {
-    // Realtime still works without durable client-side cursors.
+    void 0;
   }
 }
 
@@ -217,8 +217,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const userId = user?.id ?? "";
   const patientId = usePortalPatientId(userId);
 
-  // The signed-in user's own profile changed behind their back (a lead renamed
-  // by staff): reload it, so the menu shows the new name without a new sign-in.
   useRealtimeSubscription(["user.updated"], (event) => {
     if (userId && event.entity_id === userId) {
       void refreshUser().catch(() => null);
@@ -304,7 +302,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             }
             dispatch(event);
           } catch {
-            // Ignore malformed realtime frames; the next valid frame can still be used.
+            void 0;
           }
         };
         next.onclose = () => {
@@ -359,8 +357,6 @@ export function useRealtimeConnectionStatus() {
     }
 
     window.addEventListener(REALTIME_CONNECTION_EVENT_NAME, onConnectionChange);
-    // The provider can complete its handshake between this hook's render and
-    // subscription (e.g. when returning to a cached route).
     setSnapshot(latestConnectionSnapshot);
     return () => {
       window.removeEventListener(

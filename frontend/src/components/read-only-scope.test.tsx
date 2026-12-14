@@ -40,11 +40,6 @@ function render(node: ReactNode) {
   );
 }
 
-/**
- * Whether the control carrying `aria-label` renders as disabled. A date field
- * carries the label on its group of spin buttons, which MUI marks with the
- * `Mui-disabled` class; its hidden value input carries `disabled`.
- */
 function isDisabled(html: string, ariaLabel: string) {
   const match = new RegExp(`<[^>]*aria-label="${ariaLabel}"[^>]*>`).exec(html);
   if (!match) throw new Error(`no element with aria-label="${ariaLabel}"`);

@@ -13,10 +13,6 @@ export type SigningPartyCard = {
   detail: string;
 };
 
-/**
- * Clean top-of-Step-5 visual tracker showing the exact server-enforced signing
- * sequence: Client (or Parents/Guardian) → [Third-party Payer, only when applicable] → GMED.
- */
 export function WizardSigningTracker({
   isMinor,
   hasThirdPartyPayer,

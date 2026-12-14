@@ -1,42 +1,26 @@
-/**
- * Texts of the security page, the activity log details, the DSGVO export
- * block and the 2FA administration (QA round 2, group E: E2-03, E2-06,
- * E2-07, E2-08). Merged into `uiText`; every key exists in German and
- * Russian.
- *
- * `activity_context_key_<key>` labels a known key of an audit context,
- * `activity_context_<key>_<value>` a known value of it
- * (`pages/admin-activity-context.ts`).
- */
 export const securityReviewUiDe = {
-  // /admin/security
   security_session_revoked: "Widerrufen",
   security_session_active: "Aktiv",
 
-  // Forced password change: why (QA E2-07 leftover)
   account_password_required_body_initial:
     "Dies ist Ihre erste Anmeldung. Legen Sie anstelle des vorläufigen Passworts ein eigenes fest, um fortzufahren.",
   account_password_required_body_reset:
     "Ihr Passwort wurde von der Administration zurückgesetzt. Legen Sie ein neues Passwort fest, um fortzufahren.",
   account_password_required_body_expired:
     "Ihr Passwort ist abgelaufen. Legen Sie ein neues Passwort fest, um fortzufahren.",
-  // The same for a patient: no "administration", no "work" (QA 2026-11-12).
   account_password_required_body_initial_portal:
     "Dies ist Ihre erste Anmeldung. Geben Sie das Passwort ein, das Sie von GMED erhalten haben, und legen Sie ein eigenes fest.",
   account_password_required_body_reset_portal:
     "GMED hat Ihnen ein neues Einmalpasswort gegeben. Geben Sie es ein und legen Sie ein eigenes Passwort fest.",
   account_password_required_body_expired_portal:
     "Ihr Passwort ist abgelaufen. Legen Sie ein neues Passwort fest, um fortzufahren.",
-  // The first field when the user holds a one-time password, not an own one.
   account_password_current_temporary: "Erhaltenes Einmalpasswort",
 
-  // Activity log: who acted
   activity_payer_link_actor: "Anfrage über den Zahler-Link",
   activity_system_actor: "System",
   activity_technical_data: "Technische Daten",
   activity_context_empty: "Keine weiteren Angaben",
 
-  // Activity log: context keys
   activity_context_key_reason: "Grund",
   activity_context_key_locked_until: "Gesperrt bis",
   activity_context_key_failed_attempts: "Fehlversuche",
@@ -97,7 +81,6 @@ export const securityReviewUiDe = {
   activity_context_key_outcome: "Ergebnis",
   activity_context_key_change: "Änderung",
 
-  // Activity log: context values
   activity_context_reason_unknown_email: "Unbekannte E-Mail-Adresse",
   activity_context_reason_wrong_password: "Falsches Passwort",
   activity_context_reason_throttled: "Zu viele Versuche – vorübergehend ausgesetzt",
@@ -127,7 +110,6 @@ export const securityReviewUiDe = {
   activity_context_source_manager: "Mitarbeitende",
   activity_context_source_manual: "Manuell",
 
-  // Activity log: statuses of changed records (QA E3-01)
   activity_status_new: "Neu",
   activity_status_in_progress: "In Bearbeitung",
   activity_status_qualified: "Qualifiziert",
@@ -182,7 +164,6 @@ export const securityReviewUiDe = {
   activity_status_role: "Rolle der Autor:in",
   activity_status_staff: "Alle Mitarbeitenden",
 
-  // Activity log: languages and document categories
   activity_language_de: "Deutsch",
   activity_language_ru: "Russisch",
   activity_language_en: "Englisch",
@@ -202,7 +183,6 @@ export const securityReviewUiDe = {
   activity_category_financial: "Finanzen",
   activity_category_other: "Sonstiges",
 
-  // Activity log: other stored codes
   activity_value_upload: "Datei-Upload",
   activity_value_lead_payer_declaration: "Angaben zum Zahler (Lead)",
   activity_value_lead_portal: "Lead-Portal",
@@ -217,12 +197,10 @@ export const securityReviewUiDe = {
   activity_value_representative_identity: "Ausweis der vertretenden Person",
   activity_context_role_legal_representative: "Gesetzliche Vertretung",
 
-  // DSGVO export (Art. 15)
   compliance_export_ceo_pm_only:
     "Den Datenexport (Art. 15) erstellen der CEO oder das Patientenmanagement. Leiten Sie die Anfrage dorthin weiter.",
   compliance_export_forbidden: "Für den Datenexport dieses Patienten fehlen Ihnen die Rechte.",
 
-  // Result of «Ausführen» of a DSGVO request (QA 2026-11-13 F-B4)
   compliance_executed_access:
     "Der Auskunftsantrag (Art. 15) ist als erledigt erfasst. Nächster Schritt: Laden Sie mit „Daten exportieren (Art. 15)“ die Kopie herunter, prüfen Sie sie und übergeben Sie sie der betroffenen Person. Im Portal kann sie ihre eigene Kopie mit „Meine Daten exportieren“ herunterladen.",
   compliance_executed_portability:
@@ -239,7 +217,6 @@ export const securityReviewUiDe = {
     "Die Patientendaten sind anonymisiert (Art. 17): {files} Dokumentdatei(en) gelöscht, {accounts} Portalzugang/-zugänge gesperrt.",
   compliance_executed_generic: "Der Antrag ist ausgeführt.",
 
-  // DSGVO register refusals (review, steps, execution)
   compliance_error_not_approved: "Der Antrag muss vor der Ausführung genehmigt werden.",
   compliance_error_execute_role:
     "Löschung und Einschränkung der Verarbeitung führen nur der CEO oder der IT-Admin aus.",
@@ -258,12 +235,10 @@ export const securityReviewUiDe = {
   compliance_error_forbidden: "Für diese Aktion am Antrag fehlen Ihnen die Rechte.",
   compliance_error_failed: "Die Aktion am Antrag ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
 
-  // 2FA administration
   twofactor_admin_reset_confirm: "Zwei-Faktor-Anmeldung dieses Mitarbeiters zurücksetzen? Alle Sitzungen werden beendet.",
   twofactor_mandatory_notice:
     "Für Ihre Rolle ist die Zwei-Faktor-Anmeldung Pflicht und kann nicht selbst abgeschaltet werden. Bei Verlust des Geräts wenden Sie sich bitte an eine Administratorin oder einen Administrator, um den zweiten Faktor zurückzusetzen.",
 
-  // 2FA refusals (routes/totp.rs)
   twofactor_error_sign_in_again: "Die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.",
   twofactor_error_already_active: "Die Zwei-Faktor-Anmeldung ist bereits eingerichtet.",
   twofactor_error_not_active: "Die Zwei-Faktor-Anmeldung ist nicht eingerichtet.",
@@ -274,14 +249,12 @@ export const securityReviewUiDe = {
   twofactor_error_account_disabled: "Das Konto ist deaktiviert.",
   twofactor_error_forbidden: "Für diese Aktion fehlen Ihnen die Rechte.",
 
-  // Password change rate limit
   account_password_error_too_many_attempts:
     "Zu viele Versuche. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
 } as const satisfies Record<string, string>;
 
 export const securityReviewUiRu = {
   security_session_revoked: "Отозвана",
-  // Feminine like "Отозвана": the row is a "сессия" (QA E2-06 leftover).
   security_session_active: "Активна",
 
   account_password_required_body_initial:
@@ -392,7 +365,6 @@ export const securityReviewUiRu = {
   activity_context_source_manager: "Сотрудник",
   activity_context_source_manual: "Вручную",
 
-  // Activity log: statuses of changed records (QA E3-01)
   activity_status_new: "Новый",
   activity_status_in_progress: "В работе",
   activity_status_qualified: "Квалифицирован",
@@ -447,7 +419,6 @@ export const securityReviewUiRu = {
   activity_status_role: "Роль автора",
   activity_status_staff: "Все сотрудники",
 
-  // Activity log: languages and document categories
   activity_language_de: "немецкий",
   activity_language_ru: "русский",
   activity_language_en: "английский",
@@ -467,7 +438,6 @@ export const securityReviewUiRu = {
   activity_category_financial: "Финансы",
   activity_category_other: "Прочее",
 
-  // Activity log: other stored codes
   activity_value_upload: "Загрузка файла",
   activity_value_lead_payer_declaration: "Данные о плательщике (лид)",
   activity_value_lead_portal: "Портал лида",

@@ -83,7 +83,7 @@ describe("hotel negotiation statistics", () => {
   it("weights the average by room nights of the same priced bookings", () => {
     const result = summarizeStays([stay({ room_count: 2, actual_cost: "400.00" }), stay({ actual_cost: "300.00" }), stay({ room_count: null, actual_cost: "900.00" }), stay({ actual_cost: null, cost_estimate: null })], today);
     expect(result.total).toBe(160000n); expect(result.roomNights).toBe(8);
-    expect(result.averageRoomNight).toBe(11667n); // 700 / 6 priced room nights.
+    expect(result.averageRoomNight).toBe(11667n);
   });
   it("retains cancellation fees but excludes cancelled estimated stays and nights", () => {
     const result = summarizeStays([stay({ status: "cancelled", actual_cost: "30.00" }), stay({ status: "cancelled", actual_cost: null })], today);

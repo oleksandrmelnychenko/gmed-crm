@@ -29,11 +29,6 @@ export function localCalendarDateInput(date = new Date()): string {
  * and one without a time stay for the day. A visit over several days counts
  * by its last day: it is ahead until that day's end time has passed.
  */
-/**
- * Whether a visit lies in the past for the portal list, whatever its status:
- * an earlier day, or today with its end (else its start) passed. A running
- * visit (`in_progress`) and one of today without a time are not past yet.
- */
 export function isPastPortalVisit(
   appointment: PortalVisitSlot,
   now: string = berlinNowNaive(),
@@ -47,12 +42,6 @@ export function isPastPortalVisit(
   return end <= clock;
 }
 
-/**
- * The portal visit list in reading order (QA 2026-11-12 S3-16: today's
- * finished visit stood above the «past» line): the visits still ahead in the
- * server's order, then the past ones newest first — today's finished ones
- * before the earlier days. `firstPastIndex` is -1 without past visits.
- */
 export function orderPortalVisits<T extends PortalVisitSlot>(appointments: readonly T[], now: string = berlinNowNaive()): { items: T[]; firstPastIndex: number } {
   const today = now.slice(0, 10);
   const ahead: T[] = [];

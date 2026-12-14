@@ -5,13 +5,6 @@ import type { BillingReversalPreview } from "@/lib/billing-reversal";
 import { APPOINTMENT_CANCEL_BILLED_REPORT_CODE } from "@/pages/appointments/model/completion-rules";
 import type { AppointmentRecurringActionScope } from "@/pages/appointments/model/types";
 
-/**
- * Cancelling a visit whose approved interpreter report is billed answers 409
- * `appointment_cancel_billed_report` (decision 2026-09-29). Instead of an
- * error the page opens a confirm dialog that cancels the visit with its
- * billing reversed: the report's order line is cancelled, with a credit note
- * when a released invoice bills it.
- */
 export type AppointmentBillingReversalRequest = {
   appointmentId: string;
   recurrenceScope: AppointmentRecurringActionScope;
@@ -19,7 +12,6 @@ export type AppointmentBillingReversalRequest = {
   hours: string;
   orderNumber: string | null;
   lineDescription: string | null;
-  /** What reversing the report's line does; `null` while no line exists yet. */
   reversal: BillingReversalPreview | null;
   onDone: () => void;
 };
@@ -57,10 +49,6 @@ function text(body: Record<string, unknown>, key: string): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
-/**
- * The reversal request of a refused cancellation, or `null` when the error is
- * something else.
- */
 export function billingReversalRequestFromError(
   error: unknown,
   appointmentId: string,

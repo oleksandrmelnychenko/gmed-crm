@@ -25,11 +25,8 @@ export type EditAppointmentValidationMessages = {
   medicalProviderRequired: string;
   timePairError: string;
   timeRangeError: string;
-  /** The end date lies before the date; falls back to `timeRangeError`. */
   endDateBeforeStartError?: string;
-  /** The visit is longer than the server accepts; falls back to `timeRangeError`. */
   endDateTooFarError?: string;
-  /** A visit of a series cannot get an end date; falls back to `timeRangeError`. */
   multiDayRepeatError?: string;
   repeatIntervalError: string;
   repeatRequireEndError: string;
@@ -93,7 +90,6 @@ export function validateEditAppointmentForm(
   if (!hasValidAppointmentSpanTimes(form.date, form.endDate, form.timeStart, form.timeEnd)) {
     return { error: messages.timeRangeError };
   }
-  // The server refuses an end date on a visit of a series, whatever the scope.
   if (detail.recurrence_frequency && normalizeAppointmentEndDate(form.date, form.endDate)) {
     return { error: messages.multiDayRepeatError ?? messages.timeRangeError };
   }
@@ -152,7 +148,6 @@ export function buildEditAppointmentUpdatePayload({
     order_id: form.orderId || null,
     title: form.title.trim(),
     date: form.date,
-    // Always explicit: without the key the server would keep the old length.
     end_date: normalizeAppointmentEndDate(form.date, form.endDate),
     ...appointmentUpdateTimes(form.allDay, times.timeStart, times.timeEnd),
     location: form.location.trim() || null,
@@ -173,8 +168,6 @@ export function buildEditAppointmentUpdatePayload({
     payload.recurrence_until =
       form.repeatEndMode === "until" ? form.repeatUntil || null : null;
   }
-  // The visit's own mark only when it was changed: an untouched form keeps
-  // what is stored (a visit nobody marked follows its order's planning).
   if (
     form.appointmentType === "medical" &&
     typeof form.interpreterNeeded === "boolean" &&
@@ -182,8 +175,6 @@ export function buildEditAppointmentUpdatePayload({
   ) {
     payload.interpreter_needed = form.interpreterNeeded;
   }
-  // The patient's plan texts only when the form carries them and they
-  // changed: an untouched form keeps what is stored.
   if (
     form.patientPlanText !== undefined &&
     form.patientPlanText.trim() !== (detail.patient_plan_text ?? "").trim()

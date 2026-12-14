@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { History, Link2, LoaderCircle, RotateCcw } from "lucide-react";
 
@@ -122,7 +122,6 @@ function suggestedAmount(workspace: ExternalInvoiceAllocationWorkspace, invoiceI
   const remaining = Number(workspace.remaining_receivable_gross);
   const capacity = Number(candidate?.allocatable_capacity ?? 0);
   if (!Number.isFinite(remaining) || !Number.isFinite(capacity)) return "";
-  // Proposed as staff type money ("1234,50", owner 2026-11-11).
   return moneyInputText(Math.max(0, Math.min(remaining, capacity)));
 }
 
@@ -141,7 +140,7 @@ export function ExternalInvoiceAllocationSheet({
   const [error, setError] = useState("");
   const [patientInvoiceId, setPatientInvoiceId] = useState("");
   const [amountGross, setAmountGross] = useState("");
-  const [allocationRequestId, setAllocationRequestId] = useState(() => crypto.randomUUID());
+  const allocationRequestIdRef = useRef<string | null>(null);
   const [reversalNote, setReversalNote] = useState("");
 
   const load = useCallback(async () => {
@@ -174,7 +173,7 @@ export function ExternalInvoiceAllocationSheet({
       setWorkspace(null);
       setPatientInvoiceId("");
       setAmountGross("");
-      setAllocationRequestId(crypto.randomUUID());
+      allocationRequestIdRef.current = null;
       setReversalNote("");
       setError("");
       return;
@@ -196,6 +195,8 @@ export function ExternalInvoiceAllocationSheet({
 
   async function handleAllocate() {
     if (!externalInvoiceId || !patientInvoiceId || busy || loading || !canAllocate) return;
+    const allocationRequestId = allocationRequestIdRef.current ?? crypto.randomUUID();
+    allocationRequestIdRef.current = allocationRequestId;
     setBusy(true);
     setError("");
     try {
@@ -206,7 +207,7 @@ export function ExternalInvoiceAllocationSheet({
         patientInvoiceId,
         normalizedAmount,
       );
-      setAllocationRequestId(crypto.randomUUID());
+      allocationRequestIdRef.current = null;
       await load();
       await onChanged();
     } catch (saveError) {
@@ -214,7 +215,7 @@ export function ExternalInvoiceAllocationSheet({
         saveError instanceof Error
         && saveError.message.toLowerCase().includes("request_id was already used")
       ) {
-        setAllocationRequestId(crypto.randomUUID());
+        allocationRequestIdRef.current = null;
       }
       setError(
         localizeExternalInvoiceAllocationError(

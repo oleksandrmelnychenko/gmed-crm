@@ -1,15 +1,9 @@
 import { apiFetch, apiFetchFile } from "@/lib/api";
 
-/**
- * Imported agency document templates (owner request 2026-11-10): a Word or
- * text file becomes a draft, its variables are checked, and an activated
- * version is offered in "generate from template".
- */
 export type ImportedTemplateStatus = "draft" | "active" | "disabled";
 
 export type ImportedTemplate = {
   id: string;
-  /** The id "generate from template" uses: `agency_template:<id>`. */
   public_id: string;
   family_id: string;
   version_number: number;
@@ -24,15 +18,11 @@ export type ImportedTemplate = {
   created_by_name: string | null;
   activated_by_name: string | null;
   body: string;
-  /** The text with sample data in place of the variables. */
   preview_text: string;
   used_variables: string[];
-  /** `{{...}}` the server does not know, as written. */
   unknown_variables: string[];
-  /** A `{{` without its `}}`. */
   unclosed_variable: boolean;
   can_activate: boolean;
-  /** A Word template: printed from its file, as it looks in Word. */
   exact_layout?: boolean;
 };
 
@@ -43,7 +33,6 @@ export type ImportedTemplatesResponse = {
   variables: ImportedTemplateVariable[];
   max_file_bytes: number;
   max_body_chars: number;
-  /** `false`: no LibreOffice on this server, Word templates print as text. */
   exact_layout_available?: boolean;
 };
 
@@ -65,12 +54,10 @@ export function importTemplateFile(input: {
   formData.append("description", input.description.trim());
   formData.append("language", input.language);
   if (input.familyId) formData.append("family_id", input.familyId);
-  // The file goes last: the server reads the text fields before it.
   formData.append("file", input.file);
   return apiFetch<{ template: ImportedTemplate }>(BASE, {
     method: "POST",
     body: formData,
-    // The import includes the malware scan.
     timeoutMs: 120_000,
   });
 }
@@ -97,7 +84,6 @@ export function disableImportedTemplate(id: string) {
   });
 }
 
-/** The template as a PDF with sample data: its bytes, drawn by the app. */
 export async function fetchImportedTemplatePreviewPdf(id: string) {
   const { blob } = await apiFetchFile(`${BASE}/${id}/preview`, { cache: "no-store" });
   return blob.arrayBuffer();
@@ -106,12 +92,10 @@ export async function fetchImportedTemplatePreviewPdf(id: string) {
 export const TEMPLATE_IMPORT_ACCEPT =
   ".docx,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain";
 
-/** What the picker lets through; the server checks the content itself. */
 export function isTemplateImportFileName(name: string) {
   return /\.(docx|txt)$/i.test(name.trim());
 }
 
-/** The default template name of a chosen file: its name without extension. */
 export function templateLabelFromFileName(name: string) {
   return name.trim().replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim();
 }
@@ -122,11 +106,6 @@ export type TemplateLine = {
   text: string;
 };
 
-/**
- * The formatting marks of a template line, as the server prints them
- * (`parse_template_line`): `# ` heading, `>< ` centred, `>> ` right-aligned,
- * a line wrapped in `**` bold.
- */
 export function parseTemplateLine(raw: string): TemplateLine {
   const line = raw.trim();
   let kind: TemplateLine["kind"] = "plain";

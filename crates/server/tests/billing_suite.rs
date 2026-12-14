@@ -1,8 +1,3 @@
-//! Consolidated integration test binary: `billing_suite`.
-//! Groups domain test modules into one executable to avoid linking 130
-//! separate binaries against `gmed_server` while preserving per-test
-//! process isolation under `cargo-nextest`.
-
 mod accounting_audit_api;
 #[allow(dead_code)]
 mod billing_qa114_api;

@@ -1,6 +1,3 @@
-//! RFC 6238 time-based one-time passwords with the parameters every
-//! authenticator app assumes: HMAC-SHA1, 30-second steps, six digits.
-
 use hmac::{Hmac, KeyInit, Mac};
 use rand::RngExt;
 use sha1::Sha1;
@@ -10,7 +7,6 @@ use zeroize::Zeroizing;
 pub const STEP_SECONDS: u64 = 30;
 pub const DIGITS: u32 = 6;
 pub const SECRET_LEN: usize = 20;
-/// One step of clock drift either way is accepted, as the RFC suggests.
 const WINDOW: i64 = 1;
 
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -21,7 +17,6 @@ pub fn generate_secret() -> Zeroizing<[u8; SECRET_LEN]> {
     secret
 }
 
-/// Unpadded base32, the form authenticator apps take as a manual key.
 pub fn base32_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
     let mut buffer: u64 = 0;
@@ -56,8 +51,6 @@ pub fn step_for(unix_seconds: u64) -> u64 {
     unix_seconds / STEP_SECONDS
 }
 
-/// Returns the step that matched so the caller can store it and refuse a
-/// replay. `last_used_step` is the highest step already accepted.
 pub fn verify(
     secret: &[u8],
     code: &str,
@@ -71,7 +64,6 @@ pub fn verify(
     let submitted: u32 = code.parse().ok()?;
     let current = i64::try_from(step_for(unix_seconds)).ok()?;
     let mut matched = None;
-    // Constant work over the whole window, so timing does not reveal the step.
     for delta in -WINDOW..=WINDOW {
         let step = current + delta;
         if step < 0 {
@@ -119,7 +111,6 @@ mod tests {
 
     #[test]
     fn matches_rfc_6238_sha1_vectors() {
-        // RFC 6238 Appendix B lists 8-digit codes; the last six digits are ours.
         assert_eq!(code_at_step(RFC_SECRET, step_for(59)), 287_082);
         assert_eq!(code_at_step(RFC_SECRET, step_for(1_111_111_109)), 81_804);
         assert_eq!(code_at_step(RFC_SECRET, step_for(1_234_567_890)), 5_924);

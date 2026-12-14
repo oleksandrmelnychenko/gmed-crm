@@ -1,12 +1,3 @@
-//! Hot folder: upload the scans that other tools (Epson Scan 2, the
-//! scanner's own "Scan to Network Folder") drop into a directory.
-//!
-//! A file is uploaded once two polls saw the same size and modification time
-//! and it has not changed for the settle time, so half-written files are
-//! left alone. Uploaded files move to `gmed-uploaded/` (or are deleted),
-//! files GMED refuses move to `gmed-failed/` with the reason next to them,
-//! and transient failures are retried with backoff.
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,19 +15,15 @@ const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum AfterUpload {
-    /// Move the file into `gmed-uploaded/` inside the watched folder.
     Move,
-    /// Delete the file once GMED has confirmed the upload.
     Delete,
 }
 
 pub struct WatchOptions {
     pub dir: PathBuf,
     pub interval: Duration,
-    /// How long a file must stay unchanged before it is uploaded.
     pub settle: Duration,
     pub after_upload: AfterUpload,
-    /// Handle the files that are there and return instead of watching.
     pub once: bool,
     pub notes: Option<String>,
 }
@@ -45,11 +32,9 @@ pub struct WatchOptions {
 pub struct WatchSummary {
     pub uploaded: usize,
     pub rejected: usize,
-    /// Files left in place after a transient failure (`once` mode).
     pub pending: usize,
 }
 
-/// The content type GMED expects for a scan file, `None` for other files.
 pub fn mime_for(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match extension.as_str() {
@@ -68,7 +53,6 @@ fn is_candidate(path: &Path) -> bool {
     !name.starts_with('.') && !name.starts_with("~$") && mime_for(path).is_some()
 }
 
-/// Upload one file into the intake queue.
 pub fn upload_file(
     gmed: &Gmed,
     path: &Path,
@@ -82,8 +66,6 @@ pub fn upload_file(
         .and_then(|name| name.to_str())
         .ok_or_else(|| anyhow!("{} has no usable file name", path.display()))?
         .to_string();
-    // Refuse an oversized file before reading it into memory; watch mode
-    // treats this refusal as final and sets the file aside.
     let size = fs::metadata(path)
         .with_context(|| format!("read {}", path.display()))?
         .len();
@@ -246,8 +228,6 @@ fn backoff(interval: Duration, attempts: u32) -> Duration {
     interval.saturating_mul(factor).min(MAX_BACKOFF)
 }
 
-/// Move a file GMED refused into `root/subdir`, with the reason next to it
-/// in `<file>.error.txt`, so it is not sent again.
 pub fn set_aside(root: &Path, subdir: &str, path: &Path, reason: &str) -> Result<PathBuf> {
     let target = move_into(root, subdir, path)?;
     let _ = fs::write(

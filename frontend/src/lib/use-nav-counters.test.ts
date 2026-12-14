@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { createSharedLeadCounter, getNewLeadCount, LEAD_COUNT_FRESH_MS, LEAD_COUNT_JOIN_MS } from "./use-nav-counters";
 
-// QA C-33: the top bar and the nav panel asked for the same count each.
 describe("shared new-lead count", () => {
   function setup() {
     let clock = 1_000;

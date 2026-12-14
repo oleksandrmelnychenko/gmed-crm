@@ -20,7 +20,6 @@ import {
   type DashboardTranslations,
 } from "./staff-dashboard-surface-primitives";
 
-// Chart colours follow the theme when it sets them (owner 2026-11-03); the orange ramp is the default.
 const PALETTE = ["var(--theme-chart-1, #f97316)", "var(--theme-chart-2, #fb923c)", "var(--theme-chart-3, #fdba74)", "var(--theme-chart-4, #fed7aa)", "var(--theme-chart-5, #fff4ed)", "#a3a3a3"];
 
 const HorizontalBarsChart = lazy(async () => {
@@ -300,7 +299,6 @@ export function OrdersValuedBars({
   if (loading) return <div style={{ height: 220 }}><ChartSkeleton /></div>;
   if (data.length === 0) return <div style={{ height: 220 }}><EmptyChart label={emptyLabel} /></div>;
 
-  // A role without the finance right gets no amounts: the bars follow the counts.
   const byCount = data.every((item) => item.value_eur == null);
   const max = Math.max(1, ...data.map((item) => (byCount ? item.count : Number(item.value_eur) || 0)));
 
@@ -317,7 +315,7 @@ export function OrdersValuedBars({
             <div className="flex-1">
               <div className="relative h-5 overflow-hidden rounded-md bg-muted/50">
                 <div
-                  className="h-full rounded-md transition-all"
+                  className="h-full rounded-md transition-[width] motion-reduce:transition-none"
                   style={{
                     width: `${percent}%`,
                     background: "linear-gradient(90deg,var(--theme-chart-1, #f97316),var(--theme-chart-2, #fb923c))",

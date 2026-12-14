@@ -20,11 +20,6 @@ import {
 import { Notice } from "./payer-link-parts";
 import type { PayerLinkText } from "./payer-link-text";
 
-// Step 0 of the payer page (contract phase 3a, 3.2/3.3, 5.1): the link alone
-// shows only the patient's name and the masked address; the questionnaire
-// needs the 6-digit code mailed there. The code never leaves this form except
-// in the body of "confirm".
-
 export function PayerCodeStep({
   info,
   text,
@@ -36,16 +31,12 @@ export function PayerCodeStep({
 }: {
   info: PayerLinkInfo;
   text: PayerLinkText;
-  /** The language the page is read in: the code e-mail follows it (QA 2026-11-10). */
   lang: string;
   client: PayerLinkClient;
-  /** Why the payer is here again (the session ended). */
   notice: string | null;
   onVerified: (verified: PayerVerified) => void;
   onFatal: (kind: FatalKind) => void;
 }) {
-  // The code field only for a code that can still be entered: one used on an earlier visit, or
-  // expired since, is not "sent" — the page offers to send one (QA 2026-11-10).
   const [codeSent, setCodeSent] = useState(() => codeWaiting(info));
   const [resendAt, setResendAt] = useState<number | null>(() =>
     info.code_sent_at ? resendAllowedAt(info.code_sent_at, null, Date.now()) : null,
@@ -53,11 +44,9 @@ export function PayerCodeStep({
   const [now, setNow] = useState(() => Date.now());
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"send" | "verify" | null>(null);
-  // Kept as what went wrong, not as a text: the message follows a switch of the language.
   const [problem, setProblem] = useState<CodeProblem | null>(null);
   const error = problem ? codeProblemMessage(problem, text) : null;
   const codeInput = useRef<HTMLInputElement | null>(null);
-  // Counts the codes sent from here: after each, the field takes the focus once it is shown.
   const [sentCount, setSentCount] = useState(0);
   const seconds = secondsLeft(resendAt, now);
   const fatalRef = useRef(onFatal);
@@ -65,8 +54,6 @@ export function PayerCodeStep({
     fatalRef.current = onFatal;
   }, [onFatal]);
 
-  // The field for a code that came another way (fix-84: the CEO issued it by hand and
-  // told it by phone): as after "send", with the minute counted from when it was made.
   const showCodeField = useCallback((sentAt: string | null) => {
     const at = Date.now();
     if (sentAt) setResendAt(resendAllowedAt(sentAt, null, at));
@@ -77,9 +64,6 @@ export function PayerCodeStep({
     setSentCount((count) => count + 1);
   }, []);
 
-  // While "send" is offered, ask every few seconds whether a code waits (fix-86): the
-  // field appears without a reload. Paused in a hidden tab, asked at once on return,
-  // stopped after a quarter of an hour; a failed ask stays silent.
   useEffect(() => {
     if (codeSent) return;
     return startCodeStatusPoll({
@@ -94,7 +78,6 @@ export function PayerCodeStep({
     });
   }, [client, codeSent, showCodeField]);
 
-  // The countdown of "send again" ticks while it runs.
   useEffect(() => {
     if (seconds <= 0) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -117,8 +100,6 @@ export function PayerCodeStep({
       const at = Date.now();
       setResendAt(resendAllowedAt(null, retry, at));
       setNow(at);
-      // A code was sent a moment ago: it can be entered — unless the server said that none
-      // waits (the last one was used): then "send" stays and counts the time down.
       if (info.code_pending !== false) setCodeSent(true);
     }
     if (failure.code === "code_expired") setCode("");
@@ -131,7 +112,6 @@ export function PayerCodeStep({
     try {
       const sent = await client.requestCode(lang);
       const at = Date.now();
-      // Counted from this browser's clock: the server's may differ.
       setResendAt(resendAllowedAt(null, sent.resend_after_seconds, at));
       setNow(at);
       setCodeSent(true);
@@ -204,11 +184,9 @@ export function PayerCodeStep({
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 pattern="[0-9]*"
-                // No `maxLength`: a pasted "482 915" would be cut before the spaces are dropped.
                 spellCheck={false}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? "payer-link-code-error" : undefined}
-                // 16 px and more: a smaller text makes iOS zoom into the field.
                 className="h-11 w-full rounded-lg border border-input bg-field px-3 text-center font-mono text-lg tracking-[0.35em] text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30 aria-invalid:border-destructive sm:w-44"
                 value={code}
                 onChange={(event) => setCode(codeDigits(event.target.value))}
@@ -232,7 +210,6 @@ export function PayerCodeStep({
         </form>
       ) : (
         <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
-          {/* A code mailed less than a minute ago and used since: the next one waits out the minute. */}
           <Button type="button" className="min-h-11 w-full gap-2 px-4 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy !== null || seconds > 0} onClick={() => void send()} data-testid="payer-link-send-code">
             {busy === "send" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
             {busy === "send" ? text.sendingCode : seconds > 0 ? text.resendIn(seconds) : text.sendCode}

@@ -116,7 +116,6 @@ async fn own_password_change_checks_current_password_policy_and_history() {
     let (user_id, email) =
         seed_user_with_password(&pool, "account-password", "billing", "Original-pass-1!").await;
 
-    // Two sessions: the one changing the password survives, the other is revoked.
     let first = login(&app, &email, "Original-pass-1!").await;
     let second = login(&app, &email, "Original-pass-1!").await;
     let current = format!("Bearer {}", first["access_token"].as_str().unwrap());
@@ -214,8 +213,6 @@ async fn forced_password_change_confines_the_session_until_the_password_is_repla
     let Some((app, pool, admin_id)) = test_context().await else {
         return;
     };
-    // A role without the mandatory second factor, so only the password gate
-    // applies (CEO, IT Admin and PM are also confined to the 2FA setup).
     let (user_id, email) =
         seed_user_with_password(&pool, "account-forced", "billing", "Original-pass-1!").await;
     let admin = ceo_bearer(admin_id);
@@ -236,8 +233,6 @@ async fn forced_password_change_confines_the_session_until_the_password_is_repla
     let (status, me) = json_request(&app, "GET", "/api/v1/me", Some(&bearer), None).await;
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["password_change_required"], true);
-    // Never signed in before and still the given password: the gate says
-    // "first sign-in", not "reset or expired" (QA E2-07).
     assert_eq!(me["password_change_reason"], "initial");
     let (status, _) = json_request(&app, "GET", "/api/v1/auth/sessions", Some(&bearer), None).await;
     assert_eq!(status, StatusCode::OK);
@@ -252,7 +247,6 @@ async fn forced_password_change_confines_the_session_until_the_password_is_repla
         assert_eq!(body["error"], "password_change_required", "{path}");
     }
 
-    // Refresh keeps working (still gated) so the gate page can outlive the access token.
     let (status, refreshed) = json_request(
         &app,
         "POST",
@@ -284,7 +278,6 @@ async fn forced_password_change_confines_the_session_until_the_password_is_repla
     let session = login(&app, &email, "Replacement-pass-2!").await;
     assert_eq!(session["password_change_required"], false);
 
-    // A later forced reset of an account that has signed in before is a reset.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -394,9 +387,6 @@ async fn own_profile_is_read_and_updated_and_reflected_in_me() {
     assert!(audit_count(&pool, user_id, "update_own_profile").await >= 1);
 }
 
-/// Owner 2026-12-09, QA T9-15 («UA немає бути взагалі»): Ukrainian is no
-/// language of the profile any more; a `uk` stored before still loads and
-/// stays until the person picks another language.
 #[tokio::test]
 async fn ukrainian_is_refused_as_profile_language_and_a_stored_one_still_loads() {
     let Some((app, pool, _admin)) = test_context().await else {
@@ -435,7 +425,6 @@ async fn ukrainian_is_refused_as_profile_language_and_a_stored_one_still_loads()
         );
         assert_eq!(body["error"], "validation_error", "{body}");
     }
-    // Another field saves without touching the stored language.
     let (status, body) = json_request(
         &app,
         "PUT",

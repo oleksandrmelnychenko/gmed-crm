@@ -6,11 +6,6 @@ import {
 } from "@/lib/agency-service-labels";
 import type { Lang, Translations } from "@/lib/i18n";
 
-/**
- * GMED's own agency services and packages as the concierge reads them (owner
- * decision 4 of 2026-11-12): the server sends them without any price, so these
- * types carry no amount either.
- */
 export type ConciergeAgencyService = {
   id: string;
   service_key?: string | null;
@@ -41,7 +36,6 @@ export type ConciergeServicePackage = {
   items: ConciergePackageItem[];
 };
 
-/** The roles that see GMED's catalogue read-only, without prices, on the services page. */
 export function readsAgencyCatalogWithoutPrices(role: string | null | undefined) {
   return role === "concierge";
 }
@@ -53,7 +47,6 @@ export type AgencyServiceRow = {
   unit: string;
 };
 
-/** Active services in the catalog's manual order, as the API returns it (owner 2026-11-18). */
 export function agencyServiceRows(
   services: ConciergeAgencyService[],
   translations: Translations,
@@ -73,7 +66,6 @@ export function agencyServiceRows(
     });
 }
 
-/** "Трансфер — 2 поездки": what a package contains, never its price. */
 export function packageItemLine(
   item: ConciergePackageItem,
   translations: Translations,
@@ -87,19 +79,10 @@ export function packageItemLine(
 }
 
 export type ConciergePackageRow = ConciergeServicePackage & {
-  /** The name, with the package key when several active packages share it. */
   label: string;
-  /** The description, empty when it only repeats the name. */
   shownDescription: string;
 };
 
-/**
- * Active packages, alphabetically. Packages with the same name are told apart
- * by their key, as the tariff picker does (fix 29); a description that only
- * repeats the name is not printed twice (QA 2026-11-12 system-D F8: 20 ×
- * «Synthetic Portal Subscription»). The concierge sees no price to tell them
- * apart by.
- */
 export function activePackages(packages: ConciergeServicePackage[]): ConciergePackageRow[] {
   const active = packages
     .filter((entry) => entry.is_active !== false)

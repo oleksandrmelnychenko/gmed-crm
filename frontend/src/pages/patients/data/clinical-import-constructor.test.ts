@@ -144,7 +144,6 @@ describe("buildConstructorCandidate", () => {
     );
 
     expect(built.normalized).toMatchObject({ bp_systolic: 130, bp_diastolic: 80, temperature_c: 36.8, heart_rate: null });
-    // The import rejects a candidate with an empty value.
     expect(built.value).toBe("RR systolisch: 130, RR diastolisch: 80, Temperatur, °C: 36,8");
   });
 });

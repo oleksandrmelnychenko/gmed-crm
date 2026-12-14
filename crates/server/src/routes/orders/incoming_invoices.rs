@@ -42,11 +42,8 @@ async fn list(
     }
     let page = query.page.unwrap_or(1).clamp(1, 1_000_000);
     let per_page = query.per_page.unwrap_or(25).clamp(1, 100);
-    // Managers see assigned patients and their own company imports only.
     let manager_id = (auth.role == Role::PatientManager).then_some(auth.user_id);
     let search = query.search.unwrap_or_default();
-    // Explicit patient deny rules apply before the search, the total and the
-    // page, as on the patient card (security review F-042).
     let not_denied =
         match crate::routes::patients::patient_not_denied_sql(&state, &auth, "external.patient_id")
             .await
@@ -123,9 +120,6 @@ async fn list(
     }
 }
 
-/// Whether the caller's explicit rules deny the invoice's patient (security
-/// review F-042): the writes then answer as for a closed patient card. The
-/// CEO has no rules; a company invoice has no patient.
 async fn invoice_patient_denied(
     state: &AppState,
     auth: &AuthUser,
@@ -320,7 +314,6 @@ async fn update_patient_payment(
                WHERE id = $1"#,
         )
         .bind(invoice_id)
-        // Due dates are Europe/Berlin calendar days, like the overdue scheduler's.
         .bind(crate::app_time::today())
         .execute(&mut *transaction)
         .await
@@ -352,7 +345,6 @@ async fn update_patient_payment(
             "Failed to update payment state",
         );
     }
-    // The status change and its audit row commit together.
     if let Err(error) = audit::write_in_transaction(
         &mut transaction,
         &audit::domain_event(
@@ -400,7 +392,6 @@ async fn approve(
     if let Err(response) = auth.require_capability(Capability::InvoicesFinance) {
         return response.into_response();
     }
-    // Confirmation changes no money. Payments still go through the settlement journal.
     let failed = |error: sqlx::Error| {
         tracing::error!(%error, %invoice_id, "approve incoming invoice");
         super::err(
@@ -412,8 +403,6 @@ async fn approve(
         Ok(value) => value,
         Err(error) => return failed(error),
     };
-    // The invoice's patient is locked with the row, so the deny check and the
-    // approval see the same patient.
     let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT patient_id FROM external_invoices WHERE id = $1 FOR UPDATE",
     )
@@ -440,7 +429,6 @@ async fn approve(
     .bind(invoice_id)
     .fetch_optional(&mut *transaction)
     .await;
-    // The status change and its audit row commit together.
     if let Ok(Some(id)) = &approved {
         if let Err(error) = audit::write_in_transaction(
             &mut transaction,

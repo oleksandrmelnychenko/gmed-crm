@@ -1,11 +1,3 @@
-//! Interpreter for several appointments of one order at once (planning stage 5,
-//! "Переводчики по дням"). The same checks as the single assignment run for
-//! every appointment, all of them in one transaction: either every appointment
-//! gets the interpreter or none does. The interpreter gets one notification
-//! for the batch instead of one per appointment; the audit keeps a row per
-//! appointment that actually changed (an appointment already booked with the
-//! same interpreter is neither written nor audited again).
-
 use std::collections::HashSet;
 
 use axum::{
@@ -32,13 +24,10 @@ use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
-/// A planning day rarely holds more than a handful of visits; the cap keeps
-/// one request (and its locks) bounded.
 const MAX_BATCH_APPOINTMENTS: usize = 200;
 
 #[derive(Deserialize)]
 pub(super) struct AssignOrderInterpreter {
-    /// The interpreter to book; `null` takes the booked interpreter off.
     interpreter_id: Option<Uuid>,
     appointment_ids: Vec<Uuid>,
 }
@@ -89,8 +78,6 @@ fn failure(appointment_id: Uuid, code: &str, message: &str) -> serde_json::Value
     })
 }
 
-/// The refusal of a shared check (e.g. a schedule conflict) as one entry of
-/// the failure list, keeping its message and details.
 async fn failure_from_response(
     appointment_id: Uuid,
     code: &str,
@@ -120,8 +107,6 @@ fn refused(
     err_with_details(status, message, serde_json::json!({ "failures": failures }))
 }
 
-/// One notification per interpreter for the whole batch: the earliest
-/// appointment, with the number of appointments and the last day.
 pub(super) fn one_notice_per_interpreter_for_batch(
     targets: Vec<(BookingNoticeTarget, chrono::NaiveDate)>,
 ) -> Vec<BookingNoticeTarget> {
@@ -154,20 +139,12 @@ pub(super) fn one_notice_per_interpreter_for_batch(
         .collect()
 }
 
-/// `POST /orders/{id}/appointments/assign-interpreter`
-/// `{ "interpreter_id": uuid | null, "appointment_ids": [uuid, ...] }`
-///
-/// All or nothing: 404 for an unknown order, 403 when the caller may not
-/// change one of the appointments, 409 when an appointment is foreign to the
-/// order, closed, has a schedule conflict, or (when taking the interpreter
-/// off) has a report; each refusal lists `failures` with the appointment id.
 pub(super) async fn assign_order_interpreter(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(order_id): Path<Uuid>,
     Json(body): Json<AssignOrderInterpreter>,
 ) -> axum::response::Response {
-    // The same roles as the single assignment.
     if let Err(e) = auth.require_capability(Capability::AppointmentsAssignInterpreter) {
         return e;
     }
@@ -192,9 +169,6 @@ pub(super) async fn assign_order_interpreter(
         );
     }
 
-    // The day sheet sends the interpreter already booked on the day. When
-    // that is a CEO and somebody else sends it, only the visits the CEO
-    // already holds pass (checked below, on the locked rows).
     let mut kept_ceo_interpreter = false;
     if let Some(interpreter_id) = body.interpreter_id {
         match load_active_interpreter_role(&state, &auth, interpreter_id).await {
@@ -263,8 +237,6 @@ pub(super) async fn assign_order_interpreter(
         }
     }
 
-    // An unknown appointment and one of another order are refused alike, so
-    // the answer tells nothing about appointments outside the order.
     let found: HashSet<Uuid> = appointments.iter().map(|a| a.id).collect();
     let mut failures: Vec<serde_json::Value> = appointment_ids
         .iter()
@@ -287,9 +259,6 @@ pub(super) async fn assign_order_interpreter(
             ));
             continue;
         }
-        // Match single-appointment assignment (`assign_interpreter`): the
-        // interpreter team lead assigns interpreters across every appointment
-        // in its access scope without holding general edit permissions.
         let in_scope = if auth.role == Role::TeamleadInterpreter {
             super::can_access_appointment(
                 &state,
@@ -332,11 +301,6 @@ pub(super) async fn assign_order_interpreter(
         }
     }
     if kept_ceo_interpreter {
-        // Nobody but the CEO books the CEO. As the refusal of an interpreter
-        // who cannot be booked, this one comes before the others, and it
-        // says nothing about visits outside the caller's reach: only the
-        // visits the caller may plan are named, and a save that touches any
-        // other visit is refused the same way whoever holds it.
         let out_of_reach: HashSet<Uuid> = forbidden
             .iter()
             .chain(
@@ -469,8 +433,6 @@ async fn book_interpreter_in_tx(
     interpreter_id: Uuid,
     appointments: &[BatchAppointment],
 ) -> Result<BatchOutcome, axum::response::Response> {
-    // Never silently replace an interpreter who already has an approved report
-    // on one of the targeted visits (same rule as unbooking).
     let reassigned_ids: Vec<Uuid> = appointments
         .iter()
         .filter(|a| a.interpreter_id.is_some_and(|prev| prev != interpreter_id))
@@ -537,8 +499,6 @@ async fn book_interpreter_in_tx(
         .await?;
     }
 
-    // Checked in date order, each after the earlier ones were booked, so two
-    // overlapping appointments of the batch are caught as well.
     let mut failures = Vec::new();
     let mut changed = HashSet::new();
     let mut notifications = Vec::new();
@@ -577,7 +537,6 @@ async fn book_interpreter_in_tx(
             return Err(resp);
         }
         if !failures.is_empty() {
-            // The batch is refused anyway; keep checking without writing.
             continue;
         }
 
@@ -589,15 +548,10 @@ async fn book_interpreter_in_tx(
             || matches!(previous_response, None | Some("declined"))
             || (target_response == "accepted" && previous_response != Some("accepted"));
         if !newly_booked {
-            // Already booked with a standing answer (a repeated click, or a
-            // day where only some visits are new): no write, no audit row.
             booked_pairs.push((appointment.patient_id, interpreter_id));
             continue;
         }
 
-        // Same rule as the single assignment: a new interpreter, or the one
-        // who declined, is asked again; a standing answer is kept. When the
-        // CEO books themselves as interpreter, the booking is accepted at once.
         if let Err(e) = sqlx::query(
             "UPDATE appointments
                 SET interpreter_id = $2,
@@ -624,7 +578,6 @@ async fn book_interpreter_in_tx(
         .execute(&mut **tx)
         .await
         {
-            // The transaction is aborted after a database refusal.
             if let Some(resp) = appointment_write_error_response(&e) {
                 let entry = failure_from_response(appointment.id, "schedule_conflict", resp).await;
                 return Err(refused(
@@ -737,9 +690,6 @@ async fn book_interpreter_in_tx(
     Ok((notifications, changed))
 }
 
-/// Takes the booked interpreter off the appointments. An appointment with a
-/// submitted or approved report keeps its interpreter: that report is billed
-/// or waits for review, so it is handled in the appointment itself.
 async fn unbook_interpreters_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     auth: &AuthUser,

@@ -121,7 +121,6 @@ describe("orderInvoiceUnavailableMessage (QA 2026-12-08, T4-09)", () => {
     expect(orderInvoiceUnavailableMessage([], "advance", "de")).toBe(
       "Zum Auftrag gibt es noch keinen Kostenvoranschlag.",
     );
-    // After the released final invoice: no advance, no reason on the quote.
     const settled = option({
       active_invoice_types: ["final"],
       line_items: [line({ remaining_quantity: "0", final_quantity: "0" })],

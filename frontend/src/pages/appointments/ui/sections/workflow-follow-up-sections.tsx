@@ -570,11 +570,9 @@ function AppointmentPackageEndSectionContent({
           description={t.appointments_package_follow_up_description}
         />
         <span className={appointmentMetaPillClassName}>
-          {/* "0 пунктов пакета", "2 пункта пакета" (QA C3-08). */}
           {appointmentPluralText("appointments_package_items_count", reminders.length + tasks.length)}
         </span>
       </div>
-      {/* One column below xl that never grows past the sheet (QA C2-10). */}
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <div className="min-w-0 space-y-3">
           {reminders.length === 0 && tasks.length === 0 ? (

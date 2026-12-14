@@ -8,10 +8,6 @@ export function isNativeRuntime() {
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
-/**
- * Returns true when a `#RRGGBB` surface color has dark perceived luminance (< 0.5),
- * meaning status-bar icons/text should render light (`Style.Dark`).
- */
 export function isDarkHexColor(hex: string): boolean {
   if (!HEX_COLOR_RE.test(hex)) return false;
   const r = Number.parseInt(hex.slice(1, 3), 16);
@@ -22,12 +18,6 @@ export function isDarkHexColor(hex: string): boolean {
 
 let visualViewportInstalled = false;
 
-/**
- * Tracks `window.visualViewport.height` in CSS custom property `--vvh` (default
- * `100dvh`) and `offsetTop` in `--vvt` (`0px`) whenever pinch-zoom is inactive
- * (`scale < 1.05`), so mobile dialogs and pickers remain above the iOS/Android
- * virtual keyboard without breaking under pinch-zoom.
- */
 export function installVisualViewportCssVars() {
   if (visualViewportInstalled || typeof window === "undefined" || typeof document === "undefined") {
     return;
@@ -62,10 +52,6 @@ export function installVisualViewportCssVars() {
   window.addEventListener("orientationchange", sync);
 }
 
-/**
- * Syncs browser/PWA `<meta name="theme-color">` and Capacitor native StatusBar
- * with the active theme surface and derived luminance contrast.
- */
 export async function syncNativeChrome({
   backgroundColor,
   dark = false,

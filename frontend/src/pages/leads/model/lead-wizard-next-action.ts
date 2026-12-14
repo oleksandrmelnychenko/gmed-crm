@@ -7,15 +7,6 @@ import {
   type WizardStepId,
 } from "./lead-wizard-steps";
 
-/**
- * Visual status for each of the 5 steps in the redesigned stepper:
- * - `done`:        All required items in this step are satisfied (green check)
- * - `attention`:   Staff must fix or complete required items (amber/red badge with count)
- * - `waiting`:     Waiting on an external party (client in portal, third-party payer, Skribble) — NOT an error (blue clock)
- * - `optional`:    Optional step with no content yet (neutral, never looks broken)
- * - `in_progress`: Partially started without hard blockers yet
- * - `pending`:     Not started yet (e.g. before lead creation)
- */
 export type WizardStepStatusKind =
   | "done"
   | "attention"
@@ -46,37 +37,21 @@ export type WizardStatusInput = {
   leadConverted: boolean;
   isRepeatIntake: boolean;
   isMinor: boolean;
-  /** Number of invalid/missing master fields on Step 1. */
   masterErrorCount: number;
-  /** True when step1 fill_mode === "patient", form not submitted yet, and DOB/sex still empty. */
   waitingForPatientData: boolean;
-  /** True when the client portal intake form was submitted. */
   portalSubmitted: boolean;
-  /** True when Step 2 (request) has concern, clinical data, medical docs, specialties, or service wishes. */
   requestHasContent: boolean;
-  /** True when at least one specialty is selected. */
   hasSpecialties: boolean;
-  /** True when risk assessment is rejected or waiting for a staff decision. */
   riskHeld: boolean;
-  /** Risk level (1..3) when loaded. */
   riskLevel: number | null;
-  /** Risk assessment status string when loaded. */
   riskStatus: string | null;
-  /** True when a third-party payer link is prepared/sent/opened/verified and not yet submitted. */
   payerLinkWaiting: boolean;
-  /** True when enhanced §15 AML check is required and not yet signed. */
   amlPending: boolean;
-  /** True when order service lines are unsaved locally. */
   orderLinesUnsaved: boolean;
-  /** Period issues on Step 4A (from/to pair or order). */
   periodIssueCount: number;
-  /** Quote & prepayment readiness check. */
   quoteAndPrepaymentReady: boolean;
-  /** All open blocking reasons from server readiness (already excluding auto-qualification). */
   openBlockingReasons: readonly string[];
-  /** Whether lead can be converted right now. */
   conversionReady: boolean;
-  /** Whether a Skribble signing request is currently pending external signatures. */
   signingPendingExternal?: boolean;
 };
 
@@ -87,10 +62,6 @@ function countBlockersForStep(
   return reasons.filter((reason) => readinessReasonWizardStep(reason) === step);
 }
 
-/**
- * Pure state machine computing the semantic status of every step in the 5-step
- * wizard. Never treats external waiting or empty optional steps as errors.
- */
 export function computeWizardStepStatuses(
   input: WizardStatusInput,
   tx: Tx,
@@ -125,7 +96,6 @@ export function computeWizardStepStatuses(
   const orderDocsBlockers = countBlockersForStep(input.openBlockingReasons, "order_docs");
   const signingBlockers = countBlockersForStep(input.openBlockingReasons, "signing_release");
 
-  // Step 1: Client
   const clientIssueCount = Math.max(input.masterErrorCount, clientBlockers.length);
   let clientStatus: WizardStepStatus;
   if (input.waitingForPatientData && input.masterErrorCount === 0 && clientBlockers.every((r) => r === "Birth date is missing" || r === "Legal sex is missing")) {
@@ -136,7 +106,6 @@ export function computeWizardStepStatuses(
     clientStatus = { kind: "done", srLabel: tx("выполнено", "erledigt") };
   }
 
-  // Step 2: Request
   let requestStatus: WizardStepStatus;
   if (!input.hasSpecialties || requestBlockers.length > 0) {
     requestStatus = {
@@ -150,9 +119,6 @@ export function computeWizardStepStatuses(
     requestStatus = { kind: "optional", srLabel: tx("необязательно", "optional") };
   }
 
-  // Step 3: Payer & Compliance
-  // Distinguish external waiting (awaiting payer link or awaiting risk follow-up answers)
-  // from staff action needed (risk review_required, missing AML, missing payer fields).
   const payerWaitingOnly = (
     (input.payerLinkWaiting && payerBlockers.every((reason) => reason === "Third-party payer is not identified"))
     || (input.riskStatus === "awaiting_answers" && payerBlockers.every((reason) => reason === "Risk assessment waits for a staff decision"))
@@ -170,7 +136,6 @@ export function computeWizardStepStatuses(
     payerStatus = { kind: "attention", count, srLabel: tx("требует внимания", "erfordert Aufmerksamkeit") };
   }
 
-  // Step 4: Order & Documents
   const quoteExtra = !input.quoteAndPrepaymentReady
     && !orderDocsBlockers.some((r) => r === "Quote is not accepted" || r === "Required prepayment is not complete")
     ? 1
@@ -180,7 +145,6 @@ export function computeWizardStepStatuses(
     ? { kind: "attention", count: orderCount, srLabel: tx("требует внимания", "erfordert Aufmerksamkeit") }
     : { kind: "done", srLabel: tx("выполнено", "erledigt") };
 
-  // Step 5: Signing & Release
   let signingStatus: WizardStepStatus;
   if (input.conversionReady) {
     signingStatus = { kind: "done", srLabel: tx("готово к завершению", "bereit zum Abschluss") };
@@ -201,10 +165,6 @@ export function computeWizardStepStatuses(
   };
 }
 
-/**
- * Pure guidance engine: computes the single highest-priority Next Action for
- * the top bar so staff always know who acts next and what can be done right now.
- */
 export function computeLeadNextAction(
   input: WizardStatusInput,
   tx: Tx,
@@ -258,7 +218,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 1. Critical risk gate / rejection
   if (input.riskStatus === "rejected") {
     return {
       tone: "error",
@@ -293,7 +252,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 2. Waiting on patient in portal (do NOT treat as error; suggest parallel work)
   if (input.waitingForPatientData && input.masterErrorCount === 0) {
     return {
       tone: "info",
@@ -309,7 +267,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 3. Step 1 client data / identity / representatives
   const clientBlockers = countBlockersForStep(input.openBlockingReasons, "client");
   if (input.masterErrorCount > 0 || clientBlockers.length > 0) {
     const first = clientBlockers[0];
@@ -333,7 +290,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 4. Step 2 specialty
   if (!input.hasSpecialties) {
     return {
       tone: "brand",
@@ -349,7 +305,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 5. Step 3 payer / AML / waiting on payer
   const payerBlockers = countBlockersForStep(input.openBlockingReasons, "payer_compliance");
   if (input.amlPending) {
     return {
@@ -408,7 +363,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 6. Step 4A services / period / quote
   if (input.orderLinesUnsaved) {
     return {
       tone: "warning",
@@ -449,7 +403,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 7. Step 4B consents & documents pack
   if (orderBlockers.length > 0) {
     return {
       tone: "brand",
@@ -465,7 +418,6 @@ export function computeLeadNextAction(
     };
   }
 
-  // 8. Step 5 signing & release
   if (input.signingPendingExternal) {
     return {
       tone: "info",

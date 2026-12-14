@@ -1,11 +1,3 @@
-//! Discount and tax profile of an existing order position (owner
-//! 2026-11-19): services added during a running order — by the service form,
-//! the planning grid, a completed appointment or an interpreter report — get
-//! their discount and VAT (tax profile) set or changed afterwards in the
-//! order positions. A position an active invoice already bills keeps the
-//! terms it was billed on (409); a change of a position not billed yet flows
-//! into the next interim or final invoice.
-
 use axum::{
     Json,
     extract::{Extension, Path, State, rejection::JsonRejection},
@@ -34,23 +26,17 @@ where
     Ok(Some(Option::<Uuid>::deserialize(deserializer)?))
 }
 
-/// Only the discount and the tax profile change here: any other field (a
-/// `quantity`, say) is refused with 422 instead of being silently ignored.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UpdateLeistungTermsRequest {
-    /// Discount in percent (0–100, two decimals); left out keeps it.
     #[serde(default)]
     discount_percent: Option<serde_json::Value>,
-    /// The position's tax profile; left out keeps it, explicit `null` resets to
-    /// the catalogue / rate default.
     #[serde(default, deserialize_with = "deserialize_optional_nullable_uuid")]
     tax_profile_id: Option<Option<Uuid>>,
     #[serde(default)]
     confirm_signature_reset: bool,
 }
 
-/// Error code: an active invoice bills the position.
 pub(crate) const LINE_ALREADY_INVOICED: &str = "order_line_already_invoiced";
 
 pub(super) async fn update_leistung_terms(
@@ -59,8 +45,6 @@ pub(super) async fn update_leistung_terms(
     Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
     body: Result<Json<UpdateLeistungTermsRequest>, JsonRejection>,
 ) -> axum::response::Response {
-    // Billing reviews the basket before invoicing and may give discounts
-    // (client requirement 2026-12-01); the tax profile stays with PM and CEO.
     if let Err(response) = auth.require_capability(Capability::OrdersEconomics) {
         return response;
     }
@@ -146,7 +130,6 @@ pub(super) async fn update_leistung_terms(
     if status == "cancelled" {
         return err(StatusCode::CONFLICT, "A cancelled service cannot change");
     }
-    // Billing discounts what was delivered (the basket), never the plan.
     if auth.role == Role::Billing && !matches!(status.as_str(), "delivered" | "approved") {
         return err(
             StatusCode::FORBIDDEN,
@@ -204,8 +187,6 @@ pub(super) async fn update_leistung_terms(
         None if explicit_reset => (None, vat_rate),
         None => (current_profile, vat_rate),
     };
-    // Saving the terms as they stand changes nothing: no update, no
-    // signature check, no audit row, no event (QA 2026-12-11).
     if discount == current_discount && profile_id == current_profile && new_rate == vat_rate {
         drop(tx);
         return Json(serde_json::json!({
@@ -244,10 +225,6 @@ pub(super) async fn update_leistung_terms(
         tracing::error!(%error, %order_id, "sync order total after a line change");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
-    // A basket item is a delivered fact, no term the client signed: its
-    // discount keeps the signature (client requirement 2026-12-01); so does
-    // the discount or VAT of any billing actual — a delivered, approved or
-    // invoiced line, an interpreter report's line (PROD 2026-12-10).
     let billing_actual = line.try_get::<bool, _>("billing_actual").unwrap_or(false);
     let change = if billing_actual {
         if let Err(error) = client_terms::keep_signature_for_actual(
@@ -269,7 +246,6 @@ pub(super) async fn update_leistung_terms(
             &mut tx,
             order_id,
             &terms_before,
-            // A signature reset stays with the patient manager.
             body.confirm_signature_reset && auth.role != Role::Billing,
             Some(auth.user_id),
             "order_service_terms",

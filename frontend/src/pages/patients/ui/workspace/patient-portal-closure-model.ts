@@ -1,6 +1,5 @@
 import type { Lang } from "@/lib/i18n";
 
-/** Item kinds of the closed cabinet, in the order the dialog groups them. */
 export const PORTAL_CLOSURE_KINDS = [
   "document",
   "invoice",
@@ -75,7 +74,6 @@ export function portalClosureItemKey(item: { kind: string; id: string }): string
   return `${item.kind}:${item.id.toLowerCase()}`;
 }
 
-/** Items grouped by kind in the dialog's order; empty groups are left out. */
 export function groupPortalClosureItems(
   items: PortalClosureItem[],
 ): { kind: string; items: PortalClosureItem[] }[] {

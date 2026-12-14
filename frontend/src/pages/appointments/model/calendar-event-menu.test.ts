@@ -33,7 +33,6 @@ describe("calendar event tile: quick-action button", () => {
     );
     const button = html.match(/<button[^>]*>/)?.[0] ?? "";
 
-    // A native button (in the tab order without a tabindex) with a name.
     expect(button).toContain('type="button"');
     expect(button).toContain(CALENDAR_EVENT_MENU_BUTTON_ATTRIBUTE);
     expect(button).toContain('aria-haspopup="menu"');
@@ -41,8 +40,6 @@ describe("calendar event tile: quick-action button", () => {
       'aria-label="Быстрые действия &quot;A&amp;B&quot;"',
     );
     expect(button).not.toContain("tabindex");
-    // One button, the last element of the tile's card: after the title, the
-    // time line and the tag, so it pushes none of them.
     expect(html.match(/<button/g)).toHaveLength(1);
     expect(html.endsWith("</button></div>")).toBe(true);
     expect(html).toContain('<div class="fc-apt-event-row-primary">Kontrolle</div>');

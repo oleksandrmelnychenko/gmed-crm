@@ -38,18 +38,14 @@ function Field({ label, className, children }: { label: string; className?: stri
 
 type CreditNoteFormProps = {
   lines: InvoiceCreditableLine[] | undefined;
-  /** `credit_note_limit_gross`: the most the server accepts (QA D2-01). */
   limit?: number | null;
-  /** An advance invoice: a limit of 0 means its money is in a final invoice. */
   isAdvance?: boolean;
   draft: InvoiceCreditNoteDraft;
   onChange: (update: (current: InvoiceCreditNoteDraft) => InvoiceCreditNoteDraft) => void;
   preview: CreditNotePreview;
   currency: string;
-  /** Invoice date: a correction cannot precede it. */
   minDate: string;
   busy: boolean;
-  /** Offers «Показывать в портале пациента»; off for a counterparty invoice (no patient portal). */
   portalOption?: boolean;
   onSubmit: () => void;
 };
@@ -63,11 +59,6 @@ const ERROR_KEYS = {
   limit_exceeded: "finance_credit_note_error_limit_exceeded",
 } as const satisfies Record<CreditNoteSelectionError, string>;
 
-/**
- * Credit-note form: credited invoice lines or an amount within one VAT rate;
- * an invoice whose lines carry no amounts takes an amount. Never offers more
- * than the server accepts (`limit`).
- */
 export function CreditNoteForm({
   lines,
   limit = null,
@@ -99,8 +90,6 @@ export function CreditNoteForm({
         vatRate: current.selection.vatRate || (rates[0]?.rate ?? ""),
       },
     }));
-  // An empty amount field is not an error yet: the hint appears once the
-  // user has typed something.
   const amountUntouched = creditNoteAmountUntouched(selection);
   const showError =
     preview.error &&
@@ -109,8 +98,6 @@ export function CreditNoteForm({
   const errorText = showError
     ? t[ERROR_KEYS[preview.error!]].replace("{amount}", money(limit ?? 0))
     : "";
-  // The button never stays grey without a word (QA 2026-11-10, D-12): what
-  // is still missing is said next to it, like in the credit-transfer form.
   const missingHint = showError
     ? ""
     : preview.error === "nothing_selected"
@@ -125,8 +112,6 @@ export function CreditNoteForm({
               ? lang === "de" ? "Bitte das Datum der Gutschrift angeben." : "Укажите дату кредит-ноты."
               : "";
 
-  // Nothing the server would accept (QA D2-01): say why instead of offering
-  // the lines' remaining amounts.
   if (limit !== null && toCents(limit) <= 0) {
     return (
       <div className="rounded-lg border border-dashed border-border px-3 py-3 text-sm text-muted-foreground">
@@ -337,8 +322,6 @@ export function CreditNoteForm({
               .replace("{gross}", money(preview.gross))
           ) : null}
           {missingHint ? (
-            // What is still missing is a hint, not an error, until the user
-            // acted (QA3 B S3: red before any input).
             <span className={cn("block", showError ? "text-rose-700" : "text-muted-foreground")} data-testid="credit-note-missing-hint">{missingHint}</span>
           ) : null}
         </div>
@@ -355,7 +338,6 @@ export function CreditNoteForm({
   );
 }
 
-/** Credited lines and VAT per rate of a recorded credit note. */
 export function CreditNoteLinesSummary({
   credit,
   currency,
@@ -363,7 +345,6 @@ export function CreditNoteLinesSummary({
 }: {
   credit: InvoiceCreditNoteTransaction;
   currency: string;
-  /** The credited invoice's lines: a line credited in full is no «частично». */
   invoiceLines?: ReadonlyArray<{ line_gross: string }> | null;
 }) {
   const { t } = useLang();

@@ -85,14 +85,10 @@ describe("appointment role contracts", () => {
     ] as const) {
       expect(teamContext[flag], flag).toBe(false);
     }
-    // Reviewing the team's interpreter reports is the point of the team context.
     expect(teamContext.canViewReport).toBe(true);
     expect(teamContext.canApproveReport).toBe(true);
     expect(teamContext.canRejectReport).toBe(true);
 
-    // The team lead plans the team: where the server grants it, booking
-    // another interpreter stays while every other change is withheld (owner
-    // decision 2026-11-10).
     const teamPlanning = appointmentRecordPermissions(teamlead, {
       is_blocked: false,
       can_edit: false,
@@ -102,7 +98,6 @@ describe("appointment role contracts", () => {
     expect(teamPlanning.canEditSchedule).toBe(false);
     expect(teamPlanning.canManageStatus).toBe(false);
     expect(teamPlanning.canDelete).toBe(false);
-    // A role without the capability gains nothing from the flag.
     expect(
       appointmentRecordPermissions(appointmentPermissions("interpreter"), {
         can_edit: false,
@@ -110,12 +105,10 @@ describe("appointment role contracts", () => {
       }).canAssignInterpreter,
     ).toBe(false);
 
-    // Own patients (or an older payload without the flag) keep the role's actions.
     expect(appointmentRecordPermissions(teamlead, { can_edit: true })).toEqual(teamlead);
     expect(appointmentRecordPermissions(teamlead, { is_blocked: false })).toEqual(teamlead);
     expect(appointmentRecordPermissions(teamlead, null)).toEqual(teamlead);
 
-    // A blocked medical slot stays blocked for the concierge.
     const concierge = appointmentPermissions("concierge");
     expect(
       appointmentRecordPermissions(concierge, { is_blocked: true, can_edit: false }),
@@ -144,7 +137,6 @@ describe("appointment role contracts", () => {
     const cancelled = appointmentRecordPermissions(manager, { can_edit: true, status: "cancelled" });
     expect(cancelled.canManageReminders).toBe(false);
     expect(cancelled.canViewReminders).toBe(true);
-    // Completed visits still take follow-up reminders.
     expect(
       appointmentRecordPermissions(manager, { can_edit: true, status: "completed" })
         .canManageReminders,
@@ -205,8 +197,6 @@ describe("appointment role contracts", () => {
     const itAdmin = appointmentPermissions("it_admin");
     expect(getRequiredAppointmentDetailResourceGroups("services", false, itAdmin)).toEqual([]);
 
-    // Coordinators load the checklist on overview too so the header completion
-    // button knows about open checklist items immediately.
     const manager = appointmentPermissions("patient_manager");
     expect(getRequiredAppointmentDetailResourceGroups("overview", false, manager)).toContain(
       "checklist",
@@ -276,8 +266,6 @@ describe("appointment report actions", () => {
       canResubmitRejectedReport: true,
       showReportReviewActions: false,
     });
-    // A rejected report authored by a previous interpreter does not count as
-    // the newly assigned interpreter's own resubmission.
     expect(
       appointmentReportActions({
         permissions,
@@ -290,8 +278,6 @@ describe("appointment report actions", () => {
       canResubmitRejectedReport: false,
       showReportReviewActions: false,
     });
-    // Assigned interpreter can edit their own pending report, but not after approval
-    // and not a pending report submitted by someone else.
     expect(
       appointmentReportActions({
         permissions,
@@ -348,7 +334,6 @@ describe("appointment report actions", () => {
       }).canSubmitInterpreterReport,
     ).toBe(false);
 
-    // A team lead or CEO booked as the interpreter reports their visit too.
     for (const role of ["teamlead_interpreter", "ceo"] as const) {
       expect(
         appointmentReportActions({

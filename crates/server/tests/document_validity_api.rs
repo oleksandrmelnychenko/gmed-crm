@@ -1,7 +1,3 @@
-//! Optional validity date of a document, «Действует до» / «Gültig bis»
-//! (owner decision 2026-11-15): prefill, staff edit with audit, list filter,
-//! status in the API and the once-per-stage notices of the daily job.
-
 use crate::support;
 
 use axum::body::Body;
@@ -122,8 +118,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     .unwrap();
     let today = gmed_server::app_time::today();
 
-    // Prefill: an identity document gets the recorded validity of the
-    // patient's passport; any other document stays untracked.
     let passport_until = today + Duration::days(10);
     sqlx::query("UPDATE patients SET passport_expiry = $2 WHERE id = $1")
         .bind(patient_id)
@@ -136,7 +130,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     assert_eq!(valid_until(&pool, passport).await, Some(passport_until));
     assert_eq!(valid_until(&pool, other).await, None);
 
-    // The API derives the status; an untracked document has none.
     let (status, detail) = json_request(
         &ctx.app,
         "GET",
@@ -159,7 +152,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     assert!(untracked["valid_until"].is_null());
     assert!(untracked["validity_status"].is_null());
 
-    // Staff set a passed date on the other document, audited with before/after.
     let expired_on = today - Duration::days(3);
     let (status, body) = json_request(
         &ctx.app,
@@ -189,8 +181,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     })
     .await;
 
-    // A signed Kostenvoranschlag with the same passed date is an accepted
-    // offer: neither the filter nor the daily job tracks it (QA 2026-12-08 T1-12).
     let signed_estimate = seed_document(&pool, ctx.admin_id, patient_id, "other").await;
     sqlx::query(
         r#"UPDATE documents
@@ -203,7 +193,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     .await
     .unwrap();
 
-    // The list filter.
     let (status, expired) = json_request(
         &ctx.app,
         "GET",
@@ -239,7 +228,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // The patient card list carries the status too.
     let (status, card) = json_request(
         &ctx.app,
         "GET",
@@ -256,7 +244,6 @@ async fn document_validity_prefill_edit_filter_and_notices() {
             .any(|item| item["id"] == other.to_string() && item["validity_status"] == "expired")
     );
 
-    // The daily job: the assigned manager hears once per document and stage.
     let report = gmed_server::services::document_validity::run_on(&ctx.state, today)
         .await
         .unwrap();
@@ -282,13 +269,11 @@ async fn document_validity_prefill_edit_filter_and_notices() {
         .await
         .unwrap();
     assert_eq!(again.documents, 0, "a second run sends nothing");
-    // On the last day the expiring document gets its second notice.
     let last_day = gmed_server::services::document_validity::run_on(&ctx.state, passport_until)
         .await
         .unwrap();
     assert_eq!(last_day.documents, 1);
 
-    // Clearing the date stops the tracking.
     let (status, _) = json_request(
         &ctx.app,
         "POST",

@@ -2,11 +2,6 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 
-/**
- * A refused signature action ("Подтвердить подпись") of one document row and,
- * when the refusal names a place to fix it (the risk assessment, a person's
- * identity document data), the way there.
- */
 export type WizardDocumentRowErrorState = {
   documentId: string;
   text: string;
@@ -15,11 +10,6 @@ export type WizardDocumentRowErrorState = {
 
 const WizardDocumentRowErrorContext = createContext<WizardDocumentRowErrorState>(null);
 
-/**
- * Carries the refusal of the last signature action to the document row whose
- * button was pressed (DEV 2026-10-19: the refusal of one parent's GwG sheet
- * appeared at the bottom of the documents step, under "Оценка риска").
- */
 export function WizardDocumentRowErrorProvider({
   value,
   children,
@@ -30,7 +20,6 @@ export function WizardDocumentRowErrorProvider({
   return <WizardDocumentRowErrorContext.Provider value={value}>{children}</WizardDocumentRowErrorContext.Provider>;
 }
 
-/** The refusal of this document's signature action, right under its row; nothing otherwise. */
 export function WizardDocumentRowError({ documentId }: { documentId: string }) {
   const error = useContext(WizardDocumentRowErrorContext);
   if (!error || error.documentId !== documentId) return null;

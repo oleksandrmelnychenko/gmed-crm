@@ -5,10 +5,6 @@ import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { openDetachedDocument, type DetachedDocumentRef } from "./detached-document-store";
 
-/**
- * «Открепить окно»: the document moves to the movable window over the whole
- * screen; `onDetached` closes the preview it came from.
- */
 export function DetachDocumentButton({
   documentId,
   title,
@@ -28,7 +24,6 @@ export function DetachDocumentButton({
 }) {
   const { lang } = useLang();
   const user = useOptionalAuthUser();
-  // The window lives in the staff app only; patient and lead cabinets have none.
   if (user?.role === "patient") return null;
   const label = lang === "de" ? "Fenster lösen" : "Открепить окно";
   return (

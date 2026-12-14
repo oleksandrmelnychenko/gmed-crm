@@ -3,26 +3,20 @@ import type { LeadIdentityDocument, LeadPortalIntake, LeadRepresentative } from 
 import { representativeName, representativeRoleLabel } from "./lead-gwg-statements";
 import type { Tx } from "./lead-payer";
 
-/** One identity copy (or proof of authority) as the lead detail lists it. */
 export type IdentityDocumentFile = {
   id: string;
   file_name: string;
   uploaded_at: string | null;
-  /** Staff took the file over (the lead's and a representative's) or reviewed it (the payer's). */
   reviewed: boolean;
-  /** Who uploaded it: the cabinet (the lead or a parent), staff in the wizard, the payer through the own link. */
   origin: "cabinet" | "staff" | "payer_link";
 };
 
-/** The identity copies of one person: the lead, a representative, the payer. */
 export type IdentityDocumentGroup = {
   key: string;
   kind: "patient" | "representative" | "payer";
   title: string;
-  /** The role of a representative (mother, agent, …); empty otherwise. */
   subtitle: string;
   files: IdentityDocumentFile[];
-  /** A representative's proofs of authority (power of attorney, custody order, …). */
   authority: IdentityDocumentFile[];
 };
 
@@ -50,14 +44,6 @@ function representativeTitle(person: LeadRepresentative, tx: Tx): string {
   return representativeName(person) || representativeRoleLabel(person, tx);
 }
 
-/**
- * The identity copies of the lead and of everyone around the request, as the
- * lead detail lists them for every role the server sends them to (owner
- * decision 2026-10-24: Sales opens the identity scans it uploads; QA A-2 /
- * C-10: Sales had no way to them). The lead's own group comes first and
- * always, also empty; a representative's group comes with the person; the
- * payer's group only with a file of the payer's own link.
- */
 export function identityDocumentGroups(
   intake: LeadPortalIntake | null,
   payer: StaffPayerQuestionnaire | null | undefined,
@@ -68,8 +54,6 @@ export function identityDocumentGroups(
     kind: "patient",
     title: tx("Пациент", "Patient"),
     subtitle: "",
-    // The cabinet's copies and the ones staff uploaded in the wizard (QA
-    // 2026-11-11, B-21: Sales saw none of the latter).
     files: [
       ...(intake?.identity_documents ?? []),
       ...(intake?.staff_identity_documents ?? []).filter(
@@ -106,12 +90,10 @@ export function identityDocumentGroups(
   return groups;
 }
 
-/** How many files the groups hold, for the section's count. */
 export function identityDocumentCount(groups: readonly IdentityDocumentGroup[]): number {
   return groups.reduce((total, group) => total + group.files.length + group.authority.length, 0);
 }
 
-/** Who uploaded the file, in words. */
 export function identityDocumentOriginLabel(origin: IdentityDocumentFile["origin"], tx: Tx): string {
   switch (origin) {
     case "staff":

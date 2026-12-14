@@ -52,16 +52,6 @@ const ICONS = {
   missing: Clock3,
 } satisfies Record<LegalStatusEvidenceState, unknown>;
 
-/**
- * DSGVO consent or the confidentiality release in the "Правовой статус"
- * checklist of the patient card: read-only, its state comes from the signed
- * document (owner decision 2026-10-12). Staff who may edit the card get the
- * paper-signature flow for the newest unsigned document of the kind, or the
- * generator for its template when there is none. An item ticked by hand
- * before is flagged ("Отмечено вручную, подписанный документ отсутствует"); a
- * consent the patient revoked shows the day and that new orders wait for a
- * newly signed consent.
- */
 export function LegalStatusDocumentItem({
   kind,
   label,
@@ -75,7 +65,6 @@ export function LegalStatusDocumentItem({
   label: string;
   evidence: LegalStatusEvidenceItem;
   lang: Lang;
-  /** CEO or Patient Manager with edit rights on the card. */
   canAct: boolean;
   onCreateDocument: (templateId: string) => void;
   onSigned: () => void;

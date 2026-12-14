@@ -62,7 +62,6 @@ type PatientContractsTabProps = {
   statusLabel: StatusLabelFn;
   formatDate: DateFormatter;
   formatDateTime: DateTimeFormatter;
-  /** Reloads the patient's contracts after a termination. */
   onContractTerminated: () => void;
 };
 

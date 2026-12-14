@@ -4,17 +4,8 @@ use std::time::Duration;
 
 pub type DbPool = sqlx::PgPool;
 
-/// GMed works in German time only. Every session uses this zone so that
-/// `CURRENT_DATE`, `timestamptz::date`, `date_trunc` and naive appointment
-/// times compared with `now()` follow the German calendar day, not the
-/// server's UTC day. Stored `timestamptz` values are unaffected.
 pub const SESSION_TIME_ZONE: &str = "Europe/Berlin";
 
-/// Pool options that apply the GMed session settings to every connection.
-///
-/// The zone is set after connecting: sqlx sends `TimeZone=UTC` in the startup
-/// packet and PostgreSQL applies it after the `options` string, so a
-/// `-c TimeZone=…` connect option never takes effect.
 pub fn pool_options() -> PgPoolOptions {
     PgPoolOptions::new().after_connect(|connection, _meta| {
         Box::pin(async move {

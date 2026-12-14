@@ -44,10 +44,7 @@ export function AppointmentCalendarQuickActionsMenu({
 }: AppointmentCalendarQuickActionsMenuProps) {
   const { appointmentText } = useAppointmentLabels();
   const completionTooEarly = isAppointmentCompletionTooEarly(appointmentLastDay(item));
-  // A cancelled or completed visit is closed: confirming or completing it is
-  // refused by the server, so the menu does not offer it (release QA C S3-6).
   const closed = item.status === "cancelled" || item.status === "completed";
-  // A scope other than "single" exists only for a series.
   const cancelScope: AppointmentRecurringActionScope = item.recurrence_frequency
     ? activeScope
     : "single";
@@ -137,8 +134,6 @@ export function AppointmentCalendarQuickActionsMenu({
             <LoaderCircle className="size-4 animate-spin" />
           ) : null}
         </button>}
-        {/* A single appointment can be cancelled too (it stays, as
-            "cancelled"); closed occurrences only offer following/series cancel. */}
         {!closed || (Boolean(item.recurrence_frequency) && activeScope !== "single") ? (
           <button
             type="button"

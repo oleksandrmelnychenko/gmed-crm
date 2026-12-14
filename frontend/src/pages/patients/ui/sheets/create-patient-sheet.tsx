@@ -51,12 +51,7 @@ type CreatePatientSheetState = {
   form: PatientFormState;
   busy: boolean;
   error: string;
-  /** Field errors show after the first create attempt and then follow the input. */
   validationAttempted: boolean;
-  /**
-   * Patients on file with the same name and birth date (QA T6-03): the next
-   * create confirms the new patient; any change of the form asks again.
-   */
   duplicates: PossibleDuplicatePatient[];
 };
 
@@ -78,7 +73,6 @@ function newPatientValidationMessages(
   };
 }
 
-/** The checks of the form as the patient would be saved. */
 function newPatientFieldErrors(form: PatientFormState, dictionary: PatientsDictionary, lang: string) {
   const age = computeAge(form.birthDate);
   const isMinor = age !== null && age < 18;
@@ -148,8 +142,6 @@ function CreatePatientSheet({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    // The app's own checks and messages (the form has `noValidate`): the
-    // browser's bubble spoke the browser's language, not the app's.
     const formElement = event.currentTarget;
     if (Object.keys(newPatientFieldErrors(form, dictionary, lang)).length > 0) {
       dispatchSheetState({
@@ -184,7 +176,6 @@ function CreatePatientSheet({
         notes: toOptional(contact.notes),
         ...patientTrustedContactIdentityPayload(contact),
       }));
-      // Several citizenships; `nationality` keeps the first one (list column, filter, documents).
       const citizenships = normalizeCitizenships(form.citizenships);
       const created = await createPatient({
         title: toOptional(form.title),

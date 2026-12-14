@@ -6,11 +6,6 @@ import type { PreviousRequest } from "../model/use-previous-requests";
 
 const COLLAPSED_COUNT = 3;
 
-/**
- * Earlier reasons of a returning patient above the reason field. "Take" copies
- * the text into the field; the manager still confirms or edits it, so every
- * request keeps its own documented reason.
- */
 export function PreviousRequestsPanel({ requests, currentConcern, tx, specialtyLabel, onUse }: {
   requests: PreviousRequest[];
   currentConcern: string;
@@ -34,7 +29,6 @@ export function PreviousRequestsPanel({ requests, currentConcern, tx, specialtyL
           const period = request.date_from || request.date_to
             ? `${formatIntakeDate(request.date_from)} – ${formatIntakeDate(request.date_to)}`
             : null;
-          // "Заказ A-20260301-0001": the bare number reads like an internal code.
           const meta = [
             formatIntakeDate(request.created_at),
             request.order_number ? `${tx("Заказ", "Auftrag")} ${request.order_number}` : null,

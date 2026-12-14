@@ -47,7 +47,6 @@ import { OrderOutdatedDocuments } from "./order-outdated-documents";
 
 type FigureTone = "default" | "muted" | "warning" | "error";
 
-/** «Анна Шмидт» → «АШ», as the patient card's circle. */
 function initialsOf(name: string): string {
   return name
     .split(/\s+/)
@@ -62,11 +61,6 @@ function sameAmount(left: unknown, right: number): boolean {
   return Number.isFinite(value) && Math.abs(value - right) < 0.005;
 }
 
-/**
- * The contract budget as header figures: «По договору» and «Запланировано»
- * (each left out when it equals the order sum shown beside it) and «Остаток»
- * or «Превышение». A rest of 0 is the plan matching the contract: neutral.
- */
 function orderBudgetFigures(
   budget: OrderBudget | null,
   orderTotal: unknown,
@@ -91,7 +85,6 @@ function orderBudgetFigures(
   }
   const money = (value: number) => formatMoneyLabel(value, state.currency);
   const items: Array<{ key: string; label: string; value: string; tone: FigureTone; money?: boolean }> = [];
-  // Each amount once: a contract or plan equal to the order sum beside it is not repeated.
   if (!sameAmount(orderTotal, state.contract)) {
     items.push({ key: "contract", label: de ? "Laut Vertrag" : "По договору", value: money(state.contract), tone: "default", money: true });
   }
@@ -170,7 +163,6 @@ export type OrderCommandHeaderProps = {
   onAdvancePhase: () => void;
   onOrderStatusChange: (status: OrderStatus) => void;
   onOpenSection: (section: OrderSectionKey, sub?: string) => void;
-  /** Opens «Что нужно сделать»: the phases and the open items live only there. */
   onOpenNextSteps: () => void;
   onDocumentsChanged: () => void;
 };
@@ -233,7 +225,6 @@ export function OrderCommandHeader({
   const subjectInitials = initialsOf(detailSubjectName);
   const budgetFigures = readsOnlyOrderPart ? null : orderBudgetFigures(budget, orderDetail.total_estimated, lang);
   const accentStatus = orderDetail.status === "paused" || orderDetail.status === "cancelled";
-  // Who paused, completed or cancelled the order, when, and the pause reason (QA T2-33).
   const statusChange = currentStatusChange(orderDetail.status, orderDetail.lifecycle?.status_history);
 
   return (
@@ -454,8 +445,6 @@ export function OrderCommandHeader({
               ) : (
                 <>
                   {orderNextStepBlocked ? (
-                    // The open items themselves are listed once, in «Что нужно
-                    // сделать» (owner 2026-12-10, QA T8-28): this opens it.
                     <button
                       type="button"
                       data-testid="order-next-steps-open"

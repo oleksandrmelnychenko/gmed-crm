@@ -14,7 +14,6 @@ import {
 import { useLang } from "@/lib/i18n";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 
-/** Staff UI (de/ru) and lead cabinet (de/ru/uk/en); anything else reads as Russian. */
 export type IdleWarningLang = "de" | "ru" | "uk" | "en" | string;
 
 type IdleWarningText = {
@@ -25,7 +24,6 @@ type IdleWarningText = {
   signOut: string;
 };
 
-/** The texts of the dialog (owner wording 2026-10-26). */
 export function idleWarningText(lang: IdleWarningLang): IdleWarningText {
   switch (lang) {
     case "de":
@@ -64,18 +62,12 @@ export function idleWarningText(lang: IdleWarningLang): IdleWarningText {
   }
 }
 
-/** Remaining time as m:ss, never below 0:00. */
 export function formatIdleCountdown(remainingMs: number): string {
   const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/**
- * "Are you still there?" two minutes before the idle sign-out, with a
- * countdown. Closing it any other way than "sign out" counts as continuing.
- */
 export function IdleWarningDialog({ deadline, lang, onStay, onSignOut }: {
-  /** The sign-out moment; null hides the dialog. */
   deadline: number | null;
   lang: IdleWarningLang;
   onStay: () => void;
@@ -114,10 +106,6 @@ export function IdleWarningDialog({ deadline, lang, onStay, onSignOut }: {
   );
 }
 
-/**
- * The dialog for the signed-in `user`: the lead cabinet speaks its own
- * language (DE, EN, UA, RU), everyone else the console language (DE, RU).
- */
 export function SessionIdleWarning({ user, ...props }: {
   user: { id?: string | null; role?: string | null; portal_mode?: string | null; preferred_language?: string | null };
   deadline: number | null;
@@ -126,7 +114,6 @@ export function SessionIdleWarning({ user, ...props }: {
 }) {
   const { lang } = useLang();
   const cabinetLang = useLeadCabinetLang(user, lang);
-  // Not `isLeadPortalUser`: staff-route-access → permissions → auth would close an import cycle.
   const leadCabinet = user.role === "patient" && user.portal_mode === "lead";
   return <IdleWarningDialog {...props} lang={leadCabinet ? cabinetLang : lang} />;
 }

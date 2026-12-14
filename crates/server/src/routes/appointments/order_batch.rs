@@ -1,19 +1,3 @@
-//! Several visits of one order planned on the day-and-hour grid (planning
-//! stage 6, owner request 2026-11-13): the planner lays the order's doctors
-//! out on the grid and creates every visit in one action.
-//!
-//! `POST /orders/{id}/appointments/batch` runs the checks of
-//! `POST /appointments` for every item plus the overlaps inside the batch,
-//! all in one transaction: either every visit is created or none is. With
-//! `dry_run` nothing is written and the answer lists what would be refused,
-//! so the grid shows the conflicts before saving. Each created visit gets its
-//! own audit row in the transaction; an interpreter gets one notification for
-//! the batch.
-//!
-//! `GET /orders/{id}/appointments/busy` lists the time the grid shows as
-//! taken: the patient's other visits, the chosen doctors' and the chosen
-//! interpreters' bookings. A booking of another patient carries no title.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::{
@@ -42,10 +26,7 @@ use crate::services::interpreter_booking_links as booking_links;
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// A planning grid holds a visit day or a short trip; the cap keeps one
-/// request (and its locks) bounded.
 const MAX_BATCH_ITEMS: usize = 60;
-/// The grid shows a few days at a time; a month is the most one call reads.
 const MAX_BUSY_RANGE_DAYS: i64 = 31;
 
 const PLANNER_ROLES: &[Role] = &[Role::Ceo, Role::PatientManager];
@@ -58,22 +39,16 @@ pub(super) struct BatchVisit {
     additional_doctors: Option<Vec<super::AdditionalAppointmentDoctorInput>>,
     title: String,
     date: String,
-    /// The day the visit ends when that is later than `date`.
     end_date: Option<String>,
-    /// Required unless `all_day`.
     time_start: Option<String>,
     time_end: Option<String>,
-    /// «Весь день» (owner 2026-12-10): no times, as in `POST /appointments`.
     #[serde(default)]
     all_day: bool,
-    /// The visit's own mark; a chosen interpreter implies it.
     interpreter_needed: Option<bool>,
     interpreter_id: Option<Uuid>,
     location: Option<String>,
     notes: Option<String>,
-    /// «Текст для пациента»: the visit's line in the patient's plan.
     patient_plan_text: Option<String>,
-    /// «Примечание» printed under the day heading of the patient's plan.
     patient_preparation_note: Option<String>,
 }
 
@@ -84,13 +59,10 @@ pub(super) struct CreateOrderAppointments {
     items: Vec<BatchVisit>,
 }
 
-/// One visit after its own checks: what the overlap checks and the insert use.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PlannedSlot {
     pub(super) date: chrono::NaiveDate,
-    /// `None` for a visit that ends on its first day.
     pub(super) end_date: Option<chrono::NaiveDate>,
-    /// `None` (both) for an all-day visit.
     pub(super) time_start: Option<chrono::NaiveTime>,
     pub(super) time_end: Option<chrono::NaiveTime>,
     pub(super) all_day: bool,
@@ -105,10 +77,6 @@ impl PlannedSlot {
     }
 }
 
-/// Two visits of the batch that overlap, and who would be in two places:
-/// the patient (every visit is the order patient's) unless one of them is an
-/// all-day visit, the frame of the others (as the shared overlap check), and
-/// the doctor or the interpreter when both visits name the same one.
 #[derive(Debug, PartialEq)]
 pub(super) struct BatchOverlap {
     pub(super) first: usize,
@@ -146,7 +114,6 @@ pub(super) fn batch_overlaps(slots: &[PlannedSlot]) -> Vec<BatchOverlap> {
     found
 }
 
-/// One notification per interpreter for the whole batch.
 fn interpreter_notice_targets(created: &[(Uuid, PlannedSlot)]) -> Vec<BookingNoticeTarget> {
     super::order_interpreters::one_notice_per_interpreter_for_batch(
         created
@@ -160,7 +127,6 @@ fn interpreter_notice_targets(created: &[(Uuid, PlannedSlot)]) -> Vec<BookingNot
     )
 }
 
-/// A text field as stored: trimmed, empty is none.
 fn trimmed(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|text| !text.is_empty())
 }
@@ -169,8 +135,6 @@ fn failure(index: usize, code: &str, message: &str) -> serde_json::Value {
     serde_json::json!({ "index": index, "code": code, "message": message })
 }
 
-/// The refusal of a shared check as one entry of the failure list, keeping
-/// its message and details (e.g. the conflicting booking).
 async fn failure_from_response(
     index: usize,
     code: &str,
@@ -192,9 +156,6 @@ async fn failure_from_response(
     body
 }
 
-/// A coded refusal of a shared rule (`{ error: code, message }`) as one
-/// entry of the failure list, its code kept, so the batch answers as
-/// `POST /appointments` does.
 async fn coded_failure(index: usize, response: axum::response::Response) -> serde_json::Value {
     let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
         .await
@@ -208,8 +169,6 @@ async fn coded_failure(index: usize, response: axum::response::Response) -> serd
     )
 }
 
-/// The answer when something is refused: a dry run reports it as a plan that
-/// cannot be saved yet, a real run refuses with nothing written.
 fn refused(
     dry_run: bool,
     status: StatusCode,
@@ -229,8 +188,6 @@ fn refused(
     )
 }
 
-/// The order's patient, or the refusal: an unknown order is 404, an order of
-/// a lead (no patient yet) cannot hold visits.
 async fn load_order_patient(
     state: &AppState,
     order_id: Uuid,
@@ -254,8 +211,6 @@ async fn load_order_patient(
     })
 }
 
-/// Whether `interpreter_id` is an active CEO who stands in the order's saved
-/// visit draft as the interpreter.
 async fn ceo_in_order_visit_drafts(
     state: &AppState,
     order_id: Uuid,
@@ -282,13 +237,6 @@ async fn ceo_in_order_visit_drafts(
     })
 }
 
-/// `POST /orders/{id}/appointments/batch`
-/// `{ "dry_run": bool, "items": [{ provider_id, doctor_id?, title, date,
-///    time_start, time_end, interpreter_needed?, interpreter_id?, location?, notes? }] }`
-///
-/// 201 `{ created: [{ index, id }] }`; a dry run answers 200 `{ ok, failures }`.
-/// Otherwise all or nothing: 422 lists invalid items, 409 lists conflicts
-/// (inside the batch or with existing bookings), each by its `index`.
 pub(super) async fn create_order_appointments(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -319,7 +267,6 @@ pub(super) async fn create_order_appointments(
     if let Err(resp) = ensure_patient_change_access(&state, &auth, patient_id).await {
         return resp;
     }
-    // Art. 18 DSGVO: a restricted patient gets no new appointments.
     if let Err(resp) = crate::routes::patients::ensure_patient_processing_allows(
         &state,
         patient_id,
@@ -338,7 +285,6 @@ pub(super) async fn create_order_appointments(
         return resp;
     }
 
-    // The checks of a single visit, item by item.
     let mut failures = Vec::new();
     let mut slots = Vec::with_capacity(body.items.len());
     let mut interpreters_ok: HashMap<Uuid, bool> = HashMap::new();
@@ -367,7 +313,6 @@ pub(super) async fn create_order_appointments(
             failures.push(coded_failure(index, resp).await);
             continue;
         }
-        // A grid visit has its times, unless it takes its days whole.
         if !item.all_day && (time_start.is_none() || time_end.is_none()) {
             failures.push(failure(
                 index,
@@ -457,9 +402,6 @@ pub(super) async fn create_order_appointments(
                         .await
                     {
                         Ok(Some(_)) => true,
-                        // The CEO laid themselves into the order's draft
-                        // (`visit_drafts`, which keeps them for the next
-                        // planner): the visits made from it keep them too.
                         Ok(None) => {
                             match ceo_in_order_visit_drafts(&state, order_id, interpreter_id).await
                             {
@@ -497,8 +439,6 @@ pub(super) async fn create_order_appointments(
             },
         ));
     }
-    // A provider refused for one item is refused for its twins too — only when
-    // the provider/doctor pair itself failed validation (not title or interpreter errors).
     let mut seen_failed: HashSet<usize> = failures
         .iter()
         .filter_map(|entry| entry["index"].as_u64().map(|value| value as usize))
@@ -609,8 +549,6 @@ pub(super) async fn create_order_appointments(
         } else {
             item.interpreter_needed
         };
-        // A visit of an order waits for the plan's release to the portal
-        // (owner decision 2026-11-02), as in `POST /appointments`.
         let inserted = sqlx::query(
             "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note, end_date, all_day)
              VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18,$19,$20)",
@@ -619,7 +557,6 @@ pub(super) async fn create_order_appointments(
         .bind(patient_id)
         .bind(item.provider_id)
         .bind(item.doctor_id)
-        // As in `POST /appointments`: a planner (CEO, PM) sets no owner.
         .bind(Option::<Uuid>::None)
         .bind(slot.interpreter_id)
         .bind(order_id)
@@ -719,7 +656,6 @@ pub(super) async fn create_order_appointments(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    // The order's grid draft (saved while it was a lead's order) is now visits.
     if let Err(e) = sqlx::query("DELETE FROM order_visit_drafts WHERE order_id = $1")
         .bind(order_id)
         .execute(&mut *tx)
@@ -772,7 +708,6 @@ pub(super) async fn create_order_appointments(
 pub(super) struct BusyQuery {
     from: String,
     to: String,
-    /// Comma-separated ids.
     doctor_ids: Option<String>,
     interpreter_ids: Option<String>,
 }
@@ -786,7 +721,6 @@ fn parse_id_list(raw: Option<&str>) -> Result<Vec<Uuid>, &'static str> {
         .collect()
 }
 
-/// `GET /orders/{id}/appointments/busy?from=YYYY-MM-DD&to=YYYY-MM-DD&doctor_ids=..&interpreter_ids=..`
 pub(super) async fn list_order_busy_time(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -815,8 +749,6 @@ pub(super) async fn list_order_busy_time(
         (Ok(doctors), Ok(interpreters)) => (doctors, interpreters),
         _ => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid id list"),
     };
-    // A lead's order has no patient yet: its draft grid still sees the
-    // doctors' and interpreters' taken time.
     let patient_id = match load_order_patient(&state, order_id).await {
         Ok(value) => Some(value),
         Err(resp) if resp.status() == StatusCode::CONFLICT => None,
@@ -943,16 +875,11 @@ pub(super) async fn list_order_busy_time(
                 "time_start": time("time_start"),
                 "time_end": time("time_end"),
                 "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default(),
-                // A stay does not hold the patient's time: the grid shows it
-                // above the day, not as taken hours.
                 "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
                 "scopes": scopes,
                 "doctor_id": matching_doctor_ids.first().copied(),
                 "doctor_ids": matching_doctor_ids,
                 "interpreter_id": if scopes.contains(&"interpreter") { interpreter_id } else { None },
-                // Another patient's booking shows as taken time only; the
-                // patient's own visit is named so the planner sees what a
-                // new visit would clash with.
                 "title": if own { row.try_get::<String, _>("title").ok() } else { None },
                 "doctor_name": if own { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() } else { None },
                 "provider_name": if own { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() } else { None },

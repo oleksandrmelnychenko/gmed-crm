@@ -14,8 +14,6 @@ import {
 
 export type Step1FillMode = "staff" | "patient";
 
-/** A step-1 field whose current value the patient entered in the portal. */
-/** Who last entered the field in the client's form: the lead, a parent, or staff for the client. */
 export type PatientFieldMarker = { at: string | null; access_kind: "self" | "guardian" | "staff" | null };
 
 export type LeadPortalConsent = {
@@ -25,7 +23,6 @@ export type LeadPortalConsent = {
   revoked_at: string | null;
   version: string | null;
   access_kind: string | null;
-  /** How the client gave a consent staff recorded (owner 2026-10-29). */
   recorded_how?: string | null;
   recorded_note?: string | null;
 };
@@ -38,7 +35,6 @@ export type LeadPortalUpload = {
   consent_given_at: string | null;
   consent_revoked_at: string | null;
   consent_version: string | null;
-  /** Added to the sent request («Dokumente nachreichen», owner 2026-10-26). */
   added_after_submit?: boolean;
 };
 
@@ -54,7 +50,6 @@ export type LeadGuardianLink = {
   created_at: string | null;
   revoked_at: string | null;
   revoked_reason: string | null;
-  /** Open «Passwort vergessen?» request of the parent's login. */
   access_requested_at?: string | null;
 };
 
@@ -64,37 +59,22 @@ export type LeadGuardianCandidate = {
   relation: string | null;
   email: string | null;
   access_id: string | null;
-  /**
-   * False for a parent who does not represent the child under the stated custody (one parent
-   * alone, a Vormund): the server refuses an access for him (QA 2026-11-30, B-1). Absent on an
-   * older server.
-   */
   represents?: boolean;
 };
 
-/**
- * The lead's own GwG statements from the cabinet (place of birth, identity
- * document, PEP, …). Staff read them; they do not edit them.
- */
 export type LeadGwgIdentification = {
-  /** `mr`, `ms` or `none`. */
   salutation: string | null;
   former_names: string | null;
   birth_place: string | null;
-  /** ISO 3166-1 alpha-2, like every country below. */
   birth_country: string | null;
   habitual_residence_country: string | null;
-  /** Subset of `email`, `phone`, `messenger`. */
   contact_channels: string[];
-  /** `passport`, `id_card` or `residence_permit`. */
   id_document_type: string | null;
   id_document_number: string | null;
   id_issuing_authority: string | null;
   id_issuing_country: string | null;
-  /** Calendar dates, `YYYY-MM-DD`. */
   id_issued_on: string | null;
   id_valid_until: string | null;
-  /** Yes/no answers: null while the lead has not answered. */
   pep_self: boolean | null;
   pep_self_details: string | null;
   pep_related: boolean | null;
@@ -104,43 +84,27 @@ export type LeadGwgIdentification = {
   sanctions_links: boolean | null;
   sanctions_links_details: string | null;
   payment_background: string | null;
-  /** Set by the server when the lead sends the request with the confirmation. */
   declared_correct_at: string | null;
 } & LeadStaffIdDataMarks & LeadGwgFollowUpAnswers;
 
-/** A photo or scan of the identity document the lead uploaded in the cabinet. */
 export type LeadIdentityDocument = {
   id: string;
   file_name: string;
   uploaded_at: string | null;
   reviewed: boolean;
-  /** Staff uploaded it in the wizard (a representative's file); otherwise the cabinet did. */
   uploaded_by_staff?: boolean;
-  /** A parent who is a patient: the identity document of the patient record, referenced (DEV 2026-10-27). */
   from_patient_record?: boolean;
-  /** A repeat request: the parent's checked copy of the same valid document on an earlier request, referenced (owner 2026-11-13). */
   from_earlier_request?: boolean;
 };
 
-/** Who represents a minor; a request without an answer counts as `joint`. */
 export type LeadCustody = "joint" | "sole_parent" | "guardian";
 
 export const LEAD_CUSTODY_VALUES: readonly LeadCustody[] = ["joint", "sole_parent", "guardian"];
 
-/**
- * A person who acts for the lead: a legal representative of a minor (a
- * trusted contact with relation parent / guardian) or an adult's authorised
- * representative or legal guardian (Betreuer). `id` is the id of the trusted
- * contact. Name, date of birth, e-mail and phone are the contact's own values;
- * the rest is what was entered in the cabinet.
- */
 export type LeadRepresentative = {
   id: string;
-  /** `rep1`, `rep2`, `agent`, `guardian`, or null for a person on file the cabinet does not ask for. */
   slot: string | null;
-  /** `legal_representative`, `authorised_representative` or `legal_guardian`. */
   role: string;
-  /** The relation of the trusted contact: `parent`, `guardian`, `representative`, … */
   relation: string | null;
   first_name: string | null;
   last_name: string | null;
@@ -161,61 +125,32 @@ export type LeadRepresentative = {
   id_issuing_country: string | null;
   id_issued_on: string | null;
   id_valid_until: string | null;
-  /** Photos or scans of this person's identity document. */
   identity_documents: LeadIdentityDocument[];
-  /** Proofs of the authority to represent (power of attorney, custody order, …). */
   authority_documents: LeadIdentityDocument[];
-  /** The person has an active login to the cabinet of this request. */
   has_login: boolean;
-  /** GwG data of this person were entered (a `lead_representatives` row exists). */
   has_data: boolean;
-  /** `portal` when the cabinet created the trusted contact, `staff` when it existed. */
   contact_origin: string | null;
-  /** The document's data were typed in the cabinet and staff have not saved them yet (owner 2026-11-10). */
   id_data_typed_by_client?: boolean;
-  /**
-   * This person's OWN answers of block R (owner decision 2026-10-23: PEP and
-   * sanctions answers are per person); null while unanswered, absent on an
-   * older server.
-   */
   pep_self?: boolean | null;
   pep_related?: boolean | null;
   sanctions_links?: boolean | null;
 } & LeadStaffIdDataMarks;
 
-/** Who acts for the lead, as stated in the cabinet (and, for the custody, by staff). */
 export type LeadRepresentation = {
-  /** Adult: "does somebody act for you?"; null for a minor or while unanswered. */
   has_representative: boolean | null;
-  /** Adult: "are you under legal guardianship?"; null for a minor or while unanswered. */
   under_guardianship: boolean | null;
-  /** Minor: never null on the server (unanswered counts as `joint`); null for an adult. */
   custody: LeadCustody | null;
-  /** False while nobody stated the custody: `custody` is then only the default. */
   custody_stated: boolean;
   representatives: LeadRepresentative[];
 };
 
-/**
- * Who answers section 8 (payment route) of the form, as the server computes
- * it for the staff view: `patient` while the patient pays (the lead or a
- * parent answers in the cabinet), `payer` for any third party (the payer is
- * asked through an own link; the keys stay empty until then).
- */
 export type LeadPaymentRouteBy = "patient" | "payer";
 
-/**
- * What the server flags for a compliance check from the payment route:
- * cash, crypto, another method, or a payment through a third person or a
- * payment service provider. Shown amber; staff decide.
- */
 export const LEAD_COMPLIANCE_FLAGS = ["cash_payment", "crypto_payment", "other_method", "third_party_payment"] as const;
 
 export type LeadComplianceFlag = (typeof LEAD_COMPLIANCE_FLAGS)[number];
 
-/** A third-party invoice recipient as the lead named it (step 3, 2026-10-11). */
 export type LeadPortalRecipient = {
-  /** `person` or `organisation`; null while not chosen (or an older request's "another address"). */
   type: "person" | "organisation" | null;
   name: string | null;
   legal_form: string | null;
@@ -230,113 +165,58 @@ export type LeadPortalRecipient = {
   relationship_kind: string | null;
   relationship: string | null;
   payment_reason: string | null;
-  /** The minor's parent who receives the invoice (`invoice_recipient` `self`). */
   representative_id?: string | null;
 };
 
-/**
- * Sections 7 (invoice recipient) and 8 (payment route) of the GwG form as the
- * lead answered them in the cabinet, plus the two staff fields of the payer
- * declaration (USt-IdNr., Steuernummer) and the compliance flags the server
- * derives. Staff read the answers; they edit only the two staff fields, in
- * the payer section.
- */
 export type LeadPortalBilling = {
-  /** When the patient last changed the current invoice recipient. */
   recipient_updated_at?: string | null;
-  /**
-   * Step 3 of the cabinet (owner spec 2026-10-11), as the lead answered it:
-   * who receives the invoice (`self` or `third_party`), whether that
-   * recipient pays, and a third-party recipient's data. Absent on an older
-   * server; section 7 below is derived from them.
-   */
   invoice_recipient?: "self" | "third_party" | null;
   invoice_recipient_is_payer?: boolean | null;
   recipient?: LeadPortalRecipient | null;
-  /** `self`, `payer` or `other`; null while the lead has not answered. */
   invoice_to: InvoiceTo | null;
-  /** Name and address on the invoice; only with `other`. */
   invoice_name: string | null;
   invoice_address_supplement?: string | null;
   invoice_street: string | null;
   invoice_zip: string | null;
   invoice_city: string | null;
-  /** ISO 3166-1 alpha-2. */
   invoice_country: string | null;
-  /** E-mail for invoices; only with `self` or `other`. */
   invoice_email: string | null;
-  /** Staff fields of the payer declaration. */
   invoice_vat_id: string | null;
   invoice_tax_number: string | null;
   payment_route_by: LeadPaymentRouteBy;
-  /** `bank_transfer`, `card`, `cash`, `crypto` or `other`; null while unanswered. */
   payment_method: PaymentMethod | null;
-  /** Only with `other`. */
   payment_method_details: string | null;
-  /** ISO code; only with `bank_transfer` or `card`. */
   account_country: string | null;
   account_holder: string | null;
   bank_name: string | null;
-  /** Payment through a third person or a payment service provider; null while unanswered. */
   via_third_party: boolean | null;
   via_third_party_details: string | null;
-  /** Follow-up block C: person or payment service provider; absent on an older server. */
   via_third_party_kind?: "person" | "psp" | null;
-  /**
-   * Follow-up block C: the total the lead expects to pay, in EUR ("6000.00");
-   * null while not answered, absent on an older server.
-   */
   expected_total_eur?: string | null;
   compliance_flags: LeadComplianceFlag[];
 };
 
-/**
- * The payer's own link in short (contract phase 3a, 4.5): whether the payer
- * answers through a link or in a paying parent's cabinet, the state of the
- * newest link, when it went out, when the payer sent the answers, the check
- * level. Null on an older server and for a role that may not read the
- * statements.
- */
 export type LeadPortalPayerLink = {
   mode: "link" | "cabinet" | null;
-  /** `sent`, `opened`, `verified`, `submitted`, `expired`, `revoked`, `locked`; null without a link. */
   status: string | null;
   sent_at: string | null;
   submitted_at: string | null;
   check_level: number | null;
-  /** Staff entered the sent answers from the paper Selbstauskunft (owner 2026-10-30). */
   entered_by_staff?: boolean;
-  /** Staff saved the payer's payment route (it counts at once). */
   payment_route_by_staff?: boolean;
 };
 
-/** `GET /leads/{id}/portal-intake`: what the patient did in the portal. */
 export type LeadPortalIntake = {
-  /** Organisation details entered in the cabinet; hidden for roles without statement access. */
   payer_organisation?: { legal_form: string | null; register_number: string | null; contact_name: string | null } | null;
-  /** Read-only Anlage 1 choices made by the patient or representative. */
   consent_form?: LeadPortalConsentForm | null;
   disclosure?: LeadPortalDisclosure | null;
-  /** Stored independently of the optional consent to disclose to these people. */
   trusted_persons?: LeadPortalConsentRecipient[];
   lead_id: string;
   fill_mode: Step1FillMode;
-  /** Keys are lead columns: first_name, date_of_birth, street_address, … */
   patient_fields: Record<string, PatientFieldMarker>;
-  /** Who last entered each part of the client's form, keyed like the server's markers. */
   marker_kinds?: Record<string, string>;
-  /**
-   * The parts of the client's form (marker keys) the client saved after the
-   * last send and never sent (owner 2026-11-30, A-17); empty from an older server.
-   */
   unsent_changes?: string[];
-  /**
-   * Per part (marker key), the fields the client changed after the last send
-   * and never sent (A-17, field level); a part without an entry is known as a
-   * whole only.
-   */
   unsent_fields?: Record<string, string[]>;
-  /** "Who pays" as the patient stated it in the cabinet, while unchanged by staff. */
   patient_payer: PatientFieldMarker | null;
   progress: { filled: number; total: number; documents: number; submitted_at: string | null };
   submitted_at: string | null;
@@ -346,62 +226,25 @@ export type LeadPortalIntake = {
   uploads_hidden: boolean;
   guardians: { links: LeadGuardianLink[]; candidates: LeadGuardianCandidate[] };
   minor: boolean;
-  /**
-   * The lead's own login is closed while the minor's parents have access (QA 2026-10-12, A3-01): it
-   * reaches no request and gets no password; a corrected date of birth (18+) opens it again.
-   * False on an older server.
-   */
   own_login_closed: boolean;
   can_issue: boolean;
-  /** The caller may mark patient uploads as reviewed (leads.edit + medical access). */
   can_review_uploads: boolean;
-  /** The lead's own GwG statements; null when the server does not send them. */
   identification: LeadGwgIdentification | null;
-  /** Last change of these statements by the lead; null when nothing was entered. */
   identification_updated_at: string | null;
-  /** Who last saved the statements: the client (`self`) or staff for the client. */
   identification_updated_by?: "self" | "staff" | null;
-  /** The caller's role may not read the statements; they come empty then. */
   identification_hidden: boolean;
   identity_documents: LeadIdentityDocument[];
-  /**
-   * The lead's identity copies staff uploaded in the wizard (no cabinet
-   * upload row); empty from an older server (QA 2026-11-11, B-21).
-   */
   staff_identity_documents?: LeadIdentityDocument[];
-  /**
-   * Who acts for the lead; null when the server does not send it (an older
-   * backend, or a role that may not read the payer block).
-   */
   representation: LeadRepresentation | null;
-  /** Last change of the representation by the lead or a parent; null when nothing was entered. */
   representation_updated_at: string | null;
-  /**
-   * Invoice recipient and payment route (sections 7–8 of the form); null when
-   * the server does not send them (an older backend, or a role that may not
-   * read the payer block).
-   */
   billing: LeadPortalBilling | null;
-  /** Last change of sections 7–8 by the lead while nobody changed the stored answers since. */
   billing_updated_at: string | null;
-  /** The payer's own link in short; null on an older server or for a role that may not read it. */
   payer_link: LeadPortalPayerLink | null;
-  /**
-   * The answers of the cabinet's extra step "Zusätzliche Angaben" (two-stage
-   * form 2026-10-07) with the self-payer's proofs; null on an older server or
-   * for a role that may not read the payer block.
-   */
   enhanced_details?: LeadPortalEnhancedDetails | null;
-  /**
-   * The lead changed answers after sending and has not sent again (the same
-   * meaning as in the lead's own request); null on an older server.
-   */
   changed_since_submit?: boolean | null;
-  /** The lead's own reason for the request (trigger flow 13.1); null when nothing was entered. */
   request_reason?: LeadPortalRequestReason | null;
 };
 
-/** Which questions the cabinet's extra step asks (the server's `ExtraQuestions`). */
 export type LeadEnhancedDetailsAsks = {
   payment_background: boolean;
   payer_funds: boolean;
@@ -412,22 +255,12 @@ export type LeadEnhancedDetailsAsks = {
   payer_states_funds: boolean;
 };
 
-/**
- * The extra step "Zusätzliche Angaben" of the lead's cabinet as staff read
- * it (block A / B answers of the trigger flow): whether the step is shown
- * (`required`), whether the enhanced check requires it (`check_required`),
- * which questions it asks, the answers — the self-payer's own source of funds
- * (one choice) with the words, what the patient knows of a third party's funds
- * ("со слов пациента"), profession and sector — and the self-payer's proofs.
- * "Why the third party pays" is `identification.payment_background`.
- */
 export type LeadPortalEnhancedDetails = {
   missing: string[];
   required: boolean;
   check_required: boolean;
   asks: LeadEnhancedDetailsAsks;
   answers: {
-    /** The self-payer's sources: one choice today (`funds_source`), a list once the cabinet asks several. */
     funds_sources: string[];
     funds_description: string | null;
     payer_funds_source: string | null;
@@ -436,10 +269,8 @@ export type LeadPortalEnhancedDetails = {
     sector: string | null;
   };
   funds_proof_documents: LeadIdentityDocument[];
-  /** Block B: uploaded relationship evidence and whether it was requested. */
   relationship_proof_documents?: LeadIdentityDocument[];
   relationship_proof_requested?: boolean | null;
-  /** Last change by the lead while the answers are still what the lead entered. */
   updated_at: string | null;
 };
 
@@ -454,13 +285,11 @@ export type LeadGuardianAccessIssued = {
 
 const base = (leadId: string) => `/leads/${encodeURIComponent(leadId)}`;
 
-/** The portal state, or null when the answer is not one (e.g. an older backend). */
 export async function fetchLeadPortalIntake(leadId: string): Promise<LeadPortalIntake | null> {
   const value = await apiFetch<unknown>(`${base(leadId)}/portal-intake`, { forceFresh: true });
   return normalizeLeadPortalIntake(value);
 }
 
-/** `unsent_fields`: per marker key the field keys (A-17); anything else is dropped. */
 function normalizeUnsentFields(value: unknown): Record<string, string[]> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   return Object.fromEntries(
@@ -520,7 +349,6 @@ export function normalizeLeadPortalIntake(value: unknown): LeadPortalIntake | nu
   };
 }
 
-/** The extra step's answers with every key present; null when the server sent none. */
 export function normalizeLeadPortalEnhancedDetails(value: unknown): LeadPortalEnhancedDetails | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -558,7 +386,6 @@ export function normalizeLeadPortalEnhancedDetails(value: unknown): LeadPortalEn
   };
 }
 
-/** The payer link in short with every key present; null when the server sent none. */
 export function normalizeLeadPortalPayerLink(value: unknown): LeadPortalPayerLink | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -585,7 +412,6 @@ function normalizePayerOrganisation(value: unknown): NonNullable<LeadPortalIntak
   return raw ? { legal_form: textOrNull(raw.legal_form), register_number: textOrNull(raw.register_number), contact_name: textOrNull(raw.contact_name) } : null;
 }
 
-/** The lead's statements with every key present; null when the server sent none. */
 function normalizeIdentification(value: unknown): LeadGwgIdentification | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -638,7 +464,6 @@ function normalizeIdentityDocuments(value: unknown): LeadIdentityDocument[] {
   });
 }
 
-/** The person's own PEP and sanctions answers of block R; nothing on a server that sends none. */
 function representativeLegalAnswers(value: unknown): Pick<LeadRepresentative, "pep_self" | "pep_related" | "sanctions_links"> {
   const questions = asRecord(value);
   if (!questions) return {};
@@ -689,10 +514,6 @@ function normalizeRepresentative(value: unknown): LeadRepresentative | null {
   };
 }
 
-/**
- * Who acts for the lead, with every key present; null when the server sent
- * none (an older backend, or a role that may not read it).
- */
 export function normalizeLeadRepresentation(value: unknown): LeadRepresentation | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -711,17 +532,11 @@ export function normalizeLeadRepresentation(value: unknown): LeadRepresentation 
   };
 }
 
-/**
- * Sections 7–8 with every key present; null when the server sent none (an
- * older backend, or a role that may not read them). An unknown enum value
- * reads as "not answered"; an unknown flag is dropped.
- */
 export function normalizeLeadPortalBilling(value: unknown): LeadPortalBilling | null {
   const raw = asRecord(value);
   if (!raw) return null;
   const flags: unknown[] = Array.isArray(raw.compliance_flags) ? raw.compliance_flags : [];
   const party = asRecord(raw.recipient);
-  // Step 3's answers: only from a server that sends them.
   const recipientKeys: Pick<LeadPortalBilling, "invoice_recipient" | "invoice_recipient_is_payer" | "recipient"> =
     raw.invoice_recipient === undefined
       ? {}
@@ -783,7 +598,6 @@ export function normalizeLeadPortalBilling(value: unknown): LeadPortalBilling | 
   };
 }
 
-/** The stored fields of a cabinet person, exactly as the server compares them. */
 function storedTrustedPerson(person: LeadPortalConsentRecipient) {
   return {
     name: person.name,
@@ -791,18 +605,12 @@ function storedTrustedPerson(person: LeadPortalConsentRecipient) {
     ...(person.contact ? { contact: person.contact } : {}),
     ...(person.phone ? { phone: person.phone } : {}),
     ...(person.birth_date ? { birth_date: person.birth_date } : {}),
-    // The server compares the base with the stored person (QA round 14).
     ...(person.citizenships?.length ? { citizenships: person.citizenships } : {}),
     ...(person.scope ? { scope: person.scope } : {}),
     ...(person.scope_codes?.length ? { scope_codes: person.scope_codes } : {}),
   };
 }
 
-/**
- * Staff correct a person the client named in the cabinet (`person`) or remove
- * them on the client's withdrawal (`null`), with a reason (owner decision
- * 2026-10-29). `index` is the person's place in the cabinet list.
- */
 export function correctLeadTrustedPerson(
   leadId: string,
   index: number,
@@ -820,7 +628,6 @@ export function correctLeadTrustedPerson(
   });
 }
 
-/** How the client gave staff the consent for a trusted person (owner decision 2026-10-29). */
 export type TrustedPersonRecord = { how: string; note?: string };
 
 function trustedPersonBody(person: LeadPortalConsentRecipient, language: string, recorded: TrustedPersonRecord) {
@@ -833,10 +640,6 @@ function trustedPersonBody(person: LeadPortalConsentRecipient, language: string,
   };
 }
 
-/**
- * Staff add a trusted person the client named to them (owner 2026-11-18):
- * the same record as one the client names in the cabinet, so the consent form names it.
- */
 export function addLeadTrustedPerson(
   leadId: string,
   person: LeadPortalConsentRecipient,
@@ -849,7 +652,6 @@ export function addLeadTrustedPerson(
   });
 }
 
-/** Staff change a trusted person with the full data set, as the client tells them (owner 2026-11-18). */
 export function editLeadTrustedPerson(
   leadId: string,
   index: number,
@@ -877,7 +679,6 @@ export function reviewLeadPortalUpload(leadId: string, documentId: string): Prom
   });
 }
 
-/** The slots of a cabinet file staff can move it between (owner 2026-10-24). */
 export type LeadUploadSlotKind =
   | "identity"
   | "representative_identity"
@@ -885,7 +686,6 @@ export type LeadUploadSlotKind =
   | "self_funds_proof"
   | "relationship_proof";
 
-/** Staff put a cabinet file into the right slot, before it is taken over. */
 export function moveLeadPortalUpload(
   leadId: string,
   documentId: string,

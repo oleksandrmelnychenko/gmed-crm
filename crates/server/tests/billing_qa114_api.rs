@@ -1,7 +1,3 @@
-//! QA3 billing fixes (qa-fix-114): billed = signed estimate terms, quote
-//! refresh for orders billed in part, estimated outlays credited on the
-//! final, extra lines billed everywhere. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -62,7 +58,6 @@ async fn seed_issuer(pool: &PgPool, admin_id: Uuid) {
     .unwrap();
 }
 
-/// A patient with an order and one line of 4 hours at 95 € + 19 %, quoted.
 async fn seed_quoted_order(
     app: &axum::Router,
     pool: &PgPool,
@@ -160,8 +155,6 @@ struct InterpreterCase {
     unit_price: Decimal,
 }
 
-/// A patient order planning `planned` interpreter hours from the catalogue,
-/// quoted, and an interpreter booked for the patient.
 async fn interpreter_case(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -170,8 +163,6 @@ async fn interpreter_case(
     interpreter_case_with_tariff(ctx, token, planned, None, Decimal::ZERO).await
 }
 
-/// [`interpreter_case`] with the order's own tariff: a unit price other than
-/// the catalogue's (`None`: the catalogue's) and a discount in percent.
 async fn interpreter_case_with_tariff(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -182,8 +173,6 @@ async fn interpreter_case_with_tariff(
     interpreter_case_with_outlays(ctx, token, planned, tariff_price, discount_percent, None).await
 }
 
-/// [`interpreter_case_with_tariff`] whose quote also names estimated
-/// outlays: a planned pass-through line «Voraussichtliche Auslagen».
 async fn interpreter_case_with_outlays(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -297,8 +286,6 @@ async fn interpreter_case_with_outlays(
     }
 }
 
-/// A visit of yesterday with the booked interpreter, reported with `hours`
-/// and approved by the CEO (which bills the report on the order).
 async fn report_hours(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -427,7 +414,6 @@ async fn invoice_detail(ctx: &support::TestSuiteContext, token: &str, invoice_id
     invoice
 }
 
-/// A released prepayment advance of `amount` with `paid` received.
 async fn paid_prepayment_advance(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -471,7 +457,6 @@ async fn paid_prepayment_advance(
     advance_id
 }
 
-/// "1.234,56" as the printed invoice writes money.
 fn de_money(value: Decimal) -> String {
     let text = format!("{value:.2}");
     let (whole, cents) = text.split_once('.').unwrap();
@@ -532,9 +517,6 @@ async fn create_invoice(
     .await
 }
 
-/// QA3 C S1-1: the estimated outlays cannot go on an interim; an interim
-/// that billed them before (legacy data) is credited back by the final,
-/// which settles the delivered work against everything billed before.
 #[tokio::test]
 async fn estimated_outlays_billed_on_an_interim_are_credited_on_the_final() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -570,7 +552,6 @@ async fn estimated_outlays_billed_on_an_interim_are_credited_on_the_final() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(refused["error"], "interim_undelivered_pass_through");
 
-    // Data of before the guard: an interim billed the outlays.
     let outlays_id: Uuid = sqlx::query_scalar(
         r#"UPDATE order_leistungen
            SET description = 'Auslagen Vorschuss', status = 'delivered', delivered_at = now()
@@ -680,7 +661,6 @@ async fn estimated_outlays_billed_on_an_interim_are_credited_on_the_final() {
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&pdf));
 }
 
-/// `POST /documents/{id}/paper-signature` with the scan of the signed copy.
 async fn sign_on_paper(app: &axum::Router, document_id: &str, bearer: &str) -> (StatusCode, Value) {
     let boundary = format!("----gmed-boundary-{}", Uuid::new_v4().simple());
     let mut body = Vec::new();
@@ -766,14 +746,6 @@ async fn get_order(ctx: &support::TestSuiteContext, token: &str, order_id: Uuid)
     order
 }
 
-/// QA3 D S2-2 and A S2-1 / B S1-1: what is billed of an estimate line is
-/// the signed estimate. A changed discount of a line not billed yet makes
-/// the estimate outdated: no invoice bills the line (409) until a new KV
-/// version is made, also for an order billed in part; the new version's
-/// quote lists the whole order, supersedes the old one, is accepted by the
-/// signature, clears the outdated state, and the final bills the new terms
-/// without billing the interim's hours again. An invoice line never names
-/// a tax profile with another rate.
 #[tokio::test]
 async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_billed_quote() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -809,7 +781,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
     assert!(status.is_success(), "{signed:?}");
     assert_eq!(open_quote(&ctx.pool, case.order_id).await.1, "accepted");
 
-    // The hours are billed on an interim.
     report_hours(&ctx, &ceo, &case, 2.0, 1).await;
     let quote = get_quote(&ctx, &ceo, &first_quote).await;
     let hours_index = line_index_of(&quote, "Dolmetscherbetreuung");
@@ -829,7 +800,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
     release_invoice(&ctx, &ceo, &interim_id).await;
     let interim_gross = money(&interim["total_gross"]);
 
-    // The transfer gets 10 % discount and is delivered.
     let (status, changed) = call(
         &ctx.app,
         "POST",
@@ -871,8 +841,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
     assert_eq!(refused["error"], "estimate_terms_outdated");
 
-    // A new version of the estimate refreshes the quote of the order billed in part.
-    // The signed copy is the newest version of the estimate.
     let newest: Uuid = sqlx::query_scalar(
         r#"SELECT id FROM documents
            WHERE order_id = $1 AND (id = $2::uuid OR replaces_document_id = $2::uuid)
@@ -895,7 +863,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
         .await
         .unwrap();
     assert_eq!(old_status, "superseded");
-    // QA3 B S1-1: the new version prints the new quote.
     let (printed, new_number): (Option<String>, String) = sqlx::query_as(
         r#"SELECT document.generated_bindings ->> '_quote_number', quote.quote_number
            FROM documents document, quotes quote
@@ -917,8 +884,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
         order["process_gates"]
     );
 
-    // The new quote counts the interim's hours; the final bills the transfer
-    // with its discount only.
     let quote = get_quote(&ctx, &ceo, &new_quote).await;
     let hours_index = line_index_of(&quote, "Dolmetscherbetreuung");
     assert_eq!(
@@ -942,7 +907,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
         "{final_invoice:?}"
     );
     let final_id = final_invoice["id"].as_str().unwrap().to_string();
-    // Guard: an invoice line never names a profile with another rate.
     let exempt: Uuid = sqlx::query_scalar(
         "SELECT id FROM tax_profiles WHERE vat_category <> 'pass_through' AND vat_rate = 0 AND is_active LIMIT 1",
     )
@@ -979,7 +943,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
             .fetch_one(&ctx.pool)
             .await
             .unwrap();
-    // The final names the interim issued from the superseded quote.
     assert!(
         String::from_utf8_lossy(&xml).contains(&interim_number),
         "{}",
@@ -987,11 +950,6 @@ async fn a_changed_line_waits_for_a_new_estimate_version_which_refreshes_a_part_
     );
 }
 
-/// QA3 A S2-2 / D S2-1 and C S3-13: a delivered service outside the
-/// estimate goes on an interim; the order line shows it billed, the
-/// economics count its revenue (no «unassigned» warning), the final no
-/// longer offers it and closes the order at 0 when nothing else is open;
-/// the Storno of the interim gives the service back.
 #[tokio::test]
 async fn an_extra_line_billed_on_an_interim_is_billed_everywhere_and_the_final_closes() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1077,7 +1035,6 @@ async fn an_extra_line_billed_on_an_interim_is_billed_everywhere_and_the_final_c
         "{service:?}"
     );
 
-    // The hours go on a second interim; the final closes at 0.
     let (status, second) = create_invoice(
         &ctx,
         &ceo,
@@ -1120,7 +1077,6 @@ async fn an_extra_line_billed_on_an_interim_is_billed_everywhere_and_the_final_c
     .await;
     assert_eq!(status, StatusCode::OK, "{cancelled:?}");
 
-    // The Storno of the first interim gives the service back.
     cancel_invoice(&ctx, &ceo, &interim_id).await;
     assert_ne!(service_status(&ctx.pool, extra_id).await, "invoiced");
     let order = get_order(&ctx, &ceo, case.order_id).await;
@@ -1134,11 +1090,6 @@ async fn an_extra_line_billed_on_an_interim_is_billed_everywhere_and_the_final_c
     assert_eq!(line["billing_status"], "not_invoiced", "{line:?}");
 }
 
-/// QA3 B S1-2 / S1-3: a credit note that empties the 19 % category of a
-/// final releases the paid advance share deducted there; the money is set
-/// off against what the same final still asks (the pass-through cost), not
-/// left refundable while the final is open. Its reversal restores the
-/// set-off exactly.
 #[tokio::test]
 async fn a_credit_note_on_a_final_sets_released_advance_money_off_and_its_reversal_restores_it() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1176,7 +1127,6 @@ async fn a_credit_note_on_a_final_sets_released_advance_money_off_and_its_revers
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
     let final_id = invoice["id"].as_str().unwrap().to_string();
-    // QA3 D S3-3: the draft's preview PDF states the deduction of the advance.
     let advance_number = invoice_detail(&ctx, &ceo, &advance_id).await["invoice_number"]
         .as_str()
         .unwrap()
@@ -1231,8 +1181,6 @@ async fn a_credit_note_on_a_final_sets_released_advance_money_off_and_its_revers
         Decimal::ZERO,
         "{advance:?}"
     );
-    // The advance's credit note names the credit note on the final as its
-    // cause, not the release of the final (QA T4-11).
     let credit_number: String = sqlx::query_scalar(
         "SELECT document_number FROM invoice_credit_note_transactions WHERE id = $1::uuid",
     )
@@ -1281,12 +1229,6 @@ async fn a_credit_note_on_a_final_sets_released_advance_money_off_and_its_revers
     assert_eq!(money(&advance["refundable_cash_amount"]), Decimal::ZERO);
 }
 
-/// QA3 C S1-1 with a paid advance (tester C's shape): 1.500 estimated
-/// outlays billed on a paid interim, 1.200 clinic costs actually incurred,
-/// own services prepaid. The final's pass-through category is negative
-/// (−300): it bills the own services, credits the outlays and the release
-/// sets off no more than the final asks; preview, release and e-invoice
-/// agree and the 300 overpaid stay with the patient.
 #[tokio::test]
 async fn the_outlays_credit_with_a_paid_advance_leaves_the_overpayment_refundable() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1308,7 +1250,6 @@ async fn the_outlays_credit_with_a_paid_advance_leaves_the_overpayment_refundabl
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
     let outlays_index = line_index_of(&quote, "Voraussichtliche Auslagen");
     let hours_index = 1 - outlays_index;
-    // Legacy data: the interim billed the outlays and was paid.
     let outlays_id: Uuid = sqlx::query_scalar(
         r#"UPDATE order_leistungen
            SET description = 'Auslagen Vorschuss', status = 'delivered', delivered_at = now()
@@ -1426,7 +1367,6 @@ async fn the_outlays_credit_with_a_paid_advance_leaves_the_overpayment_refundabl
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&xml));
-    // Paid 1.500 + own, owed own + 1.200: 300 stay with the patient.
     let advance = invoice_detail(&ctx, &ceo, &advance_id).await;
     assert_eq!(
         money(&advance["advance_settlement"]["applied_amount"]),
@@ -1440,11 +1380,6 @@ async fn the_outlays_credit_with_a_paid_advance_leaves_the_overpayment_refundabl
     );
 }
 
-/// Owner request 2026-11-28: «послуга перекладу 2 години були вчора … завтра
-/// 3 години відпрацює». Every approved report is a position of its own,
-/// dated by the day of its visit — in what the dialog offers, in the invoice
-/// and in the «Datum» column of the printed one. A position of more hours
-/// than its report (hours invoiced ahead) states no single day.
 #[tokio::test]
 async fn interpreter_hours_of_two_days_are_two_dated_positions() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1456,7 +1391,6 @@ async fn interpreter_hours_of_two_days_are_two_dated_positions() {
     report_hours(&ctx, &ceo, &case, 3.0, 1).await;
     let day = |days_ago: i64| gmed_server::app_time::today() - chrono::Duration::days(days_ago);
 
-    // What the create dialog is offered: both reports with their day.
     let dated_positions = |lists: &[&Value]| {
         let mut dated = lists
             .iter()
@@ -1485,8 +1419,6 @@ async fn interpreter_hours_of_two_days_are_two_dated_positions() {
         "{quote:?}"
     );
 
-    // The final invoice: two hours of the first day on the quote line, the
-    // three of the second as the service outside it.
     let second_report = quote["delivered_services_outside_quote"][0]["order_leistung_id"]
         .as_str()
         .expect("the second report is offered as a service of its own")
@@ -1523,16 +1455,11 @@ async fn interpreter_hours_of_two_days_are_two_dated_positions() {
     assert_eq!(status, StatusCode::OK);
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
     assert!(text.contains("DATUM"), "{text}");
-    // Each day stands in the period of the header and again in its row. Both
-    // reports bill planned hours (the second one the rest the first left
-    // planned, owner 2026-12-10), so neither line names its day in its text.
     let printed =
         |date: chrono::NaiveDate| text.matches(&date.format("%d.%m.%Y").to_string()).count();
     assert!(printed(day(2)) >= 2, "{text}");
     assert!(printed(day(1)) >= 2, "{text}");
 
-    // Hours invoiced ahead with the first report linked afterwards: eight
-    // hours are not the work of that one day.
     sqlx::query(
         r#"UPDATE order_leistungen SET quantity = 8
            WHERE order_id = $1
@@ -1552,11 +1479,6 @@ async fn interpreter_hours_of_two_days_are_two_dated_positions() {
     );
 }
 
-/// Owner case 2026-11-29: eight interpreter hours invoiced ahead, then
-/// reports of two and three hours. Every report is weighed against the
-/// hours the order already carries, not only the first: the second report
-/// added three billable hours on top of the eight. Only hours beyond those
-/// on the order get a line of their own.
 #[tokio::test]
 async fn reports_within_hours_invoiced_ahead_add_no_billable_hours() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1597,13 +1519,11 @@ async fn reports_within_hours_invoiced_ahead_add_no_billable_hours() {
         json!([]),
         "{quote:?}"
     );
-    // The scheduler meets the covered report again: still nothing to add.
     gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&ctx.state)
         .await
         .unwrap();
     assert_eq!(services().await.len(), 1);
 
-    // Four more hours: nine in all, one beyond the eight.
     report_hours(&ctx, &ceo, &case, 4.0, 1).await;
     assert_eq!(
         services().await,
@@ -1614,11 +1534,6 @@ async fn reports_within_hours_invoiced_ahead_add_no_billable_hours() {
     );
 }
 
-/// Owner decision 2026-11-29 («Так, за фактом»): interpreter hours paid ahead
-/// are settled by the hours worked. Eight hours on an interim, reports of two
-/// and three hours: the final credits the three hours not worked and names
-/// the days that were. Before, a service invoiced ahead counted as delivered
-/// in full and the eight hours stood.
 #[tokio::test]
 async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1636,8 +1551,6 @@ async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
     assert_eq!(status, StatusCode::CREATED, "{interim:?}");
     release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
 
-    // No report yet says nothing about the hours worked: the paid hours
-    // stand, and a final after the interim still closes the order at 0,00 €.
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
     assert!(
         quote["line_items"][0]
@@ -1666,8 +1579,6 @@ async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
         "{quote:?}"
     );
 
-    // Nothing else to bill: the credit alone is no invoice. The difference
-    // goes back with a credit note on the interim.
     let credit_gross = gross_of(Decimal::from(3), case.unit_price);
     let (status, refused) = create_invoice(
         &ctx,
@@ -1680,7 +1591,6 @@ async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
     assert_eq!(refused["error"], "invoice_total_negative", "{refused:?}");
     assert_eq!(money(&refused["credit_gross"]), credit_gross, "{refused:?}");
 
-    // With other work to bill the final carries the credit as a position.
     let extra_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
@@ -1728,7 +1638,6 @@ async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
         "{credit:?}"
     );
 
-    // All eight worked: nothing to credit, nothing more to bill.
     let full = interpreter_case(&ctx, &ceo, 8).await;
     let (status, interim) = create_invoice(
         &ctx,

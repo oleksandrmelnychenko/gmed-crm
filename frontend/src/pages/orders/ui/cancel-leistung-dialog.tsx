@@ -45,31 +45,18 @@ import {
 
 export type CancelLeistungTarget = {
   id: string;
-  /** Display name of the service line shown in the confirmation. */
   name: string;
 };
 
 type CancelLeistungDialogProps = {
   orderId: string | null;
-  /** The service line to cancel; `null` closes the dialog. */
   leistung: CancelLeistungTarget | null;
   lang: Lang;
   onClose: () => void;
   onCancelled: (result: CancelledOrderLeistung) => void;
-  /** The line changed on the server (409/404): reload the order. */
   onStale: () => void;
 };
 
-/**
- * Confirms cancelling ("Stornieren") an order service line. The line stays on
- * the order with who, when and why, but no longer counts for quotes, invoices
- * or the order completion gate. The dialog first asks the server what the
- * cancellation does: a line on a released invoice is cancelled together with
- * a credit note (amount shown, CEO / billing only), a line on a draft invoice
- * waits until the draft is cancelled (decision 2026-09-29). On an order the
- * client signed it then asks to confirm the reset of the signature, with the
- * signed and the new total (QA 2026-10-31).
- */
 export function CancelLeistungDialog({
   orderId,
   leistung,
@@ -144,7 +131,6 @@ export function CancelLeistungDialog({
       onClose();
       onCancelled(result);
     } catch (cause) {
-      // Keeping the client's signature is a choice: the line stays as it was.
       if (cause instanceof SignedTermsChangeCancelled) {
         setError(cause.message);
         return;

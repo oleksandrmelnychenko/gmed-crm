@@ -166,7 +166,6 @@ const ROLE_DASHBOARD_EVENTS = [
   "concierge_service.created",
   "concierge_service.updated",
   "concierge_service.billing_ready",
-  // An interpreter's booking or answer reaches the others as a notification.
   "notification.created",
 ] as const;
 
@@ -180,8 +179,6 @@ function numberValue(value: unknown): number | null {
   return null;
 }
 
-// German number style in every language, like the finance pages ("1.234,5");
-// money as "10.595,40 €" (lib/money).
 const METRIC_NUMBER = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
 
 function formatMetric(metric: RoleDashboardMetric, value: unknown, lang: Lang): string {
@@ -196,7 +193,6 @@ function formatMetric(metric: RoleDashboardMetric, value: unknown, lang: Lang): 
     case "hours":
       return `${METRIC_NUMBER.format(numeric)} ${lang === "de" ? "Std." : "ч"}`;
     case "days":
-      // A duration is never negative.
       return `${METRIC_NUMBER.format(Math.max(numeric, 0))} ${lang === "de" ? "Tage" : "дн."}`;
     case "score":
       return `${METRIC_NUMBER.format(numeric)} / 5`;
@@ -273,12 +269,9 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
   const [failed, setFailed] = useState(false);
   const [tasks, setTasks] = useState<ConciergeTask[]>([]);
   const [tasksLoading, setTasksLoading] = useState(!preview && canUseTaskManager);
-  // Bookings that wait for the interpreter's answer or for another
-  // interpreter (QA 2026-11-10, D-16; owner decision on D-14).
   const [bookingRows, setBookingRows] = useState<DashboardAppointmentRow[]>([]);
   const [bookingsLoading, setBookingsLoading] = useState(!preview && loadsBookings);
   const [bookingsError, setBookingsError] = useState(false);
-  // The concierge's open portal requests (no task yet) join the focus (QA D-2).
   const [serviceRequestRows, setServiceRequestRows] = useState<DashboardServiceRequest[]>([]);
   const userId = user?.id;
   const loadsServiceRequests = Boolean(userId && user?.role === role && role === "concierge");
@@ -305,7 +298,6 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
       setBookingsError(false);
     }
 
-    // A neutral cabinet (role without a preset) has no scorecard to fetch.
     const kpiRequest = hasScorecard
       ? apiFetch<RoleKpiResponse>("/stats/my-kpis", { forceFresh: true })
           .then((response) => {
@@ -402,8 +394,6 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
   const roleTitle = tr[`role_${role}`] ?? role;
   const navCapabilities = user?.role === role ? (user.capabilities ?? null) : null;
   const navItems = useMemo(() => listStaffNavItems(role, navCapabilities), [navCapabilities, role]);
-  // Primary cabinet modules the user's capabilities open; a role whose
-  // capability set opens none of them gets no quick link.
   const quickLinks = useMemo(
     () => primaryModulesFor(role, navCapabilities),
     [navCapabilities, role],
@@ -440,8 +430,6 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
   const displayedSecondaryMetrics =
     secondaryMetrics.length > 0 ? secondaryMetrics : definition.metrics.slice(0, 2);
   const isThreeColumnSecondary = displayedSecondaryMetrics.length === 3;
-  // A focus item tied to a counter shows while the counter is above 0 and
-  // opens its list (QA 2026-11-12, B S3-4).
   const staticFocus = definition.focus.flatMap((label, index) => {
     const metricKey = definition.focusMetrics?.[index] ?? null;
     if (!metricKey) return [{ label, to: undefined as string | undefined }];
@@ -498,7 +486,6 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
   return (
     <div className="grid min-w-0 gap-3">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        {/* A long unbroken name wraps instead of widening the block past a phone screen (QA D-21). */}
         <div className="min-w-0 max-w-full">
           <h1
             className="text-[22px] font-semibold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]"
@@ -506,7 +493,6 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
           >
             {greeting}
           </h1>
-          {/* Only the role without a cabinet says why the page is empty (fix-67: no role blurbs). */}
           {definition.metrics.length === 0 ? (
             <p className="mt-1 max-w-2xl text-[13px] leading-5 text-muted-foreground">
               {definition.subtitle}

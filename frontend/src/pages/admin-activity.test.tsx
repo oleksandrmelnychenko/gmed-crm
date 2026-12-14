@@ -16,7 +16,6 @@ import {
 } from "./admin-activity";
 
 describe("Every server audit action has a label (QA E-14)", () => {
-  // The actions the QA run saw as "Неизвестное значение".
   const qaActions = [
     "view_patient",
     "update_invoice_status",
@@ -64,7 +63,6 @@ describe("Every server audit action has a label (QA E-14)", () => {
 });
 
 describe("Activity log after the QA of 2026-11-10 (E F-7)", () => {
-  // Shown as humanised English ("Credit transferred out") in the Russian log.
   const qaActions = [
     "lead_uncounted_parent_acknowledged",
     "credit_transferred_out",
@@ -76,7 +74,6 @@ describe("Activity log after the QA of 2026-11-10 (E F-7)", () => {
     "update_lead_representative_details",
     "lead_portal_update_services",
     "update_lead_invoice_recipient",
-    // The other server actions that had no label on that day.
     "staff_upload_representative_authority",
     "lead_portal_follow_up_submit",
     "lead_portal_plan_requested",
@@ -209,7 +206,6 @@ describe("activity log objects and search by label (QA E3-01)", () => {
     expect(ruMatches.actions).toContain("login_failure");
     expect(activityLabelMatches("Fehlgeschlagene Anm", de).actions).toContain("login_failure");
     expect(activityLabelMatches("Услуга провайдера", ru).entities).toContain("provider_service");
-    // Raw codes are matched by the server already; short texts match nothing.
     expect(activityLabelMatches("login_failure", ru).actions).not.toContain("login_failure");
     expect(activityLabelMatches("Не", ru)).toEqual({ actions: [], entities: [] });
     expect(activityLabelMatches("Заметка", ru).actions.length).toBeLessThanOrEqual(120);

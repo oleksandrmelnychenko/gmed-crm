@@ -4,12 +4,6 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { STAFF_CONSENT_CHANNELS, STAFF_CONSENT_NOTE_MAX, type StaffConsentChannel, type StaffConsentRecord } from "./lead-request-api";
 import { cabinetStaffText } from "./lead-request-staff-mode";
 
-/**
- * Staff record a consent the client gave them (owner decision 2026-10-29): how the client gave it
- * (required) and an optional note, then «Record the consent». Used for the single consents, the
- * consent form options, the trusted persons and the cost-estimate consent. The test ids are
- * `${testId}-record`, `-record-how`, `-record-note`, `-record-save`.
- */
 export function StaffConsentRecordFields({
   lang,
   testId,
@@ -24,13 +18,9 @@ export function StaffConsentRecordFields({
   lang: string;
   testId: string;
   busy?: boolean;
-  /** A line above the fields, e.g. that the changes wait for the record. */
   hint?: string;
-  /** The label of the way when it is not a consent, e.g. how the client confirmed the details. */
   howLabel?: string;
-  /** The button text when it does more than record, e.g. «Send for the client». */
   actionLabel?: string;
-  /** Keeps the button off while something else is still missing. */
   actionDisabled?: boolean;
   onRecord: (recorded: StaffConsentRecord) => void;
   onCancel?: () => void;
@@ -40,7 +30,6 @@ export function StaffConsentRecordFields({
   const [note, setNote] = useState("");
   return (
     <div className="mt-2 space-y-2 rounded-lg border border-border/60 bg-muted/30 p-3" data-testid={`${testId}-record`}>
-      {/* Without a hint of its own the box says the tick waits for the record (owner 2026-10-30: «чекбокс не працює»). */}
       {hint ?? (howLabel ? null : text.recordPending) ? (
         <p className="text-xs text-muted-foreground" data-testid={`${testId}-record-hint`}>{hint ?? text.recordPending}</p>
       ) : null}

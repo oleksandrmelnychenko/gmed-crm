@@ -1,4 +1,3 @@
-//! PostgreSQL regression coverage, called by the isolated signature suite.
 use super::*;
 
 pub(super) async fn verify_initial_manifest_and_paper_opt_in(
@@ -79,7 +78,6 @@ pub(super) async fn verify_initial_manifest_and_paper_opt_in(
             .unwrap()
             .is_empty()
     );
-    // A new unsigned form supersedes the old signed evidence. No fallback to v1.
     let newer = Uuid::new_v4();
     sqlx::query("INSERT INTO documents(id,lead_id,auto_name,art,generated_template_id,mime_type,storage_key,version_root_document_id,replaces_document_id,version_number,uploaded_by)
         VALUES($1,$2,'New form','other','lead_self_disclosure','application/pdf',$3,$4,$4,2,$5)")
@@ -108,7 +106,6 @@ pub(super) async fn verify_initial_manifest_and_paper_opt_in(
         .unwrap();
     assert_eq!(manifest.items[3].state, "blocked");
     assert!(onboarding::validate(Some(&manifest), &[newer]).is_err());
-    // The public send endpoint must reject the incomplete initial packet.
     let plan = |docs: Vec<Uuid>, paper: Vec<Uuid>| create::Plan {
         document_ids: docs,
         paper_signed_document_ids: paper,
@@ -146,7 +143,6 @@ pub(super) async fn verify_initial_manifest_and_paper_opt_in(
         .unwrap()
         .unwrap();
     assert_eq!(manifest.items[4].template, "consent_data_release_single");
-    // Only an effective signed framework contract exempts a repeat lead.
     let patient: Uuid = sqlx::query_scalar("SELECT id FROM patients ORDER BY id LIMIT 1")
         .fetch_one(pool)
         .await
@@ -166,8 +162,6 @@ pub(super) async fn verify_initial_manifest_and_paper_opt_in(
         .await
         .unwrap()
         .unwrap();
-    // A repeat order may go without the patient form (owner decision
-    // 2026-10-23); the minor's consent stays the last expected slot.
     assert!(
         repeat_manifest
             .items
@@ -202,15 +196,11 @@ pub(super) async fn verify_initial_manifest_and_paper_opt_in(
             .unwrap()
             .is_some()
     );
-    // Finish the separate minor/repeat scenario before using this patient's
-    // unrelated free PDFs (the minor's missing representatives must still block
-    // contractual invitations while that lead is associated with the patient).
     sqlx::query("UPDATE leads SET repeat_patient_id=NULL,date_of_birth='1990-01-01' WHERE id=$1")
         .bind(lead)
         .execute(pool)
         .await
         .unwrap();
-    // Generic paper PDFs exercise real server opt-in and durable outbox guards.
     let mut paper = Vec::new();
     for _ in 0..2 {
         let id = Uuid::new_v4();
@@ -311,8 +301,6 @@ pub(super) async fn verify_initial_manifest_and_paper_opt_in(
         );
         assert_eq!(source_bytes(&doc).await.unwrap(), bytes);
     }
-    // This fixture exercised business effects directly, not provider archival.
-    // Release its mock outbox before the following connection-rotation tests.
     sqlx::query("UPDATE document_signature_requests SET status='withdrawn',result_document_id=$2 WHERE id=$1")
         .bind(request_id).bind(result).execute(pool).await.unwrap();
 }

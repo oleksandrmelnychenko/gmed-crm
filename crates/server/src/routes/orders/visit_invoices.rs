@@ -1,14 +1,3 @@
-//! Clinic invoices sorted under the order's visits («После приёмов», planning
-//! stage 7, owner 2026-11-13): «рахунки до рахунків», kept apart from the
-//! documents; linking an invoice to a visit is optional and one invoice may
-//! cover several visits.
-//!
-//! `GET /orders/{order_id}/visit-invoices` lists the order's clinic invoices
-//! with the visits each covers; `POST /orders/{order_id}/external-invoices/
-//! {external_invoice_id}/appointments` replaces that set (an empty list leaves
-//! the invoice with the order alone). Every added or removed link gets an
-//! audit row in the same transaction.
-
 use std::collections::HashSet;
 
 use axum::{
@@ -40,17 +29,14 @@ pub(super) fn router() -> Router<AppState> {
         )
 }
 
-/// Who reads the order's clinic invoices (as `GET /orders/{id}/external-invoices`).
 const READ_ROLES: &[Role] = &[
     Role::Ceo,
     Role::PatientManager,
     Role::Billing,
     Role::CeoAssistant,
 ];
-/// Who sorts them under visits: the planners and Billing, who records them.
 const WRITE_ROLES: &[Role] = &[Role::Ceo, Role::PatientManager, Role::Billing];
 
-/// The links to add and to remove when `wanted` replaces `current`.
 pub(super) fn link_changes(current: &[Uuid], wanted: &[Uuid]) -> (Vec<Uuid>, Vec<Uuid>) {
     let current_set: HashSet<Uuid> = current.iter().copied().collect();
     let wanted_set: HashSet<Uuid> = wanted.iter().copied().collect();
@@ -156,7 +142,6 @@ async fn set_invoice_appointments(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    // Lock the invoice so two planners do not interleave their link sets.
     match sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM external_invoices WHERE id = $1 AND order_id = $2 FOR UPDATE",
     )

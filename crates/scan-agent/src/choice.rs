@@ -1,8 +1,3 @@
-//! The station's default scanner: probe candidate addresses, remember the
-//! one that answers and find it again through Bonjour when its address
-//! changed. Shared by the terminal station and the local bridge; prints
-//! nothing.
-
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -11,18 +6,12 @@ use crate::config::Paths;
 use crate::discovery::FoundScanner;
 use crate::escl::{Capabilities, Scanner};
 
-/// A scanner that answered, with what it reported about itself.
 pub struct Answering {
     pub url: String,
     pub caps: Capabilities,
-    /// Candidates tried before it (usually the scanner's HTTPS address when
-    /// its TLS does not work with this client).
     pub failures: Vec<String>,
 }
 
-/// Save the first address that really answers as the default scanner:
-/// HTTPS when the scanner's TLS works with this client, otherwise its plain
-/// HTTP service. `id` is the Bonjour identity (`None` for a typed address).
 pub fn save_first_answering(
     paths: &Paths,
     candidates: &[String],
@@ -51,9 +40,6 @@ pub fn save_first_answering(
     bail!("the scanner does not answer: {}", failures.join("; "))
 }
 
-/// The saved scanner at `target`, or at its new address when it moved (a new
-/// DHCP lease) and `discover` still finds it under the same identity; the
-/// new address is saved. `on_search` runs before the network search.
 pub fn reachable_scanner(
     paths: &Paths,
     target: &str,

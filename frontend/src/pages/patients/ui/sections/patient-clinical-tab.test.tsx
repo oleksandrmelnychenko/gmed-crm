@@ -217,14 +217,11 @@ describe("PatientMedicationTable", () => {
     expect(html).toContain("<table");
     expect(html).toContain("lg:hidden");
     expect(html).toContain("hidden overflow-x-auto lg:block");
-    // BMP Medikationsplan columns
     expect(html).toContain("ACT-Bedeutung");
     expect(html).toContain("Handelsname");
     expect(html).toContain("Morgens");
     expect(html).toContain("Zur Nacht");
     expect(html).toContain("Einheit");
-    // Official layout: the special section shows its heading; the default
-    // Dauermedikation block is rendered without a heading (matches the BMP).
     expect(html).toContain("Zu besonderen Zeiten anzuwendende Medikamente");
     expect(html).not.toContain("Dauermedikation");
     expect(html).toContain("Bisoprolol-ratiopharm");
@@ -424,7 +421,6 @@ describe("groupPatientLabResults", () => {
       abnormal_flag: "normal",
       created_at: measuredAt,
     });
-    // 27 Sep 23:30 in Berlin (28 Sep in Kyiv) and 28 Sep 00:30 in Berlin (27 Sep in UTC).
     const rows = [row("late", "2026-09-27T21:30:00Z"), row("after-midnight", "2026-09-27T22:30:00Z")];
 
     expect(patientLabLatestDate(rows)).toBe("2026-09-28");
@@ -432,7 +428,6 @@ describe("groupPatientLabResults", () => {
       .toEqual(["late"]);
     expect(filterPatientLabResultsByPeriod(rows, "2026-09-28", "2026-09-28").map((item) => item.id))
       .toEqual(["after-midnight"]);
-    // Date-only results stay on their stored calendar date.
     expect(patientLabLatestDate([{ ...row("date-only", "2026-08-10T00:00:00Z"), measured_at_precision: "date" }]))
       .toBe("2026-08-10");
   });
@@ -625,8 +620,6 @@ describe("PatientRecommendationsSection", () => {
     const draft = { ...blankRecommendationDraft(), title: " Kontrolle ", due_at: "2026-12-02" };
     expect(recommendationDraftPayload(draft)).toMatchObject({ title: "Kontrolle", due_at: "2026-12-02" });
     expect(recommendationDraftPayload(blankRecommendationDraft()).due_at).toBeNull();
-    // Editing keeps a stored due date (also one the CEO set): re-saving the
-    // form never clears it and cancels the task by accident.
     const stored = recommendationToDraft(recommendation({ due_at: "2026-12-02T12:00:00+00:00" }));
     expect(stored.due_at).toBe("2026-12-02");
     expect(recommendationDraftPayload(stored).due_at).toBe("2026-12-02");
@@ -692,7 +685,6 @@ describe("PatientRecommendationsSection", () => {
       />,
     );
 
-    // The recommendation date too is DD.MM.YYYY, never the stored ISO form.
     expect(html).toContain("30.05.2026");
     expect(html).not.toContain("2026-05-30");
     expect(html).toContain("Период: 01.06.2026 – 01.09.2026");
@@ -844,7 +836,6 @@ describe("profile CAVE text (QA F-2 2026-11-30)", () => {
     const caveTitle = html.indexOf(">CAVE<");
     expect(caveTitle).toBeGreaterThan(-1);
     expect(caveTitle).toBeLessThan(html.indexOf("Antikoagulation: Marcumar"));
-    // The allergy column keeps its own (empty) list.
     expect(html.indexOf("Аллергии")).toBeLessThan(caveTitle);
   });
 });

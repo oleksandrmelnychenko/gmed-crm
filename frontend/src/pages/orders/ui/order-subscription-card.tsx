@@ -16,11 +16,6 @@ import {
   type OrderSubscription,
 } from "../data/order-subscription-api";
 
-/**
- * The tariff of an order — GMED One, GMED Reserve or the organisation of a
- * treatment (owner decision 2026-10-05). The chosen tariff becomes the
- * patient's subscription and shows as the account type in the patients table.
- */
 export function OrderSubscriptionCard({
   orderId,
   orderStatus,
@@ -51,14 +46,11 @@ export function OrderSubscriptionCard({
         setChoice(value.current?.package_id ?? "");
       })
       .catch(() => {
-        // An order without a patient yet has no tariff to choose.
         if (!cancelled) setUnavailable(true);
       });
     return () => {
       cancelled = true;
     };
-    // The status reloads it: a card opened before the cancellation kept its
-    // Save, which then failed with 409 (QA 2026-11-01, T3-6).
   }, [orderId, orderStatus]);
 
   if (unavailable || !data) return null;

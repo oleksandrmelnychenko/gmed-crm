@@ -28,25 +28,19 @@ export function isOrderReadinessGateApplicable(
   }
 }
 
-/** The server's reason for an outdated signed estimate (orders.rs `ESTIMATE_OUTDATED_REASON`). */
 export const ESTIMATE_OUTDATED_REASON =
   "The signed cost estimate no longer matches the order; a new estimate must be signed";
 
-/** The server's reason after a change reset the signatures (orders.rs `SIGNATURE_RESET_REASON`). */
 export const SIGNATURE_RESET_REASON =
   "Services changed after signing: the Einzelauftrag and the cost estimate must be signed again";
 
-/**
- * The reasons of the next step plus the process-gate reasons that hold every
- * phase: signatures reset by a change of the services must be renewed also
- * in «Уточнение потребности» and «Исполнение» (QA3 C S2-3), first in the list.
- */
 export function withStandingBlockingReasons(
   reasons: readonly string[],
   processReasons: readonly string[] | null | undefined,
 ): string[] {
+  if (reasons.includes(SIGNATURE_RESET_REASON)) return [...reasons];
   const standing = (processReasons ?? []).filter(
-    (reason) => reason === SIGNATURE_RESET_REASON && !reasons.includes(reason),
+    (reason) => reason === SIGNATURE_RESET_REASON,
   );
   return [...standing, ...reasons];
 }
@@ -54,9 +48,7 @@ export function withStandingBlockingReasons(
 const EXACT_REASON_KEYS: Record<string, string> = {
   "Order signatures are still incomplete":
     "orders_blocking_signatures_incomplete",
-  // Owner 2026-11-19: services added to a signed order reset the signatures.
   [SIGNATURE_RESET_REASON]: "orders_blocking_signature_reset",
-  // Owner 2026-11-11: execution starts on a current signed estimate.
   [ESTIMATE_OUTDATED_REASON]: "orders_blocking_estimate_outdated",
   "Advance invoice exists but payment is still missing":
     "orders_blocking_advance_invoice_missing_payment",
@@ -104,7 +96,6 @@ const EXACT_REASON_KEYS: Record<string, string> = {
   "Compliance status is not completed": "orders_blocking_compliance_incomplete",
   "DSGVO/compliance documents are not signed":
     "orders_blocking_compliance_documents_unsigned",
-  // Existing-customer re-check (patients.rs `load_patient_recheck_readiness`).
   "Medical confidentiality release is not signed":
     "orders_blocking_confidentiality_release_unsigned",
   "Identity is not verified": "orders_blocking_identity_unverified",
@@ -133,7 +124,6 @@ const OVERDUE_DEBT_REASON_KEYS: Record<string, string> = {
   "are in escalated debt-management": "orders_debt_reason_escalated_overdue",
 };
 
-// Follow-up milestones in the server's blocking reasons (label -> key suffix).
 const FOLLOWUP_MILESTONE_REASON_SUFFIX: Record<string, string> = {
   "Doctor follow-up": "doctor",
   "1-week follow-up": "1w",
@@ -146,10 +136,6 @@ const FOLLOWUP_VISIT_OPEN_REASON =
 const FOLLOWUP_BEFORE_DATE_REASON =
   /^(1-week follow-up|1-month follow-up|6-month follow-up) cannot be completed before (\d{2}\.\d{2}\.\d{4})$/;
 
-/**
- * A follow-up milestone that cannot count as completed yet: a visit of it is
- * still open (completion follows the visits) or its planned date is ahead.
- */
 function followupCompletionReason(reason: string): OrderBlockingReasonTranslation | null {
   const openVisit = reason.match(FOLLOWUP_VISIT_OPEN_REASON);
   if (openVisit) {
@@ -168,8 +154,6 @@ function followupCompletionReason(reason: string): OrderBlockingReasonTranslatio
   return null;
 }
 
-// A consent the patient revoked (owner decision 2026-10-12): the re-check
-// names the Berlin day of the revocation (patients.rs `consent_revocation_reason`).
 const CONSENT_REVOKED_REASON =
   /^(DSGVO consent|Medical confidentiality release) was revoked on (\d{2}\.\d{2}\.\d{4})$/;
 const CONSENT_REVOKED_REASON_KEYS: Record<string, string> = {
@@ -230,8 +214,6 @@ export function resolveOrderBlockingReason(
     };
   }
 
-  // Billing closure (owner decision 2026-09-28): approved services invoiced
-  // and no open patient invoice before follow-up or completion.
   const approvedUninvoiced = reason.match(
     /^(\d+) approved service item\(s\) are not invoiced yet$/,
   );
@@ -324,8 +306,6 @@ const EXECUTION_REASONS = new Set([
   "Execution deviations or incidents must be resolved or marked as not required",
 ]);
 
-// Results handoff and the follow-up schedule are recorded in the follow-up
-// section ("Наблюдение"), not in execution.
 const FOLLOWUP_REASONS = new Set([
   "Results, Arztbrief or final patient handoff still need to be released",
   "Doctor-directed follow-up is required but not scheduled yet",
@@ -336,8 +316,6 @@ const FOLLOWUP_REASONS = new Set([
   "No follow-up reminder, task or appointment has been launched yet",
 ]);
 
-// Completion blockers of the last phase: the follow-up milestones are closed
-// in the follow-up section as well.
 const COMPLETION_FOLLOWUP_REASONS = new Set([
   "Follow-up state has not been prepared",
   "Doctor follow-up must be completed or marked not required",
@@ -348,8 +326,6 @@ const COMPLETION_FOLLOWUP_REASONS = new Set([
   "Results handoff must be completed or marked not required",
 ]);
 
-// Follow-up milestones are planned in the milestone planner of the follow-up
-// section, not in the calendar.
 const FOLLOWUP_MILESTONE_REASONS = new Set([
   "1-week follow-up is not scheduled yet",
   "1-month follow-up is not scheduled yet",
@@ -360,17 +336,10 @@ const FOLLOWUP_MILESTONE_REASONS = new Set([
   "6-month follow-up must be completed or marked not required",
 ]);
 
-/** DOM id of the follow-up milestone planner (see `OrderFollowupMilestones`). */
 export const FOLLOWUP_MILESTONES_ANCHOR_ID = "order-followup-milestones";
 
-/** DOM id of the compact readiness & gates block in the order overview. */
 export const READINESS_GATES_ANCHOR_ID = "order-readiness-gates";
 
-/**
- * DOM ids of the blocks of the planning section that resolve a planning
- * blocker: the appointments of the order, the plan agreement, the
- * interpreters and the planning controls (preparation documents, briefing).
- */
 export const PLANNING_ANCHOR_IDS = {
   appointments: "order-planning-appointments",
   nonMedical: "order-planning-non-medical",
@@ -379,8 +348,6 @@ export const PLANNING_ANCHOR_IDS = {
   control: "order-planning-control",
 } as const;
 
-// A planning blocker opens the block where it is resolved, not the top of
-// the section (QA 2026-11-10: all "Open" links led to the same place).
 const PLANNING_REASON_ANCHORS: Record<string, string> = {
   "Treatment plan must be finalized before execution": PLANNING_ANCHOR_IDS.planAgreement,
   "At least one confirmed medical appointment is required": PLANNING_ANCHOR_IDS.appointments,
@@ -401,10 +368,6 @@ const PLANNING_REASON_STEPS: Record<string, OrderPlanningStep> = {
   "Preparation documents still need to be sent": "interpreters",
 };
 
-/**
- * Planning sub-step that resolves a planning blocker (`appointments`, `plan`,
- * or `interpreters`), or null if the blocker is outside planning.
- */
 export function orderBlockingReasonPlanningStep(reason: string): OrderPlanningStep | null {
   if (reason in PLANNING_REASON_STEPS) {
     return PLANNING_REASON_STEPS[reason];
@@ -415,10 +378,6 @@ export function orderBlockingReasonPlanningStep(reason: string): OrderPlanningSt
   return null;
 }
 
-/**
- * Sub-tab inside the target order workspace section (`services` / `invoices`
- * inside `commercial`, `milestones` / `tasks` inside `followup`), if any.
- */
 export function orderBlockingReasonSubTab(reason: string): string | null {
   if (
     /^\d+ execution checklist item\(s\) remain open$/.test(reason) ||
@@ -446,30 +405,16 @@ export function orderBlockingReasonSubTab(reason: string): string | null {
   return null;
 }
 
-/**
- * Element inside the target section that resolves the blocker, if any: the
- * "Open" link scrolls to it after opening the section.
- */
 export function orderBlockingReasonAnchor(reason: string): string | null {
   const planningAnchor = PLANNING_REASON_ANCHORS[reason];
   if (planningAnchor) return planningAnchor;
   if (FOLLOWUP_MILESTONE_REASONS.has(reason)) return FOLLOWUP_MILESTONES_ANCHOR_ID;
-  // The 1-week / 1-month / 6-month contacts are closed in the planner.
   const completion = reason.match(FOLLOWUP_VISIT_OPEN_REASON) ?? reason.match(FOLLOWUP_BEFORE_DATE_REASON);
   return completion && /^\d-(week|month) follow-up$/.test(completion[1])
     ? FOLLOWUP_MILESTONES_ANCHOR_ID
     : null;
 }
 
-/**
- * Order workspace section where a lifecycle blocker is resolved; the "Open"
- * link of the blocker list navigates there. Reasons are the server's texts.
- */
-/**
- * Blockers about patient billing: approved services without an invoice,
- * draft or unpaid patient invoices. They are resolved inside the commercial
- * workspace's patient invoices sub-tab (or on the patient invoices page).
- */
 export function isPatientInvoiceBlockingReason(reason: string): boolean {
   return (
     /^\d+ approved service item\(s\) are not invoiced yet$/.test(reason) ||
@@ -479,25 +424,18 @@ export function isPatientInvoiceBlockingReason(reason: string): boolean {
   );
 }
 
-/**
- * An approved overage without a price can only be declined, on the patient's
- * invoices tab (QA 2026-11-01, Z1 N2).
- */
 export function isOverageDeclineBlockingReason(reason: string): boolean {
   return /^\d+ approved package overage\(s\) have no price$/.test(reason);
 }
 
-/** A pending overage is approved or declined on the patient's invoices tab. */
 export function isPendingOverageBlockingReason(reason: string): boolean {
   return /^\d+ package overage\(s\) still await a decision$/.test(reason);
 }
 
-/** What the order gate shows beside the prepayment status: a paid one its amount, not the rest of 0. */
 export function prepaymentGateAmount(tracking: { status: string; required_amount: string; remaining_amount: string }) {
   return tracking.status === "paid" ? tracking.required_amount : tracking.remaining_amount;
 }
 
-/** Reasons in one line; each text ends with its own full stop (QA 2026-11-01: «2.; 1 …»). */
 export function joinBlockingReasons(reasons: string[]) {
   return reasons.map((reason) => reason.trim().replace(/\.$/, "")).join("; ");
 }
@@ -509,28 +447,20 @@ export function orderBlockingReasonSection(reason: string): OrderSectionKey {
   ) {
     return "planning";
   }
-  // Checklist items are worked off in the order task list ("Наблюдение и задачи" → "Чеклист и задачи").
   if (
     /^\d+ execution checklist item\(s\) remain open$/.test(reason) ||
     /^\d+ workflow checklist item\(s\) are still open$/.test(reason)
   ) {
     return "followup";
   }
-  // A new estimate, unapproved services, overages without quote, or patient invoices live in the commercial hub.
   if (reason === ESTIMATE_OUTDATED_REASON) return "commercial";
-  // The new versions of the Einzelauftrag and the estimate are made and
-  // signed from the order overview (its «Устарел» banner).
   if (reason === SIGNATURE_RESET_REASON) return "overview";
-  // Services still planned or delivered are approved, invoiced or cancelled
-  // in the commercial hub's service list.
   if (/^\d+ service item\(s\) are not approved or invoiced$/.test(reason)) {
     return "commercial";
   }
-  // Without a quote the service goes on the order first (QA 2026-11-01, Z1 N2).
   if (/^\d+ approved package overage\(s\) have no quote to bill them$/.test(reason)) {
     return "commercial";
   }
-  // Open billing is closed in the commercial hub's patient invoices sub-tab.
   if (isPatientInvoiceBlockingReason(reason)) {
     return "commercial";
   }

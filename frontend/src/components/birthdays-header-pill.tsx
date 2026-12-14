@@ -13,7 +13,6 @@ import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
 const REALTIME_EVENTS = [
-  // The day's bell notices arrive at Berlin midnight.
   "notification.created",
   "patient.created",
   "patient.updated",
@@ -23,11 +22,6 @@ const REALTIME_EVENTS = [
   "realtime.resync_required",
 ] as const;
 
-/**
- * «День рождения · N» in the staff header (owner 2026-12-10): today's
- * birthdays of the patients the user sees, hidden at zero; opens the
- * patients list filtered to them. Turns over at Berlin midnight.
- */
 export function BirthdaysHeaderPill({ user, lang }: { user: Actor; lang: string }) {
   const enabled = hasCapability(user, "patients.view");
   const today = useAppToday();

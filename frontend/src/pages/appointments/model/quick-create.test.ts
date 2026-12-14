@@ -19,9 +19,7 @@ describe("calendar quick create", () => {
 
   it("opens next to the click and stays inside the screen", () => {
     expect(quickCreatePopoverPosition({ x: 100, y: 200 }, { width: 1280, height: 800 })).toEqual({ left: 108, top: 200 });
-    // Near the right edge it opens to the left of the click.
     expect(quickCreatePopoverPosition({ x: 1200, y: 200 }, { width: 1280, height: 800 })).toEqual({ left: 872, top: 200 });
-    // Near the bottom it moves up so it fits.
     expect(quickCreatePopoverPosition({ x: 100, y: 780 }, { width: 1280, height: 800 })).toEqual({ left: 108, top: 272 });
   });
 });

@@ -7,7 +7,6 @@ import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
 import { prepaymentDuePastWarning } from "../model/order-date-warnings";
 import type { OrderPrepaymentTerms } from "../model/order-prepayment";
 
-/** Required prepayment of an order: flag, amount in the order currency and due date. */
 export function OrderPrepaymentFields({
   value,
   maxAmount,
@@ -16,9 +15,7 @@ export function OrderPrepaymentFields({
   onChange,
 }: {
   value: OrderPrepaymentTerms;
-  /** The order total the amount may not exceed, when it is known. */
   maxAmount?: number;
-  /** Three-letter ISO currency code of the order (defaults to EUR). */
   currency?: string | null;
   lang: "de" | "ru";
   onChange: (patch: Partial<OrderPrepaymentTerms>) => void;
@@ -35,7 +32,6 @@ export function OrderPrepaymentFields({
     maxAmount > 0 &&
     Number.isFinite(parsedAmount) &&
     parsedAmount > maxAmount + 0.005;
-  // A due date in the past is likely a typo: warned, still saved (QA T2-12).
   const dueDateWarning = value.prepayment_required
     ? prepaymentDuePastWarning(appDateKeyOf(value.prepayment_due_at), appDateKey(), lang)
     : null;

@@ -887,8 +887,6 @@ async fn provider_patient_lists_cap_only_the_patients_the_manager_may_see() {
     .await
     .unwrap();
 
-    // The manager's own patient was seen a month ago; 205 other patients of the
-    // same doctor were seen more recently and fill the 200-row cap on their own.
     let own_patient_id = seed_patient(&pool, admin_id, &tag).await;
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
@@ -1334,8 +1332,6 @@ async fn providers_list_supports_minimum_rating_filter() {
     );
 }
 
-/// QA C-01 (2026-11-12): every role with `providers.view` opens the profile it
-/// sees in the list; interpreters read it without prices and interactions.
 #[tokio::test]
 async fn provider_view_roles_open_the_profile_read_only() {
     let Some((app, pool, _, _)) = test_context().await else {

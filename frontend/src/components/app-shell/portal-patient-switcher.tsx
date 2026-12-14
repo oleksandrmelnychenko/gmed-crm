@@ -148,11 +148,6 @@ export function PortalPatientSwitcherBanner({
   );
 }
 
-/**
- * Compact persistent profile switcher placed in the Patient Portal left sidebar
- * right below the user card, so switching to a child stays 1 click away even
- * while scrolled down or on `/account`.
- */
 export function PortalSidebarPatientSwitcher({
   patients,
   selectedPatientId,

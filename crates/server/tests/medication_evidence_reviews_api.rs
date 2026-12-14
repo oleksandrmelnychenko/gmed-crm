@@ -520,8 +520,6 @@ async fn enabled_ai_job_is_auditable_idempotent_and_manually_retryable_without_c
     .await;
     assert_eq!(review_status, StatusCode::CREATED, "{review}");
 
-    // Building a router with a ready provider does not spawn the worker. This
-    // exercises enqueue/load/retry without any external request in the test.
     let ai_app = ai_enabled_app(ctx.pool.clone());
     let review_id = review["review"]["id"].as_str().unwrap();
     let ai_path = format!(
@@ -837,8 +835,6 @@ async fn enabled_ai_job_is_auditable_idempotent_and_manually_retryable_without_c
     .await
     .unwrap();
 
-    // A stored result remains readable after the provider is disabled, and
-    // exposes the actual response model rather than only the requested alias.
     let (historical_status, historical) =
         json_request(&ctx.app, Method::GET, &ai_path, &ceo, None).await;
     assert_eq!(historical_status, StatusCode::OK, "{historical}");

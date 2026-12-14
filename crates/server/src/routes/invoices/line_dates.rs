@@ -1,30 +1,3 @@
-//! The day each invoice position was rendered (owner 2026-11-28).
-//!
-//! The owner's sample invoice has a first column «Datum»: every position
-//! carries its own day, so two hours of interpreting yesterday and three
-//! today are two rows. The order already keeps the days apart — every
-//! interpreter report and every completed visit is an order service of its
-//! own, dated by its appointment — so a position is dated by its service:
-//!
-//! - an order service: the day of its appointment (the visit, the visit an
-//!   interpreter report covers, the service group's visit), else the day
-//!   staff stated when marking it delivered (`order_leistungen.service_date`).
-//!   A service with neither keeps the day it was marked delivered only in an
-//!   order without a planned period — the rule the invoice's «Leistungszeitraum»
-//!   follows (`document::load_invoice_service_period`), so a position never
-//!   states a day outside the period printed above it;
-//! - a Concierge service: the day it started;
-//! - a re-billed receipt or supplier invoice: the date of that document.
-//!
-//! A position without a rendered service has no day: an advance, a service
-//! still planned, a planned block whose units were delivered on positions of
-//! their own, the credit for what was not delivered. Neither has a position
-//! of more hours than the interpreter report it is linked to (hours invoiced
-//! ahead, the first report linked afterwards): one day would stand for hours
-//! of other days. Nothing is stored: the
-//! days are read when the invoice is printed or shown, and the stored PDF of
-//! a released invoice keeps what it was printed with.
-
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -37,35 +10,11 @@ use super::document::{
 };
 use super::final_delivery::NOT_DELIVERED_CREDIT_SOURCE;
 
-/// The key a position carries in API answers: `YYYY-MM-DD`.
 pub(crate) const SERVICE_DATE_KEY: &str = "service_date";
-/// The last day of a position rendered over a period: `YYYY-MM-DD`.
 pub(crate) const SERVICE_DATE_TO_KEY: &str = "service_date_to";
 
-/// The day a service was rendered and, for a period, its last day (later
-/// than `day`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ServiceDays {
-    pub day: NaiveDate,
-    pub until: Option<NaiveDate>,
-}
+pub(crate) use gmed_doc_pdfs::invoices::types::ServiceDays;
 
-impl ServiceDays {
-    fn single(day: NaiveDate) -> Self {
-        Self { day, until: None }
-    }
-
-    /// «30.11.2026» or «30.11.2026–08.12.2026» (invoices are German).
-    pub(crate) fn label_de(&self) -> String {
-        let day = self.day.format("%d.%m.%Y").to_string();
-        match self.until {
-            Some(until) => format!("{day}–{}", until.format("%d.%m.%Y")),
-            None => day,
-        }
-    }
-}
-
-/// Positions that state no service day whatever they link to.
 const UNDATED_SOURCES: &[&str] = &["advance_prepayment", NOT_DELIVERED_CREDIT_SOURCE];
 
 fn uuid_of(item: &Value, key: &str) -> Option<Uuid> {
@@ -78,7 +27,6 @@ fn source_of(item: &Value) -> Option<&str> {
     item.get("source").and_then(Value::as_str)
 }
 
-/// The day a position states by itself, without its order service.
 fn own_day(item: &Value) -> Option<NaiveDate> {
     if source_of(item) == Some("concierge_service") {
         return item
@@ -100,9 +48,6 @@ fn own_day(item: &Value) -> Option<NaiveDate> {
         .and_then(|raw| NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok())
 }
 
-/// The day each of these order services was rendered, with the last day of
-/// a service rendered over a period (basket, client 2026-12-01: «30.11.2026–
-/// 08.12.2026»). A service that is cancelled or not rendered yet is left out.
 pub(crate) async fn order_service_days<'e, E>(
     executor: E,
     service_ids: &[Uuid],
@@ -163,7 +108,6 @@ where
         .collect())
 }
 
-/// The service day (or period) of every position of an invoice, by position.
 pub(crate) async fn invoice_line_days<'e, E>(
     executor: E,
     line_items: &Value,
@@ -195,8 +139,6 @@ where
         .collect())
 }
 
-/// Adds [`SERVICE_DATE_KEY`] to the positions of an invoice that have a day
-/// (the detail view lists it).
 pub(crate) async fn attach_invoice_line_days<'e, E>(
     executor: E,
     line_items: &mut Value,
@@ -220,10 +162,6 @@ fn insert_days(map: &mut serde_json::Map<String, Value>, days: ServiceDays) {
     }
 }
 
-/// Adds [`SERVICE_DATE_KEY`] to what the quote API offers an invoice: the
-/// quote lines (`line_items`, by their order service) and the delivered
-/// services outside the estimate (`delivered_services_outside_quote`), so the
-/// create dialog shows the day beside each position.
 pub(crate) async fn attach_quote_service_days<'e, E>(
     executor: E,
     quotes: &mut [Value],
@@ -278,7 +216,6 @@ mod tests {
 
     #[test]
     fn a_concierge_position_and_a_receipt_carry_their_own_day() {
-        // 23:30 UTC is already the next day in Berlin.
         let concierge = json!({
             "source": "concierge_service",
             "source_service_date": "2026-11-27T23:30:00+00:00",

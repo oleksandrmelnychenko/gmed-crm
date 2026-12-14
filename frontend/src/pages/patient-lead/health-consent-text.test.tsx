@@ -5,7 +5,6 @@ import { FORM_PRIVACY_SECTIONS } from "../form-privacy-content";
 import { AgencyContactLine, HealthConsentText, retentionNoticeHref, splitRetentionPhrase } from "./health-consent-text";
 import { leadRequestText } from "./lead-request-text";
 
-// The endings of `health_consent_text` (lead_portal_intake.rs), word for word.
 const CONSENT_ENDINGS = {
   de: "werden die Anfrage und die Unterlagen nach Ablauf der angegebenen Frist gelöscht.",
   ru: "заявка и документы удаляются по истечении указанного срока.",

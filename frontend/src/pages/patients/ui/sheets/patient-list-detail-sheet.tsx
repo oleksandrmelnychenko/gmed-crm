@@ -205,7 +205,6 @@ function PatientProfileSection({
   const { t } = useLang();
   const tr = t as unknown as Record<string, string>;
   const l = (key: string) => t.uiText[key] ?? key;
-  // A role the server hides the legal status from sees "hidden", not "not started".
   const legalStatusSummary = patientFieldHidden(detail, "legal_status")
     ? t.access_hidden
     : getPatientLegalStatusSummary(normalizePatientLegalStatus(detail.legal_status));
@@ -266,7 +265,6 @@ function AssignmentsSection({
   const { formatPatientDateTime } = usePatientListFormatters();
   const { t } = useLang();
   const tr = t as unknown as Record<string, string>;
-  // Curators are staff, not the patient's own portal login (QA C2-12).
   const staffAssignments = assignments.filter((item) => item.user_role !== "patient");
 
   return (
@@ -450,7 +448,6 @@ function PatientDetailSheet({
           }));
         })
         .catch(() => {
-          // The legacy primary contact remains visible if relations cannot load.
         });
       return () => {
         active = false;
@@ -491,7 +488,6 @@ function PatientDetailSheet({
         phone_secondary: toOptional(contactPayload.phoneSecondary),
         email: toOptional(contactPayload.email),
         contacts: contactPayload.contacts,
-        // Several citizenships; `nationality` keeps the first one, like the profile editor.
         nationality: form.citizenships[0] ?? toOptional(form.nationality),
         citizenships: normalizeCitizenships(form.citizenships),
         residence_country: toOptional(form.residenceCountry),

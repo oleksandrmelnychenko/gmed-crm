@@ -151,12 +151,9 @@ export function PatientTimelineTab({
         </EmptyCell>
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-          {/* Filters and search are reading: usable on a read-only patient. */}
           <WritableScope>
           <div className="relative z-30 flex flex-wrap items-center gap-2 border-b border-border/70 bg-card px-3 py-3">
             <NativeComboboxSelect
-              // Remount when counts arrive so the trigger label re-derives
-              // ("Все · 0" would otherwise stick after the async load).
               key={`entity-${timelineTotal}`}
               value={timelineEntityFilter}
               onChange={(event) => onTimelineEntityFilterChange(event.target.value ?? "all")}
@@ -271,8 +268,6 @@ export function PatientTimelineTab({
 
                     return (
                       <button
-                        // One record can have several events: every save of the
-                        // clinical record is an entry of the same patient id.
                         key={`${item.entity_type}-${item.entity_id}-${item.happened_at}-${itemIndex}`}
                         type="button"
                         onClick={() => {

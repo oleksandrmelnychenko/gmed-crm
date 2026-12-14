@@ -56,9 +56,6 @@ export function InterpreterSuggestionsPanel({
     roleLabel,
   } = useAppointmentLabels();
   const { t } = useLang();
-  // An interpreter booked on another visit at this time is never the
-  // recommendation: assigning him is refused (concierge QA 2026-11-12, E F2).
-  // Nor is one who declined this appointment (QA T2-05).
   const topSuggestion =
     suggestions.find((suggestion) => !suggestion.is_busy && !suggestion.declined) ?? null;
   const preferredCount = history.filter(

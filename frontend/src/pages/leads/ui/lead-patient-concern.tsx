@@ -10,7 +10,6 @@ import type { LeadPortalRequestReason } from "../model/lead-risk-intake";
 import type { Tx } from "../model/lead-payer";
 import { useMarkerKind, usePortalStaffUploadIds } from "./lead-wizard-portal-intake";
 
-/** Whether the transfer replaces text staff already have in "Причина обращения". */
 export function patientConcernTransferMode(
   reason: LeadPortalRequestReason | null | undefined,
   currentConcern: string,
@@ -22,17 +21,6 @@ export function patientConcernTransferMode(
   return current === text ? "same" : "replace";
 }
 
-/**
- * "Со слов пациента" above "Причина обращения" in the medical step (trigger
- * flow 13.2): the reason the lead wrote in the cabinet with its date, a
- * button that takes it into staff's `concern` (at once while that is empty,
- * after a confirmation when it would replace staff's text), and the medical
- * files the lead uploaded (the same as "Загружено пациентом" in the documents
- * step). Nothing when the lead entered nothing. The lead's text itself is
- * never changed. What staff entered in the client's form says «внёс
- * сотрудник» instead, a file they uploaded «загружено сотрудником» (owner
- * 2026-10-30).
- */
 export function LeadPatientConcern({
   reason,
   documents,
@@ -57,7 +45,6 @@ export function LeadPatientConcern({
   const reasonKind = useMarkerKind("request_reason");
   const staffUploads = usePortalStaffUploadIds();
   if (!reason && documents.length === 0) return null;
-  // Staff's own entry in the client's form is no word of the patient (owner 2026-10-30).
   const byStaff = reason
     ? reasonKind === "staff"
     : documents.every((document) => staffUploads.has(document.id));

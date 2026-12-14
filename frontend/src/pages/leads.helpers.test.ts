@@ -88,9 +88,6 @@ describe("computeLeadConversionGate", () => {
   });
 
   it("falls back to enabled when the server does not ship conversion_ready", () => {
-    // Older server build — field is undefined. The UI must not silently
-    // disable conversion, because that would break a rolling deploy
-    // where the frontend has shipped but the backend has not.
     const base = lead({ qualification_status: "qualified" });
     delete (base as { conversion_ready?: boolean }).conversion_ready;
     const gate = computeLeadConversionGate(base, { canConvert: true });
@@ -100,9 +97,6 @@ describe("computeLeadConversionGate", () => {
   });
 
   it("clears the tooltip when the role gate itself is false", () => {
-    // Guard rail: the disabledReason is a card-level tooltip, and it
-    // should never confuse a non-PM user by suggesting the lead is just
-    // "missing data" when the actual block is permissions.
     const gate = computeLeadConversionGate(
       lead({ qualification_status: "qualified", conversion_ready: false }),
       { canConvert: false },

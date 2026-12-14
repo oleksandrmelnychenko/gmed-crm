@@ -79,7 +79,6 @@ describe("medication option reference lists", () => {
   it("names forms and routes in Russian in the Russian UI, keeping the stored values (QA B3-03)", () => {
     const forms = darreichungsformOptions("ru");
     expect(forms.map((option) => option.value)).toEqual(DARREICHUNGSFORM_OPTIONS.map((option) => option.value));
-    // Every code has its Russian name: no German name is left in the Russian picker.
     for (const option of forms) {
       expect(option.label, option.value).toMatch(/[А-Яа-яЁё]/);
     }

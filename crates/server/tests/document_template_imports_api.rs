@@ -1,7 +1,3 @@
-//! Import of agency document templates on the documents page (owner request
-//! 2026-11-10): import → variable check → preview → activation → generation,
-//! with the role, file-type and audit rules.
-
 use crate::support;
 
 use axum::body::Body;
@@ -162,8 +158,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     let tag = format!("tpl-{}", Uuid::new_v4().simple());
     let pm_id = seed_user(&pool, &tag, "patient_manager").await;
     let pm = auth_header_for(pm_id, "patient_manager");
-    // Only the CEO manages templates (owner decision 2026-11-10); the patient
-    // manager generates from the active ones.
     let ceo = auth_header_for(seed_user(&pool, &tag, "ceo").await, "ceo");
     let patient_id = seed_patient(&pool, pm_id, &tag).await;
     sqlx::query(
@@ -175,7 +169,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     .await
     .unwrap();
 
-    // Import: a draft with the variable check.
     let label = format!("Bescheinigung {tag}");
     let (status, body) = import(
         &app,
@@ -207,8 +200,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
             .contains("Max Mustermann, geboren am 01.02.1980")
     );
 
-    // A draft is not offered for generation, and one with an unknown
-    // variable cannot be activated.
     let (_, catalog) = json_request(&app, "GET", "/api/v1/documents/templates", &pm, None).await;
     assert!(
         !catalog["templates"]
@@ -237,7 +228,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The draft is corrected in place.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -252,7 +242,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     assert_eq!(body["template"]["can_activate"], true);
     assert_eq!(body["template"]["unknown_variables"], json!([]));
 
-    // Preview: a PDF with sample data.
     let (status, pdf) = request(
         &app,
         "GET",
@@ -264,7 +253,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     assert_eq!(status, StatusCode::OK);
     assert!(pdf.starts_with(b"%PDF"));
 
-    // Activation offers it in "generate from template".
     let (status, body) = json_request(
         &app,
         "POST",
@@ -286,7 +274,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     assert_eq!(entry["template_kind"], "agency");
     assert_eq!(entry["label"], label.as_str());
 
-    // An active version is never edited.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -297,7 +284,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Generation fills the patient's data and names the template version.
     let (status, generated) = json_request(
         &app,
         "POST",
@@ -324,8 +310,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
     );
     assert!(auto_name.starts_with(&label), "auto name: {auto_name}");
 
-    // A re-import is a new version; activating it retires the old one, and
-    // the generated document keeps its text.
     let family_id = body["template"]["family_id"].as_str().unwrap().to_string();
     let (status, body) = import(
         &app,
@@ -365,7 +349,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
             .unwrap();
     assert_eq!(unchanged, manual_text);
 
-    // Disabling takes it out of the catalog.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -384,7 +367,6 @@ async fn imported_template_is_checked_previewed_activated_and_generated() {
             .any(|entry| entry["template_kind"] == "agency" && entry["label"] == label.as_str())
     );
 
-    // Every step is in the audit log.
     assert_eq!(
         audit_actions(&pool, &template_id).await,
         vec![
@@ -413,7 +395,6 @@ async fn template_import_checks_roles_and_file_types() {
     let ceo_id = seed_user(&pool, &tag, "ceo").await;
     let ceo = auth_header_for(ceo_id, "ceo");
 
-    // Only the CEO manages templates (owner decision 2026-11-10).
     for role in [
         "patient_manager",
         "concierge",
@@ -438,7 +419,6 @@ async fn template_import_checks_roles_and_file_types() {
         assert_eq!(status, StatusCode::FORBIDDEN, "import as {role}");
     }
 
-    // The content has to be a Word or a text file.
     for (name, mime, bytes) in [
         ("vorlage.pdf", "application/pdf", &b"%PDF-1.7 x"[..]),
         (
@@ -467,7 +447,6 @@ async fn template_import_checks_roles_and_file_types() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Nothing of the refused imports was stored.
     let stored: i64 =
         sqlx::query_scalar("SELECT count(*) FROM agency_document_templates WHERE created_by = $1")
             .bind(ceo_id)
@@ -477,9 +456,6 @@ async fn template_import_checks_roles_and_file_types() {
     assert_eq!(stored, 0);
 }
 
-/// QA T9-15 (owner 2026-12-09: no Ukrainian at all): no template is imported
-/// in or changed to Ukrainian; one imported in Ukrainian before still loads,
-/// keeps its language on an edit and generates a German document.
 #[tokio::test]
 async fn ukrainian_is_no_template_language_but_a_stored_one_still_loads() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -525,7 +501,6 @@ async fn ukrainian_is_no_template_language_but_a_stored_one_still_loads() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // A template imported in Ukrainian before.
     sqlx::query("UPDATE agency_document_templates SET language = 'uk' WHERE id = $1::uuid")
         .bind(&template_id)
         .execute(&pool)
@@ -581,7 +556,6 @@ async fn ukrainian_is_no_template_language_but_a_stored_one_still_loads() {
     assert_eq!(status, StatusCode::OK, "{generated}");
     assert_eq!(generated["language"], "de");
 
-    // The free document offers no Ukrainian either.
     let free = catalog["templates"]
         .as_array()
         .unwrap()
@@ -622,8 +596,6 @@ fn word_file(document_xml: &str) -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
-/// A Word template keeps its file: the document is printed from it (owner
-/// decision 2026-11-10), so its text is changed in Word, not in the CRM.
 #[tokio::test]
 async fn word_template_keeps_its_file_and_is_generated_from_it() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -670,7 +642,6 @@ async fn word_template_keeps_its_file_and_is_generated_from_it() {
             .unwrap();
     assert_eq!(stored, file);
 
-    // Its name may change; its text is the file.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -715,7 +686,6 @@ async fn word_template_keeps_its_file_and_is_generated_from_it() {
         "POST",
         "/api/v1/documents/generate",
         &ceo,
-        // A text typed into the dialog never replaces a Word template.
         Some(json!({
             "template_id": public_id,
             "patient_id": patient_id,
@@ -736,7 +706,6 @@ async fn word_template_keeps_its_file_and_is_generated_from_it() {
         format!("# Bescheinigung\nfür First {tag} Last {tag}")
     );
 
-    // A file that is not a Word document is refused, whatever its name.
     let (status, _) = import(
         &app,
         &ceo,
@@ -749,9 +718,6 @@ async fn word_template_keeps_its_file_and_is_generated_from_it() {
     assert_ne!(status, StatusCode::CREATED);
 }
 
-/// An imported template is generated for a lead that is not a patient yet
-/// (owner request 2026-11-11), with the lead's own data; a typed free
-/// document stays for patients.
 #[tokio::test]
 async fn imported_template_is_generated_for_a_lead() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -819,12 +785,9 @@ async fn imported_template_is_generated_for_a_lead() {
     let lead_number = format!("LEAD-{}", lead_id.simple().to_string()[..8].to_uppercase());
     assert_eq!(
         manual_text,
-        // The lead's request number prints in the patient number (owner 2026-11-11).
         format!("Guten Tag Lead {tag} Beispiel, geboren am 24.12.1985, aus Wien ({lead_number}).")
     );
 
-    // Typing a free document for a lead is still refused, also when the
-    // request names an imported template as its source.
     let (status, _) = json_request(
         &app,
         "POST",

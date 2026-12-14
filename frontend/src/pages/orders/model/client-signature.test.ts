@@ -117,7 +117,6 @@ describe("the client's signature covers the signed terms (QA C3-01)", () => {
     expect(documentMatchesOrderTerms("2026-10-12T09:00:00Z", "2026-10-12T10:00:00Z")).toBe(false);
     expect(documentMatchesOrderTerms("2026-10-12T11:00:00Z", "2026-10-12T10:00:00Z")).toBe(true);
     expect(documentMatchesOrderTerms(null, "2026-10-12T10:00:00Z")).toBe(false);
-    // Made at the moment of the change counts, as on the server (documents.rs sets it so).
     expect(documentMatchesOrderTerms("2026-10-12T10:00:00Z", "2026-10-12T10:00:00Z")).toBe(true);
   });
 
@@ -156,8 +155,6 @@ describe("signedTermsBudgetBufferNote", () => {
     new ApiRequestError("refused", { status: 409, code: "order_signed_terms_change", body });
 
   it("counts only GMED's own services, not pass-through costs (QA T1-23)", () => {
-    // Gross 2.662,51 → 5.162,51 because of a 2.500 pass-through line: +93,9 %;
-    // the own services grew from 2.662,51 to 2.800,00 only.
     const note = signedTermsBudgetBufferNote(refusalWith({
       signed_total: "2662.51",
       new_total: "5162.51",

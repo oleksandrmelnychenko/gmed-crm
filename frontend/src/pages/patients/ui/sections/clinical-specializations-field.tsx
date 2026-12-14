@@ -27,15 +27,17 @@ export function ClinicalSpecializationsField({
   compact?: boolean;
 }) {
   const labelLang = lang === "de" ? "de" : "ru";
-  const availableItems = useMemo(() => {
+  const selectedIdSet = new Set(ids);
+  const availableById = useMemo(() => {
     const byId = new Map<string, SpecializationItem>();
     for (const item of [...options, ...selected]) byId.set(item.id, item);
-    return Array.from(byId.values());
+    return byId;
   }, [options, selected]);
+  const availableItems = useMemo(() => Array.from(availableById.values()), [availableById]);
 
   function add(id: string) {
-    if (!id || ids.includes(id)) return;
-    const item = availableItems.find((candidate) => candidate.id === id);
+    if (!id || selectedIdSet.has(id)) return;
+    const item = availableById.get(id);
     if (item) onChange([...ids, id], [...selected, item]);
   }
 
@@ -58,7 +60,7 @@ export function ClinicalSpecializationsField({
           {tx("Добавить специализацию…", "Spezialisierung hinzufügen…")}
         </option>
         {availableItems.map((item) => (
-          <option key={item.id} value={item.id} disabled={ids.includes(item.id)}>
+          <option key={item.id} value={item.id} disabled={selectedIdSet.has(item.id)}>
             {specializationLabelForItem(item, labelLang)}
           </option>
         ))}
@@ -66,7 +68,7 @@ export function ClinicalSpecializationsField({
       {ids.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {ids.map((id) => {
-            const item = availableItems.find((candidate) => candidate.id === id);
+            const item = availableById.get(id);
             if (!item) return null;
             const label = specializationLabelForItem(item, labelLang);
             return (

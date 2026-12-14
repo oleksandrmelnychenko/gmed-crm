@@ -18,9 +18,6 @@ use crate::auth::{blacklist, login_throttle, middleware::AuthUser, password, tok
 use crate::business_metrics::LOGIN_ATTEMPTS_TOTAL;
 use crate::state::AppState;
 
-/// Hash an optional string-form IP through the current audit sender.
-/// Used by the auth handlers to attach a pseudonymised peer IP to every
-/// login / refresh audit event.
 fn ip_hash_opt(state: &AppState, ip: Option<&str>) -> Option<String> {
     ip.and_then(|raw| state.audit_sender.hash_ip_from_str(raw))
 }
@@ -73,10 +70,7 @@ struct AuthResponse {
     refresh_token: Option<String>,
     token_type: &'static str,
     expires_in: i64,
-    /// The account must replace its password before using the workspace.
     password_change_required: bool,
-    /// The role must use a second factor and none is enrolled yet: the
-    /// session reaches only the two-factor setup.
     totp_enrolment_required: bool,
 }
 
@@ -84,9 +78,6 @@ pub(crate) const REFRESH_COOKIE_NAME: &str = "gmed_refresh_token";
 const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 const AUTH_TRANSPORT_HEADER: &str = "x-auth-transport";
 
-/// Web browsers opt into cookie-only refresh transport by sending
-/// `X-Auth-Transport: cookie`. Native clients (Android Keystore, scan-agent)
-/// omit the header and keep receiving `refresh_token` in JSON.
 pub(crate) fn prefers_cookie_transport(headers: &HeaderMap) -> bool {
     headers
         .get(AUTH_TRANSPORT_HEADER)
@@ -191,9 +182,6 @@ fn extract_refresh_cookie(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// Defense-in-depth CSRF check for cookie-authenticated refresh calls: if the
-/// browser sent an `Origin` header, it must match an allowed `CORS_ORIGIN` or
-/// the request's own `Host`.
 fn check_cookie_refresh_origin(headers: &HeaderMap, state: &AppState) -> bool {
     let Some(origin) = headers
         .get(axum::http::header::ORIGIN)
@@ -255,8 +243,6 @@ fn validate_refresh_token(token: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The client address of a public sign-in request
-/// (`rate_limit::client_ip`: forwarding headers only when trusted).
 pub(crate) fn request_ip(
     headers: &HeaderMap,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -264,8 +250,6 @@ pub(crate) fn request_ip(
     crate::rate_limit::client_ip(headers, peer.map(|Extension(ConnectInfo(addr))| addr))
 }
 
-/// Whether an allow-list entry covers the client address. Entries that are
-/// no IP address or network are ignored (and logged), never an error.
 pub(crate) fn ip_whitelist_allows(client_ip: &str, entries: &[String]) -> bool {
     let Ok(client) = client_ip.trim().parse::<std::net::IpAddr>() else {
         return false;
@@ -281,8 +265,6 @@ pub(crate) fn ip_whitelist_allows(client_ip: &str, entries: &[String]) -> bool {
     )
 }
 
-/// Whether the IP allow-list (`ip_whitelist_enabled`) refuses this address.
-/// An unknown address is refused while the list is on.
 pub(crate) async fn blocked_by_ip_whitelist(state: &AppState, ip: Option<&str>) -> bool {
     let ip_whitelist_enabled = sqlx::query_scalar!(
         r#"SELECT value::TEXT AS "v!" FROM system_settings WHERE key = 'ip_whitelist_enabled'"#
@@ -298,9 +280,6 @@ pub(crate) async fn blocked_by_ip_whitelist(state: &AppState, ip: Option<&str>) 
     }
 
     let client_ip = ip.unwrap_or("0.0.0.0");
-    // The entries are matched here, not with `cidr::inet` in SQL: one stored
-    // entry that is no address made that cast fail for every sign-in
-    // (QA 2026-11-12 E-4). An invalid entry is skipped with a warning.
     let entries =
         sqlx::query_scalar::<_, String>("SELECT cidr FROM ip_whitelist WHERE is_active = true")
             .fetch_all(&state.db)
@@ -349,9 +328,6 @@ async fn login(
         );
     }
 
-    // E-mail addresses match case-insensitively (owner decision 2026-09-28,
-    // Q12). New and edited accounts cannot collide that way (users.rs); for a
-    // legacy pair differing only in case, the exact spelling wins.
     let user = match sqlx::query_as::<_, LoginUserRow>(
         "SELECT id, password_hash, role, is_active, mfa_required, failed_login_attempts, locked_until,
                 password_changed_at
@@ -375,10 +351,6 @@ async fn login(
         }
     };
 
-    // Failed sign-ins are throttled per account (as typed) and client
-    // address (`auth::login_throttle`); every refusal before the password
-    // proved the account answers like a wrong password, so the response
-    // reveals neither which addresses exist nor which are held (QA E-19).
     let ip_hash_value = ip_hash_opt(&state, ip.as_deref()).unwrap_or_default();
     let subject = state.audit_sender.hash_login_subject(&body.email);
     let (max_attempts, lockout_min) = login_lockout_settings(&state).await;
@@ -399,7 +371,6 @@ async fn login(
             .is_some_and(|locked_until| locked_until > chrono::Utc::now())
     });
     if held || account_locked {
-        // Same work and answer as a wrong password (offloaded from Tokio workers).
         let _ = password::hash_password_async("dummy-for-timing".to_string()).await;
         state.audit_sender.try_send(audit::auth_event(
             "login_blocked",
@@ -458,8 +429,6 @@ async fn login(
 
     if !password_valid {
         record_login_failure(&state, &subject, &ip_hash_value, max_attempts, lockout_min).await;
-        // Once a lock has run out the account starts over with the full
-        // number of attempts; otherwise the next typo would lock it again.
         let lock_expired = user
             .locked_until
             .is_some_and(|locked_until| locked_until <= chrono::Utc::now());
@@ -469,8 +438,6 @@ async fn login(
             user.failed_login_attempts
         };
         let new_attempts = previous_attempts + 1;
-        // The account-wide lock is a temporary safety net against guessing
-        // spread over many addresses; one address is held long before.
         let account_threshold = max_attempts
             .max(1)
             .saturating_mul(login_throttle::ACCOUNT_LOCK_FACTOR);
@@ -530,8 +497,6 @@ async fn login(
         return invalid_credentials();
     }
 
-    // Only someone who knows the password learns that the account is
-    // deactivated or not permitted to sign in.
     if !user.is_active {
         state.audit_sender.try_send(audit::auth_event(
             "login_blocked",
@@ -548,8 +513,6 @@ async fn login(
         return err(StatusCode::FORBIDDEN, "forbidden", "Account is deactivated");
     }
 
-    // External contractors / staff with unspecified status (Внешний / не указано)
-    // must never sign in, even if a `users` row already exists for them.
     if crate::routes::users::email_is_blocked_external_staff(&state.db, &body.email).await {
         state.audit_sender.try_send(audit::auth_event(
             "login_blocked",
@@ -570,12 +533,8 @@ async fn login(
         );
     }
 
-    // Upgrade legacy pgcrypto password hashes transparently to Argon2id on
-    // successful password verification without altering password_changed_at.
     if is_legacy_hash
         && let Ok(upgraded_hash) = password::hash_password_async(body.password.clone()).await
-        // Only over the hash just verified: a password change or reset that
-        // landed meanwhile is kept (security review F-040).
         && let Err(e) =
             sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3")
                 .bind(user.id)
@@ -587,10 +546,6 @@ async fn login(
         tracing::warn!(user_id = %user.id, error = %e, "Failed to upgrade legacy password hash to Argon2id");
     }
 
-    // A forced reset (`password_reset_required`) or an expired password no
-    // longer blocks sign-in: the session is created, flagged
-    // (`TokenPair::password_change_required`) and confined by the middleware
-    // to the password-change endpoints until the password is replaced.
     let settings = state.settings.get().await;
 
     if settings.maintenance_mode && !matches!(user.role.as_str(), "ceo" | "it_admin") {
@@ -607,10 +562,6 @@ async fn login(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.chars().take(512).collect::<String>());
 
-    // An enrolled authenticator app is asked for before any session exists;
-    // an `mfa_required` account then still waits for admin approval
-    // (`complete_totp_login`).
-    // DEV only (`GMED_DEV_SKIP_TOTP`, never behind the PROD console): no code asked.
     let enrolled = if crate::auth::mfa_policy::dev_skip_totp() {
         Ok(false)
     } else {
@@ -666,9 +617,6 @@ async fn login(
         }
     }
 
-    // The password was the whole proof: the failure counts start over. With
-    // an authenticator code still to come they stay until the code matched
-    // (`complete_totp_login`), so a known password does not buy fresh guesses.
     if let Err(e) = login_throttle::clear_pair(&state.db, &subject, &ip_hash_value).await {
         tracing::warn!(error = %e, "Failed to clear the sign-in throttle");
     }
@@ -836,9 +784,6 @@ async fn refresh(
         );
     }
 
-    // The IP allow-list holds for the whole session, not only its start. The
-    // refresh token is left untouched, so it works again from an allowed
-    // address.
     if blocked_by_ip_whitelist(&state, ip.as_deref()).await {
         state.audit_sender.try_send(audit::auth_event(
             "login_blocked",
@@ -959,10 +904,6 @@ async fn logout(
     response
 }
 
-/// Ends the session named by the refresh cookie when the access token is
-/// gone or expired: `/auth/logout` then answers 401 and the server session
-/// and the cookie would outlive the sign-out (security review F-013). Always
-/// clears the cookie.
 async fn logout_by_refresh_cookie(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1104,9 +1045,6 @@ async fn revoke_session(
     response
 }
 
-/// Stores the hash of a fresh poll secret on a pending login and returns the
-/// secret for the signing-in client. The row id alone (administrators see it)
-/// does not redeem the approved login.
 pub(crate) async fn issue_pending_poll_secret(
     db: &sqlx::PgPool,
     pending_id: Uuid,
@@ -1120,8 +1058,6 @@ pub(crate) async fn issue_pending_poll_secret(
     Ok(secret)
 }
 
-/// The poll secret of a pending login travels as `Authorization: Bearer`,
-/// never in the URL.
 fn pending_poll_secret(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(axum::http::header::AUTHORIZATION)
@@ -1131,8 +1067,6 @@ fn pending_poll_secret(headers: &HeaderMap) -> Option<&str> {
         .filter(|secret| !secret.is_empty() && secret.len() <= 256)
 }
 
-/// Whether `presented` is the secret whose hash the pending login stores.
-/// A row without a hash (created before poll secrets) matches nothing.
 fn poll_secret_matches(stored_hash: Option<&str>, presented: Option<&str>) -> bool {
     match (stored_hash, presented) {
         (Some(stored), Some(presented)) => {
@@ -1198,8 +1132,6 @@ async fn check_pending(
         }
     };
 
-    // Only the client that started the sign-in holds the secret. A login
-    // waiting since before poll secrets existed has none: sign in again.
     let stored_hash: Option<String> = row.try_get("poll_secret_hash").unwrap_or_default();
     if stored_hash.is_none() {
         return Json(serde_json::json!({ "status": "rejected" })).into_response();
@@ -1375,8 +1307,6 @@ fn with_no_store(mut response: axum::response::Response) -> axum::response::Resp
     response
 }
 
-/// The one answer for an unknown e-mail, a wrong password and a held
-/// account (QA E-19).
 fn invalid_credentials() -> axum::response::Response {
     err(
         StatusCode::UNAUTHORIZED,
@@ -1385,8 +1315,6 @@ fn invalid_credentials() -> axum::response::Response {
     )
 }
 
-/// `max_failed_login_attempts` and `lockout_duration_minutes` from the
-/// system settings (defaults 5 and 30).
 pub(crate) async fn login_lockout_settings(state: &AppState) -> (i32, i64) {
     async fn setting(pool: &sqlx::PgPool, key: &str) -> Option<String> {
         sqlx::query_scalar::<_, String>("SELECT value::TEXT FROM system_settings WHERE key = $1")
@@ -1444,7 +1372,6 @@ mod tests {
         assert!(poll_secret_matches(Some(&hash), Some(&secret)));
         assert!(!poll_secret_matches(Some(&hash), Some("another-secret")));
         assert!(!poll_secret_matches(Some(&hash), None));
-        // A login waiting since before poll secrets existed.
         assert!(!poll_secret_matches(None, Some(&secret)));
         assert!(!poll_secret_matches(None, None));
     }

@@ -1,4 +1,3 @@
-/** The bounds of a date field, as `YYYY-MM-DD` like the input's `min`/`max`. */
 export type DateEntryBounds = { min?: string | null; max?: string | null };
 
 function boundText(value: string | null | undefined): string | null {
@@ -6,16 +5,6 @@ function boundText(value: string | null | undefined): string | null {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : null;
 }
 
-/**
- * Why a date field did not take what was typed.
- *
- * The shared date input keeps a date outside `min`/`max` visible but never
- * hands it to the form (`onPickerValidation` of `@/components/ui/input`), so
- * the form would silently book its previous date: a payment typed for 31.12.
- * was recorded for today (QA 2026-11-10, D-05). The money forms show this
- * text instead and do not submit while it is set. A known bound is named, so
- * the user sees which day is still allowed (QA T5-42).
- */
 export function dateEntryRefusalText(
   error: string | null,
   lang: string,

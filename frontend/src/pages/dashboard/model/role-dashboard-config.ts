@@ -21,17 +21,8 @@ export type RoleDashboardDefinition = {
   subtitle: string;
   metrics: RoleDashboardMetric[];
   focus: string[];
-  /**
-   * Per focus item, the counter it is about: the item shows only while that
-   * counter is above 0 and opens the counter's list (QA 2026-11-12, B S3-4:
-   * "check locked accounts" stood there with 0 locked). `null`: always shown.
-   */
   focusMetrics?: readonly (string | null)[];
   preview: Record<string, unknown>;
-  /**
-   * The role's primary modules in cabinet order (unfiltered; the page shows
-   * only those the user's capabilities open).
-   */
   primaryModules: readonly RoleCabinetModule[];
 };
 
@@ -114,7 +105,6 @@ export function roleDashboardDefinition(role: string, lang: Lang): RoleDashboard
           metric(lang, "pending_reports", { ru: "Отчёты на проверке", de: "Berichte zur Freigabe" }, { ru: "ждут вашего решения", de: "warten auf Ihre Entscheidung" }),
           metric(lang, "completed_appointments_30d", { ru: "Завершённые приёмы", de: "Abgeschlossene Termine" }, { ru: "за 30 дней", de: "in 30 Tagen" }),
           metric(lang, "upcoming_hours_30d", { ru: "Будущие часы", de: "Geplante Stunden" }, { ru: "следующие 30 дней", de: "nächste 30 Tage" }, "hours"),
-          // Approved share of the submitted hours: a pending report keeps it below 100 %.
           metric(lang, "hours_approval_rate_pct", { ru: "Подтверждение часов", de: "Stundenfreigabe" }, { ru: "утверждено от поданного", de: "freigegeben vs. eingereicht" }, "percent"),
           metric(lang, "approved_hours_30d", { ru: "Подтверждено", de: "Freigegeben" }, { ru: "часов за 30 дней", de: "Stunden in 30 Tagen" }, "hours"),
           metric(lang, "avg_feedback_score", { ru: "Оценка команды", de: "Teambewertung" }, { ru: "средний балл", de: "Durchschnitt" }, "score"),
@@ -173,7 +163,6 @@ export function roleDashboardDefinition(role: string, lang: Lang): RoleDashboard
         subtitle: subtitle(lang, "billing"),
         primaryModules: modules("billing"),
         metrics: [
-          // "Долг пациентов" + "Долг плательщиков" on the company finance page.
           metric(lang, "outstanding_receivables_total", { ru: "Дебиторка", de: "Offene Forderungen" }, { ru: "долг пациентов и плательщиков, без авансовых счетов", de: "Patienten- und Zahlerforderungen ohne Anzahlungsrechnungen" }, "currency"),
           metric(lang, "open_advance_requests_total", { ru: "Запрошенные авансы", de: "Angeforderte Anzahlungen" }, { ru: "не оплачены, в дебиторку не входят", de: "unbezahlt, nicht in den Forderungen" }, "currency"),
           metric(lang, "overdue_invoice_count", { ru: "Просроченные счета", de: "Überfällige Rechnungen" }, { ru: "требуют действия", de: "Handlungsbedarf" }),
@@ -246,10 +235,6 @@ export function roleDashboardDefinition(role: string, lang: Lang): RoleDashboard
   }
 }
 
-/**
- * Landing for a role without a cabinet preset: no KPI scorecard, no focus
- * list, no quick links. Nothing from another role's preset leaks through.
- */
 function neutralCabinet(lang: Lang): RoleDashboardDefinition {
   const t = translationsFor(lang);
   return {

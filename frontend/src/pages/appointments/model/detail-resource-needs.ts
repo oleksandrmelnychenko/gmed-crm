@@ -35,8 +35,6 @@ const DESKTOP_TAB_RESOURCE_GROUPS: Record<
   AppointmentWorkspaceTab,
   AppointmentDetailResourceGroup[]
 > = {
-  // The header status bar (present on every desktop tab) disables «Завершён»
-  // while checklist items are open, so checklist counts stay loaded across tabs.
   overview: ["checklist"],
   timeline: ["checklist"],
   coordination: ["checklist", "reminders", "tasks", "communications"],
@@ -58,7 +56,6 @@ const DETAIL_RESOURCE_GROUP_PERMISSIONS: Record<
   communications: (permissions) => permissions.canViewCommunications,
 };
 
-/** Groups the server refuses for a blocked medical slot (concierge view). */
 const BLOCKED_SLOT_HIDDEN_GROUPS = new Set<AppointmentDetailResourceGroup>([
   "checklist",
   "communications",

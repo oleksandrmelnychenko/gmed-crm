@@ -103,7 +103,6 @@ type PreviewState = {
   url: string;
   contentType: string;
   filename: string;
-  /** The bytes of a PDF receipt, drawn by pdf.js. */
   pdfData?: ArrayBuffer;
 };
 
@@ -349,7 +348,6 @@ const textByLanguage = {
   },
 } as const;
 
-// One money style app-wide ("1.234,56 €", see lib/money), whatever the UI language.
 function formatMoney(value: string, currency: string, _locale: string) {
   void _locale;
   return formatMoneyAmount(value, currency);
@@ -408,6 +406,7 @@ export function ConciergeExpenseReviewPanel({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
   const queueRequestRef = useRef(0);
   const contextRequestRef = useRef(0);
   const previewRequestRef = useRef(0);
@@ -420,8 +419,15 @@ export function ConciergeExpenseReviewPanel({
     setPreview(null);
   }, []);
 
-  useEffect(() => () => {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
   }, []);
 
   const loadQueue = useCallback(async (forceFresh: boolean) => {
@@ -437,7 +443,6 @@ export function ConciergeExpenseReviewPanel({
       ));
     } catch (error) {
       if (queueRequestRef.current !== request) return;
-      // No raw English server text (e.g. "Insufficient permissions", QA D2-07).
       setLoadError(localizeCompanyFinanceError(error, lang, text.loadFailed));
     } finally {
       if (queueRequestRef.current === request) setLoading(false);
@@ -605,10 +610,8 @@ export function ConciergeExpenseReviewPanel({
     });
     try {
       const result = await fetchCompanyConciergeExpenseContext(row.task_id);
-      if (contextRequestRef.current === request) {
+      if (mountedRef.current && contextRequestRef.current === request) {
         setContext(result);
-        // The order of the Concierge service is proposed, so the re-billed
-        // revenue lands in that order's economics (QA 2026-11-12 C-1).
         if (row.status === "pending_review" && !row.order_id) {
           const proposed = proposedExpenseOrderId(row, result);
           if (proposed) {
@@ -617,11 +620,11 @@ export function ConciergeExpenseReviewPanel({
         }
       }
     } catch (error) {
-      if (contextRequestRef.current === request) {
+      if (mountedRef.current && contextRequestRef.current === request) {
         setContextError(localizeCompanyFinanceError(error, lang, text.contextFailed, row.currency));
       }
     } finally {
-      if (contextRequestRef.current === request) setContextLoading(false);
+      if (mountedRef.current && contextRequestRef.current === request) setContextLoading(false);
     }
   }, [accounts, lang, revokePreview, text.contextFailed]);
 
@@ -667,11 +670,10 @@ export function ConciergeExpenseReviewPanel({
         selected.id,
       );
       const receiptType = result.contentType || receipt.mime_type || "";
-      // Only a real PDF is drawn (pdf.js); images go to an <img>, the rest is not shown.
       const pdf = receiptType === "application/pdf" ? await pdfPreviewBlob(result.blob) : null;
       const pdfData = pdf ? await pdf.arrayBuffer() : undefined;
-      if (previewRequestRef.current !== request) return;
-      revokePreview();
+      if (!mountedRef.current || previewRequestRef.current !== request) return;
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
       const url = URL.createObjectURL(pdf ?? result.blob);
       previewUrlRef.current = url;
       setPreview({
@@ -681,11 +683,11 @@ export function ConciergeExpenseReviewPanel({
         pdfData,
       });
     } catch (error) {
-      if (previewRequestRef.current === request) {
+      if (mountedRef.current && previewRequestRef.current === request) {
         setReceiptError(localizeCompanyFinanceError(error, lang, text.previewFailed, selected.currency));
       }
     } finally {
-      if (previewRequestRef.current === request) setPreviewBusy(false);
+      if (mountedRef.current && previewRequestRef.current === request) setPreviewBusy(false);
     }
   }
 
@@ -755,7 +757,6 @@ export function ConciergeExpenseReviewPanel({
       setSuccessMessage(text.approvedSuccess);
       onChanged();
     } catch (error) {
-      // A cash account (Kasse) cannot pay more than it holds.
       setMutationError(localizeCompanyFinanceError(error, lang, text.postFailed, selected.currency));
     } finally {
       setMutationBusy(null);
@@ -973,8 +974,6 @@ export function ConciergeExpenseReviewPanel({
         </>
       )}
 
-      {/* Once decided, nothing on the sheet is editable any more: closing it
-          discards nothing, so it must not ask to. */}
       <Dialog
         open={Boolean(selected)}
         dirty={selected && selected.status !== "pending_review" ? false : undefined}

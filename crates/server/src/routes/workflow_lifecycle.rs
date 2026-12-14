@@ -41,8 +41,6 @@ pub(crate) async fn record_event(
     record_event_tx(&mut conn, event).await
 }
 
-/// [`record_event`] inside the caller's transaction, so the history entry
-/// commits or rolls back with the status change it describes.
 pub(crate) async fn record_event_tx(
     conn: &mut sqlx::PgConnection,
     event: RecordEvent<'_>,
@@ -69,7 +67,6 @@ pub(crate) async fn record_event_tx(
     })
 }
 
-/// The history insert itself, for callers that handle `sqlx::Error`.
 pub(crate) async fn insert_event(
     conn: &mut sqlx::PgConnection,
     event: RecordEvent<'_>,

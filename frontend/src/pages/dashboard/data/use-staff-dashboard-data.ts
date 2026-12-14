@@ -146,7 +146,6 @@ export function dashboardTaskFromOperationalItem(task: ConciergeTask): TaskItem 
 }
 
 async function fetchExecutiveFinanceSnapshot(): Promise<ExecutiveFinanceSnapshot | null> {
-  // This Berlin month so far.
   const today = appDateKey();
   try {
     const [position, accounts] = await Promise.all([
@@ -306,7 +305,6 @@ export function useStaffDashboardData(period: Period) {
       apiFetch<OverviewStats>("/stats/overview", {
         cacheTtlMs: DASHBOARD_CACHE_TTL_MS,
       }).catch(() => null),
-      // The phases of the same open orders `overview.orders` counts.
       apiFetch<ActiveOrderPhase[]>("/stats/orders/by-phase", {
         cacheTtlMs: DASHBOARD_CACHE_TTL_MS,
       })

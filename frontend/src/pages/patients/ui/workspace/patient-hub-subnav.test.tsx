@@ -47,7 +47,6 @@ describe("PatientHubSubNav", () => {
       canViewFinance: false,
       canViewContracts: true,
     });
-    // Only 1 visible sub-tab -> bar is omitted to avoid redundant single-tab chrome
     expect(html).toBe("");
   });
 

@@ -1,14 +1,3 @@
-//! The basic identity of a lead's parents and representatives.
-//!
-//! A trusted contact may explicitly point to an existing patient
-//! (`related_patient_id`) or belong to an active guardian login
-//! (`lead_portal_access`) whose user also owns an open adult lead or acts as a
-//! guardian on a sibling open request. The contact and the lead-specific
-//! representative answers stay authoritative; the linked record's current
-//! basic identity only fills missing values. No lookup by name or e-mail,
-//! medical data, consents or documents is part of this loader. It can use an
-//! existing transaction and batches all reads.
-
 use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
@@ -16,10 +5,8 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-/// An effective identity, without changing the stored contact or patient.
 #[derive(Clone, Debug)]
 pub struct CanonicalGuardianIdentity {
-    /// Old contacts without a UUID remain screenable under their position.
     pub contact_id: Option<Uuid>,
     pub related_patient_id: Option<Uuid>,
     pub position: usize,
@@ -27,9 +14,7 @@ pub struct CanonicalGuardianIdentity {
     pub citizenships: Vec<String>,
     pub residences: Vec<String>,
     pub role: String,
-    /// Safe contact projection, using the existing trusted-contact keys.
     pub contact: Value,
-    /// Safe representative projection, using the existing identity keys.
     pub extras: Value,
 }
 
@@ -55,19 +40,11 @@ fn codes(value: &Value, key: &str) -> Vec<String> {
     crate::sanctions::normalize::country_codes(values)
 }
 
-/// An ISO 3166-1 alpha-2 code for a stored country: a code as it is, or a
-/// country name a patient record holds as free text ("Ukraine",
-/// "Deutschland"); `None` for anything else.
 pub(crate) fn iso_country(value: &str) -> Option<String> {
     crate::sanctions::normalize::country_code(value)
         .filter(|code| crate::services::citizenships::is_country_code(code))
 }
 
-/// The countries of a representative are ISO codes wherever they are read
-/// (the cabinet's country select, the invoice recipient, the declaration). A
-/// linked patient's free-text address country (DEV 2026-10-21: "Ukraine"
-/// broke the invoice recipient's `country` check) becomes its code; a value
-/// that names no known country is left out.
 fn normalize_countries(extras: &mut Value) {
     for key in ["country", "birth_country", "id_issuing_country"] {
         let Some(value) = extras.get(key).and_then(Value::as_str) else {
@@ -215,8 +192,6 @@ fn identity_with_sources(
         for key in ["birth_date", "email", "phone"] {
             fill_text(&mut contact, key, text(source, key));
         }
-        // Document data describe one document. Missing fields of a different
-        // locally stated document cannot be filled from the linked passport.
         let same_document = ["id_document_number", "id_document_type"]
             .into_iter()
             .all(|key| text(&extras, key).is_none_or(|value| Some(value) == text(source, key)));
@@ -228,8 +203,6 @@ fn identity_with_sources(
                 fill_text(&mut extras, key, text(source, key));
             }
         }
-        // An explicit country/citizenship on this lead wins over the linked
-        // record's countries. Do not union conflicting canonical values.
         let local_citizenships = codes(&extras, "citizenships")
             .into_iter()
             .chain(codes(&contact, "citizenships"))
@@ -259,8 +232,6 @@ fn identity_with_sources(
         if let Some(country) = row.and_then(|row| text(row, "country")) {
             extras["country"] = json!(country);
         } else {
-            // The contact country is authoritative; a canonical address
-            // country must not create a second conflicting country.
             extras["country"] =
                 json!(text(&contact, "country").or_else(|| text(&contact, "residence_country")));
         }
@@ -308,23 +279,12 @@ fn identity_with_sources(
     }
 }
 
-/// The GwG statements of a patient's own request: the newest declaration of
-/// the lead the patient came from or of a lead converted into this patient.
-/// Joined as `g` next to `patients p`; at most one row per patient.
 pub(crate) const PATIENT_GWG_JOIN: &str = r#"LEFT JOIN LATERAL (
         SELECT d.* FROM lead_gwg_declarations d JOIN leads l ON l.id = d.lead_id
         WHERE l.id = p.source_lead_id OR l.converted_patient_id = p.id
         ORDER BY d.updated_at DESC, d.lead_id LIMIT 1
     ) g ON true"#;
 
-/// The basic identity of a patient (`p`) with their own GwG statements (`g`,
-/// [`PATIENT_GWG_JOIN`]) as one JSON object: what a linked parent's identity
-/// fills in ([`load`]) and what the guardian picker offers
-/// ([`person_details`]), so the dialog shows what the saved parent will have.
-/// Only identity columns: no legal status, medical data, consents or files.
-/// The card's document (`passport_number` with the type, authority, country
-/// and issue date added 2026-10-25) wins; the declaration's document data
-/// fill in only when they describe the same document.
 pub(crate) const PATIENT_IDENTITY_JSON: &str = r#"jsonb_build_object(
      'first_name', p.first_name, 'last_name', p.last_name,
      'birth_date', p.birth_date, 'email', p.email, 'phone', p.phone_primary,
@@ -354,7 +314,6 @@ pub(crate) const PATIENT_IDENTITY_JSON: &str = r#"jsonb_build_object(
          WHEN NULLIF(btrim(p.passport_number), '') IS NULL
          OR btrim(p.passport_number) = btrim(g.id_document_number) THEN g.id_valid_until END))"#;
 
-/// The person-level keys the guardian picker offers with a candidate.
 pub(crate) const PERSON_DETAIL_KEYS: [&str; 14] = [
     "address_supplement",
     "street",
@@ -372,11 +331,6 @@ pub(crate) const PERSON_DETAIL_KEYS: [&str; 14] = [
     "id_valid_until",
 ];
 
-/// A person's address parts, birth data, citizenships and identity document
-/// as the representative form takes them: trimmed texts (`null` when empty),
-/// countries and citizenships as ISO 3166-1 alpha-2 codes (a patient card's
-/// free-text "Ukraine" becomes "UA"; a value naming no known country is left
-/// out), the same normalisation as a linked parent's identity.
 pub(crate) fn person_details(raw: &Value) -> Value {
     let mut details = json!({});
     for key in PERSON_DETAIL_KEYS {
@@ -394,7 +348,6 @@ pub(crate) fn person_details(raw: &Value) -> Value {
     details
 }
 
-/// The same keys, all empty: for a role that may not read the person's data.
 pub(crate) fn empty_person_details() -> Value {
     let mut details = json!({});
     for key in PERSON_DETAIL_KEYS {
@@ -407,7 +360,6 @@ pub(crate) fn empty_person_details() -> Value {
     details
 }
 
-/// Load one lead with the same transaction as its other form data.
 pub async fn load(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -415,8 +367,6 @@ pub async fn load(
     load_on(conn, lead_id, crate::app_time::today()).await
 }
 
-/// Preserve the representation as of the conversion day when reading a
-/// converted child's file after their eighteenth birthday.
 pub async fn load_on(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -428,12 +378,6 @@ pub async fn load_on(
         .unwrap_or_default())
 }
 
-/// One trusted contact of a lead merged with its `lead_representatives` row,
-/// whatever the relation ("Neue Anfrage für diese Person", owner decision
-/// 2026-10-25: a spouse or a friend named on the request becomes a lead of
-/// their own too). Same merge and country normalisation as [`load`]; a linked
-/// patient is not read (the caller refuses a contact that already has an own
-/// record). `None` when the lead or the contact does not exist.
 pub async fn load_contact(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -472,11 +416,6 @@ pub async fn load_contact(
     )))
 }
 
-/// Safe basic-identity projection built from a parent's representative entry on
-/// another open request of the same login (`trusted_contacts` +
-/// `lead_representatives`). Never includes medical data, consents, country
-/// questions or files; drops identity-document metadata when the source scan
-/// was refused as unreadable or expired on `on`.
 fn sibling_representative_identity(
     contact: Option<&Value>,
     rep_row: Option<&Value>,
@@ -541,7 +480,6 @@ fn sibling_representative_identity(
     }))
 }
 
-/// Batched reads, regardless of the number of leads or parents.
 pub async fn load_many(
     conn: &mut PgConnection,
     lead_ids: &[Uuid],
@@ -617,9 +555,6 @@ async fn load_many_on(
             eligible.push((lead_id, position, contact.clone(), effective_row));
         }
     }
-    // Only identity columns are projected from the explicitly linked patient
-    // and their own original lead declaration. Whole snapshots, legal status,
-    // medical records, consent answers and files never enter the result.
     let patients: HashMap<Uuid, Value> = if patient_ids.is_empty() {
         HashMap::new()
     } else {
@@ -635,10 +570,6 @@ async fn load_many_on(
         rows.into_iter().collect()
     };
 
-    // For a parent/representative who is not linked to a converted patient yet
-    // (`related_patient_id IS NULL`), fall back via their active guardian login
-    // (`lead_portal_access`) to basic identity fields already entered on their
-    // own open adult lead or on a sibling child's open request.
     let mut contact_logins: HashMap<(Uuid, Uuid), Vec<Uuid>> = HashMap::new();
     let mut guardian_user_ids: HashSet<Uuid> = HashSet::new();
     if !unlinked_leads.is_empty() {
@@ -927,9 +858,7 @@ mod tests {
             &[&own_lead, &sibling_child],
         );
 
-        // Local answer wins over all fallbacks.
         assert_eq!(resolved.extras["street"], json!("Local Str. 5"));
-        // Own open lead fills missing fields before sibling child fallback.
         assert_eq!(resolved.contact["birth_date"], json!("1986-07-14"));
         assert_eq!(resolved.contact["phone"], json!("+491701234567"));
         assert_eq!(resolved.extras["zip"], json!("10115"));
@@ -939,7 +868,6 @@ mod tests {
         assert_eq!(resolved.extras["birth_country"], json!("UA"));
         assert_eq!(resolved.citizenships, vec!["UA".to_string()]);
         assert_eq!(resolved.residences, vec!["DE".to_string()]);
-        // Sibling fallback fills only what both local and own lead left empty.
         assert_eq!(
             resolved.extras["address_supplement"],
             json!("c/o Family Chip")

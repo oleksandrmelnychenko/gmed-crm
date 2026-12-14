@@ -56,10 +56,6 @@ function ConsentDetails({ title, children, testId }: { title: string; children: 
   );
 }
 
-/**
- * Date of birth (DD.MM.YYYY) and the phone a trusted person calls from — staff check a caller by
- * both (owner 2026-10-26) — then a legacy contact as given.
- */
 function recipientFacts(person: LeadPortalConsentRecipient, tx: Tx): string {
   const born = /^(\d{4})-(\d{2})-(\d{2})$/.exec(person.birth_date ?? "");
   return [
@@ -101,15 +97,10 @@ function RecipientCards({ persons, relationLabels, tx, testId }: {
   );
 }
 
-/** The persons' normalized names as one comparable key, order-free. */
 function nameKeys(persons: readonly { name: string }[]): string {
   return [...new Set(persons.map((person) => personNameKey(person.name)).filter(Boolean))].sort().join("|");
 }
 
-/**
- * The cabinet's choices, read-only here: staff change them only in the client's form,
- * with how the client gave them (owner 2026-10-29), so «Изменить» opens that step.
- */
 export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalIntake | null; tx: Tx }) {
   const form = intake?.consent_form;
   const disclosure = intake?.disclosure;
@@ -140,10 +131,8 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
   const formRecorded = staffRecordedLabel(form, tx);
   const disclosureRecorded = staffRecordedLabel(disclosure, tx);
   const disclosureAllowed = disclosure?.allow_disclosure === true && disclosure.consent_given === true;
-  // Not answered counts as "no" (owner decision 2026-10-22), unless an older choice named recipients.
   const disclosureDefaultNo = !disclosure && form?.choices?.named_recipients !== true;
   const disclosureDenied = disclosure?.allow_disclosure === false || disclosureDefaultNo;
-  // The form version's own recipients only while they differ from the current list (owner 2026-11-30).
   const formRecipientsDiffer = (form?.recipients.length ?? 0) > 0
     && nameKeys(form?.recipients ?? []) !== nameKeys(persons);
   const choice = (key: PortalConsentChoiceKey) => {
@@ -163,9 +152,6 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
         <ClientFormEditButton section="disclosure" className="ml-auto" />
       </div>
       <div className="space-y-2.5 p-3">
-      {/* Optional (owner 2026-10-19): an explicit "No" is the person's own valid
-          answer, shown neutrally and never as a missing consent; the separate
-          disclosure consent exists only after a "Yes". */}
       <dl className="grid gap-2 @md:grid-cols-2">
         <div className="flex min-w-0 flex-col items-start gap-1.5 border-b border-border/60 pb-2 text-sm leading-5">
           <dt className="font-medium">{tx("Предоставлять информацию третьим лицам", "Auskunft an Dritte")}</dt>
@@ -182,7 +168,6 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
           </StatusChip></dd>
         </div>}
       </dl>
-      {/* The persons themselves are listed once, in «Лица и учреждения» (owner 2026-10-26, 2026-11-30). */}
       </div>
       {disclosure ? <ConsentDetails title={tx("Кто подтвердил · версия и текст согласия", "Bestätigung · Version und Einwilligungstext")} testId="portal-disclosure-receipt">
         <div className="flex flex-wrap items-center gap-1.5" data-testid="portal-disclosure-audit">

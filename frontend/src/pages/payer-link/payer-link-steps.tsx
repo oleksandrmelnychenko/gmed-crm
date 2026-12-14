@@ -4,7 +4,7 @@ import { CitizenshipMultiSelect } from "@/components/ui/citizenship-multi-select
 import { checkboxClass, tokens } from "@/components/record-workspace/primitives/design-tokens";
 import { appDateKey, formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
-import { LEAD_CABINET_LANGS } from "@/pages/patient-lead/lead-request-text";
+import { LEAD_CABINET_LANGS } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 
 import type { PayerDocument, PayerQuestionnaire } from "./payer-link-api";
 import {
@@ -34,25 +34,12 @@ import { DocumentList, RequiredMark, UploadBlock, YesNoSelect } from "./payer-li
 import { PayerIdentityRecognition } from "./payer-link-recognition";
 import type { PayerLinkText } from "./payer-link-text";
 
-// Steps 1–3 and 7 of the payer page (contract phase 3a, 5.1); steps 4–6 are
-// in `payer-link-steps-funds.tsx`. Each step reads and changes one draft; the
-// form saves what changed.
-
 export type { AnswersForm, StepContext, UploadControl } from "./payer-link-fields";
 export { FundsStep, OwnersStep, PaymentStep } from "./payer-link-steps-funds";
 
 const LANGUAGE_NAMES = Object.fromEntries(LEAD_CABINET_LANGS.map((option) => [option.value, option.name])) as Record<string, string>;
 const LANGUAGE_VALUES = LEAD_CABINET_LANGS.map((option) => option.value);
 
-// ---------------------------------------------------------------------------
-// 1 Privacy
-// ---------------------------------------------------------------------------
-
-/**
- * The notice for a person whose data came from somebody else (Art. 14
- * DSGVO), the acknowledgement and the contact channels. Nothing else can be
- * written before the acknowledgement.
- */
 export function PrivacyStep({
   questionnaire,
   text,
@@ -66,13 +53,18 @@ export function PrivacyStep({
   lang: string;
   busy: boolean;
   error: string | null;
-  /** Records the acknowledgement with the channels; false when the server refused it. */
   onConsent: (channels: string[]) => Promise<boolean>;
 }) {
   const acknowledgedAt = questionnaire.privacy?.acknowledged_at ?? null;
   const [channels, setChannels] = useState<string[]>(() => [...(questionnaire.privacy?.contact_channels ?? [])]);
   const [checked, setChecked] = useState(false);
   const acknowledged = Boolean(acknowledgedAt);
+  const handlePrivacyAckChange = async (next: boolean) => {
+    setChecked(next);
+    if (!next) return;
+    const recorded = await onConsent(channels).catch(() => false);
+    if (!recorded) setChecked(false);
+  };
 
   return (
     <div className="space-y-5" data-testid="payer-link-step-privacy">
@@ -101,7 +93,6 @@ export function PrivacyStep({
                 onChange={(event) => {
                   const next = withContactChannel(channels, channel, event.target.checked);
                   setChannels(next);
-                  // After the acknowledgement the channels are saved with it again.
                   if (acknowledged) void onConsent(next);
                 }}
               />
@@ -120,13 +111,7 @@ export function PrivacyStep({
             checked={acknowledged || checked}
             disabled={acknowledged || busy}
             onChange={(event) => {
-              const next = event.target.checked;
-              setChecked(next);
-              if (next) {
-                void onConsent(channels).then((recorded) => {
-                  if (!recorded) setChecked(false);
-                });
-              }
+              void handlePrivacyAckChange(event.target.checked);
             }}
           />
           <span className="space-y-1">
@@ -148,10 +133,6 @@ export function PrivacyStep({
     </div>
   );
 }
-
-// ---------------------------------------------------------------------------
-// 2 Details
-// ---------------------------------------------------------------------------
 
 export function DetailsStep({ context, email }: { context: StepContext; email: string | null }) {
   const { form, text, lang } = context;
@@ -179,7 +160,6 @@ export function DetailsStep({ context, email }: { context: StepContext; email: s
         <Field context={context} field="organisation_name" className={context.organisationExtras ? "sm:col-span-2" : "sm:col-span-2 lg:col-span-3"}>
           <TextInput context={context} field="organisation_name" maxLength={200} autoComplete="organization" />
         </Field>
-        {/* Block E (trigger flow): the legal form, asked of a server that knows it. */}
         {context.organisationExtras ? (
           <Field context={context} field="legal_form">
             <TextInput context={context} field="legal_form" maxLength={100} />
@@ -211,7 +191,6 @@ export function DetailsStep({ context, email }: { context: StepContext; email: s
         {context.organisationExtras ? (
           <Field context={context} field="vat_id">
             <TextInput context={context} field="vat_id" maxLength={20} />
-            {/* A hint, never a refusal (owner 2026-10-22): the value is saved as typed. */}
             {vatIdLooksUnusual(form.draft.vat_id) ? (
               <p className="text-xs leading-5 text-amber-800 dark:text-amber-200" data-testid="payer-link-vat-id-hint">
                 {text.vatIdHint}
@@ -229,7 +208,6 @@ export function DetailsStep({ context, email }: { context: StepContext; email: s
         <Field context={context} field="representative_role">
           <TextInput context={context} field="representative_role" maxLength={100} />
         </Field>
-        {/* Several possible (client decision 2026-11-02); screened with the representative. */}
         <Field context={context} field="representative_citizenships" className="sm:col-span-2 lg:col-span-3">
           <CitizenshipMultiSelect
             id={fieldId("representative_citizenships")}
@@ -309,10 +287,6 @@ export function DetailsStep({ context, email }: { context: StepContext; email: s
   );
 }
 
-// ---------------------------------------------------------------------------
-// 3 Identity document
-// ---------------------------------------------------------------------------
-
 export function IdentityStep({
   context,
   uploads,
@@ -321,26 +295,20 @@ export function IdentityStep({
   extractOnFile = false,
 }: {
   context: StepContext;
-  /** The copies of the identity document — without the register extract, which is no scan to read. */
   uploads: UploadControl;
-  /** An organisation uploads its register extract instead (owner 2026-11-10). */
   extractUploads?: UploadControl;
-  /** The register extract files the organisation uploaded here, listed under their own name (QA 2026-11-10). */
   extractDocuments?: readonly PayerDocument[];
-  /** GMED holds the organisation's register extract: nothing here is required. */
   extractOnFile?: boolean;
 }) {
   const { text } = context;
   const organisation = isOrganisation(context.payerType);
   return (
     <div className="space-y-5" data-testid="payer-link-step-identity">
-      {/* Only when the register extract makes the step skippable (owner 2026-11-15: no filler intro). */}
       {organisation && extractOnFile ? (
         <p className="text-sm leading-6 text-muted-foreground" data-testid="payer-link-identity-intro">
           {text.identityExtractOnFile}
         </p>
       ) : null}
-      {/* Offered until an extract is on file; the organisation's own upload stays listed here, with "remove". */}
       {organisation && extractUploads && (!extractOnFile || extractDocuments.length > 0) ? (
         <UploadBlock
           id="payer-link-register-extract"
@@ -357,13 +325,11 @@ export function IdentityStep({
           onRemove={extractUploads.remove}
         />
       ) : organisation && extractDocuments.length > 0 ? (
-        // Where the extract cannot be uploaded (staff's transcription of the paper form): the list only.
         <div className="space-y-2" data-testid="payer-link-register-extract-files">
           <p className={tokens.text.label}>{text.identityExtractLabel}</p>
           <DocumentList documents={extractDocuments} text={text} emptyText="" />
         </div>
       ) : null}
-      {/* The payer uploads the copy only (owner 2026-11-21); staff copying the paper form type its data. */}
       {context.documentData ? <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field context={context} field="id_document_type">
           <ChoiceInput context={context} field="id_document_type" options={ID_DOCUMENT_TYPES} labels={text.idDocumentTypes} />
@@ -380,7 +346,6 @@ export function IdentityStep({
         <Field context={context} field="id_issued_on">
           <DateInput context={context} field="id_issued_on" max={appDateKey()} />
         </Field>
-        {/* No lower bound: the server says when a document has expired, and the message says what to do. */}
         <Field context={context} field="id_valid_until">
           <DateInput context={context} field="id_valid_until" />
         </Field>
@@ -400,20 +365,13 @@ export function IdentityStep({
         onFiles={uploads.upload}
         onRemove={uploads.remove}
       />
-      {/* The copy is read on the server; the values are a proposal staff confirm. */}
       {context.documentData ? <PayerIdentityRecognition context={context} uploads={uploads} /> : null}
     </div>
   );
 }
 
-// ---------------------------------------------------------------------------
-// 7 Declarations
-// ---------------------------------------------------------------------------
-
 export function DeclarationsStep({ context }: { context: StepContext }) {
   const { form, text } = context;
-  // An organisation answers for the persons who represent or own it: that is said; a
-  // private person's questions speak for themselves (no filler, QA 2026-10-10).
   return (
     <div className="space-y-5" data-testid="payer-link-step-declarations">
       {isOrganisation(context.payerType) ? (
@@ -433,7 +391,6 @@ export function DeclarationsStep({ context }: { context: StepContext }) {
                 onChange={(answer) => form.update((draft) => withLegalAnswer(draft, question, answer))}
               />
             </Field>
-            {/* The details exist only for a "yes". */}
             {form.draft[question] === "yes" ? (
               <Field context={context} field={details}>
                 <TextArea context={context} field={details} />

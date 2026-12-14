@@ -41,22 +41,11 @@ export function getNewLeadCount(
 }
 
 export type NavCounters = {
-  /** Unread direct-chat messages for the current user. */
   chatUnread: number;
-  /** Leads currently in the `new` qualification status. */
   newLeads: number;
 };
 
-/**
- * One shared read of the new-lead count for every badge (top bar and nav
- * panel): they mount, refocus and hear the same lead events together, and
- * used to send the same request each (QA C-33: up to 6 identical calls per
- * navigation). A read asked for within `LEAD_COUNT_JOIN_MS` of a running one
- * joins it; a lead change heard later than that reads once more afterwards,
- * so the count never stays behind the change.
- */
 export const LEAD_COUNT_JOIN_MS = 250;
-/** A passive read (mount, focus) within this time after the last one reuses it. */
 export const LEAD_COUNT_FRESH_MS = 3_000;
 
 type LeadCountListener = (count: number) => void;
@@ -76,7 +65,6 @@ export function createSharedLeadCounter(
       if (reason === "change" && now() - running.startedAt > LEAD_COUNT_JOIN_MS) rerun = true;
       return;
     }
-    // A badge mounting or the window refocusing right after a read takes it.
     if (reason === "passive" && last && now() - last.at < LEAD_COUNT_FRESH_MS) {
       const count = last.count;
       listeners.forEach((listener) => listener(count));
@@ -103,7 +91,6 @@ export function createSharedLeadCounter(
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
-      // Nobody shows the count any more (logout): the next user reads anew.
       if (listeners.size === 0) last = null;
     };
   };
@@ -155,11 +142,6 @@ export function useNewLeadCounter(enabled: boolean): number {
   return newLeads;
 }
 
-/**
- * Lightweight badge counters for the nav panel. `leadsEnabled` must follow
- * the leads route access (`/stats/leads/by-status` answers 403 to roles
- * without `leads.view`, e.g. interpreters), so those roles never call it.
- */
 export function useNavCounters(enabled: boolean, leadsEnabled: boolean): NavCounters {
   const [chatUnread, setChatUnread] = useState(0);
   const chatRequestId = useRef(0);

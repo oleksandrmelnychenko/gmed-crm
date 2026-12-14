@@ -27,7 +27,6 @@ const emptyDraft: IdentityDocumentDraft = {
   unreadable: false,
 };
 
-// Synthetic values only (the ICAO specimen "Anna Maria Eriksson" with a real country code).
 const answer = (overrides: Record<string, unknown> = {}) => ({
   status: "verified",
   format: "TD3",
@@ -100,7 +99,6 @@ describe("recognitionDocumentRows", () => {
       ["validUntil", "differs"],
     ]);
     expect(defaultRecognitionSelection(rows)).toEqual(["country"]);
-    // Staff tick the number themselves: only then it replaces the typed one.
     const ticked = new Set<RecognizedDocumentField>(["type", "number", "country"]);
     expect(recognitionDocumentPatch(rows, ticked)).toEqual({ number: "L898902C3", country: "UA" });
     expect(rows.find((row) => row.field === "number")?.current).toBe("FA 111111");
@@ -111,7 +109,6 @@ describe("recognitionDocumentRows", () => {
       answer({ status: "unverified", checks: { document_number: true, birth_date: true, valid_until: false, composite: false } }),
     )!;
     const rows = recognitionDocumentRows(result, emptyDraft, tx, "ru");
-    // The number's own digit holds; type and country need the whole zone.
     expect(rows.map((row) => [row.field, row.verified])).toEqual([
       ["type", false],
       ["number", true],
@@ -188,7 +185,6 @@ describe("recognitionErrorText (QA 2026-11-11, B-11)", () => {
   });
 });
 
-// Owner 2026-11-13: the patient card reads the scan too; its form keeps number and "valid until" only.
 describe("onlyFields", () => {
   it("offers only the fields the form has, and ticks only among them", () => {
     const rows = recognitionDocumentRows(normalizeIdentityRecognition(answer())!, emptyDraft, tx, "ru");

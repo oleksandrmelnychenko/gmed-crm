@@ -1,7 +1,3 @@
-//! Owner decision 2026-09-28 (Q11): inactive or archived providers and
-//! blocked, terminated or AVV-less interpreters take no new work; existing
-//! records keep them; deleting a provider archives it. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -13,7 +9,6 @@ use tower::ServiceExt;
 
 use uuid::Uuid;
 
-/// Every appointment gets its own day, so no slot conflicts arise.
 static NEXT_DAY: AtomicU32 = AtomicU32::new(0);
 
 use gmed_server::auth::jwt;
@@ -147,7 +142,6 @@ async fn inactive_or_archived_providers_take_no_new_appointments() {
     assert_eq!(status, StatusCode::CREATED, "{existing}");
     let existing_id = existing["id"].as_str().unwrap().to_string();
 
-    // Deleting archives: the provider stays on its appointment.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -175,7 +169,6 @@ async fn inactive_or_archived_providers_take_no_new_appointments() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["provider_id"], provider_id.to_string());
 
-    // Hidden from the registry, visible under the explicit inactive filter.
     let listed = |body: &Value| {
         body.as_array()
             .map(|items| {
@@ -206,7 +199,6 @@ async fn inactive_or_archived_providers_take_no_new_appointments() {
     assert_eq!(status, StatusCode::OK);
     assert!(listed(&body));
 
-    // No new appointment with it.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -217,7 +209,6 @@ async fn inactive_or_archived_providers_take_no_new_appointments() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Activating restores it from the archive.
     let (status, _) = json_request(
         &ctx.app,
         "POST",
@@ -327,7 +318,6 @@ async fn blocked_terminated_or_avv_less_interpreters_are_not_assignable() {
     assert_eq!(assignable(terminated), Some(json!(false)));
     assert_eq!(assignable(external_pending), Some(json!(false)));
 
-    // A blocked interpreter is not given a new patient either.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -339,9 +329,6 @@ async fn blocked_terminated_or_avv_less_interpreters_are_not_assignable() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 }
 
-/// QA V2 2026-11-30: the patient manager has no `users.view`, so the Curators
-/// picker reads the appointment staff lookups (id, name, role only, no
-/// contact data) and assigns a concierge or an eligible interpreter from them.
 #[tokio::test]
 async fn patient_manager_picks_curators_from_the_staff_lookups() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {

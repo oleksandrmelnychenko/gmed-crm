@@ -86,7 +86,6 @@ interface SettingRow {
   value: string;
   description: string | null;
   updated_at: string;
-  /** The signed-in administrator may change it (business and legal settings: CEO only). */
   editable?: boolean;
 }
 
@@ -102,11 +101,6 @@ function settingEditValue(row?: SettingRow) {
   return normalizeAdminSettingValue(row?.value);
 }
 
-/**
- * Readable text for a refused setting change (QA E-31). A refused BIC names
- * the part that is wrong — bank code, country, location — instead of always
- * blaming the length (QA R3-04).
- */
 export function describeSettingError(error: unknown, t: Translations): string {
   const details = (error ?? {}) as { code?: unknown; message?: unknown };
   const message = typeof details.message === "string" ? details.message : String(error);
@@ -116,11 +110,9 @@ export function describeSettingError(error: unknown, t: Translations): string {
   if (message.startsWith("BIC country code")) return t.settings_bic_invalid_country;
   if (message.startsWith("BIC location")) return t.settings_bic_invalid_location;
   if (message.startsWith("BIC")) return t.settings_bic_invalid;
-  // The agency's own tax registration, printed on every invoice (QA 2026-11-10, D-06).
   if (message.startsWith("VAT ID of Germany")) return t.settings_vat_id_invalid_german;
   if (message.startsWith("VAT ID")) return t.settings_vat_id_invalid;
   if (message.startsWith("Tax number")) return t.settings_tax_number_invalid;
-  // The server's English validation texts (screens QA 2026-11-12, E F13).
   if (message === "Required patient documents must be a valid JSON array") {
     return t.settings_required_documents_invalid_json;
   }
@@ -197,7 +189,6 @@ const TOKEN_SETTING_FIELDS: SettingFieldMeta[] = [
   { key: "refresh_token_days", labelKey: "settings_refresh_token_days", inputType: "number", min: 1 },
   { key: "max_sessions_per_user", labelKey: "settings_max_sessions", inputType: "number", min: 1 },
   { key: "session_idle_days", labelKey: "settings_idle_days", inputType: "number", min: 1 },
-  // Sign-out after minutes without input (15–720, 0 = off); changed by the CEO.
   { key: "idle_logout_minutes", labelKey: "settings_idle_logout_minutes", inputType: "number", min: 0 },
   { key: "password_expire_days", labelKey: "settings_password_expire_days", inputType: "number", min: 0 },
 ];
@@ -251,7 +242,6 @@ const DOCUMENT_REQUIREMENT_SETTING_FIELDS: SettingFieldMeta[] = [
     inputType: "textarea",
     rows: 12,
   },
-  // Signature requests Skribble cannot confirm are closed as failed after this.
   {
     key: "signature_stuck_request_days",
     labelKey: "settings_signature_stuck_request_days",
@@ -269,7 +259,6 @@ const CLINICAL_SETTING_FIELDS: SettingFieldMeta[] = [
   },
 ];
 
-// Lead times of the automatic reminder and preparation task of a concierge service.
 const CONCIERGE_SETTING_FIELDS: SettingFieldMeta[] = [
   {
     key: "concierge_reminder_lead_hours",
@@ -285,7 +274,6 @@ const CONCIERGE_SETTING_FIELDS: SettingFieldMeta[] = [
   },
 ];
 
-// How long a booking keeps an interpreter linked to the patient.
 const INTERPRETER_ACCESS_SETTING_FIELDS: SettingFieldMeta[] = [
   {
     key: "interpreter_booking_access_days",
@@ -295,7 +283,6 @@ const INTERPRETER_ACCESS_SETTING_FIELDS: SettingFieldMeta[] = [
   },
 ];
 
-// Days after an invoice's due date before the first automatic reminder.
 const DUNNING_SETTING_FIELDS: SettingFieldMeta[] = [
   {
     key: "auto_dunning_grace_days",
@@ -391,7 +378,6 @@ type AdminSettingsSheetState = {
 
 type AdminSettingsState = {
   settings: SettingRow[];
-  /** One page of the active sessions (the server pages them, final-D S3-4). */
   sessions: SessionRow[];
   sessionsTotal: number;
   sessionsPageIndex: number;
@@ -441,11 +427,7 @@ function useAdminSettingsPageContent() {
   const { t, lang } = useLang();
   const { themes } = useAppearanceTheme();
   const { user: currentUser } = useAuth();
-  // Mirrors the server: signing out an existing CEO or deciding the CEO's
-  // pending login is a change to the CEO account, so it needs
-  // `users.manage_ceo` (the CEO).
   const canManageCeo = hasCapability(currentUser, "users.manage_ceo");
-  // Portal logins of patients and leads: only the CEO acts on them (QA E-05).
   const canManagePortalAccounts =
     hasCapability(currentUser, "users.manage") && hasCapability(currentUser, "patients.edit");
   const [workspaceTab, setWorkspaceTab] = useState("configuration");
@@ -492,7 +474,6 @@ function useAdminSettingsPageContent() {
   ) => dispatchSettingsState(createAdminSettingsFieldPatch(field, nextValue));
   const setSettings = (nextValue: SetStateAction<SettingRow[]>) =>
     setSettingsField("settings", nextValue);
-  // The page the next reload asks for (load() is not rebuilt per page).
   const sessionsPageRef = useRef(0);
   const applySessionsPage = (page: AdminSessionsPage<SessionRow>, pageIndex: number) =>
     dispatchSettingsState({
@@ -542,7 +523,6 @@ function useAdminSettingsPageContent() {
         );
       let page = sessionsPage;
       let pageIndex = sessionsPageRef.current;
-      // Sessions ended meanwhile and the page is past the end: show the last one.
       if (page.items.length === 0 && page.total > 0 && pageIndex > 0) {
         pageIndex = Math.max(0, Math.ceil(page.total / ADMIN_SESSIONS_PAGE_SIZE) - 1);
         page = await fetchAdminSessionsPage<SessionRow>(pageIndex);
@@ -588,9 +568,6 @@ function useAdminSettingsPageContent() {
 
   function updateEditValue(key: string, value: string) {
     setEditValues((current) => ({ ...current, [key]: value }));
-    // The message of the last refused save belongs to the value that was
-    // refused: it goes once the field is changed (typing the stored value
-    // back left it next to a disabled "save", verification 2026-11-10).
     setSheetState((current) =>
       current.error || current.warning ? { ...current, error: "", warning: "" } : current,
     );
@@ -607,7 +584,6 @@ function useAdminSettingsPageContent() {
   );
   const groupHasChanges =
     selectedGroup?.fields.some((field) => hasFieldChanged(field.key)) ?? false;
-  // Invoices are not released without GMED's Steuernummer or USt-IdNr.
   const issuerTaxRegistrationMissing =
     !loading
     && settings.length > 0

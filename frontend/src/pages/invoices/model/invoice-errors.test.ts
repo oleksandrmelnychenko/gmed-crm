@@ -7,7 +7,6 @@ import {
   translatedInvoiceRefusal,
 } from "./invoice-errors";
 
-// QA 2026-12-08, T5-05: the 422 reason of a refused incoming invoice was hidden.
 describe("a refused save names its reason in RU/DE", () => {
   it("translates a known reason and keeps the generic text for an unknown one", () => {
     const future = new Error("Invoice date cannot be in the future");
@@ -95,7 +94,6 @@ describe("localizeInvoiceError", () => {
       new Error("GMED's tax number or VAT ID is missing; set it in the system settings before releasing invoices"),
       { code: "issuer_tax_registration_missing", body: { error: "issuer_tax_registration_missing" } },
     );
-    // Billing has no settings menu: the hint says who fills them (QA 2026-11-10, D-09).
     const ru = localizeInvoiceError(error, "ru", "Ошибка");
     expect(ru).toContain("Заполнить их может только CEO");
     expect(ru).toContain("Профиль агентства для документов");
@@ -111,7 +109,6 @@ describe("localizeInvoiceError", () => {
   it("says why the credit note of a service storno is not reversed alone", () => {
     const error = Object.assign(
       new Error("This credit note belongs to the cancellation of an order service and cannot be reversed on its own"),
-      // As `lib/api` builds it: `code` from the body's generic `error`.
       { code: "Conflict", body: { error: "Conflict", code: "credit_note_of_cancelled_order_service" } },
     );
     expect(localizeInvoiceError(error, "ru", "Ошибка")).toContain("услуга остаётся отменённой");
@@ -188,12 +185,10 @@ describe("localizeInvoiceError", () => {
     expect(localizeInvoiceError(incomplete, "de", "x")).toBe(
       "Für die Ausstellung fehlen Name oder vollständige Anschrift des Rechnungsempfängers (Straße, PLZ, Ort, Land). Die Anschrift des Patienten ergänzen der CEO oder der Patient Manager in der Patientenkarte; einen Zahler mit eigener Anschrift hinterlegt Billing im Rechnungsempfänger. Es fehlt: PLZ, Land.",
     );
-    // Billing cannot edit the patient: the message names who can (S2-1).
     expect(localizeInvoiceError(incomplete, "ru", "x")).toContain("CEO или менеджер пациента");
     expect(localizeInvoiceError(incomplete, "ru", "x")).toContain("Не хватает: индекс, страна.");
     expect(invoiceConfirmationField(incomplete)).toBeNull();
 
-    // A counterparty invoice has no patient card (QA 2026-12-08, T5-07).
     const counterpartyRu = localizeInvoiceError(incomplete, "ru", "x", null, { counterparty: true });
     expect(counterpartyRu).not.toMatch(/пациент/i);
     expect(counterpartyRu).toContain("«Получатель счёта»");
@@ -202,7 +197,6 @@ describe("localizeInvoiceError", () => {
     expect(counterpartyDe).not.toMatch(/patient/i);
     expect(counterpartyDe).toContain("Es fehlt: PLZ, Land.");
 
-    // QA 2026-12-08, T5-27: a 0,00 counterparty invoice is not released.
     const zeroTotal = {
       code: "counterparty_invoice_zero_total",
       body: { error: "counterparty_invoice_zero_total" },
@@ -235,18 +229,15 @@ describe("localizeInvoiceError", () => {
     expect(
       invoiceReleaseWarningText({ code: "services_not_delivered" }, "de"),
     ).toContain("Leistung noch nicht erbracht");
-    // Owner 2026-11-04: a third party added on the patient side is identified first.
     expect(
       invoiceReleaseWarningText({ code: "payer_not_identified", missing: ["cost_coverage_signed"] }, "ru"),
     ).toContain("Kostenübernahmeerklärung");
-    // QA 2026-11-10, D-01: the warning says what the invoice will print.
     expect(
       invoiceReleaseWarningText({ code: "services_not_delivered", scope: "all" }, "ru"),
     ).toContain("Вместо даты оказания услуг");
     const mixed = invoiceReleaseWarningText({ code: "services_not_delivered", scope: "some" }, "de");
     expect(mixed).toContain("Datum der erbrachten Leistungen");
     expect(mixed).toContain("Leistung noch nicht erbracht (Abrechnung vor Leistungserbringung)");
-    // Owner 2026-11-10 (QA D-02): an "invoice address" under another name is a third party.
     const address = invoiceReleaseWarningText(
       {
         code: "payer_not_identified",
@@ -271,7 +262,6 @@ describe("localizeInvoiceError", () => {
     expect(
       invoiceReleaseWarningText({ code: "payer_not_identified", invoice_address_not_party: false }, "de"),
     ).not.toContain("Rechnungsanschrift");
-    // QA T4-13: the declaration is «к заказу» only on an invoice of an order.
     expect(invoiceReleaseWarningText({ code: "payer_not_identified" }, "ru")).not.toContain("к заказу");
     expect(
       invoiceReleaseWarningText({ code: "payer_not_identified" }, "ru", null, { orderBound: true }),
@@ -309,7 +299,6 @@ describe("localizeInvoiceError", () => {
     expect(
       localizeInvoiceError({ body: { error: "credit_note_below_applied_advance" } }, "ru", "x"),
     ).toContain("зачтён в финальный счёт");
-    // Owner decision 2026-11-12: another person's advance is refused, no confirmation.
     expect(
       localizeInvoiceError({ body: { error: "prepayment_other_person" } }, "ru", "x"),
     ).toContain("того же получателя счёта");

@@ -65,7 +65,6 @@ interface Announcement {
 
 type AdminAnnouncementsTranslations = ReturnType<typeof useLang>["t"];
 
-/** Who sees an announcement (announcements.rs `audiences_for`). */
 export type AnnouncementAudience = "all" | "staff" | "patients";
 
 export const ANNOUNCEMENT_AUDIENCES: readonly AnnouncementAudience[] = ["all", "staff", "patients"];
@@ -104,7 +103,6 @@ const ADMIN_ANNOUNCEMENT_REALTIME_EVENTS = [
   "announcement.deleted",
 ] as const;
 
-/** Switched off, not started yet, past its end, or shown to users right now. */
 export function announcementWindowStatus(
   announcement: { is_active: boolean; starts_at?: string | null; ends_at?: string | null },
   now: number = Date.now(),
@@ -474,7 +472,6 @@ function useAdminAnnouncementsController(t: AdminAnnouncementsTranslations) {
     setCreating(true);
     setCreateError("");
     try {
-      // The field is German wall-clock time; the API stores an instant.
       const normalizedEndsAt = fEnds.trim() ? berlinLocalInputToIso(fEnds.trim()) : "";
       if (normalizedEndsAt === null) {
         setCreateError(t.common_error);
@@ -581,8 +578,6 @@ function useAdminAnnouncementsController(t: AdminAnnouncementsTranslations) {
       sortable: true,
       width: 130,
       render: (announcement) => {
-        // Users see an announcement only while it is switched on and inside
-        // its start/end window (announcements.rs list_active).
         const status = announcementWindowStatus(announcement);
         if (status === "active") {
           return (

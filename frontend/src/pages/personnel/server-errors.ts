@@ -1,10 +1,3 @@
-/**
- * Russian and German wording for the messages the personnel API and its
- * database triggers answer with (`crates/server/src/routes/personnel/`,
- * `migrations/20260930120000_personnel_files.sql`). Unknown messages pass
- * through unchanged.
- */
-
 type Localized = { ru: string; de: string };
 
 const NOT_FOUND: Localized = { ru: "Не найдено.", de: "Nicht gefunden." };
@@ -186,7 +179,6 @@ const PERSONNEL_ERRORS: Record<string, Localized> = {
   },
 };
 
-/** The message in the UI language, or the message itself when unknown. */
 export function localizePersonnelError(message: string, lang: string): string {
   if (!Object.hasOwn(PERSONNEL_ERRORS, message)) return message;
   const localized = PERSONNEL_ERRORS[message];

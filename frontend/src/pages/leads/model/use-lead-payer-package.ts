@@ -12,23 +12,15 @@ import {
 } from "../data/lead-payer-package-api";
 import { payerPackageChanged } from "./lead-payer-package";
 
-/** What the signature flow hands to the package panel. */
 export type LeadPayerPackageController = {
-  /** The state; null while loading, on an older server, or after a failed first load. */
   data: LeadPayerPackageState | null;
   loading: boolean;
-  /** The last failed load; a 404 (older server) is not an error. */
   error: unknown;
   reload: () => Promise<LeadPayerPackageState | null>;
   prepare: () => Promise<LeadPayerPackageState | null>;
   send: (input: PayerPackageSendInput) => Promise<LeadPayerPackageState | null>;
 };
 
-/**
- * What the rest of the wizard reads of a package (the declaration's badge,
- * the payer link panel, the documents): another value means it is to be
- * loaded afresh.
- */
 function packageFingerprint(state: LeadPayerPackageState | null): string {
   const pkg = state?.package;
   if (!pkg) return `none:${state?.blocked_reason ?? ""}`;
@@ -42,25 +34,10 @@ function packageFingerprint(state: LeadPayerPackageState | null): string {
   ].join("|");
 }
 
-/**
- * Loads the payer's signature package of a lead
- * (`GET /leads/{id}/payer-signature-package`) and keeps it fresh: on
- * `lead.portal_updated` with the change `payer_package` or `payer_link`, when
- * the window regains focus (Skribble's result arrives meanwhile) and after
- * the actions, whose answers are the state. A server without the endpoint
- * (404) reads as "no package": nothing is shown. `onChanged` runs when a
- * loaded package differs from the one before (not on the first load).
- */
 export function useLeadPayerPackage(
   leadId: string | null | undefined,
   enabled = true,
   onChanged?: () => void,
-  /**
-   * What the package is built from, as the wizard knows it (the estimate's
-   * id and status, the prepayment, the lead's update time): another value
-   * loads the state afresh, so a Kostenvoranschlag created or confirmed in
-   * this session reaches the panel without a page reload (QA 2026-10-25).
-   */
   refreshKey?: string,
 ): LeadPayerPackageController {
   const [data, setData] = useState<LeadPayerPackageState | null>(null);
@@ -101,11 +78,9 @@ export function useLeadPayerPackage(
     }
   }, [enabled, leadId]);
 
-  /** An action: its answer replaces the state; a refused one is followed by a reload (the state moved on). */
   const write = useCallback(
     async (action: (id: string) => Promise<LeadPayerPackageState | null>) => {
       if (!leadId) return null;
-      // A load still on its way would bring the state of before: the answer of the action wins.
       const request = ++requestRef.current;
       let next: LeadPayerPackageState | null;
       try {
@@ -135,7 +110,6 @@ export function useLeadPayerPackage(
     void reload();
   }, [reload]);
 
-  // The facts behind the package changed in this session (estimate, prepayment, order): look again.
   useEffect(() => {
     if (refreshKeyRef.current === refreshKey) return;
     refreshKeyRef.current = refreshKey;
@@ -143,7 +117,6 @@ export function useLeadPayerPackage(
     void reload();
   }, [enabled, leadId, refreshKey, reload]);
 
-  // Skribble's result reaches the server by its worker: look again when staff come back.
   useEffect(() => {
     if (!leadId || !enabled) return;
     const onFocus = () => void reload();

@@ -2,12 +2,9 @@ import type { EventInput } from "@fullcalendar/react";
 
 import { addDaysToDateKey, parseDateKey } from "@/lib/app-time-zone";
 
-/** The hours the week and day views show when no visit lies outside them. */
 export const DEFAULT_TIMEGRID_START_HOUR = 6;
 export const DEFAULT_TIMEGRID_END_HOUR = 22;
-/** FullCalendar draws a timed event without an end as one hour long. */
 const DEFAULT_EVENT_MINUTES = 60;
-/** The longest visit the server accepts, with room to spare. */
 const MAX_EVENT_DAYS = 62;
 
 export type TimeGridHours = {
@@ -26,16 +23,6 @@ function hourTime(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00:00`;
 }
 
-/**
- * The visible hours of the week and day views: 06:00–22:00, widened to the
- * whole hour of the earliest start and the latest end of the timed visits in
- * the shown period, so that a night arrival or a late transfer is never
- * hidden or cut (concierge QA 2026-11-12, E F1). A visit that runs over
- * midnight counts on each of its days with the part that lies on it: up to
- * 24:00 on the day it starts, from 00:00 on the days after. Events carry naive Berlin
- * wall times (`YYYY-MM-DDTHH:MM`); `rangeStart` (inclusive) and `rangeEnd`
- * (exclusive) are `YYYY-MM-DD` dates of the shown period.
- */
 export function resolveTimeGridHours(
   events: EventInput[],
   rangeStart?: string | null,
@@ -56,7 +43,6 @@ export function resolveTimeGridHours(
         const to = day === end.date ? end.minutes : 24 * 60;
         const shown =
           (!rangeStart || day >= rangeStart) && (!rangeEnd || day < rangeEnd);
-        // An end at 00:00 takes nothing of its last day.
         if (shown && (to > from || day === start.date)) {
           startHour = Math.min(startHour, Math.floor(from / 60));
           endHour = Math.max(endHour, Math.min(24, Math.ceil(Math.max(to, from) / 60)));

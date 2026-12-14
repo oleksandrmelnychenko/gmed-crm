@@ -47,7 +47,6 @@ export function cabinetRelationLabel(relation: string, tx: Tx): string {
   return labels[relation as ConsentRecipientRelation] ?? labels.other;
 }
 
-/** The badge of a person who receives information: in the consent form, or a trusted person the form does not name. */
 export function CabinetRecipientBadge({ tx, inConsentForm = false }: { tx: Tx; inConsentForm?: boolean }) {
   return inConsentForm ? <ConsentFormBadge tx={tx} /> : (
     <StatusChip tone="info" className="whitespace-normal" data-testid="person-cabinet-badge">
@@ -57,7 +56,6 @@ export function CabinetRecipientBadge({ tx, inConsentForm = false }: { tx: Tx; i
   );
 }
 
-/** A person the consent form (Anlage 1) names. */
 export function ConsentFormBadge({ tx }: { tx: Tx }) {
   return (
     <StatusChip tone="info" className="whitespace-normal" data-testid="person-consent-form-badge">
@@ -67,7 +65,6 @@ export function ConsentFormBadge({ tx }: { tx: Tx }) {
   );
 }
 
-/** What the client stated for the person: phone, birth date, scope (read-only). */
 export function CabinetPersonDetails({ person, tx, lang }: { person: CabinetPerson; tx: Tx; lang: string }) {
   const scope = recipientScopeLabel(person, lang === "de" ? "de" : "ru");
   const codes = normalizeScopeCodes(person.scope_codes);
@@ -97,17 +94,13 @@ export function CabinetPersonDetails({ person, tx, lang }: { person: CabinetPers
   );
 }
 
-/** Institutions have no date of birth (server: `consent_choices::is_institution`). */
 const INSTITUTION_RELATIONS = new Set(["family_doctor", "clinic"]);
 
-/** Where a cabinet person sits in the cabinet list, for staff corrections. */
 export type CabinetPersonEditTarget = {
   leadId: string;
   index: number;
-  /** The person as the cabinet list stores it (the server compares it). */
   stored: CabinetPerson;
   onChanged: () => void;
-  /** Opens the change with the full data set (owner 2026-11-18) instead of the data correction. */
   onFullEdit?: () => void;
 };
 
@@ -124,19 +117,13 @@ function correctionError(error: unknown, tx: Tx): string {
   return tx("Не удалось сохранить.", "Speichern fehlgeschlagen.");
 }
 
-/**
- * Staff correct the data of a person the client named (name, phone, date of
- * birth) or remove the person when the client withdraws the consent for them,
- * always with a reason (owner decision 2026-10-29). Who is named and what may
- * be told stays the client's choice.
- */
 export function CabinetPersonActions({ target, tx }: { target: CabinetPersonEditTarget; tx: Tx }) {
   const { stored } = target;
   const [mode, setMode] = useState<"edit" | "delete" | null>(null);
   const [name, setName] = useState(stored.name);
   const [phone, setPhone] = useState(stored.phone ?? "");
   const [birthDate, setBirthDate] = useState(stored.birth_date ?? "");
-  const [citizenships, setCitizenships] = useState<string[]>(normalizeCitizenships(stored.citizenships ?? []));
+  const [citizenships, setCitizenships] = useState<string[]>(() => normalizeCitizenships(stored.citizenships ?? []));
   const [contact, setContact] = useState(stored.contact ?? "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -256,15 +243,12 @@ export function CabinetPersonActions({ target, tx }: { target: CabinetPersonEdit
   );
 }
 
-/** A person only the client named: staff correct the data or remove the person on request. */
 export function CabinetPersonRow({ person, tx, lang, edit, recordedBy = null, inConsentForm = false }: {
   person: CabinetPerson;
   tx: Tx;
   lang: string;
   edit?: CabinetPersonEditTarget | null;
-  /** The consent form (Anlage 1) names the person. */
   inConsentForm?: boolean;
-  /** «Записал сотрудник · …» when staff named the person for the client (owner 2026-10-30). */
   recordedBy?: string | null;
 }) {
   return (

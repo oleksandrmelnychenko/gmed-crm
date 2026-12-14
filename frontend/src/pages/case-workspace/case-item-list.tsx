@@ -31,7 +31,6 @@ type SheetState =
 export type CaseItemListProps<T> = {
   icon?: LucideIcon;
   title: string;
-  /** Not shown (owner 2026-11-15: no explanatory subtitles). */
   description?: string;
   items: readonly T[];
   blankItem: T;
@@ -40,7 +39,6 @@ export type CaseItemListProps<T> = {
   validate?: (form: T) => string | null;
   save: (nextItems: T[]) => Promise<boolean>;
   cardContent?: (item: T, index: number) => ReactNode;
-  /** When provided, the section renders as a standard DataTableSurface instead of a card grid. */
   columns?: readonly ColumnDef<T>[];
   formContent: (args: {
     form: T;
@@ -119,8 +117,6 @@ export function CaseItemList<T>({
 
   useEffect(() => {
     if (sheet.mode !== "closed" && sectionError) {
-      // Mirror the section-level error into the open sheet so the user sees it
-      // without losing their in-progress form.
       setSheetError(sectionError);
     }
   }, [sectionError, sheet.mode]);

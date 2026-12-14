@@ -1,8 +1,3 @@
-//! Security review 2026-12-11: a change of a minor's representation ends the
-//! former parent's portal access to that child (F-129), and a parent with
-//! access to one child sees no chat message, preview, file or export entry
-//! that is not tagged with that child (F-017/F-020). Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -120,8 +115,6 @@ async fn active(pool: &PgPool, patient: Uuid, user: Uuid) -> bool {
     .unwrap()
 }
 
-/// A converted request of `child` on which `parent` holds the guardian
-/// access of the contact `contact_id`; returns the access id.
 async fn seed_converted_lead_access(
     pool: &PgPool,
     admin: Uuid,
@@ -156,9 +149,6 @@ async fn seed_converted_lead_access(
     .unwrap()
 }
 
-/// F-129: deleting or retyping the parent relation of one child ends the
-/// parent's portal access to that child in the same change; a relation that
-/// stays a parent keeps it, and the sibling keeps its own access.
 #[tokio::test]
 async fn relation_change_ends_the_former_parents_access_to_that_child_only() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -175,8 +165,6 @@ async fn relation_change_ends_the_former_parents_access_to_that_child_only() {
         assign(&pool, child, parent, admin, "lead_guardian").await;
         assign(&pool, child, manager, admin, "manual").await;
     }
-    // A: the relation names the parent's own record. B: it was converted
-    // from the request contact the parent's access belongs to.
     let first_relation: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patient_relations (patient_id, related_patient_id, related_name, relation_type)
            VALUES ($1, $2, 'Synthetic Mother', 'mother') RETURNING id"#,
@@ -199,7 +187,6 @@ async fn relation_change_ends_the_former_parents_access_to_that_child_only() {
     .unwrap();
     let manager_auth = bearer(manager, "patient_manager");
 
-    // Mother → father: still a parent, the access stays.
     let (status, body) = call(
         &app,
         "POST",
@@ -212,7 +199,6 @@ async fn relation_change_ends_the_former_parents_access_to_that_child_only() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(active(&pool, first, parent).await);
 
-    // The relation removed from A: A's access ends, B's stays.
     let (status, body) = call(
         &app,
         "POST",
@@ -247,8 +233,6 @@ async fn relation_change_ends_the_former_parents_access_to_that_child_only() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // B's relation retyped to a non-representative: B's access and the
-    // guardian access on B's converted request end too.
     let (status, body) = call(
         &app,
         "POST",
@@ -270,8 +254,6 @@ async fn relation_change_ends_the_former_parents_access_to_that_child_only() {
     assert_eq!(access_revoked.as_deref(), Some("custody_changed"));
 }
 
-/// F-129: staff removing a parent from a repeat request of a known child end
-/// that parent's access to the child's record in the same transaction.
 #[tokio::test]
 async fn removing_a_parent_from_a_repeat_request_ends_the_childs_record_access() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -324,8 +306,6 @@ async fn removing_a_parent_from_a_repeat_request_ends_the_childs_record_access()
     assert!(active(&pool, sibling, parent).await);
 }
 
-/// The legacy messages a parent wrote before the patient tag: the backfill
-/// tags them where the login only ever had one record, and leaves the rest.
 #[tokio::test]
 async fn backfill_tags_only_unambiguous_legacy_messages() {
     let Some((_app, pool, admin)) = test_context().await else {
@@ -394,10 +374,6 @@ async fn backfill_tags_only_unambiguous_legacy_messages() {
     assert_eq!(tagged(staff_only).await, None);
 }
 
-/// F-017/F-020: a parent of two children, in the context of the first, sees
-/// only messages tagged with the first child — not the second child's and
-/// not the untagged legacy ones — in the history, the list preview, the
-/// unread count, the file download and the own Art. 15 export.
 #[tokio::test]
 async fn guardian_chat_is_bound_to_the_selected_child() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -460,7 +436,6 @@ async fn guardian_chat_is_bound_to_the_selected_child() {
         20,
     )
     .await;
-    // The newest message is the untagged legacy one, with a file.
     message(
         manager,
         parent,
@@ -512,8 +487,6 @@ async fn guardian_chat_is_bound_to_the_selected_child() {
     let unread: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(unread["count"], 1, "{body}");
 
-    // The untagged file is not served; the first child's passes the scope
-    // (it exists only in the database, so the disk read reports it missing).
     let (status, body) = call(
         &app,
         "GET",
@@ -537,7 +510,6 @@ async fn guardian_chat_is_bound_to_the_selected_child() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains("document_file_missing"), "{body}");
 
-    // Staff reading the conversation are bound to the shared children too.
     let (status, body) = call(
         &app,
         "GET",

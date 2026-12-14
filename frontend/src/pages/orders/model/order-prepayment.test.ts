@@ -16,13 +16,10 @@ describe("orderNotYetBilledGross", () => {
     expect(orderNotYetBilledGross(714, "827.05")).toBe(0);
     expect(orderNotYetBilledGross("550", "550.00")).toBe(0);
     expect(orderNotYetBilledGross(undefined, undefined)).toBe(0);
-    // An issued final invoice settles the order with what was delivered.
     expect(orderNotYetBilledGross("788", "550", true)).toBe(0);
   });
 
   it("leaves out what was billed for services outside the order total (QA T1-27)", () => {
-    // Order total 4.062,51 without the basket item; billed 2.776,71 with the
-    // basket item's 226,10. Before: 1.285,80; after: 1.511,90.
     const services = [
       { planned_revenue_gross: "4062.51", actual_revenue_gross: "1000.00" },
       { planned_revenue_gross: null, actual_revenue_gross: "226.10" },
@@ -32,7 +29,6 @@ describe("orderNotYetBilledGross", () => {
     expect(billedOutsideOrderTotalGross(services)).toBe(226.1);
     expect(orderNotYetBilledGross("4062.51", "2776.71", false, billedOutsideOrderTotalGross(services))).toBe(1511.9);
     expect(billedOutsideOrderTotalGross(undefined)).toBe(0);
-    // A basket-only order counts its items in the total: nothing is left out.
     expect(billedOutsideOrderTotalGross([{ planned_revenue_gross: "88.06", actual_revenue_gross: "88.06" }])).toBe(0);
   });
 });
@@ -56,7 +52,6 @@ describe("order prepayment terms", () => {
       prepayment_amount: "500.00",
       prepayment_due_at: "2026-11-05T12:00:00Z",
     });
-    // An empty date clears the deadline; no prepayment clears the amount.
     expect(orderPrepaymentUpdate({ ...stored, prepayment_due_at: null })).toMatchObject({
       prepayment_due_at: "",
     });
@@ -92,7 +87,6 @@ describe("order prepayment terms", () => {
   it("refuses an amount above a known order total", () => {
     expect(orderPrepaymentError(required("119.01"), 119)).toBe("amount_exceeds_total");
     expect(orderPrepaymentError(required("119,00"), 119)).toBeNull();
-    // A new order has no total yet; its quote has to cover the amount.
     expect(orderPrepaymentError(required("5000"), null)).toBeNull();
   });
 

@@ -1,8 +1,3 @@
-//! GoBD correction documents and dunning rules (status audit 2026-09-28,
-//! Q2, Q3/Q4, Q9/Q10, Q14): cancellation documents of released invoices,
-//! gapless archived credit notes, the "credited" display status, dunning
-//! blocks, the grace period and debt states that stop automatic dunning.
-
 use crate::support;
 
 use axum::body::Body;
@@ -53,7 +48,6 @@ async fn request_json(
     )
 }
 
-/// Status, `x-gmed-invoice-document` header and PDF body of a download.
 async fn download(app: &axum::Router, path: &str, bearer: &str) -> (StatusCode, String, Vec<u8>) {
     let response = app
         .clone()
@@ -81,7 +75,6 @@ async fn download(app: &axum::Router, path: &str, bearer: &str) -> (StatusCode, 
     (status, source, bytes)
 }
 
-/// A released EUR invoice with a 19 % service and a 0 % pass-through hotel.
 async fn seed_released_invoice(
     pool: &PgPool,
     admin_id: Uuid,
@@ -91,9 +84,6 @@ async fn seed_released_invoice(
     seed_released_invoice_to(pool, admin_id, tag, due_in_days, false).await
 }
 
-/// The same invoice; `with_address` gives the patient a German postal
-/// address before the release freezes the recipient (the e-invoice needs
-/// the buyer's country).
 async fn seed_released_invoice_to(
     pool: &PgPool,
     admin_id: Uuid,
@@ -203,7 +193,6 @@ async fn cancelling_a_released_invoice_issues_an_archived_cancellation_document(
     assert_eq!(breakdown[0]["gross"], "-481.5");
     assert_eq!(breakdown[1]["vat"], "-95");
     assert_eq!(storno["stored_document"]["generation_trigger"], "issue");
-    // The audit row is written in the cancelling transaction.
     assert_eq!(
         audit_count(&ctx.pool, "update_invoice_status", invoice_id).await,
         1
@@ -219,8 +208,6 @@ async fn cancelling_a_released_invoice_issues_an_archived_cancellation_document(
     assert_eq!(source, "stored");
     assert!(bytes.starts_with(b"%PDF"));
 
-    // A second cancellation is refused: the document keeps its reason
-    // (QA 2026-11-01, it answered 200 and ignored the new reason).
     let before = counter(&ctx.pool, "invoice_storno").await;
     let (status, repeated) = request_json(
         &ctx.app,
@@ -233,9 +220,6 @@ async fn cancelling_a_released_invoice_issues_an_archived_cancellation_document(
     assert_eq!(status, StatusCode::CONFLICT, "{repeated:?}");
     assert_eq!(counter(&ctx.pool, "invoice_storno").await, before);
 
-    // A released invoice is cancelled only with a reason of 3 to 1000
-    // characters, like every other reversal (QA T4-14): without one nothing
-    // changes and no number is taken.
     let before = counter(&ctx.pool, "invoice_storno").await;
     for body in [
         json!({ "status": "cancelled" }),
@@ -264,7 +248,6 @@ async fn cancelling_a_released_invoice_issues_an_archived_cancellation_document(
             .unwrap();
     assert_eq!(stornos, 0);
 
-    // The next cancellation takes the next number of the range.
     let (status, second) = request_json(
         &ctx.app,
         "POST",
@@ -277,7 +260,6 @@ async fn cancelling_a_released_invoice_issues_an_archived_cancellation_document(
     assert_eq!(counter(&ctx.pool, "invoice_storno").await, before + 1);
     assert_eq!(second["storno_document"]["reason"], "Doppelt ausgestellt");
 
-    // The document is final.
     let changed =
         sqlx::query("UPDATE invoice_storno_documents SET reason = 'x' WHERE invoice_id = $1")
             .bind(invoice_id)
@@ -293,7 +275,6 @@ async fn cancelling_a_draft_issues_no_cancellation_document() {
     };
     let tag = format!("storno-draft-{}", Uuid::new_v4().simple());
     let (_, _, invoice_id) = seed_released_invoice(&ctx.pool, ctx.admin_id, &tag, 10).await;
-    // A second invoice of the same order as an unnumbered draft.
     let draft_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (order_id, patient_id, invoice_type, status, total_net, total_vat,
                                  total_gross, line_items, created_by)
@@ -318,8 +299,6 @@ async fn cancelling_a_draft_issues_no_cancellation_document() {
     assert!(cancelled["storno_document"].is_null());
 }
 
-/// QA T5-28: the list search finds an invoice by the number of its credit
-/// note or of its cancellation document, not only by its own number.
 #[tokio::test]
 async fn the_invoice_list_search_finds_credit_note_and_storno_numbers() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -403,8 +382,6 @@ async fn the_invoice_list_search_finds_credit_note_and_storno_numbers() {
     }
 }
 
-/// QA 2026-10-31: cash that went back leaves nothing to reverse. The trigger
-/// counted the payment only and answered the cancellation with a 500.
 #[tokio::test]
 async fn an_invoice_whose_cash_was_refunded_can_be_cancelled() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -481,7 +458,6 @@ async fn an_invoice_whose_cash_was_refunded_can_be_cancelled() {
     assert_eq!(status, StatusCode::OK, "{cancelled:?}");
     assert_eq!(cancelled["status"], "cancelled");
 
-    // Money still held keeps refusing, in the application and the trigger.
     let held_tag = format!("{tag}-held");
     let (_, _, held) = seed_released_invoice(&ctx.pool, ctx.admin_id, &held_tag, 10).await;
     let (status, body) = request_json(
@@ -520,7 +496,6 @@ async fn credit_notes_are_numbered_without_gaps_archived_and_fully_credited_show
     let ceo = auth_header(ctx.admin_id, "ceo");
     let today = gmed_server::app_time::today().to_string();
 
-    // A refused credit note (more than the line) takes no number.
     let before = counter(&ctx.pool, "credit_note").await;
     let (status, _) = request_json(
         &ctx.app,
@@ -538,7 +513,6 @@ async fn credit_notes_are_numbered_without_gaps_archived_and_fully_credited_show
     assert!(status.is_client_error());
     assert_eq!(counter(&ctx.pool, "credit_note").await, before);
 
-    // Crediting every line: one number, a stored document, credited status.
     let (status, created) = request_json(
         &ctx.app,
         "POST",
@@ -585,7 +559,6 @@ async fn credit_notes_are_numbered_without_gaps_archived_and_fully_credited_show
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(source, "stored");
-    // A changed agency profile does not change the archived document.
     sqlx::query(
         "UPDATE system_settings SET value = '\"GMED Test Renamed\"' WHERE key = 'agency_name'",
     )
@@ -623,7 +596,6 @@ async fn credit_notes_are_numbered_without_gaps_archived_and_fully_credited_show
     .await;
     assert!(paid["items"].as_array().unwrap().is_empty(), "{paid:?}");
 
-    // The reversal is numbered from the same range and archived as well.
     let (status, reversed) = request_json(
         &ctx.app,
         "POST",
@@ -646,9 +618,6 @@ async fn credit_notes_are_numbered_without_gaps_archived_and_fully_credited_show
     assert_eq!(stored, 1);
 }
 
-/// Client 2026-11-21: every invoice document is German. The correction
-/// documents followed the patient's language until 2026-11-29 (PROD data
-/// check I04 found an English Stornorechnung).
 #[tokio::test]
 async fn corrections_of_a_non_german_patient_are_stored_in_german() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -742,10 +711,6 @@ fn embeds_xml(pdf: &[u8]) -> bool {
     pdf.windows(12).any(|window| window == b"factur-x.xml")
 }
 
-/// Owner decision 2026-11-17: credit notes, their reversals and
-/// Stornorechnungen carry an EN 16931 e-invoice embedded in their archived
-/// PDF, downloadable as XML by staff who read invoices. A document stored
-/// without XML keeps its PDF.
 #[tokio::test]
 async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -758,7 +723,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     let ceo = auth_header(ctx.admin_id, "ceo");
     let today = gmed_server::app_time::today().to_string();
 
-    // Rechnungskorrektur of the 19 % line: 381, positive amounts.
     let (status, created) = request_json(
         &ctx.app,
         "POST",
@@ -811,7 +775,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
         1
     );
 
-    // Its reversal owes the amount again: 380 referring to the credit note.
     let (status, reversed) = request_json(
         &ctx.app,
         "POST",
@@ -837,7 +800,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     )));
     support::export_einvoice_sample("credit-note-reversal.xml", reversal_xml.as_bytes());
 
-    // Stornorechnung: 381 over the whole invoice.
     let storno_tag = format!("{tag}-storno");
     let (_, _, storno_invoice) =
         seed_released_invoice_to(&ctx.pool, ctx.admin_id, &storno_tag, 10, true).await;
@@ -858,7 +820,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     assert!(storno_xml.contains("<ram:TypeCode>381</ram:TypeCode>"));
     assert!(storno_xml.contains("<ram:GrandTotalAmount>1076.50</ram:GrandTotalAmount>"));
     assert!(storno_xml.contains("<ram:CategoryCode>E</ram:CategoryCode>"));
-    // Negated stored rows: no signed zero (BR-E-09 read it as VAT ≠ 0).
     assert!(!storno_xml.contains(">-0"), "{storno_xml}");
     assert!(storno_xml.contains(&format!(
         "<ram:IssuerAssignedID>INV-{storno_tag}</ram:IssuerAssignedID>"
@@ -873,7 +834,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     assert!(embeds_xml(&storno_pdf));
     support::export_einvoice_sample("hybrid-storno.pdf", &storno_pdf);
 
-    // Staff who read invoices may download it; others not.
     let billing = seed_user_with_role(&ctx.pool, &tag, "billing").await;
     let (status, _, _) = download(&ctx.app, &xml_path, &auth_header(billing, "billing")).await;
     assert_eq!(status, StatusCode::OK);
@@ -883,7 +843,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
             download(&ctx.app, path, &auth_header(interpreter, "interpreter")).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
-    // A patient manager without the patient: no access.
     let manager = seed_user_with_role(&ctx.pool, &tag, "patient_manager").await;
     let (status, _, _) = download(
         &ctx.app,
@@ -892,7 +851,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // There is no portal route for the XML.
     let (status, _, _) = download(
         &ctx.app,
         &format!("/api/v1/me/invoices/{storno_invoice}/storno/zugferd.xml"),
@@ -901,9 +859,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     .await;
     assert!(status.is_client_error(), "{status}");
 
-    // A Storno that cannot carry XML (the released invoice's frozen
-    // recipient has no country) is stored as a plain PDF; the XML route says
-    // what is missing instead of inventing a buyer.
     let old_tag = format!("{tag}-old");
     let (old_patient, _, old_invoice) =
         seed_released_invoice(&ctx.pool, ctx.admin_id, &old_tag, 10).await;
@@ -920,7 +875,6 @@ async fn corrections_carry_an_einvoice_in_their_archived_pdf() {
     let (status, _, body) = download(&ctx.app, &old_xml_path, &ceo).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(String::from_utf8_lossy(&body).contains("buyer_country"));
-    // The archived recipient decides, not today's patient address.
     set_patient_address(&ctx.pool, old_patient).await;
     let (status, _, _) = download(&ctx.app, &old_xml_path, &ceo).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -970,8 +924,6 @@ async fn invoice_status(pool: &PgPool, invoice_id: Uuid) -> String {
         .unwrap()
 }
 
-/// QA 2026-10-31: a reminder demands what the statement and the portal show
-/// as to pay, not money GMED already holds.
 #[tokio::test]
 async fn reminders_leave_out_money_gmed_already_holds() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1000,7 +952,6 @@ async fn reminders_leave_out_money_gmed_already_holds() {
         }
     };
 
-    // 1076,50 € open, 1000 € of it held as a paid advance not credited yet.
     let (_, _, partly) = seed_released_invoice(&ctx.pool, ctx.admin_id, &tag, -30).await;
     seed_paid_advance(partly, format!("ADV-{tag}"), 1000).await;
     let (status, body) = request_json(
@@ -1021,7 +972,6 @@ async fn reminders_leave_out_money_gmed_already_holds() {
     .unwrap();
     assert_eq!(demanded, rust_decimal::Decimal::new(7650, 2));
 
-    // Everything is covered: no reminder, by hand or by the scheduler.
     let covered_tag = format!("{tag}-covered");
     let (_, _, covered) = seed_released_invoice(&ctx.pool, ctx.admin_id, &covered_tag, -30).await;
     seed_paid_advance(covered, format!("ADV-{covered_tag}"), 1077).await;
@@ -1038,7 +988,6 @@ async fn reminders_leave_out_money_gmed_already_holds() {
     assert!(dunning_levels(&ctx.pool, covered).await.is_empty());
     assert_eq!(invoice_status(&ctx.pool, covered).await, "sent");
 
-    // An open advance invoice is reminded as before (decision Q4).
     let advance_tag = format!("{tag}-advance");
     let (_, _, sibling) = seed_released_invoice(&ctx.pool, ctx.admin_id, &advance_tag, 10).await;
     let advance: Uuid = sqlx::query_scalar(
@@ -1074,13 +1023,10 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
     };
     let tag = format!("dunning-rules-{}", Uuid::new_v4().simple());
     let ceo = auth_header(ctx.admin_id, "ceo");
-    // Due 3 days ago: overdue, but still inside the 7-day grace period.
     let (_, _, in_grace) =
         seed_released_invoice(&ctx.pool, ctx.admin_id, &format!("{tag}-grace"), -3).await;
-    // Due 20 days ago: first reminder is due.
     let (_, _, late) =
         seed_released_invoice(&ctx.pool, ctx.admin_id, &format!("{tag}-late"), -20).await;
-    // Due 20 days ago, but a payment plan runs for the order.
     let (_, plan_order, on_plan) =
         seed_released_invoice(&ctx.pool, ctx.admin_id, &format!("{tag}-plan"), -20).await;
     sqlx::query("INSERT INTO order_debt_management (order_id, status) VALUES ($1, 'payment_plan')")
@@ -1088,7 +1034,6 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
         .execute(&ctx.pool)
         .await
         .unwrap();
-    // Due 20 days ago, blocked for dunning.
     let (_, _, blocked) =
         seed_released_invoice(&ctx.pool, ctx.admin_id, &format!("{tag}-blocked"), -20).await;
     let (status, detail) = request_json(
@@ -1126,7 +1071,6 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
     assert_eq!(invoice_status(&ctx.pool, blocked).await, "sent");
     assert!(dunning_levels(&ctx.pool, blocked).await.is_empty());
 
-    // Manual dunning is refused while the block is active.
     let (status, _) = request_json(
         &ctx.app,
         "POST",
@@ -1137,7 +1081,6 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Overdue back to sent needs a reason and sets a block the scheduler keeps.
     let (status, _) = request_json(
         &ctx.app,
         "POST",
@@ -1164,7 +1107,6 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
     run_scheduler(&ctx).await;
     assert_eq!(invoice_status(&ctx.pool, in_grace).await, "sent");
 
-    // Clearing the block (with a reason) lets the scheduler escalate again.
     let (status, cleared) = request_json(
         &ctx.app,
         "POST",
@@ -1189,7 +1131,6 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
         vec!["first".to_string()]
     );
 
-    // Billing's read-only colleagues cannot block.
     let assistant_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO users (email, password_hash, name, role)
            VALUES ($1, 'test-password-hash', 'Assistant', 'ceo_assistant')
@@ -1213,7 +1154,6 @@ async fn dunning_respects_blocks_grace_period_and_debt_states() {
 
 const PRINTED_REMARK: &str = "Bitte überweisen Sie bis zum Fälligkeitsdatum.";
 
-/// A released invoice with a printed remark, of the order of `sibling_id`.
 async fn seed_released_invoice_with_remark(pool: &PgPool, sibling_id: Uuid, number: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO invoices (
@@ -1242,9 +1182,6 @@ async fn invoice_notes(pool: &PgPool, invoice_id: Uuid) -> Option<String> {
         .unwrap()
 }
 
-/// QA 2026-10-31: the printed remark, the positions and the totals are the
-/// issued document. The status route refuses a new remark, and the database
-/// refuses all three, whatever the path.
 #[tokio::test]
 async fn a_released_invoice_keeps_its_remark_positions_and_totals() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1271,7 +1208,6 @@ async fn a_released_invoice_keeps_its_remark_positions_and_totals() {
         Some(PRINTED_REMARK)
     );
 
-    // The form's prefill, also with stray spaces, is no change; none neither.
     let (status, body) = request_json(
         &ctx.app,
         "POST",
@@ -1317,7 +1253,6 @@ async fn a_released_invoice_keeps_its_remark_positions_and_totals() {
         assert!(error.to_string().contains(expected), "{error}");
     }
 
-    // A draft is not issued: its remark stays editable.
     let draft_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (order_id, patient_id, invoice_type, status, total_net, total_vat,
                                  total_gross, line_items, created_by)
@@ -1344,8 +1279,6 @@ async fn a_released_invoice_keeps_its_remark_positions_and_totals() {
     );
 }
 
-/// QA 2026-10-31: the invoice's remark is no reason: it was printed as
-/// «Grund» on the cancellation document and taken as the dunning block reason.
 #[tokio::test]
 async fn the_printed_remark_is_no_storno_or_dunning_block_reason() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1373,8 +1306,6 @@ async fn the_printed_remark_is_no_storno_or_dunning_block_reason() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 
-    // The remark does not stand in for a missing reason: a Storno needs its
-    // own reason (QA T4-14) ...
     let (status, refused) = request_json(
         &ctx.app,
         "POST",
@@ -1386,7 +1317,6 @@ async fn the_printed_remark_is_no_storno_or_dunning_block_reason() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(refused["error"], "storno_reason_required");
 
-    // ... and with one, the remark never reaches the cancellation document.
     let (status, cancelled) = request_json(
         &ctx.app,
         "POST",

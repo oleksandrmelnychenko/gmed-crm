@@ -17,7 +17,6 @@ function doctorProviderLinks(doctor: AllDoctorOption) {
   return [{ id: doctor.provider_id, name: doctor.provider_name ?? "" }];
 }
 
-/** Returns the selected provider and every descendant, with depth from the selection. */
 export function providerBranchDepths(
   providers: readonly ProviderHierarchyNode[],
   selectedProviderId: string | null,
@@ -40,11 +39,6 @@ export function providerBranchDepths(
   return depths;
 }
 
-/**
- * Filters doctors to the selected provider branch. `selected_provider_*` names
- * the deepest matching provider (the doctor's department) for the option label
- * only: picking a doctor never replaces the provider the user chose.
- */
 export function doctorsForProviderBranch(
   providers: readonly ProviderHierarchyNode[],
   doctors: readonly AllDoctorOption[],

@@ -214,8 +214,6 @@ async fn framework_contract_create_list_and_sign_flow_work() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["id"], contract_id);
 
-    // Owner decision 2026-10-11: "signed" only with proof. Neither a new
-    // contract nor a status change becomes signed without a signed document.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -248,7 +246,6 @@ async fn framework_contract_create_list_and_sign_flow_work() {
             .as_deref(),
         Some("sent")
     );
-    // The scan of the signed paper copy is the proof.
     support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, pm_id).await;
 
     let (status, body) = json_request(
@@ -313,7 +310,6 @@ async fn patient_contract_status_is_derived_across_multiple_framework_contracts(
     .await;
     assert_eq!(status, StatusCode::CREATED, "response: {signed_contract}");
     let signed_contract_id = signed_contract["id"].as_str().unwrap();
-    // Signed only with its signed document (owner decision 2026-10-11).
     support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, pm_id).await;
     let (status, signed) = json_request(
         &app,
@@ -353,8 +349,6 @@ async fn patient_contract_status_is_derived_across_multiple_framework_contracts(
         "a current signed contract must take precedence over a newer sent contract"
     );
 
-    // Ending a contract goes through the terminate action, never a plain
-    // status change, and it needs a reason.
     let (status, rejected) = json_request(
         &app,
         "POST",
@@ -416,7 +410,6 @@ async fn patient_contract_status_is_derived_across_multiple_framework_contracts(
         "an actionable sent replacement must win over a terminated historical contract"
     );
 
-    // The replacement's own signed document (the first one predates it).
     support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, pm_id).await;
     let (status, signed_replacement) = json_request(
         &app,
@@ -493,8 +486,6 @@ async fn framework_contract_can_be_completed_for_lead_without_creating_patient()
     assert_eq!(listed.as_array().expect("contracts").len(), 1);
     assert_eq!(listed[0]["lead_id"], lead_id.to_string());
 
-    // GMED countersigns only after the client signed the order and the payer
-    // declaration is complete (lead_payer.rs).
     let (status, blocked) = json_request(
         &app,
         "POST",
@@ -532,7 +523,6 @@ async fn framework_contract_can_be_completed_for_lead_without_creating_patient()
     .await
     .unwrap();
 
-    // Gate passed, but "signed" still needs the signed document (owner decision 2026-10-11).
     let (status, unproven) = json_request(
         &app,
         "POST",
@@ -591,8 +581,6 @@ async fn lead_order_and_service_are_idempotent_without_creating_patient() {
         })),
     )
     .await;
-    // No contract starts signed: it is signed through its signed document
-    // (owner decision 2026-10-11), and for a lead only after client and payer.
     assert_eq!(
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -774,7 +762,6 @@ async fn lead_order_and_service_are_idempotent_without_creating_patient() {
     assert!(quote["patient_id"].is_null());
     assert_eq!(quote["total_gross"], "297.5");
 
-    // An estimate is accepted by its signature, never by a click alone.
     let (status, unsigned) = json_request(
         &app,
         "POST",
@@ -824,8 +811,6 @@ async fn lead_order_and_service_are_idempotent_without_creating_patient() {
     assert_eq!(quotes.as_array().expect("quotes").len(), 1);
     assert_eq!(quotes[0]["lead_id"], lead_id.to_string());
 
-    // The client's signature of the order is never set by hand (owner decision
-    // 2026-10-12, QA C2-14): only the signed order document records it.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -836,8 +821,6 @@ async fn lead_order_and_service_are_idempotent_without_creating_patient() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "response: {refused}");
     assert_eq!(refused["error"], "order_signature_evidence_required");
-    // What the scan or the QES of the order document leaves behind; the
-    // prepayment is one of the signed terms (QA 2026-10-31).
     sqlx::query(
         "UPDATE orders SET signed_patient = true, signed_patient_at = now(), prepayment_required = true WHERE id = $1",
     )
@@ -853,7 +836,6 @@ async fn lead_order_and_service_are_idempotent_without_creating_patient() {
         &pm_bearer,
         Some(json!({
             "contract_id": contract_id,
-            // Re-sending an already recorded signature is harmless.
             "signed_patient": true,
             "signed_agency": true,
             "prepayment_required": true,
@@ -1242,11 +1224,6 @@ async fn billing_can_accept_an_unpaid_quote_but_interpreter_cannot_access_quote(
     assert!(body["message"].as_str().is_some());
 }
 
-/// QA 2026-10-25: the quote is not confirmed while the newest generated
-/// Kostenvoranschlag of the order is outdated (made before the last change of
-/// the prepayment terms, `document_terms_current`); a fresh estimate lets the
-/// confirmation through. An order without an estimate document is confirmed
-/// as before (the test above).
 #[tokio::test]
 async fn quote_is_not_accepted_while_the_estimate_document_is_outdated() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -1343,9 +1320,7 @@ async fn quote_is_not_accepted_while_the_estimate_document_is_outdated() {
             id
         }
     };
-    // Signed, yet older than the order's terms: the signature confirms nothing.
     let first = insert_estimate("Kostenvoranschlag V01", true, true).await;
-    // Staff require a prepayment after the estimate was generated.
     sqlx::query(
         "UPDATE orders SET prepayment_required = true, prepayment_amount = 50.00 WHERE id = $1",
     )
@@ -1380,8 +1355,6 @@ async fn quote_is_not_accepted_while_the_estimate_document_is_outdated() {
         .unwrap();
     assert_eq!(quote_status, "draft");
 
-    // A fresh estimate shows the order's terms again; unsigned, it does not
-    // confirm the quote (owner decision 2026-11-11).
     insert_estimate("Kostenvoranschlag V02", false, false).await;
     let (status, refused) = accept().await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
@@ -1392,11 +1365,6 @@ async fn quote_is_not_accepted_while_the_estimate_document_is_outdated() {
     assert_eq!(accepted["status"], "accepted");
 }
 
-/// Release QA 2026-11-11 (F1): on a patient's order «Новое предложение»
-/// closed the estimate the client had signed by scan, and the new quote was
-/// accepted by a click on the strength of that older signature. A signed
-/// estimate that still matches the order is not replaced, and a quote is
-/// accepted only on the signed document generated for it.
 #[tokio::test]
 async fn a_new_quote_neither_replaces_a_signed_estimate_nor_rides_on_its_signature() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -1480,13 +1448,11 @@ async fn a_new_quote_neither_replaces_a_signed_estimate_nor_rides_on_its_signatu
         }
     };
 
-    // The client signs the estimate of the first quote.
     let first = new_quote("first").await;
     support::seed_signed_order_estimate(&pool, order_uuid).await;
     let (status, body) = set_status(first.clone(), "accepted").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // «Новое предложение» for the unchanged order: the signed estimate stays.
     let again = new_quote("second").await;
     assert_eq!(again, first);
     assert_eq!(status_of(first.clone()).await, "accepted");
@@ -1499,15 +1465,11 @@ async fn a_new_quote_neither_replaces_a_signed_estimate_nor_rides_on_its_signatu
     .unwrap();
     assert_eq!(open, 1);
 
-    // An accepted quote is binding (audit 2026-11-29): staff cannot reject it
-    // to make room for another one.
     let (status, body) = set_status(first.clone(), "rejected").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "quote_accepted_locked", "{body}");
     assert_eq!(status_of(first.clone()).await, "accepted");
 
-    // It is replaced only by a new quote of the changed order. The new one
-    // is not accepted on the signature given for the replaced one …
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1529,10 +1491,6 @@ async fn a_new_quote_neither_replaces_a_signed_estimate_nor_rides_on_its_signatu
         let (status, body) = set_status(second.clone(), requested).await;
         if requested == "accepted" {
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
-            // The signed estimate predates the added service
-            // (`estimate_document_outdated`); should the test database clock
-            // step back, it still names the replaced quote
-            // (`estimate_signature_required`).
             assert!(
                 matches!(
                     body["error"].as_str(),
@@ -1547,15 +1505,11 @@ async fn a_new_quote_neither_replaces_a_signed_estimate_nor_rides_on_its_signatu
     assert_eq!(status_of(second.clone()).await, "sent");
     assert_eq!(status_of(first.clone()).await, "superseded");
 
-    // … only on the estimate signed for it.
     support::seed_signed_order_estimate(&pool, order_uuid).await;
     let (status, body) = set_status(second.clone(), "accepted").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// Owner 2026-11-11 (QA F3): an outdated signed estimate blocks the start of
-/// execution until a new estimate is signed; a renamed service at the same
-/// price leaves it current.
 #[tokio::test]
 async fn an_outdated_signed_estimate_blocks_execution_until_a_new_one_is_signed() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -1677,7 +1631,6 @@ async fn an_outdated_signed_estimate_blocks_execution_until_a_new_one_is_signed(
         .unwrap();
     assert!(outdated().await.is_null());
 
-    // A renamed service at the same price: the estimate stays current.
     sqlx::query(
         "UPDATE order_leistungen SET description = 'Gate service (renamed)' WHERE id = $1::uuid",
     )
@@ -1690,18 +1643,15 @@ async fn an_outdated_signed_estimate_blocks_execution_until_a_new_one_is_signed(
     assert!(!names_estimate(&body), "{body}");
     assert_ne!(body["code"], "estimate_outdated", "{body}");
 
-    // A new service changes the money: the start of execution is refused.
     add_service("Second gate service", 50.0).await;
     let stale = outdated().await;
     assert_eq!(stale["quote_id"], json!(first), "{stale}");
-    // The blocker names what changed (QA 2026-11-11, B-17).
     assert_eq!(stale["reasons"], json!(["lines"]), "{stale}");
     let (status, body) = start_execution().await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "estimate_outdated", "{body}");
     assert!(names_estimate(&body), "{body}");
 
-    // A new quote with its signed estimate clears it.
     let second = new_quote().await;
     assert_ne!(second, first);
     support::seed_signed_order_estimate(&pool, order_uuid).await;
@@ -1713,8 +1663,6 @@ async fn an_outdated_signed_estimate_blocks_execution_until_a_new_one_is_signed(
     assert_ne!(body["code"], "estimate_outdated", "{body}");
 }
 
-/// QA 2026-12-08, T1-05: a draft quote the order outgrew is reported apart
-/// from the signed-estimate blocker, so marking it sent can ask first.
 #[tokio::test]
 async fn an_outdated_draft_estimate_is_reported_before_it_is_sent() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -1778,8 +1726,6 @@ async fn an_outdated_draft_estimate_is_reported_before_it_is_sent() {
         "{order}"
     );
 
-    // A service added after the draft: the draft is outdated, the signed
-    // estimate blocker stays empty.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2030,7 +1976,6 @@ async fn order_created_with_a_required_prepayment_needs_a_quote_covering_it() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "response: {service}");
 
-    // 119 EUR does not cover the required 150 EUR.
     let (status, quote) = json_request(
         &app,
         "POST",
@@ -2067,7 +2012,6 @@ async fn order_created_with_a_required_prepayment_needs_a_quote_covering_it() {
     assert_eq!(quote["total_gross"], "238");
 }
 
-/// Order total as stored (`orders.total_estimated`) compared with `expected`.
 async fn order_estimate_is(pool: &PgPool, order_id: &str, expected: &str) -> bool {
     sqlx::query_scalar("SELECT total_estimated = $2::numeric FROM orders WHERE id = $1")
         .bind(Uuid::parse_str(order_id).unwrap())
@@ -2077,11 +2021,6 @@ async fn order_estimate_is(pool: &PgPool, order_id: &str, expected: &str) -> boo
         .unwrap()
 }
 
-/// QA D3-06: an extra service on an order with a required prepayment is
-/// quoted on its own (the first quote is invoiced). The follow-up quote is
-/// smaller than the prepayment, but the prepayment is checked against the
-/// whole order, and the order estimate grows by the extra service instead of
-/// being replaced by the follow-up quote.
 #[tokio::test]
 async fn follow_up_quote_below_the_required_prepayment_adds_to_the_order() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -2142,7 +2081,6 @@ async fn follow_up_quote_below_the_required_prepayment_adds_to_the_order() {
     assert_eq!(first_quote["total_gross"], "499.8");
     assert!(order_estimate_is(&pool, &order_id, "499.80").await);
 
-    // The first quote is fully invoiced (released final invoice).
     sqlx::query("UPDATE order_leistungen SET status = 'invoiced' WHERE order_id = $1")
         .bind(Uuid::parse_str(&order_id).unwrap())
         .execute(&pool)
@@ -2159,7 +2097,6 @@ async fn follow_up_quote_below_the_required_prepayment_adds_to_the_order() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "response: {service}");
 
-    // 226,10 € extra service next to the 300 € prepayment: accepted.
     let (status, follow_up) = json_request(
         &app,
         "POST",
@@ -2171,7 +2108,6 @@ async fn follow_up_quote_below_the_required_prepayment_adds_to_the_order() {
     assert_eq!(status, StatusCode::CREATED, "response: {follow_up}");
     assert_eq!(follow_up["total_gross"], "226.1");
     assert_eq!(follow_up["line_items"].as_array().unwrap().len(), 1);
-    // The order estimate is the whole order, not the follow-up quote.
     assert!(order_estimate_is(&pool, &order_id, "725.90").await);
 
     let follow_up_id = follow_up["id"].as_str().unwrap();
@@ -2187,7 +2123,6 @@ async fn follow_up_quote_below_the_required_prepayment_adds_to_the_order() {
     assert_eq!(status, StatusCode::OK, "response: {accepted}");
     assert_eq!(accepted["status"], "accepted");
 
-    // The prepayment can still go up to the order total, not beyond it.
     for (amount, expected) in [
         ("700", StatusCode::OK),
         ("800", StatusCode::UNPROCESSABLE_ENTITY),
@@ -2207,9 +2142,6 @@ async fn follow_up_quote_below_the_required_prepayment_adds_to_the_order() {
     }
 }
 
-/// QA D3-06: without a prepayment, a follow-up quote for an extra service
-/// left the order estimate at the follow-up quote's total. Every quote keeps
-/// the estimate at the order's services.
 #[tokio::test]
 async fn follow_up_quote_keeps_the_order_estimate_at_the_whole_order() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -2293,7 +2225,6 @@ async fn follow_up_quote_keeps_the_order_estimate_at_the_whole_order() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "response: {follow_up}");
     assert_eq!(follow_up["total_gross"], "113.05");
-    // 650,00 € invoiced + 113,05 € extra, not 113,05 € alone.
     assert!(order_estimate_is(&pool, &order_id, "763.05").await);
 }
 
@@ -2480,7 +2411,6 @@ async fn ceo_can_manage_contracts_and_quotes_without_patient_assignment() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let contract_id = body["id"].as_str().unwrap().to_string();
-    // Signed only with its signed document (owner decision 2026-10-11).
     support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, admin_id).await;
 
     let (status, body) = json_request(
@@ -2882,7 +2812,6 @@ async fn agency_service_catalog_keeps_the_manual_order_staff_set() {
     let assistant_bearer = auth_header_for(assistant_id, "ceo_assistant");
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
 
-    // Names deliberately out of alphabetical order: a new position goes to the end.
     let mut created = Vec::new();
     for name in ["Charlie", "Alpha", "Bravo"] {
         let (status, body) = json_request(
@@ -2911,7 +2840,6 @@ async fn agency_service_catalog_keeps_the_manual_order_staff_set() {
 
     let reordered = vec![created[2].clone(), created[0].clone(), created[1].clone()];
 
-    // Reading the catalog is not editing it: the CEO assistant and the concierge are refused.
     for refused in [&assistant_bearer, &concierge_bearer] {
         let (status, _) = json_request(
             &app,
@@ -2942,13 +2870,11 @@ async fn agency_service_catalog_keeps_the_manual_order_staff_set() {
         listed_agency_service_ids(&app, &bearer, &tag).await,
         reordered
     );
-    // The concierge's priceless list follows the same order.
     assert_eq!(
         listed_agency_service_ids(&app, &concierge_bearer, &tag).await,
         reordered
     );
 
-    // A position created after the reorder goes to the end.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2971,7 +2897,6 @@ async fn agency_service_catalog_keeps_the_manual_order_staff_set() {
         expected
     );
 
-    // A repeated or unknown id is refused and changes nothing.
     let (status, _) = json_request(
         &app,
         "PUT",
@@ -3223,8 +3148,6 @@ async fn order_service_keeps_catalog_snapshot_and_used_catalog_item_is_archived(
     .await;
     assert_eq!(status, StatusCode::CREATED, "response: {line}");
 
-    // GoBD: mutating price/VAT on an already-used valid_from version is refused;
-    // a new price requires a new valid_from version.
     let (status, locked) = json_request(
         &app,
         "POST",
@@ -3289,9 +3212,6 @@ async fn order_service_keeps_catalog_snapshot_and_used_catalog_item_is_archived(
     assert_eq!(saved_line["unit_price"], "90");
     assert_eq!(saved_line["unit_price_snapshot"], "90");
     assert_eq!(saved_line["vat_rate_snapshot"], "19");
-    // A catalog item without its own tax profile: the position carries the
-    // one profile of its rate (owner 2026-11-19, explicit tax profiles), not
-    // a historical ("legacy") snapshot.
     let (vat_source, profile_key): (String, Option<String>) = sqlx::query_as(
         r#"SELECT line.vat_source, profile.profile_key
            FROM order_leistungen line
@@ -3757,7 +3677,6 @@ async fn sales_cannot_read_and_concierge_cannot_write_agency_service_catalog() {
     let sales_bearer = auth_header_for(sales_id, "sales");
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
 
-    // The concierge reads the catalogue without prices (owner decision 2026-11-12); Sales does not.
     let (status, _) =
         json_request(&app, "GET", "/api/v1/agency-services", &sales_bearer, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -3899,9 +3818,6 @@ async fn create_order_quote(app: &axum::Router, bearer: &str, order_id: &str) ->
     quote["id"].as_str().unwrap().to_string()
 }
 
-/// A new quote closes the order's older open quotes; rejected quotes stay
-/// rejected, and neither the closed quote nor the quote that replaced it can
-/// be deleted, so the replacement history stays complete.
 #[tokio::test]
 async fn new_quote_supersedes_open_quotes_and_the_replacement_history_is_kept() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -4019,14 +3935,12 @@ async fn new_quote_supersedes_open_quotes_and_the_replacement_history_is_kept() 
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "response: {body}");
 
-    // The database keeps 'superseded' terminal even for direct writes.
     let reopened = sqlx::query("UPDATE quotes SET status = 'sent' WHERE id = $1::uuid")
         .bind(&first_id)
         .execute(&pool)
         .await;
     assert!(reopened.is_err(), "a superseded quote must stay closed");
 
-    // A rejected quote is not reopened next to the open quote that replaced it.
     let set_status = |quote_id: String, status: &'static str| {
         let app = app.clone();
         let pm_bearer = pm_bearer.clone();
@@ -4045,12 +3959,10 @@ async fn new_quote_supersedes_open_quotes_and_the_replacement_history_is_kept() 
     assert_eq!(status, StatusCode::CONFLICT, "response: {body}");
     let (status, body) = set_status(second_id.clone(), "rejected").await;
     assert_eq!(status, StatusCode::OK, "response: {body}");
-    // With no other open quote, a rejected quote may be reopened ...
     let (status, body) = set_status(second_id.clone(), "draft").await;
     assert_eq!(status, StatusCode::OK, "response: {body}");
     let (status, body) = set_status(second_id.clone(), "rejected").await;
     assert_eq!(status, StatusCode::OK, "response: {body}");
-    // ... but not once the order is cancelled: nothing more is billed from it.
     sqlx::query(
         r#"UPDATE orders
            SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2,
@@ -4081,10 +3993,6 @@ async fn new_quote_supersedes_open_quotes_and_the_replacement_history_is_kept() 
     assert_eq!(audit_context["status"], "rejected");
 }
 
-/// QA 2026-12-08: «Создать смету» again for an unchanged order returns its
-/// draft instead of an identical new version, also for two calls at once
-/// (T1-19); a new version made without remarks keeps the validity date and
-/// the remarks of the quote it replaces (T1-16).
 #[tokio::test]
 async fn an_unchanged_order_keeps_its_draft_quote_and_a_new_version_keeps_its_remarks() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -4157,13 +4065,11 @@ async fn an_unchanged_order_keeps_its_draft_quote_and_a_new_version_keeps_its_re
     assert_eq!(status, StatusCode::CREATED, "{first}");
     let first_id = first["id"].as_str().unwrap().to_string();
 
-    // «Создать смету» for the unchanged order: the draft comes back.
     let (status, again) = json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{again}");
     assert_eq!(again["id"], first_id);
     assert_eq!(again["quote_number"], first["quote_number"]);
 
-    // Two clicks at once make no second quote either.
     let ((left_status, left), (right_status, right)) = tokio::join!(
         json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))),
         json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))),
@@ -4174,7 +4080,6 @@ async fn an_unchanged_order_keeps_its_draft_quote_and_a_new_version_keeps_its_re
     assert_eq!(right["id"], first_id);
     assert_eq!(quote_count().await, 1);
 
-    // A changed order gets a new version with the remarks of the old one.
     add_service("Flughafentransfer").await;
     let (status, second) = json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CREATED, "{second}");
@@ -4198,7 +4103,6 @@ async fn an_unchanged_order_keeps_its_draft_quote_and_a_new_version_keeps_its_re
     assert_eq!(stored.1.as_deref(), Some("Gültig bis Jahresende."));
     assert_eq!(stored.2.as_deref(), Some("Rückruf am Montag"));
 
-    // Remarks given explicitly still make a new version of their own.
     let (status, third) = json_request(
         &app,
         "POST",
@@ -4233,7 +4137,6 @@ async fn signed_contract_with_running_orders_cannot_go_back_and_expired_is_retir
     .await;
     assert_eq!(status, StatusCode::CREATED, "{contract}");
     let contract_id = contract["id"].as_str().unwrap().to_string();
-    // Signed only with its signed document (owner decision 2026-10-11).
     support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, pm_id).await;
     let (status, signed) = json_request(
         &app,
@@ -4295,8 +4198,6 @@ async fn signed_contract_with_running_orders_cannot_go_back_and_expired_is_retir
             .await;
     assert!(direct.is_err(), "the database no longer accepts expired");
 
-    // A signed contract stays signed also once no order runs under it (audit
-    // 2026-11-29): a signature is not withdrawn by a status change.
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
         .bind(order_id)
         .execute(&pool)
@@ -4333,7 +4234,6 @@ async fn signed_contract_with_running_orders_cannot_go_back_and_expired_is_retir
     .unwrap();
     assert_eq!(withdrawals, 0);
 
-    // It ends by termination; a new contract is created after it.
     let (status, terminated) = json_request(
         &app,
         "POST",
@@ -4426,7 +4326,6 @@ async fn quotes_expire_after_their_validity_date_and_cannot_be_accepted() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The validity day passes (valid through valid_until, Europe/Berlin).
     sqlx::query("UPDATE quotes SET valid_until = $2 WHERE id = $1::uuid")
         .bind(&quote_id)
         .bind(today - chrono::Duration::days(1))
@@ -4498,8 +4397,6 @@ async fn quotes_expire_after_their_validity_date_and_cannot_be_accepted() {
     assert_eq!(versions[0]["created_by_name"], "System");
 }
 
-/// The catalogue audit rows of an entity (the request middleware adds its own
-/// `http_request` rows next to them).
 async fn audit_actions(pool: &PgPool, entity_id: Uuid) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT action FROM audit_log WHERE entity_id = $1 AND action <> 'http_request' ORDER BY created_at",
@@ -4569,7 +4466,6 @@ async fn finance_catalog_tax_profile_is_deleted_when_unused_and_archived_when_us
         vec!["delete_tax_profile"]
     );
 
-    // Used by a package: kept for the history, no longer offered.
     let used = seed_tax_profile(&pool, &format!("used_{key_suffix}")).await;
     let package_key = format!("pkg_tax_{key_suffix}");
     sqlx::query(
@@ -4620,7 +4516,6 @@ async fn finance_catalog_tax_profile_is_deleted_when_unused_and_archived_when_us
         vec!["archive_tax_profile"]
     );
 
-    // A profile the server resolves by key is never removed.
     let system: Uuid =
         sqlx::query_scalar("SELECT id FROM tax_profiles WHERE profile_key = 'termin_fee_0'")
             .fetch_one(&pool)
@@ -4836,9 +4731,6 @@ async fn finance_catalog_package_price_sold_to_a_patient_stays_in_the_history() 
     assert!(kept);
 }
 
-/// QA C-03 (2026-11-12): a used agency price keeps its amount and VAT; the
-/// edit is refused with a code and the old amount stays in the history. An
-/// unused price stays editable.
 #[tokio::test]
 async fn finance_catalog_used_agency_price_keeps_its_amount() {
     let Some((app, pool, _admin_id, _)) = test_context().await else {
@@ -4926,7 +4818,6 @@ async fn finance_catalog_used_agency_price_keeps_its_amount() {
             .unwrap();
     assert_eq!(kept, rust_decimal::Decimal::new(123456, 2));
 
-    // The same amount with another name stays possible …
     let (status, body) = json_request(
         &app,
         "POST",
@@ -4937,7 +4828,6 @@ async fn finance_catalog_used_agency_price_keeps_its_amount() {
     .await;
     assert_eq!(status, StatusCode::OK, "response: {body}");
 
-    // … and an unused price changes its amount.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -4952,9 +4842,6 @@ async fn finance_catalog_used_agency_price_keeps_its_amount() {
     assert_eq!(status, StatusCode::OK, "response: {body}");
 }
 
-/// An archived VAT profile is never chosen for new use (QA round 14): a new
-/// price, a new package or a new line refuse it with 409; a price that
-/// already carries it keeps it on an edit. The only price says so by code.
 #[tokio::test]
 async fn finance_catalog_archived_tax_profile_is_refused_for_new_prices() {
     let Some((app, pool, _admin_id, _)) = test_context().await else {
@@ -4988,7 +4875,6 @@ async fn finance_catalog_archived_tax_profile_is_refused_for_new_prices() {
         .await
         .unwrap();
 
-    // The only price version: a code the catalog translates.
     let (status, body) = json_request(
         &app,
         "DELETE",
@@ -5000,7 +4886,6 @@ async fn finance_catalog_archived_tax_profile_is_refused_for_new_prices() {
     assert_eq!(status, StatusCode::CONFLICT, "response: {body}");
     assert_eq!(body["error"], "price_version_last");
 
-    // A new price with the archived profile is refused …
     let new_price = |name: &str, valid_from: &str| {
         json!({ "name": name, "base_price_net": 120, "currency": "EUR",
             "tax_profile_id": archived, "valid_from": valid_from })
@@ -5024,7 +4909,6 @@ async fn finance_catalog_archived_tax_profile_is_refused_for_new_prices() {
     .unwrap();
     assert_eq!(versions, 1);
 
-    // … while the price that carries it keeps it on an edit.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -5035,7 +4919,6 @@ async fn finance_catalog_archived_tax_profile_is_refused_for_new_prices() {
     .await;
     assert_eq!(status, StatusCode::OK, "response: {body}");
 
-    // A new package and a new line with it are refused too.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -5095,8 +4978,6 @@ async fn finance_catalog_removal_needs_the_catalog_edit_right() {
     assert_eq!(left, 2);
 }
 
-/// QA T6-04: nothing is signed in the future, neither the framework contract
-/// nor the scan of its signed copy; a client clock a few minutes ahead passes.
 #[tokio::test]
 async fn a_signature_dated_in_the_future_is_refused() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -5189,9 +5070,6 @@ async fn a_signature_dated_in_the_future_is_refused() {
     assert_eq!(body["status"], "signed", "{body}");
 }
 
-/// QA T2-36: a catalogue service counted in rides, pieces or appointments
-/// takes a whole quantity; hours, free-text lines and stored lines keep
-/// their fractions.
 #[tokio::test]
 async fn per_piece_catalog_service_refuses_a_fractional_quantity() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -5285,7 +5163,6 @@ async fn per_piece_catalog_service_refuses_a_fractional_quantity() {
         );
     }
 
-    // A fractional ride stored before the rule still loads with the order.
     let stored_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                 order_id, patient_id, agency_service_id, description, quantity, unit_price, status

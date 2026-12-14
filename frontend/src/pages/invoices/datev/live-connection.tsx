@@ -27,7 +27,6 @@ import { liveDe, liveError, liveRu } from "./live-text";
 
 const selectClass = "min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-base pointer-coarse:min-h-11 pointer-coarse:text-base lg:h-9 lg:min-h-0 lg:text-sm";
 
-/** `canAdmin` (`datev.admin`): connect, check, disconnect and the API keys. Without it (Billing, `datev.read`) the connection is shown read-only and DATEV data can still be read. */
 export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } = {}) {
   const { canStaffPath } = useStaffNavigate();
   const { lang } = useDatevText(); const de = lang === "de"; const t = de ? liveDe : liveRu;

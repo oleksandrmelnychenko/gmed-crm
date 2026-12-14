@@ -33,7 +33,6 @@ export type LeadGateForm = {
   complianceStatus: string;
   consentHealthcare: boolean;
   consentPrivacyPractices: boolean;
-  /** Staff's own comment (`leads.services_internal_note`), never the client's `notes`. */
   internalNote: string;
 };
 

@@ -40,7 +40,6 @@ function warningText(warning: PackageWarning, tx: (ru: string, de: string) => st
     case "no_frames": return tx("Нет поля для подписи — Skribble разместит подпись сам.", "Kein Unterschriftsfeld – Skribble platziert die Signatur selbst.");
     case "pending_elsewhere": return tx("Уже отправлен на подпись в другом запросе.", "Bereits in einer anderen Anfrage zur Unterschrift versendet.");
     case "ineligible":
-      // The consent form without the patient's own choice of its options (2026-10-12).
       if (warning.reason && CONSENT_CHOICE_REASONS.has(warning.reason)) return signatureErrorText(warning.reason, tx);
       return tx("Недоступен для подписи (архив, старая версия или уже подписан).", "Nicht signierbar (archiviert, frühere Version oder bereits unterschrieben).");
     case "electronic_form_excluded": return tx("Электронная форма исключена законом — только бумажная подпись.", "Elektronische Form gesetzlich ausgeschlossen – nur Papierunterschrift.");
@@ -52,26 +51,23 @@ function warningText(warning: PackageWarning, tx: (ru: string, de: string) => st
 
 const sizeLabel = (bytes: number | null) => bytes == null ? "" : bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-/** Selected documents in order, the attachments the package needs and the
- * blocking problems, derived from one selection (also used by the panel). */
 export function resolvePackage(candidates: PackageCandidates | null, selection: PackageSelection) {
   const byId = new Map((candidates?.documents ?? []).map(document => [document.id, document]));
+  const selectedDocumentIds = new Set(selection.documentIds);
+  const paperSignedDocumentIds = new Set(selection.paperSignedDocumentIds ?? []);
   const selected = selection.documentIds.flatMap(id => byId.get(id) ? [byId.get(id)!] : []);
   const companions = requiredAttachmentTemplates(selected);
   const orderIds = new Set(selected.filter(document => document.companion === "cost_estimate").map(document => document.order_id));
   const attachmentOptions = Object.fromEntries(companions.map(template => [template, (candidates?.attachments ?? []).filter(attachment =>
     attachment.template === template && (template !== "cost_estimate" || orderIds.has(attachment.order_id)))]));
-  // The medical cost calculation exists only for orders with medical work
-  // types; a cost estimate whose order has none is sent without it.
   const required = companions.filter(template => template !== "cost_estimate" || attachmentOptions[template].length > 0);
   const withoutCostCalculation = companions.includes("cost_estimate") && !required.includes("cost_estimate");
-  // Cost estimates of the single orders in the package that are not in it yet.
   const orderEstimates = selected
     .filter(document => document.template === "single_order" && document.order_id)
     .flatMap(order => {
       const estimates = (candidates?.documents ?? []).filter(document =>
         document.template === "order_cost_estimate" && document.order_id === order.order_id);
-      if (estimates.some(estimate => selection.documentIds.includes(estimate.id))) return [];
+      if (estimates.some(estimate => selectedDocumentIds.has(estimate.id))) return [];
       const eligible = estimates.find(estimate => !estimate.ineligible_reason && !estimate.paper_signed);
       return eligible ? [{ orderDocumentId: order.id, estimateId: eligible.id }] : [];
     });
@@ -82,15 +78,25 @@ export function resolvePackage(candidates: PackageCandidates | null, selection: 
   });
   const warnings = candidates ? packageWarnings(selected, candidates.limits) : [];
   const minimumLevel = packageMinimumLevel(selected.map(document => document.minimum_level));
-  const paperConfirmationMissing = selected.filter(document => document.paper_signed && !selection.paperSignedDocumentIds?.includes(document.id));
+  const paperConfirmationMissing = selected.filter(document => document.paper_signed && !paperSignedDocumentIds.has(document.id));
   const onboardingIncomplete = candidates?.onboarding_manifest?.items.some(item => item.state !== "signed"
-    && (item.state !== "ready" || item.pending_elsewhere || !item.document_id || !selection.documentIds.includes(item.document_id))) ?? false;
+    && (item.state !== "ready" || item.pending_elsewhere || !item.document_id || !selectedDocumentIds.has(item.document_id))) ?? false;
   return {
     selected, required, attachmentOptions, attachmentIds, warnings, minimumLevel, withoutCostCalculation, orderEstimates,
     complete: selected.length === selection.documentIds.length && attachmentIds.length === required.length,
     blocked: warnings.some(blockingWarning) || onboardingIncomplete || paperConfirmationMissing.length > 0,
     onboardingIncomplete, paperConfirmationMissing,
   };
+}
+
+function indexPackageDocuments(documents: readonly PackageCandidate[]) {
+  const byId = new Map<string, PackageCandidate>();
+  const eligiblePresetIds = new Set<string>();
+  for (const document of documents) {
+    if (!byId.has(document.id)) byId.set(document.id, document);
+    if (!document.paper_signed && !document.ineligible_reason) eligiblePresetIds.add(document.id);
+  }
+  return { byId, eligiblePresetIds };
 }
 
 export function SignaturePackageComposer({ documentId, candidates, selection, onChange, previewedDocumentIds, onPreview, disabled }: {
@@ -105,10 +111,14 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
   const { lang } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const resolved = resolvePackage(candidates, selection);
-  const available = candidates.documents.filter(document => !selection.documentIds.includes(document.id));
+  const selectedDocumentIds = new Set(selection.documentIds);
+  const paperSignedDocumentIds = new Set(selection.paperSignedDocumentIds ?? []);
+  const previewedDocumentIdSet = new Set(previewedDocumentIds);
+  const { byId: documentsById, eligiblePresetIds: eligiblePresetDocumentIds } = indexPackageDocuments(candidates.documents);
+  const available = candidates.documents.filter(document => !selectedDocumentIds.has(document.id));
   const update = (patch: Partial<PackageSelection>) => onChange({ ...selection, ...patch });
   const include = (id: string) => update({ documentIds: [...selection.documentIds, id],
-    ...(candidates.documents.find(document => document.id === id)?.paper_signed
+    ...(documentsById.get(id)?.paper_signed
       ? { paperSignedDocumentIds: [...new Set([...(selection.paperSignedDocumentIds ?? []), id])] } : {}) });
   const move = (index: number, delta: number) => {
     const next = [...selection.documentIds];
@@ -116,8 +126,8 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
     next.splice(index + delta, 0, moved);
     update({ documentIds: next });
   };
-  const presetIds = candidates.preset_document_ids.filter(id => id !== documentId && candidates.documents.some(document => document.id === id && !document.paper_signed && !document.ineligible_reason));
-  const presetApplied = presetIds.length > 0 && presetIds.every(id => selection.documentIds.includes(id));
+  const presetIds = candidates.preset_document_ids.filter(id => id !== documentId && eligiblePresetDocumentIds.has(id));
+  const presetApplied = presetIds.length > 0 && presetIds.every(id => selectedDocumentIds.has(id));
   const { min: minDate, max: maxDate } = expiryDateBounds(candidates.limits.max_expiry_days);
   const documentWarnings = (id: string) => resolved.warnings.filter(warning => warning.document_id === id);
 
@@ -131,13 +141,13 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
         <AdminSectionTitle icon={FileStack}>{tx("Документы на подпись", "Dokumente zur Unterschrift")}</AdminSectionTitle>
         <StatusBadge tone="neutral">{selection.documentIds.length} / {candidates.limits.max_documents}</StatusBadge>
       </div>
-      {presetIds.length > 0 && !presetApplied ? <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => update({ documentIds: [...selection.documentIds, ...presetIds.filter(id => !selection.documentIds.includes(id))] })}>
+      {presetIds.length > 0 && !presetApplied ? <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => update({ documentIds: [...selection.documentIds, ...presetIds.filter(id => !selectedDocumentIds.has(id))] })}>
         <Plus className="size-4" />{tx("Добавить предложенный комплект", "Vorgeschlagenes Paket übernehmen")}
       </Button> : null}
       <ol className="space-y-2">
         {selection.documentIds.map((id, index) => {
-          const document = candidates.documents.find(candidate => candidate.id === id);
-          const previewed = previewedDocumentIds.includes(id);
+          const document = documentsById.get(id);
+          const previewed = previewedDocumentIdSet.has(id);
           return <li key={id} className="rounded-lg border border-border/70 bg-card px-3 py-2.5" data-package-document={id}>
             <div className="flex min-w-0 items-start gap-2">
               <span className="mt-0.5 font-mono text-xs text-muted-foreground">{index + 1}.</span>
@@ -147,7 +157,7 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
                 {documentWarnings(id).map(warning => <div key={warning.kind} className={warning.reason && CONSENT_CHOICE_REASONS.has(warning.reason) ? "flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200" : `flex items-start gap-2 text-xs leading-5 ${blockingWarning(warning) ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`}><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{warningText(warning, tx)}</span></div>)}
                 {!previewed ? <p className="text-[11px] text-muted-foreground">{tx("Ещё не просмотрен", "Noch nicht angesehen")}</p> : null}
                 {document?.paper_signed ? <label className="flex items-start gap-2 text-xs leading-5 text-foreground">
-                  <input type="checkbox" className="mt-1 size-4 accent-[var(--brand)]" checked={selection.paperSignedDocumentIds?.includes(id) ?? false} disabled={disabled}
+                  <input type="checkbox" className="mt-1 size-4 accent-[var(--brand)]" checked={paperSignedDocumentIds.has(id)} disabled={disabled}
                     onChange={event => update({ paperSignedDocumentIds: event.target.checked ? [...new Set([...(selection.paperSignedDocumentIds ?? []), id])] : (selection.paperSignedDocumentIds ?? []).filter(other => other !== id) })} />
                   {tx("Повторно подписать эту бумажную копию электронно. Исходный скан и его подпись сохранятся.", "Diese Papierkopie zusätzlich elektronisch unterschreiben. Der ursprüngliche Scan und seine Unterschrift bleiben erhalten.")}
                 </label> : null}
@@ -227,17 +237,11 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
   </div>;
 }
 
-/**
- * The days a package may expire on: from tomorrow up to the server's limit,
- * counted in Berlin calendar days (UTC was a day behind between midnight and
- * 01:00/02:00 Berlin time).
- */
 export function expiryDateBounds(maxExpiryDays: number, now: Date | number = new Date()): { min: string; max: string } {
   const today = appDateKey(now);
   return { min: addDaysToDateKey(today, 1), max: addDaysToDateKey(today, Math.max(1, maxExpiryDays)) };
 }
 
-/** End of the chosen day in Berlin, as the server expects an instant. */
 export function expiryInstant(expiresOn: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(expiresOn)) return null;
   return new Date(`${expiresOn}T21:59:00Z`).toISOString();

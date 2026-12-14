@@ -28,7 +28,6 @@ type LeadErrorTranslator = (ru: string, de: string) => string;
 type LeadErrorTranslation = readonly [ru: string, de: string];
 
 const LEAD_ERROR_MESSAGES: Record<string, LeadErrorTranslation> = {
-  // Issuing or revoking a parent's access after the conversion (H6).
   "the lead is converted; manage the access on the patient record": [
     "Обращение уже переведено в пациента: доступ родителей настраивается в карточке пациента",
     "Die Anfrage ist bereits in einen Patienten übernommen: Den Zugang der Eltern verwalten Sie in der Patientenakte",
@@ -64,14 +63,10 @@ const LEAD_ERROR_MESSAGES: Record<string, LeadErrorTranslation> = {
     "Рекомендовавший клиент больше не существует. Выберите другого клиента",
     "Der empfehlende Kunde existiert nicht mehr. Bitte einen anderen Kunden wählen",
   ],
-  // The quick "Convert" action cannot create a patient-first lead's patient; the
-  // intake wizard does that on its last step. A generic 409 ("data changed")
-  // sent staff into a reload loop.
   "patient-first lead requires a prospect patient before conversion": [
     "Этого лида нужно оформить через «Обработать»: пациент создаётся на последнем шаге мастера",
     "Diesen Lead über „Bearbeiten“ abschließen: der Patient wird im letzten Schritt des Assistenten angelegt",
   ],
-  // A converted lead is closed for intake work; reloading the page cannot help.
   "converted lead must use its patient context": [
     "Лид уже конвертирован в пациента. Создавайте и меняйте документы в карточке пациента или заказа",
     "Der Lead wurde bereits in einen Patienten umgewandelt. Dokumente bitte in der Patienten- oder Auftragskarte erstellen und ändern",
@@ -84,7 +79,6 @@ const LEAD_ERROR_MESSAGES: Record<string, LeadErrorTranslation> = {
   "framework contract not found": ["Договор больше не найден", "Der Vertrag wurde nicht gefunden"],
   "name required": ["Укажите имя и фамилию", "Vor- und Nachname angeben"],
   "failure reason is required": ["Укажите причину архивации", "Grund für die Archivierung angeben"],
-  // Closing a lead withdraws its order; an order with invoices needs a decision first.
   "the lead's order already has invoices; settle or cancel the order in the order card before closing the lead": [
     "По заказу лида уже есть счета. Сначала урегулируйте или отмените заказ в его карточке, затем закройте лид",
     "Zum Auftrag des Leads gibt es bereits Rechnungen. Klären oder stornieren Sie zuerst den Auftrag in der Auftragskarte und schließen Sie dann den Lead",
@@ -246,22 +240,12 @@ export function leadErrorBlockingReasons(error: unknown) {
   return [];
 }
 
-/**
- * The field a 422 of the lead create/update names (`field` in the body,
- * `crates/server/src/routes/leads.rs` `field_err`), so the wizard shows the
- * refusal at that field and not only in the footer (QA 2026-10-22).
- */
 export function leadServerFieldError(error: unknown): string | null {
   if (leadErrorStatus(error) !== 422) return null;
   const field = leadErrorBody(error)?.field;
   return typeof field === "string" && field.trim() ? field.trim() : null;
 }
 
-/**
- * The trusted contact a 422 refuses (`field: "trusted_contacts"` with the
- * `contact_id` and the `contact_field` of the entry, leads.rs), so the wizard
- * shows the message at that contact.
- */
 export function leadServerContactError(error: unknown): { contactId: string; field: string } | null {
   if (leadErrorStatus(error) !== 422) return null;
   const body = leadErrorBody(error);
@@ -270,7 +254,6 @@ export function leadServerContactError(error: unknown): { contactId: string; fie
   return { contactId, field: typeof body?.contact_field === "string" ? body.contact_field : "" };
 }
 
-/** The server's code of an error body (`error` or `code`), or the ApiRequestError code. */
 export function leadErrorCode(error: unknown): string | null {
   const body = leadErrorBody(error);
   const candidates = [body?.error, body?.code, (error as { code?: unknown } | null)?.code];
@@ -278,26 +261,18 @@ export function leadErrorCode(error: unknown): string | null {
   return code ?? null;
 }
 
-/** 409 `lead_converted`: the lead has its patient; its data are edited in the patient card. */
 export function isLeadConvertedError(error: unknown): boolean {
   return leadErrorStatus(error) === 409 && leadErrorCode(error) === "lead_converted";
 }
 
-/** 422 `trusted_contact_name_invalid` (contact_field "name"): the cabinet's passport-name rule. */
 export function isTrustedContactNameInvalidError(error: unknown): boolean {
   return leadErrorStatus(error) === 422 && leadErrorCode(error) === "trusted_contact_name_invalid";
 }
 
-/** The passport-name rule of the lead cabinet, in the wizard's words. */
 export function passportNameRuleText(tx: LeadErrorTranslator): string {
   return tx("Только латинские буквы, как в загранпаспорте.", "Nur lateinische Buchstaben wie im Reisepass.");
 }
 
-/**
- * The lead's own name under the cabinet's rule (QA T9-13, T6-19): Latin
- * letters as in the passport, as for a parent. Only a new or changed value is
- * checked, so a stored name does not hold the rest of the step.
- */
 export function leadPassportNameError(
   value: string,
   stored: string | null | undefined,
@@ -309,20 +284,10 @@ export function leadPassportNameError(
   return nameNeedsLatinSpelling(next) ? passportNameRuleText(tx) : null;
 }
 
-/**
- * 409 `use_patient_access` (lead_portal_guardians.rs): the parent's login is
- * also the parent's own patient login, so its password is reset in the
- * parent's own request (QA 2026-10-25, M F-3). The body names that request
- * (`own_lead_id`) or the parent's patient record (`patient_id`), either
- * nullable: `target` says which one `href` opens — the request in the
- * wizard («Открыть его заявку») before the patient card («Открыть пациента»);
- * with neither, only the message.
- */
 export function guardianOwnLoginError(
   error: unknown,
 ): { href: string; target: "lead" | "patient" } | { href: null; target: null } | null {
   const body = leadErrorBody(error);
-  // The server sends the code in `code` beside `error: "Conflict"`.
   const isOwnLogin = body?.code === "use_patient_access" || leadErrorCode(error) === "use_patient_access";
   if (leadErrorStatus(error) !== 409 || !isOwnLogin) return null;
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -333,10 +298,6 @@ export function guardianOwnLoginError(
   return { href: null, target: null };
 }
 
-/**
- * The 422 of a representative key sent with a trusted contact (`contact_field`
- * citizenships / birth_place / birth_country; F-11), in words; null otherwise.
- */
 export function representativeDetailErrorText(error: unknown, tx: LeadErrorTranslator): string | null {
   const contact = leadServerContactError(error);
   if (!contact || !["citizenships", "birth_place", "birth_country"].includes(contact.field)) return null;
@@ -365,23 +326,16 @@ export function leadErrorMessage(
     "Не удалось выполнить действие. Повторите попытку",
     "Aktion konnte nicht abgeschlossen werden. Bitte erneut versuchen",
   );
-  // The lead has its patient: nothing is edited here any more.
   if (isLeadConvertedError(error)) return tx("Пациент по этому лиду уже создан", "Für diesen Lead wurde bereits ein Patient angelegt");
-  // The same rule as the cabinet's, so staff read the same words (QA 2026-10-25).
   if (isTrustedContactNameInvalidError(error)) return passportNameRuleText(tx);
-  // A representative's citizenships / birth data sent with a contact (F-11):
-  // the 422 names the contact and the key, shown at that contact.
   const representativeDetail = representativeDetailErrorText(error, tx);
   if (representativeDetail) return representativeDetail;
-    // 422 `payer_not_identified` of the conversion (readiness check `payer_identified`).
-  // The gate answers `error` "Unprocessable Entity" with the reason in `code`.
   if (leadErrorBody(error)?.code === "payer_not_identified" || leadErrorCode(error) === "payer_not_identified") {
     return tx(
       "Заполните анкету плательщика по ссылке или загрузите подписанную на бумаге Selbstauskunft и документ плательщика",
       "Fragebogen des Zahlers über den Link ausfüllen lassen oder die auf Papier unterschriebene Selbstauskunft und den Ausweis des Zahlers hochladen",
     );
   }
-  // 422 of the conversion (readiness check `payer_document_data_entered`, qa-fix-117).
   const payerDocumentCode = leadErrorBody(error)?.code ?? leadErrorCode(error);
   if (payerDocumentCode === "payer_document_data_missing") {
     return tx(
@@ -401,7 +355,6 @@ export function leadErrorMessage(
       "Diese Person hat eine eigene Anfrage – das Passwort wird in ihrer Anfrage vergeben.",
     );
   }
-  // Custody and parents' access (QA 2026-11-30, B-1/B-3).
   const custodyCode = leadErrorBody(error)?.code ?? leadErrorCode(error);
   if (custodyCode === "guardian_not_representing") {
     return tx("Этот родитель не представляет ребёнка — доступ не выдаётся.", "Dieser Elternteil vertritt das Kind nicht – kein Zugang.");
@@ -409,8 +362,6 @@ export function leadErrorMessage(
   if (custodyCode === "custodian_not_a_parent") {
     return tx("Выберите одного из родителей ребёнка.", "Bitte einen Elternteil des Kindes wählen.");
   }
-  // Owner 2026-11-30: «Один родитель» only once the parent who loses the
-  // custody neither pays nor receives the invoices.
   if (custodyCode === "custody_change_payer_role") {
     const body = leadErrorBody(error);
     const name = typeof body?.contact_name === "string" ? body.contact_name.trim() : "";
@@ -426,18 +377,10 @@ export function leadErrorMessage(
         `Der Elternteil, der das Sorgerecht verliert${who}, erhält die Rechnungen – bitte zuerst einen anderen Rechnungsempfänger angeben.`,
       );
   }
-  // A server code with its own translation (e.g. a prepayment above the order
-  // total) says more than the generic "check your input".
   if (isLocalizedApiError(error) && error.message.trim()) return error.message.trim();
-  // A staff upload of a file already on record (409 `duplicate_document`,
-  // lead_portal_intake.rs): the server's English text reached the wizard
-  // (QA 2026-10-24, B-5).
   if (leadErrorBody(error)?.error === "duplicate_document") {
     return tx("Этот файл уже загружен.", "Diese Datei ist bereits hochgeladen.");
   }
-  // A new or changed address whose domain accepts no mail (422
-  // `email_domain_no_mail`, field `email`; email_address.rs): the same words
-  // as the client-side domain warning (B-1a).
   if (leadErrorBody(error)?.error === "email_domain_no_mail") {
     const body = leadErrorBody(error);
     const named = [body?.domain, body?.email]
@@ -528,13 +471,11 @@ export const STATUS_OPTIONS = [
   "in_progress",
   "qualified",
   "not_qualified",
-  // Converted leads are listed on request only (the filter, «С архивом» or a search).
   "converted",
   "archived",
   "deleted",
 ] as const;
 
-/** Whether the list shows converted leads for these filters (the server returns them then). */
 export function leadListShowsConverted(filters: Pick<LeadFilters, "status" | "search" | "includeArchived">): boolean {
   return filters.status === "converted" || filters.includeArchived === "true" || filters.search.trim() !== "";
 }
@@ -544,11 +485,6 @@ export type PersistedLeadFilters = Pick<
   "status" | "leadType" | "source" | "country" | "includeArchived"
 >;
 
-/**
- * Resolves initial lead list filters from URL deep-links and remembered filters.
- * A «Passwort vergessen?» deep-link (`?access=<id>`) clears conflicting filters
- * and includes archived/converted leads so parents of converted children are also listed.
- */
 export function resolveInitialLeadFilters(
   searchParams: URLSearchParams,
   persisted: PersistedLeadFilters,
@@ -577,7 +513,6 @@ export function resolveInitialLeadFilters(
   };
 }
 
-/** Removes the one-shot `?access=` flag and conflicting URL list filters. */
 export function buildLeadAccessSearchParams(searchParams: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(searchParams);
   next.delete("access");
@@ -588,7 +523,6 @@ export function buildLeadAccessSearchParams(searchParams: URLSearchParams): URLS
   return next;
 }
 
-/** Moves the deep-linked lead to index 0 so it always opens expanded on page 1. */
 export function prioritizeLeadById<T extends { id: string }>(
   rows: readonly T[],
   targetId: string | null,
@@ -606,18 +540,10 @@ export const COMPLIANCE_OPTIONS = [
   "rejected",
 ] as const;
 
-/**
- * `signed` comes only from the DSGVO signature (a document marked as signed
- * DSGVO evidence); staff choose it only to keep a lead that already has it.
- */
 export function complianceOptionSelectable(option: string, current: string | null | undefined) {
   return option !== "signed" || current === "signed";
 }
 
-/**
- * A lead marked `signed` by hand before the rule existed has no signed DSGVO
- * document behind it; the form says so instead of hiding it.
- */
 export function complianceSignedWithoutDocument(detail: {
   compliance_status?: string | null;
   readiness?: { checks?: Array<{ key?: string; passed?: boolean }> } | null;
@@ -677,11 +603,6 @@ import {
 } from "@/lib/lead-source-label";
 export { leadSourceLabel };
 
-/**
- * The sources staff pick when they create a lead (one key per label; older
- * spellings stay readable only). The server refuses any other value with 422
- * (`KNOWN_LEAD_SOURCES`), so the field is a list, never free text.
- */
 export const LEAD_SOURCE_SELECT_OPTIONS = [
   "manual",
   "phone",
@@ -924,7 +845,6 @@ const LEAD_READINESS_CHECK_LABEL_KEYS: Partial<Record<string, TranslationKey>> =
   payer_document_data_entered: "lead_readiness_check_payer_document_data_entered",
 };
 
-/** Server readiness blocking reasons (crates/server/src/routes/leads.rs). */
 const LEAD_READINESS_REASON_LABEL_KEYS: Partial<Record<string, TranslationKey>> = {
   "Compliance is not signed yet": "lead_readiness_reason_compliance_not_signed",
   "Birth date is missing": "lead_readiness_reason_birth_date_missing",
@@ -996,15 +916,6 @@ function runtimeLocale() {
   return getLang() === "de" ? "de-DE" : "ru-RU";
 }
 
-/**
- * Lead screen permissions from the capability registry. `leads.view` alone
- * (the concierge) gets the read-only service grid: no detail sheet, wizard or
- * mutation control until the role also holds `leads.edit`. The CEO Assistant
- * reads everything and changes nothing (owner 2026-10-11): the server answers
- * this role the whole lead (`lead_payer::may_view`, leads.rs
- * `lead_service_grid_only`), so the lead card opens for it, read-only
- * (QA 2026-11-10, E F-2).
- */
 export function leadPermissions(actor?: Actor): LeadPermissions {
   const canEdit = hasCapability(actor, "leads.edit");
   const canViewPage = hasCapability(actor, "leads.view");
@@ -1048,8 +959,6 @@ export function leadToGateForm(detail: LeadDetail): LeadGateForm {
     complianceStatus: detail.compliance_status ?? "pending",
     consentHealthcare: detail.consent_healthcare,
     consentPrivacyPractices: detail.consent_privacy_practices,
-    // The staff-only comment. `detail.notes` is the client's own text of the
-    // cabinet («Индивидуальные пожелания») and is not edited here (QA 2026-11-10, C-F1).
     internalNote: detail.services_internal_note ?? "",
   };
 }
@@ -1077,7 +986,6 @@ export function dashOrValue(
   return trimmed ? trimmed : runtimeTranslations(translations).common_not_set;
 }
 
-/** A file size with the unit in the language of the UI ("Б/КБ/МБ" in Russian, "B/KB/MB" in German). */
 export function formatSize(bytes: number, lang: "ru" | "de" = "ru") {
   const [b, kb, mb] = lang === "de" ? ["B", "KB", "MB"] : ["Б", "КБ", "МБ"];
   if (bytes < 1024) return `${bytes} ${b}`;
@@ -1278,12 +1186,6 @@ export function updateLeadServiceSelection(
   ]));
 }
 
-/**
- * A requested service of an order is stored as its label in the language of
- * the staff member who saved it ("Поддержка переводчика"). Shown in another
- * language, a known label becomes the label of that language (QA 2026-10-11
- * C-23: Russian services in the German UI). Unknown text stays as typed.
- */
 export function localizeStoredLeadServiceLabel(
   label: string,
   translations: Translations,
@@ -1399,10 +1301,6 @@ export function leadTransitionKindLabel(
   );
 }
 
-/**
- * Server checks added after the catalogue (2026-11-10), worded here until a
- * catalogue key exists: the list never shows the English label.
- */
 const LEAD_READINESS_CHECK_INLINE_LABELS: Partial<Record<string, { ru: string; de: string }>> = {
   sanctions_clear: {
     ru: "Нет подтверждённого совпадения с санкционным списком",
@@ -1425,14 +1323,11 @@ export function leadReadinessCheckLabel(
   return inline ? (tr === translateCatalog("de") ? inline.de : inline.ru) : dashOrValue(check.label, tr);
 }
 
-/** The server's reason of a confirmed sanctions match (leads.rs `SANCTIONS_CONFIRMED`), first on its lists. */
 export const SANCTIONS_CONFIRMED_REASON = "Confirmed sanctions match: work with this person is stopped";
 
-/** The server's conversion reason of a parent who waits for «Принято к сведению» (leads.rs `UNCOUNTED_PARENT_UNACKNOWLEDGED`). */
 export const UNCOUNTED_PARENT_UNACKNOWLEDGED_REASON =
   "A parent who is not counted waits for the acknowledgement of the CEO or Sales";
 
-/** The two reasons in words, for the lead card and the wizard alike. */
 export function sanctionsConfirmedReasonText(tx: (ru: string, de: string) => string): string {
   return tx(
     "Подтверждённое совпадение с санкционным списком ЕС: работа с этим лицом прекращена окончательно, блокировку снять нельзя",
@@ -1447,10 +1342,6 @@ export function uncountedParentUnacknowledgedReasonText(tx: (ru: string, de: str
   );
 }
 
-/**
- * Server reasons added after the catalogue (2026-10-24), worded here until a
- * catalogue key exists: the lists never show the English sentence.
- */
 const LEAD_READINESS_REASON_INLINE_LABELS: Partial<Record<string, { ru: string; de: string }>> = {
   "Contract details of the representatives are missing": {
     ru: "Данные представителей для договора неполные",
@@ -1464,7 +1355,6 @@ const LEAD_READINESS_REASON_INLINE_LABELS: Partial<Record<string, { ru: string; 
     ru: uncountedParentUnacknowledgedReasonText((ru) => ru),
     de: uncountedParentUnacknowledgedReasonText((_ru, de) => de),
   },
-  // The payer's open GwG sheet keeps the compliance open (owner 2026-10-30).
   "Payer GwG sheet is not signed": {
     ru: "Подпишите лист идентификации GwG плательщика",
     de: "GwG-Identifizierungsbogen des Zahlers unterschreiben",
@@ -1479,11 +1369,9 @@ export function leadReadinessReasonLabel(
   const labelKey = LEAD_READINESS_REASON_LABEL_KEYS[reason];
   if (labelKey) return tr[labelKey];
   const inline = LEAD_READINESS_REASON_INLINE_LABELS[reason];
-  // `t("de")` is one object per language: the catalogue tells its language.
   return inline ? (tr === translateCatalog("de") ? inline.de : inline.ru) : reason;
 }
 
-/** "DD.MM.YYYY" in every language; calendar dates are never shifted. */
 export function formatDate(
   value?: string | null,
   _locale = runtimeLocale(),
@@ -1494,7 +1382,6 @@ export function formatDate(
   return formatAppDate(value) || value;
 }
 
-/** "DD.MM.YYYY HH:mm" Berlin time in every language. */
 export function formatDateTime(
   value?: string | null,
   _locale = runtimeLocale(),
@@ -1520,11 +1407,6 @@ export function computeLeadConversionGate(
   return { canConvertRole, canConvert, disabledReason };
 }
 
-/**
- * A period a dashboard counter opens the list with (QA 2026-11-12, B S3-4):
- * leads created (`created_within_days`) or put into their status
- * (`status_within_days`) in the last N days, as the sales KPIs count them.
- */
 export type LeadListPeriod = { field: "created" | "status"; days: number };
 
 export function leadListPeriodFromSearchParams(params: URLSearchParams): LeadListPeriod | null {
@@ -1569,11 +1451,6 @@ export function filterLeadsByContact(
   });
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useLeadLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const LEAD_LANGUAGE_HELPERS = {
   complianceStatusLabel,
   computeLeadConversionGate,
@@ -1605,16 +1482,8 @@ export function useLeadLabels() {
   return useLanguageBound(LEAD_LANGUAGE_HELPERS);
 }
 
-/** The server's blocker of an unqualified lead (crates/server/src/routes/leads.rs). */
 export const LEAD_QUALIFICATION_REASON = "Lead must be qualified before conversion";
 
-/**
- * Whether the wizard's «Создать пациента» can run (owner decision 2026-10-23):
- * the server says the lead is ready, or the only remaining server blocker is
- * the qualification of a lead still in work — the conversion qualifies it
- * itself (the wizard saves the intake and qualifies before converting).
- * Any other blocker keeps the button disabled, with its list.
- */
 export function leadConversionRunnable(
   readiness: { conversion_ready: boolean; blocking_reasons: readonly string[] } | null | undefined,
   qualificationStatus: string | null | undefined,
@@ -1626,13 +1495,6 @@ export function leadConversionRunnable(
     && (qualificationStatus === "new" || qualificationStatus === "in_progress");
 }
 
-/**
- * The server blockers the wizard lists as "what is left": without the
- * qualification of a lead still in work, which the conversion does itself
- * (owner decision 2026-10-23). Listing it asked staff for a step that has no
- * control ("Что осталось заполнить: 1 — Подтвердите данные обращения" next to
- * an enabled «Создать пациента»).
- */
 export function leadOpenBlockingReasons(
   readiness: { blocking_reasons: readonly string[] } | null | undefined,
   qualificationStatus: string | null | undefined,

@@ -84,7 +84,6 @@ type ServiceRequestFormState = {
   endsAt: string;
   costEstimate: string;
   serviceNotes: string;
-  /** The optional own fields of a restaurant, transfer or tickets request. */
   details: ServiceDetailsForm;
 };
 
@@ -185,7 +184,6 @@ type PatientServicesRequestSectionProps = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
 };
 
-/** The request kind with own fields: a ride by its type, otherwise the chosen category. */
 function requestDetailsKind(form: ServiceRequestFormState, taxonomyLeaves: ProviderTaxonomyNode[]) {
   return serviceDetailsKind(form.serviceKind, taxonomyCodeOf(form.taxonomyNodeId, taxonomyLeaves));
 }
@@ -439,12 +437,8 @@ export function PatientServicesPage() {
   } = usePortalLabels();
   const { lang, t } = useLang();
   const { user } = useAuth();
-  // Paused subscription (owner decision 2026-11-12): the own requests stay
-  // readable and an open one can be cancelled; no new request.
   const portalPatientId = usePortalPatientId(user?.id);
   const subscriptionPaused = isPortalSubscriptionPaused(user ?? null, portalPatientId);
-  // Without an order tariff (owner decision 9, 2026-11-13) the own and the
-  // booked services stay visible; only a new request is locked (padlock).
   const tariffMissing = !subscriptionPaused && !canRequestPortalService(user ?? null, portalPatientId);
   const newRequestsClosed = subscriptionPaused || tariffMissing;
   const [tariffLockOpen, setTariffLockOpen] = useState(false);
@@ -496,8 +490,6 @@ export function PatientServicesPage() {
       dispatchPageState({ refreshing: !initialLoad });
 
       try {
-        // The catalogue serves only the request form, which a pause closes
-        // (and the server refuses the catalogue then).
         const [rows, taxonomy] = await Promise.all([
           fetchPortalServices(),
           newRequestsClosed ? Promise.resolve(null) : fetchProviderTaxonomy("non_medical"),
@@ -528,8 +520,6 @@ export function PatientServicesPage() {
     };
   }, [version, newRequestsClosed, t.services_failed_load]);
 
-  // «Открытые запросы»: the patient's own requests nobody has booked yet;
-  // a service the team planned or booked is not a request (QA D-8).
   const openItems = useMemo(
     () => services.filter(isOpenOwnServiceRequest),
     [services],
@@ -547,9 +537,7 @@ export function PatientServicesPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (requestBusy || submitInFlightRef.current) return;
-    // Said in the portal's language before sending; the server refuses the
     // same with a code (global QA 2026-11-10: "ends_at must be later …").
-    // A start on a day that has passed was taken and planned (QA 2026-11-11 V-17); today counts.
     if (form.startsAt && form.startsAt.slice(0, 10) < appDateKey()) {
       dispatchPageState({ requestError: uiText("api_portal_service_start_in_past", lang), notice: "" });
       return;
@@ -580,11 +568,8 @@ export function PatientServicesPage() {
         vendor_contact: form.vendorContact || undefined,
         starts_at: toIsoDateTime(form.startsAt),
         ends_at: toIsoDateTime(form.endsAt),
-        // The patient's own budget: shown back to the patient, never replaced by staff.
         patient_budget: form.costEstimate.trim() ? parseMoneyInput(form.costEstimate) : undefined,
-        // Stored as the patient's own note; staff never overwrite it.
         patient_note: form.serviceNotes || undefined,
-        // The optional own fields of a restaurant, transfer or tickets request.
         details: serviceDetailsPayload(detailsKind, form.details),
       });
       clearApiCache("/me/concierge-services");
@@ -646,7 +631,6 @@ export function PatientServicesPage() {
         ) : <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => setRequestOpen(true)}><Plus className="size-4 shrink-0" />{t.services_request_title}</Button>}
         title={t.services_title}
         actions={<>
-          {/* Subscriptions have no menu entry of their own (owner 2026-11-28). */}
           <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted sm:h-9 sm:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11">
             {t.nav_my_subscriptions}
           </StaffLink>
@@ -701,8 +685,6 @@ export function PatientServicesPage() {
               </EmptyCell>
             ) : (
               services.map((item) => {
-                // The supplier under its patient-facing name: the vendor row
-                // below, else the partner's own name (release QA 2026-11-13, A3).
                 const contextParts = [item.vendor_name || item.provider_name, item.assigned_concierge_name, item.appointment_title]
                   .filter((value): value is string => Boolean(value?.trim()));
                 const context = portalServiceContext(item, { vendorShownSeparately: true });
@@ -741,7 +723,6 @@ export function PatientServicesPage() {
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                       {item.vendor_name && <InfoRow label={t.services_vendor} value={item.vendor_name} />}
                       {item.booking_reference && <InfoRow label={t.services_booking_reference} value={item.booking_reference} />}
-                      {/* Persons, time, pickup place, event: the booking facts, never a staff note. */}
                       {serviceDetailsRows(item.details_kind, item.details, lang).map((row) => (
                         <InfoRow key={row.key} label={row.label} value={row.value} />
                       ))}

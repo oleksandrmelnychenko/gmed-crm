@@ -2,7 +2,6 @@ import { ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-/** A visible, keyboard-accessible toggle that doesn't activate its table row. */
 export function RowExpandButton({
   expanded,
   label,

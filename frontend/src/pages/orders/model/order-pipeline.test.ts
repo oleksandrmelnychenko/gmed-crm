@@ -87,7 +87,6 @@ describe("order pipeline", () => {
       { ...base, id: "a", title: BLOCKED_MEDICAL_SLOT_TITLE, is_blocked: true,
         date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00", time_end: "10:00" },
       { ...base, id: "b", title: "Check", date: "2026-12-03", end_date: null, time_start: null, time_end: null },
-      // An older server sends no end day at all.
       { ...base, id: "c", title: "Check", date: "2026-12-04", time_start: null, time_end: null },
     ];
     const localized = localizePipelineAppointments({ appointments });

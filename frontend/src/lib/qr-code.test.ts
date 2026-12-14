@@ -12,7 +12,6 @@ import {
   type QrMatrix,
 } from "@/lib/qr-code";
 
-// GF(2^8) arithmetic of the reader, written separately from the encoder.
 const EXP: number[] = [];
 const LOG: number[] = new Array<number>(256).fill(0);
 {
@@ -27,7 +26,6 @@ const LOG: number[] = new Array<number>(256).fill(0);
 const mul = (a: number, b: number) => (a === 0 || b === 0 ? 0 : EXP[(LOG[a] + LOG[b]) % 255]);
 
 const BLOCKS: Record<QrErrorCorrection, { blocks: number[]; ecc: number[] }> = {
-  // Versions 1–10 (ISO/IEC 18004 table 9), enough for otpauth URIs.
   L: { blocks: [1, 1, 1, 1, 1, 2, 2, 2, 2, 4], ecc: [7, 10, 15, 20, 26, 18, 20, 24, 30, 18] },
   M: { blocks: [1, 1, 1, 2, 2, 4, 4, 4, 5, 5], ecc: [10, 16, 26, 18, 24, 16, 18, 22, 22, 26] },
   Q: { blocks: [1, 1, 2, 2, 4, 4, 6, 6, 8, 8], ecc: [13, 22, 18, 26, 18, 24, 18, 22, 20, 24] },
@@ -35,24 +33,23 @@ const BLOCKS: Record<QrErrorCorrection, { blocks: number[]; ecc: number[] }> = {
 };
 const TOTAL_CODEWORDS = [26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
 
-/** Which modules belong to function patterns, built from the spec layout. */
 function functionMap(version: number): boolean[][] {
   const size = version * 4 + 17;
   const map = Array.from({ length: size }, () => new Array<boolean>(size).fill(false));
   const mark = (x0: number, y0: number, w: number, h: number) => {
     for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) map[y][x] = true;
   };
-  mark(0, 0, 9, 9); // finder, separator, format
+  mark(0, 0, 9, 9);
   mark(size - 8, 0, 8, 9);
   mark(0, size - 8, 9, 8);
   const positions = alignmentPatternPositions(version);
   for (const cy of positions) {
     for (const cx of positions) {
-      if (map[cy][cx]) continue; // overlaps a finder (timing is marked below)
+      if (map[cy][cx]) continue;
       mark(cx - 2, cy - 2, 5, 5);
     }
   }
-  mark(6, 0, 1, size); // timing
+  mark(6, 0, 1, size);
   mark(0, 6, size, 1);
   if (version >= 7) {
     mark(size - 11, 0, 3, 6);
@@ -64,7 +61,6 @@ function functionMap(version: number): boolean[][] {
 function readFormat(matrix: QrMatrix): number {
   let bits = 0;
   const m = matrix.modules;
-  // First copy around the top-left finder: [x, y] of bits 0..14.
   const coordinates: Array<[number, number]> = [
     [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8],
     [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
@@ -115,7 +111,6 @@ function decode(matrix: QrMatrix, ecl: QrErrorCorrection): string {
     codewords.push(byte);
   }
 
-  // De-interleave and check every block's syndromes.
   const blockCount = BLOCKS[ecl].blocks[version - 1];
   const eccLength = BLOCKS[ecl].ecc[version - 1];
   const dataTotal = total - blockCount * eccLength;
@@ -143,7 +138,6 @@ function decode(matrix: QrMatrix, ecl: QrErrorCorrection): string {
   }
   const data = blocks.flatMap((block, b) => block.slice(0, dataLengths[b]));
 
-  // Byte mode segment.
   const stream = data.flatMap((byte) => [7, 6, 5, 4, 3, 2, 1, 0].map((shift) => (byte >> shift) & 1));
   const take = (count: number) => {
     let value = 0;
@@ -158,7 +152,6 @@ function decode(matrix: QrMatrix, ecl: QrErrorCorrection): string {
 
 describe("qr-code", () => {
   it("computes the Reed-Solomon codewords of the ISO example", () => {
-    // "HELLO WORLD", version 1-M (alphanumeric data codewords).
     const data = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17];
     expect(reedSolomonRemainder(data, reedSolomonDivisor(10))).toEqual([
       196, 35, 39, 119, 235, 215, 231, 226, 93, 23,

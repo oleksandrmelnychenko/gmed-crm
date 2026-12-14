@@ -131,7 +131,6 @@ export type CreateAppointmentSheetProps = {
   onDraftChange?: (draft: AppointmentFormState) => void;
   onDraftDiscard?: () => void;
   onCreated: (result: { id: string; notice: string }) => void;
-  /** Saved with "save and plan the next one": the sheet stays open. */
   onPlannedNext?: () => void;
 };
 
@@ -256,9 +255,6 @@ function useCreateAppointmentSheetContent({
   );
   const { orders: patientOrders, loaded: patientOrdersLoaded } =
     usePatientOrderOptionsState(form.patientId);
-  // A new appointment keeps the preselected order of its patient (e.g. when it
-  // is started from the order workspace) and otherwise joins the patient's only
-  // open order unless staff picks another.
   useEffect(() => {
     dispatchSheetState((current) => {
       const { orderId } = current.form;
@@ -266,8 +262,6 @@ function useCreateAppointmentSheetContent({
       return orderId === next ? current : { form: { ...current.form, orderId: next } };
     });
   }, [patientOrders, patientOrdersLoaded]);
-  // Only the types the role may create are offered; a kept draft or seed with
-  // another type moves to the first allowed one (concierge: non-medical).
   const typeOptions = useMemo(() => appointmentTypeOptionsForRole(userRole), [userRole]);
   useEffect(() => {
     dispatchSheetState((current) => {
@@ -336,7 +330,6 @@ function useCreateAppointmentSheetContent({
     wasOpenRef.current = open;
   }, [open, seed]);
 
-  // The save button sits below the fields: bring the result into view.
   useEffect(() => {
     if (savedCount > 0) {
       savedBannerRef.current?.scrollIntoView({ block: "nearest" });
@@ -633,7 +626,6 @@ function useCreateAppointmentSheetContent({
 
   const canPlanNext = Boolean(form.orderId);
 
-
   return (
     <AppointmentEditorSheet
       icon={CalendarPlus}
@@ -657,7 +649,6 @@ function useCreateAppointmentSheetContent({
           </Button>
           {canPlanNext ? (
             <>
-              {/* First in the form, so Enter never keeps the sheet open by surprise. */}
               <Button
                 type="submit"
                 variant="outline"
@@ -1127,7 +1118,6 @@ function useCreateAppointmentSheetContent({
                 <div className="grid grid-cols-1 gap-4 @lg:grid-cols-3">
                   <div className="@container min-w-0 @lg:col-span-2">
                     <ProviderSelectWithTaxonomyFilter
-                      // Narrow sheet (tablet): one column, so provider and category stay readable.
                       containerClassName="sm:grid-cols-1 @sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]"
                       value={form.providerId}
                       providers={providers}
@@ -1163,8 +1153,6 @@ function useCreateAppointmentSheetContent({
                       onChange={(providerId) => {
                         const provider = providers.find((item) => item.id === providerId);
                         setForm((current) => {
-                          // Follow the provider while the location is still the
-                          // auto-filled one; keep anything staff typed by hand.
                           const previous = providers.find((item) => item.id === current.providerId);
                           const autoFilled =
                             !current.location.trim() ||
@@ -1348,8 +1336,6 @@ function useCreateAppointmentSheetContent({
                       onChange={(event) =>
                         setForm((current) => ({
                           ...current,
-                          // Unticked on a new visit means "not decided": the
-                          // planning of the visit's order counts.
                           interpreterNeeded: event.target.checked ? true : undefined,
                         }))
                       }

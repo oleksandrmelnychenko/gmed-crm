@@ -13,13 +13,9 @@ use gmed_server::settings::{SettingsCache, TokenSettings};
 use gmed_server::state::AppState;
 
 static TEST_BACKEND: Mutex<Weak<TestDatabaseBackend>> = Mutex::new(Weak::new());
-/// Serialises creating the shared backend: two tests starting at once used to
-/// start two Postgres containers.
 static TEST_BACKEND_INIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const TEST_AUDIT_IP_SALT: &str = "test-audit-ip-salt";
 
-/// Explicit entitlement for fixtures testing a paid portal module. Tests of
-/// basic access and subscription gating deliberately do not call this helper.
 #[allow(dead_code)]
 pub async fn seed_active_portal_subscription(pool: &PgPool, patient_id: Uuid, actor: Uuid) {
     let tag = Uuid::new_v4();
@@ -94,8 +90,6 @@ struct SuiteDatabase {
     admin_id: Uuid,
 }
 
-/// A disposable database for route suites that supply their own minimal schema.
-/// Uses the same Docker/env discovery and cleanup as the full migration suites.
 #[allow(dead_code)]
 pub struct IsolatedSchemaDatabase {
     pub pool: PgPool,
@@ -176,9 +170,6 @@ pub async fn suite_context(test_secret: &str) -> Option<TestSuiteContext> {
     })
 }
 
-/// The signed document a framework contract needs before staff may set it
-/// "signed" (owner decision 2026-10-11): here the scan of the paper copy of
-/// the generated contract, signed now. Pass the contract's patient or lead.
 #[allow(dead_code)]
 pub async fn seed_signed_framework_contract_document(
     pool: &PgPool,
@@ -212,13 +203,6 @@ pub async fn seed_signed_framework_contract_document(
     document_id
 }
 
-/// A patient's consent signed on paper, as "Подписано на бумаге" leaves it
-/// (owner decision 2026-10-12: DSGVO consent and the confidentiality release
-/// follow signed documents only): the signed scan of the generated document
-/// with its compliance kind, and the matching `legal_status` flag set in the
-/// same statement like `record_document_signature_tx` does. `kind`: `dsgvo`
-/// (Einverständniserklärung) or `confidentiality_release`
-/// (Schweigepflichtsentbindung).
 #[allow(dead_code)]
 pub async fn seed_signed_consent_document(
     pool: &PgPool,
@@ -270,9 +254,6 @@ pub async fn seed_signed_consent_document(
     document_id
 }
 
-/// A signed Kostenvoranschlag of the order, stored directly: what the status
-/// route needs before a quote may be set to `accepted` (owner decision
-/// 2026-11-11 — an estimate is confirmed by its signature, not by a click).
 #[allow(dead_code)]
 pub async fn seed_signed_order_estimate(pool: &PgPool, order_id: Uuid) -> Uuid {
     let document_id = Uuid::new_v4();
@@ -316,10 +297,6 @@ pub async fn seed_signed_order_estimate(pool: &PgPool, order_id: Uuid) -> Uuid {
     document_id
 }
 
-/// Records a paper signature (`POST /documents/{id}/paper-signature`) with a
-/// synthetic scan of the signed copy: the proof a generated document needs to
-/// count as signed (owner decisions 2026-10-11). Returns the status and body;
-/// the body names the signed version (`document_id`).
 #[allow(dead_code)]
 pub async fn paper_signature(
     app: &axum::Router,
@@ -378,10 +355,6 @@ where
     panic!("timed out waiting for condition: {description}");
 }
 
-/// Writes an e-invoice (XML or hybrid PDF) a DB test downloaded to
-/// `EINVOICE_SAMPLE_DIR`, when set, as `db-<file_name>`, so real invoices of
-/// every kind can be checked against the official EN 16931 rules (Mustang,
-/// as the CI job `einvoice-validation` does).
 #[allow(dead_code)]
 pub fn export_einvoice_sample(file_name: &str, bytes: &[u8]) {
     let Ok(dir) = std::env::var("EINVOICE_SAMPLE_DIR") else {
@@ -413,9 +386,6 @@ async fn get_or_create_test_backend() -> Result<Arc<TestDatabaseBackend>, String
 }
 
 async fn create_suite_database(backend: Arc<TestDatabaseBackend>) -> Result<SuiteDatabase, String> {
-    // One-off admin connection used only to CREATE DATABASE; a single
-    // connection keeps total connection pressure low when many suites
-    // provision their databases in parallel.
     let admin_pool = connect_pool(&backend.admin_database_url, "postgres", 1)
         .await
         .map_err(|error| format!("connect admin database: {error}"))?;
@@ -427,8 +397,6 @@ async fn create_suite_database(backend: Arc<TestDatabaseBackend>) -> Result<Suit
     let template = migrated_template_database(&backend).await?;
     let create_sql = format!(r#"CREATE DATABASE "{database_name}" TEMPLATE "{template}""#);
 
-    // Copies of one template may collide for a moment ("source database is
-    // being accessed by other users"); retry briefly.
     let mut attempt = 0;
     loop {
         match sqlx::query(sqlx::AssertSqlSafe::<&str>(&create_sql))
@@ -463,9 +431,6 @@ async fn create_suite_database(backend: Arc<TestDatabaseBackend>) -> Result<Suit
         }
     };
 
-    // The production hardening migration disables all historical demo
-    // credentials. Integration suites explicitly opt the isolated fixture
-    // identities back in; production startup never executes this test-only seam.
     sqlx::query(
         "UPDATE users
          SET is_active = true, password_reset_required = false,
@@ -477,9 +442,6 @@ async fn create_suite_database(backend: Arc<TestDatabaseBackend>) -> Result<Suit
     .await
     .map_err(|error| format!("activate test admin in {database_name}: {error}"))?;
 
-    // Invoices are released only once GMED's tax registration is set (§ 14
-    // Abs. 4 Nr. 2 UStG); a fresh database has it empty. Suites get a
-    // synthetic Steuernummer; the release-block test clears it again.
     sqlx::query(
         "UPDATE system_settings SET value = to_jsonb('143/999/00001'::text)
          WHERE key = 'agency_tax_number'",
@@ -505,8 +467,6 @@ async fn create_suite_database(backend: Arc<TestDatabaseBackend>) -> Result<Suit
 struct TestDatabaseBackend {
     admin_database_url: String,
     docker_container: Option<String>,
-    /// A database with every migration applied, made once per backend; each
-    /// suite database is a copy of it (`CREATE DATABASE … TEMPLATE`).
     template_database: tokio::sync::OnceCell<String>,
 }
 
@@ -530,8 +490,6 @@ async fn resolve_test_backend() -> Result<TestDatabaseBackend, String> {
     start_docker_postgres().await
 }
 
-/// The migrated template of this backend, created on first use: all
-/// migrations run once instead of once per test.
 async fn migrated_template_database(backend: &TestDatabaseBackend) -> Result<String, String> {
     backend
         .template_database
@@ -557,7 +515,6 @@ async fn migrated_template_database(backend: &TestDatabaseBackend) -> Result<Str
                 .await
                 .map_err(|error| format!("connect template database {template}: {error}"))?;
             let migrated = gmed_db::run_migrations(&pool).await;
-            // A template must have no open connections to be copied.
             pool.close().await;
             if let Err(error) = migrated {
                 let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -574,15 +531,8 @@ async fn migrated_template_database(backend: &TestDatabaseBackend) -> Result<Str
         .cloned()
 }
 
-/// Advisory lock key held while one process builds the shared template.
 const SHARED_TEMPLATE_LOCK: i64 = 0x676d_6564_7470_6c00;
 
-/// `TEST_DATABASE_SHARED_TEMPLATE` names one migrated template for every test
-/// process on the server. cargo-nextest runs each test in its own process, so
-/// a per-process template would run all migrations once per test. Unset, each
-/// process keeps its own template as before. The template is never dropped:
-/// set it only for a throwaway server (CI) or to a name that changes with the
-/// migrations.
 fn shared_template_name() -> Result<Option<String>, String> {
     let Ok(name) = std::env::var("TEST_DATABASE_SHARED_TEMPLATE") else {
         return Ok(None);
@@ -600,9 +550,6 @@ fn shared_template_name() -> Result<Option<String>, String> {
     Ok(Some(name))
 }
 
-/// The shared migrated template, built by the first process that needs it.
-/// The others wait on the advisory lock; the template only gets its name once
-/// every migration has run, so a crashed build is never copied.
 async fn shared_migrated_template(
     admin_database_url: &str,
     name: String,
@@ -655,7 +602,6 @@ async fn shared_migrated_template(
             .await
             .map_err(|error| format!("connect template database {building}: {error}"))?;
         let migrated = gmed_db::run_migrations(&pool).await;
-        // A template must have no open connections to be renamed or copied.
         pool.close().await;
         if let Err(error) = migrated {
             let _ = sqlx::query(sqlx::AssertSqlSafe::<&str>(&drop_building))
@@ -724,19 +670,11 @@ async fn start_docker_postgres() -> Result<TestDatabaseBackend, String> {
         "POSTGRES_PASSWORD=postgres",
         "-e",
         "POSTGRES_DB=postgres",
-        // Trust auth on the loopback-only port: a connection a finished test
-        // left half-opened would otherwise sit in the password handshake and
-        // DROP DATABASE would wait for it until authentication_timeout
-        // (60 s per test); a short timeout kills real handshakes under load
-        // instead (requests fail with 500/401). Same as scripts/ci-rust-tests.sh.
         "-e",
         "POSTGRES_HOST_AUTH_METHOD=trust",
         "-p",
         "127.0.0.1::5432",
         &image,
-        // A throwaway test server: durability buys nothing here, and every
-        // suite creates a database and runs all migrations, so fsync made
-        // the CI gate disk-bound (2-5x slower when several runs share it).
         "-c",
         "fsync=off",
         "-c",
@@ -862,11 +800,9 @@ impl Drop for TestDatabaseBackend {
             let _ = docker_stop(&container_id);
             return;
         }
-        // A shared server outlives the tests: remove this process's template.
         let Some(template) = self.template_database.get().cloned() else {
             return;
         };
-        // The shared template serves the other test processes too.
         if shared_template_name().ok().flatten().as_deref() == Some(template.as_str()) {
             return;
         }
@@ -894,9 +830,6 @@ impl Drop for TestDatabaseBackend {
     }
 }
 
-/// Tags legacy chat messages (inserted without `patient_id`) with their
-/// patient where it follows unambiguously: the same backfill the release
-/// migration runs (security review F-017/F-020). Idempotent.
 #[allow(dead_code)]
 pub async fn backfill_legacy_chat_patients(pool: &PgPool) {
     sqlx::raw_sql(include_str!(

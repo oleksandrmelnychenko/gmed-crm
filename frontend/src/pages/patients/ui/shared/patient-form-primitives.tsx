@@ -19,8 +19,6 @@ import { CountrySelect as ComprehensiveCountrySelect } from "@/components/ui/cou
 import { LanguageMultiSelect } from "@/components/ui/language-multi-select";
 import { nationalityCountryCode } from "../../model/nationalities";
 
-// Re-export shell primitives so existing screens keep working.
-// New code should import from "@/components/ui-shell" directly.
 export { Field };
 
 export function FormSection(props: ComponentProps<typeof ShellSection>) {
@@ -35,7 +33,6 @@ export function PatientFormSection({
   className,
   focusKey,
 }: ComponentProps<typeof ShellSection> & {
-  /** Where a pencil of the profile card opens the dialog (`data-profile-focus`, QA T6-12). */
   focusKey?: string;
 }) {
   return (
@@ -128,9 +125,6 @@ export function LanguageChips({
   );
 }
 
-// Patient-specific: functional label chips.
-// Kept here because the label dictionary is patient-domain.
-
 export function parseFunctionalLabels(value: string): string[] {
   return value.split(",").flatMap((item) => {
     const normalized = normalizeFunctionalLabel(item);
@@ -209,14 +203,15 @@ export function FunctionalLabelChips({
   const { lang } = useLang();
   const options = functionalLabelOptions(lang);
   const selected = parseFunctionalLabels(value);
+  const selectedSet = new Set(selected);
   const toggle = (v: string) => {
-    const next = selected.includes(v) ? selected.filter((s) => s !== v) : [...selected, v];
+    const next = selectedSet.has(v) ? selected.filter((s) => s !== v) : [...selected, v];
     onChange(next.join(", "));
   };
   return (
     <div className="flex flex-wrap gap-1.5">
       {options.map((opt) => {
-        const checked = selected.includes(opt.value);
+        const checked = selectedSet.has(opt.value);
         return (
           <button
             key={opt.value}

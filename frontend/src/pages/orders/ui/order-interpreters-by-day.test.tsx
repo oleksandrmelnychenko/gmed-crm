@@ -67,14 +67,11 @@ describe("interpreter days model", () => {
     expect(days.map((day) => day.date)).toEqual(["2026-11-10", "2026-11-11", "2026-11-12"]);
     expect(days[0].missingCount).toBe(1);
     expect(days[0].assignableIds).toEqual(["a", "b", "c"]);
-    // A completed visit takes no interpreter; the cancelled one is not in the plan.
     expect(days[1].appointments.map((item) => item.id)).toEqual(["d"]);
     expect(days[1].assignableIds).toEqual([]);
     expect(days[1].missingCount).toBe(0);
-    // A declined booking counts as missing.
     expect(needsInterpreter(plan[5])).toBe(true);
     expect(days[2].missingCount).toBe(1);
-    // An explicit interpreter_needed: false suppresses missing count.
     const noInterp = appointment("g", { date: "2026-11-13", interpreter_needed: false });
     expect(needsInterpreter(noInterp)).toBe(false);
     expect(interpreterDays([noInterp])[0].missingCount).toBe(0);
@@ -89,7 +86,6 @@ describe("interpreter days model", () => {
       ["2026-12-01", ["op"]],
       ["2026-12-02", ["op", "check"]],
     ]);
-    // Each of its days still needs the interpreter and can take one.
     expect(days.map((day) => day.missingCount)).toEqual([1, 2]);
     expect(days.map((day) => day.assignableIds)).toEqual([["op"], ["op", "check"]]);
     expect(defaultDaySelection(days[1])).toEqual(["op", "check"]);
@@ -155,9 +151,7 @@ describe("InterpreterDaysTable", () => {
     expect(html).toContain("Принял");
     expect(html).toContain("Нужен переводчик");
     expect(html).toContain("Без переводчика: 1");
-    // Two days still take an interpreter; the day with only a completed visit does not.
     expect(html.match(/Назначить переводчика на день/g)).toHaveLength(2);
-    // The answer badge may wrap on a phone instead of leaving the card.
     expect(html).toContain("whitespace-normal");
     expect(html).toContain("flex-wrap items-center gap-x-2");
   });
@@ -178,7 +172,6 @@ describe("InterpreterDaysTable", () => {
     expect(html).toContain('data-date="2026-12-01"');
     expect(html).toContain('data-date="2026-12-02"');
     expect(html.match(/01\.12 20:00 – 02\.12 10:00/g)).toHaveLength(2);
-    // A visit of one day reads as before.
     expect(html).toContain("12:00–13:00");
   });
 

@@ -13,18 +13,12 @@ import {
   type DraftVisit,
 } from "./order-visit-planner";
 
-/** The key of an existing visit opened in the grid's editor. */
 export function visitDraftKey(appointmentId: string) {
   return `visit:${appointmentId}`;
 }
 
-/**
- * An existing visit as the grid's visit editor holds it (owner 2026-11-30:
- * «клік — я можу едітати цей блок як утворюю так і едітаю»).
- */
 export function draftFromVisit(detail: AppointmentDetail): DraftVisit {
   const allDay = Boolean(detail.all_day);
-  // An all-day visit is held as 00:00 of its first day to 23:59 of its last.
   const start = allDay ? 0 : timeToMinutes(detail.time_start) ?? 9 * 60;
   const end = timeToMinutes(detail.time_end);
   const lastDay = detail.end_date && detail.end_date > detail.date ? detail.end_date : null;
@@ -74,12 +68,6 @@ export function draftFromVisit(detail: AppointmentDetail): DraftVisit {
   };
 }
 
-/**
- * `POST /appointments/{id}/update` for a visit changed in the grid's editor.
- * The server takes provider, doctor, owner, interpreter and times as sent (a
- * left-out one is cleared), so everything the editor does not show is sent
- * as stored; type, care path, phase, order and milestone are left out and stay.
- */
 export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit) {
   const span = draftSpan(draft);
   const providerChanged = (draft.doctor.providerId || null) !== (detail.provider_id ?? null);
@@ -92,9 +80,7 @@ export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit)
     title: draft.title.trim(),
     date: span.date,
     end_date: normalizeAppointmentEndDate(span.date, span.end_date ?? ""),
-    // An all-day visit sends no times, as the appointment form does.
     ...appointmentUpdateTimes(draft.allDay, span.time_start, span.time_end),
-    // Another clinic is the new place, as when the visit was created.
     location: providerChanged ? draft.doctor.providerName || null : detail.location ?? null,
     category: detail.category ?? null,
     notes: detail.notes ?? null,
@@ -103,7 +89,6 @@ export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit)
     skip_medical_provider_binding: detail.type === "medical" && !draft.doctor.providerId,
     recurrence_scope: "single",
   };
-  // The visit's own mark only when the box changed: an untouched one follows the order's planning.
   if (draft.interpreterNeeded !== draftFromVisit(detail).interpreterNeeded) {
     payload.interpreter_needed = draft.interpreterNeeded;
   }
@@ -117,7 +102,6 @@ function normalizeVisitDraftForCompare(draft: DraftVisit): DraftVisit {
     : { ...draft, additionalDoctors: undefined };
 }
 
-/** Nothing in the editor changed: saving would only rewrite the visit. */
 export function visitDraftUnchanged(detail: AppointmentDetail, draft: DraftVisit) {
   return (
     JSON.stringify(normalizeVisitDraftForCompare(draftFromVisit(detail))) ===
@@ -125,18 +109,12 @@ export function visitDraftUnchanged(detail: AppointmentDetail, draft: DraftVisit
   );
 }
 
-/** The notice when the server took a moved visit back to «Запланирован». */
 export function confirmationResetNotice(lang: string) {
   return lang === "de"
     ? "Der Termin ist wieder „Geplant“: Die Klinik muss die neue Zeit bestätigen."
     : "Приём снова «Запланирован»: клиника должна подтвердить новое время.";
 }
 
-/**
- * Saves the change; a confirmed visit moved to another day, time, clinic or
- * doctor is planned again on the server (QA 2026-11-30 D-6), which the
- * returned flag reports from the visit as it is now.
- */
 export async function saveVisitUpdate(
   detail: AppointmentDetail,
   payload: Record<string, unknown>,
@@ -155,7 +133,7 @@ export async function saveVisitUpdate(
       );
       confirmationReset = fresh.status === "planned";
     } catch {
-      // The plan reloads anyway and shows the status.
+      void 0;
     }
   }
   return { conflicts: result?.conflicts, confirmationReset };

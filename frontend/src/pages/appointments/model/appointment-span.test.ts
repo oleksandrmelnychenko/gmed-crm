@@ -22,14 +22,12 @@ import {
   normalizeAppointmentEndDate,
 } from "./appointment-span";
 
-/** An operation with an overnight stay: 01.12 20:00 → 02.12 10:00. */
 const overnight = {
   date: "2026-12-01",
   end_date: "2026-12-02",
   time_start: "20:00",
   time_end: "10:00",
 };
-/** A hospital stay without times: 01.12 → 03.12. */
 const stay = { date: "2026-12-01", end_date: "2026-12-03", time_start: null, time_end: null };
 const sameDay = { date: "2026-12-01", end_date: null, time_start: "09:00", time_end: "10:00" };
 
@@ -55,7 +53,6 @@ describe("the days of a visit", () => {
     expect(isMultiDayAppointment(sameDay)).toBe(false);
     expect(appointmentDays(sameDay)).toEqual(["2026-12-01"]);
     expect(appointmentDurationMinutes(sameDay)).toBe(60);
-    // The key may be missing, and an end date on the first day is no end date.
     expect(isMultiDayAppointment({ date: "2026-12-01" })).toBe(false);
     expect(isMultiDayAppointment({ date: "2026-12-01", end_date: "2026-12-01" })).toBe(false);
   });
@@ -117,7 +114,6 @@ describe("appointmentListDays", () => {
     expect(appointmentListDays(stay, { dateFrom: "2026-12-02", dateTo: "2026-12-02" })).toEqual([
       "2026-12-02",
     ]);
-    // A visit of one day is never dropped by the window.
     expect(appointmentListDays(sameDay, { dateFrom: "2026-12-05" })).toEqual(["2026-12-01"]);
   });
 });
@@ -170,7 +166,6 @@ describe("the end of a visit", () => {
     expect(appointmentEndPoint(overnight)).toEqual({ day: "2026-12-02", time: "10:00" });
     expect(appointmentEndPoint(stay)).toEqual({ day: "2026-12-03", time: "" });
     expect(appointmentEndPoint(sameDay)).toEqual({ day: "2026-12-01", time: "10:00" });
-    // One day, a start and no end: the start counts.
     expect(appointmentEndPoint({ date: "2026-12-01", time_start: "09:00" })).toEqual({
       day: "2026-12-01",
       time: "09:00",
@@ -221,7 +216,6 @@ describe("the end date of a form", () => {
     });
     expect(moveAppointmentFormDate(form, "2026-12-03").endDate).toBe("");
     expect(moveAppointmentFormDate(form, "2026-12-10").endDate).toBe("");
-    // A cleared day keeps what was entered.
     expect(moveAppointmentFormDate(form, "").endDate).toBe("2026-12-03");
   });
 });

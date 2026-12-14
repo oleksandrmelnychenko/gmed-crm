@@ -100,7 +100,6 @@ describe("AnamneseSection", () => {
       [{ ...cardiologyOption, anamnesis_template: "Belastbarkeit:" }, oncology],
     );
 
-    // Cardiology was already part of the version: its emptied text is not refilled.
     expect(selected[0]).toMatchObject({ id: cardiology.id, narrative_text: null, assessment_text: cardiology.assessment_text });
     expect(selected[1]).toMatchObject({
       id: oncology.id,
@@ -128,7 +127,6 @@ describe("AnamneseSection", () => {
     expect(added.checklist).toEqual({ version: 1, template, answers: {}, notes: "" });
     expect(narrativeSpecializationChecklist(added, [option])).toEqual(added.checklist);
 
-    // A text saved before the template became a checklist stays as its free text.
     const legacy = { ...cardiology, checklist: null };
     expect(narrativeSpecializationChecklist(legacy, [option])).toEqual({
       version: 1,
@@ -136,10 +134,8 @@ describe("AnamneseSection", () => {
       answers: {},
       notes: cardiology.narrative_text,
     });
-    // A list of questions typed by hand is a template, not patient text: it is dropped.
     const typedList = { ...cardiology, narrative_text: "CVRF (ja/nein):\n-Nikotin (ja/nein+if ja: Note):", checklist: null };
     expect(narrativeSpecializationChecklist(typedList, [option])?.notes).toBe("");
-    // Stored answers keep the template they were given against.
     const stored = { ...cardiology, checklist: { version: 1 as const, template: "Alt (ja/nein)", answers: { "0": { value: "ja" as const } }, notes: "" } };
     expect(narrativeSpecializationChecklist(stored, [option])?.template).toBe("Alt (ja/nein)");
     expect(narrativeSpecializationChecklist(legacy, [])).toBeNull();
@@ -208,7 +204,6 @@ describe("AnamneseSection", () => {
         "Familienstand: verheiratet\nKinder:\nWohnsituation:\nmit Familie\nBildung:\nBeruf:",
       ),
     ).toBe("Familienstand: verheiratet\nWohnsituation:\nmit Familie");
-    // Labels of the clinic's own text are not template labels.
     expect(withoutUnfilledTemplateLabels("Beschwerden:\nThoraxschmerz seit 2 Tagen")).toBe(
       "Beschwerden:\nThoraxschmerz seit 2 Tagen",
     );

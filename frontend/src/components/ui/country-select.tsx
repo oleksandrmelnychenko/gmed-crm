@@ -3,11 +3,6 @@ import { useMemo } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { cachedRegionDisplayNames } from "@/lib/intl-cache";
 
-/**
- * Comprehensive ISO 3166-1 alpha-2 country codes (uppercase). Labels are
- * resolved at render time via `Intl.DisplayNames`, so this list only carries
- * the codes — the localized names follow the active UI language.
- */
 export const COUNTRY_CODES: readonly string[] = [
   "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR",
   "AS", "AT", "AU", "AW", "AX", "AZ", "BA", "BB", "BD", "BE",
@@ -64,14 +59,15 @@ export function countryCodeFromStoredValue(value: string | null | undefined) {
   if (!countryCodeByLocalizedName) {
     countryCodeByLocalizedName = new Map<string, string>();
     for (const locale of ["de", "en", "ru"]) {
+      const display = cachedRegionDisplayNames(locale);
+      if (!display) continue;
       try {
-        const display = new Intl.DisplayNames([locale], { type: "region" });
         for (const code of COUNTRY_CODES) {
           const label = display.of(code);
           if (label) countryCodeByLocalizedName.set(countryNameKey(label), code);
         }
       } catch {
-        // Keep unknown stored values as-is when localized region names are unavailable.
+        void 0;
       }
     }
   }
@@ -87,10 +83,6 @@ export function countryNameForGermanDocument(value: string | null | undefined) {
   return COUNTRY_CODE_SET.has(code) ? countryLabel(code, "de") : normalized;
 }
 
-/**
- * Common names the official short names miss (QA 2026-10-10: "Корея" did not
- * find "КНДР").
- */
 const COUNTRY_SEARCH_ALIASES: Partial<Record<string, string>> = {
   KP: "Северная Корея Корейская Народно-Демократическая Республика Nordkorea North Korea Північна Корея",
   KR: "Южная Корея Республика Корея Südkorea South Korea Південна Корея",
@@ -99,19 +91,20 @@ const COUNTRY_SEARCH_ALIASES: Partial<Record<string, string>> = {
   AE: "ОАЭ Эмираты UAE Emirate",
 };
 
-/** Search text so a manager can find a country by code, or by its German, Russian or English name. */
 export function countrySearchText(code: string, label: string): string {
   const names = [code, label, countryLabel(code, "de"), countryLabel(code, "ru"), COUNTRY_SEARCH_ALIASES[code] ?? ""];
-  try {
-    const english = new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase());
-    if (english) names.push(english);
-  } catch {
-    // Unknown or legacy values keep the plain label.
+  const englishDisplay = cachedRegionDisplayNames("en");
+  if (englishDisplay) {
+    try {
+      const english = englishDisplay.of(code.toUpperCase());
+      if (english) names.push(english);
+    } catch {
+      void 0;
+    }
   }
   return Array.from(new Set(names)).join(" ");
 }
 
-/** Localized display label for either a stored ISO code or a legacy country name. */
 export function countryNameForDisplay(
   value: string | null | undefined,
   lang: string,
@@ -123,7 +116,6 @@ export function countryNameForDisplay(
   return COUNTRY_CODE_SET.has(code) ? countryLabel(code, lang) : normalized;
 }
 
-/** ISO alpha-2 code for either a stored code or a recognized legacy country name. */
 export function countryCodeForDisplay(value: string | null | undefined) {
   const normalized = countryCodeFromStoredValue(value);
   if (!normalized) return "";
@@ -132,18 +124,14 @@ export function countryCodeForDisplay(value: string | null | undefined) {
   return COUNTRY_CODE_SET.has(code) ? code : "";
 }
 
-/** Locale for country names: the UI languages plus UA and EN (lead cabinet). */
 export function countryNameLocale(lang: string): string {
   return lang === "de" || lang === "en" || lang === "uk" ? lang : "ru";
 }
 
-/** Localized human-readable country name for an ISO alpha-2 code. */
 export function countryLabel(code: string | null | undefined, lang: string): string {
   if (!code) {
     return "";
   }
-  // A stored country name ("Germany" of an older lead) reads as the selects show it, never
-  // as «GERMANY» (QA 2026-11-01); a name no list knows stays as it was written.
   if (code.trim().length > 2) {
     const known = countryCodeFromStoredValue(code);
     if (!COUNTRY_CODE_SET.has(known.toUpperCase())) return known;

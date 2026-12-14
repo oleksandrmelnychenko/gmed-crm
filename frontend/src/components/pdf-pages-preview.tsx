@@ -120,7 +120,6 @@ function mountPdfPreviewSession({
       slot.style.minHeight = `${Math.round(viewport.height)}px`;
       slot.style.aspectRatio = `${natural.width} / ${natural.height}`;
 
-      // Cap DPR (<= 2) and pixel area to prevent iOS Safari canvas memory crashes.
       const ratio = Math.min(
         window.devicePixelRatio || 1,
         2,
@@ -172,7 +171,6 @@ function mountPdfPreviewSession({
       : `${import.meta.env.BASE_URL}pdfjs/${pdfjs.version}/`;
     const resources = new URL(resourcePath, window.location.href).href;
     loadingTask = pdfjs.getDocument({
-      // pdf.js takes the buffer over: give it a copy, the caller keeps its own.
       data: data.slice(0),
       cMapUrl: `${resources}cmaps/`,
       cMapPacked: true,
@@ -305,13 +303,6 @@ function mountPdfPreviewSession({
   };
 }
 
-/**
- * The pages of a PDF drawn by the app itself (pdf.js), one under another.
- *
- * An `<iframe>` with a PDF depends on the browser's built-in viewer: where it
- * is missing or switched off the frame stays an empty white box (owner
- * report 2026-11-10, template import preview). This never does.
- */
 export function PdfPagesPreview({
   data,
   pageLabel,
@@ -319,13 +310,10 @@ export function PdfPagesPreview({
   className,
   page,
 }: {
-  /** The bytes of the PDF. A new buffer redraws the pages. */
   data: ArrayBuffer;
-  /** Accessible name of a page, e.g. "PDF, страница". */
   pageLabel: string;
   failedLabel: string;
   className?: string;
-  /** Scrolls the (scrollable) host to this page, e.g. where a recognised line came from. */
   page?: number;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -446,16 +434,11 @@ const LABELS = {
   },
 } as const;
 
-/** The RU/DE texts of a PDF preview. */
 export function usePdfPreviewLabels() {
   const { lang } = useLang();
   return lang === "de" ? LABELS.de : LABELS.ru;
 }
 
-/**
- * A PDF preview with the app's RU/DE texts. Takes the bytes or the blob
- * itself: a blob URL cannot be read back under the CSP (`connect-src 'self'`).
- */
 export function PdfPreview({
   source,
   className,

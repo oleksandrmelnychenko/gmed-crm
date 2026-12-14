@@ -1,22 +1,9 @@
-//! The tax profile of an order position (owner decision 2026-11-19): every
-//! position carries the profile staff chose, and quotes and invoices bill
-//! the VAT of that profile instead of deriving it along the way.
-//!
-//! * A pass-through cost (durchlaufender Posten) carries the profile
-//!   «Durchlaufender Posten 0 %» (`pass_through_0`, category `pass_through`);
-//!   any other profile is refused. Its purchase VAT is a planned partner cost,
-//!   not the patient's rate.
-//! * Any other position takes the profile staff picked, else the catalogue
-//!   item's, else the one active profile with the typed rate; a pass-through
-//!   profile on it is refused.
-
 use rust_decimal::Decimal;
 use sqlx::Row;
 use uuid::Uuid;
 
 use crate::money::CommercialRounding;
 
-/// Key of the pass-through profile (migration 20261119120000).
 pub(crate) const PASS_THROUGH_PROFILE_KEY: &str = "pass_through_0";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,7 +26,6 @@ fn from_row(row: &sqlx::postgres::PgRow) -> LineTaxProfile {
     }
 }
 
-/// An active, currently valid profile by id.
 pub(crate) async fn active_profile<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
@@ -57,7 +43,6 @@ pub(crate) async fn active_profile<'e>(
     .map(from_row))
 }
 
-/// The pass-through profile.
 pub(crate) async fn pass_through_profile<'e>(
     db: impl sqlx::PgExecutor<'e>,
 ) -> Result<Option<LineTaxProfile>, sqlx::Error> {
@@ -71,8 +56,6 @@ pub(crate) async fn pass_through_profile<'e>(
     .map(from_row))
 }
 
-/// The one active profile (not pass-through) with this rate; `None` when
-/// none or several match (0 % is both § 4 Nr. 14 and «exempt»: staff pick).
 pub(crate) async fn unique_profile_for_rate<'e>(
     db: impl sqlx::PgExecutor<'e>,
     vat_rate: Decimal,
@@ -94,13 +77,6 @@ pub(crate) async fn unique_profile_for_rate<'e>(
     })
 }
 
-/// The profile of a position a staff path creates (service form, lead
-/// wizard, order wizard): the one staff chose, else the pass-through profile
-/// for a pass-through cost, else the catalogue item's, else
-/// the one profile of the typed rate. `Ok(Err(message))` is the 422 answer:
-/// a chosen profile that is inactive or does not fit the position. The
-/// automatic paths get the same profile from the INSERT trigger
-/// `resolve_order_line_tax_profile` (migration 20261119180000).
 pub(crate) async fn resolve(
     conn: &mut sqlx::PgConnection,
     chosen: Option<Uuid>,
@@ -136,7 +112,6 @@ pub(crate) async fn resolve(
     Ok(Ok(profile))
 }
 
-/// Why a profile does not fit the position, for the 422 answer.
 pub(crate) fn mismatch(
     profile: &LineTaxProfile,
     is_cost_passthrough: bool,

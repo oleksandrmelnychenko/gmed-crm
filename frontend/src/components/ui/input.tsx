@@ -37,13 +37,7 @@ function Input({
   onPickerValidation,
   ...props
 }: React.ComponentProps<"input"> & ReadOnlyExemptProps & {
-  /** Language of the date picker texts; defaults to the UI language. */
   pickerLang?: PickerLang
-  /**
-   * A date or time picker reports why a typed value is not taken ("minDate",
-   * "maxDate", "invalidDate", …; null once a value is taken or cleared), so a
-   * form can say it at the field instead of keeping the old value silently.
-   */
   onPickerValidation?: (error: string | null) => void
 }) {
   const readOnlyScope = useReadOnly()

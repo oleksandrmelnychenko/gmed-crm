@@ -1,7 +1,3 @@
-//! «Нова заявка для цієї особи» (owner decision 2026-10-25): a relation of a
-//! patient or a trusted contact of an open request becomes a lead of their own
-//! with the identity data GMED already holds pre-filled (`POST /leads` with
-//! `source_person`). Synthetic data only, in disposable databases.
 use crate::support;
 
 use axum::{
@@ -110,8 +106,6 @@ async fn patient(
     .unwrap()
 }
 
-/// A request of the child with one trusted contact; converted to `child`
-/// when given.
 async fn child_request(
     pool: &PgPool,
     actor: Uuid,
@@ -141,8 +135,6 @@ async fn child_request(
     .unwrap()
 }
 
-/// The representative row of the contact on the child's request: where the
-/// identity document, the birth place and the child's PEP answers live.
 async fn representative_row(pool: &PgPool, lead: Uuid, contact: Uuid, actor: Uuid) {
     sqlx::query(
         r#"INSERT INTO lead_representatives (
@@ -294,7 +286,6 @@ async fn relation_of_a_converted_minor_prefills_the_parents_own_request() {
     )
     .await;
 
-    // No name, no e-mail in the body; the phone given in the body wins.
     let (status, body) = post(
         &suite.app,
         "/api/v1/leads",
@@ -394,7 +385,6 @@ async fn relation_of_a_converted_minor_prefills_the_parents_own_request() {
         Value::Null
     );
 
-    // The lead remembers its source and reads the PEP hint again from it.
     let (status, lead) = get(
         &suite.app,
         &format!("/api/v1/leads/{lead_id}"),
@@ -406,8 +396,6 @@ async fn relation_of_a_converted_minor_prefills_the_parents_own_request() {
     assert_eq!(lead["source_contact_lead_id"], Value::Null, "{lead}");
     assert_eq!(lead["source_contact_id"], Value::Null, "{lead}");
     assert_eq!(lead["source_pep_hint"], json!("yes"), "{lead}");
-    // The relation row on the child's card carries the date of birth and
-    // the citizenships.
     let (status, relations) = get(
         &suite.app,
         &format!("/api/v1/patients/{child}/relations"),
@@ -483,7 +471,6 @@ async fn the_childs_own_email_is_never_the_parents() {
         &contact,
     )
     .await;
-    // The relation carries the child's login address (staff typed it there).
     let relation_id = relation(
         pool,
         child,
@@ -502,7 +489,6 @@ async fn the_childs_own_email_is_never_the_parents() {
         json!({ "source_person": { "patient_id": child, "relation_id": relation_id } }),
     )
     .await;
-    // Skipped, so the adult's request has no address: staff must type one.
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["field"], json!("email"), "{body}");
 }
@@ -582,7 +568,6 @@ async fn a_trusted_contact_of_an_open_lead_prefills_the_request() {
         &contact,
     )
     .await;
-    // The identity document on the child's request; no address there.
     sqlx::query(
         r#"INSERT INTO lead_representatives (
                lead_id, contact_id, role, contact_origin, id_document_type, id_document_number,
@@ -651,7 +636,6 @@ async fn a_trusted_contact_of_an_open_lead_prefills_the_request() {
     assert_eq!(lead["source_contact_lead_id"], json!(child_lead), "{lead}");
     assert_eq!(lead["source_contact_id"], json!(contact_id), "{lead}");
     assert_eq!(lead["source_pep_hint"], Value::Null, "{lead}");
-    // The hint is read again: the child's answer given later shows up.
     sqlx::query(
         r#"UPDATE lead_representatives
            SET country_questions = '{"pep_self": false}'::jsonb
@@ -664,7 +648,6 @@ async fn a_trusted_contact_of_an_open_lead_prefills_the_request() {
     .unwrap();
     let (_, lead) = get(&suite.app, &lead_path, &bearer(ceo, "ceo")).await;
     assert_eq!(lead["source_pep_hint"], json!("no"), "{lead}");
-    // The child's request itself has no source.
     let (_, child) = get(
         &suite.app,
         &format!("/api/v1/leads/{child_lead}"),
@@ -674,8 +657,6 @@ async fn a_trusted_contact_of_an_open_lead_prefills_the_request() {
     assert_eq!(child["source_pep_hint"], Value::Null, "{child}");
     assert_eq!(child["source_relation_id"], Value::Null, "{child}");
 
-    // The same contact again: a lead cannot be pre-filled from a contact
-    // that is not on the lead.
     let (status, body) = post(
         &suite.app,
         "/api/v1/leads",
@@ -703,7 +684,6 @@ async fn the_parents_phone_on_the_childs_record_passes_the_identity_check() {
     let pool = &suite.pool;
     let today = gmed_server::app_time::today();
     let ceo = user(pool, "Chef", "ceo", &unique("ceo"), true).await;
-    // The mother's phone is the child's record phone; the relation has none.
     let child = patient(
         pool,
         ceo,
@@ -754,10 +734,6 @@ async fn the_parents_phone_on_the_childs_record_passes_the_identity_check() {
     assert_eq!(row.10, Some(relation_id));
 }
 
-/// The same person on a sibling's card (owner decision 2026-10-28): an
-/// unlinked relation with a patient's full name and date of birth is
-/// suggested, never linked by itself; staff link it and the other record
-/// names the child back.
 #[tokio::test]
 async fn a_relation_naming_a_patient_is_suggested_and_linked_by_staff() {
     let Some(suite) = support::suite_context(SECRET).await else {
@@ -782,7 +758,6 @@ async fn a_relation_naming_a_patient_is_suggested_and_linked_by_staff() {
         None,
     )
     .await;
-    // Another date of birth is another person: no suggestion.
     let bens_mother = relation(
         pool,
         ben,
@@ -830,7 +805,6 @@ async fn a_relation_naming_a_patient_is_suggested_and_linked_by_staff() {
         .unwrap_or_else(|| panic!("{list}"));
     assert!(row.get("link_suggestion").is_none(), "{row}");
 
-    // Only the suggested record is linked.
     let link = format!("/api/v1/patients/{mia}/relations/{mias_mother}/link");
     let (status, _) = post(
         &suite.app,
@@ -863,7 +837,6 @@ async fn a_relation_naming_a_patient_is_suggested_and_linked_by_staff() {
             .await
             .is_some()
     );
-    // Linked once: no suggestion, a second link is refused.
     let (status, _) = post(
         &suite.app,
         &link,
@@ -874,8 +847,6 @@ async fn a_relation_naming_a_patient_is_suggested_and_linked_by_staff() {
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
-/// A guardian's own record names the child as ward, not as child (owner
-/// decision 2026-10-28).
 #[tokio::test]
 async fn a_guardians_record_names_the_child_as_ward() {
     let Some(suite) = support::suite_context(SECRET).await else {
@@ -976,10 +947,6 @@ async fn the_conversion_links_the_relation_to_the_new_patient() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let lead_id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
 
-    // The conversion step that links the login and the relations. The new
-    // patient record carries the e-mail the child's relation names, so the
-    // match by e-mail could link it too: the link by the source runs first
-    // and is audited as such (QA 2026-10-25).
     let mother = patient(
         pool,
         ceo,
@@ -1037,7 +1004,6 @@ async fn the_conversion_links_the_relation_to_the_new_patient() {
         "the e-mail matcher finds the relation linked already"
     );
 
-    // The mother's own record names the child (the reverse relation).
     let reverse: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT id, relation_type, related_name FROM patient_relations
          WHERE patient_id = $1 AND related_patient_id = $2",
@@ -1057,7 +1023,6 @@ async fn the_conversion_links_the_relation_to_the_new_patient() {
     assert_eq!(audit["reverse_of_relation_id"], json!(relation_id));
     assert_eq!(audit["related_patient_id"], json!(child));
 
-    // A second run finds nothing to do and adds no second reverse row.
     let mut tx = pool.begin().await.unwrap();
     let again = gmed_server::routes::lead_portal_account::link_source_person_in_tx(
         &mut tx, lead_id, mother, ceo,
@@ -1086,8 +1051,6 @@ async fn a_guardian_login_ended_by_coming_of_age_is_reactivated_for_the_own_requ
     let today = gmed_server::app_time::today();
     let ceo = user(pool, "Chef", "ceo", &unique("ceo"), true).await;
     let reason = gmed_server::services::coming_of_age::REVOKE_REASON;
-    // The child is of age; the mother's guardian login was switched off by
-    // the job because it reached nothing else.
     let birth = years_before(today, 18).pred_opt().unwrap();
     let child = patient(pool, ceo, "Mia", birth, Some(&unique("mia")), None).await;
     let mother_email = unique("anna");
@@ -1171,8 +1134,6 @@ async fn a_guardian_login_ended_by_coming_of_age_is_reactivated_for_the_own_requ
     assert_eq!(audit["portal_user_id"], json!(mother));
     assert_eq!(audit["deactivated_reason"], json!(reason));
 
-    // A login staff switched off for another reason is not taken that way:
-    // the address belongs to an account, so the request names the owner.
     let other_email = unique("ben");
     let other = user(pool, "Ben Muster", "patient", &other_email, false).await;
     let other_contact = Uuid::new_v4();

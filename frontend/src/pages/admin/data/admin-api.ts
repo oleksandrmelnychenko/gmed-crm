@@ -35,8 +35,6 @@ export function unlockAdminUser(userId: string) {
   return postJson(`/users/${userId}/unlock`);
 }
 
-/** What deactivating a staff member left behind: patient links are revoked,
- * open work stays with the account and is only listed as a warning. */
 export type UserDeactivationResult = {
   ok: boolean;
   revoked_patient_assignments: number;
@@ -57,7 +55,6 @@ export function setAdminUserActive(userId: string, isActive: boolean) {
   );
 }
 
-/** Rows of one page of the active sessions list (server pages it, final-D S3-4). */
 export const ADMIN_SESSIONS_PAGE_SIZE = 50;
 
 export type AdminSessionsPage<TSession> = {
@@ -67,7 +64,6 @@ export type AdminSessionsPage<TSession> = {
   limit: number;
 };
 
-/** One page of the active sessions; an older server's bare list counts as one page. */
 export function normalizeAdminSessionsPage<TSession>(
   page: AdminSessionsPage<TSession> | TSession[] | null | undefined,
   offset: number,
@@ -230,12 +226,9 @@ export type AdminActivityQuery = {
   limit?: number;
   offset?: number;
   search?: string;
-  /** Action codes whose translated label matches `search` (QA E3-01). */
   searchActions?: readonly string[];
-  /** Entity types whose translated label matches `search`. */
   searchEntities?: readonly string[];
   view?: "activity" | "security" | "technical" | "all";
-  /** `access`: only account, role and permission changes. */
   category?: "access";
 };
 
@@ -281,7 +274,6 @@ export function fetchAdminActivity<TActivity>(
   });
 }
 
-/** The action codes the audit log really holds (filter «Действие»). */
 export function fetchAdminActivityActions() {
   return apiFetch<{ data: string[] }>("/admin/activity/actions", {
     cacheTtlMs: ADMIN_LOOKUPS_CACHE_TTL_MS,

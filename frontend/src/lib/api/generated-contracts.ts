@@ -109,6 +109,19 @@ export type GeneratedCapability = (typeof GENERATED_CAPABILITIES)[number];
 // crates/server/src/routes/leads.rs (12 contracts)
 // ---------------------------------------------------------------------------
 
+/** Source: `crates/server/src/routes/leads.rs` (`struct ProspectRequest`) */
+export interface LeadsProspectRequest {
+  attach_patient_id?: string | null;
+  force_create?: boolean | null;
+  hauptanfragegrund?: string | null;
+  zuweiser?: string | null;
+}
+
+/** Source: `crates/server/src/routes/leads.rs` (`struct WizardConvertLeadRequest`) */
+export interface LeadsWizardConvertLeadRequest {
+  confirmed: boolean;
+}
+
 /** Source: `crates/server/src/routes/leads.rs` (`struct CreateLeadRequest`) */
 export interface LeadsCreateLeadRequest {
   creation_key?: string | null;
@@ -233,19 +246,6 @@ export interface LeadsPreviousRequestsQuery {
   exclude_lead_id?: string | null;
 }
 
-/** Source: `crates/server/src/routes/leads.rs` (`struct ProspectRequest`) */
-export interface LeadsProspectRequest {
-  attach_patient_id?: string | null;
-  force_create?: boolean | null;
-  hauptanfragegrund?: string | null;
-  zuweiser?: string | null;
-}
-
-/** Source: `crates/server/src/routes/leads.rs` (`struct WizardConvertLeadRequest`) */
-export interface LeadsWizardConvertLeadRequest {
-  confirmed: boolean;
-}
-
 /** Source: `crates/server/src/routes/leads.rs` (`struct LeadFreeTextScrub`) */
 export interface LeadsLeadFreeTextScrub {
   lifecycle_events: number;
@@ -254,8 +254,135 @@ export interface LeadsLeadFreeTextScrub {
 }
 
 // ---------------------------------------------------------------------------
-// crates/server/src/routes/orders.rs (27 contracts)
+// crates/server/src/routes/orders.rs (41 contracts)
 // ---------------------------------------------------------------------------
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct CreateOrderAmendmentRequest`) */
+export interface OrdersCreateOrderAmendmentRequest {
+  delta_amount: string;
+  agreed_note: string;
+  currency?: string | null;
+  vat_treatment?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct DecideOrderAmendmentRequest`) */
+export interface OrdersDecideOrderAmendmentRequest {
+  decision: string;
+  note?: string | null;
+  vat_treatment?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct BillOrderAmendmentRequest`) */
+export interface OrdersBillOrderAmendmentRequest {
+  vat_treatment?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct GroupOrderRequest`) */
+export interface OrdersGroupOrderRequest {
+  head_order_id: string;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct MergeOrdersRequest`) */
+export interface OrdersMergeOrdersRequest {
+  source_order_ids: string[];
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct SetContractingPartyRequest`) */
+export interface OrdersSetContractingPartyRequest {
+  contracting_party?: string | null;
+  contracting_relation_ids?: string[];
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct CreateBasketItemRequest`) */
+export interface OrdersCreateBasketItemRequest {
+  request_id?: string | null;
+  kind: string;
+  agency_service_id?: string | null;
+  description?: string | null;
+  quantity?: unknown;
+  unit_price?: unknown;
+  service_date?: string | null;
+  service_date_to?: string | null;
+  amount_gross?: unknown;
+  paid_on?: string | null;
+  outlay_kind?: string | null;
+  document_id?: string | null;
+  supplier_name?: string | null;
+  provider_id?: string | null;
+  external_invoice_number?: string | null;
+  invoice_date?: string | null;
+  invoice_note?: string | null;
+  patient_billable?: boolean | null;
+  not_billable_reason?: string | null;
+  performed_by?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct UpdateBasketItemRequest`) */
+export interface OrdersUpdateBasketItemRequest {
+  service_date?: string | null;
+  service_date_to?: string | null;
+  quantity?: unknown;
+  unit_price?: unknown;
+  amount_gross?: unknown;
+  description?: string | null;
+  outlay_kind?: string | null;
+  discount_percent?: unknown;
+  invoice_note?: string | null;
+  patient_billable?: boolean | null;
+  not_billable_reason?: string | null;
+  performed_by?: string | null;
+  provider_id?: string | null;
+  document_id?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct DeleteBasketItemRequest`) */
+export interface OrdersDeleteBasketItemRequest {
+  reason?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct SplitBasketItemRequest`) */
+export interface OrdersSplitBasketItemRequest {
+  quantity: unknown;
+  remainder?: string | null;
+  not_billable_reason?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct ListQuery`) */
+export interface OrdersListQuery {
+  patient_id?: string | null;
+  order_id?: string | null;
+  search?: string | null;
+  page?: number | null;
+  per_page?: number | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct PatientPaymentRequest`) */
+export interface OrdersPatientPaymentRequest {
+  request_id: string;
+  paid: boolean;
+  paid_on: string;
+  note?: string | null;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct DeliveryChunkRequest`) */
+export interface OrdersDeliveryChunkRequest {
+  service_date: string;
+  quantity: unknown;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct DeliverLeistungRequest`) */
+export interface OrdersDeliverLeistungRequest {
+  service_date?: string | null;
+  deliveries?: OrdersDeliveryChunkRequest[] | null;
+  close_remainder?: boolean;
+}
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct UpdateLeistungTermsRequest`) */
+export interface OrdersUpdateLeistungTermsRequest {
+  discount_percent?: unknown;
+  tax_profile_id?: string | null;
+  confirm_signature_reset?: boolean;
+}
 
 /** Source: `crates/server/src/routes/orders.rs` (`struct CreateOrderRequest`) */
 export interface OrdersCreateOrderRequest {
@@ -471,57 +598,66 @@ export interface OrdersListDebtManagementQuery {
   provider_taxonomy_node_id?: string | null;
 }
 
-/** Source: `crates/server/src/routes/orders.rs` (`struct DeliveryChunkRequest`) */
-export interface OrdersDeliveryChunkRequest {
-  service_date: string;
-  quantity: unknown;
+/** Source: `crates/server/src/routes/orders.rs` (`enum StageState`) */
+export type OrdersStageState = "not_required" | "pending" | "active" | "done";
+
+/** Source: `crates/server/src/routes/orders.rs` (`struct Stage`) */
+export interface OrdersStage {
+  key: string;
+  state: OrdersStageState;
+  missing: string[];
 }
 
-/** Source: `crates/server/src/routes/orders.rs` (`struct DeliverLeistungRequest`) */
-export interface OrdersDeliverLeistungRequest {
-  service_date?: string | null;
-  deliveries?: OrdersDeliveryChunkRequest[] | null;
-  close_remainder?: boolean;
-}
-
-/** Source: `crates/server/src/routes/orders.rs` (`struct CreateOrderAmendmentRequest`) */
-export interface OrdersCreateOrderAmendmentRequest {
-  delta_amount: string;
-  agreed_note: string;
+/** Source: `crates/server/src/routes/orders.rs` (`struct UpdateRequest`) */
+export interface OrdersUpdateRequest {
+  supplier_name?: string | null;
+  external_invoice_number?: string | null;
+  provider_id?: string | null;
+  clear_provider?: boolean;
+  invoice_date?: string | null;
+  due_date?: string | null;
+  amount_net?: number | null;
+  amount_vat?: number | null;
+  amount_gross?: number | null;
   currency?: string | null;
-  vat_treatment?: string | null;
+  notes?: string | null;
+  expected_updated_at?: string | null;
 }
 
-/** Source: `crates/server/src/routes/orders.rs` (`struct DecideOrderAmendmentRequest`) */
-export interface OrdersDecideOrderAmendmentRequest {
-  decision: string;
-  note?: string | null;
-  vat_treatment?: string | null;
+/** Source: `crates/server/src/routes/orders.rs` (`struct CancelRequest`) */
+export interface OrdersCancelRequest {
+  reason?: string | null;
 }
 
-/** Source: `crates/server/src/routes/orders.rs` (`struct BillOrderAmendmentRequest`) */
-export interface OrdersBillOrderAmendmentRequest {
-  vat_treatment?: string | null;
+/** Source: `crates/server/src/routes/orders.rs` (`struct DraftItem`) */
+export interface OrdersDraftItem {
+  provider_id: string;
+  doctor_id?: string | null;
+  additional_doctors?: unknown[] | null;
+  title: string;
+  date: string;
+  end_date?: string | null;
+  time_start?: string | null;
+  time_end?: string | null;
+  all_day?: boolean;
+  interpreter_needed?: boolean;
+  interpreter_id?: string | null;
+  patient_plan_text?: string | null;
+  patient_preparation_note?: string | null;
 }
 
-/** Source: `crates/server/src/routes/orders.rs` (`struct GroupOrderRequest`) */
-export interface OrdersGroupOrderRequest {
-  head_order_id: string;
+/** Source: `crates/server/src/routes/orders.rs` (`struct ReplaceDrafts`) */
+export interface OrdersReplaceDrafts {
+  items: OrdersDraftItem[];
 }
 
-/** Source: `crates/server/src/routes/orders.rs` (`struct MergeOrdersRequest`) */
-export interface OrdersMergeOrdersRequest {
-  source_order_ids: string[];
-}
-
-/** Source: `crates/server/src/routes/orders.rs` (`struct SetContractingPartyRequest`) */
-export interface OrdersSetContractingPartyRequest {
-  contracting_party?: string | null;
-  contracting_relation_ids?: string[];
+/** Source: `crates/server/src/routes/orders.rs` (`struct SetInvoiceAppointments`) */
+export interface OrdersSetInvoiceAppointments {
+  appointment_ids: string[];
 }
 
 // ---------------------------------------------------------------------------
-// crates/server/src/routes/invoices.rs (21 contracts)
+// crates/server/src/routes/invoices.rs (42 contracts)
 // ---------------------------------------------------------------------------
 
 /** Source: `crates/server/src/routes/invoices.rs` (`struct ListInvoicesQuery`) */
@@ -560,9 +696,9 @@ export interface InvoicesCreateInvoiceRequest {
   internal_note?: string | null;
   line_items?: InvoicesCreateInvoiceLineSelection[] | null;
   advance_basis?: string | null;
-  payment_received?: unknown;
-  service_period?: unknown;
-  order_services?: unknown[];
+  payment_received?: InvoicesReceivedPaymentInput | null;
+  service_period?: InvoicesServicePeriodInput | null;
+  order_services?: InvoicesOrderServiceSelection[];
 }
 
 /** Source: `crates/server/src/routes/invoices.rs` (`struct CreatePatientBillingInvoiceRequest`) */
@@ -579,7 +715,7 @@ export interface InvoicesCreatePatientBillingInvoiceRequest {
   external_invoice_ids: string[];
   external_invoice_descriptions?: Record<string, string>;
   concierge_service_ids?: string[];
-  order_services?: unknown[];
+  order_services?: InvoicesOrderServiceSelection[];
 }
 
 /** Source: `crates/server/src/routes/invoices.rs` (`struct UpdateInvoiceInternalNoteRequest`) */
@@ -713,4 +849,193 @@ export interface InvoicesCreateDunningEventRequest {
   level: string;
   note?: string | null;
   deadline_override_reason?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct CounterpartyLineItemInput`) */
+export interface InvoicesCounterpartyLineItemInput {
+  description: string;
+  service_date?: string | null;
+  quantity?: InvoicesMoneyInput | null;
+  unit?: string | null;
+  unit_price_net: InvoicesMoneyInput;
+  tax_profile_id?: string | null;
+  vat_rate?: InvoicesMoneyInput | null;
+  vat_category?: string | null;
+  discount_percent?: InvoicesMoneyInput | null;
+  comment?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct CreateCounterpartyInvoiceRequest`) */
+export interface InvoicesCreateCounterpartyInvoiceRequest {
+  request_id?: string | null;
+  provider_id?: string | null;
+  provider_doctor_id?: string | null;
+  payer_patient_id?: string | null;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  contact_is_organisation?: boolean | null;
+  address_supplement?: string | null;
+  address_street?: string | null;
+  address_zip?: string | null;
+  address_city?: string | null;
+  address_country?: string | null;
+  vat_id?: string | null;
+  tax_number?: string | null;
+  buyer_reference?: string | null;
+  currency?: string | null;
+  due_date?: string | null;
+  service_date_from?: string | null;
+  service_date_to?: string | null;
+  recipient_language?: string | null;
+  notes?: string | null;
+  internal_note?: string | null;
+  related_order_id?: string | null;
+  line_items: InvoicesCounterpartyLineItemInput[];
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct UpdateRelatedOrderRequest`) */
+export interface InvoicesUpdateRelatedOrderRequest {
+  related_order_id?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct RecipientDirectoryQuery`) */
+export interface InvoicesRecipientDirectoryQuery {
+  search?: string | null;
+  entity_type?: string | null;
+  limit?: number | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct CreateCreditTransferRequest`) */
+export interface InvoicesCreateCreditTransferRequest {
+  request_id: string;
+  target_invoice_id: string;
+  amount_gross: InvoicesMoneyInput;
+  transferred_on?: string | null;
+  note?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct ReverseCreditTransferRequest`) */
+export interface InvoicesReverseCreditTransferRequest {
+  reason: string;
+  reversed_on?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct AdvanceSplitInput`) */
+export interface InvoicesAdvanceSplitInput {
+  is_cost_passthrough: boolean;
+  vat_rate: InvoicesMoneyInput;
+  amount_gross: InvoicesMoneyInput;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct UpdateInvoiceDraftRequest`) */
+export interface InvoicesUpdateInvoiceDraftRequest {
+  due_date?: string | null;
+  notes?: string | null;
+  recipient_language?: string | null;
+  line_items?: InvoicesCreateInvoiceLineSelection[] | null;
+  advance_split?: InvoicesAdvanceSplitInput[] | null;
+  free_form_lines?: InvoicesCounterpartyLineItemInput[] | null;
+  payment_received?: InvoicesReceivedPaymentInput | null;
+  service_period?: InvoicesServicePeriodInput | null;
+  order_services?: InvoicesOrderServiceSelection[] | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct DunningBlockRequest`) */
+export interface InvoicesDunningBlockRequest {
+  reason: string;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct OrderServiceSelection`) */
+export interface InvoicesOrderServiceSelection {
+  order_leistung_id: string;
+  quantity: InvoicesMoneyInput;
+  comment?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct FinalPreviewRequest`) */
+export interface InvoicesFinalPreviewRequest {
+  line_items?: InvoicesCreateInvoiceLineSelection[] | null;
+  order_services?: InvoicesOrderServiceSelection[];
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct LineCommentInput`) */
+export interface InvoicesLineCommentInput {
+  line_index: number;
+  comment?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct UpdateLineCommentsRequest`) */
+export interface InvoicesUpdateLineCommentsRequest {
+  comments: InvoicesLineCommentInput[];
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct PayerInput`) */
+export interface InvoicesPayerInput {
+  payer_patient_id?: string | null;
+  payer_patient_relation_id?: string | null;
+  payer_contact_name?: string | null;
+  payer_contact_email?: string | null;
+  payer_contact_phone?: string | null;
+  payer_contact_relationship?: string | null;
+  payer_notes?: string | null;
+  payer_address_supplement?: string | null;
+  payer_address_street?: string | null;
+  payer_address_zip?: string | null;
+  payer_address_city?: string | null;
+  payer_address_country?: string | null;
+  payer_role?: string | null;
+  payer_contact_is_organisation?: boolean | null;
+  payer_patient_pid?: string | null;
+  recipient_provider_id?: string | null;
+  recipient_provider_doctor_id?: string | null;
+  recipient_entity_type?: string | null;
+  recipient_entity_id?: string | null;
+  payer_vat_id?: string | null;
+  payer_tax_number?: string | null;
+  payer_buyer_reference?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct ReleaseConfirmations`) */
+export interface InvoicesReleaseConfirmations {
+  confirm_minor_recipient?: boolean;
+  confirm_recipient_not_party?: boolean;
+  confirm_advance_recipient_mismatch?: boolean;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct CreateRebillingWaiverRequest`) */
+export interface InvoicesCreateRebillingWaiverRequest {
+  request_id: string;
+  reason?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct ReverseRebillingWaiverRequest`) */
+export interface InvoicesReverseRebillingWaiverRequest {
+  reason?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct SettleTerminationSettlementRequest`) */
+export interface InvoicesSettleTerminationSettlementRequest {
+  note?: string | null;
+  force?: boolean | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct ListTerminationSettlementsQuery`) */
+export interface InvoicesListTerminationSettlementsQuery {
+  status?: string | null;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct ReceivedPaymentInput`) */
+export interface InvoicesReceivedPaymentInput {
+  received_on: string;
+  amount_gross?: InvoicesMoneyInput | null;
+  payment_method: string;
+}
+
+/** Source: `crates/server/src/routes/invoices.rs` (`struct ServicePeriodInput`) */
+export interface InvoicesServicePeriodInput {
+  from?: string | null;
+  to: string;
 }

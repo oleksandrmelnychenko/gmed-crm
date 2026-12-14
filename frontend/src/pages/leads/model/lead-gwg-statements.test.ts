@@ -92,7 +92,6 @@ const EMPTY_IDENTIFICATION: LeadGwgIdentification = {
   sanctions_links_details: null,
   payment_background: null,
   declared_correct_at: null,
-  // Trigger flow 2026-10-07: who entered the document data, the follow-up answers F / B / H / J.
   id_data_entered_by_name: null,
   id_data_entered_at: null,
   residence_since: null,
@@ -202,7 +201,6 @@ describe("GwG statements in the portal state of a lead", () => {
     });
     expect(hasGwgStatements(null)).toBe(false);
     expect(hasGwgStatements(state())).toBe(false);
-    // A "no" is an answer too.
     expect(hasGwgStatements(state({ pep_self: false }))).toBe(true);
     expect(hasGwgStatements(state({ contact_channels: ["email"] }))).toBe(true);
     expect(hasGwgStatements(state({ birth_place: "Kyiv" }))).toBe(true);
@@ -308,7 +306,6 @@ describe("own economic interest from the payer declaration", () => {
     expect(ownAccountStatement(null)).toEqual({ answer: null, beneficialOwner: "" });
     expect(ownAccountStatement(undefined)).toEqual({ answer: null, beneficialOwner: "" });
     expect(ownAccountStatement({ acts_on_own_account: null })).toEqual({ answer: null, beneficialOwner: "" });
-    // The stored default is not an answer.
     expect(ownAccountStatement({ acts_on_own_account: true, own_account_answered: false })).toEqual({
       answer: null,
       beneficialOwner: "",
@@ -342,7 +339,6 @@ describe("own economic interest from the payer declaration", () => {
 const ANNA_ID = "11111111-1111-4111-8111-111111111111";
 const BEN_ID = "22222222-2222-4222-8222-222222222222";
 
-/** A representative as the server sends it; only the id is required. */
 function person(patch: Partial<LeadRepresentative> & { id: string }): LeadRepresentative {
   const normalized = normalizeLeadRepresentation({ representatives: [patch] })?.representatives[0];
   if (!normalized) throw new Error("not a representative");
@@ -403,7 +399,6 @@ describe("who acts for the lead, in the portal state", () => {
             has_data: true,
             contact_origin: "staff",
           },
-          // Not a person: no id.
           { first_name: "Nobody" },
           null,
         ],
@@ -445,7 +440,6 @@ describe("who acts for the lead, in the portal state", () => {
           has_login: true,
           has_data: true,
           contact_origin: "staff",
-          // Staff enter the document data (trigger flow 2026-10-07): nobody did yet.
           id_data_entered_by_name: null,
           id_data_typed_by_client: false,
           id_data_entered_at: null,
@@ -467,7 +461,6 @@ describe("who acts for the lead, in the portal state", () => {
   });
 
   it("counts what was entered in the cabinet as the lead's statements, not what staff know", () => {
-    // A parent who is only a trusted contact, and a custody staff stated.
     const known = { representation: representation({ custody: "joint", custody_stated: true, representatives: [ben] }) };
     expect(hasRepresentationStatements(known)).toBe(false);
     expect(hasRepresentationStatements({ ...known, representation_updated_at: "2026-10-05T09:40:00Z" })).toBe(true);
@@ -479,11 +472,9 @@ describe("who acts for the lead, in the portal state", () => {
         }),
       }),
     ).toBe(true);
-    // An adult's "no" is an answer.
     expect(hasRepresentationStatements({ representation: representation({ has_representative: false }) })).toBe(true);
     expect(hasRepresentationStatements({ representation: representation({ under_guardianship: true }) })).toBe(true);
     expect(hasRepresentationStatements({ representation: representation() })).toBe(false);
-    // The whole block is then no longer "nothing entered yet".
     expect(
       hasGwgStatements({
         identification: EMPTY_IDENTIFICATION,
@@ -511,7 +502,6 @@ describe("labels of the representation", () => {
   it("names the capacity a person acts in", () => {
     expect(representativeRoleLabel({ role: "legal_representative", relation: "parent" }, ru)).toBe("Родитель");
     expect(representativeRoleLabel({ role: "legal_representative", relation: "Guardian" }, de)).toBe("Vormund");
-    // A relation staff typed freely.
     expect(representativeRoleLabel({ role: "legal_representative", relation: "Mutter" }, ru)).toBe("Мать");
     expect(representativeRoleLabel({ role: "legal_representative", relation: "father" }, de)).toBe("Vater");
     expect(representativeRoleLabel({ role: "authorised_representative", relation: "representative" }, ru)).toBe(
@@ -546,7 +536,6 @@ describe("warnings about the representation of a minor", () => {
     expect(representationWarnings(representation({ custody: "joint", representatives: [anna] }), true)).toEqual([
       "joint_custody_incomplete",
     ]);
-    // Without an answer both parents represent the child.
     expect(representationWarnings(representation({ custody: null, representatives: [anna] }), true)).toEqual([
       "joint_custody_incomplete",
     ]);
@@ -571,7 +560,6 @@ describe("warnings about the representation of a minor", () => {
   });
 });
 
-/** Sections 7–8 as the server sends them for a self-payer who has answered nothing yet. */
 function billing(patch: Partial<LeadPortalBilling> = {}): LeadPortalBilling {
   return {
     recipient_updated_at: null,
@@ -663,10 +651,8 @@ describe("invoice recipient and payment route in the portal state", () => {
     expect(hasBillingStatements({ billing: billing({ compliance_flags: ["cash_payment"] }) })).toBe(false);
     expect(hasBillingStatements({ billing: billing(), billing_updated_at: "2026-10-06T09:40:00Z" })).toBe(true);
     expect(hasBillingStatements({ billing: billing({ invoice_to: "self" }) })).toBe(true);
-    // A "no" is an answer too.
     expect(hasBillingStatements({ billing: billing({ via_third_party: false }) })).toBe(true);
     expect(hasBillingStatements({ billing: billing({ payment_method: "bank_transfer" }) })).toBe(true);
-    // The whole block is then no longer "nothing entered yet".
     expect(
       hasGwgStatements({
         identification: EMPTY_IDENTIFICATION,
@@ -728,7 +714,6 @@ describe("sections 7–8 as the group shows them", () => {
       invoice_to: "other", invoice_name: "Old recipient", invoice_street: "Old address", invoice_email: "old@example.com",
     })!;
     const invoice = billingStatements(value, ru, "ru").invoice;
-    // The recipient's name is the step-3 row; no second "name on the invoice".
     expect(invoice.find((row) => row.key === "invoice_name")).toBeUndefined();
     expect(invoice.find((row) => row.key === "invoice_recipient")?.value).toBe("Физическое лицо");
     expect(invoice.map((row) => row.value).join(" ")).not.toContain("Old recipient");
@@ -885,13 +870,11 @@ describe("sections 7–8 as the group shows them", () => {
       ["recipient_reason", "Der Arbeitgeber erhält die Rechnung."],
       ["recipient_phone", "+49 30 123456"],
     ]);
-    // A person: the relationship to the patient.
     const person = normalizeLeadPortalBilling({
       ...raw,
       recipient: { type: "person", name: "Mia Muster", relationship_kind: "friend" },
     })!;
     expect(billingStatements(person, de, "de").invoice.find((row) => row.key === "recipient_relationship")?.value).toBe("Freund/in");
-    // The patient side pays: nothing of a third party.
     const own = normalizeLeadPortalBilling({ invoice_to: "self", invoice_recipient: "self", invoice_recipient_is_payer: true })!;
     expect(billingStatements(own, de, "de").invoice.map((row) => row.key)).toEqual([
       "invoice_recipient",
@@ -899,7 +882,6 @@ describe("sections 7–8 as the group shows them", () => {
       "invoice_to",
       "invoice_email",
     ]);
-    // An older server sends no recipient: the rows as before.
     expect(normalizeLeadPortalBilling({ invoice_to: "self" })).not.toHaveProperty("invoice_recipient");
     expect(hasBillingStatements({ billing: own, billing_updated_at: null })).toBe(true);
   });
@@ -908,7 +890,6 @@ describe("sections 7–8 as the group shows them", () => {
     const cash = billing({ payment_method: "cash", expected_total_eur: "6000.00", compliance_flags: ["cash_payment"] });
     expect(rows(billingStatements(cash, ru, "ru").payment)).toContainEqual([
       "expected_total",
-      // The owner money format in both languages: "6.000,00 €".
       "6.000,00\u00a0€",
       "",
       false,
@@ -917,11 +898,9 @@ describe("sections 7–8 as the group shows them", () => {
     expect(german?.label).toBe("Voraussichtlicher Gesamtbetrag (alte Angabe)");
     expect(billingStatements(cash, ru, "ru").payment.find((row) => row.key === "expected_total")?.label).toBe("Ожидаемая общая сумма (старый ответ)");
     expect(german?.value).toBe("6.000,00\u00a0€");
-    // Not given, or an older server: no row.
     expect(billingStatements(billing({ payment_method: "cash", expected_total_eur: null }), ru, "ru").payment.map((row) => row.key))
       .not.toContain("expected_total");
     expect(billingStatements(billing({ payment_method: "cash" }), ru, "ru").payment.map((row) => row.key)).not.toContain("expected_total");
-    // The server's text and a number are both read.
     expect(normalizeLeadPortalBilling({ expected_total_eur: "6000.00" })?.expected_total_eur).toBe("6000.00");
     expect(normalizeLeadPortalBilling({ expected_total_eur: 6000 })?.expected_total_eur).toBe("6000.00");
     expect(normalizeLeadPortalBilling({})?.expected_total_eur).toBeUndefined();
@@ -983,7 +962,6 @@ describe("sections 7–8 as the group shows them", () => {
       ["invoice_email", "rechnung@example.com", "", false],
       ["invoice_tax", "USt-IdNr. DE123456789 · Steuernummer 30/123/45678", "", false],
     ]);
-    // No account for cash: the server clears it.
     expect(rows(statements.payment)).toEqual([
       ["payment_method", "Наличные", "", true],
       ["via_third_party", "Да", "My brother brings the money", true],
@@ -994,7 +972,6 @@ describe("sections 7–8 as the group shows them", () => {
   it("warns about crypto and another method, with what the lead described", () => {
     const crypto = billingStatements(billing({ payment_method: "crypto", compliance_flags: ["crypto_payment"] }), de, "de");
     expect(rows(crypto.payment)[0]).toEqual(["payment_method", "Kryptowährung", "", true]);
-    // The third-party question is block C's: not asked, not shown (QA 2026-10-10).
     expect(crypto.payment.map((row) => row.key)).toEqual(["payment_method"]);
     expect(crypto.complianceLine).toBe("Compliance-Prüfung erforderlich: Kryptowährung");
 
@@ -1006,7 +983,6 @@ describe("sections 7–8 as the group shows them", () => {
     expect(rows(other.payment)[0]).toEqual(["payment_method", "Иной способ", "Cheque from abroad", true]);
     expect(other.complianceLine).toBe("Требуется проверка комплаенса: иной способ оплаты");
 
-    // A card needs the account rows; the bank is optional there.
     const card = billingStatements(billing({ payment_method: "card", account_country: "AT", account_holder: "Anna Muster" }), de, "de");
     expect(rows(card.payment)).toEqual([
       ["payment_method", "Karte", "", false],
@@ -1022,10 +998,8 @@ describe("sections 7–8 as the group shows them", () => {
       ["invoice_to", "не указано", "", false],
       ["invoice_email", "", "", false],
     ]);
-    // The account and the third-party question belong to block C, never asked here.
     expect(rows(statements.payment)).toEqual([["payment_method", "", "", false]]);
     expect(statements.complianceLine).toBe("");
-    // A transfer chosen in the base form: still no account rows (derived holder or not).
     const transfer = billingStatements(billing({ payment_method: "bank_transfer", account_holder: "Anna Muster" }), ru, "ru");
     expect(transfer.payment.map((row) => row.key)).toEqual(["payment_method"]);
   });
@@ -1156,7 +1130,6 @@ describe("section 8 of a third-party payer with the own link (phase 3a)", () => 
       "Zahlungsweg: angegeben vom Zahler am 06.10.2026 10:30",
     );
     expect(paymentRouteByPayerLine({ submitted_at: null }, ru)).toBe("Способ оплаты: укажет плательщик по ссылке");
-    // An older server knows no payer link: the note of before.
     expect(paymentRouteByPayerLine(null, de)).toBe(paymentRouteByPayerNote(de));
   });
 
@@ -1179,7 +1152,6 @@ describe("F7: the heading names who entered the data", () => {
   it("says «Внесено сотрудником» when only staff entered the document data", () => {
     const staffOnly = { identification: { declared_correct_at: null, id_data_entered_at: "2026-10-25T10:00:00Z", id_data_entered_by_name: "Ben" }, identification_updated_at: null };
     expect(gwgStatementsTitle(staffOnly, ru)).toBe("Внесено сотрудником");
-    // Staff filled the client's form: their answers never read as the patient's (QA 2026-10-31).
     expect(gwgStatementsTitle({ ...staffOnly, identification_updated_at: "2026-10-24T10:00:00Z", marker_kinds: { identification: "staff" } }, ru)).toBe("Внесено сотрудником");
     expect(gwgStatementsTitle({ ...staffOnly, identification_updated_at: "2026-10-24T10:00:00Z" }, ru)).toBe("Данные от пациента и сотрудника");
     expect(gwgStatementsTitle({ identification: { declared_correct_at: "2026-10-24T10:00:00Z" }, identification_updated_at: null }, ru)).toBe("Данные от пациента");

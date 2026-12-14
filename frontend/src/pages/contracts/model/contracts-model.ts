@@ -45,11 +45,6 @@ export function hasAgencyServiceFormChanges(current: AgencyServiceFormState, ini
   return hasFormChanges(comparable(current), comparable(initial));
 }
 
-/**
- * Every status a framework contract row can carry (filters and labels). A
- * framework contract has a start date but no end date, so there is no "expired" status (retired
- * 2026-09-28; former rows are terminated).
- */
 export const CONTRACT_STATUSES: ContractStatus[] = [
   "draft",
   "sent",
@@ -57,28 +52,19 @@ export const CONTRACT_STATUSES: ContractStatus[] = [
   "terminated",
 ];
 
-/** Statuses staff may set by hand. Termination has its own action. */
 export const CONTRACT_MANUAL_STATUSES: ContractStatus[] = ["draft", "sent", "signed"];
-/**
- * A new contract starts as draft or sent: it becomes signed only through its
- * signed document, a QES or the scan of the paper copy (owner decision
- * 2026-10-11; the server refuses "signed" on create).
- */
 export const CONTRACT_CREATE_STATUSES: ContractStatus[] = ["draft", "sent"];
 
-/** Only signed or sent contracts can be terminated. */
 export function canTerminateContractStatus(status: string) {
   return status === "signed" || status === "sent";
 }
 
-/** Only unsigned draft framework contracts can be deleted (T6-05). */
 export function canDeleteContractStatus(
   contract: { status: string; signed_at?: string | null } | null | undefined,
 ) {
   return Boolean(contract && contract.status === "draft" && !contract.signed_at);
 }
 
-/** Terminated contracts are read-only. */
 export function isContractClosed(status: string) {
   return status === "terminated";
 }
@@ -91,7 +77,6 @@ export function isValidTerminationReason(reason: string) {
   return length >= TERMINATION_REASON_MIN && length <= TERMINATION_REASON_MAX;
 }
 
-/** Statuses staff may set on a quote. */
 export const QUOTE_STATUSES: QuoteStatus[] = [
   "draft",
   "sent",
@@ -100,26 +85,11 @@ export const QUOTE_STATUSES: QuoteStatus[] = [
   "expired",
 ];
 
-/**
- * A quote is valid through its "valid until" day (Europe/Berlin date key
- * `YYYY-MM-DD`); from the next day on it has expired and the server expires
- * it automatically.
- */
 export function quoteValidityPassed(validUntil: string | null | undefined, todayKey: string) {
   const day = validUntil?.slice(0, 10);
   return Boolean(day) && (day as string) < todayKey;
 }
 
-/**
- * Statuses staff may choose for a quote: an expired quote, or one whose
- * validity date has passed, is no offer any more and cannot be accepted or
- * reopened; a new quote is created instead.
- *
- * «Принято» is never chosen by hand (owner decision 2026-11-11): a quote is
- * accepted by the client's signature on the estimate document — electronic,
- * or on paper with the scan — and the server sets the status itself. An
- * accepted quote keeps showing its status.
- */
 export function selectableQuoteStatuses(
   current: string,
   validUntil: string | null | undefined,
@@ -137,16 +107,11 @@ export function selectableQuoteStatuses(
   return byHand;
 }
 
-/** Every status a quote row can carry (filters and labels). */
 export const QUOTE_FILTER_STATUSES: Array<QuoteStatus | QuoteSystemStatus> = [
   ...QUOTE_STATUSES,
   "superseded",
 ];
 
-/**
- * A newer quote of the same order closed this one: its status is final and
- * nothing more can be invoiced from it.
- */
 export function isQuoteSuperseded(status: string | null | undefined) {
   return status === "superseded";
 }
@@ -255,7 +220,6 @@ export type AgencyServicePriceChoice = AgencyServicePriceVersion & {
   is_catalog_fallback: boolean;
 };
 
-/** Returns every selectable catalog price and marks the automatic price. */
 export function listAgencyServicePriceChoices(
   service: AgencyServiceItem,
   effectiveOn = localTodayInputDate(),
@@ -343,7 +307,6 @@ function errorCode(error: unknown) {
   return "";
 }
 
-/** Localized RU/DE error copy when `DELETE /framework-contracts/{id}` is refused (T6-05). */
 export function deleteContractErrorMessage(
   error: unknown,
   lang: "de" | "ru",
@@ -429,9 +392,6 @@ export function contractActionErrorMessage(
     return messages.requiredFields;
   }
 
-  // Never surface a bare HTTP status (e.g. "422") or an empty message — show
-  // readable text. A server-side error code maps to the contract field hint;
-  // network/unknown failures use the caller's fallback.
   const trimmed = message.trim();
   if (!trimmed || /^\d{3}\b/.test(trimmed)) {
     return errorStatus(error) !== null ? messages.requiredFields : fallback;
@@ -439,11 +399,6 @@ export function contractActionErrorMessage(
   return trimmed;
 }
 
-/**
- * The «Заметки» of a contract as stored in `conditions` (screens QA
- * 2026-11-12, E F15: plain text was refused as invalid JSON). A JSON object
- * is kept as typed; any other text is stored as `{ "notes": "<text>" }`.
- */
 export function parseContractConditionsText(raw: string): Record<string, unknown> | undefined {
   const text = raw.trim();
   if (!text) return undefined;
@@ -454,13 +409,12 @@ export function parseContractConditionsText(raw: string): Record<string, unknown
         return parsed as Record<string, unknown>;
       }
     } catch {
-      // Not JSON: plain text.
+      void 0;
     }
   }
   return { notes: text };
 }
 
-/** The form text of stored conditions: the plain note, or the JSON of other terms. */
 export function contractConditionsText(conditions: Record<string, unknown> | null | undefined): string {
   if (!conditions || Object.keys(conditions).length === 0) return "";
   const keys = Object.keys(conditions);
@@ -477,7 +431,6 @@ export function validateCreateContractForm(
   return "";
 }
 
-/** Notes are free text now; nothing in the status form can be refused locally. */
 export function validateContractStatusForm(
   form: Pick<ContractStatusFormState, "conditionsText">,
   messages: ContractFormValidationMessages,
@@ -566,7 +519,6 @@ function toDateTimeLocal(value: string) {
   return isoToBerlinLocalInput(value);
 }
 
-/** "DD.MM.YYYY HH:mm" Berlin time in every language. */
 export function formatDateTime(
   value?: string | null,
   _locale = "de-DE",
@@ -577,7 +529,6 @@ export function formatDateTime(
   return formatAppDateTime(value) || value;
 }
 
-/** "DD.MM.YYYY" in every language; calendar dates are never shifted. */
 export function formatDate(
   value?: string | null,
   _locale = "de-DE",
@@ -601,7 +552,6 @@ export function formatCurrency(value: unknown, currency?: string | null) {
   return formatMoneyAmount(value, /^[A-Z]{3}$/.test(code) ? code : "EUR");
 }
 
-/** A line quantity as written in German ("2,5"; up to four decimals). */
 export function formatQuantity(value: unknown) {
   const numeric = typeof value === "number" ? value : Number(String(value ?? "").trim());
   if (!Number.isFinite(numeric)) return String(value ?? "");
@@ -612,7 +562,6 @@ export function patientOptionLabel(patient: PatientOption) {
   return `${patient.patient_id} · ${[patient.first_name, patient.last_name].filter(Boolean).join(" ")}`;
 }
 
-/** "A-… · P-… · Name"; a lead's order has no patient number yet (QA C2-05: "A-… · · Name"). */
 export function orderOptionLabel(order: OrderOption) {
   return [order.order_number, order.patient_pid, order.patient_name]
     .map((part) => (typeof part === "string" ? part.trim() : ""))

@@ -1,12 +1,3 @@
-//! Planning grid drafts (owner 2026-11-13): a lead's order has no patient
-//! yet, so its visits cannot be created; the planner saves the doctors laid
-//! out on days and hours as a draft. Once the order has its patient, the grid
-//! loads the draft and «Создать все приёмы» creates the visits and removes
-//! the draft (`POST /orders/{id}/appointments/batch`).
-//!
-//! `GET /orders/{order_id}/visit-drafts` reads the draft; `POST` with
-//! `{ items: [...] }` replaces it (an empty list clears it), with one audit row.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State, rejection::JsonRejection},
@@ -42,12 +33,9 @@ struct DraftItem {
     additional_doctors: Option<Vec<crate::routes::appointments::AdditionalAppointmentDoctorInput>>,
     title: String,
     date: String,
-    /// The day the visit ends when that is later than `date`.
     end_date: Option<String>,
-    /// Required unless `all_day`.
     time_start: Option<String>,
     time_end: Option<String>,
-    /// «Весь день» (owner 2026-12-10): no times, as the visit it becomes.
     #[serde(default)]
     all_day: bool,
     #[serde(default)]
@@ -62,13 +50,10 @@ struct ReplaceDrafts {
     items: Vec<DraftItem>,
 }
 
-/// A checked draft line: day, start and end as the database stores them.
 #[derive(Debug, PartialEq)]
 pub(super) struct DraftSlot {
     pub(super) date: chrono::NaiveDate,
-    /// `None` for a visit that ends on its first day.
     pub(super) end_date: Option<chrono::NaiveDate>,
-    /// `None` (both) for an all-day line.
     pub(super) time_start: Option<chrono::NaiveTime>,
     pub(super) time_end: Option<chrono::NaiveTime>,
     pub(super) all_day: bool,
@@ -89,7 +74,6 @@ pub(super) fn parse_draft_slot(
         .map_err(|_| "Invalid date (YYYY-MM-DD)")?;
     let time_start = crate::routes::appointments::parse_optional_time(time_start)?;
     let time_end = crate::routes::appointments::parse_optional_time(time_end)?;
-    // The visit's rules: an all-day line has no times, any other has both.
     if crate::routes::appointments::ensure_all_day_without_times(all_day, time_start, time_end)
         .is_err()
     {
@@ -98,7 +82,6 @@ pub(super) fn parse_draft_slot(
     if !all_day && (time_start.is_none() || time_end.is_none()) {
         return Err("time_start and time_end are required");
     }
-    // The same span rules as a visit: a later end day lifts the time order.
     let end_date = crate::routes::appointments::parse_optional_end_date(end_date, date)?;
     crate::routes::appointments::validate_appointment_time_range(time_start, time_end, end_date)?;
     Ok(DraftSlot {
@@ -319,8 +302,6 @@ async fn replace_visit_drafts(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    // Lock the parent order row so concurrent draft replacements serialize
-    // cleanly instead of racing DELETE + INSERT.
     match sqlx::query_scalar::<_, Uuid>("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
         .bind(order_id)
         .fetch_optional(&mut *tx)
@@ -543,7 +524,6 @@ mod tests {
         let slot = parse_draft_slot("OP", "2026-12-01", Some("2026-12-02"), "20:00", "10:00")
             .expect("overnight draft");
         assert_eq!(slot.end_date, chrono::NaiveDate::from_ymd_opt(2026, 12, 2));
-        // The visit's own day is a same-day visit and keeps the time order.
         assert_eq!(
             parse_draft_slot("OP", "2026-12-01", Some("2026-12-01"), "20:00", "10:00"),
             Err("time_end must be later than time_start")

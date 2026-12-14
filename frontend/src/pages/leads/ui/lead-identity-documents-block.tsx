@@ -33,7 +33,6 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "ready"; intake: LeadPortalIntake | null; payer: StaffPayerQuestionnaire | null };
 
-/** One identity copy with "open" and "download" (`GET /documents/{id}/download`). */
 function FileRow({
   file,
   tx,
@@ -83,16 +82,6 @@ function FileRow({
   );
 }
 
-/**
- * The identity copies of the lead, of everyone who acts for the lead and of
- * the payer, in the lead detail's "Детали" tab, for every role the server
- * sends them to (`GET /leads/{id}/portal-intake` → `identity_documents`,
- * `representation`, and the payer's own link; owner decision 2026-10-24:
- * Sales opens the identity scans it uploads). A role with `leads.edit` but
- * without the wizard (`leads.convert`) also gets the identity document DATA
- * form here (`PUT /leads/{id}/identity-document-data`), with the uploads of a
- * representative's files. Medical attachments keep their own section.
- */
 export function LeadIdentityDocumentsBlock({
   leadId,
   showDataForm,
@@ -101,18 +90,14 @@ export function LeadIdentityDocumentsBlock({
   title,
 }: {
   leadId: string;
-  /** Render the identity document data form (a role with `leads.edit` and no wizard, on an open lead). */
   showDataForm: boolean;
   tx: Tx;
   lang: string;
-  /** The section's heading, given the count of files. */
   title: (count: number) => ReactNode;
 }) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
-  // Identity scans open in this page, not in a tab of their own: the view and
-  // its blob URL end with the page, i.e. with the session (F-116).
   const [preview, setPreview] = useState<(DocumentPreviewObjectUrl & { id: string; title: string }) | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const closePreview = useCallback(() => {
@@ -127,8 +112,6 @@ export function LeadIdentityDocumentsBlock({
   const load = useCallback(async () => {
     setState({ kind: "loading" });
     try {
-      // The payer's link is read by the roles that read the payer block; for
-      // another role it is refused and the payer's group is left out.
       const [intake, payerLink] = await Promise.all([
         fetchLeadPortalIntake(leadId),
         fetchLeadPayerLink(leadId).catch(() => null),
@@ -198,9 +181,6 @@ export function LeadIdentityDocumentsBlock({
       ) : null}
     </div>
   );
-  // With the data form, the wrapper renders the lead's and each
-  // representative's part itself (data fields and uploads), and lists the files
-  // through these; the payer's group stays separate.
   const patientGroup = groups.find((group) => group.kind === "patient");
   const representativeFiles = (person: LeadRepresentative, kind: RepresentativeUploadKind) => {
     const group = groups.find((item) => item.key === `representative-${person.id}`);
@@ -237,7 +217,6 @@ export function LeadIdentityDocumentsBlock({
               patientScanFiles={patientGroup?.files.map((file) => ({ id: file.id, name: file.file_name })) ?? []}
               representativeFiles={representativeFiles}
               onSaved={() => void load()}
-              // No upload of the lead's own document here (QA 2026-11-10): the hint told Sales to upload it.
               patientNoScanText={tx(
                 "Скан не загружен: его загружает клиент в кабинете или менеджер пациентов",
                 "Kein Scan: Er wird vom Kunden im Portal oder vom Patientenmanagement hochgeladen",

@@ -1,7 +1,3 @@
-//! Who reaches what of an order, and what a closed order still takes (QA
-//! 2026-10-31): service groups, the order tariff, the discard of an order
-//! wizard draft and the orders list. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -107,7 +103,6 @@ async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, assigned_by: Uui
 }
 
 async fn close_order(pool: &PgPool, order_id: Uuid, status: &str) {
-    // cancelled_at follows the status (orders_cancelled_at_consistent).
     sqlx::query(
         r#"UPDATE orders
            SET status = $2, cancelled_at = CASE WHEN $2 = 'cancelled' THEN now() END
@@ -290,8 +285,6 @@ async fn every_full_order_reader_reads_service_groups_and_writes_stay_with_the_o
         assert_eq!(status, StatusCode::FORBIDDEN, "{role}: {body}");
     }
 
-    // The concierge's part of the order has no commercial side, even when
-    // assigned; an unassigned manager reaches nothing.
     let concierge_id = seed_user(&ctx.pool, "concierge").await;
     assign(&ctx.pool, patient_id, concierge_id, ctx.admin_id).await;
     let (status, body) = json_request(
@@ -380,7 +373,6 @@ async fn an_order_wizard_draft_is_discarded_by_who_may_prepare_it() {
     let (status, body) =
         json_request(&ctx.app, "POST", &path, &stranger, Some(discard.clone())).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // Only the discard opens the status route for a draft.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -400,7 +392,6 @@ async fn an_order_wizard_draft_is_discarded_by_who_may_prepare_it() {
         .unwrap();
     assert_eq!(status_after, "cancelled");
 
-    // A discarded draft cannot be finished afterwards.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -430,7 +421,6 @@ async fn the_orders_list_counts_only_orders_the_reader_reaches() {
         .execute(&ctx.pool)
         .await
         .unwrap();
-    // 200 newer orders of someone else's patient used to fill the page.
     let other_patient = seed_patient(&ctx.pool, ctx.admin_id).await;
     sqlx::query(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, created_by)
@@ -480,8 +470,6 @@ async fn an_order_wizard_draft_opened_by_url_names_its_wizard_to_order_readers()
     let order_id = workspace["order_id"].as_str().unwrap();
     let path = format!("/api/v1/orders/{order_id}");
 
-    // Every role that reads the confirmed order learns it is a draft of the
-    // patient's order wizard (route crawl 2026-11-30: a bare 403 for the CEO).
     let assigned_manager = seed_user(&ctx.pool, "patient_manager").await;
     assign(&ctx.pool, patient_id, assigned_manager, ctx.admin_id).await;
     let readers = [
@@ -498,7 +486,6 @@ async fn an_order_wizard_draft_opened_by_url_names_its_wizard_to_order_readers()
         assert_eq!(body["lead_id"], Value::Null, "{body}");
     }
 
-    // A manager who does not reach the patient keeps the bare refusal.
     let stranger = bearer(
         seed_user(&ctx.pool, "patient_manager").await,
         "patient_manager",
@@ -508,7 +495,6 @@ async fn an_order_wizard_draft_opened_by_url_names_its_wizard_to_order_readers()
     assert_ne!(body["error"], "order_draft", "{body}");
     assert_eq!(body.get("patient_id"), None, "{body}");
 
-    // A confirmed order the reader does not reach is not reported as a draft.
     let confirmed = seed_order(&ctx.pool, patient_id, ctx.admin_id).await;
     let (status, body) = json_request(
         &ctx.app,
@@ -567,8 +553,6 @@ fn sorted_ids(ids: &[Uuid]) -> Vec<String> {
     ids
 }
 
-/// The listed orders among those a test seeded: other tests of the suite add
-/// unclaimed lead orders every manager reaches.
 async fn listed_among(
     app: &axum::Router,
     path: &str,
@@ -583,11 +567,6 @@ async fn listed_among(
         .collect()
 }
 
-/// A patient manager sees and opens only its own orders, also at the lead
-/// stage (owner decision 2026-12-09, QA T2-39): the lead-stage order it
-/// created, the one of a lead whose case it manages and the one of a lead
-/// whose prospect patient record it is assigned to. Leads stay open to every
-/// manager; another manager's lead-stage order does not.
 #[tokio::test]
 async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -611,7 +590,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
     let lead_order_a = seed_lead_order(&ctx.pool, lead_a, manager_a).await;
     let lead_b = seed_lead(&ctx.pool, ceo_id).await;
     let lead_order_b = seed_lead_order(&ctx.pool, lead_b, manager_b).await;
-    // Prepared by the CEO on a lead whose case manager A is.
     let case_lead = seed_lead(&ctx.pool, ceo_id).await;
     sqlx::query(
         r#"INSERT INTO cases (case_id, lead_id, source_lead_id, manager_id)
@@ -624,7 +602,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
     .await
     .unwrap();
     let case_order = seed_lead_order(&ctx.pool, case_lead, ceo_id).await;
-    // Prepared by the CEO on a lead whose prospect patient record A is assigned to.
     let prospect_lead = seed_lead(&ctx.pool, ceo_id).await;
     let prospect = seed_patient(&ctx.pool, ceo_id).await;
     sqlx::query("UPDATE leads SET prospect_patient_id = $2 WHERE id = $1")
@@ -635,8 +612,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
         .unwrap();
     assign(&ctx.pool, prospect, manager_a, ceo_id).await;
     let prospect_order = seed_lead_order(&ctx.pool, prospect_lead, ceo_id).await;
-    // Started by the CEO, who only opened the lead: no manager claims it yet,
-    // so every manager may prepare it (my default of 2026-12-10).
     let unclaimed_lead = seed_lead(&ctx.pool, ceo_id).await;
     let unclaimed_order = seed_lead_order(&ctx.pool, unclaimed_lead, ceo_id).await;
     let seeded = [
@@ -674,7 +649,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
     ]) {
         assert!(ceo_listed.contains(&order_id), "{order_id}: {ceo_listed:?}");
     }
-    // The lead wizard's lookup follows the same rule.
     let lead_a_orders = format!("/api/v1/orders?lead_id={lead_a}");
     assert_eq!(
         listed_ids(&ctx.app, &lead_a_orders, &pm_a).await,
@@ -704,7 +678,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // Nor does a second order open on the other manager's lead.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -733,8 +706,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
             assert_eq!(status, StatusCode::OK, "{path}: {body}");
         }
     }
-    // The unclaimed order opens for both managers until one manages the
-    // lead's case; then it is that manager's alone.
     let unclaimed_orders = format!("/api/v1/orders?lead_id={unclaimed_lead}");
     for reader in [&pm_a, &pm_b] {
         assert_eq!(
@@ -782,8 +753,6 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
-    // Conversion gives the order its patient: manager A, assigned at the
-    // conversion, keeps the order; manager B still does not reach it.
     let converted = seed_patient(&ctx.pool, ceo_id).await;
     assign(&ctx.pool, converted, manager_a, ceo_id).await;
     sqlx::query("UPDATE orders SET patient_id = $2 WHERE id = $1")

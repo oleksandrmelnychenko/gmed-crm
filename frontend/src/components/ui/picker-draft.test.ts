@@ -21,12 +21,10 @@ const parse = (value: string) => {
   return parsed.isValid() ? parsed : null;
 };
 
-/** What the MUI field publishes after a keystroke: its sections parsed strictly. */
 function typed(sections: string): Dayjs {
   return dayjs(sections, "DD.MM.YYYY", true);
 }
 
-/** Feeds published values the way the field does and collects what the form receives. */
 function typeInto(
   start: PickerDraft,
   steps: Array<{ value: Dayjs | null; error?: string | null }>,
@@ -44,7 +42,6 @@ function typeInto(
 
 describe("picker draft", () => {
   it("keeps the typed day and month while the year is typed into a field with a minimum date", () => {
-    // Lead wizard "Начало программы" (min = today), keys 20 10 2026.
     const { state, emitted } = typeInto(pickerDraftFromValue("", parse, FORMAT), [
       { value: typed("20.10.0002"), error: "invalidDate" },
       { value: typed("20.10.0020"), error: "invalidDate" },
@@ -78,8 +75,6 @@ describe("picker draft", () => {
   });
 
   it("keeps typed segments when an autosave answer re-renders the form while the person types", () => {
-    // Lead cabinet date of birth: day and month typed, the year not yet; another
-    // field's autosave answer comes back with an older value of the form.
     const typing: PickerDraft = { draft: typed("01.02.0198"), committable: null, lastValue: "" };
     const step = applyExternalValue(typing, "1970-01-01", true, parse, FORMAT);
 
@@ -158,7 +153,6 @@ describe("picker draft", () => {
 });
 
 describe("typed dates reach the form when the field is left (QA 2026-11-11 V-01)", () => {
-  /** Keys typed into a focused field: nothing is handed over on the way. */
   function typeKeys(start: PickerDraft, steps: Array<{ value: Dayjs | null; error?: string | null }>) {
     let state = start;
     for (const step of steps) {
@@ -170,7 +164,6 @@ describe("typed dates reach the form when the field is left (QA 2026-11-11 V-01)
   }
 
   it("does not store the complete dates passed on the way to a refused one", () => {
-    // Staff wizard: 15.06.2031 typed over 01.01.1990 passed 15.01.1990 and 15.06.1990.
     const typing = typeKeys(pickerDraftFromValue("1990-01-01", parse, FORMAT), [
       { value: typed("15.01.1990") },
       { value: typed("15.06.1990") },

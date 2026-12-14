@@ -1,0 +1,15 @@
+[package]
+name = "gmed-sanctions-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+quick-xml = "0.42"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+serde_json = "1"

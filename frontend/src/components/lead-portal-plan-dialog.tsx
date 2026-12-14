@@ -18,12 +18,10 @@ import { leadShellText } from "@/pages/patient-lead/lead-shell-text";
 
 type RequestChoice = { id: string; name: string };
 
-/** The dialog speaks the cabinet language (DE, EN, UA, RU), like the side bar that opens it. */
 export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, onClose }: {
   lang: LeadCabinetLang;
   moduleId: string;
   moduleLabel: string;
-  /** The portal's areas, listed when the one entry "what comes after your request" opens it (owner 2026-10-26, C1). */
   features?: readonly string[];
   onClose: () => void;
 }) {
@@ -38,8 +36,6 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
   const [error, setError] = useState<"load" | "submit" | null>(null);
   const [result, setResult] = useState<"sent" | "existing" | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
-  // «Send» without a request or a package says which, next to the button (QA 2026-12-08, T9-04:
-  // a disabled button said nothing); the packages come into view once a request is chosen.
   const [pickError, setPickError] = useState<"request" | "package" | null>(null);
   const packagesRef = useRef<HTMLDivElement | null>(null);
   const [revealPackages, setRevealPackages] = useState(0);
@@ -63,8 +59,6 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
           .filter(Boolean).join(" ") || text.unnamed,
       }));
       setChoices(nextChoices);
-      // A parent may have several children's requests: never silently choose
-      // the first child's request for this independent interest form.
       const selected = nextChoices.length === 1 ? nextChoices[0].id : "";
       setLeadId(selected);
       if (!selected) return;
@@ -151,8 +145,6 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
             {pickError === "request" ? text.request : text.packages}
           </p> : null}
           <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" onClick={onClose}>{text.close}</Button>
-          {/* Off only while nothing can be sent and the dialog says why: loading, sending, already
-              requested, catalogue not loaded, no request or no package at all. */}
           <Button type="button" className="h-auto min-h-11 w-full whitespace-normal py-2.5 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" data-testid="lead-portal-plan-submit" onClick={() => void submit()}
             disabled={loading || saving || pending || error === "load" || !choices.length || (catalogue !== null && !catalogue.packages.length)}>
             {saving ? <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" /> : <PackageCheck className="size-4 shrink-0" aria-hidden="true" />}

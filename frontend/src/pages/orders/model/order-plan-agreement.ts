@@ -1,11 +1,5 @@
 import type { TreatmentPlanStatus } from "./types";
 
-/**
- * Agreeing the plan with the patient stays manual (owner decision 2026-11-02,
- * question 4): staff record each step. The steps follow the plan's status:
- * sent to the patient, the patient's answer (agreed or a correction), then the
- * finalisation. Every step goes through the audited planning update.
- */
 export type PlanAgreementStep = {
   status: TreatmentPlanStatus;
   ru: string;
@@ -71,11 +65,6 @@ function time(value: string | null | undefined) {
   return Number.isNaN(ms) ? null : ms;
 }
 
-/**
- * Whether appointments were added to the plan after its PDF was made and
- * after its agreement status was set (QA round 13): the status and the PDF
- * stay as they are, staff only see that they may be out of date.
- */
 export function planChangedSince({
   status,
   statusUpdatedAt,
@@ -93,7 +82,6 @@ export function planChangedSince({
   const statusAt = time(statusUpdatedAt);
   return {
     pdfStale: pdf !== null && added > pdf,
-    // A draft or a requested correction is still being changed on purpose.
     statusStale:
       (status === "sent" || status === "agreed" || status === "finalized") &&
       statusAt !== null &&
@@ -101,10 +89,6 @@ export function planChangedSince({
   };
 }
 
-/**
- * The note to send with a step: the edited text when it changed (an empty
- * text clears the note), otherwise nothing so the stored note stays.
- */
 export function planNotePayload(draft: string, stored: string | null | undefined) {
   const next = draft.trim();
   return next === (stored ?? "").trim() ? undefined : next;

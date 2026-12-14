@@ -1,7 +1,7 @@
 // Run: node scripts/test-hotel-statistics-sql.mjs /absolute/path/to/@electric-sql/pglite/dist/index.js
 // Executes the production PostgreSQL query against disposable, fictional records in PGlite.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 const { PGlite } = await import(pathToFileURL(process.argv[2]).href);
 const db = new PGlite();
@@ -32,7 +32,7 @@ try {
     await db.query('INSERT INTO providers VALUES ($1,$2,$3,$4,$5,$6)', [id(number),name,'Berlin','DE',kind,active]);
     await db.query('INSERT INTO provider_taxonomy_assignments VALUES ($1,$2)', [id(number),id(taxonomy)]);
   }
-  const directorySql = await readFile(new URL('../crates/server/src/routes/hotel_directory.sql', import.meta.url), 'utf8');
+  const directorySql = await readFile(new URL('../crates/mod-analytics/src/hotel_directory.sql', import.meta.url), 'utf8');
   assert.deepEqual((await db.query(directorySql)).rows.map(row => row.item), [{ id: id(7010), name: 'New Hotel', city: 'Berlin', country: 'DE' }]);
   // More than the legacy endpoint's 200-row limit. March DST dates use Berlin calendar dates.
   await db.query(`INSERT INTO concierge_services SELECT gen_random_uuid(), $1, $2, NULL, 'completed', '2026-03-28T14:00:00Z', '2026-03-30T09:00:00Z', 200, 250, 'EUR', 'hotel', 'LEGACY-REF' FROM generate_series(1,250)`, [id(3), id(2)]);
@@ -50,7 +50,7 @@ try {
     }
   }
   await db.query("INSERT INTO concierge_expense_review_events VALUES ($1,$2,'reversed',$3,NULL)", [id(999),id(12),id(112)]);
-  const sql = await readFile(new URL('../crates/server/src/routes/hotel_statistics.sql', import.meta.url), 'utf8');
+  const sql = await readFile(new URL('../crates/mod-analytics/src/hotel_statistics.sql', import.meta.url), 'utf8');
   const query = async (from, to, global = true) => (await db.query(sql, [from,to,global,id(1)])).rows.map(row => row.item);
   const march = await query('2026-03-01','2026-03-31');
   assert.equal(march.length,250); // Migrated task and service are one booking, no cap.
@@ -70,7 +70,7 @@ try {
   await assert.rejects(db.query('UPDATE hotel_stay_statistics_details SET room_count=0'));
   await assert.rejects(db.query('UPDATE hotel_stay_statistics_details SET room_count=1001'));
   await assert.rejects(db.query('UPDATE hotel_stay_statistics_details SET task_id=$1', [id(5)]));
-  const rust = await readFile(new URL('../crates/server/src/routes/hotel_statistics.rs', import.meta.url), 'utf8');
+  const rust = await readFile(new URL('../crates/mod-analytics/src/hotel_statistics.rs', import.meta.url), 'utf8');
   const mutationSql = [...rust.matchAll(/r#"([\s\S]*?)"#/g)].map(match => match[1]);
   await db.query(mutationSql[0], ['service',original,3,id(1),true]);
   await db.query(mutationSql[0], ['service',original,4,id(1),true]);
@@ -83,7 +83,7 @@ try {
   await db.query('UPDATE tasks SET actual_cost=NULL, cost_estimate=NULL, ends_at=NULL WHERE id=$1', [id(4)]);
   const cleared = (await query('2026-03-01','2026-03-31')).find(row => row.id === original);
   assert.equal(cleared.actual_cost,null); assert.equal(cleared.cost_estimate,null); assert.equal(cleared.check_out,null);
-  const breakfastSql = await readFile(new URL('../crates/server/src/routes/hotel_breakfast_update.sql', import.meta.url), 'utf8');
+  const breakfastSql = await readFile(new URL('../crates/mod-analytics/src/hotel_breakfast_update.sql', import.meta.url), 'utf8');
   const breakfast = (source, bookingId, mode, count, amount, currency, payer = 'unknown', global = true) => db.query(breakfastSql.replace('__SOURCE_KEY__', source === 'service' ? 'concierge_service_id' : 'task_id'), [source, bookingId, mode, count, amount, currency, payer, 'Test conditions', id(1), global]);
   await breakfast('service', original, 'hotel_extra', 8, '40.25', 'EUR', 'split');
   const withBreakfast = (await query('2026-03-01','2026-03-31')).find(row => row.id === original);
@@ -124,7 +124,12 @@ try {
   // Exercise the exact SQL projection used by the real document download route.
   await db.exec(`CREATE TABLE documents (id uuid PRIMARY KEY, patient_id uuid, lead_id uuid, order_id uuid, appointment_id uuid, is_medical boolean DEFAULT false, art text DEFAULT 'provider_document');
     CREATE TABLE provider_document_links (document_id uuid, provider_id uuid);`);
-  const documentRoute = await readFile(new URL('../crates/server/src/routes/documents.rs', import.meta.url), 'utf8');
+  const documentsDirUrl = new URL('../crates/server/src/routes/documents/', import.meta.url);
+  const documentParts = [await readFile(new URL('../crates/server/src/routes/documents.rs', import.meta.url), 'utf8')];
+  for (const name of (await readdir(documentsDirUrl)).filter(f => f.endsWith('.rs') && f !== 'tests.rs').sort()) {
+    documentParts.push(await readFile(new URL(name, documentsDirUrl), 'utf8'));
+  }
+  const documentRoute = documentParts.join('\n');
   const generalProjection = documentRoute.match(/\(d\.patient_id IS NULL AND d\.lead_id IS NULL AND d\.order_id IS NULL[\s\S]*?AS general_provider_document/)[0];
   for (let n = 800; n < 808; n++) await db.query('INSERT INTO documents (id) VALUES ($1)', [id(n)]);
   for (let n = 800; n < 807; n++) await db.query('INSERT INTO provider_document_links VALUES ($1,$2)', [id(n),id(2)]);
@@ -141,7 +146,7 @@ try {
   }
   const hotelAccess = (await db.query(`SELECT d.id, ${generalProjection}, ${hotelProjection} FROM documents d ORDER BY d.id`)).rows;
   assert.deepEqual(hotelAccess.filter(row => row.general_provider_document && row.hotel_provider_link).map(row => row.id), [id(800)]);
-  const uploadRoute = await readFile(new URL('../crates/server/src/routes/provider_documents.rs', import.meta.url), 'utf8');
+  const uploadRoute = await readFile(new URL('../crates/mod-clinical/src/provider_documents.rs', import.meta.url), 'utf8');
   const uploadProviderSql = uploadRoute.match(/"(SELECT provider\.name,[\s\S]*?provider\.id = \$1)"/)[1];
   for (const [provider, expected] of [[7010,true],[7012,false],[7013,false]]) {
     assert.equal((await db.query(uploadProviderSql, [id(provider)])).rows[0].is_hotel, expected);
@@ -150,12 +155,12 @@ try {
   await db.exec("ALTER TABLE providers ADD COLUMN taxonomy_attributes jsonb DEFAULT '{}'::jsonb, ADD COLUMN updated_at timestamptz DEFAULT now()");
   await db.query('UPDATE providers SET taxonomy_attributes=$2::jsonb WHERE id=$1', [id(7010),JSON.stringify({ stars: 4, has_contract: true })]);
   const beforeStays = JSON.stringify(await query('2026-03-01','2026-04-30'));
-  const termsSql = await readFile(new URL('../crates/server/src/routes/hotel_breakfast_terms_update.sql', import.meta.url), 'utf8');
+  const termsSql = await readFile(new URL('../crates/mod-analytics/src/hotel_breakfast_terms_update.sql', import.meta.url), 'utf8');
   const savedTerms = { mode: 'extra', price_per_person: '12.50', currency: 'EUR', notes: 'Per person', updated_by: id(1) };
   assert.equal((await db.query(termsSql, [id(7010), JSON.stringify(savedTerms)])).rows.length,1);
   const attributes = (await db.query('SELECT taxonomy_attributes FROM providers WHERE id=$1', [id(7010)])).rows[0].taxonomy_attributes;
   assert.deepEqual(attributes, { stars: 4, has_contract: true, hotel_breakfast_terms: savedTerms });
-  const termsRoute = await readFile(new URL('../crates/server/src/routes/hotel_breakfast_terms.rs', import.meta.url), 'utf8');
+  const termsRoute = await readFile(new URL('../crates/mod-analytics/src/hotel_breakfast_terms.rs', import.meta.url), 'utf8');
   const termsReadSql = termsRoute.match(/r#"([\s\S]*?)"#/)[1];
   assert.deepEqual(Object.values((await db.query(termsReadSql, [id(7010)])).rows[0])[0], savedTerms);
   for (const provider of [7012,7013]) assert.equal((await db.query(termsSql, [id(provider),JSON.stringify(savedTerms)])).rows.length,0);

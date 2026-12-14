@@ -5,14 +5,6 @@ function amount(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/**
- * Concierge services of an order with a sale price (owner 2026-11-12,
- * decision 7). A service billed by an issued invoice line of the order
- * (`invoiced`, screens QA 2026-11-12 F-C8) is counted exactly in the order
- * revenue. Every other one is information only: billed by hand without an
- * invoice line, or not billed yet (it may also be an order line). The
- * salaried concierge adds no cost.
- */
 export type OrderConciergeSaleService = {
   id: string;
   title: string;
@@ -20,9 +12,7 @@ export type OrderConciergeSaleService = {
   status: string;
   billing_status: string;
   billed: boolean;
-  /** Billed by an issued invoice line of the order: counted in the revenue. */
   invoiced?: boolean;
-  /** Net revenue of that invoice line after credit notes. */
   invoiced_net?: string | null;
   currency: string;
   currency_matches_order: boolean;
@@ -33,9 +23,7 @@ export type OrderConciergeSaleService = {
 };
 
 export type OrderConciergeSales = {
-  /** Whether `billed_total`/`unbilled_total` are in the totals: never. */
   counted_in_totals: boolean;
-  /** Net revenue of the invoice lines that bill a service: in the totals. */
   invoiced_total?: string;
   billed_total: string;
   unbilled_total: string;
@@ -51,10 +39,8 @@ export type ConciergeSalesRow = {
   currency: string;
   state: string;
   billed: boolean;
-  /** Counted in the order revenue through its invoice line. */
   invoiced: boolean;
   outsideTotals: boolean;
-  /** The service on the Services page. */
   href: string;
 };
 
@@ -62,9 +48,7 @@ export type ConciergeSalesView = {
   invoicedTotal: number;
   unbilledTotal: number;
   billedTotal: number;
-  /** One line under «Ещё не выставлено счётом». */
   summary: string;
-  /** Which amounts are in the order totals and which are not. */
   note: string;
   rows: ConciergeSalesRow[];
 };
@@ -78,10 +62,6 @@ function stateLabel(service: OrderConciergeSaleService, de: boolean): string {
   return de ? "Noch nicht berechnet" : "Ещё не выставлено";
 }
 
-/**
- * The view of the concierge sale prices, or `null` when the order has no
- * concierge service with a sale price (nothing to show).
- */
 export function conciergeSalesView(
   sales: OrderConciergeSales | null | undefined,
   formatMoney: (value: unknown, currency: string) => string,
@@ -96,9 +76,6 @@ export function conciergeSalesView(
   const invoiced = formatMoney(sales.invoiced_total ?? 0, orderCurrency);
   const unbilled = formatMoney(sales.unbilled_total, orderCurrency);
   const billed = formatMoney(sales.billed_total, orderCurrency);
-  // Issued invoice, not yet in an issued invoice (a draft included) and
-  // marked billed by hand are three different things (release QA 2026-11-13,
-  // F-B5: «в счетах 180» next to «выставлено 0,00» read as a contradiction).
   const parts: string[] = [];
   if (invoicedTotal > 0) {
     parts.push(de ? `in ausgestellten Rechnungen ${invoiced} (im Erlös)` : `в выпущенных счетах ${invoiced} (учтено в доходе)`);

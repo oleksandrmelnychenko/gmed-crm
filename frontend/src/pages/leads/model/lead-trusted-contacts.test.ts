@@ -36,7 +36,6 @@ describe("the relation of a trusted contact", () => {
     expect(guardianRelationOptionLabel("mother", de)).toBe("Mutter (Elternteil)");
     expect(guardianRelationOptionLabel("guardian", ru)).toBe("Опекун по решению суда (не родитель)");
     expect(guardianRelationOptionLabel("guardian", de)).toBe("Vormund, vom Gericht bestellt (kein Elternteil)");
-    // An adult is represented by a Betreuer, never by the parents.
     expect(guardianRelationOptionLabel("guardian", de, false)).toBe("Betreuer/in, vom Gericht bestellt");
     expect(guardianRelationOptionLabel("father", ru, false)).toBe("Отец");
     expect(guardianRelationOptionLabel("spouse", ru, false)).toBe("Супруг / супруга");
@@ -73,7 +72,6 @@ describe("the relation of a trusted contact", () => {
     for (const relation of ["Elternteil", "Vormund", "мама", "папа", "родитель", "опекун", "Stiefvater"]) {
       expect(isParentOrGuardianRelation(relation)).toBe(true);
     }
-    // The server's order: a spouse, a child or a sibling first.
     for (const relation of ["Ehepartner", "Tochter", "Bruder", "Tante", "Betreuer"]) {
       expect(isParentOrGuardianRelation(relation)).toBe(false);
     }
@@ -102,10 +100,8 @@ const anna = contact({ id: ANNA_ID, name: "Anna Muster", email: "anna.muster@exa
 const ben = contact({ id: BEN_ID, name: "Ben Muster", email: "ben.muster@example.com" });
 const aunt = contact({ id: MIA_ID, name: "Mia Muster", relation: "relative" });
 
-/** What the wizard loaded: the contacts as the server stores them. */
 const stored = (...contacts: TrustedContactDraft[]) => trustedContactsPayload(contacts);
 
-/** The rest of a wizard save; the contacts are decided separately. */
 const update = { email: "child@example.com", trusted_contacts: ["placeholder of the wizard"], wizard_state: { step: "documents" } };
 
 describe("a contact as the server takes it", () => {
@@ -137,11 +133,9 @@ describe("what the server stores of a loaded draft", () => {
   });
 
   it("leaves out a contact whose id was made in the browser, so the next save writes it", () => {
-    // Read from the older single-contact fields: nothing stored in the array.
     expect(storedTrustedContactDrafts([], [anna])).toEqual([]);
     expect(storedTrustedContactDrafts(null, [anna])).toEqual([]);
     expect(storedTrustedContactDrafts(undefined, [anna])).toEqual([]);
-    // Stored without an id: the draft gave it one.
     expect(storedTrustedContactDrafts([{ id: ANNA_ID }, { id: null }, {}], [anna, ben])).toEqual([anna]);
   });
 });
@@ -181,11 +175,8 @@ describe("a wizard save and the trusted contacts", () => {
   });
 
   it("keeps a second parent the cabinet created out of reach of an older wizard tab", () => {
-    // The tab was opened when the mother was the only contact. Meanwhile she
-    // added the father in the cabinet; this tab does not know him.
     const openedWith = stored(anna);
     const staleDraft = [anna];
-    // Any later save of the tab (another field changed) leaves the contacts alone.
     const save = leadUpdateWithChangedContacts({ ...update, email: "new@example.com" }, staleDraft, openedWith);
     expect(save.contacts).toBeNull();
     expect(save.body).not.toHaveProperty("trusted_contacts");
@@ -199,8 +190,6 @@ describe("a wizard save and the trusted contacts", () => {
       email: "child@example.com",
       wizard_state: { step: "documents" },
       trusted_contacts: stored(anna, aunt),
-      // The list the wizard loaded: what staff left as loaded keeps the
-      // server's value (a parent's change in the cabinet since the load).
       trusted_contacts_base: stored(anna),
     });
     const edited = leadUpdateWithChangedContacts(update, [{ ...anna, phone: "+49 30 100001" }], stored(anna));
@@ -219,14 +208,10 @@ describe("a wizard save and the trusted contacts", () => {
   it("compares with the list of its own last save, so nothing is repeated and nothing is lost", () => {
     const first = leadUpdateWithChangedContacts(update, [anna, aunt], stored(anna));
     expect(first.contacts).toEqual(stored(anna, aunt));
-    // What the server has now is the list of that save.
     const afterFirst = first.contacts ?? [];
-    // A second save of the same draft (another field changed) does not repeat the contacts.
     const repeated = leadUpdateWithChangedContacts(update, [anna, aunt], afterFirst);
     expect(repeated.contacts).toBeNull();
     expect(repeated.body).not.toHaveProperty("trusted_contacts");
-    // Staff remove the aunt again: back to the list the tab was opened with,
-    // but a change against what the server has by now.
     const removedAgain = leadUpdateWithChangedContacts(update, [anna], afterFirst);
     expect(removedAgain.contacts).toEqual(stored(anna));
   });
@@ -251,15 +236,12 @@ describe("taking a change of the cabinet into an open wizard", () => {
   it("keeps what staff edited, added or removed since the load", () => {
     const edited = { ...anna, phone: "+49 30 100001" };
     const corrected = { ...anna, name: "Anna Maria Muster" };
-    // Staff edited the mother, added the aunt and removed nobody; the cabinet corrected the mother and added the father.
     expect(mergeTrustedContacts([edited, aunt], stored(anna), [corrected, ben])).toEqual([edited, ben, aunt]);
-    // Staff removed the father: he stays removed here although the server still has him.
     expect(mergeTrustedContacts([anna], stored(anna, ben), [anna, ben])).toEqual([anna]);
   });
 
   it("drops a contact that is gone on the server and untouched here", () => {
     expect(mergeTrustedContacts([anna, ben], stored(anna, ben), [anna])).toEqual([anna]);
-    // One staff edited meanwhile stays, to be saved again.
     const edited = { ...ben, phone: "+49 30 100002" };
     expect(mergeTrustedContacts([anna, edited], stored(anna, ben), [anna])).toEqual([anna, edited]);
   });
@@ -272,9 +254,7 @@ describe("taking a change of the cabinet into an open wizard", () => {
   it("leaves the save alone when only the cabinet changed something", () => {
     const fresh = [{ ...anna, name: "Anna Maria Muster" }, ben];
     const merged = mergeTrustedContacts([anna], stored(anna), fresh);
-    // After the merge the fresh contacts are what the server stores.
     expect(leadUpdateWithChangedContacts(update, merged, stored(...fresh)).contacts).toBeNull();
-    // With a staff edit on top the list goes out, the father included.
     const withEdit = mergeTrustedContacts([{ ...anna, phone: "+49 30 100001" }], stored(anna), fresh);
     expect(leadUpdateWithChangedContacts(update, withEdit, stored(...fresh)).contacts).toEqual(
       stored({ ...anna, phone: "+49 30 100001" }, ben),
@@ -302,7 +282,6 @@ describe("a parent or representative entered by staff", () => {
     expect(representativeMinorOnSave(person("representative", "2010-01-01"), undefined, today)).toBe(true);
     expect(representativeMinorOnSave(person("Vormund", "2010-01-01"), person("Vormund", "2011-01-01"), today)).toBe(true);
     expect(representativeMinorOnSave(person("father", "2008-10-24"), undefined, today)).toBe(false);
-    // A sibling may be a child; an unchanged stored parent keeps saving.
     expect(representativeMinorOnSave(person("relative", "2015-03-02"), undefined, today)).toBe(false);
     expect(representativeMinorOnSave(person("mother", "2015-03-02"), person("mother", "2015-03-02"), today)).toBe(false);
     expect(representativeMinorOnSave(person("mother", "2015-03-02"), person("relative", "2015-03-02"), today)).toBe(true);
@@ -327,7 +306,6 @@ describe("the address a representative stated in the cabinet", () => {
 
 describe("whether an e-mail address is judged by its domain on save", () => {
   it("judges only an address new or changed in this edit, as the server does", () => {
-    // QA 2026-10-24, B-1a: a stored parent address rated "no_mail" blocked the phone change.
     expect(emailChangedOnSave("anna@dead.example", "anna@dead.example")).toBe(false);
     expect(emailChangedOnSave("  Anna@Dead.example ", "anna@dead.example")).toBe(false);
     expect(emailChangedOnSave("anna@dead.example", null)).toBe(true);
@@ -512,7 +490,6 @@ describe("repeat intake parents (QA 2026-11-11, F2)", () => {
       .toBe("rel-mother");
     expect(duplicateTrustedContact({ id: "new", relatedPatientId: "", name: "Petra Muster", birthDate: "1986-08-13" }, parents)).toBeNull();
     expect(duplicateTrustedContact({ id: "new", relatedPatientId: "p-1", name: "Iwan", birthDate: "" }, parents)?.id).toBe("rel-father");
-    // Editing the stored entry itself is no duplicate.
     expect(duplicateTrustedContact({ id: "rel-mother", relatedPatientId: "", name: "Petra Muster", birthDate: "1986-08-12" }, parents)).toBeNull();
   });
 });

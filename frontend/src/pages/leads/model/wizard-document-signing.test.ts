@@ -13,7 +13,6 @@ import {
   versionsSameForm,
 } from "./wizard-document-signing";
 
-// DEV 2026-10-24: after a network error "Создать документ" made a second v1.
 describe("a failed document generation", () => {
   const refusal = (status: number, code: string) => new ApiRequestError("x", { status, code, body: { code } });
   const ru = (text: string) => text;
@@ -22,7 +21,6 @@ describe("a failed document generation", () => {
     expect(shouldReloadDocumentsAfterGenerationError(new ApiRequestError("x", {}))).toBe(true);
     expect(shouldReloadDocumentsAfterGenerationError(refusal(502, "bad_gateway"))).toBe(true);
     expect(shouldReloadDocumentsAfterGenerationError(refusal(409, "document_version_exists"))).toBe(true);
-    // A refusal before anything was stored: nothing to reload.
     expect(shouldReloadDocumentsAfterGenerationError(refusal(422, "minor_consent_form_required"))).toBe(false);
     expect(shouldReloadDocumentsAfterGenerationError(refusal(409, "lead_request_not_sent"))).toBe(false);
   });
@@ -57,9 +55,6 @@ describe("the consent form the wizard creates (QA 2026-10-12, A2-06)", () => {
   });
 });
 
-
-// Owner decision 2026-10-12 (QA C2-14): the client's signature of the order
-// counts only with the signed order document, never by one click.
 describe("client signature of the single order", () => {
   const order = (id: string, created_at: string, extra: { signed_at?: string | null; is_latest_version?: boolean } = {}) => ({
     id, created_at, signed_at: null as string | null, is_latest_version: true, ...extra,
@@ -119,10 +114,8 @@ describe("electronic signing in the lead wizard", () => {
     expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "enhanced_due_diligence" })).toBe(true);
     expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "single_order" })).toBe(false);
     expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "confidentiality_release" })).toBe(false);
-    // The lead's patient form travels in the same invitation.
     expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "lead_self_disclosure" })).toBe(false);
     expect(canSignWizardDocument({ ...pdf, lead_id: "lead", patient_id: "patient", generated_template_id: "lead_self_disclosure" })).toBe(true);
-    // An existing patient still signs a new order on its own.
     expect(canSignWizardDocument({ ...pdf, lead_id: "lead", patient_id: "patient", generated_template_id: "single_order" })).toBe(true);
   });
   it("sends the generated adult privacy consent only inside the confidentiality package", () => {
@@ -143,8 +136,6 @@ describe("electronic signing in the lead wizard", () => {
   });
 });
 
-// Owner decision 2026-10-11: a generated consent, release or contract is
-// signed only with proof (scan of the signed copy or QES), never by one click.
 describe("signature proof", () => {
   it.each([
     ["privacy_consents", "dsgvo"],
@@ -157,12 +148,9 @@ describe("signature proof", () => {
   it.each([
     ["enhanced_due_diligence", "enhanced_due_diligence"],
     ["cost_coverage_declaration", "cost_coverage_declaration"],
-    // The patient form records no compliance kind; "other" does not open the one click.
     ["lead_self_disclosure", "other"],
     ["enhanced_due_diligence", "other"],
-    // The single order since the owner decision of 2026-10-12 (QA C2-14).
     ["single_order", "other"],
-    // The client's estimate and the payer's documents (QA 2026-10-31).
     ["order_cost_estimate", "other"],
     ["payer_self_disclosure", "other"],
     ["patient_payer_statement", "other"],
@@ -180,7 +168,6 @@ describe("signature proof", () => {
     expect(signatureNeedsProof({ generated_template_id: null, signed_at: null }, "identity")).toBe(false);
   });
 
-  // QA 2026-11-13 F-x7: the payer's GwG sheet needs the scan like the EDD sheet.
   it("asks for the scan of the payer's GwG sheet, not of the patient's", () => {
     const sheet = (bindings: Record<string, unknown>) => ({
       generated_template_id: "gwg_identification",
@@ -214,7 +201,6 @@ describe("client uploads are never a form version", () => {
   it("replaces only a generated version of the same form", () => {
     expect(isReplaceableFormVersion({ generated_template_id: "privacy_consents" }, "privacy_consents")).toBe(true);
     expect(isReplaceableFormVersion({ generated_template_id: "consent_data_release_child" }, "privacy_consents")).toBe(true);
-    // An uploaded scan or file has no template: the server refuses to replace it.
     expect(isReplaceableFormVersion({ generated_template_id: null }, "privacy_consents")).toBe(false);
     expect(isReplaceableFormVersion({ generated_template_id: "" }, "privacy_consents")).toBe(false);
     expect(isReplaceableFormVersion({ generated_template_id: "privacy_information" }, "privacy_consents")).toBe(false);

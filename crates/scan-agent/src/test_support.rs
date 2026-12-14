@@ -1,6 +1,3 @@
-//! A tiny HTTP/1.1 server for tests: stands in for the scanner (eSCL) and
-//! for the GMED API. One request per connection (`Connection: close`).
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -15,7 +12,6 @@ pub struct MockRequest {
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    /// How many earlier requests had the same method and path.
     pub seen: usize,
 }
 
@@ -180,7 +176,6 @@ fn write_reply(mut stream: TcpStream, reply: MockReply) {
     let _ = stream.flush();
 }
 
-/// A fresh, empty directory under the system temp directory.
 pub fn temp_dir(label: &str) -> PathBuf {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(

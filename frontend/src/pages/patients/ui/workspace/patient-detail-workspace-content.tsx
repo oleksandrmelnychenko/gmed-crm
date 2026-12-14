@@ -356,7 +356,6 @@ type PatientDetailWorkspaceContentProps = {
   onOpenAppointment: (appointmentId: string) => void;
   onOpenInvoice: (invoiceId: string) => void;
   onOpenOrder: (orderId: string) => void;
-  /** Relations tab: a relation without an own record becomes a lead prefilled from it. */
   onNewRequestForPerson?: (relation: RelationItem) => void;
   onOpenPatient: (patientId: string) => void;
   onOpenProfileEditor: (focus?: ProfileEditorFocus) => void;
@@ -372,7 +371,6 @@ type PatientDetailWorkspaceContentProps = {
   onTimelineRangeFilterChange: (value: PatientTimelineRangeFilter) => void;
   onTimelineSearchChange: (value: string) => void;
   onTimelineSourceFilterChange: (value: string) => void;
-  /** Absent when the viewer may not change the patient status (server: CEO or PM, not a prospect, not restricted or anonymised). */
   onTogglePatientActivation?: () => Promise<void>;
   onWorkflowCompleteItem: (itemId: string) => void | Promise<void>;
   onWorkflowDueDateChange: (value: string) => void;
@@ -597,9 +595,6 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     workflowItemCount,
     workspaceTabs,
   } = props;
-  // Art. 18 DSGVO: a restricted patient gets no new appointments or orders and
-  // no clinical changes; the server refuses them with 423, the buttons are not
-  // offered.
   const processingRestricted =
     typeof detail.legal_status === "object" &&
     detail.legal_status !== null &&
@@ -654,8 +649,6 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     };
   }, [activeTab, accountRevision, canViewFinance, detail, id]);
 
-  // A paid advance not yet set off against an invoice: shown on its own next
-  // to the balance (owner 2026-11-14), with the way to the invoice that uses it.
   const availablePrepayment =
     accountStatement && accountStatement.patient_id === id
       ? Number(accountStatement.summary.available_prepayment ?? 0)
@@ -718,8 +711,6 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           setClinicalImports(Array.isArray(items) ? items : []);
         })
         .catch((error: unknown) => {
-          // Staff roles that need a patient assignment are refused until they
-          // are assigned; polling every few seconds would only repeat the 403.
           if (error instanceof ApiRequestError && error.status === 403) {
             window.clearInterval(timer);
           }
@@ -909,7 +900,6 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             {l("patients_repeat_intake")}
           </Button>
         ) : null}
-        {/* The server refuses the save on a restricted card (423): no form to fill in vain (X2 C7). */}
         {canEditPatientProfile && !processingRestricted ? (
           <Button size="sm" className="h-9 rounded-lg gap-1.5 px-3.5" onClick={() => onOpenProfileEditor()}>
             <SquarePen className="size-3.5" />
@@ -1047,8 +1037,6 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               t={t}
               tr={tr}
             />
-              {/* Fields from /admin/custom-fields (owner decision 2026-11-12); the server
-                  decides who reads and edits them, a restricted card is read only. */}
               {id ? (
                 <CustomFieldsSection
                   key={`custom-fields-${id}`}
@@ -1375,7 +1363,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             existingPatient={detail}
             onCreated={(leadId) => {
               setRepeatIntakeLeadId(leadId);
-              try { localStorage.removeItem(`gmed:repeat-intake:pending:${detail.id}`); } catch { /* Storage is optional. */ }
+              try { localStorage.removeItem(`gmed:repeat-intake:pending:${detail.id}`); } catch { void 0; }
             }}
             onOpenChange={(open) => {
               if (open) return;

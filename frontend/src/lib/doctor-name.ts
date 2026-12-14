@@ -5,13 +5,6 @@ function salutationToken(token: string): string {
   return DOCTOR_SALUTATIONS.find((salutation) => salutation.toLowerCase() === lower) ?? "";
 }
 
-/**
- * German order for a doctor's name: salutation first, then the academic title,
- * then the name — «Herr Dr. Thomas Platzer», «Frau Prof. Dr. Anna Weber».
- * The salutation is usually stored at the start of the name («Herr Thomas
- * Platzer»), so a plain `[title, name].join(" ")` gives «Dr. Herr …».
- * A salutation found in the title is moved to the front too, and never doubled.
- */
 export function doctorNameWithTitle(
   title: string | null | undefined,
   name: string | null | undefined,

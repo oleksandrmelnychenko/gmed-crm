@@ -9,7 +9,6 @@ import { filterLeadsByPeriod, leadListPeriodFromSearchParams } from "@/pages/lea
 import { buildInvoicesPath, DEFAULT_FILTERS, parseCreatedWithinDays } from "@/pages/invoices/model/invoice-model";
 import { leadAccountText } from "@/pages/patient-lead/lead-shell-text";
 
-// Shell and role homes, system QA B of 2026-11-12.
 describe("record pages (S3-2)", () => {
   it("reads a missing, malformed or refused record alike, translated", () => {
     for (const status of [400, 403, 404]) {
@@ -29,7 +28,6 @@ describe("unknown addresses (S3-3)", () => {
     for (const path of ["/", "/patients", "/patients/abc", "/admin/users", "/request", "/subscriptions", "/notifications"]) {
       expect(isKnownAppPath(path)).toBe(true);
     }
-    // A forbidden section stays forbidden (and leads home).
     expect(canAccessStaffRoute("sales", "/patients")).toBe(false);
   });
 

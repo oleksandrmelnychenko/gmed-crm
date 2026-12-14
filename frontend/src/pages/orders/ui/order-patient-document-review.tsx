@@ -39,18 +39,11 @@ export function OrderExistingContractsTable({ contracts, selectedId, lang, busy,
     emptyState={<p className="p-4 text-xs text-muted-foreground">{tx("Сохранённых договоров нет. Создайте рамочный договор на этапе «Договор».", "Keine gespeicherten Verträge. Erstellen Sie im Schritt „Vertrag“ einen Rahmenvertrag.")}</p>} />;
 }
 
-/** A check of the current request itself (consents, documents) rather than of the patient card. */
 export type RequestReviewRow = { key: string; label: string; ready: boolean; status: string; detail: string; action?: { label: string; onClick: () => void } };
 type ReviewRow = RequestReviewRow;
 export function OrderPatientDocumentReview({ readiness, documents, dateTo, lang, busy, requestRows = [], compact = false, renewedPassportExpiry = null, onRefresh, onOpenDocuments, onSaveExpiry }: {
   readiness: PatientOrderRecheck; documents: DocumentItem[]; dateTo: string | null; lang: Lang; busy: boolean; requestRows?: RequestReviewRow[];
-  /**
-   * The validity of the new identity document staff verified in the open
-   * request (YYYY-MM-DD); the card takes it over only at the conversion, so
-   * the row shows the later date (QA final-B F-B7).
-   */
   renewedPassportExpiry?: string | null;
-  /** For a narrow sheet: the details go under the status instead of into their own column. */
   compact?: boolean;
   onRefresh: () => void; onOpenDocuments: () => void; onSaveExpiry: (expiry: string) => Promise<boolean | undefined>;
 }) {
@@ -60,13 +53,10 @@ export function OrderPatientDocumentReview({ readiness, documents, dateTo, lang,
   const [expiry, setExpiry] = useState("");
   const passportExpiry = laterPassportExpiry(readiness.passport_expiry, renewedPassportExpiry);
   const passportStatus = passportReviewStatus(passportExpiry, dateTo);
-  // Status and details of the document rows come from the same source: the
-  // card's flags where they are set, the documents in hand where they lag.
   const evidence = documentCheckEvidence(readiness, documents);
   const { consentDate, releaseDate, identity, missingDocuments } = evidence;
   const outstanding = readiness.debt_management?.outstanding_balance ?? readiness.outstanding_balance;
   const rows: ReviewRow[] = [
-    // Process mapping 2B: the debt check comes before a new order. Debt never blocks by itself; it is shown for attention.
     { key: "debt", label: tx("Задолженность", "Forderungen"), ready: !readiness.debt_hold,
       status: readiness.debt_hold ? tx("Сценарий работы с задолженностью — согласуйте с бухгалтерией", "Forderungsmanagement – mit der Buchhaltung abstimmen")
         : readiness.overdue_invoice_count > 0 ? tx("Есть просроченные счета", "Überfällige Rechnungen vorhanden") : tx("Задолженности нет", "Keine offenen Forderungen"),
@@ -82,10 +72,8 @@ export function OrderPatientDocumentReview({ readiness, documents, dateTo, lang,
         status: DOCUMENT_CHECK_STATUS_LABELS[status][language],
         detail: key === "compliance_ready" && consentDate ? `${tx("Согласие подписано", "Einwilligung unterzeichnet")}: ${formatIntakeDate(consentDate)}`
           : key === "confidentiality_release_ready" && releaseDate ? `${tx("Подписано", "Unterzeichnet")}: ${formatIntakeDate(releaseDate)}`
-          // The passport already on file is named, so nobody uploads it a second time.
           : key === "identity_ready" && identity?.verifiedAt ? `${tx("Проверен", "Geprüft")}: ${formatIntakeDate(identity.verifiedAt)}${identity.name ? ` · ${identity.name}` : ""}`
           : key === "identity_ready" && identity ? `${tx("Файл есть, ждёт подтверждения", "Datei vorhanden, Bestätigung offen")}${identity.name ? `: ${identity.name}` : ""}`
-          // The count leaves out the documents already in hand, like the rows above it.
           : key === "document_pack_ready" && missingDocuments.length > 0 ? `${tx("Не хватает документов", "Fehlende Dokumente")}: ${missingDocuments.length}` : "—",
       };
     }),
@@ -104,8 +92,6 @@ export function OrderPatientDocumentReview({ readiness, documents, dateTo, lang,
     accessory={<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onRefresh}><RefreshCw className="size-3.5" />{tx("Проверить снова", "Erneut prüfen")}</Button>}>
     <DataTable rows={rows} columns={columns} rowId={row => row.key} density="compact" rowHeightOverrides={{ compact: compact ? 68 : 44 }} mobilePrimaryColumnId="document" className={tableClass}
       rowActionsWidth={compact ? 200 : 210} rowActions={row => row.action ? <Button type="button" size="sm" variant={row.ready ? "outline" : "default"} disabled={busy} onClick={row.action.onClick}>{row.action.label}</Button> : row.key.startsWith("request:") ? null : row.key === "debt" ? null : row.key === "passport" ? <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setExpiry(readiness.passport_expiry ?? ""); setEditing(true); }}>{tx("Обновить срок", "Gültigkeit ändern")}</Button> : <Button type="button" size="sm" variant={row.ready ? "outline" : "default"} disabled={busy} onClick={onOpenDocuments}><Eye className="size-3.5" />{tx("Посмотреть документы", "Dokumente ansehen")}</Button>} />
-    {/* The date field itself is the group named "Паспорт действителен до"; a second
-        group with the same name around it would be announced twice. */}
     {editing ? <div className="space-y-3 border-t p-3 sm:p-4">
       <Field label={tx("Паспорт действителен до", "Reisepass gültig bis")}><Input aria-label={tx("Паспорт действителен до", "Reisepass gültig bis")} type="date" value={expiry} onChange={event => setExpiry(event.target.value)} className="max-w-xs" /></Field>
       <div className="flex flex-wrap gap-2"><Button type="button" size="sm" disabled={busy || !expiry || expiry === readiness.passport_expiry} onClick={() => { void onSaveExpiry(expiry).then(saved => { if (saved) setEditing(false); }); }}>{tx("Сохранить срок в карточке пациента", "Gültigkeit in Patientenakte speichern")}</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing(false)}>{tx("Отмена", "Abbrechen")}</Button></div>

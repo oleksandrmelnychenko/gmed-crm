@@ -1,7 +1,3 @@
-//! GMED API client: sign-in (password plus authenticator code or admin
-//! approval), refresh-token rotation and uploads into the document intake
-//! queue or the personnel-file intake.
-
 use std::fmt;
 use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
@@ -17,17 +13,12 @@ use serde_json::{Value, json};
 
 use crate::config::{Paths, Session};
 
-/// The server's `MAX_FILE_SIZE` for document uploads.
 pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
-/// Refresh the access token this long before it expires.
 const REFRESH_MARGIN_SECONDS: i64 = 60;
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// Slower than the refill of the server's sign-in request budget.
 const APPROVAL_POLL_INTERVAL: Duration = Duration::from_secs(7);
 const TOTP_ATTEMPTS: usize = 3;
 
-/// `https://gmed.example.de` (or `.../api/v1`) to the API root with a
-/// trailing slash. Plain HTTP is only accepted for a local development host.
 pub fn api_base(server: &str) -> Result<Url> {
     let trimmed = server.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -58,13 +49,10 @@ pub fn api_base(server: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// Loopback only: `*.localhost` names resolve to the local machine, while
-/// other names (even reserved ones like `.test`) may point into a network.
 fn is_local_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") || host.ends_with(".localhost")
 }
 
-/// The local refusal for a document above GMED's upload limit.
 pub fn too_large(file_name: &str, size: u64) -> ApiError {
     ApiError {
         status: StatusCode::PAYLOAD_TOO_LARGE,
@@ -75,8 +63,6 @@ pub fn too_large(file_name: &str, size: u64) -> ApiError {
     }
 }
 
-/// Upload bytes shared between request attempts (a retry after a token
-/// refresh) without copying them.
 #[derive(Clone)]
 struct SharedBytes(Arc<Vec<u8>>);
 
@@ -86,7 +72,6 @@ impl AsRef<[u8]> for SharedBytes {
     }
 }
 
-/// An answer from GMED other than success.
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
@@ -107,8 +92,6 @@ impl fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 impl ApiError {
-    /// GMED refused the file itself (type, size, content): sending the same
-    /// file again cannot succeed.
     pub fn rejects_file(&self) -> bool {
         matches!(self.status.as_u16(), 400 | 413 | 415 | 422)
     }
@@ -143,7 +126,6 @@ struct TokenReply {
     status: Option<String>,
     challenge_id: Option<String>,
     pending_id: Option<String>,
-    /// Redeems the approved sign-in; sent back only as a bearer header.
     poll_secret: Option<String>,
     access_token: Option<String>,
     refresh_token: Option<String>,
@@ -169,11 +151,8 @@ impl TokenReply {
     }
 }
 
-/// Operator interaction during sign-in.
 pub trait LoginPrompt {
-    /// The current code of the user's authenticator app.
     fn totp_code(&mut self, retry: bool) -> Result<String>;
-    /// Called once when the account needs an administrator's approval.
     fn waiting_for_approval(&mut self);
 }
 
@@ -185,26 +164,19 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Roles the server lets add documents to the intake queue.
     pub fn can_use_intake(&self) -> bool {
         matches!(self.role.as_str(), "ceo" | "patient_manager")
     }
 }
 
-/// Which GMED intake receives the uploads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Destination {
-    /// The document intake queue (`documents/upload`, `manual_intake`).
     #[default]
     Documents,
-    /// The personnel-file intake (`personnel/intake`): payroll and HR papers
-    /// that the CEO files into an employee's Personalakte. The scan account
-    /// can submit but not read them back.
     Personnel,
 }
 
 impl Destination {
-    /// How the destination is named in messages.
     pub fn label(self) -> &'static str {
         match self {
             Destination::Documents => "the GMED intake queue",
@@ -215,8 +187,6 @@ impl Destination {
 
 static DEFAULT_DESTINATION: OnceLock<Destination> = OnceLock::new();
 
-/// Sets the destination every [`Gmed`] client of this process uses (the
-/// `--personnel` switch). Only the first call counts.
 pub fn set_default_destination(destination: Destination) {
     let _ = DEFAULT_DESTINATION.set(destination);
 }
@@ -225,7 +195,6 @@ pub struct IntakeUpload {
     pub file_name: String,
     pub mime: String,
     pub bytes: Vec<u8>,
-    /// Document title; GMED uses the file name when absent.
     pub title: Option<String>,
     pub notes: Option<String>,
 }
@@ -265,7 +234,6 @@ impl Gmed {
         })
     }
 
-    /// The same client filing into another intake.
     pub fn with_destination(mut self, destination: Destination) -> Self {
         self.destination = destination;
         self
@@ -279,8 +247,6 @@ impl Gmed {
         &self.paths
     }
 
-    /// Sign in and store the session. A session that must change its
-    /// password first is closed again: it could not upload anything.
     pub fn login(
         &self,
         server: &str,
@@ -314,7 +280,6 @@ impl Gmed {
                 .ok_or_else(|| anyhow!("GMED asked for a code without a challenge"))?;
             reply = self.complete_totp(&base, &challenge_id, prompt)?;
         }
-        // An account with admin approval waits for it after the code as well.
         if reply.status.as_deref() == Some("mfa_pending") {
             let pending_id = reply
                 .pending_id
@@ -386,8 +351,6 @@ impl Gmed {
                 .bearer_auth(poll_secret)
                 .send()
                 .context("cannot reach GMED")?;
-            // The sign-in endpoints share a tight request budget: a refused
-            // poll is not an answer, the next one asks again.
             if response.status() != StatusCode::TOO_MANY_REQUESTS {
                 let reply: TokenReply = check(response)?
                     .json()
@@ -405,13 +368,10 @@ impl Gmed {
         }
     }
 
-    /// End the stored session on the server and forget it locally.
     pub fn logout(&self) -> Result<bool> {
         if self.paths.load_session()?.is_none() {
             return Ok(false);
         }
-        // Best effort: the local session is forgotten even when GMED is
-        // unreachable or the session has already ended there.
         let _ = self.authorized(|http, base, token| {
             http.post(base.join("auth/logout")?)
                 .bearer_auth(token)
@@ -440,10 +400,6 @@ impl Gmed {
         })
     }
 
-    /// File a document into the intake queue: status `draft`, no patient,
-    /// origin `manual_intake`; staff link and classify it during review.
-    /// With [`Destination::Personnel`] the file goes to the personnel-file
-    /// intake instead (title and notes are not sent there).
     pub fn upload_intake(&self, upload: IntakeUpload) -> Result<UploadedDocument> {
         if upload.bytes.len() > MAX_UPLOAD_BYTES {
             return Err(too_large(&upload.file_name, upload.bytes.len() as u64).into());
@@ -499,8 +455,6 @@ impl Gmed {
         Ok(UploadedDocument { id: id.to_string() })
     }
 
-    /// Run a request with a valid access token, refreshing it before it
-    /// expires and once more if GMED answers 401.
     fn authorized(
         &self,
         send: impl Fn(&Client, &Url, &str) -> Result<Response>,
@@ -523,9 +477,6 @@ impl Gmed {
             .with_context(|| format!("cannot reach GMED at {base}"))
     }
 
-    /// Exchange the refresh token under the session lock. Another process
-    /// may have refreshed meanwhile; its fresh token is reused instead of
-    /// spending the (already rotated) refresh token a second time.
     fn refresh(&self, stale_access_token: &str) -> Result<Session> {
         let _lock = self.paths.lock_session()?;
         let session = self
@@ -844,10 +795,8 @@ mod tests {
 
     #[test]
     fn a_refresh_done_by_another_process_is_reused() {
-        // Any request (a second spend of the rotated refresh token) fails.
         let server = MockServer::start(|_| MockReply::status(500));
         let paths = Paths::at(temp_dir("refresh-race"));
-        // Another gmed-scan process already rotated the tokens.
         paths
             .save_session(&Session {
                 server: server.url(),

@@ -1,12 +1,5 @@
 import { formatAppDate } from "@/lib/app-time-zone";
 
-/**
- * Warnings, never refusals, for dates of an order that are probably typos
- * (QA T2-12): a programme that already ended, a prepayment already due, a
- * visit in the past or outside the order's period. `today` is the Berlin
- * calendar date ("YYYY-MM-DD", `appDateKey()`).
- */
-
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 function dateKey(value: string | null | undefined): string | null {
@@ -14,7 +7,6 @@ function dateKey(value: string | null | undefined): string | null {
   return DATE_KEY.test(key) ? key : null;
 }
 
-/** The order period ends before today. */
 export function orderPeriodPastWarning(
   period: { date_from?: string | null; date_to?: string | null },
   today: string,
@@ -28,7 +20,6 @@ export function orderPeriodPastWarning(
     : "Окончание программы уже в прошлом.";
 }
 
-/** The prepayment falls due before today. */
 export function prepaymentDuePastWarning(dueDate: string | null | undefined, today: string, lang: string): string | null {
   const due = dateKey(dueDate);
   if (!due || due >= today) return null;
@@ -37,7 +28,6 @@ export function prepaymentDuePastWarning(dueDate: string | null | undefined, tod
     : "Срок оплаты уже в прошлом.";
 }
 
-/** A visit before today, or outside the order's period when it has one. */
 export function appointmentDateWarning(
   date: string | null | undefined,
   period: { date_from?: string | null; date_to?: string | null },

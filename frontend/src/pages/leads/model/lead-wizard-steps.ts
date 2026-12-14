@@ -1,14 +1,6 @@
 import { PAYER_SECTION_ID, payerReadinessReasonFields, payerReadinessReasonLabels, PAYER_READINESS_REASON_CODES, type Tx } from "./lead-payer";
 import { PAYER_PAPER_PATH_ID } from "./lead-payer-paper";
 
-/**
- * The 5-step architecture of the redesigned staff Lead Wizard:
- * 1. `client`           — Person, legal representatives, portal access & identity docs, insurance
- * 2. `request`          — Concern, specialties, clinical intake, medical files & service wishes
- * 3. `payer_compliance` — Invoice recipient, payer (link/paper), payment route, risk, GwG & §15 AML
- * 4. `order_docs`       — Subtab `services` (period, work types, services, KV/prepayment) & `docs` (contract, consents, unified document pack)
- * 5. `signing_release`  — Signing tracker (Client → Payer → GMED), packages, readiness blockers & conversion
- */
 export type WizardStepId =
   | "client"
   | "request"
@@ -44,10 +36,6 @@ export const WIZARD_STEPS: readonly WizardStepDefinition[] = [
   },
 ] as const;
 
-/**
- * Maps any persisted `wizard_state.step` (including legacy 7-step IDs) to the
- * 5-step model so existing drafts reopen smoothly without losing position.
- */
 export function normalizeWizardStep(raw: unknown): WizardStepId {
   if (typeof raw !== "string") return "client";
   switch (raw) {
@@ -73,10 +61,6 @@ export function normalizeWizardStep(raw: unknown): WizardStepId {
   }
 }
 
-/**
- * Maps a persisted legacy or current step to the initial Step 4 subtab when
- * resuming directly on `order_docs`.
- */
 export function initialOrderDocsSubtab(rawStep: unknown, rawSubtab?: unknown): OrderDocsSubtab {
   if (rawSubtab === "services" || rawSubtab === "docs") return rawSubtab;
   if (rawStep === "order") return "services";
@@ -91,7 +75,6 @@ export function wizardStepLabel(id: WizardStepId, tx: Tx, repeatIntake = false):
   return tx(def.ru, def.de);
 }
 
-/** Shared DOM anchor IDs used by validation jumps and readiness blockers. */
 export const WIZARD_ANCHOR_IDS = {
   serviceConcern: "lead-wizard-concern",
   serviceSpecialties: "lead-wizard-specialties",
@@ -139,9 +122,6 @@ const PAYER_SIGNING_REASONS: ReadonlySet<string> = new Set([
   "Cost assumption declaration is not signed",
 ]);
 
-/**
- * Exact target step for every server readiness blocking reason (42+ strings).
- */
 export function readinessReasonWizardStep(reason: string): WizardStepId {
   if (PAYER_SIGNING_REASONS.has(reason)) return "signing_release";
   if (reason in PAYER_READINESS_REASON_CODES) return "payer_compliance";
@@ -199,10 +179,6 @@ export function readinessReasonWizardStep(reason: string): WizardStepId {
   }
 }
 
-/**
- * When a readiness blocker jumps into Step 4 (`order_docs`), chooses whether it
- * lives in subtab `services` (4A) or `docs` (4B).
- */
 export function readinessReasonOrderSubtab(reason: string): OrderDocsSubtab | undefined {
   if (readinessReasonWizardStep(reason) !== "order_docs") return undefined;
   switch (reason) {
@@ -217,7 +193,6 @@ export function readinessReasonOrderSubtab(reason: string): OrderDocsSubtab | un
   }
 }
 
-/** Maps a server readiness reason to the DOM field/section ID to focus. */
 export function readinessReasonTargetFieldId(
   reason: string,
   draft: {
@@ -287,7 +262,6 @@ export function readinessReasonTargetFieldId(
   return fields[reason];
 }
 
-/** Convenience helper used by commercial readiness feedback. */
 export function isOrderOrSigningReason(reason: string): boolean {
   const target = readinessReasonWizardStep(reason);
   return target === "order_docs" || target === "signing_release";

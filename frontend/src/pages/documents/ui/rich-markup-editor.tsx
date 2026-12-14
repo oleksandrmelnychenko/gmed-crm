@@ -28,15 +28,6 @@ type ActiveState = { bold: boolean; heading: boolean; bullet: boolean; numbered:
 
 const INACTIVE: ActiveState = { bold: false, heading: false, bullet: false, numbered: false };
 
-/**
- * Visual editor for translation drafts. What the reviewer sees (bold,
- * headings, lists, paragraphs) is stored as the line markup the PDF renderer
- * reads, so the saved PDF looks like the editor.
- *
- * Built on contentEditable with the browser's editing commands instead of a
- * third-party editor: the markup is small and fixed, and the commands give
- * native undo, Ctrl+B and IME support.
- */
 export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, className }: Props) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastMarkup = useRef<string | null>(null);
@@ -44,8 +35,6 @@ export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, c
   const [active, setActive] = useState<ActiveState>(INACTIVE);
   const [focused, setFocused] = useState(false);
 
-  // External value changes (a machine draft, a loaded translation) replace the
-  // content; the editor's own edits come back through onChange unchanged.
   useEffect(() => {
     const element = editorRef.current;
     if (!element || value === lastMarkup.current) return;
@@ -132,8 +121,6 @@ export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, c
       title={label}
       aria-label={label}
       aria-pressed={pressed}
-      // Keep the selection in the editor on desktop mouse clicks without
-      // swallowing touch taps on iOS WebKit (touch taps restore savedRangeRef).
       onPointerDown={(event) => {
         if (event.pointerType === "mouse") {
           event.preventDefault();
@@ -199,8 +186,6 @@ export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, c
           onMouseUp={refreshActive}
           onTouchEnd={refreshActive}
           onPaste={(event) => {
-            // Pasted Word/PDF formatting would not survive the PDF renderer;
-            // keep the text and let the toolbar add the formatting.
             event.preventDefault();
             const pasted = event.clipboardData.getData("text/plain");
             document.execCommand("insertText", false, pasted);

@@ -27,10 +27,6 @@ const LEGACY_NATIONALITY_COUNTRY_CODES: Record<string, string> = {
   ukrainian: "UA",
 };
 
-/**
- * Converts legacy demonyms to the ISO country code now used for citizenship.
- * Existing country names and ISO codes are handled by the shared country parser.
- */
 export function nationalityCountryCode(value: string | null | undefined) {
   const trimmed = value?.trim();
   if (!trimmed) return "";

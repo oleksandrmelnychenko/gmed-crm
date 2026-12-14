@@ -103,7 +103,6 @@ export function OrderReadinessGatesCard({
             processGateReadinessApplicable || reason === SIGNATURE_RESET_REASON,
         )
       : [];
-  // A cancelled order awaits no signatures: a neutral «not signed» (QA T2-37).
   const orderCancelled = orderDetail.status === "cancelled";
   const unsignedLabel = orderCancelled ? tx("не подписано", "nicht signiert") : tx("ожидается", "offen");
   const unsignedClassName = orderCancelled
@@ -122,8 +121,6 @@ export function OrderReadinessGatesCard({
             {tx("Условия допуска и готовность", "Freigaben & Voraussetzungen")}
           </SectionHeading>
         </h2>
-        {/* No «Недоступен» beside a working section: outside its phase the
-            badge is left out (QA T2-16). */}
         {processGateReadinessApplicable || signatureResetPending ? (
           <Badge
             variant="outline"
@@ -143,9 +140,7 @@ export function OrderReadinessGatesCard({
         ) : null}
       </div>
 
-      {/* 4 compact readiness tiles */}
       <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-        {/* 1. Signatures & Execution Gate */}
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -186,7 +181,6 @@ export function OrderReadinessGatesCard({
           ) : null}
         </div>
 
-        {/* 2. Prepayment / Advance invoice */}
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -226,7 +220,6 @@ export function OrderReadinessGatesCard({
           ) : null}
         </div>
 
-        {/* 3. Debt management */}
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-1 text-xs font-medium text-muted-foreground">
@@ -273,7 +266,6 @@ export function OrderReadinessGatesCard({
           ) : null}
         </div>
 
-        {/* 4. Package coverage */}
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -331,7 +323,6 @@ export function OrderReadinessGatesCard({
         </div>
       ) : (
         <div className="mt-3 space-y-2.5">
-          {/* Collapsible debt details when debt is active or has note */}
           {(gates.overdue_invoice_count > 0 ||
             debtStatus !== "not_required" ||
             gates.debt_management?.note) ? (

@@ -1,7 +1,6 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
 
-/** Keep bookmarks working after moving disclosure into the request wizard. */
 export function LeadTrustedPersonsPage() {
   const { user } = useAuth();
   const location = useLocation();

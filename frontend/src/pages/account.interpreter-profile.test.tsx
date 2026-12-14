@@ -67,7 +67,6 @@ describe("InterpreterSelfProfile languages", () => {
       ),
     ).toBe("DE (Deutsch) · Muttersprache · C2");
 
-    // Duplicate label equal to the code is not repeated.
     expect(
       formatInterpreterSelfLanguage(
         { id: "3", language_code: "de", language_label: "de", proficiency: "unknown", cefr_level: "C2", is_active: true },

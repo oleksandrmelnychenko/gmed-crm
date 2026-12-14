@@ -46,7 +46,6 @@ describe("PortalCredentialsDialog auto-send guards", () => {
     expect(onSuccess).not.toHaveBeenCalled();
     expect(onFinish).toHaveBeenCalledTimes(1);
 
-    // Subsequent retry succeeds and preserves the auto-send marker.
     autoSentKeyRef.current = key;
     const secondOk = await runPortalCredentialsEmailSend({
       inFlightRef,
@@ -93,7 +92,6 @@ describe("PortalCredentialsDialog auto-send guards", () => {
       onFinish,
     });
 
-    // Second invocation while first is still pending is ignored.
     const duplicate = await runPortalCredentialsEmailSend({
       inFlightRef,
       mountedRef,
@@ -107,7 +105,6 @@ describe("PortalCredentialsDialog auto-send guards", () => {
     expect(duplicate).toBe(false);
     expect(send).toHaveBeenCalledTimes(1);
 
-    // Unmount before the in-flight send resolves: callbacks must not fire.
     mountedRef.current = false;
     resolveSend({ ok: true });
     await first;

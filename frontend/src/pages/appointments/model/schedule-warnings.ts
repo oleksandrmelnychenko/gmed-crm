@@ -14,7 +14,6 @@ type ScheduleWarningPayload = {
   date: string;
   timeStart: string;
   timeEnd: string;
-  /** The visit's last day when it ends on a later day than `date`. */
   endDate?: string | null;
   ownerUserId?: string | null;
   providerId?: string | null;
@@ -30,11 +29,7 @@ function slotWindow(
 ) {
   if (!date) return null;
   if (Boolean(timeStart) !== Boolean(timeEnd)) return null;
-  // Naive Berlin wall times compared with each other: read them on a UTC
-  // time line so the browser zone and its DST changes play no part.
   const start = new Date(`${date}T${timeStart || "00:00"}:00Z`);
-  // A visit over several days ends on its last day; without times it takes
-  // every one of its days in full.
   const lastDay = endDate && endDate > date ? endDate : date;
   const end = new Date(`${lastDay}T${timeEnd || "00:00"}:00Z`);
   if (!timeEnd) {
@@ -169,11 +164,6 @@ export function buildScheduleNotice(
     : "";
 }
 
-/**
- * The title of an overlapping appointment. A booking the user may not see
- * comes back redacted (no id, English placeholder title); it is named in the
- * UI language instead.
- */
 export function conflictItemTitle(item: {
   id?: string | null;
   title?: string | null;
@@ -317,9 +307,6 @@ export function formatScheduleConflictError(error: unknown, fallback: string) {
   const message = error instanceof Error ? error.message : "";
   const lowered = message.toLowerCase();
   if (lowered.includes("appointment conflict")) {
-    // Conflicts without structured details (e.g. the DB exclusion-constraint
-    // fallback) still name the scope — surface a typed message instead of a
-    // fully generic one.
     if (lowered.includes("interpreter")) {
       return appointmentText("appointments_schedule_conflict_interpreter");
     }
@@ -334,11 +321,6 @@ export function formatScheduleConflictError(error: unknown, fallback: string) {
   return appointmentActionErrorMessage(error, fallback);
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useScheduleWarnings()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const SCHEDULE_WARNING_LANGUAGE_HELPERS = {
   buildLocalScheduleWarnings,
   buildScheduleNotice,

@@ -18,15 +18,10 @@ type ServiceDetailsFieldsProps = {
   onChange: (key: ServiceDetailsKey, value: string) => void;
   inputClassName: string;
   textareaClassName: string;
-  /** Prefix of the input ids, unique per form. */
   idPrefix: string;
   labelClassName?: string;
 };
 
-/**
- * The own fields of a service kind (restaurant, transfer, tickets), all
- * optional; used by the staff service form and the patient's request form.
- */
 export function ServiceDetailsFields({
   kind,
   value,

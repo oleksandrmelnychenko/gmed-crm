@@ -61,7 +61,6 @@ describe("amlPrefillFromLeadAnswers", () => {
       payer: null,
       countryName,
     });
-    // The source of funds is the one record the form edits (2026-10-23), no prefill.
     expect(prefill).not.toHaveProperty("assetOrigin");
     expect(prefill.contractPartnerInfo).toBe("Beruf: Ingenieur; Branche: Maschinenbau");
     expect(prefill.evidence).toEqual([{ documentId: "self-proof", filename: "kontoauszug.pdf" }]);
@@ -85,10 +84,8 @@ describe("amlPrefillFromLeadAnswers", () => {
       }),
       countryName,
     });
-    // The payer's funds are the payer's statement on the server, not a copy in the form.
     expect(sent).not.toHaveProperty("assetOrigin");
     expect(sent.evidence).toEqual([{ documentId: "payer-proof", filename: "kontoauszug-zahler.pdf" }]);
-    // The payer's own occupation (owner decision 2026-11-10).
     expect(sent.contractPartnerInfo).toBe("Zahler/in (Viktor Zahler): Beruf: Lehrer; Branche: Bildung");
     expect(sent.sanctionsLinks).toBe("Angabe der zahlenden Person (Viktor Zahler): Geschäftspartner Beispiel GmbH");
 
@@ -144,8 +141,6 @@ describe("applyAmlLeadPrefill", () => {
   });
 
   it("fills the empty fields and leaves staff's PEP review to staff", () => {
-    // Owner decision 2026-10-23: the lead's "yes" is the lead's answer, not
-    // staff's conclusion; it never ticks the review box.
     const filled = applyAmlLeadPrefill(emptyForm, prefill);
     expect(filled).toEqual({
       assetOriginEvidence: [{ documentId: "self-proof", filename: "auszug.pdf" }],

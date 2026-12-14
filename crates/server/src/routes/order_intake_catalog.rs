@@ -1,7 +1,5 @@
 use super::*;
 
-/// Keep the catalog content that belongs to this preparation beside its IDs.
-/// Client-provided snapshots are always replaced with database values.
 pub(super) async fn snapshot(
     conn: &mut PgConnection,
     draft: &Draft,

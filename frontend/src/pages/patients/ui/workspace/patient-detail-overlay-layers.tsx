@@ -65,7 +65,6 @@ type PatientDetailOverlayLayersProps = {
   detail: PatientDetail;
   dictionary: PatientsDictionary;
   documentUploadOpen: boolean;
-  /** «Загрузить новый»: the upload dialog starts as the next version of a document. */
   documentUploadInitialForm?: DocumentUploadFormState | null;
   dunningBusy: boolean;
   dunningError?: string;

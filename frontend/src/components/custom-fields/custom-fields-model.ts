@@ -1,9 +1,3 @@
-/**
- * «Дополнительные поля» of the staff lead card and patient card (owner
- * decision 2026-11-12, screens QA item 3): the fields defined in
- * /admin/custom-fields for the entity type, with their values.
- * «Обязательное» is shown as a mark and never blocks saving.
- */
 import { apiFetch, clearApiCache } from "@/lib/api";
 
 export type CustomFieldType = "text" | "number" | "date" | "boolean" | "select";
@@ -16,7 +10,6 @@ export interface CustomFieldWithValue {
   options: unknown;
   is_required: boolean;
   sort_order: number;
-  /** «Медицинское поле»: sent only to roles that read medical data. */
   is_medical?: boolean;
   value: string | null;
 }
@@ -24,7 +17,6 @@ export interface CustomFieldWithValue {
 export interface CustomFieldValues {
   entity_type: "lead" | "patient" | string;
   can_edit: boolean;
-  /** The caller reads no medical data: the server left the medical fields out. */
   medical_fields_hidden?: boolean;
   fields: CustomFieldWithValue[];
 }
@@ -50,20 +42,17 @@ export async function saveCustomFieldValues(
   clearApiCache(valuesPath(entityId));
 }
 
-/** The options of a list field (texts only). */
 export function customFieldOptions(field: Pick<CustomFieldWithValue, "options">): string[] {
   return Array.isArray(field.options)
     ? field.options.filter((option): option is string => typeof option === "string")
     : [];
 }
 
-/** `YYYY-MM-DD` → `DD.MM.YYYY`; anything else stays as stored. */
 export function formatCustomFieldDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
 }
 
-/** The shown value: dates DD.MM.YYYY, checkboxes yes/no, numbers with the language's decimal sign. */
 export function formatCustomFieldValue(
   field: Pick<CustomFieldWithValue, "field_type" | "value">,
   tx: Tx,
@@ -76,14 +65,12 @@ export function formatCustomFieldValue(
     case "boolean":
       return value === "true" ? tx("Да", "Ja") : value === "false" ? tx("Нет", "Nein") : value;
     case "number":
-      // Russian and German both write a decimal comma.
       return value.replace(".", ",");
     default:
       return value;
   }
 }
 
-/** The values that differ from the loaded ones, in the server's form (empty clears). */
 export function changedCustomFieldValues(
   fields: Pick<CustomFieldWithValue, "field_id" | "value">[],
   draft: Record<string, string>,
@@ -97,7 +84,6 @@ export function changedCustomFieldValues(
   });
 }
 
-/** The text of a refused save (codes of `routes/custom_fields.rs`). */
 export function customFieldErrorText(code: string | undefined, tx: Tx): string {
   switch (code) {
     case "custom_field_value_number_invalid":

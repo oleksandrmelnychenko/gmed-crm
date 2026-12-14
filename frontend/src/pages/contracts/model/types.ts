@@ -1,11 +1,5 @@
-
 export type ContractStatus = "draft" | "sent" | "signed" | "expired" | "terminated";
-/** Statuses staff can set on a quote. */
 export type QuoteStatus = "draft" | "sent" | "accepted" | "rejected" | "expired";
-/**
- * Set only by the server: a newer quote of the same order closed this one, so
- * nothing more can be invoiced from it. Terminal.
- */
 export type QuoteSystemStatus = "superseded";
 
 export type ContractItem = {
@@ -33,7 +27,6 @@ type QuoteLineItem = {
   unit_price: string;
   vat_rate: string;
   is_cost_passthrough: boolean;
-  /** Discount in percent (owner 2026-11-18); none when null or 0. */
   discount_percent?: string | number | null;
   line_net: string;
   line_vat: string;
@@ -61,17 +54,13 @@ export type QuoteItem = {
   valid_until: string | null;
   paid_amount: unknown;
   paid_at: string | null;
-  /** Customer remark: printed on the cost estimate, copied into its invoices. */
   notes: string | null;
-  /** Staff-only note: never printed, never copied into invoices. */
   internal_note?: string | null;
   version_count?: number;
   current_version_number?: number;
-  /** The newer quote of the order that closed this one. */
   superseded_by_quote_id?: string | null;
   superseded_by_quote_number?: string | null;
   superseded_at?: string | null;
-  /** Earlier quotes of the order this quote closed (detail only). */
   superseded_quotes?: Array<{ id: string; quote_number: string }>;
   created_at: string;
   updated_at: string;
@@ -154,7 +143,6 @@ export type QuoteFormState = {
   orderId: string;
   validUntil: string;
   notes: string;
-  /** Staff-only note, never printed. */
   internalNote: string;
 };
 
@@ -170,17 +158,14 @@ export type AgencyServiceItem = {
   service_key: string;
   service_name: string;
   description: string | null;
-  /** Russian UI name and description; `service_name` and `description` are the German document texts. */
   name_ru?: string | null;
   description_ru?: string | null;
   unit_label: string;
-  /** Manual catalog position (owner 2026-11-18); lists come in this order. */
   sort_order?: number;
   unit_price: unknown;
   currency: string;
   vat_rate: unknown;
   is_active: boolean;
-  /** Flat fee ("Pauschale") that becomes due in full when the contract is terminated. */
   due_in_full_on_termination?: boolean;
   valid_from: string | null;
   valid_to: string | null;
@@ -220,7 +205,6 @@ export type AgencyServiceFormState = {
   dueInFullOnTermination: boolean;
   validFrom: string;
   validTo: string;
-  /** Russian UI name and description (optional). */
   nameRu?: string;
   descriptionRu?: string;
 };

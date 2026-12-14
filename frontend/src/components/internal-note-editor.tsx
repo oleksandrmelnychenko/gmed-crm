@@ -9,13 +9,6 @@ import { useLang } from "@/lib/i18n";
 import { INTERNAL_NOTE_MAX_LENGTH } from "@/lib/internal-note";
 import { cn } from "@/lib/utils";
 
-/**
- * The staff-only internal note of a quote or an invoice (owner 2026-10-12).
- * Unlike the printed customer remark it is never printed, never copied into
- * invoices and never shown to the patient or a payer, so it stays editable
- * after an invoice is released. It is saved on its own, without touching the
- * document.
- */
 export function InternalNoteEditor({
   value,
   canEdit,
@@ -26,7 +19,6 @@ export function InternalNoteEditor({
   value: string | null | undefined;
   canEdit: boolean;
   onSave: (note: string) => Promise<void>;
-  /** Reports unsaved edits, so the sheet's close guard can ask first. */
   onDirtyChange?: (dirty: boolean) => void;
   testId?: string;
 }) {
@@ -37,7 +29,6 @@ export function InternalNoteEditor({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  // A reloaded record (another save, realtime refresh) replaces the draft.
   useEffect(() => {
     setDraft(stored);
     setError(null);
@@ -49,7 +40,6 @@ export function InternalNoteEditor({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
-  // A closed or replaced editor holds no unsaved note any more.
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   async function save() {

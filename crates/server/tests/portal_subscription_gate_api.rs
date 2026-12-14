@@ -1,4 +1,3 @@
-//! Synthetic fixtures against a disposable database only.
 use crate::support;
 
 use axum::{
@@ -133,8 +132,6 @@ async fn subscription(pool: &PgPool, patient: Uuid, actor: Uuid) -> (Uuid, Uuid)
     (assigned, order)
 }
 
-/// The team chat is the module that needs an active tariff (owner decision
-/// 9, 2026-11-13); `/me` reports the tariff of the selected person.
 async fn assert_access(app: &axum::Router, token: &str, patient_id: Uuid, allowed: bool) {
     let (status, body) = request(app, token, "/messages/conversations", Some(patient_id)).await;
     assert_eq!(
@@ -269,12 +266,6 @@ async fn the_chat_needs_a_current_released_subscription_in_an_order() {
     );
 }
 
-/// Owner decision 9 (2026-11-13): the order tariff is optional. Without one
-/// the portal shows everything of the patient's own orders — visits,
-/// documents, invoices, notifications, recommendations, the subscriptions
-/// page and the concierge services already booked; only a new concierge
-/// request and the team chat need a tariff. Staff routes stay refused by
-/// their own role checks.
 #[tokio::test]
 async fn without_a_tariff_the_portal_shows_the_own_orders_and_locks_only_new_concierge_requests_and_the_chat()
  {
@@ -286,7 +277,6 @@ async fn without_a_tariff_the_portal_shows_the_own_orders_and_locks_only_new_con
     let user_id = user(pool).await;
     assign(pool, patient_id, user_id, ctx.admin_id, "manual").await;
     let token = bearer(user_id, "patient");
-    // A service staff booked for the patient (no tariff anywhere).
     let booked: Uuid = sqlx::query_scalar(
         "INSERT INTO concierge_services(patient_id, service_kind, title, starts_at, status, created_by)
          VALUES($1, 'transfer', 'Synthetic booked transfer', '2099-04-22T09:00:00Z', 'booked', $2)
@@ -327,7 +317,6 @@ async fn without_a_tariff_the_portal_shows_the_own_orders_and_locks_only_new_con
         "the booked service is listed: {body}"
     );
 
-    // Locked: the team chat and a new concierge request.
     for path in ["/messages/conversations", "/messages/unread-total"] {
         let (status, body) = request(&ctx.app, &token, path, Some(patient_id)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
@@ -344,15 +333,12 @@ async fn without_a_tariff_the_portal_shows_the_own_orders_and_locks_only_new_con
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "subscription_required");
 
-    // An appointment request is no tariff module.
     let (status, body) = post_appointment_request(&ctx.app, &token, patient_id).await;
     assert_ne!(body["error"], "subscription_required", "{status}: {body}");
 
-    // Staff routes keep their own refusal.
     let (status, body) = request(&ctx.app, &token, "/patients", Some(patient_id)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // With the tariff the chat and a new request open.
     subscription(pool, patient_id, ctx.admin_id).await;
     let (status, body) = request(
         &ctx.app,
@@ -379,7 +365,6 @@ async fn a_family_login_cannot_share_a_subscription_between_patient_contexts() {
         return;
     };
     let parent = patient(&ctx.pool, ctx.admin_id).await;
-    // A minor child so the `lead_guardian` link stays active under CAB-07 coming-of-age rules.
     let child_birth_date = (chrono::Utc::now().date_naive() - chrono::Days::new(365 * 10))
         .format("%Y-%m-%d")
         .to_string();
@@ -407,9 +392,6 @@ async fn a_family_login_cannot_share_a_subscription_between_patient_contexts() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// Owner decision 2026-11-10: a paused subscription closes new actions but
-/// neither hides what is agreed nor cuts the contact. The patient reads the
-/// own visits and subscriptions and chats; a new request stays refused.
 #[tokio::test]
 async fn a_paused_subscription_keeps_agreed_visits_and_the_chat_open() {
     let Some(ctx) = support::suite_context(SECRET).await else {
@@ -421,7 +403,6 @@ async fn a_paused_subscription_keeps_agreed_visits_and_the_chat_open() {
     assign(pool, patient_id, user_id, ctx.admin_id, "manual").await;
     let token = bearer(user_id, "patient");
     let (assigned, _order) = subscription(pool, patient_id, ctx.admin_id).await;
-    // Two concierge requests made while the subscription was active.
     let mut requested = Vec::new();
     for title in ["Synthetic airport pickup", "Synthetic hotel transfer"] {
         let (status, body) = post(
@@ -461,8 +442,6 @@ async fn a_paused_subscription_keeps_agreed_visits_and_the_chat_open() {
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
 
-    // Owner decision 2026-11-12: the own concierge requests stay readable
-    // and an open one can be cancelled; a new one is refused.
     let (status, body) =
         request(&ctx.app, &token, "/me/concierge-services", Some(patient_id)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -504,13 +483,10 @@ async fn a_paused_subscription_keeps_agreed_visits_and_the_chat_open() {
     .unwrap();
     assert_eq!(open_requests, 1);
 
-    // A new appointment request is a new action: refused during the pause.
     let (status, body) = post_appointment_request(&ctx.app, &token, patient_id).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "subscription_required");
 
-    // Without any tariff (cancelled) the own records stay open (owner
-    // decision 9, 2026-11-13), the chat closes.
     sqlx::query("UPDATE patient_service_packages SET status='cancelled' WHERE id=$1")
         .bind(assigned)
         .execute(pool)

@@ -216,7 +216,6 @@ describe("evaluatePredicate — date operators", () => {
   });
   it("compares timestamps by their German calendar day", () => {
     const at = (created: string) => ({ ...rows[0], created });
-    // 22:30Z is already 28 Sep in Berlin; 21:30Z is still the 27th (though the 28th in Kyiv).
     const earlyBerlinDay = at("2026-09-27T22:30:00Z");
     const lateBerlinDay = at("2026-09-27T21:30:00Z");
     const on28 = pred("created", "between", { from: "2026-09-28", to: "2026-09-28" });

@@ -182,7 +182,6 @@ describe("buildLocalScheduleWarnings across days", () => {
     expect(
       buildLocalScheduleWarnings(morning, { ...payload, endDate: "2026-12-02" }),
     ).toHaveLength(1);
-    // A visit without times and with an end date takes each day in full.
     expect(
       buildLocalScheduleWarnings(morning, {
         date: "2026-12-01",

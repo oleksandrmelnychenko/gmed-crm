@@ -1,5 +1,5 @@
 import { Circle, CircleCheck, ContactRound, Wallet, ListPlus, UserRound, UsersRound, CircleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -96,33 +96,8 @@ import { actsAsVormund, asLeadCabinetLang, payerFieldLabel, recipientFieldLabel,
 
 type Refused = Partial<Record<keyof RecipientDraft, string>>;
 
-/** The server's refusal of an address whose domain accepts no mail (`email_address::EMAIL_DOMAIN_NO_MAIL`). */
 const EMAIL_DOMAIN_NO_MAIL = "email_domain_no_mail";
 
-/**
- * Step 3 "Versicherung & Rechnung" (owner spec 2026-10-11): the invoice
- * recipient first and "who pays" with it.
- *
- * 1. "Кто является получателем счёта?" — me, or a third party or an
- *    organisation; a third party is a person or an organisation with its
- *    data (a person: name, address, contact, relationship to the patient;
- *    an organisation: name, legal form, seat, contact person, why the
- *    payment goes through it).
- * 2. The box "Получатель счёта является плательщиком", ticked by default
- *    (owner 2026-10-11): the patient (or the paying parent) pays, or the
- *    third-party recipient is the payer with a few more of its data and the
- *    consents. Unticked, a third-party recipient: "Плательщиком счёта
- *    является пациент" (a parent's login: "…являюсь я (как родитель)") or
- *    "…другое лицо или организация" with the payer's data (`PayerSection`);
- *    the patient side as recipient: only the latter, shown at once.
- *
- * The recipient saves on the billing route on its own; the payer stays the
- * payer declaration (`POST …/payer`), which the risk triggers, the payer link
- * and the documents read. "The recipient pays" names the payer on the server
- * with the recipient's answer (owner decision 2026-10-23); the cabinet sends
- * `…/payer` only for a payer other than the recipient and for a paying third
- * party's further data.
- */
 export function InvoiceRecipientSection({
   request,
   text,
@@ -135,51 +110,36 @@ export function InvoiceRecipientSection({
   request: LeadRequest;
   text: LeadRequestText;
   lang: string;
-  /** The GwG statements (the reason an organisation pays); absent on an older server. */
   identification?: IdentificationForm;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
-  /** The save state of a part of the step. */
   partState: (part: string) => (state: SaveState) => void;
 }) {
-  // Staff on a minor's form answer as the parents do (owner 2026-10-30), but are none of them.
   const guardian = actsAsGuardian(request);
   const template = guardian ? (request.payer_self_template ?? null) : null;
   const answered = payerAnsweredByPayer(request);
   const onRecipientState = partState("recipient");
   const parents = guardian ? request.representation?.representatives.filter((person) => person.slot === "rep1" || person.slot === "rep2") ?? [] : [];
-  // "Я (как родитель / законный представитель)" is the parent who is signed in (owner 2026-10-21):
-  // that parent receives the invoice, nobody is asked which parent. Staff have no own parent: they
-  // name the parent who receives it, as a login that is none of the parents does.
   const ownParent = parents.find((person) => person.mine) ?? null;
-  // As stored: the signed-in parent is named by an answer, never by opening the step (QA 2026-10-31).
   const [draft, setDraft] = useState<RecipientDraft>(() => draftFromRecipient(request.billing));
   const invoiceParent = parents.find((person) => person.id === draft.representative_id);
-  // Which parent: only for a login that is none of the parents, or a choice of the other parent made before.
-  // Also when two parents are on file and none is named any more (the parent named before was removed, QA 2026-10-31 B-7).
   const parentNotNamed = draft.recipient === "self" && !invoiceParent && (parents.length > 1 || Boolean(draft.representative_id));
   const parentChoiceShown = guardian && flowOf(draft).recipient === "self" && parents.length > 0
     && (!ownParent || parentNotNamed || Boolean(draft.representative_id && draft.representative_id !== ownParent.id));
   const parentChoiceNeeded = !invoiceParent && (parents.length > 1 || Boolean(draft.representative_id));
-  const savedRef = useRef<RecipientDraft>(draftFromRecipient(request.billing));
-  const queuedDraftRef = useRef(savedRef.current);
+  const initialSaved = draftFromRecipient(request.billing);
+  const savedRef = useRef<RecipientDraft>(initialSaved);
+  const queuedDraftRef = useRef<RecipientDraft>(initialSaved);
   const refusedRef = useRef<Refused>({});
   const [refused, setRefused] = useState<Refused>({});
-  // The code of each refusal, for the message at the field ("" when the server named none).
   const refusedCodesRef = useRef<Refused>({});
   const [refusedCodes, setRefusedCodes] = useState<Refused>({});
-  // Someone changed the recipient after this tab read it (QA 2026-11-03, F2).
   const [changedMeanwhile, setChangedMeanwhile] = useState(false);
-  // A third party on file as payer (named by the lead, entered by staff, or answered on the
-  // payer's link or paper questionnaire) is replaced only after the person confirmed it (release
-  // QA 2026-11-11, F2): choosing "me" ticked "I pay myself" and replaced it in one click.
   const parentPays =
     payerAnswer(request.payer, template) === "guardian" || request.billing?.payment_route_by === "guardian";
   const payerOnFile = answered ? null : thirdPartyPayerOnFile(request.payer, parentPays, request.representation?.representatives);
   const payerReplaceConfirmedRef = useRef(false);
   const [payerKept, setPayerKept] = useState(false);
-  // Declined, the form says that the payer on file stays and nothing was saved (recheck 2026-11-11
-  // N3: the box only stayed as it was, without a word).
   const confirmPayerReplacement = () => {
     const confirmed = window.confirm(text.recipient.payerReplaceConfirm(payerOnFileName(payerOnFile)));
     setPayerKept(!confirmed);
@@ -199,13 +159,10 @@ export function InvoiceRecipientSection({
         const codes: Refused = Object.fromEntries(Object.keys(rejected).map((field) => [field, refusedCodesRef.current[field as keyof RecipientDraft] ?? ""]));
         let saved = false;
         let failed = false;
-        // A refused value stays visible while the other changed fields save.
         for (;;) {
           const patch = scopedDraftPatch(recipientPatch(savedRef.current, snapshot, rejected), fields);
           if (Object.keys(patch).length === 0) break;
-          // An address the server would refuse is set aside here, like a refusal of the server.
           const typedEmail = (patch as Record<string, unknown>).recipient_email;
-          // So is one whose domain is known to receive no mail.
           if (typeof typedEmail === "string" && typedEmail.trim() && (!isValidEmailAddress(typedEmail) || isKnownNoMailEmail(typedEmail)) && rejected.email === undefined) {
             rejected.email = recipientValue("email", snapshot);
             codes.email = isKnownNoMailEmail(typedEmail) ? EMAIL_DOMAIN_NO_MAIL : "email_invalid";
@@ -214,7 +171,6 @@ export function InvoiceRecipientSection({
           onRecipientState("saving");
           try {
             const baseline = savedRef.current;
-            // The confirmation goes only with the answer "the recipient pays" it was given for.
             const replacing = payerReplaceConfirmedRef.current && (patch as Record<string, unknown>).invoice_recipient_is_payer === true;
             const next = await saveLeadInvoiceRecipient(request.lead_id, patch, recipientExpected(baseline), replacing);
             if (replacing) payerReplaceConfirmedRef.current = false;
@@ -230,10 +186,6 @@ export function InvoiceRecipientSection({
             break;
           } catch (cause) {
             const body = errorBody(cause);
-            // Another parent or staff named another recipient after this tab read it: nothing is
-            // written onto that person; the current answers are read again and shown.
-            // "The recipient pays" would replace the third party on file, not confirmed (another
-            // tab, or the payer was named meanwhile): nothing was written; the answers are read again.
             const payerRefused = cause instanceof ApiRequestError && cause.status === 409 && body?.code === PAYER_REPLACEMENT_UNCONFIRMED;
             if (payerRefused || (cause instanceof ApiRequestError && cause.status === 409 && body?.code === "recipient_changed")) {
               try {
@@ -244,7 +196,7 @@ export function InvoiceRecipientSection({
                 setDraft(fresh);
                 onChange(current);
               } catch {
-                // The notice still asks to check the answers.
+                void 0;
               }
               for (const field of Object.keys(rejected)) delete rejected[field as keyof RecipientDraft];
               payerReplaceConfirmedRef.current = false;
@@ -257,7 +209,6 @@ export function InvoiceRecipientSection({
             const field = typeof key === "string" ? recipientFieldOf(key) : null;
             if (cause instanceof ApiRequestError && cause.status === 422 && field && typeof key === "string" && key in patch && rejected[field] === undefined) {
               rejected[field] = recipientValue(field, snapshot);
-              // Tolerant: a refusal without a code reads as "invalid".
               codes[field] = typeof body?.code === "string" ? body.code : "";
               continue;
             }
@@ -277,8 +228,6 @@ export function InvoiceRecipientSection({
     [enqueue, onChange, onRecipientState, request.lead_id],
   );
   useAutosave(draft, save);
-  // The other parent saved the recipient meanwhile (the request was re-read): the untouched
-  // fields follow, a field being typed in keeps its value and says so at the field.
   useServerDraftSync({
     incoming: draftFromRecipient(request.billing),
     draft,
@@ -292,12 +241,9 @@ export function InvoiceRecipientSection({
   const third = flow.recipient === "third_party";
   const organisation = draft.type === "organisation";
   const recipientPays = flow.isPayer === "yes";
-  // Once the payer answered on the own link, only GMED changes who pays: the answers that decide it stay.
   const locked = answered;
   const lockedParty = answered && third && recipientPays;
-  // Who pays when a third-party recipient does not: the answer chosen here, else what the stored payer says.
   const [partyChoice, setPartyChoice] = useState<PayerParty | null>(null);
-  // "The patient pays" was confirmed in place of the third party on file.
   const [patientPaysConfirmed, setPatientPaysConfirmed] = useState(false);
   const storedParty =
     third && flow.isPayer === "no" && payerFitsFlow(flow, request.payer, draft, parentPays, request.representation?.representatives)
@@ -305,21 +251,52 @@ export function InvoiceRecipientSection({
       : "";
   const party = partyChoice ?? storedParty;
 
-  // What the person changes here may also name the payer: the changes of the server do not.
   const payerEditsRef = usePayerEdits();
-  // What was entered about the recipient who pays outlives a correction of the recipient's name.
-  const payerMemoRef = useRef<RecipientPayerMemo | null>(null);
-  // "The patient pays" is the answer of the radio alone, whatever else is edited in the step.
+  const [payerMemo, setPayerMemo] = useState<RecipientPayerMemo | null>(null);
+  const rememberPayerMemo = useCallback((next: RecipientPayerMemo) => {
+    setPayerMemo((current) =>
+      current
+      && current.name === next.name
+      && current.organisation === next.organisation
+      && current.consentAskedAgain === next.consentAskedAgain
+      && JSON.stringify(current.extras) === JSON.stringify(next.extras)
+        ? current
+        : next,
+    );
+  }, []);
   const partyEditsRef = usePayerEdits();
   const update = (change: (current: RecipientDraft) => RecipientDraft) => {
     payerEditsRef.current.made += 1;
     setDraft(change);
   };
-  const set = (field: RecipientField, value: string) => update((current) => ({ ...current, [field]: value }));
-  // The invoice — and with it who pays — moves from one parent to the other only after the
-  // person read what that means and confirmed (owner decision 2026-11-10; QA finding 2: one
-  // click took the role and dropped the other parent's payment method without a word). The
-  // first naming of a parent asks nothing.
+  const set = (field: RecipientField, value: string) => {
+    if (
+      (field === "first_name" || field === "last_name" || field === "organisation_name")
+      && flow.isPayer === "yes"
+      && third
+      && draft.type
+    ) {
+      const currentFits = payerFitsFlow(
+        { recipient: "third_party", isPayer: "yes" },
+        request.payer,
+        draft,
+        payerAnswer(request.payer, template) === "guardian",
+        request.representation?.representatives,
+      );
+      if (currentFits) {
+        const currentName = organisation ? draft.organisation_name : [draft.first_name, draft.last_name].join(" ");
+        if (!payerMemo || payerMemo.name !== currentName || payerMemo.organisation !== organisation) {
+          rememberPayerMemo({
+            name: currentName,
+            organisation,
+            extras: recipientPayerExtras(request.payer),
+            consentAskedAgain: false,
+          });
+        }
+      }
+    }
+    update((current) => ({ ...current, [field]: value }));
+  };
   const confirmParentChange = (next: RecipientDraft): boolean => {
     if (next.recipient !== "self" || !next.representative_id || savedRef.current.recipient !== "self") return true;
     const from = parents.find((person) => person.id === savedRef.current.representative_id);
@@ -331,10 +308,8 @@ export function InvoiceRecipientSection({
   };
   const errorFor = (field: keyof RecipientDraft) => {
     if (refused[field] === undefined || refused[field] !== recipientValue(field, draft)) return undefined;
-    // The phone rule is said in words, as at the lead's own phone (QA 2026-11-11 V-06).
     if (field === "phone") return text.invalidPhone;
     if (field !== "email") return text.invalidField;
-    // "The domain … accepts no mail" when the server (or the known list) says so (QA 2026-10-24, B-3).
     return refusedCodes.email === EMAIL_DOMAIN_NO_MAIL || isKnownNoMailEmail(draft.email)
       ? emailDomainWarningText(draft.email, lang)
       : text.invalidEmail;
@@ -364,11 +339,8 @@ export function InvoiceRecipientSection({
     />
   );
 
-  /** "The recipient is also the payer": an organisation's reason moves with it (the payer's is `payment_background`). */
   const answerIsPayer = (answer: string) => {
     if (answer === draft.is_payer) return;
-    // The patient side pays in place of the third party on file: only after the confirmation.
-    // A third-party recipient who pays is confirmed in its own block (`RecipientPayer`).
     if (answer === "yes" && flow.recipient === "self" && payerOnFile) {
       if (!confirmPayerReplacement()) return;
       payerReplaceConfirmedRef.current = true;
@@ -392,26 +364,16 @@ export function InvoiceRecipientSection({
     update((current) => ({ ...current, is_payer: answer }));
   };
 
-  // "I (as a parent)" only for the parent who receives the invoice (QA 2026-10-24): the other
-  // parent, or a login that is none of the parents, reads "one of the parents" with the name below.
   const otherParentReceives = guardian && parents.length > 0
     && (!ownParent || parentNotNamed || Boolean(draft.representative_id && draft.representative_id !== ownParent.id));
-  // A Vormund is no parent (QA 2026-10-31, B-4).
   const vormund = actsAsVormund(request);
   const options = recipientOptions(text, request, otherParentReceives);
-  // "I pay (as a parent)" only for a minor's parent; an adult's representative reads "the patient",
-  // staff on a minor's form "one of the parents" (owner 2026-10-30).
   const payerPartyOptions = staffForChild(request) ? text.recipient.payerPartyParents
     : guardian && request.minor ? text.recipient.payerPartyGuardian : text.recipient.payerParty;
-  // "I pay myself" is the signed-in recipient's; a parent named by somebody else "also pays".
   const isPayerLabel = flow.recipient === "self"
     ? otherParentReceives ? (vormund ? text.recipient.isPayerVormund : text.recipient.isPayerOtherParent) : text.recipient.isPayerSelf
     : organisation ? text.recipient.isPayerOrganisation : text.recipient.isPayerThirdParty;
-  // Unanswered after "Next": said at the question too, not only in the list at the top.
   const recipientMissing = useStepMissingError("lead-request-invoice_recipient");
-  // The data a payer needs are required of the recipient who pays (owner request 2026-10-07): the
-  // e-mail also of an organisation, which answers on its own link (QA 2026-10-11 A-35). The phone
-  // is optional, as on the server (2026-10-24).
   const emailRequired = third && recipientPays;
 
   return (
@@ -444,13 +406,11 @@ export function InvoiceRecipientSection({
                       id={`lead-request-invoice_recipient-${answer}`}
                       name="lead-request-invoice_recipient"
                       value={answer}
-                      // Named by the visible answer, never by the raw value (labels audit 2026-10-26, S1).
                       aria-label={options[answer]}
                       className="peer sr-only"
                       checked={checked}
                       disabled={locked}
                       onChange={() => {
-                        // With a third party on file as payer the new recipient does not pay by default.
                         const keep = Boolean(payerOnFile);
                         if (!confirmParentChange(withOwnParent(withRecipientAnswer(draft, answer, keep), ownParent?.id))) return;
                         setPartyChoice(null);
@@ -484,7 +444,6 @@ export function InvoiceRecipientSection({
               <NativeComboboxSelect
                 {...control("representative_id")}
                 className={selectClass}
-                // A parent no longer on file is no answer: the question is open again (QA 2026-10-31, B-7).
                 value={invoiceParent ? draft.representative_id : ""}
                 disabled={locked}
                 onChange={(event) => {
@@ -582,7 +541,6 @@ export function InvoiceRecipientSection({
                   </LabeledField>
                   <LabeledField {...labeled("phone")}>{textInput("phone", 40, "tel")}</LabeledField>
                   {organisation ? (
-                    // An organisation that pays states the reason as the payer's (`payment_background`).
                     recipientPays && identification ? (
                       <PaymentReasonField identification={identification} text={text} />
                     ) : (
@@ -619,7 +577,6 @@ export function InvoiceRecipientSection({
 
           {flow.recipient ? (
             <div className="space-y-1.5 sm:col-span-2" data-testid="lead-request-recipient-is-payer">
-              {/* A box, ticked as soon as a recipient is chosen (owner 2026-10-11). */}
               <label
                 className={cn(
                   "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm leading-snug transition-colors hover:bg-muted/35 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0 sm:hover:bg-transparent",
@@ -635,7 +592,6 @@ export function InvoiceRecipientSection({
                   disabled={locked}
                   onChange={(event) => answerIsPayer(event.target.checked ? "yes" : "no")}
                 />
-                {/* In the person's words, not "the invoice recipient is the payer" (labels audit 2026-10-26, B3). */}
                 <span className="min-w-0">{isPayerLabel}</span>
               </label>
               {errorFor("is_payer") ? (
@@ -646,7 +602,6 @@ export function InvoiceRecipientSection({
             </div>
           ) : null}
 
-          {/* Unticked: who pays. A third-party recipient leaves the patient or another party. */}
           {!answered && third && flow.isPayer === "no" ? (
             <div
               role="radiogroup"
@@ -673,7 +628,6 @@ export function InvoiceRecipientSection({
                       className={cn(checkboxClass, "mt-0.5 rounded-full")}
                       checked={checked}
                       onChange={() => {
-                        // The patient pays in place of the third party on file: only after the confirmation.
                         if (value === "patient" && payerOnFile) {
                           if (!confirmPayerReplacement()) return;
                           setPatientPaysConfirmed(true);
@@ -690,7 +644,6 @@ export function InvoiceRecipientSection({
               })}
             </div>
           ) : null}
-          {/* The patient side as recipient: only another person or organisation can pay instead. */}
           {!answered && flow.recipient === "self" && flow.isPayer === "no" ? (
             <p className="text-xs leading-5 text-muted-foreground sm:col-span-2" data-testid="lead-request-payer-party-other">
               {text.recipient.payerParty.other}
@@ -699,7 +652,6 @@ export function InvoiceRecipientSection({
         </div>
       </Section>
 
-      {/* The payer answered on the own link: who pays is read-only. */}
       {answered ? (
         <PayerSection
           request={request}
@@ -712,7 +664,6 @@ export function InvoiceRecipientSection({
         />
       ) : flow.isPayer === "no" && (flow.recipient === "self" || party === "other") ? (
         <PayerSection
-          // Another flow: the payer form starts anew with what fits it.
           key={`payer-other-${flow.recipient}-${draft.representative_id}`}
           request={request}
           text={text}
@@ -721,9 +672,6 @@ export function InvoiceRecipientSection({
           enqueue={enqueue}
           onChange={onChange}
           onSaveState={partState("payer")}
-          // A parent of the minor never pays as a third party (owner decision 2026-10-19): the signed-in
-          // parent is "I (as a parent)", the other parent of joint custody has an answer of its own.
-          // Staff are none of the parents: the parent who does not receive the invoice is "the other".
           choices={request.access_kind === "guardian" && invoiceParent && !invoiceParent.mine
             ? ["guardian", ...OTHER_PAYER_CHOICES]
             : otherParentOf(request, draft.representative_id) && (third || invoiceParent)
@@ -747,14 +695,14 @@ export function InvoiceRecipientSection({
           onSaveState={partState("payer")}
         />
       ) : flow.isPayer === "yes" && third && !draft.type ? null : flow.isPayer === "yes" && third ? (
-        // Ticked by default: the recipient is named as payer once it is a person or an organisation.
         <RecipientPayer
           key={JSON.stringify([draft.type, draft.first_name, draft.last_name, draft.organisation_name])}
           request={request}
           text={text}
           lang={lang}
           recipient={draft}
-          memoRef={payerMemoRef}
+          memo={payerMemo}
+          onMemoChange={rememberPayerMemo}
           editsRef={payerEditsRef}
           enqueue={enqueue}
           onChange={onChange}
@@ -762,7 +710,6 @@ export function InvoiceRecipientSection({
         />
       ) : flow.isPayer === "yes" && flow.recipient === "self" && !parentChoiceNeeded && guardian && !invoiceParent
         && request.payer?.payer_kind === "self" ? (
-        // A parent's login with "the patient pays" stored before: the parent names who pays.
         <PatientSidePayer
           key="payer-own"
           request={request}
@@ -775,22 +722,10 @@ export function InvoiceRecipientSection({
           onSaveState={partState("payer")}
         />
       ) : null}
-      {/* Otherwise the patient side receives and pays: the server names the payer with
-          the recipient's answer (the adult patient, or the parent chosen as recipient;
-          owner decision 2026-10-23), nothing more is asked here. */}
     </>
   );
 }
 
-/**
- * The patient side pays: the patient himself, or — a parent's login — the
- * parent: with the own data on file at once, otherwise the parent names
- * himself as a person.
- */
-/**
- * The payer on file stays: the replacement was declined in the dialog or refused by the server
- * (release QA 2026-11-11 F2; recheck N3: a declined dialog said nothing).
- */
 function PayerKeptNotice({ text, className }: { text: LeadRequestText; className?: string }) {
   return (
     <p role="alert" className={cn("rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200", className)} data-testid="lead-request-payer-kept">
@@ -814,7 +749,6 @@ function PatientSidePayer({
   request: LeadRequest;
   editsRef: PayerEdits;
   parentSelected?: boolean;
-  /** The person confirmed that the patient side pays in place of the third party on file. */
   replacementConfirmed?: boolean;
   text: LeadRequestText;
   lang: string;
@@ -823,15 +757,12 @@ function PatientSidePayer({
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }) {
-  // Staff on a minor's form: one of the parents pays, staff name which (owner 2026-10-30).
   if (staffForChild(request)) {
     return <ParentPayer request={request} text={text} enqueue={enqueue} onChange={onChange} onSaveState={onSaveState} />;
   }
-  // The signed-in parent's own data ("I pay (as a parent)") belong to a parent's login only.
   const guardian = request.access_kind === "guardian";
   const template = guardian ? (request.payer_self_template ?? null) : null;
   if (guardian && (!template || (request.payer?.payer_kind === "self" && !parentSelected))) {
-    // A parent's login without own data on file names the parent who pays.
     return (
       <PayerSection
         request={request}
@@ -848,12 +779,6 @@ function PatientSidePayer({
   return <OwnPayer request={request} editsRef={editsRef} parentSelected={parentSelected} text={text} replacementConfirmed={replacementConfirmed} enqueue={enqueue} onChange={onChange} onSaveState={onSaveState} />;
 }
 
-/**
- * The patient side as recipient who pays: the patient himself, or — a
- * parent's login with the own data on file — the paying parent. Saved at
- * once; nothing more is asked here (the paying parent answers the payer's
- * questions below).
- */
 function OwnPayer({
   request,
   editsRef,
@@ -885,12 +810,6 @@ function OwnPayer({
   return null;
 }
 
-/**
- * Staff on a minor's form (owner 2026-10-30): a parent of the child pays and
- * staff name which one — staff are none of the parents, so there is no
- * "I pay (as a parent)". The parent is named by id, never as a third party
- * (owner decision 2026-10-19).
- */
 function ParentPayer({
   request,
   text,
@@ -940,19 +859,13 @@ function ParentPayer({
   );
 }
 
-/**
- * The third-party recipient who pays: the payer is the recipient, with what
- * GMED needs of a payer besides (a person's citizenships and birth date, the
- * messenger, an organisation's register number) and the consents to contact
- * the payer and to pass the cost estimate on. The payer's answer is built
- * from the recipient and saved whenever either changes.
- */
 function RecipientPayer({
   request,
   text,
   lang,
   recipient,
-  memoRef,
+  memo,
+  onMemoChange,
   editsRef,
   enqueue,
   onChange,
@@ -962,9 +875,8 @@ function RecipientPayer({
   text: LeadRequestText;
   lang: string;
   recipient: RecipientDraft;
-  /** What was entered about the payer, kept across a correction of the recipient's name. */
-  memoRef: MutableRefObject<RecipientPayerMemo | null>;
-  /** The person's changes of the recipient: this payer is built from a copy that may be older. */
+  memo: RecipientPayerMemo | null;
+  onMemoChange: (memo: RecipientPayerMemo) => void;
   editsRef: PayerEdits;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
@@ -972,7 +884,6 @@ function RecipientPayer({
 }) {
   const guardian = request.access_kind === "guardian";
   const template = guardian ? (request.payer_self_template ?? null) : null;
-  // What the stored payer says of the recipient who pays; nothing of another payer.
   const fits = payerFitsFlow(
     { recipient: "third_party", isPayer: "yes" },
     request.payer,
@@ -983,30 +894,20 @@ function RecipientPayer({
   const [base] = useState<PayerDraft>(() => fits ? draftFromPayer(request.payer) : unansweredPayerDraft(request.payer));
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
   const [replacementDeclined, setReplacementDeclined] = useState(false);
-  // This block starts anew with every change of the recipient's name. A corrected name (a typo) is
-  // the same person: what was entered about the payer stays, only the consents — they belong to the
-  // person named — are asked again, and the block says so (QA 2026-11-10, finding 11).
   const organisation = recipient.type === "organisation";
   const recipientName = organisation ? recipient.organisation_name : [recipient.first_name, recipient.last_name].join(" ");
-  const [kept] = useState<RecipientPayerMemo | null>(() => {
-    const memo = memoRef.current;
-    return !fits && memo && memo.organisation === organisation && nameCorrected(memo.name, recipientName) ? memo : null;
-  });
+  const [kept] = useState<RecipientPayerMemo | null>(() =>
+    !fits && memo && memo.organisation === organisation && nameCorrected(memo.name, recipientName) ? memo : null,
+  );
   const [extras, setExtras] = useState<RecipientPayerExtras>(() => kept
     ? { ...kept.extras, citizenships: [...kept.extras.citizenships], contact_consent: false }
     : recipientPayerExtras(fits ? request.payer : null));
   const [consentAskedAgain, setConsentAskedAgain] = useState(
     () => Boolean(kept && (kept.consentAskedAgain || kept.extras.contact_consent || request.payer?.cost_estimate_consent_at)),
   );
-  const editedHere = useRef(false);
-  useEffect(() => {
-    // The entries belong to the name they were stored or made for.
-    if (fits || editedHere.current) memoRef.current = { name: recipientName, organisation, extras, consentAskedAgain };
-  });
-  // The payer's extras as the server last had them: the other parent's newer values are taken
-  // over where nothing is typed; the recipient's own data come through the recipient's sync.
-  const savedExtrasRef = useRef<RecipientPayerExtras>(recipientPayerExtras(fits ? request.payer : null));
-  const queuedExtrasRef = useRef(savedExtrasRef.current);
+  const initialExtras = recipientPayerExtras(fits ? request.payer : null);
+  const savedExtrasRef = useRef<RecipientPayerExtras>(initialExtras);
+  const queuedExtrasRef = useRef<RecipientPayerExtras>(initialExtras);
   useServerDraftSync({
     incoming: recipientPayerExtras(fits ? request.payer : null),
     draft: extras,
@@ -1023,13 +924,10 @@ function RecipientPayer({
     () =>
       payerDraftFromRecipient(base, recipient, {
         ...extras,
-        // "Same as phone" keeps the two numbers equal.
         messenger: messengerSameAsPhone ? recipient.phone : extras.messenger,
       }),
     [base, extras, messengerSameAsPhone, recipient],
   );
-  // Only a named payer saved before is replaced after a confirmation: the own "I pay" is no
-  // previous payer to warn about (labels audit 2026-10-26, B4).
   const replacementPending = Boolean(request.payer) && request.payer?.payer_kind !== "self" && !fits && !replacementConfirmed;
   const readyToReplace = recipientPayerReady(recipient);
   const sameIdentity = fits && payerIdentityKey(draftFromPayer(request.payer)) === payerIdentityKey(draft);
@@ -1038,23 +936,29 @@ function RecipientPayer({
   const errorFor = (field: string) => (fieldError === field
     ? field === "payer_date_of_birth" && fieldErrorCode === PAYER_BORN_AFTER_PATIENT ? text.payerBornAfterPatient : text.invalidField
     : undefined);
-  // A date of birth the field did not take says what is wrong (QA 2026-11-10, finding 4).
   const payerBirth = useDateRefusal(lang, extras.date_of_birth, { min: "1900-01-01", max: appDateKey() });
   const set = <K extends keyof RecipientPayerExtras>(field: K, value: RecipientPayerExtras[K]) => {
     editsRef.current.made += 1;
-    editedHere.current = true;
-    // Another date of birth is another person to the consents: said at the boxes, not done silently.
     const birthChanged = field === "date_of_birth" && value !== extras.date_of_birth;
-    if (birthChanged && (extras.contact_consent || (sameIdentity && request.payer?.cost_estimate_consent_at))) setConsentAskedAgain(true);
-    else if (field === "contact_consent" && value === true) setConsentAskedAgain(false);
-    setExtras((current) => ({ ...current, [field]: value, ...(field === "date_of_birth" && value !== current.date_of_birth ? { contact_consent: false } : {}) }));
+    const nextConsentAskedAgain = birthChanged && (extras.contact_consent || (sameIdentity && request.payer?.cost_estimate_consent_at))
+      ? true
+      : field === "contact_consent" && value === true
+        ? false
+        : consentAskedAgain;
+    if (nextConsentAskedAgain !== consentAskedAgain) setConsentAskedAgain(nextConsentAskedAgain);
+    const nextExtras: RecipientPayerExtras = {
+      ...extras,
+      [field]: value,
+      ...(birthChanged ? { contact_consent: false } : {}),
+    };
+    setExtras(nextExtras);
+    onMemoChange({ name: recipientName, organisation, extras: nextExtras, consentAskedAgain: nextConsentAskedAgain });
   };
 
   return (
     <Section icon={ListPlus} title={text.recipient.payerExtrasBlock}>
       <div className="space-y-3" data-testid="lead-request-recipient-payer">
         {replacementPending ? <div className="space-y-3" data-testid="lead-request-payer-replacement">
-          {/* A corrected name keeps what was entered; another payer replaces it. */}
           <StatusChip tone="warning" className="flex items-start rounded-lg whitespace-normal px-3 py-2 text-left leading-5">{kept ? text.payerRenamedHint : text.recipient.replacePayerHint}</StatusChip>
           <Button
             type="button"
@@ -1062,10 +966,8 @@ function RecipientPayer({
             disabled={!readyToReplace}
             aria-describedby={readyToReplace ? undefined : "lead-request-payer-replacement-needs"}
             onClick={() => {
-              // Says who pays now and what goes with the change (release QA 2026-11-11, F2).
               if (request.payer?.payer_kind === "third_party"
                 && !window.confirm(text.recipient.payerReplaceConfirm(payerOnFileName(request.payer)))) {
-                // Declined: said, not only left as it was (recheck 2026-11-11 N3).
                 setReplacementDeclined(true);
                 return;
               }
@@ -1076,7 +978,6 @@ function RecipientPayer({
           >
             {text.recipient.confirmPayerChange}
           </Button>
-          {/* Why the button cannot be pressed yet (recheck 2026-11-11 N4). */}
           {!readyToReplace ? <StatusChip id="lead-request-payer-replacement-needs" data-testid="lead-request-payer-replacement-needs" role="status" tone="warning" className="flex items-start rounded-lg whitespace-normal px-3 py-2 text-left leading-5"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span className="min-w-0 break-words">{text.recipient.confirmPayerNeedsFields}</span></StatusChip> : null}
           {replacementDeclined ? <PayerKeptNotice text={text} /> : null}
         </div> : null}
@@ -1158,7 +1059,6 @@ function RecipientPayer({
           error={errorFor("payer_contact_consent")}
           onChange={(checked) => set("contact_consent", checked)}
         />
-        {/* Saved on its own, about the third party the server has stored. */}
         {sameIdentity && costEstimateConsentAsked(request, false) ? (
           <CostEstimateConsent request={request} text={text} lang={lang} enqueue={enqueue} onChange={onChange} onSaveState={onSaveState} />
         ) : null}

@@ -12,17 +12,10 @@ import {
 } from "@/pages/documents/ui/outdated-document-renewal";
 import type { SupportingDocumentOption } from "../model/types";
 
-/** DD.MM.YYYY for dates the stored name carries as "2026-10-10". */
 function displayName(document: SupportingDocumentOption): string {
   return (document.auto_name || document.original_filename || "").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3.$2.$1");
 }
 
-/**
- * The order's documents whose optional «Gültig bis» passed or is within 30
- * days (owner 2026-11-15). A document made from a template gets «Создать
- * новую версию» (fix-65), an uploaded scan a link to the patient's documents
- * where it is uploaded again. Documents without a date never show here.
- */
 export function OrderExpiringDocuments({
   orderId,
   patientId,
@@ -46,7 +39,6 @@ export function OrderExpiringDocuments({
   });
   const expiring = documents.filter((document) => document.order_id === orderId
     && needsValidityAttention(document)
-    // The outdated banner already offers the new version.
     && !isOutdatedCurrentVersion(document));
   if (expiring.length === 0) return renewal.dialog ? <>{renewal.dialog}</> : null;
   const anyExpired = expiring.some((document) => document.validity_status === "expired");

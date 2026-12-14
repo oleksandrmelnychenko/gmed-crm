@@ -55,7 +55,6 @@ export type VaccinationInput = {
   vaccinated_on: string;
   dose_type: VaccinationDoseType | "";
   lot_number: string | null;
-  /** «Из нашей базы»: provider and doctor from the directory; otherwise free texts. */
   from_directory: boolean;
   provider_id: string | null;
   provider_name: string | null;
@@ -72,7 +71,6 @@ export type VaccinationInput = {
   note: string | null;
 };
 
-/** The body the server takes: the directory ids or the free texts, never both. */
 export function vaccinationPayload(input: VaccinationInput) {
   const intern = input.from_directory;
   return {
@@ -102,7 +100,6 @@ function post<T>(path: string, payload: unknown) {
   return apiFetch<T>(path, { method: "POST", body: JSON.stringify(payload) });
 }
 
-/** Tolerates a partial answer (mocked or older server): missing lists are empty. */
 export function normalizePatientVaccinations(value: unknown): PatientVaccinations {
   const record = value && typeof value === "object" ? (value as Partial<PatientVaccinations>) : {};
   return {
@@ -128,7 +125,6 @@ export function deletePatientVaccination(patientId: string, id: string) {
   return post<{ ok: boolean }>(`${base(patientId)}/${encodeURIComponent(id)}/delete`, {});
 }
 
-/** Stores a proof (photo of the Impfpass, certificate) as an internal medical document of the patient. */
 export function uploadVaccinationProof(patientId: string, file: File) {
   const form = new FormData();
   form.set("patient_id", patientId);

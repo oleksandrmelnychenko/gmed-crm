@@ -15,7 +15,6 @@ describe("add service: each refusal names its own rule (QA 2026-11-10, D-08)", (
   it("three decimals are named as such", () => {
     expect(leistungUnitPriceProblem("10,005", "ru")).toContain("двумя знаками после запятой");
     expect(leistungUnitPriceProblem("10,0051", "de")).toContain("zwei Nachkommastellen");
-    // "10.005" is ten thousand and five in the German spelling.
     expect(leistungUnitPriceProblem("10.005", "de")).toBeNull();
   });
 

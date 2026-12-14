@@ -183,10 +183,12 @@ export function vitalImportValidation(
     issues.push("invalid_blood_pressure");
   }
 
+  let hasInvalidNumber = issues.includes("invalid_number");
   for (const field of vitalNumberFields) {
     const value = numbers[field];
     const [minimum, maximum] = vitalRanges[field];
-    if (value != null && (value < minimum || value > maximum) && !issues.includes("invalid_number")) {
+    if (value != null && (value < minimum || value > maximum) && !hasInvalidNumber) {
+      hasInvalidNumber = true;
       issues.push("invalid_number");
     }
   }
@@ -195,7 +197,7 @@ export function vitalImportValidation(
     || numbers.respiratory_rate != null && !Number.isInteger(numbers.respiratory_rate)
     || numbers.oxygen_saturation != null && numbers.oxygen_saturation > 100
   ) {
-    if (!issues.includes("invalid_number")) issues.push("invalid_number");
+    if (!hasInvalidNumber) issues.push("invalid_number");
   }
 
   const calculatedBmi = numbers.weight_kg != null

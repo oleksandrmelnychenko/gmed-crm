@@ -50,7 +50,6 @@ describe("ExecutiveBusinessMap", () => {
     expect(render({ taskCount: 7 })).toContain("7 действий требуют внимания");
     expect(render({ taskCount: 15 })).toContain("15 действий требуют внимания");
     expect(render({ taskCount: 21 })).toContain("21 действие требует внимания");
-    // Open actions and "the company runs stable" are not said together.
     expect(render({ taskCount: 7 })).not.toContain("Компания работает стабильно");
     expect(render({ taskCount: 0 })).toContain("Компания работает стабильно");
   });

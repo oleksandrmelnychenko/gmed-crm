@@ -11,7 +11,6 @@ describe("DSGVO decision reasons in the patient's language (QA 2026-10-12 B2-08,
   it("writes in the first of the patient's languages a text exists for, German otherwise", () => {
     expect(patientTextLanguage(["de", "en"])).toBe("de");
     expect(patientTextLanguage(["tr", "en"])).toBe("en");
-    // No Ukrainian (owner 2026-12-09, QA T9-15): the next language of the list, else German.
     expect(patientTextLanguage(["uk-UA"])).toBe("de");
     expect(patientTextLanguage(["ua", "ru"])).toBe("ru");
     expect(patientTextLanguage(["uk", "en"])).toBe("en");

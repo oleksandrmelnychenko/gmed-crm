@@ -62,26 +62,26 @@ interface CustomField {
   is_required: boolean;
   sort_order: number;
   is_active: boolean;
-  /** «Медицинское поле»: values only for roles that read medical data. */
   is_medical?: boolean;
 }
 
 const ENTITY_TYPES = ["lead", "patient", "order", "provider"] as const;
 
-/** The key rule the server checks too (screens QA 2026-11-12, E F9). */
 export const CUSTOM_FIELD_KEY_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 
-/** The list options typed as "a, b, c": trimmed, without empty or repeated ones. */
 export function parseCustomFieldOptions(raw: string): string[] {
+  const seen = new Set<string>();
   const options: string[] = [];
   for (const value of raw.split(",")) {
     const option = value.trim();
-    if (option && !options.includes(option)) options.push(option);
+    if (option && !seen.has(option)) {
+      seen.add(option);
+      options.push(option);
+    }
   }
   return options;
 }
 
-/** The stored options of a field as the form shows them. */
 export function customFieldOptionsText(options: unknown): string {
   return Array.isArray(options)
     ? options.filter((option): option is string => typeof option === "string").join(", ")
@@ -117,7 +117,6 @@ type AdminCustomFieldsState = {
   filterEntity: string;
   msg: string | null;
   showCreate: boolean;
-  /** The field the form edits; empty for a new field. */
   editingId: string;
   creating: boolean;
   fEntity: string;
@@ -237,7 +236,6 @@ type AdminCustomFieldCreateSheetProps = {
   fType: string;
   fRequired: boolean;
   fMedical: boolean;
-  /** A medical field may be made ordinary only with medical edit rights. */
   medicalLocked: boolean;
   editing: boolean;
   showCreate: boolean;
@@ -489,8 +487,6 @@ function AdminCustomFieldsTable({
 export function AdminCustomFieldsPage() {
   const { t } = useLang();
   const { user: currentUser } = useAuth();
-  // Mirrors the server: only medical edit rights (the CEO) make a medical
-  // field ordinary again (security review 2026-11-13, final-D S3-1).
   const canUnsetMedical = hasCapability(currentUser, "patients.medical.edit");
 
   const [customFieldsState, dispatchCustomFieldsState] = useReducer(
@@ -705,9 +701,6 @@ export function AdminCustomFieldsPage() {
     confirmMessage: closeUnsavedConfirmMessage,
   });
 
-  // A deleted field disappears from the list: ask first (screens QA E F6), in
-  // the page's own dialog like the other admin deletes — a suppressed browser
-  // confirm() made the button silently do nothing (QA 2026-11-12 S3-12).
   const [pendingDelete, setPendingDelete] = useState<CustomField | null>(null);
   const [deleting, setDeleting] = useState(false);
   const onDelete = useCallback((field: CustomField) => {

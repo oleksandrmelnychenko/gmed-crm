@@ -42,13 +42,6 @@ export type PatientBillingState =
   | "not_billed"
   | "after_payment";
 
-/**
- * Where a supplier invoice stands in billing the patient. A patient cost that
- * GMed has not paid yet (and that is not delivered) has no receivable yet: it
- * becomes billable after payment, it is not "not required". A supplier invoice
- * of an order service billed to the patient is GMED's cost of that service:
- * the patient pays the service line, not the supplier invoice.
- */
 export function patientBillingState(invoice: PatientBillingInvoice): PatientBillingState {
   if (
     !invoice.patient_id ||
@@ -73,7 +66,6 @@ export function canMarkInvoicePaidByPatient(invoice: PatientPaymentInvoice) {
 
 export function patientPaymentErrorReason(error: unknown): PatientPaymentErrorReason | null {
   if (!(error instanceof ApiRequestError)) return null;
-  // A coded refusal arrives translated; its English text stays in the body (QA T5-32).
   const serverMessage = typeof error.body?.message === "string" ? error.body.message : error.message;
   return ERROR_REASONS.get(serverMessage.trim()) ?? null;
 }

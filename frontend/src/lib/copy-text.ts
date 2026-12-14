@@ -1,10 +1,3 @@
-/**
- * Copies text to the clipboard. The async Clipboard API is refused in some
- * browsers and embedded views (no permission, not a secure context), so the
- * legacy `execCommand("copy")` on a temporary textarea is tried next. The
- * textarea is placed inside `container` (e.g. the open dialog): a modal focus
- * trap would otherwise pull the focus away and copy nothing.
- */
 export async function copyText(text: string, container?: Element | null): Promise<boolean> {
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -12,7 +5,7 @@ export async function copyText(text: string, container?: Element | null): Promis
       return true;
     }
   } catch {
-    // Fall through to the legacy path.
+    void 0;
   }
   return legacyCopy(text, container);
 }
@@ -43,7 +36,6 @@ function legacyCopy(text: string, container?: Element | null): boolean {
   }
 }
 
-/** Selects the text of `element` so the person can copy it by hand. */
 export function selectElementText(element: Element | null | undefined) {
   if (!element || typeof window === "undefined") return;
   const selection = window.getSelection();

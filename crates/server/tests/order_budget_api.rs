@@ -1,8 +1,3 @@
-//! Contract budget of an order (owner decision 2026-11-17): the signed sum of
-//! GMED's own services against what is planned and invoiced. Pass-through
-//! costs never count, cancelled services drop out, approved amendments and
-//! follow-up quotes add to the contract. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -103,7 +98,6 @@ async fn seed_line(
     .unwrap()
 }
 
-/// The client signs the order as it is now (as the signature effect does).
 async fn sign_order(pool: &PgPool, order_id: Uuid, signed_at_sql: &str) {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"UPDATE orders
@@ -128,7 +122,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     let tag = Uuid::new_v4().simple().to_string();
     let (order_id, patient_id) = seed_order(&pool, admin_id, &tag).await;
 
-    // 1.000 + 19 % own service, 500 pass-through clinic cost.
     let own = seed_line(
         &pool,
         order_id,
@@ -142,7 +135,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     .await;
     seed_line(&pool, order_id, patient_id, "Klinik", 1, 500, 0, true).await;
 
-    // Not signed yet: no contract sum, the plan counts own services only.
     let (status, budget) = get_budget(&app, order_id, &ceo).await;
     assert_eq!(status, StatusCode::OK, "{budget:?}");
     assert_eq!(budget["contract"], Value::Null);
@@ -169,9 +161,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
         Decimal::from(1190)
     );
 
-    // A planned medical visit beyond the order's treatment-organisation units
-    // counts with the fee its completion adds, as the planning grid projected
-    // it before it was created (QA 2026-11-30 D-4).
     let visit: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (patient_id, order_id, appointment_type, title, date,
                                      status, created_by)
@@ -206,8 +195,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     );
     assert_eq!(with_visit["free_visit_units"], 0);
 
-    // A visit with a line of its own delivers that line and adds no fee:
-    // counted once, as its line.
     let own_line = seed_line(
         &pool,
         order_id,
@@ -251,8 +238,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     assert_eq!(money(&budget["remaining_gross"]), Decimal::ZERO);
     assert_eq!(budget["over_by_gross"], Value::Null);
 
-    // Staff add another own service and more pass-through cost after signing:
-    // only the own service runs over the contract.
     let extra = seed_line(
         &pool,
         order_id,
@@ -274,7 +259,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     assert_eq!(money(&budget["over_by_gross"]), Decimal::from(238));
     assert_eq!(money(&budget["over_by_net"]), Decimal::from(200));
 
-    // Cancelling the extra service brings the plan back to the contract.
     sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
         .bind(extra)
         .execute(&pool)
@@ -287,8 +271,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     );
     assert_eq!(budget["over_by_gross"], Value::Null);
 
-    // An approved amendment (agreed with the patient) raises the contract by
-    // its own-service line; a pass-through amendment does not.
     let amendment: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_amendments (
                order_id, delta_amount, agreed_note, requested_by, status,
@@ -350,8 +332,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     );
     assert_eq!(money(&budget["remaining_gross"]), Decimal::ZERO);
 
-    // A follow-up quote accepted later adds its lines to the contract; lines
-    // signed before stay.
     let follow_up = seed_line(&pool, order_id, patient_id, "Transfer", 1, 200, 19, false).await;
     sqlx::query(
         r#"INSERT INTO quotes (order_id, quote_number, total_net, total_vat, total_gross,
@@ -381,7 +361,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
         Decimal::from(1547)
     );
 
-    // Concierge sale prices are own services (VAT of the default profile).
     sqlx::query(
         r#"INSERT INTO concierge_services (
                patient_id, order_id, service_kind, title, status, billing_status,
@@ -411,8 +390,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     );
     assert_eq!(money(&budget["over_by_gross"]), concierge_gross);
 
-    // Issued invoices: own lines count, pass-through and re-billed lines and
-    // advances do not; drafts do not.
     for (number, invoice_type, status, totals, lines) in [
         (
             "final",
@@ -478,9 +455,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
         Decimal::ZERO
     );
 
-    // The advance is paid and the interim it covers is still open: that money
-    // is billed once, with the interim (owner 2026-11-28: the budget read
-    // 1.490 and «Превышение»).
     sqlx::query(
         "UPDATE invoices SET paid_amount = 300, status = 'paid'
          WHERE order_id = $1 AND invoice_type = 'advance'",
@@ -504,8 +478,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
         Decimal::ZERO
     );
 
-    // The interim is paid in cash instead: the advance money is still held
-    // for the next invoice and counts beside it.
     sqlx::query(
         "UPDATE invoices SET paid_amount = 1740, status = 'paid'
          WHERE order_id = $1 AND invoice_type = 'interim'",
@@ -526,10 +498,6 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     );
 }
 
-/// QA verify2 D-F1/O1: a legacy (seed) quote whose lines name no order line
-/// and carry no VAT rate or line amounts. A client-signature snapshot older
-/// than the quote must not count the contract twice, and the quote API
-/// states the line amounts an invoice bills it with.
 #[tokio::test]
 async fn a_legacy_quote_after_a_signed_snapshot_counts_the_contract_once() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -550,7 +518,6 @@ async fn a_legacy_quote_after_a_signed_snapshot_counts_the_contract_once() {
         false,
     )
     .await;
-    // The snapshot was written at a staff change, dated the older signature.
     sign_order(&pool, order_id, "to_jsonb(now() - interval '1 hour')").await;
     let quote_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO quotes (order_id, quote_number, total_net, total_vat, total_gross,
@@ -621,10 +588,6 @@ async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, admin_id: Uuid) 
     .unwrap();
 }
 
-/// Owner decision 2026-11-17: the concierge reads the order's budget totals
-/// on the concierge service form — contract sum, planned, remaining and
-/// over-by — and nothing else of the order's money. The interpreter team lead
-/// and interpreters stay out.
 #[tokio::test]
 async fn concierge_reads_budget_totals_only() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -650,7 +613,6 @@ async fn concierge_reads_budget_totals_only() {
 
     let concierge = seed_user(&pool, &tag, "concierge").await;
     let concierge_bearer = auth_header(concierge, "concierge");
-    // Without access to the patient: nothing.
     let (status, _) = get_budget(&app, order_id, &concierge_bearer).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -679,7 +641,6 @@ async fn concierge_reads_budget_totals_only() {
     ];
     expected.sort();
     assert_eq!(keys, expected, "{totals:?}");
-    // No contract details, invoiced amounts, visit fees or plan parts.
     for absent in [
         "contract",
         "invoiced_own_services_gross",
@@ -700,7 +661,6 @@ async fn concierge_reads_budget_totals_only() {
     assert_eq!(money(&totals["remaining_gross"]), Decimal::from(-119));
     assert_eq!(money(&totals["over_by_gross"]), Decimal::from(119));
 
-    // The figures are the full view's.
     let (_, full) = get_budget(&app, order_id, &auth_header(admin_id, "ceo")).await;
     for key in expected {
         assert_eq!(totals[key], full[key], "{key}");
@@ -715,13 +675,6 @@ async fn concierge_reads_budget_totals_only() {
     }
 }
 
-/// Basket items (`basket_added_at IS NOT NULL`) are delivered billing actuals,
-/// not part of the planned estimate (`order_service_total_gross`,
-/// `contracts.rs`). Recording actuals in the basket beside planned estimate
-/// lines must neither double-count `planned_own_services_*` / trigger a false
-/// overrun nor double-count `treatment_organization` `free_visit_units`.
-/// Orders holding only basket items (or whose planned lines were cancelled)
-/// keep summing billable own-service basket items.
 #[tokio::test]
 async fn basket_actuals_do_not_double_count_planned_budget_or_visit_units() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -741,7 +694,6 @@ async fn basket_actuals_do_not_double_count_planned_budget_or_visit_units() {
     .await
     .unwrap();
 
-    // Planned estimate services totaling 800 net / 952 gross (exact A-20261117-0012 case).
     let planned_interp = seed_line(
         &pool,
         order_id,
@@ -778,7 +730,6 @@ async fn basket_actuals_do_not_double_count_planned_budget_or_visit_units() {
     .await
     .unwrap();
 
-    // Accepted quote matching the 3 planned estimate services (952.00 EUR gross).
     sqlx::query(
         r#"INSERT INTO quotes (order_id, quote_number, total_net, total_vat, total_gross,
                                status, line_items, created_by)
@@ -811,7 +762,6 @@ async fn basket_actuals_do_not_double_count_planned_budget_or_visit_units() {
     .await
     .unwrap();
 
-    // Add 2 delivered basket actuals (428.40 + 238.00 = 666.40 EUR gross) beside planned lines.
     sqlx::query(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, agency_service_id, description, quantity, unit_price,
@@ -858,8 +808,6 @@ async fn basket_actuals_do_not_double_count_planned_budget_or_visit_units() {
         assert_eq!(budget["free_visit_units"], 2, "{budget:?}");
     }
 
-    // Cancelling all planned estimate services leaves only basket items, which
-    // now supply the planned budget and free visit units.
     sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = ANY($1)")
         .bind(vec![planned_interp, planned_consult, planned_org])
         .execute(&pool)
@@ -881,8 +829,6 @@ async fn basket_actuals_do_not_double_count_planned_budget_or_visit_units() {
         assert_eq!(after_cancel["free_visit_units"], 2, "{after_cancel:?}");
     }
 
-    // A basket-only order (no planned estimate services) counts billable
-    // own-service basket items and skips pass-through and non-billable ones.
     let (basket_only_order, basket_only_patient) =
         seed_order(&pool, admin_id, &format!("bo-{tag}")).await;
     sqlx::query(
@@ -947,10 +893,6 @@ async fn send_json(
     )
 }
 
-/// Partial, multi-date, close-remainder, and excess service delivery on
-/// `POST /orders/{id}/leistungen/{lid}/deliver`, plus unbilled basket deletion
-/// syncing `basket`, `order_service_total_gross`, `budget`, `economics`, and
-/// `pipeline`.
 #[tokio::test]
 async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consistent() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -966,7 +908,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     let d2 = (today - chrono::Duration::days(3)).to_string();
     let d3 = (today - chrono::Duration::days(1)).to_string();
 
-    // Planned line: 9 units × 100 EUR + 19% VAT = 1071 EUR gross.
     let line_id = seed_line(
         &pool,
         order_id,
@@ -980,7 +921,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     .await;
     sign_order(&pool, order_id, "to_jsonb(now() - interval '1 hour')").await;
 
-    // 1. Partial multi-date delivery keeping remainder: 4 + 2 = 6 of 9 -> 3 stays planned.
     let (status, partial) = send_json(
         &app,
         "POST",
@@ -1005,7 +945,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     assert_eq!(partial["remaining_id"], line_id.to_string());
     assert_eq!(partial["delivered_ids"].as_array().unwrap().len(), 2);
 
-    // Signature preserved, budget still matches contract (9 units = 1071 EUR).
     let signed: bool = sqlx::query_scalar("SELECT signed_patient FROM orders WHERE id = $1")
         .bind(order_id)
         .fetch_one(&pool)
@@ -1020,7 +959,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     );
     assert_eq!(budget["over_by_gross"], Value::Null, "{budget:?}");
 
-    // 2. Excess delivery on remaining 3 units: deliver 4 + 2 = 6 across two dates (+3 over plan).
     let (status, excess) = send_json(
         &app,
         "POST",
@@ -1042,7 +980,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     assert_eq!(excess["remaining_id"], Value::Null);
     assert_eq!(excess["delivered_ids"].as_array().unwrap().len(), 2);
 
-    // Total across all 4 delivered rows is now 12 units (1428 EUR gross) vs 1071 contract -> +357 overrun.
     let (_, over_budget) = get_budget(&app, order_id, &ceo).await;
     assert_eq!(
         money(&over_budget["planned_own_services_gross"]),
@@ -1055,7 +992,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
         "{over_budget:?}"
     );
 
-    // 3. Partial delivery with close_remainder = true closes the planned remainder cleanly.
     let line_close = seed_line(&pool, order_id, patient_id, "Transfer", 5, 100, 19, false).await;
     let (status, closed) = send_json(
         &app,
@@ -1077,8 +1013,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     assert_eq!(closed["closed_remainder"], true);
     assert_eq!(closed["remaining_id"], Value::Null);
 
-    // 4. Already-invoiced undelivered line refuses splitting (409 leistung_split_not_allowed),
-    //    while single full-quantity delivery succeeds.
     let invoiced_line: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency,
@@ -1116,8 +1050,6 @@ async fn partial_excess_multi_date_delivery_and_basket_delete_keep_totals_consis
     .await;
     assert_eq!(status, StatusCode::OK, "{full_invoiced:?}");
 
-    // 5. Removing an unbilled basket item removes it from basket, total_estimated,
-    //    budget, economics, and pipeline.
     let (bo_order, bo_patient) = seed_order(&pool, admin_id, &format!("del-{tag}")).await;
     let basket_item_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (

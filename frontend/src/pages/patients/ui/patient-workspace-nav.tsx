@@ -65,7 +65,6 @@ export function PatientWorkspaceNav() {
 
   const items = patientWorkspaceNavigation(user, lang, t);
   const groups = [...new Map(items.map(item => [item.group, item.groupLabel])).entries()];
-  // Expiring or expired documents (owner 2026-11-15): a count on the tab.
   const validityCount = usePatientDocumentValidityCount(id, canViewDocuments);
 
   if (!id) return null;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Check, CircleAlert, FileText, LoaderCircle, Trash2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,24 +11,16 @@ import { cn } from "@/lib/utils";
 import type { PayerDocument } from "./payer-link-api";
 import type { PayerLinkText } from "./payer-link-text";
 
-// Include MIME types alongside extensions so Android Chrome/Opera offers native
-// camera capture and iOS Safari transcodes HEIC reliably into JPEG.
 const PAYER_UPLOAD_ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
-
-// Small building blocks of the payer page. They follow the lead cabinet's
-// (`patient-lead/lead-request-parts.tsx`) but live here: that module brings
-// the cabinet's API calls, which a page without an account must not carry.
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
 
-/** Runs the writes one after another, so an older answer never replaces a newer one on screen. */
 export type RequestQueue = <Result>(task: () => Promise<Result>) => Promise<Result>;
 
 export function useRequestQueue(): RequestQueue {
-  const tail = useRef<Promise<unknown>>(Promise.resolve());
+  const tail = useRef<Promise<unknown> | null>(null);
   return useCallback<RequestQueue>((task) => {
-    const run = tail.current.then(task);
-    // A failed write is the caller's to report; the next one still runs.
+    const run = (tail.current ?? Promise.resolve()).then(task);
     tail.current = run.catch(() => undefined);
     return run;
   }, []);
@@ -36,14 +28,11 @@ export function useRequestQueue(): RequestQueue {
 
 const AUTOSAVE_DELAY_MS = 700;
 
-/**
- * `save` runs once the draft has rested for 700 ms, and at once when the form
- * goes away, so the last entry is not lost. `save` itself sends only what changed.
- */
 export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => unknown, writable = true) {
   const latest = useRef({ draft, save });
-  latest.current = { draft, save };
-  // A closed tab or a phone dropping the page must not lose the last entry silently.
+  useLayoutEffect(() => {
+    latest.current = { draft, save };
+  }, [draft, save]);
   const track = useUnsavedGuard(draft, save, writable);
 
   useEffect(() => {
@@ -54,7 +43,6 @@ export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => unkn
   useEffect(() => () => void latest.current.save(latest.current.draft), []);
 }
 
-/** The asterisk of a required field, kept on the line of the last word. */
 export function RequiredMark() {
   return (
     <span aria-hidden="true" className="ml-0.5 text-destructive">
@@ -63,7 +51,6 @@ export function RequiredMark() {
   );
 }
 
-/** A label, its control and the error below it; `question` shows the label as a sentence. */
 export function LabeledField({
   id,
   label,
@@ -97,7 +84,6 @@ export function LabeledField({
   );
 }
 
-/** A yes/no answer, empty until answered. */
 export function YesNoSelect({
   id,
   value,
@@ -149,7 +135,6 @@ export function SaveIndicator({ state, text }: { state: SaveState; text: PayerLi
   );
 }
 
-/** A note in a box: neutral, amber (check) or red (refused). */
 export function Notice({
   tone = "neutral",
   children,
@@ -178,7 +163,6 @@ export function Notice({
   );
 }
 
-/** Uploaded files of one kind with "remove", the button to add more and what went wrong. */
 export function UploadBlock({
   id,
   label,
@@ -248,7 +232,6 @@ export function UploadBlock({
       <Button
         type="button"
         variant="outline"
-        // The label may wrap on a phone instead of widening the page.
         className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2 text-center sm:w-auto sm:justify-start sm:text-left lg:min-h-8 lg:py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-2"
         disabled={disabled || busy}
         onClick={() => input.current?.click()}
@@ -262,7 +245,6 @@ export function UploadBlock({
           {message}
         </p>
       ))}
-      {/* Nothing uploaded yet: no "no file yet" line (QA 2026-10-10), as in the lead cabinet. */}
       {documents.length > 0 ? (
         <DocumentList documents={documents} text={text} emptyText="" onRemove={onRemove} />
       ) : null}
@@ -270,7 +252,6 @@ export function UploadBlock({
   );
 }
 
-/** The files of a kind; read-only without `onRemove`. */
 export function DocumentList({
   documents,
   text,
@@ -291,7 +272,6 @@ export function DocumentList({
           <li key={document.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
             <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
-              {/* A long file name wraps, as in the lead's cabinet: it stays readable on a phone (QA 2026-11-10, A-8). */}
               <span className="block [overflow-wrap:anywhere]" title={document.file_name ?? undefined}>{document.file_name ?? "—"}</span>
               <span className="block text-xs text-muted-foreground">
                 {formatAppDateTime(document.uploaded_at)}

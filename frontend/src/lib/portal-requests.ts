@@ -1,9 +1,3 @@
-/**
- * Open requests patients and leads sent from their portal (owner 2026-12-10):
- * `open_portal_requests` on the patients and leads list rows and
- * `GET /portal-requests/summary` for the header count
- * (crates/server/src/routes/portal_requests.rs).
- */
 export type OpenPortalRequestKind =
   | "medical"
   | "visit"
@@ -23,16 +17,11 @@ export type PortalRequestSummary = {
   leads: { subjects: number; requests: number };
 };
 
-/**
- * The roles that handle portal requests and see the header count: the holders
- * of `patients.edit`, which the server checks on `/portal-requests/summary`.
- */
 export const PORTAL_REQUEST_HANDLER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "patient_manager",
 ]);
 
-/** Realtime event the server publishes when an open request appears or closes. */
 export const PORTAL_REQUEST_CHANGED_EVENT = "portal_request.changed";
 
 const KIND_LABELS: Record<string, { ru: string; de: string }> = {
@@ -48,10 +37,6 @@ export function portalRequestKindLabel(kind: string, lang: "ru" | "de"): string 
   return KIND_LABELS[kind]?.[lang] ?? (lang === "de" ? "Anfrage" : "Запрос");
 }
 
-/**
- * Where staff handle a request: the appointment requests queue, the service,
- * the translation queue, the DSGVO register (CEO), the lead card.
- */
 export function portalRequestHref(
   request: OpenPortalRequest,
   subject: { kind: "patient" | "lead"; id: string },

@@ -32,7 +32,6 @@ export function fetchLeadPortalPlanCatalogue(leadId: string): Promise<LeadPortal
   return apiFetch<LeadPortalPlanCatalogue>(endpoint(leadId), { forceFresh: true });
 }
 
-/** Records interest only. The API never activates a package or unlocks a module. */
 export function requestLeadPortalPlan(
   leadId: string,
   packageId: string,

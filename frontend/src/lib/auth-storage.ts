@@ -25,11 +25,6 @@ function usesAndroidKeystore() {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
 }
 
-/**
- * Web browsers keep refresh tokens in an HttpOnly SameSite=Strict cookie set by
- * `/api/v1/auth/*` so XSS cannot read or exfiltrate the long-lived token from
- * `localStorage`. Android Capacitor keeps both tokens in the native Keystore.
- */
 export function usesCookieRefreshTransport() {
   return !usesAndroidKeystore();
 }
@@ -57,8 +52,6 @@ export async function initializeAuthStorage() {
   try {
     stored = await SecureStorage.getSession();
   } catch {
-    // Fail closed on a corrupt/restored Keystore entry. The native plugin has
-    // already removed the unreadable ciphertext, so start with a logged-out UI.
     nativeSession = { accessToken: null, refreshToken: null };
     clearLegacyBrowserSession();
     return;
@@ -72,7 +65,6 @@ export async function initializeAuthStorage() {
     return;
   }
 
-  // One-time migration for debug installs created before Keystore storage existed.
   const legacy = readLegacyBrowserSession();
   clearLegacyBrowserSession();
   if (legacy.accessToken && legacy.refreshToken) {
@@ -118,14 +110,11 @@ export async function persistAuthTokens(
   }
 
   localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-  // Web refresh tokens live exclusively in the HttpOnly auth cookie; scrub any
-  // pre-upgrade legacy token left in localStorage.
   localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
 export async function clearPersistedAuthTokens() {
   if (usesAndroidKeystore()) {
-    // Clear memory immediately so no request can reuse a logged-out session.
     nativeSession = { accessToken: null, refreshToken: null };
     clearLegacyBrowserSession();
     await SecureStorage.clearSession();

@@ -31,10 +31,6 @@ export function DocumentStateChip({ chip, documentId, className }: { chip: Docum
   );
 }
 
-/**
- * «v3» and the toggle that opens the earlier versions under the row (fix-98).
- * Nothing for a document without earlier versions.
- */
 export function DocumentVersionToggle({
   document,
   expanded,
@@ -66,7 +62,6 @@ export function DocumentVersionToggle({
   );
 }
 
-/** The version label of a sub-row («v2»), indented under its document. */
 export function PreviousVersionLabel({ document }: { document: VersionedDocument }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-1 pl-6 text-muted-foreground">

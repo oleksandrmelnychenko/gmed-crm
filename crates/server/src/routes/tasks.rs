@@ -20,10 +20,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/tasks", get(list_tasks).post(create_task))
         .route("/tasks/{task_id}", get(get_task))
-        // Legacy path of the work-center status change: the same handler, so
-        // an appointment task goes through the same review step, optimistic
-        // lock (`expected_updated_at`), archive check, history and creator
-        // notification as every other task.
         .route(
             "/tasks/{task_id}/status",
             post(super::concierge_operational_items::update_item_status),
@@ -39,8 +35,6 @@ struct ListTasksQuery {
     appointment_id: Option<Uuid>,
     order_id: Option<Uuid>,
     mine_only: Option<bool>,
-    /// `recommendation`: only the tasks made for a dated recommendation of a
-    /// patient (`tasks.source_recommendation_id`), across all patients.
     source: Option<String>,
 }
 
@@ -325,8 +319,6 @@ async fn create_task(
                 }),
             )
             .await;
-            // Tasks from the appointment and patient pages are new work for
-            // their assignee exactly like work-center tasks.
             if body.assigned_to != auth.user_id {
                 notify_new_task_assignee(&state, body.assigned_to, &title, task_id).await;
             }
@@ -350,7 +342,6 @@ async fn create_task(
     }
 }
 
-/// Sends the "New task" notification the work center sends for its tasks.
 pub(crate) async fn notify_new_task_assignee(
     state: &AppState,
     assignee: Uuid,
@@ -401,13 +392,11 @@ fn build_task_json(task_id: Uuid, row: &sqlx::postgres::PgRow) -> serde_json::Va
         "patient_id": row.try_get::<Option<Uuid>, _>("patient_id").unwrap_or_default(),
         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
         "appointment_id": row.try_get::<Option<Uuid>, _>("appointment_id").unwrap_or_default(),
-        // The dated recommendation this task tracks, if it was made for one.
         "source_recommendation_id": row.try_get::<Option<Uuid>, _>("source_recommendation_id").unwrap_or_default(),
         "due_date": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("due_date").unwrap_or_default().map(|value| value.to_rfc3339()),
         "priority": row.try_get::<String, _>("priority").unwrap_or_default(),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
         "completed_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at").unwrap_or_default().map(|value| value.to_rfc3339()),
-        // An archived task keeps its status until it is restored.
         "archived_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("archived_at").unwrap_or_default().map(|value| value.to_rfc3339()),
         "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
         "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
@@ -570,8 +559,6 @@ async fn can_access_patient_task_scope(
     let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
         .await
         .unwrap_or(false);
-    // Creating a task for the patient is a change: an explicit per-user deny
-    // (view or edit) on the patient refuses it despite the assignment.
     assigned
         && !super::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, true)
             .await
@@ -606,9 +593,6 @@ async fn ensure_assignee_has_patient_scope(
     Ok(())
 }
 
-/// A task made from a doctor's recommendation carries its title: only the
-/// patient manager and the CEO side read it (owner 2026-11-28). Interpreters
-/// and the other roles never see the clinical record.
 fn may_read_recommendation_tasks(role: Role) -> bool {
     matches!(role, Role::Ceo | Role::CeoAssistant | Role::PatientManager)
 }
@@ -627,8 +611,6 @@ async fn can_view_task(
         return false;
     }
 
-    // An explicit deny on the task's patient wins over every role and
-    // ownership shortcut below (security review F-034/F-044/F-056).
     if let Some(patient_id) = row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default()
@@ -637,8 +619,6 @@ async fn can_view_task(
         return false;
     }
 
-    // The CEO assistant reads everything the CEO reads and changes nothing
-    // here (RBAC 74, QA 2026-11-01).
     if matches!(auth.role, Role::Ceo | Role::CeoAssistant) {
         return true;
     }
@@ -661,9 +641,6 @@ async fn can_view_task(
         }
         let patient_id: Option<Uuid> = row.try_get("patient_id").unwrap_or_default();
         if let Some(patient_id) = patient_id {
-            // Pool rule: tasks of the manager's own patients. The canonical
-            // patient check adds the explicit per-user deny; the assignment
-            // stays required, so an allow rule opens nothing here.
             let assigned =
                 access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
                     .await

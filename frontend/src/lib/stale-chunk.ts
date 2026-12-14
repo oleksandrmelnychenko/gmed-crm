@@ -1,8 +1,3 @@
-/**
- * After a deploy the hashed chunk files of the previous build disappear, so an
- * open tab that lazily imports a page or a dialog gets a 404 served as HTML.
- * The only sensible recovery is a one-time reload of the same route.
- */
 const STALE_CHUNK_RELOAD_KEY = "gmed:stale-chunk-reload";
 const STALE_CHUNK_ERROR_PATTERNS = [
   /Failed to fetch dynamically imported module/i,
@@ -32,18 +27,13 @@ export function reloadOnceForStaleChunk(error: unknown): boolean {
     }
     window.sessionStorage.setItem(STALE_CHUNK_RELOAD_KEY, routeKey);
   } catch {
-    // Session storage can be unavailable in hardened browsers; a reload is still the right recovery.
+    void 0;
   }
 
   window.location.reload();
   return true;
 }
 
-/**
- * Catches chunk failures that never reach a route error boundary: lazy dialogs
- * inside an already rendered page, Vite's own preload errors and rejected
- * dynamic imports awaited outside React rendering.
- */
 export function installStaleChunkRecovery() {
   if (typeof window === "undefined") return;
   window.addEventListener("vite:preloadError", (event) => {

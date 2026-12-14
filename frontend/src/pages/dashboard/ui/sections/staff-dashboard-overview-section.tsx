@@ -128,7 +128,6 @@ export function StaffDashboardOverviewSection({
   tr: DashboardTranslations;
 }) {
   const { lang } = useLang();
-  // One money style app-wide ("1.234,56 €", lib/money), whatever the language.
   const money = (value: string | number | null | undefined) => {
     const numeric = Number(value ?? 0);
     return formatMoneyAmount(Number.isFinite(numeric) ? numeric : 0, "EUR");

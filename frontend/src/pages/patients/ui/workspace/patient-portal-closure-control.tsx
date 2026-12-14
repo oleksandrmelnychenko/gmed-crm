@@ -18,11 +18,6 @@ import {
   type PortalClosureState,
 } from "./patient-portal-closure-model";
 
-/**
- * «Кабинет закрыт» in the patient card header (owner decision 2026-11-30):
- * closing first lists everything the portal shows; checked items are hidden,
- * unchecked ones stay visible while the cabinet is closed.
- */
 export function PatientPortalClosureControl({
   patientId,
   lang,
@@ -103,7 +98,6 @@ export function PatientPortalClosureControl({
     setError("");
     setBusy(true);
     try {
-      // What the portal shows right now, not at page load.
       const fresh = await apiFetch<PortalClosureState>(
         `/patients/${patientId}/portal-closure`,
         { forceFresh: true },

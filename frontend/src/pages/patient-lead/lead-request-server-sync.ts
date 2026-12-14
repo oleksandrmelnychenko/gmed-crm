@@ -1,23 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
 import { mergeSavedDraft } from "./lead-request-autosave";
-
-// Both parents edit one request at once (owner decision 2026-10-23): the
-// cabinet re-reads the request when the tab is shown again, the window gets
-// the focus or the realtime event `lead.portal_updated` arrives. A form takes
-// the newer server values of the fields the user has not touched; a field the
-// user is typing in keeps the draft and says, at the field, that it changed.
 
 function same(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-/**
- * What a newer server state of a form means for its draft: the fields that
- * changed on the server since the last known state (`saved`), and of those
- * the ones the user is editing with another value (`conflicts`). A field the
- * user typed to the very value the server now has is no conflict.
- */
 export function serverDraftChanges<Draft extends object>(
   saved: Draft,
   incoming: Draft,
@@ -33,10 +21,8 @@ export function serverDraftChanges<Draft extends object>(
   return { changed, conflicts };
 }
 
-/** The fields (their element ids) whose server value changed under the user's typing. */
 type ConflictRegistry = {
   conflicts: ReadonlySet<string>;
-  /** The neutral notice shown at such a field. */
   notice: string;
   add: (ids: readonly string[]) => void;
   remove: (ids: readonly string[]) => void;
@@ -44,7 +30,6 @@ type ConflictRegistry = {
 
 export const ServerConflictContext = createContext<ConflictRegistry | null>(null);
 
-/** The registry of a request view; provided with {@link ServerConflictContext}. */
 export function useServerConflictRegistry(notice: string): ConflictRegistry {
   const [conflicts, setConflicts] = useState<ReadonlySet<string>>(() => new Set());
   const add = useCallback((ids: readonly string[]) => {
@@ -62,25 +47,17 @@ export function useServerConflictRegistry(notice: string): ConflictRegistry {
   return useMemo(() => ({ conflicts, notice, add, remove }), [conflicts, notice, add, remove]);
 }
 
-/** The notice of the field with this element id, while its server value changed under the typing. */
 export function useServerConflictNotice(id: string): string | undefined {
   const registry = useContext(ServerConflictContext);
   return registry?.conflicts.has(id) ? registry.notice : undefined;
 }
 
-/** Takes the notice of the field with this element id away: the person looked at the field (focused it). */
 export function useServerConflictDismiss(id: string): () => void {
   const registry = useContext(ServerConflictContext);
   const remove = registry?.remove;
   return useCallback(() => remove?.([id]), [remove, id]);
 }
 
-/**
- * Keeps an autosaving form in step with newer server data of its section.
- * `incoming` is the draft built from the request as it is now; `savedRef` the
- * last server state the form knows (its autosave baseline). The notice of a
- * conflicting field goes once the user changes that field again.
- */
 export function useServerDraftSync<Draft extends object>({
   incoming,
   draft,
@@ -99,9 +76,11 @@ export function useServerDraftSync<Draft extends object>({
   enabled?: boolean;
 }) {
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const incomingRef = useRef(incoming);
-  incomingRef.current = incoming;
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+    incomingRef.current = incoming;
+  }, [draft, incoming]);
   const report = useServerConflicts(draft, idOf);
   const key = JSON.stringify(incoming);
 
@@ -115,24 +94,20 @@ export function useServerDraftSync<Draft extends object>({
     queuedDraftRef.current = mergeSavedDraft(queuedDraftRef.current, saved, next, saved, changed);
     setDraft((current) => mergeSavedDraft(current, saved, next, saved, changed));
     report(conflicts);
-    // `key` stands for `incoming`; the refs are stable.
   }, [key, enabled, report, savedRef, queuedDraftRef, setDraft]);
 }
 
-/**
- * The notices of a form whose own server sync found conflicts (`report`
- * them with the field names): each goes once the user changes the field.
- */
 export function useServerConflicts<Draft extends object>(
   draft: Draft,
   idOf: (field: string) => string,
 ): (fields: readonly string[]) => void {
   const registry = useContext(ServerConflictContext);
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const idOfRef = useRef(idOf);
-  idOfRef.current = idOf;
-  // The draft value each conflicting field had when the notice came up.
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+    idOfRef.current = idOf;
+  }, [draft, idOf]);
   const conflictValues = useRef(new Map<string, unknown>());
   const add = registry?.add;
   const remove = registry?.remove;
@@ -143,8 +118,6 @@ export function useServerConflicts<Draft extends object>(
     add?.(fields.map((field) => idOfRef.current(field)));
   }, [add]);
 
-  // The form left the screen (another step was opened): its notices go with it, as the
-  // first step's do (QA 2026-10-24, B-7); a newer server change reports them afresh.
   useEffect(() => {
     const values = conflictValues.current;
     return () => {

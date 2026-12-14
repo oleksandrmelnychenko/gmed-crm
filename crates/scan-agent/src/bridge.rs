@@ -1,29 +1,3 @@
-//! Local scan bridge (`gmed-scan serve`): lets the GMED web console start a
-//! scan on this computer and receive the PDF directly.
-//!
-//! A browser page cannot talk to an eSCL scanner itself (plain HTTP on the
-//! LAN, no CORS), so the agent listens on `127.0.0.1` only and runs the same
-//! scan pipeline as the station: eSCL job, all feeder pages into one PDF.
-//! The page uploads the PDF with the user's own GMED session; the bridge
-//! never signs in and never sees a GMED token.
-//!
-//! Any web page the user opens can send requests to a loopback port, so
-//! every request is checked before anything happens:
-//!
-//! - `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (a DNS
-//!   rebinding page sends its own host name);
-//! - `Origin`, when present, must be a GMED console origin (see
-//!   [`OriginPolicy`]); requests from other origins get 403 and no CORS
-//!   headers, so the browser hides even the error from that page;
-//! - state-changing requests (`POST`) must carry an allowed `Origin` and a
-//!   JSON content type, which browsers only send after a CORS preflight;
-//! - heads and bodies are small and bounded, sockets have timeouts.
-//!
-//! The HTTP/1.1 handling is a deliberately small hand-written server (one
-//! request per connection, `Connection: close`): the bridge needs a handful
-//! of fixed routes, exact header/body limits and socket timeouts, and no
-//! extra dependency for the Windows `+crt-static` build.
-
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -46,10 +20,8 @@ use crate::escl::{AdfEmpty, ColorMode, Paper, ScanRequest, Scanner, Source};
 use crate::pdf;
 
 pub const DEFAULT_PORT: u16 = 47913;
-/// Exit code of `serve` when the port is taken.
 pub const PORT_IN_USE_EXIT_CODE: u8 = 3;
 
-/// The GMED consoles (production and DEV).
 pub const DEFAULT_ORIGINS: [&str; 2] = [
     "https://console.gmed-health.com",
     "https://console-dev.gmed-health.com",
@@ -60,10 +32,7 @@ pub const MAX_BODY_BYTES: usize = 16 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_CONNECTIONS: usize = 16;
-/// How long a Bonjour search for scanners listens.
 const DISCOVERY_TIME: Duration = Duration::from_secs(4);
-/// The background check of the scanner, and how old a result may get
-/// before a status request asks for a fresh one.
 const PROBE_INTERVAL: Duration = Duration::from_secs(60);
 const STALE_AFTER: Duration = Duration::from_secs(15);
 const MIN_DPI: u32 = 75;
@@ -72,19 +41,11 @@ const LOG_ROTATE_BYTES: u64 = 1024 * 1024;
 
 pub type Discover = Arc<dyn Fn(Duration) -> Result<Vec<FoundScanner>> + Send + Sync>;
 
-// ---------------------------------------------------------------------------
-// Origins and hosts
-
-/// Which web pages may use the bridge: exact origins (the GMED consoles, the
-/// remembered GMED server, `--allow-origin`) plus loopback development
-/// servers on any port (`http(s)://localhost`, `*.localhost`, `127.0.0.1`).
 #[derive(Clone, Debug)]
 pub struct OriginPolicy {
     exact: BTreeSet<String>,
 }
 
-/// `value` as a serialized origin (`scheme://host[:port]`), when it is an
-/// http(s) URL without credentials. Paths are dropped.
 pub fn origin_of(value: &str) -> Option<String> {
     let url = Url::parse(value.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https")
@@ -97,9 +58,6 @@ pub fn origin_of(value: &str) -> Option<String> {
     Some(url.origin().ascii_serialization())
 }
 
-/// `localhost`, `*.localhost` (browsers resolve both to loopback themselves)
-/// or `127.0.0.1`. The URL parser turns every numeric IPv4 spelling into the
-/// dotted form, so no other text can pass as `127.0.0.1`.
 fn is_loopback_host(url: &Url) -> bool {
     url.host_str().is_some_and(|host| {
         host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1"
@@ -107,9 +65,6 @@ fn is_loopback_host(url: &Url) -> bool {
 }
 
 impl OriginPolicy {
-    /// `configured` comes from `--allow-origin` / `GMED_SCAN_BRIDGE_ORIGINS`
-    /// and must be valid; `remembered` (the GMED server from the config or
-    /// the build) is added when it is a valid origin.
     pub fn new<'a>(
         configured: &[String],
         remembered: impl IntoIterator<Item = &'a str>,
@@ -131,10 +86,6 @@ impl OriginPolicy {
         Ok(Self { exact })
     }
 
-    /// Browsers send the origin already serialized (lower case, default
-    /// port omitted, no path); anything else is refused rather than
-    /// normalized, so `https://console.gmed-health.com.evil.tld`,
-    /// `https://console.gmed-health.com@evil.tld` or `null` never match.
     pub fn allows(&self, origin: &str) -> bool {
         let Ok(url) = Url::parse(origin) else {
             return false;
@@ -152,15 +103,10 @@ impl OriginPolicy {
     }
 }
 
-/// DNS rebinding protection: only the loopback names this server is
-/// reached under, with its own port.
 pub fn host_allowed(host: &str, port: u16) -> bool {
     let host = host.trim().to_ascii_lowercase();
     host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
 }
-
-// ---------------------------------------------------------------------------
-// HTTP
 
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -279,8 +225,6 @@ fn find_head_end(buffer: &[u8]) -> Option<usize> {
     buffer.windows(4).position(|window| window == b"\r\n\r\n")
 }
 
-/// Read one request: at most [`MAX_HEAD_BYTES`] of request line and
-/// headers and [`MAX_BODY_BYTES`] of body (`Content-Length` only).
 pub fn read_request(stream: &mut impl Read) -> Result<Request, Response> {
     let malformed = || Response::error(400, "bad_request", "malformed HTTP request");
     let mut buffer = Vec::with_capacity(1024);
@@ -377,9 +321,6 @@ pub fn read_request(stream: &mut impl Read) -> Result<Request, Response> {
     Ok(request)
 }
 
-// ---------------------------------------------------------------------------
-// Scan options
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceOption {
@@ -391,15 +332,12 @@ pub enum SourceOption {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ColorOption {
-    /// The station default.
     #[default]
     Color,
     Grayscale,
     Bw,
 }
 
-/// `POST /v1/scan` body; every field is optional and defaults to the
-/// station's settings (feeder, one side, color, 300 dpi, A4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct ScanOptions {
@@ -457,10 +395,6 @@ impl ScanOptions {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The bridge
-
-/// What `/v1/status` reports about the scanner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ScannerInfo {
     pub name: String,
@@ -474,7 +408,6 @@ struct ScannerState {
     checked: Option<Instant>,
 }
 
-/// A failed request with a stable error code for the page.
 #[derive(Debug)]
 struct Failure {
     status: u16,
@@ -504,7 +437,6 @@ fn unreachable(error: anyhow::Error) -> Failure {
     Failure::new(502, "scanner_unreachable", format!("{error:#}"))
 }
 
-/// Sort a scan error into the codes the page understands.
 fn classify_scan_error(error: anyhow::Error) -> Failure {
     if error.downcast_ref::<AdfEmpty>().is_some() {
         return Failure::new(422, "adf_empty", error.to_string());
@@ -525,7 +457,6 @@ pub struct Options {
     pub origins: OriginPolicy,
     pub paths: Paths,
     pub discover: Discover,
-    /// Check the scanner in the background so `/v1/status` answers at once.
     pub monitor: bool,
 }
 
@@ -541,7 +472,6 @@ pub struct Shared {
     log: Log,
 }
 
-/// Holds the one-scan-at-a-time flag; released when dropped.
 struct BusyGuard<'a>(&'a AtomicBool);
 
 impl<'a> BusyGuard<'a> {
@@ -607,8 +537,6 @@ impl Shared {
         }
     }
 
-    /// The saved scanner, found again by its identity when it moved; with
-    /// none saved, the only scanner on the network (then saved).
     fn resolve_scanner(&self) -> Result<Answering, Failure> {
         let config = self.paths.load_config().map_err(internal)?;
         if let Some(target) = config.scanner {
@@ -648,7 +576,6 @@ impl Shared {
         }
     }
 
-    /// Check the scanner and remember the result for `/v1/status`.
     fn probe(&self) {
         let known = match self.resolve_scanner() {
             Ok(answering) => Some(self.info(&answering, true)),
@@ -658,7 +585,6 @@ impl Shared {
         self.remember(known);
     }
 
-    /// The saved scanner as far as the config knows it.
     fn saved_scanner(&self, reachable: bool) -> Option<ScannerInfo> {
         let config = self.paths.load_config().ok()?;
         let url = config.scanner?;
@@ -669,8 +595,6 @@ impl Shared {
         })
     }
 
-    /// The last known scanner state; asks the background check for a fresh
-    /// one when it is old. Never blocks on the network.
     fn scanner_snapshot(&self) -> Option<ScannerInfo> {
         let (known, checked) = {
             let state = self
@@ -688,7 +612,6 @@ impl Shared {
         match (known, checked) {
             (Some(known), _) => Some(known),
             (None, true) => None,
-            // Not checked yet: what the config says.
             (None, false) => self.saved_scanner(false),
         }
     }
@@ -828,8 +751,6 @@ impl Shared {
         let pages = scanner
             .scan_pages(&answering.caps, &request, |_| {})
             .map_err(classify_scan_error)?;
-        // One PDF, whatever its size: the page shows a file above GMED's
-        // upload limit as an error in its list.
         let pdf = pdf::jpeg_pages_to_pdf(&pages, request.dpi)
             .map_err(|error| Failure::new(502, "scan_failed", format!("{error:#}")))?;
         Ok((pdf, pages.len()))
@@ -862,8 +783,6 @@ impl Shared {
         }
     }
 
-    /// Check the request's host and origin, answer CORS preflights and
-    /// route the rest.
     pub fn handle(&self, request: &Request) -> Response {
         if request.header_count("host") != 1
             || !request
@@ -896,8 +815,6 @@ impl Shared {
                 .header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 .header("Access-Control-Allow-Headers", "Content-Type")
                 .header("Access-Control-Max-Age", "600");
-            // Chrome Private Network Access: a public page reaching a
-            // loopback server asks for permission in the preflight.
             if request
                 .header("access-control-request-private-network")
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
@@ -906,10 +823,6 @@ impl Shared {
             }
             return response;
         }
-        // Without an Origin (curl, monitoring) only the status may be read:
-        // browsers also omit it on no-cors GETs such as <img src>, and
-        // anything else (a Bonjour search, a scan) must not be triggerable
-        // by an arbitrary page.
         if origin.is_none() && !(request.method == "GET" && request.path == "/v1/status") {
             return Response::error(
                 403,
@@ -944,9 +857,6 @@ impl Shared {
             Err(response) => (response, "unreadable request".to_string()),
         };
         let written = response.write_to(&mut stream);
-        // Close gently: a refused request may still have unread bytes, and
-        // closing over them would reset the connection before the client
-        // read the answer.
         let _ = stream.shutdown(std::net::Shutdown::Write);
         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
         let _ = io::copy(&mut (&stream).take(64 * 1024), &mut io::sink());
@@ -962,7 +872,6 @@ impl Shared {
     }
 }
 
-/// The address is taken: usually another bridge of this user.
 #[derive(Debug)]
 pub struct PortInUse(pub u16);
 
@@ -993,8 +902,6 @@ impl Drop for ConnectionSlot<'_> {
 }
 
 impl Bridge {
-    /// Bind `127.0.0.1:<port>` (never another interface); port 0 picks a
-    /// free one.
     pub fn bind(options: Options) -> Result<Self> {
         let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)) {
             Ok(listener) => listener,
@@ -1019,7 +926,6 @@ impl Bridge {
         self.shared.port
     }
 
-    /// Serve until the process ends.
     pub fn run(self) -> Result<()> {
         self.shared.log.line(&format!(
             "GMED Scan bridge {} listening on http://127.0.0.1:{}; allowed origins: {}",
@@ -1058,11 +964,6 @@ impl Bridge {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Log
-
-/// `bridge.log` in the gmed-scan folder (and stderr): requests, scan
-/// results, errors. Method, path, origin and status only, never content.
 struct Log {
     file: Option<Mutex<File>>,
 }
@@ -1302,7 +1203,6 @@ mod tests {
         assert_eq!(json_body(&evil)["error"], "forbidden_origin");
         assert!(evil.get_header("Access-Control-Allow-Origin").is_none());
 
-        // curl and other non-browser clients may read the status...
         let status = shared.handle(&Request::new(
             "GET",
             "/v1/status",
@@ -1316,7 +1216,6 @@ mod tests {
         assert_eq!(body["busy"], false);
         assert!(status.get_header("Access-Control-Allow-Origin").is_none());
 
-        // ...but never start a scan.
         let scan = shared.handle(&Request::new(
             "POST",
             "/v1/scan",
@@ -1329,7 +1228,6 @@ mod tests {
         assert_eq!(scan.status, 403);
         assert_eq!(json_body(&scan)["error"], "origin_required");
 
-        // Nor a network search (an <img src> sends no Origin either).
         let search = shared.handle(&Request::new(
             "GET",
             "/v1/scanners",
@@ -1339,7 +1237,6 @@ mod tests {
         assert_eq!(search.status, 403);
         assert_eq!(json_body(&search)["error"], "origin_required");
 
-        // A form post (no preflight) is refused before anything happens.
         let form = shared.handle(&Request::new(
             "POST",
             "/v1/scan",
@@ -1405,7 +1302,6 @@ mod tests {
             Some(CONSOLE)
         );
 
-        // Nothing listens on port 1.
         let shared = shared_with(scanner_config("http://127.0.0.1:1/eSCL/"), no_discovery());
         let response = shared.handle(&post_scan("{}"));
         assert_eq!(response.status, 502);
@@ -1428,7 +1324,6 @@ mod tests {
         let response = shared.handle(&post_scan("{}"));
         assert_eq!(response.status, 422);
         assert_eq!(json_body(&response)["error"], "adf_empty");
-        // The flatbed has no Black and White mode on this scanner.
         let response = shared.handle(&post_scan(r#"{"source":"flatbed","color":"bw"}"#));
         assert_eq!(response.status, 422);
         assert_eq!(json_body(&response)["error"], "unsupported");
@@ -1508,8 +1403,6 @@ mod tests {
                 }
                 ("GET", "/eSCL/ScanJobs/1/NextDocument") if request.seen < 2 => {
                     if request.seen == 0 {
-                        // Hold the first page until the test has tried a
-                        // second scan.
                         let _ = released.lock().unwrap().recv();
                     }
                     MockReply::bytes("image/jpeg", fake_jpeg(2480, 3508, 3))
@@ -1587,7 +1480,6 @@ mod tests {
             .unwrap();
         assert!(String::from_utf8_lossy(&job.body).contains("<scan:Duplex>true</scan:Duplex>"));
 
-        // The scanner is free again.
         let (status, _, body) = send(
             port,
             &format!(

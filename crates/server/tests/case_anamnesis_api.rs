@@ -1,42 +1,3 @@
-// EPIC 2 — Cases / Medical Anamnesis backend integration tests.
-//
-// Source mapping (Excel `1 (Update 2) User Story Salesforce.xlsx`,
-// `User Stories` sheet, mirrored to
-// `docs/backlog/04_implementation-tasks_ua.md` section 1.3 "Анамнез"):
-//
-// - T-015 Генерація `Case ID` та відкриття anamnesis mask
-//   route: `crates/server/src/routes/cases.rs:351` (create_case)
-//   format: `crates/server/src/routes/cases.rs:253` (gen_case_id → C-YYYYMMDD-NNNN)
-//
-// - T-016 Erste Anamneseerhebung: case overview plus patient-owned narrative
-//   routes: `POST /cases/{id}/anamnesis`, `POST /patients/{id}/narrative`
-//
-// - T-017 Pain block із NRS, локалізацією, динамікою та причиною
-//   route: `crates/server/src/routes/cases.rs:1284` (save_pain_records)
-//
-// - T-018 Symptome: опис скарги + вибір фахового напрямку
-//   route: `crates/server/src/routes/cases.rs:1644` (save_symptome)
-//
-// - T-019 Попередні захворювання: patient-owned diagnosis + date + note
-//   route: `POST /patients/{id}/diagnoses`
-//
-// - T-021 Алергії: patient-owned clinical warning + reaction
-//   route: `POST /patients/{id}/clinical-warnings`
-//
-// - T-022 Вакцинація як вільний текст
-//   route: `POST /patients/{id}/impfstatus`
-//
-// - T-023 Медикаменти: patient-owned Medikationsplan fields and dose schedule
-//   route: `POST /patients/{id}/medications`
-//
-// Gaps closed (per `docs/testing/full-docs-backlog-reconciliation_ua.md`
-// EPIC 1 row 2 / EPIC 2):
-//   - vorerkrankungen / allergien / impfstatus / pain had no integration tests
-//   - case creation Case ID format was untested
-//   - update_anamnesis overview round-trip was untested
-//   - medikamente full repeat-block round-trip was only partially covered
-//     (existing case_doctor_registry_metadata test focuses on doctor FK)
-
 use crate::support;
 
 use axum::body::Body;
@@ -151,7 +112,6 @@ async fn fetch_patient_clinical(app: &axum::Router, bearer: &str, patient_id: Uu
 }
 
 fn matches_case_id_format(case_code: &str) -> bool {
-    // C-YYYYMMDD-NNNN — fixed length 15
     if case_code.len() != 15 {
         return false;
     }
@@ -161,10 +121,6 @@ fn matches_case_id_format(case_code: &str) -> bool {
     }
     bytes[2..10].iter().all(u8::is_ascii_digit) && bytes[11..15].iter().all(u8::is_ascii_digit)
 }
-
-// ============================================================================
-// EPIC 2 T-015 — create_case auto Case ID format and uniqueness
-// ============================================================================
 
 #[tokio::test]
 async fn create_case_assigns_format_c_yyyymmdd_nnnn_and_is_unique() {
@@ -264,8 +220,6 @@ async fn lead_case_completes_intake_without_creating_patient() {
     assert_eq!(repeated["id"], created["id"]);
     assert_eq!(repeated["already_exists"], true);
 
-    // The reason of the request is optional since 2026-10-19 (owner): the
-    // intake completes without it.
     let (empty_status, empty) = json_request(
         &app,
         "POST",
@@ -311,10 +265,6 @@ async fn lead_case_completes_intake_without_creating_patient() {
         .unwrap();
     assert_eq!(patient_count_after, patient_count_before);
 }
-
-// ============================================================================
-// EPIC 2 T-016 — case overview and patient narrative round-trip
-// ============================================================================
 
 #[tokio::test]
 async fn update_case_overview_and_patient_narrative_round_trip() {
@@ -371,10 +321,6 @@ async fn update_case_overview_and_patient_narrative_round_trip() {
     );
     assert_eq!(clinical["narrative"]["case_id"], case_uuid.to_string());
 }
-
-// ============================================================================
-// EPIC 2 T-019 — patient diagnoses repeat block (diagnosis + date + note)
-// ============================================================================
 
 #[tokio::test]
 async fn save_patient_diagnoses_replaces_full_block_with_three_items() {
@@ -436,7 +382,6 @@ async fn save_patient_diagnoses_replaces_full_block_with_three_items() {
     );
     assert_eq!(diagnoses[2]["label"].as_str(), Some("Asthma bronchiale"));
 
-    // Save again with only one item — verify replace semantics, not append.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -462,10 +407,6 @@ async fn save_patient_diagnoses_replaces_full_block_with_three_items() {
         Some("Only diagnosis after replace")
     );
 }
-
-// ============================================================================
-// EPIC 2 T-021 — patient allergies round-trip (allergen + reaction)
-// ============================================================================
 
 #[tokio::test]
 async fn save_patient_allergies_round_trip_allergen_and_reaction() {
@@ -511,8 +452,6 @@ async fn save_patient_allergies_round_trip_allergen_and_reaction() {
     assert!(allergien[2]["reaction"].is_null());
 }
 
-/// Client list 2026-12-10: «keine» as a documented allergy entry with a note,
-/// the day of entry or last change, and an optional proof document.
 #[tokio::test]
 async fn no_known_allergies_is_documented_dated_and_proved() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -547,7 +486,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
     let proof = seed_document(patient_id).await;
     let foreign = seed_document(other_patient).await;
 
-    // «keine» needs no label of its own; the server names it.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -569,8 +507,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
     assert_eq!(entry["proof_document_name"], "allergietest.pdf");
     assert_eq!(entry["created_at"], entry["updated_at"]);
 
-    // A save that leaves the entry as it was keeps its id, its days and its
-    // proof (the proof field left out).
     sqlx::query(
         "UPDATE patient_clinical_warnings SET created_at = created_at - interval '3 days',
                 updated_at = updated_at - interval '2 days' WHERE id = $1",
@@ -598,7 +534,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
     assert_eq!(kept["updated_at"], before["updated_at"]);
     assert_eq!(kept["proof_document_id"], proof.to_string());
 
-    // A changed note moves the last change, not the day of entry.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -615,7 +550,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
     assert_eq!(changed["created_at"], before["created_at"]);
     assert_ne!(changed["updated_at"], before["updated_at"]);
 
-    // «keine» never stands beside an allergy, also when a merge save adds one.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -650,7 +584,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
 
-    // A proof is a document of this patient.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -664,7 +597,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // A documented allergy replaces «keine».
     let (status, body) = json_request(
         &app,
         "POST",
@@ -683,10 +615,6 @@ async fn no_known_allergies_is_documented_dated_and_proved() {
     assert_eq!(allergien[0]["allergy_category"], "medication");
     assert_eq!(allergien[0]["proof_document_id"], proof.to_string());
 }
-
-// ============================================================================
-// EPIC 2 T-017 — pain block with NRS, localization, dynamics, cause
-// ============================================================================
 
 #[tokio::test]
 async fn save_pain_records_round_trips_nrs_and_localization() {
@@ -788,10 +716,6 @@ async fn save_pain_records_rejects_nrs_values_outside_scale() {
     );
 }
 
-// ============================================================================
-// EPIC 2 T-018 — symptome repeat block (description + fachrichtung)
-// ============================================================================
-
 #[tokio::test]
 async fn save_symptome_round_trips_description_and_fachrichtung() {
     let Some((app, _pool, admin_id)) = test_context().await else {
@@ -873,10 +797,6 @@ async fn save_symptome_round_trips_description_and_fachrichtung() {
     assert!(symptoms_after[0]["fachrichtung"].is_null());
 }
 
-// ============================================================================
-// EPIC 2 T-022 — patient impfstatus free-text round-trip
-// ============================================================================
-
 #[tokio::test]
 async fn save_patient_impfstatus_round_trips_free_text() {
     let Some((app, _pool, admin_id)) = test_context().await else {
@@ -909,10 +829,6 @@ async fn save_patient_impfstatus_round_trips_free_text() {
     assert_eq!(status, StatusCode::OK, "get impfstatus body: {body}");
     assert_eq!(body["impfstatus"]["status_text"].as_str(), Some(body_text));
 }
-
-// ============================================================================
-// EPIC 2 T-023 — patient medications repeat block (current Medikationsplan schema)
-// ============================================================================
 
 #[tokio::test]
 async fn save_patient_medications_round_trip_full_repeat_block_fields() {
@@ -1036,10 +952,6 @@ async fn medication_requires_active_ingredient_but_not_trade_name() {
     assert_eq!(clinical["medications"][0]["wirkstoff"], "Ibuprofen");
 }
 
-// ============================================================================
-// EPIC 2 RBAC — interpreter cannot create a case or update patient clinical data
-// ============================================================================
-
 #[tokio::test]
 async fn interpreter_cannot_create_case_or_save_patient_diagnoses() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1089,10 +1001,6 @@ async fn interpreter_cannot_create_case_or_save_patient_diagnoses() {
     .await;
     assert_eq!(save_status, StatusCode::FORBIDDEN);
 }
-
-// ============================================================================
-// EPIC 2 T-020 — patient procedures round-trip (date + label + note)
-// ============================================================================
 
 #[tokio::test]
 async fn save_patient_procedures_round_trip_date_label_and_note() {
@@ -1145,7 +1053,6 @@ async fn save_patient_procedures_round_trip_date_label_and_note() {
     assert!(ops[1]["performed_on"].is_null());
     assert_eq!(ops[1]["label"].as_str(), Some("Appendektomie (Kindheit)"));
 
-    // Replace semantics: save just one item — list shrinks.
     let (status_replace, _) = json_request(
         &app,
         "POST",
@@ -1165,10 +1072,6 @@ async fn save_patient_procedures_round_trip_date_label_and_note() {
         Some("Replaced single procedure")
     );
 }
-
-// ============================================================================
-// EPIC 2 T-024 — patient-owned vegetative narrative round-trip
-// ============================================================================
 
 #[tokio::test]
 async fn save_patient_vegetative_narrative_round_trips_full_text() {
@@ -1198,16 +1101,6 @@ async fn save_patient_vegetative_narrative_round_trips_full_text() {
         Some(vegetative)
     );
 }
-
-// ============================================================================
-// EPIC 2 T-025 — Specialty sub-flow round-trips (cardiology, gastroenterology,
-// orthopedics, neurology, pulmonology, urology). Each save handler is upsert.
-// Source: cases.rs:1442/1530/1632/1716/1802/1888 save_<specialty>.
-// Schema: migrations/20260412160000_case_cardiology_subflow.sql,
-//         migrations/20260413150000_case_gastroenterology_subflow.sql,
-//         migrations/20260413160000_case_orthopedics_neurology_subflows.sql,
-//         migrations/20260413200000_case_pulmonology_urology_subflows.sql.
-// ============================================================================
 
 #[tokio::test]
 async fn save_cardiology_assessment_round_trips_red_flags_and_risk_factors() {

@@ -6,11 +6,6 @@ import { ru as appRu } from "@/lib/i18n/ru";
 import { leadRequestText } from "./lead-request-text";
 import { leadPortalFeatureLabels, leadShellNavLabel, leadShellText, type LeadShellText } from "./lead-shell-text";
 
-/**
- * The shell around the lead cabinet (side bar, top bar, locked-entry dialog) speaks the cabinet
- * language in DE, EN, UA and RU (QA 2026-10-24, A-7). DE and RU repeat the app catalogs, so a
- * German or Russian cabinet reads as before; EN and UA are translations of their own.
- */
 const LANGS = ["de", "en", "uk", "ru"] as const;
 type CabinetLang = (typeof LANGS)[number];
 
@@ -28,7 +23,6 @@ const texts = Object.fromEntries(LANGS.map((lang) => [lang, flatten(leadShellTex
   Record<string, string>
 >;
 
-/** Names that stay as they are in every language. */
 const KEPT_WORDS = new Set(["GMED"]);
 
 describe("lead cabinet shell texts", () => {
@@ -45,8 +39,6 @@ describe("lead cabinet shell texts", () => {
     const found: string[] = [];
     for (const lang of ["en", "uk"] as const) {
       for (const [path, text] of Object.entries(texts[lang])) {
-        // Longer than one word and the same as German: forgotten. "Dashboard" and "Chat" read the
-        // same in German and English.
         if (/\s/.test(text.trim()) && text === texts.de[path]) found.push(`${lang} ${path}: ${text} (German)`);
         if (lang === "uk") {
           if (/\s/.test(text.trim()) && text === texts.en[path]) found.push(`${lang} ${path}: ${text} (English)`);
@@ -65,7 +57,6 @@ describe("lead cabinet shell texts", () => {
 
   it("repeats the app catalogs in German and Russian, so those shells read as before", () => {
     const catalogs = { de: appDe, ru: appRu } as const;
-    // "after_request" is the cabinet's own entry (owner 2026-10-26, C1): no catalog key.
     const navKeys: Record<Exclude<keyof LeadShellText["nav"], "after_request">, keyof typeof appDe> = {
       lead_request: "nav_my_request",
       account: "nav_account",
@@ -92,7 +83,6 @@ describe("lead cabinet shell texts", () => {
         expect(shell.nav[id as keyof LeadShellText["nav"]], `${lang} ${id}`).toBe(catalog[key]);
       }
     }
-    // No second product name under the lead's own name (labels audit 2026-10-26, B1).
     expect(leadShellText("de")).not.toHaveProperty("accountCaption");
     expect(leadShellText("de").nav.after_request).toBe("Was nach der Anfrage kommt");
     expect(leadShellText("ru").nav.after_request).toBe("Что будет после заявки");
@@ -110,7 +100,6 @@ describe("lead cabinet shell texts", () => {
     for (const lang of LANGS) {
       expect(leadShellText(lang).nav.lead_request, lang).toBe(leadRequestText(lang).title);
     }
-    // The Russian side bar keeps the catalog's "Выход"; the cabinet's own button says "Выйти".
     for (const lang of ["de", "en", "uk"] as const) {
       expect(leadShellText(lang).signOut, lang).toBe(leadRequestText(lang).signOut);
     }

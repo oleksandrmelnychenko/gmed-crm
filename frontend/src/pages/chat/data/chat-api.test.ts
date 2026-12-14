@@ -42,7 +42,6 @@ describe("deep-link peer lookup", () => {
   it("answers null for a person the user may not chat with, also from an older server", async () => {
     vi.mocked(apiFetch).mockResolvedValue([]);
     await expect(fetchAllowedPeer("peer-2")).resolves.toBeNull();
-    // An older server ignores `id` and lists everybody allowed: only the asked person counts.
     vi.mocked(apiFetch).mockResolvedValue([
       { id: "someone-else", name: "Other", email: "", role: "billing", is_active: true },
     ]);

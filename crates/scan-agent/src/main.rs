@@ -13,57 +13,37 @@ use gmed_scan::discovery::{self, FoundScanner};
 use gmed_scan::escl::{ColorMode, Paper, ScanRequest, Scanner, Source};
 use gmed_scan::{bridge, choice, scan, watch};
 
-/// Scan station for GMED: scans on an eSCL (AirScan) network scanner such as
-/// the Epson DS-790WN and files every scan into the GMED document intake
-/// queue as a draft, where staff link it to the patient.
-///
-/// Without a command the interactive scan station starts.
 #[derive(Parser)]
 #[command(name = "gmed-scan", version)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// File into the personnel-file intake (Personalakten: timesheets,
-    /// payslips, contracts) instead of the document intake queue. The CEO
-    /// assigns each scan to an employee in GMED.
     #[arg(long, global = true, env = "GMED_SCAN_PERSONNEL")]
     personnel: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Interactive scan station: sign in, choose the scanner, then scan with
-    /// one key press per document (what the desktop shortcut opens).
     Station,
-    /// Sign in to GMED (password, then authenticator code or admin approval).
     Login {
-        /// GMED address, e.g. https://gmed.example.de (remembered).
         #[arg(long, env = "GMED_SCAN_SERVER")]
         server: Option<String>,
         #[arg(long, env = "GMED_SCAN_EMAIL")]
         email: Option<String>,
     },
-    /// End the session on GMED and forget it on this computer.
     Logout,
-    /// Show the signed-in account and whether it may use the intake queue.
     Whoami,
-    /// Find eSCL scanners on the local network.
     Scanners {
-        /// Seconds to listen for answers.
         #[arg(long, default_value_t = 5)]
         timeout: u64,
-        /// Remember scanner number N from the list as the default.
         #[arg(long, value_name = "N")]
         save: Option<usize>,
     },
-    /// Scan a document and file it into the GMED intake queue.
     Scan {
-        /// Scanner address (IP, host name or eSCL URL); default: the saved one.
         #[arg(long, env = "GMED_SCAN_SCANNER")]
         scanner: Option<String>,
         #[arg(long, value_enum, default_value_t = Source::Adf)]
         source: Source,
-        /// Scan both sides (document feeder only).
         #[arg(long)]
         duplex: bool,
         #[arg(long, value_enum, default_value_t = ColorMode::Color)]
@@ -72,78 +52,54 @@ enum Command {
         dpi: u32,
         #[arg(long, value_enum, default_value_t = Paper::A4)]
         paper: Paper,
-        /// Document title in GMED (default: the scan file name).
         #[arg(long)]
         title: Option<String>,
-        /// Note for the reviewer, e.g. who handed the papers in.
         #[arg(long)]
         note: Option<String>,
-        /// Only save the PDF, do not upload it.
         #[arg(long)]
         no_upload: bool,
-        /// Keep the local PDF after a successful upload.
         #[arg(long)]
         keep: bool,
-        /// Folder for the PDF (default: the outbox in the gmed-scan folder).
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Upload existing PDF, JPEG, PNG or TIFF files into the intake queue.
     Upload {
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Document title in GMED (default: the file name).
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
         note: Option<String>,
-        /// Delete each file after GMED confirmed the upload.
         #[arg(long)]
         delete: bool,
     },
-    /// Watch a folder (Epson Scan 2 output, Scan to Network Folder) and
-    /// upload every finished scan that appears in it.
     Watch {
         folder: PathBuf,
-        /// Seconds between folder checks.
         #[arg(long, default_value_t = 3)]
         interval: u64,
-        /// Seconds a file must stay unchanged before it is uploaded.
         #[arg(long, default_value_t = 5)]
         settle: u64,
         #[arg(long, value_enum, default_value_t = watch::AfterUpload::Move)]
         after_upload: watch::AfterUpload,
-        /// Handle the files that are there now and exit.
         #[arg(long)]
         once: bool,
         #[arg(long)]
         note: Option<String>,
     },
-    /// Local bridge for the GMED web console: listens on 127.0.0.1 only,
-    /// scans when the Documents page asks and hands it the PDF. Needs no
-    /// GMED sign-in; the page uploads with the user's own session.
     Serve {
         #[arg(long, env = "GMED_SCAN_BRIDGE_PORT", default_value_t = bridge::DEFAULT_PORT)]
         port: u16,
-        /// Another web origin (e.g. https://gmed.example.de) that may use the
-        /// bridge, besides the GMED consoles, the remembered GMED server and
-        /// localhost development servers. Repeatable; the variable takes a
-        /// comma-separated list.
         #[arg(
             long = "allow-origin",
             env = "GMED_SCAN_BRIDGE_ORIGINS",
             value_delimiter = ','
         )]
         allow_origin: Vec<String>,
-        /// Stop when standard input closes (used by the Windows autostart
-        /// launcher, so the bridge ends with it).
         #[arg(long, hide = true)]
         exit_on_stdin_close: bool,
     },
 }
 
-/// GMED address baked in at build time (repository variable in CI), offered
-/// as the default when signing in for the first time.
 fn default_server() -> Option<&'static str> {
     option_env!("GMED_SCAN_DEFAULT_SERVER").filter(|value| !value.trim().is_empty())
 }
@@ -153,7 +109,6 @@ fn main() -> ExitCode {
     let interactive = matches!(cli.command, None | Some(Command::Station));
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
-        // A distinct code, so the Windows launcher stops retrying.
         Err(error) if error.downcast_ref::<bridge::PortInUse>().is_some() => {
             eprintln!("error: {error:#}");
             ExitCode::from(bridge::PORT_IN_USE_EXIT_CODE)
@@ -161,7 +116,6 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("error: {error:#}");
             if interactive && io::stdin().is_terminal() {
-                // Opened from a shortcut: keep the window so the error can be read.
                 let _ = read_line("Press Enter to close.");
             }
             ExitCode::FAILURE
@@ -331,7 +285,6 @@ fn read_line(prompt: &str) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
-/// Ask for whatever is missing, sign in and remember the server.
 fn sign_in(
     paths: &Paths,
     gmed: &Gmed,
@@ -360,7 +313,6 @@ fn sign_in(
     let password = if io::stdin().is_terminal() {
         rpassword::prompt_password("Password: ").context("read the password")?
     } else {
-        // Non-interactive use (scripts): the password comes from stdin.
         read_line("")?
     };
     let session = gmed.login(&server, &email, &password, &mut TerminalPrompt)?;
@@ -422,9 +374,6 @@ fn scanners(paths: &Paths, timeout: u64, save: Option<usize>) -> Result<()> {
     Ok(())
 }
 
-/// Save the first address that really answers as the default scanner:
-/// HTTPS when the scanner's TLS works with this client, otherwise its plain
-/// HTTP service. `id` is the Bonjour identity (`None` for a typed address).
 fn save_first_answering(paths: &Paths, candidates: &[String], id: Option<&str>) -> Result<String> {
     let answering = choice::save_first_answering(paths, candidates, id)?;
     announce_saved(&answering);
@@ -484,14 +433,11 @@ fn run_scan(
     };
     let gmed = Gmed::new(paths.clone())?;
     if !options.no_upload {
-        // Fail before paper moves through the scanner, not after.
         ensure_intake_role(&gmed)?;
     }
     scan_and_file(&gmed, &paths, &target, &request, &options)
 }
 
-/// The saved scanner's address, or its new one when it moved (a new DHCP
-/// lease) and Bonjour still finds it under the same identity.
 fn reachable_scanner(paths: &Paths, target: &str) -> Result<String> {
     let mut searched = false;
     let answering = choice::reachable_scanner(paths, target, discovery::discover, || {
@@ -617,7 +563,6 @@ fn ask_retry(prompt: &str) -> Result<()> {
     Ok(())
 }
 
-/// Make sure a session with an intake role exists, signing in if needed.
 fn ensure_station_session(paths: &Paths, gmed: &Gmed, announce: bool) -> Result<()> {
     loop {
         if paths.load_session()?.is_some() {
@@ -639,13 +584,11 @@ fn ensure_station_session(paths: &Paths, gmed: &Gmed, announce: bool) -> Result<
                     );
                     let _ = gmed.logout();
                 }
-                // The session still exists, so GMED was not reachable.
                 Err(error) if paths.load_session()?.is_some() => {
                     eprintln!("error: {error:#}");
                     ask_retry("Enter = try again, q = quit: ")?;
                     continue;
                 }
-                // The session has ended; sign in again below.
                 Err(error) => eprintln!("{error:#}"),
             }
         }
@@ -657,7 +600,6 @@ fn ensure_station_session(paths: &Paths, gmed: &Gmed, announce: bool) -> Result<
     }
 }
 
-/// Find the scanner (or ask for its address) and remember it.
 fn pick_scanner(paths: &Paths) -> Result<String> {
     loop {
         println!("Searching for scanners (5 s)...");
@@ -719,7 +661,6 @@ fn station_request(source: Source, duplex: bool, color: ColorMode) -> ScanReques
     }
 }
 
-/// Scans whose upload failed earlier (they stay in the outbox).
 fn waiting_scans(paths: &Paths) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(paths.outbox())
         .into_iter()
@@ -732,8 +673,6 @@ fn waiting_scans(paths: &Paths) -> Vec<PathBuf> {
     files
 }
 
-/// Where the station puts outbox scans that GMED refused, so `u` does not
-/// offer them forever.
 const REFUSED_DIR: &str = "refused";
 
 fn upload_waiting(gmed: &Gmed, paths: &Paths, files: &[PathBuf]) {
@@ -830,7 +769,6 @@ fn station(paths: Paths) -> Result<()> {
             "q" => return Ok(()),
             _ => continue,
         };
-        // Check the session and the scanner before paper moves through it.
         ensure_station_session(&paths, &gmed, false)?;
         target = match reachable_scanner(&paths, &target) {
             Ok(target) => target,

@@ -12,12 +12,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-/**
- * A question before an action, in the app's own dialog (as "Удалить файл?" of
- * the wizard) instead of the browser's `confirm()`, which a browser may
- * suppress and which the app cannot translate or style. Closing it any other
- * way than the confirm button cancels; while the action runs it stays open.
- */
 export function LeadConfirmDialog({
   open,
   title,

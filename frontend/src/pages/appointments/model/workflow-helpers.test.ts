@@ -41,8 +41,6 @@ describe("reminder recipients among the appointment's people", () => {
     expect(remindable).toEqual({
       "concierge-1": true,
       "interpreter-booked": true,
-      // Linked to the patient or owning the visit is not enough for an
-      // interpreter; only the booking counts.
       "interpreter-linked": false,
       "interpreter-owner": false,
     });

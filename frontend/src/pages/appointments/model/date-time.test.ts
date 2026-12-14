@@ -69,7 +69,6 @@ describe("appointment calendar date ranges", () => {
   });
 
   it("uses the Berlin day, not the browser's, for today", () => {
-    // 21:30Z is still 27 Sep in Berlin but already 28 Sep in Kyiv.
     expect(currentDateInput(new Date("2026-09-27T21:30:00Z"))).toBe("2026-09-27");
   });
 });
@@ -126,7 +125,6 @@ describe("calendarRangeSlot", () => {
   });
 
   it("reads the exclusive end of an all-day range", () => {
-    // One day cell: the end is the next midnight.
     expect(
       calendarRangeSlot({
         start: new Date("2026-12-01T00:00:00"),
@@ -163,7 +161,6 @@ describe("rescheduledAppointmentSlot", () => {
         allDay: false,
       }),
     ).toEqual({ date: "2026-12-03", endDate: "2026-12-04", timeStart: "20:00", timeEnd: "10:00" });
-    // The calendar gave no end: the visit's own length counts.
     expect(
       rescheduledAppointmentSlot(overnight, {
         start: new Date("2026-12-03T21:00:00"),

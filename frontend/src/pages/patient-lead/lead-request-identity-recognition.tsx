@@ -23,7 +23,6 @@ export type RecognitionRow = {
   verified: boolean;
 };
 
-/** Every state but `idle` names the one file it is about. */
 type State =
   | { kind: "idle" }
   | { kind: "running"; documentId: string }
@@ -34,7 +33,6 @@ type State =
 
 const normalNumber = (value: string) => value.trim().split(/\s+/).filter(Boolean).join(" ").toUpperCase();
 
-/** What was read, next to what the form holds. A field the zone leaves open has no row. */
 export function recognitionRows(
   result: IdentityRecognition,
   draft: Readonly<Record<DocumentField, string>>,
@@ -47,7 +45,6 @@ export function recognitionRows(
     id_document_number: result.document.number,
     id_issuing_country: result.document.country,
     id_valid_until: result.document.validUntil,
-    // Read from the printed part of the page, not from the zone.
     id_issuing_authority: result.document.authority,
     id_issued_on: result.document.issuedOn,
   };
@@ -90,22 +87,10 @@ export function recognitionRows(
   });
 }
 
-/** Ticked by itself: only an empty field, and only a value whose check digit holds. */
 export function defaultRecognitionSelection(rows: readonly RecognitionRow[]): DocumentField[] {
   return rows.filter((row) => row.state === "fill" && row.verified).map((row) => row.field);
 }
 
-/**
- * «Read the data from the scan» between a copy of an identity document (the
- * lead's own or a representative's) and the document's fields: the server reads the machine readable zone of an uploaded copy and
- * the values show as a proposal. Nothing enters the form before «take over»;
- * a field that already holds another value is never ticked by itself, and
- * nothing is ticked when a check digit fails. The form's own autosave stores
- * what the person took over.
- *
- * One file is read at a time and every line names it (owner 2026-11-10); with
- * several copies the person chooses the file, nothing is picked silently.
- */
 export function LeadRequestIdentityRecognition({
   leadId,
   documents,
@@ -117,9 +102,7 @@ export function LeadRequestIdentityRecognition({
   testId = "lead-request-recognition",
 }: {
   leadId: string;
-  /** The copies of this person's document. */
   documents: readonly LeadRequestDocument[];
-  /** What the form holds now. */
   draft: Readonly<Record<RecognitionDocumentField, string>>;
   onTake: (field: RecognitionDocumentField, value: string) => void;
   text: LeadRequestText;

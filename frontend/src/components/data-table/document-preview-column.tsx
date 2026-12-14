@@ -11,11 +11,8 @@ type DocumentPreviewColumnOptions<T> = {
   label: string;
   onPreview: (row: T) => void;
   onSigned?: () => void;
-  /** Whether the row can go out for signature; an archived or file-less document cannot. */
   canSign?: (row: T) => boolean;
-  /** Optional third action: open the document translation dialog. */
   onTranslate?: (row: T) => void;
-  /** Rows without the translation action (an earlier version is read-only). */
   canTranslate?: (row: T) => boolean;
   translateLabel?: string;
 };

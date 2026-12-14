@@ -38,10 +38,8 @@ describe("cross-tab session changes (F-038)", () => {
     const onChange = vi.fn();
     const unsubscribe = subscribeCrossTabSession("user-a", () => stored, onChange);
 
-    // Another tab refreshed the token of the same account: nothing to do.
     stored = token("user-a");
     events.dispatchEvent(storageEvent("gmed_access_token"));
-    // Unrelated keys are ignored.
     stored = null;
     events.dispatchEvent(storageEvent("gmed_last_activity"));
     expect(onChange).not.toHaveBeenCalled();

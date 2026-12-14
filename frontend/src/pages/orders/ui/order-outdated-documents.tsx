@@ -11,18 +11,10 @@ import {
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import type { SupportingDocumentOption } from "../model/types";
 
-/** DD.MM.YYYY for dates the stored name carries as "2026-10-10". */
 function displayName(document: SupportingDocumentOption): string {
   return (document.auto_name || document.original_filename || "").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3.$2.$1");
 }
 
-/**
- * The order's documents that were made before its terms changed and need a
- * new version before they are signed (`terms_current: false`). For an existing
- * patient the lead wizard is frozen, so the order workspace offers the new
- * version here: one click, then the signature dialog with the previous
- * recipients (owner request 2026-11-15). Sending stays a click of staff.
- */
 export function OrderOutdatedDocuments({
   orderId,
   documents,

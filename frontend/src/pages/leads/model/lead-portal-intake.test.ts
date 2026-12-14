@@ -112,7 +112,6 @@ describe("portal state labels", () => {
       { trusted_contact_id: "c-2", access_id: null, relation: "guardian" },
     ];
     expect(guardianLinkRelation({ access_id: "a-1", trusted_contact_id: "c-1" }, candidates)).toBe("parent");
-    // A renewed login: the access id changed, the contact is the same.
     expect(guardianLinkRelation({ access_id: "a-9", trusted_contact_id: "c-2" }, candidates)).toBe("guardian");
     expect(guardianLinkRelation({ access_id: "a-7", trusted_contact_id: null }, candidates)).toBeNull();
     expect(guardianLinkRelation({ access_id: "a-1", trusted_contact_id: "c-1" }, [])).toBeNull();
@@ -121,7 +120,6 @@ describe("portal state labels", () => {
   it("recognises events caused by the patient", () => {
     expect(isPatientPortalEvent({ type: "lead.portal_updated", payload: { access_kind: "self" } })).toBe(true);
     expect(isPatientPortalEvent({ type: "lead.portal_updated", payload: { change: "document_reviewed" } })).toBe(false);
-    // Staff filling in the client's form write as staff: their own change is no patient update (owner 2026-10-30).
     expect(isPatientPortalEvent({ type: "lead.portal_updated", payload: { access_kind: "staff" } })).toBe(false);
     expect(isPatientPortalEvent({ type: "lead.updated", payload: { access_kind: "self" } })).toBe(false);
   });

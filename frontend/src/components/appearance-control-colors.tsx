@@ -3,7 +3,6 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { ChartColumn, CircleDot, ListFilter, MousePointer2, Palette, RotateCcw, Table2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-// The lead cabinet's own language, EN and UA included (QA 2026-11-12, B S3-1).
 import { useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { withContrast, type ControlColor, type ControlColors, type ThemeColors } from "@/lib/appearance-theme";
 import { useAppearanceTheme } from "@/lib/use-appearance-theme";
@@ -70,7 +69,6 @@ const TEXT: Record<"ru" | "de" | "en" | "uk", {
   },
 };
 
-/** The colour in use now: the person's own, else the palette's, else what the screen falls back to. */
 function effectiveColor(colors: ThemeColors, key: ControlColor): string {
   switch (key) {
     case "placeholder": return colors.placeholder ?? colors.textMuted;

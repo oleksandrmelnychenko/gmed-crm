@@ -103,14 +103,9 @@ export type QueueSheetProps = {
     requestId: string,
     input: ConvertAppointmentRequestInput,
   ) => Promise<void> | void;
-  /** Cancels an open (requested or approved) request with a reason. */
   onCancelRequest?: (requestId: string, reason: string) => Promise<void> | void;
 };
 
-/**
- * Cancelling an open appointment request needs a reason, which the patient
- * sees in the portal (owner decision 2026-09-28).
- */
 function CancelRequestControl({
   disabled,
   onCancel,
@@ -208,7 +203,6 @@ function requestConvertActionKey(requestId: string) {
   return `${requestId}:convert`;
 }
 
-/** The prefilled title of an appointment scheduled from a portal request. */
 export function buildRequestScheduleTitle(
   item: Pick<AppointmentRequestItem, "specialty">,
 ): string {
@@ -221,9 +215,6 @@ function buildScheduleForm(
   currentUserRole?: string,
 ): RequestScheduleFormState {
   return {
-    // The title is what the patient sees in the portal: start from the
-    // specialty the patient asked for instead of "Медицинский · <patient>"
-    // (a Russian type label with the patient's own name); staff names it.
     title: buildRequestScheduleTitle(item),
     date: item.preferred_date_from || item.preferred_date_to || currentDateInput(),
     timeStart: "",
@@ -258,8 +249,6 @@ function requestStatusLabel(status: AppointmentRequestStatus) {
 
 function requestStatusClassName(status: AppointmentRequestStatus) {
   switch (status) {
-    // Same tones as the patient portal: approved waits for scheduling,
-    // converted is done.
     case "requested":
       return "border-amber-200 bg-amber-50 text-amber-700";
     case "approved":
@@ -273,7 +262,6 @@ function requestStatusClassName(status: AppointmentRequestStatus) {
 }
 
 function preferredWindowLabel(item: AppointmentRequestItem) {
-  // DD.MM.YYYY and the patient portal's time-of-day wording.
   const from = item.preferred_date_from ? formatAppDate(item.preferred_date_from) : "";
   const to = item.preferred_date_to ? formatAppDate(item.preferred_date_to) : "";
   const time = item.preferred_time_of_day
@@ -496,7 +484,7 @@ function useQueueSheetContent({
       });
       resetScheduleForm();
     } catch {
-      // The page-level handler owns the visible error banner.
+      void 0;
     }
   }
 
@@ -1020,7 +1008,6 @@ function useQueueSheetContent({
                   </span>
                 ) : null}
               </div>
-              {/* Nothing to say (no curator, no provider): no empty line. */}
               <p className="break-words text-xs font-medium text-muted-foreground empty:hidden">
                 {operationalScopeReason(
                   item,
@@ -1082,8 +1069,6 @@ function useQueueSheetContent({
                     {appointmentText("appointments_complete_action")}
                   </Button>
                 ) : null}
-                {/* A single appointment is cancelled here too: it stays in the
-                    schedule as "cancelled" (the page asks before it does). */}
                 {canManageStatus &&
                 !item.recurrence_frequency &&
                 !item.is_blocked &&
@@ -1158,10 +1143,6 @@ function QueueSheet(...args: Parameters<typeof useQueueSheetContent>) {
 
 export const MemoizedQueueSheet = memo(QueueSheet);
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   preferredWindowLabel,
   requestStatusLabel,

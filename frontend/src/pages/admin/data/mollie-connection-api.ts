@@ -1,16 +1,11 @@
 import { apiFetch } from "@/lib/api";
 
-/**
- * The Mollie connection (online payment of invoices) of the API connections
- * page. The key is never returned.
- */
 export type MollieConnection = {
   provider: "mollie";
   connected: boolean;
   mode: "test" | "live" | null;
   updated_at: string | null;
   console_url: string | null;
-  /** Only after a check: the payment methods enabled in Mollie. */
   methods?: string[];
 };
 

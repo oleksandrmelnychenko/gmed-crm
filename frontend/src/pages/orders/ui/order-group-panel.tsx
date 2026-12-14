@@ -63,7 +63,6 @@ export function orderGroupStatusLabel(status: string, tx: Bilingual): string {
   }
 }
 
-/** The server's grouping errors in the staff language; unknown texts pass through. */
 export function localizedOrderGroupError(message: string, tx: Bilingual): string {
   switch (message) {
     case "Only a standalone order can be grouped under a head":
@@ -91,10 +90,6 @@ export function localizedOrderGroupError(message: string, tx: Bilingual): string
   }
 }
 
-/**
- * A payer role (contracting party / cost bearer / invoice address) can only be
- * stored when a payer entity (relative, payer patient PID or contact name) is given.
- */
 export function orderPayerRoleWithoutEntity(
   form: Pick<OrderPayerForm, "relationId" | "patientPid" | "name" | "role">,
 ): boolean {
@@ -104,12 +99,6 @@ export function orderPayerRoleWithoutEntity(
   return Boolean(form.role) && !hasPayerEntity;
 }
 
-/**
- * Head / multi-patient order group (#1/#3/#4/#7): shows the group rollup and the
- * covered patients, lets a manager fold more orders in (attach one or merge many),
- * detach subs, and designate who pays for the whole group. Read-only roles only
- * see the group.
- */
 export function OrderGroupPanel({
   orderId,
   canManage = true,
@@ -118,9 +107,7 @@ export function OrderGroupPanel({
 }: {
   orderId: string;
   canManage?: boolean;
-  /** Changes when the order's positions change: the group total is read again (QA2 A S3-1). */
   refreshKey?: string;
-  /** The order view reloads: a new payer is screened and may hold the order (QA C2-07). */
   onPayerSaved?: () => void;
 }) {
   const { lang } = useLang();
@@ -135,7 +122,6 @@ export function OrderGroupPanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
   const [payer, setPayer] = useState<OrderPayerForm>(EMPTY_ORDER_PAYER);
-  // The server refuses an address whose domain receives no mail (DNS, checked by the server).
   const payerEmailNoMail = useEmailDomainStatus(payer.email) === "no_mail";
   const [relationChoices, setRelationChoices] = useState<PayerRelationChoice[]>([]);
   const updatePayer = (patch: Partial<OrderPayerForm>) =>
@@ -245,6 +231,7 @@ export function OrderGroupPanel({
 
   const viewingHead = group.head.id === orderId;
   const payerRoleWithoutEntity = orderPayerRoleWithoutEntity(payer);
+  const selectedIdSet = new Set(selectedIds);
 
   return (
     <div className="min-w-0">
@@ -362,7 +349,7 @@ export function OrderGroupPanel({
             {candidates.length > 0 ? (
               <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
                 {candidates.map((candidate) => {
-                  const checked = selectedIds.includes(candidate.id);
+                  const checked = selectedIdSet.has(candidate.id);
                   return (
                     <li key={candidate.id}>
                       <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/60 bg-background px-3 py-2 text-xs">
@@ -584,7 +571,6 @@ export function OrderGroupPanel({
                   () => setOrderPayer(group.head.id, orderPayerPayload(payer)),
                   true,
                   () => {
-                    // Saved quietly before (QA C2-07).
                     toast.success(tx("Плательщик сохранён.", "Zahler gespeichert."));
                     onPayerSaved?.();
                   },

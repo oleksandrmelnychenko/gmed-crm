@@ -19,12 +19,6 @@ const copy = {
   },
 } as const;
 
-/**
- * The receipts Billing posted for a Concierge service, next to the freely
- * typed «actual cost»; a mismatch warns but never blocks saving (QA
- * 2026-11-12 C-9). Shows nothing while loading, without posted receipts, or
- * when the role may not read the receipts.
- */
 export function PostedReceiptsHint({
   serviceId,
   actualCost,
@@ -36,7 +30,6 @@ export function PostedReceiptsHint({
   actualCost: string;
   currency: string;
   lang: Lang;
-  /** False for a role the server does not let read the receipts: no call, no 403. */
   enabled?: boolean;
 }) {
   const [totals, setTotals] = useState<ReturnType<typeof postedReceiptTotals> | null>(null);

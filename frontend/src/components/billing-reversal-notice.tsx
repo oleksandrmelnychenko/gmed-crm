@@ -11,11 +11,6 @@ import { formatMoneyAmount } from "@/lib/money";
 
 type Bilingual = (ru: string, de: string) => string;
 
-/**
- * What cancelling a billed service does: nothing blocks it and no credit note
- * is needed, a credit note with its amount is issued, or it is blocked (draft
- * invoice, missing finance role).
- */
 export function BillingReversalNotice({
   preview,
   canIssueCreditNote,

@@ -64,9 +64,6 @@ const WEEK_DAY_HEADER_FORMAT = {
   omitCommas: true,
 } as const;
 const DAY_HEADER_FORMAT = { weekday: "long" } as const;
-// FullCalendar's Russian locale has no accessibility texts: the hints of the
-// arrows, views and event groups were English (QA 2026-11-10, C S3 30). The
-// German locale has its own.
 const RU_CALENDAR_LOCALE: LocaleInput = {
   ...ruLocale,
   prevHint: "Предыдущий период",
@@ -85,10 +82,6 @@ const DE_CALENDAR_LOCALE: LocaleInput = {
   timedText: "Mit Uhrzeit",
 };
 
-// FullCalendar 7 puts no stable class names into the DOM (its own are hashed);
-// these hooks give the parts our stylesheet (index.css, «appointments
-// calendar») and the e2e specs address a fixed `apt-cal-*` name. The classic
-// theme keeps its own classes next to them.
 const weekendClass = (dow: number) => (dow === 0 || dow === 6 ? "apt-cal-weekend" : undefined);
 const FULL_CALENDAR_CLASS_HOOKS = {
   className: "apt-cal-root",
@@ -141,14 +134,8 @@ const FULL_CALENDAR_CLASS_HOOKS = {
   highlightClass: "apt-cal-highlight",
 } satisfies Partial<FullCalendarProps>;
 
-// The calendar keeps FullCalendar's "local" zone and gets naive Berlin wall
-// times (events are `${date}T${time}` without an offset), so they render
-// unshifted in any browser zone. "Now" must be naive Berlin time as well, or
-// the today column and the now indicator follow the browser's clock.
 const berlinCalendarNow = () => berlinNowNaive();
 
-// The calendar runs in the browser's "local" zone on naive Berlin wall times,
-// so the period's dates are read with local getters.
 function localDateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
@@ -200,9 +187,6 @@ function computeAdaptiveEventHeights(
     };
   }
 
-  // The height of 15 minutes (a slot is 30): a short visit is drawn as one
-  // line and no taller than its time, so back-to-back 15-minute visits never
-  // cover each other (QA 2026-11-11, B-01). Longer visits are taller anyway.
   const eventMinHeight = Math.max(18, Math.round(slotHeightPx / 2));
   const eventShortHeight = Math.round(
     Math.max(eventMinHeight + 8, clamp(slotHeightPx * 0.98, 44, 92)),
@@ -223,7 +207,6 @@ type DesktopCalendarSurfaceProps = {
   calendarDate: string;
   canEditSchedule: boolean;
   dateClick: FullCalendarProps["dateClick"];
-  /** A click or a dragged range on free time: the quick create popover. */
   select?: FullCalendarProps["select"];
   eventClick: FullCalendarProps["eventClick"];
   eventDrop: FullCalendarProps["eventDrop"];
@@ -239,11 +222,6 @@ type DesktopCalendarSurfaceProps = {
   onCalendarQuickActionScopeChange: (
     scope: AppointmentRecurringActionScope,
   ) => void;
-  /**
-   * Opens the quick-action menu of an event on a right click. Left out for
-   * roles that cannot change an appointment's status: their right click keeps
-   * the browser's own menu.
-   */
   onOpenQuickActions?: (
     event: ReactMouseEvent<HTMLElement>,
     appointmentId: string,
@@ -256,8 +234,6 @@ type DesktopCalendarSurfaceProps = {
   ) => Promise<void> | void;
 };
 
-// The event element carries its appointment id so that one delegated
-// context-menu handler on the calendar shell can find the event.
 const markCalendarEventElement: NonNullable<FullCalendarProps["eventDidMount"]> = (info) => {
   info.el.dataset.appointmentId = info.event.id;
 };
@@ -296,7 +272,6 @@ export function DesktopCalendarSurface({
     if (appointmentId) onOpenQuickActions(event, appointmentId);
   };
   const isTimeGridView = isTimeGridCalendarView(calendarView);
-  // The shown period, to fit the visible hours to its visits (E F1).
   const [visibleRange, setVisibleRange] = useState<{
     start: string;
     end: string;
@@ -353,9 +328,6 @@ export function DesktopCalendarSurface({
     }),
     [],
   );
-  // "Октябрь 2026" / "5–11 октября 2026" instead of the browser's "Окт. 2026 Г.".
-  // The day headers keep FullCalendar 6's defaults: "пн 12.10" in the week,
-  // "Montag" in the day view (7 shows "пн 12" and "Montag 12").
   const calendarViews = useMemo(() => {
     const titleViews = appointmentCalendarTitleViews(lang === "de" ? "de" : "ru");
     return {
@@ -465,7 +437,6 @@ export function DesktopCalendarSurface({
           locale={lang === "de" ? DE_CALENDAR_LOCALE : RU_CALENDAR_LOCALE}
           views={calendarViews}
           eventTimeFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
-          // The hour axis reads «06:00», not «6» (owner 2026-12-12).
           slotHeaderFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
           eventDisplay="block"
           displayEventEnd={false}
@@ -482,9 +453,6 @@ export function DesktopCalendarSurface({
           slotMinTime={timeGridHours.slotMinTime}
           slotMaxTime={timeGridHours.slotMaxTime}
           dayMaxEvents={3}
-          // Visits at the same time sit side by side in their own columns,
-          // never cascading over each other; beyond four a «+N» link opens
-          // the rest instead of 1–3 px tiles (QA 2026-11-16 verify-D F1/F2).
           slotEventOverlap={false}
           eventMaxStack={4}
           now={berlinCalendarNow}

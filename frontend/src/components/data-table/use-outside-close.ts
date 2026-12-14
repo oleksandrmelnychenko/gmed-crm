@@ -2,10 +2,6 @@ import { useEffect, type RefObject } from "react";
 
 type ElementRef = RefObject<HTMLElement | null>;
 
-/**
- * Closes on a press outside `ref` and on Escape. A dropdown rendered through
- * `FloatingLayer` sits in document.body, outside `ref`: pass it as `panelRef`.
- */
 export function useOutsideClose(
   ref: ElementRef,
   onClose: () => void,

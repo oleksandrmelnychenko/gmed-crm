@@ -1,6 +1,3 @@
-/**
- * Pure helpers of the sanctions screening UI (no React, unit-tested).
- */
 import { countryLabel } from "@/components/ui/country-select";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { formatUiText, type Translations } from "@/lib/i18n";
@@ -17,15 +14,12 @@ import type {
   SubjectKind,
 } from "./api";
 
-/** FiSaLis (Justizportal): searched by hand only, never with data in the URL. */
 export const FISALIS_URL = "https://www.finanz-sanktionsliste.de/fisalis/";
 
-/** Debounce of the wizard live check. */
 export const LIVE_CHECK_DEBOUNCE_MS = 700;
 
 type Lang = "ru" | "de";
 
-/** The live check runs once first and last name have two letters each. */
 export function liveCheckInput(input: {
   firstName: string;
   lastName: string;
@@ -50,7 +44,6 @@ export function liveCheckInput(input: {
   };
 }
 
-/** Same request, same answer: the key that decides whether to ask again. */
 export function liveCheckKey(input: LiveCheckInput | null): string {
   if (!input) return "";
   return JSON.stringify([
@@ -62,7 +55,6 @@ export function liveCheckKey(input: LiveCheckInput | null): string {
   ]);
 }
 
-/** The name the CEO pastes into FiSaLis: given names and surname. */
 export function fisalisSearchText(subject: Pick<SubjectData, "first_name" | "middle_name" | "last_name">): string {
   return [subject.first_name, subject.middle_name, subject.last_name]
     .map((part) => part?.trim() ?? "")
@@ -70,25 +62,13 @@ export function fisalisSearchText(subject: Pick<SubjectData, "first_name" | "mid
     .join(" ");
 }
 
-/** `subject_ref` of the bank a third party pays through. */
 export const PAYER_BANK_REF = "payer-bank";
 
-/**
- * Why a patient's relation is screened (`relation` of a `patient_relation` subject): the default
- * payer, the payer an order or invoice names, a minor's parent or guardian.
- */
 export const PATIENT_RELATION_ROLES = ["default_payer", "invoice_payer", "legal_representative"] as const;
 
-/** `relation` of a free-text payer contact of an order or invoice (`payer_contact`). */
 export const PAYER_CONTACT_RELATION = "payer_contact";
-/** A beneficial owner of a paying organisation (`sanctions/screening.rs`). */
 export const PAYER_BENEFICIAL_OWNER_RELATION = "payer_beneficial_owner";
 
-/**
- * Whose record the hit belongs to, beside the matched person's own name: the
- * lead or the patient (QA F-x4: the header named the lead as if it matched).
- * Nothing when the matched person is that record's own name.
- */
 export function sanctionsHitOwnerLabel(
   hit: { owner_name?: string | null; lead_id?: string | null; patient_id?: string | null },
   matchedName: string,
@@ -101,11 +81,6 @@ export function sanctionsHitOwnerLabel(
   return template.replace("{name}", owner);
 }
 
-/**
- * What the hit is about. A bank says whose payment route it is: the payer's
- * bank (`subject_ref` "payer-bank") or the patient's. A patient's relation
- * says why it is screened (`relation`).
- */
 export function subjectKindLabel(
   kind: SubjectKind,
   t: Translations,
@@ -115,8 +90,6 @@ export function subjectKindLabel(
   if (kind === "lead_bank") {
     return subjectRef === PAYER_BANK_REF ? t.sanctions_kind_payer_bank : t.sanctions_kind_patient_bank;
   }
-  // A beneficial owner of a paying organisation is screened under the payer's
-  // kind (`payer-owner-<n>`, relation `payer_beneficial_owner`, QA F-x4).
   if (kind === "lead_payer" && relation === PAYER_BENEFICIAL_OWNER_RELATION) {
     return t.sanctions_kind_payer_beneficial_owner;
   }
@@ -159,14 +132,17 @@ export function subjectName(subject: SubjectData): string {
   return fisalisSearchText(subject);
 }
 
-/** All distinct names of a list entry, the strongest (first) first. */
 export function listEntryNames(entry: ListEntry): string[] {
+  const seen = new Set<string>();
   const names: string[] = [];
   for (const name of entry.names) {
     const display =
       name.whole_name?.trim() ||
       [name.first_name, name.middle_name, name.last_name].filter(Boolean).join(" ");
-    if (display && !names.includes(display)) names.push(display);
+    if (display && !seen.has(display)) {
+      seen.add(display);
+      names.push(display);
+    }
   }
   return names;
 }
@@ -180,7 +156,6 @@ export function formatListBirthDate(birth: ListBirthDate, t: Translations): stri
     .join(" ");
 }
 
-/** How our birth date compares with the list's, e.g. "(дата совпадает)". */
 export function dobMatchLabel(dob: SanctionsHit["match_details"]["dob"], t: Translations): string {
   if (!dob) return "";
   const label = {
@@ -192,16 +167,10 @@ export function dobMatchLabel(dob: SanctionsHit["match_details"]["dob"], t: Tran
   return label ? `(${label})` : "";
 }
 
-/** A tab label with its count; no count (or zero) leaves the bare label. */
 export function labelWithCount(label: string, count: number | null | undefined): string {
   return typeof count === "number" && count > 0 ? `${label} (${count})` : label;
 }
 
-/**
- * Whose data a live check's possible match is about: a lead that does not
- * exist yet, screened fields of a lead that are not saved yet, or the lead's
- * saved data.
- */
 export type LiveMatchSubject = "new_lead" | "unsaved" | "saved";
 
 export type LivePossibleMatch = {
@@ -209,14 +178,6 @@ export type LivePossibleMatch = {
   tone: "pending" | "confirmed" | "cleared";
 };
 
-/**
- * The live check's line for a possible match (QA 2026-10-11 N-14, A-39b). The
- * check itself stores nothing: a lead not created yet, or screened data not
- * saved yet, reach the CEO only after the save. For saved data the lead's
- * stored screening says whether the CEO still has to decide or already
- * decided; a false positive leaves the screening `clear`. `screening` is null
- * when the stored state is unknown.
- */
 export function livePossibleMatch(
   subject: LiveMatchSubject,
   screening: LeadSanctionsStatus["screening"] | null,
@@ -242,11 +203,6 @@ export function regulationLabel(regulation: ListRegulation): string {
     .join(" ");
 }
 
-/**
- * Only official EUR-Lex links are rendered as links, and only over HTTPS. The
- * EU list still carries `http://eur-lex.europa.eu/…` for older acts; those are
- * upgraded to HTTPS rather than dropped.
- */
 export function safeLegalActUrl(url: string | undefined): string | null {
   if (!url) return null;
   try {
@@ -264,7 +220,6 @@ export function scorePercent(score: number): string {
   return `${Math.round(Math.max(0, Math.min(1, score)) * 100)} %`;
 }
 
-/** Whether the data changed after the match (names, birth date, citizenships). */
 export function subjectChanged(hit: SanctionsHit): boolean {
   const current = hit.current_subject;
   if (!current) return false;
@@ -286,7 +241,6 @@ export type BannerModel =
   | { kind: "country_lifted"; text: string }
   | { kind: "stale"; text: string };
 
-/** The banners of wizard and lead card, most severe first. */
 export function leadBanners(status: LeadSanctionsStatus | null, t: Translations, lang: Lang): BannerModel[] {
   if (!status) return [];
   const banners: BannerModel[] = [];
@@ -337,7 +291,6 @@ export function leadFlagBadge(
   }
 }
 
-/** Server codes of a refused list file (`routes/sanctions.rs`, `sanctions::store::ImportError`). */
 const LIST_UPLOAD_ERROR_KEYS = {
   list_format: "sanctions_list_error_format",
   list_empty: "sanctions_list_error_empty",
@@ -348,11 +301,6 @@ const LIST_UPLOAD_ERROR_KEYS = {
   list_storage: "sanctions_list_error_storage",
 } as const satisfies Record<string, keyof Translations>;
 
-/**
- * A refused list file in the reader's language. The server answers with an
- * English sentence ("the file is not the EU consolidated sanctions list …",
- * QA 2026-11-10, E F-8) and a stable code; unknown codes keep the message.
- */
 export function listUploadErrorText(error: unknown, t: Translations, fallback: string): string {
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && Object.hasOwn(LIST_UPLOAD_ERROR_KEYS, code)) {
@@ -361,7 +309,6 @@ export function listUploadErrorText(error: unknown, t: Translations, fallback: s
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** Errors the gate answers with (the wizard shows its own banner for them). */
 export function isSanctionsGateError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return code === "sanctions_confirmed" || code === "sanctions_review_pending" || code === "blocked_country";

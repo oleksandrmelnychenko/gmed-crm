@@ -11,7 +11,6 @@ import {
 const ru = (key: string) => uiText(key, "ru");
 const de = (key: string) => uiText(key, "de");
 
-/** Every id the migrations put into `ref_document_categories`. */
 function serverDocumentCategoryKeys(): string[] {
   const directory = new URL("../../../migrations/", import.meta.url);
   const keys = new Set<string>();
@@ -27,15 +26,21 @@ function serverDocumentCategoryKeys(): string[] {
   return [...keys].sort();
 }
 
-/** Category keys and document types the generated-document templates write. */
 function serverTemplateDocumentCodes(): string[] {
-  const source = readFileSync(
-    new URL("../../../crates/server/src/routes/documents.rs", import.meta.url),
-    "utf8",
-  );
+  const routesDir = new URL("../../../crates/server/src/routes/", import.meta.url);
+  const documentsDir = new URL("documents/", routesDir);
+  const sources = [
+    readFileSync(new URL("documents.rs", routesDir), "utf8"),
+    ...readdirSync(documentsDir)
+      .filter((name) => name.endsWith(".rs") && name !== "tests.rs")
+      .sort()
+      .map((name) => readFileSync(new URL(name, documentsDir), "utf8")),
+  ];
   const codes = new Set<string>();
-  for (const match of source.matchAll(/^\s*(?:art|category): "([a-z0-9_]+)",$/gm)) {
-    codes.add(match[1]);
+  for (const source of sources) {
+    for (const match of source.matchAll(/^\s*(?:art|category): "([a-z0-9_]+)",$/gm)) {
+      codes.add(match[1]);
+    }
   }
   return [...codes].sort();
 }

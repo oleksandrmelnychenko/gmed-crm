@@ -40,11 +40,6 @@ const SUBSCRIPTION_REALTIME_EVENTS = [
 const COUNTED_ACTIVE: PluralWords = { ru: ["активная", "активные", "активных"], de: ["aktiv", "aktiv"] };
 const COUNTED_PAUSED: PluralWords = { ru: ["приостановлена", "приостановлены", "приостановлено"], de: ["pausiert", "pausiert"] };
 
-/**
- * A paused subscription is shown as paused everywhere on the page — count,
- * section and badge — and never as active (verification 2026-11-10). One that
- * is already over stays under «Завершённые».
- */
 const PAUSED_SECTION_TITLE = { ru: "Приостановленные", de: "Pausiert" };
 const PAUSED_BADGE = { ru: "Приостановлена", de: "Pausiert" };
 
@@ -52,7 +47,6 @@ function isPausedSubscription(item: Pick<PortalSubscriptionItem, "status" | "lif
   return item.status === "paused" && item.lifecycle !== "completed";
 }
 
-/** The state of one subscription; the section titles («Активные») are plural. */
 const LIFECYCLE_BADGE: Record<PortalSubscriptionItem["lifecycle"], { ru: string; de: string }> = {
   active: { ru: "Активна", de: "Aktiv" },
   upcoming: { ru: "Предстоит", de: "Bevorstehend" },
@@ -196,7 +190,6 @@ export function PatientSubscriptionsPage() {
 
       {error ? <Banner tone="error">{error}</Banner> : null}
       {subscriptions.some((item) => item.status === "paused") ? (
-        // Said in plain words on the page that stays open during a pause.
         <Banner tone="warning" withIcon>
           <span data-testid="portal-subscriptions-paused">{uiText("portal_paused_subscriptions_note", lang)}</span>
         </Banner>
@@ -433,7 +426,6 @@ function ServiceUsage({ service }: { service: PortalSubscriptionService }) {
   );
 }
 
-// «1 поездок» (QA 2026-11-01, X3 NEW-6): the word follows the count.
 const COUNTED_TRIPS: PluralWords = { ru: ["поездка", "поездки", "поездок"], de: ["Fahrt", "Fahrten"] };
 const COUNTED_NIGHTS: PluralWords = { ru: ["ночь", "ночи", "ночей"], de: ["Nacht", "Nächte"] };
 const COUNTED_APPOINTMENTS: PluralWords = { ru: ["визит", "визита", "визитов"], de: ["Termin", "Termine"] };

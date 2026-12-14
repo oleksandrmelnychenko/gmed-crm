@@ -17,7 +17,6 @@ describe("translation target languages of the portal (owner decision 2026-11-10)
     expect(portalTranslationDefaultLanguage("uk", "ru")).toBe("uk");
     expect(portalTranslationDefaultLanguage("ua", "de")).toBe("uk");
     expect(portalTranslationDefaultLanguage("en-GB", "de")).toBe("en");
-    // No language on the account: the language the portal is shown in.
     expect(portalTranslationDefaultLanguage(null, "ru")).toBe("ru");
     expect(portalTranslationDefaultLanguage("", "de")).toBe("de");
     expect(portalTranslationDefaultLanguage("fr", "xx")).toBe("ru");

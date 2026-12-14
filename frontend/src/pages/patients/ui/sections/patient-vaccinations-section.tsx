@@ -104,11 +104,9 @@ export function PatientVaccinationsSection({
 }: {
   patientId: string;
   canManage: boolean;
-  /** The provider directory for «Из нашей базы» (as the other clinical sections). */
   providers?: ProviderSummary[];
   allDoctors?: AllDoctorOption[];
   lang: string;
-  /** Changes when the card hears of a clinical change elsewhere. */
   reloadKey?: number;
   onOpenDocument?: (documentId: string) => void;
 }) {
@@ -411,7 +409,6 @@ function VaccinationDialog({
   const suggestions = draft ? vaccineSuggestions(draft.disease) : [];
 
   useEffect(() => {
-    // A new dialog starts without the previous one's messages.
     setTouched(false);
     setUploadError("");
   }, [editor?.id, editor === null]);

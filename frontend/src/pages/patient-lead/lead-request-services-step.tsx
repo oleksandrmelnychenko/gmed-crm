@@ -42,7 +42,6 @@ function difference(before: LeadServicePreferences, after: LeadServicePreference
   return patch;
 }
 
-/** The (i) next to a service: the website's «Подробнее» text in a popover (owner 2026-10-29). */
 export function ServiceInfo({ title, text, more, close }: { title: string; text: string; more: string; close: string }) {
   return (
     <Popover.Root>
@@ -70,7 +69,6 @@ export function ServiceInfo({ title, text, more, close }: { title: string; text:
   );
 }
 
-/** The cabinet's languages; anything else reads German. */
 function pastDateMessage(lang: string): string {
   const messages: Record<string, string> = {
     de: "Der Wunschtermin liegt in der Vergangenheit. Bitte wählen Sie ein Datum ab heute.",
@@ -137,17 +135,15 @@ export function ServicesStep({ request, text, lang, enqueue, onChange, missing, 
 
   const toggle = (value: string, checked: boolean) => setDraft((current) => {
     const services = updateLeadServiceSelection(current.services, value, checked);
+    const serviceSet = new Set(services);
     return { ...current, services, service_comments: Object.fromEntries(
-      Object.entries(current.service_comments).filter(([key]) => services.includes(key)),
+      Object.entries(current.service_comments).filter(([key]) => serviceSet.has(key)),
     ) };
   });
+  const selectedServices = new Set(draft.services);
   const fieldStyle = "[&>label]:font-mono [&>label]:text-xs [&>label]:font-medium [&>label]:text-foreground/80";
-  // 16 px on phones: a smaller text makes iOS Safari zoom into the textarea.
   const textareaStyle = cn(textareaClass, "min-h-16 resize-y text-base md:text-sm disabled:cursor-default");
 
-  // The browser's `min` only marks the field: the date was dropped with no word (QA 2026-10-31).
-  // The picker does not pass a date before `min` on, so the draft alone never shows it
-  // (QA 2026-11-01): the refusal itself says so.
   const [pickerRefused, setPickerRefused] = useState<string | null>(null);
   const pastStart = !staffMode && (pickerRefused === "minDate" || (Boolean(draft.program_date_from) && draft.program_date_from < appDateKey()));
 
@@ -159,9 +155,6 @@ export function ServicesStep({ request, text, lang, enqueue, onChange, missing, 
       </div> : null}
       <CabinetSection icon={CalendarRange} title={wording.period} accessory={<span className="font-mono text-xs text-muted-foreground">{wording.optional}</span>}>
         <LabeledField id="lead-request-service-program_date_from" label={wording.from} className={cn(fieldStyle, "max-w-sm")}>
-          {/* A wished start lies ahead: no date in the past (owner 2026-10-29); staff may enter one (QA 2026-10-31). */}
-          {/* A date the field does not take holds the step like every other date of the cabinet: it was
-              dropped without a word when the step was left (release QA 2026-11-11). Cleared, it holds nothing. */}
           <DateRefusal lang={lang} value={draft.program_date_from} limits={staffMode ? {} : { min: appDateKey() }}>{(refusal) => refusal.wrap(
           <Input key={`program_date_from-${lang}`} id="lead-request-service-program_date_from" type="date" className={inputClass}
             pickerLang={asLeadCabinetLang(lang) ?? undefined}
@@ -176,7 +169,7 @@ export function ServicesStep({ request, text, lang, enqueue, onChange, missing, 
       <CabinetSection icon={ConciergeBell} title={wording.services} accessory={<StatusChip tone={draft.services.length ? "info" : "neutral"}>{draft.services.length}</StatusChip>}>
         <div id="lead-request-service-services" className="grid items-start gap-2 sm:grid-cols-2 2xl:grid-cols-3">
           {LEAD_WIZARD_SERVICE_OPTIONS.map((value) => {
-            const checked = draft.services.includes(value);
+            const checked = selectedServices.has(value);
             return <div key={value} className={cn("min-w-0 rounded-lg border bg-card transition-colors", checked ? "border-primary/40 bg-primary/5" : "border-border")}>
               <div className="flex items-start gap-1 pr-1.5">
                 <label className={cn("flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-sm leading-5 sm:min-h-9 sm:py-1.5", locked ? "cursor-default" : "cursor-pointer hover:bg-muted/40", checked && "font-medium")}>

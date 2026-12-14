@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Keyboard } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ export function PatientsShortcutsDialog({
   t,
   onClose,
 }: PatientsShortcutsDialogProps) {
+  const titleId = useId();
   if (!open) return null;
 
   return (
@@ -28,9 +30,10 @@ export function PatientsShortcutsDialog({
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
         className="w-full max-w-md rounded-lg border border-border bg-card p-4 shadow-xl"
       >
-        <h2 className="mb-3 text-sm font-semibold">
+        <h2 id={titleId} className="mb-3 text-sm font-semibold">
           <SectionHeading icon={Keyboard}>{t.patients_shortcuts_title}</SectionHeading>
         </h2>
         <ul className="space-y-1.5 text-xs">

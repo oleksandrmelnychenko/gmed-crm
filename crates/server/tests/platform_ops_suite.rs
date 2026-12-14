@@ -1,8 +1,3 @@
-//! Consolidated integration test binary: `platform_ops_suite`.
-//! Groups domain test modules into one executable to avoid linking 130
-//! separate binaries against `gmed_server` while preserving per-test
-//! process isolation under `cargo-nextest`.
-
 mod account_api;
 mod admin_compliance_api;
 mod admin_mfa_api;

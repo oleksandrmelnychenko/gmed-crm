@@ -12,19 +12,12 @@ export type PatientOrderOption = {
 };
 
 type PatientOrderOptionsState = {
-  /** The patient the loaded orders belong to. */
   patientId: string;
   orders: PatientOrderOption[];
 };
 
 const NO_ORDERS: PatientOrderOption[] = [];
 
-/**
- * The patient's orders an appointment can be linked to, and whether they are
- * loaded for exactly this patient yet. Cancelled orders are left out; a
- * completed one stays selectable so an existing link is still shown while
- * editing.
- */
 export function usePatientOrderOptionsState(patientId: string) {
   const [state, setState] = useState<PatientOrderOptionsState>({
     patientId: "",
@@ -61,19 +54,11 @@ export function usePatientOrderOptions(patientId: string) {
   return usePatientOrderOptionsState(patientId).orders;
 }
 
-/** The order a new appointment links to by default: the patient's only open one. */
 export function defaultOrderIdFor(orders: PatientOrderOption[]) {
   const open = orders.filter((order) => order.status === "active");
   return open.length === 1 ? open[0].id : "";
 }
 
-/**
- * The order of a new appointment once the patient's orders are known: a
- * preselected order of this patient stays (e.g. when the appointment is
- * started from the order workspace); otherwise it falls back to the patient's
- * only open order. While the orders are still loading nothing changes, so a
- * preselected order is not dropped before the list arrives.
- */
 export function reconcileCreateOrderId(
   orderId: string,
   orders: PatientOrderOption[],

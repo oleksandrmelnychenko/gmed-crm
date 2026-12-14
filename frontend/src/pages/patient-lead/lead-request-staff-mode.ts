@@ -1,14 +1,5 @@
 import { createContext, useContext } from "react";
 
-/**
- * The client's cabinet form opened by staff from the wizard (owner decision
- * 2026-10-29: «все, що робить пацієнт, ми з візарда також»): staff fill in
- * every step. What the client consents to — the consents, the consent form
- * options, the trusted persons and the cost-estimate consent — staff record
- * with how the client gave it (and a note); only the send stays the client's.
- * The prompts name the client «или его представитель» (owner 2026-10-30): a
- * parent or another representative often answers for the client.
- */
 export const CabinetStaffModeContext = createContext(false);
 
 export function useCabinetStaffMode(): boolean {

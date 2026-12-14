@@ -15,9 +15,7 @@ export type IntakeFacts = {
 export type IntakeLine = {
   id: string; description: string; quantity: string; unit_price: string; vat_rate: string;
   agency_service_id: string | null; agency_service_price_version_id: string | null;
-  /** Discount in percent (owner 2026-11-18); empty or absent is none. */
   discount_percent?: string;
-  /** The position's tax profile (owner 2026-11-19); absent: the catalogue's. */
   tax_profile_id?: string | null;
 };
 export type IntakeDraft = {
@@ -49,17 +47,14 @@ export function emptyIntake(facts: IntakeFacts): IntakeDraft {
     contract_id: null, lines: [], prepayment_required: false, prepayment_amount: "", prepayment_due_at: null,
     aml_review: { risk_reason: "", manager_approval_name: "", continuous_monitoring: "", reviewer_name: "", review_date: null } };
 }
-// A framework contract has no validity period: once signed it covers any order until it is terminated.
 export function isContractUsable(contract: Pick<ContractItem, "status">) {
   return contract.status === "signed";
 }
 export function formatIntakeDate(value: string | null | undefined) {
   if (!value) return "—";
-  // A timestamp (signed_at, created_at) shows its Berlin date.
   const [year, month, day] = (appDateKeyOf(value) || value.slice(0, 10)).split("-");
   return day && month && year ? `${day}.${month}.${year}` : value;
 }
-/** Gross order total, rounded per line like the server (`order_intakes::sync_services`). */
 export function intakeTotal(lines: IntakeLine[]) {
   return roundCents(lines.reduce((sum, line) => {
     const { gross } = moneyLineAmounts(money(line.quantity), money(line.unit_price), money(line.vat_rate), parseDiscountPercent(line.discount_percent ?? "") ?? 0);
@@ -67,7 +62,6 @@ export function intakeTotal(lines: IntakeLine[]) {
   }, 0));
 }
 export function changedFacts(before: IntakeFacts, after: IntakeFacts) {
-  // The server leaves an empty address supplement out, so the key may be on one side only.
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])] as (keyof IntakeFacts)[];
   return keys.filter(key => (before[key] ?? "") !== (after[key] ?? ""));
 }

@@ -134,8 +134,6 @@ export function EmployeesPage() {
                   type="button"
                   size="sm"
                   variant="default"
-                  // "sm": the theme gives it 44 px on a phone and a touch screen; "xs" stayed 26 px
-                  // there, whatever the classes said (QA 2026-12-08, T8-29).
                   className="min-h-10 gap-1 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -213,8 +211,6 @@ export function EmployeesPage() {
             mobileDetailColumnIds={["role", "email", "access"]}
             defaultFrozenColumns={["name"]}
             dictionary={tr}
-            // ~380 staff rows rendered at once (QA 2026-11-12 system-D F8):
-            // pages of 50, back to page 1 when the search changes.
             pagination={{ pageSize: DEFAULT_DATA_TABLE_PAGE_SIZE, resetKey: search }}
             toolbarStart={
               <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 max-sm:basis-full sm:min-w-[240px] sm:max-w-sm">

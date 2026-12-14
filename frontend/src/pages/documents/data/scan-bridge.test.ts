@@ -186,7 +186,6 @@ describe("scan bridge client", () => {
     expect(isSafari(firefox)).toBe(false);
     expect(isSafari("")).toBe(false);
 
-    // Safari never reaches the bridge, so "start GMED Scan" would mislead.
     const down = new ScanBridgeError("unreachable", "");
     expect(scanBridgeErrorMessage(down, "ru", safari)).toBe(
       "Safari блокирует связь с GMED Scan: откройте консоль в Chrome, Edge или Firefox",
@@ -200,7 +199,6 @@ describe("scan bridge client", () => {
     expect(scanBridgeErrorMessage(down, "ru", firefox)).toBe(
       "Сканер не подключен: запустите GMED Scan на этом компьютере",
     );
-    // Answers that did come from the bridge keep their own message.
     expect(scanBridgeErrorMessage(new ScanBridgeError("busy", ""), "ru", safari)).toBe(
       "Сканер занят",
     );

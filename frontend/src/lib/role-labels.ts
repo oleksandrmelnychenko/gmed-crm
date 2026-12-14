@@ -6,10 +6,6 @@ import {
   type Translations,
 } from "@/lib/i18n";
 
-/**
- * Canonical mapping from internal backend role slugs to the shared `role_*`
- * translation keys in `ru.ts` and `de.ts` (QA T2-26).
- */
 export const CANONICAL_ROLE_LABEL_KEYS = {
   ceo: "role_ceo",
   ceo_assistant: "role_ceo_assistant",
@@ -39,10 +35,6 @@ function resolveTranslations(source: Lang | Translations): Translations {
   return typeof source === "string" ? translateCatalog(source) : source;
 }
 
-/**
- * Resolves a known role slug (including whitespace/hyphen variants) to its
- * canonical RU/DE label, or `undefined` when the value is not a known user role.
- */
 export function knownRoleLabel(
   role: string | null | undefined,
   source: Lang | Translations,
@@ -58,11 +50,6 @@ export function knownRoleLabel(
   return tr[CANONICAL_ROLE_LABEL_KEYS[canonical]];
 }
 
-/**
- * Formats any internal role slug to its canonical RU/DE label.
- * Never returns a raw internal slug: unknown non-empty values fall back to the
- * localized `common_unknown_value` label.
- */
 export function formatRoleLabel(
   role: string | null | undefined,
   source: Lang | Translations,

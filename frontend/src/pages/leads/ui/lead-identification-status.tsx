@@ -23,8 +23,6 @@ import {
 import type { LeadIdentificationStatusState } from "../model/use-lead-identification-status";
 import { PARENT_ROLE_CHIP_CLASS } from "./trusted-contact-role";
 
-// A long label wraps on a phone instead of widening the wizard; on one line
-// it keeps the pill shape of the other badges.
 const LABEL_CLASS = "h-auto min-h-5 max-w-full shrink justify-start rounded-[10px] text-left leading-4 whitespace-normal";
 
 function Label({ label, testId, step }: { label: IdentificationLabel; testId: string; step?: string }) {
@@ -38,19 +36,6 @@ function Label({ label, testId, step }: { label: IdentificationLabel; testId: st
   );
 }
 
-/**
- * The block itself, without requests of its own: per person one line with the
- * role, the qualified signature and the payment from the own account. The
- * payment is confirmed or taken back with one button, for roles that may edit.
- * A minor has no line of his own: the legal representatives sign and pay, each
- * on a line; a payer who is one of them repeats that person's labels without a
- * second confirmation. An adult's representative and legal guardian (Betreuer)
- * each get a line of their own below the patient's. When the stated payment
- * route is cash, crypto or a
- * payment through a third party, the paying person's line says that no
- * payment from the own account is to be expected and offers no confirmation
- * (an earlier one can still be taken back).
- */
 export function LeadIdentificationStatusView({
   status,
   canEdit,
@@ -64,19 +49,15 @@ export function LeadIdentificationStatusView({
   status: LeadIdentificationStatus;
   canEdit: boolean;
   disabled: boolean;
-  /** The person whose confirmation is being saved. */
   busy: IdentificationSubject | null;
   errorMessage: string;
   tx: Tx;
-  /** The payment route of section 8 (the intake's billing); null while unknown. */
   paymentRoute?: DeclaredPaymentRoute | null;
   onSetOwnAccountPayment: (subject: IdentificationSubject, confirmed: boolean) => void;
 }) {
   const hinted = ownAccountHintSubjects(status, paymentRoute);
-  // A line captioned by a person's name needs more room than a role.
   const namedLines = status.minor || status.acting_persons.length > 0;
   const persons = identificationPersons(status, tx);
-  // Somebody signed with a QES and the payment from the own account is still awaited.
   const paymentPending = persons.some(({ subject, person, paymentExpected }) => (
     person.qes !== null && !person.own_account_payment && paymentExpected && !hinted.has(subject)
   ));
@@ -116,8 +97,6 @@ export function LeadIdentificationStatusView({
         {persons.map(({ subject, role, detail, person, canConfirm, paymentExpected, paidByThirdParty, wide, note }) => {
           const confirmed = Boolean(person.own_account_payment);
           const signature = qualifiedSignatureLabel(person, tx);
-          // Cash or a payment through a third party, or a parent who does not
-          // pay (only signs): no own-account payment to confirm.
           const expected = paymentExpected && !hinted.has(subject);
           return (
             <li
@@ -181,15 +160,6 @@ export function LeadIdentificationStatusView({
   );
 }
 
-/**
- * "Identification by qualified signature" in the GwG section of the lead
- * wizard: whether the patient — for a minor each legal representative — and a
- * third-party payer signed with a QES and whether staff confirmed the payment
- * from that person's own account. Only information — nothing is blocked. The
- * status is loaded by the wizard (`useLeadIdentificationStatus`), which also
- * needs it for the sheet buttons; nothing is shown until it is loaded, nor
- * when the server does not know it.
- */
 export function LeadIdentificationStatus({
   identification,
   canEdit,
@@ -198,13 +168,11 @@ export function LeadIdentificationStatus({
   errorText,
   paymentRoute = null,
 }: {
-  /** The loaded status and the action that confirms a payment. */
   identification: Pick<LeadIdentificationStatusState, "status" | "setOwnAccountPayment">;
   canEdit: boolean;
   disabled: boolean;
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** The payment route of section 8 (the intake's billing); null while unknown. */
   paymentRoute?: DeclaredPaymentRoute | null;
 }) {
   const { status, setOwnAccountPayment } = identification;

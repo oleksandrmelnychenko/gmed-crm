@@ -29,6 +29,9 @@ ROUTE_SOURCES: list[tuple[str, pathlib.Path]] = [
     ("Orders", REPO_ROOT / "crates/server/src/routes/orders.rs"),
     ("Invoices", REPO_ROOT / "crates/server/src/routes/invoices.rs"),
 ]
+EXTRA_ROUTE_SOURCES: dict[str, list[pathlib.Path]] = {
+    "Invoices": [REPO_ROOT / "crates/billing-core/src/document_terms.rs"],
+}
 OUTPUT_FILE = REPO_ROOT / "frontend/src/lib/api/generated-contracts.ts"
 
 
@@ -568,7 +571,24 @@ def generate_contracts_ts() -> str:
 
     for prefix, path in ROUTE_SOURCES:
         rel = path.relative_to(REPO_ROOT).as_posix()
-        items = parse_route_items(prefix, path.read_text(encoding="utf-8"))
+        source_files = [path]
+        sub_dir = path.with_suffix("")
+        if sub_dir.is_dir():
+            for child in sorted(sub_dir.rglob("*.rs")):
+                if child.name == "tests.rs" or child.name.endswith("_tests.rs"):
+                    continue
+                source_files.append(child)
+        for extra in EXTRA_ROUTE_SOURCES.get(prefix, []):
+            if extra.is_file():
+                source_files.append(extra)
+        items: list[RustItem] = []
+        seen_names: set[str] = set()
+        for src in source_files:
+            for it in parse_route_items(prefix, src.read_text(encoding="utf-8")):
+                if it.rust_name in seen_names:
+                    continue
+                seen_names.add(it.rust_name)
+                items.append(it)
         local_types = {it.rust_name: it.ts_name for it in items}
         blocks.append(f"// {'-' * 75}")
         blocks.append(f"// {rel} ({len(items)} contracts)")

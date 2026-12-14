@@ -328,7 +328,6 @@ describe("OrderBasketPanel removal actions", () => {
     const saveButton = (html: string) =>
       html.match(/<button[^>]*data-testid="basket-item-save"[^>]*>/)?.[0] ?? "";
 
-    // The button stays enabled: a press names what is wrong instead of a grey button saying nothing.
     const negative = render("-25.00");
     expect(negative).toContain('data-testid="money-input-error"');
     expect(saveButton(negative)).not.toContain("disabled");
@@ -336,7 +335,6 @@ describe("OrderBasketPanel removal actions", () => {
     await Promise.resolve();
     expect(state.updateItem).not.toHaveBeenCalled();
 
-    // «45,1» read as «45,10» (T3-12).
     expect(render("45.1")).toContain('value="45,10"');
     render("95.00");
     state.buttons.get("basket-item-save")?.();
@@ -528,14 +526,12 @@ describe("OrderBasketPanel removal actions", () => {
         />,
       );
 
-    // Whole-number unit ("item" / "Stück") with valid whole quantity.
     const validPiece = renderEdit({ unit_label: "item", quantity: "2.00" }, false);
     expect(quantityInput(validPiece)).toContain('inputMode="numeric"');
     expect(quantityInput(validPiece)).toContain('step="1"');
     expect(quantityInput(validPiece)).toContain('value="2"');
     expect(validPiece).not.toContain('data-testid="basket-item-problem-quantity"');
 
-    // Whole-number unit with fractional quantity keeps Save enabled (T3-12), shows FieldProblem, and refuses submission.
     const fractionalPieceRu = renderEdit({ unit_label: "item", quantity: "1.50" }, false);
     expect(saveButton(fractionalPieceRu)).not.toContain("disabled");
     expect(fractionalPieceRu).toContain('data-testid="basket-item-problem-quantity"');
@@ -548,7 +544,6 @@ describe("OrderBasketPanel removal actions", () => {
     expect(fractionalPieceDe).toContain('data-testid="basket-item-problem-quantity"');
     expect(fractionalPieceDe).toContain("Für diese Einheit bitte eine ganze Zahl angeben.");
 
-    // Hourly and package/unit rows allow fractional quantities with decimal inputMode and step="any".
     const fractionalHour = renderEdit({ unit_label: "hour", quantity: "1.50" }, false);
     expect(quantityInput(fractionalHour)).toContain('inputMode="decimal"');
     expect(quantityInput(fractionalHour)).toContain('step="any"');
@@ -558,7 +553,6 @@ describe("OrderBasketPanel removal actions", () => {
     expect(quantityInput(fractionalPackage)).toContain('inputMode="decimal"');
     expect(fractionalPackage).not.toContain('data-testid="basket-item-problem-quantity"');
 
-    // Non-basket item whose quantity is read-only (factsEditable=false) can still save note/discount.
     const nonBasketReadOnly = renderEdit({ basket_item: false, unit_label: "Stück", quantity: "1.50" }, false);
     expect(nonBasketReadOnly).not.toContain('data-testid="basket-item-problem-quantity"');
   });
@@ -581,7 +575,6 @@ describe("OrderBasketPanel removal actions", () => {
     expect(basketItemFormProblems({ ...base, fileTooLarge: true }).receiptTooLarge).toBe(true);
     expect(Object.values(basketItemFormProblems({ ...base, fileTooLarge: true })).some(Boolean)).toBe(true);
     expect(Object.values(basketItemFormProblems({ ...base, fileTooLarge: false })).some(Boolean)).toBe(false);
-    // Read-only non-basket outlays cannot upload receipts, so fileTooLarge cannot block note edits.
     expect(basketItemFormProblems({ ...base, factsEditable: false, fileTooLarge: true }).receiptTooLarge).toBe(false);
   });
 });

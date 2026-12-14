@@ -1,8 +1,3 @@
-/**
- * Free text split into paragraphs at blank lines. Single line breaks stay
- * inside a paragraph (rendered with `whitespace-pre-line`), so a Befund keeps
- * both its paragraphs and its line structure.
- */
 export function textParagraphs(text: string | null | undefined): string[] {
   if (!text) return [];
   return text

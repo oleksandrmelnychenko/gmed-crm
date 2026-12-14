@@ -106,9 +106,6 @@ export function ConciergeTaskManagerPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  // A status change the server refused by its rules (start day, rights): a
-  // reload never makes it succeed, so its notice offers no «Повторить»
-  // (release QA 2026-11-13, A5).
   const [ruleRefusal, setRuleRefusal] = useState("");
   const [version, setVersion] = useState(0);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
@@ -198,7 +195,6 @@ export function ConciergeTaskManagerPage() {
               role: user.role,
               is_active: true,
             }] : []),
-          // Only what the role may read: no 403 calls for the pickers (QA E-41).
           hasCapability(user, "patients.view")
             ? apiFetch<PatientSummary[]>("/patients?active_only=true", {
                 cacheTtlMs: 30_000,
@@ -252,10 +248,6 @@ export function ConciergeTaskManagerPage() {
     };
   }, [labels.loadFailed, taskListPath, user, version]);
 
-  // A `?task=` that the list does not have (any more) keeps its dialog open:
-  // the dialog itself reports the task as deleted or unavailable and hides its
-  // actions. Do not close it from here; that raced the notice.
-
   async function changeTaskStatus(task: ConciergeTask, status: string, checklistConfirmed = false): Promise<string | null> {
     if (updatingTaskId || task.archived_at || !canChangeConciergeTaskStatus(task, user?.id, user?.role)) return labels.updateFailed;
     if (!availableConciergeTaskStatuses(task, user?.id, user?.role).includes(status as ConciergeTaskStatus)) return labels.updateFailed;
@@ -266,8 +258,6 @@ export function ConciergeTaskManagerPage() {
     const closeStatus = subtaskCloseStatus(status);
     const openChildren = closeStatus ? openSubtaskCount(task, tasks) : 0;
     if (openChildren > 0 && closeStatus) {
-      // Completing or cancelling a parent with open sub-tasks is a decision,
-      // not a side effect.
       setParentCloseRequest({
         task,
         openCount: openChildren,
@@ -630,7 +620,6 @@ export function ConciergeTaskManagerPage() {
         </div>
       ) : null}
 
-      {/* An interpreter's work is its bookings: they come before the tasks. */}
       <OwnInterpreterBookingsPanel
         onOpenAppointment={(id) => staffGo(`/appointments?appointment=${encodeURIComponent(id)}`)}
       />

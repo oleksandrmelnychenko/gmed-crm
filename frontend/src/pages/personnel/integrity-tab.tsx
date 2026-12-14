@@ -22,11 +22,6 @@ const DOCUMENT_WORDS: PluralWords = {
   de: ["Dokument", "Dokumente"],
 };
 
-/**
- * Proof of integrity: the weekly (or manual) re-check of every file against
- * its SHA-256 and the hash chain, and the daily chain anchors with their
- * RFC 3161 time stamps.
- */
 export function IntegrityTab({ canManage }: { canManage: boolean }) {
   const { errorMessage } = usePersonnelLabels();
   const { t, lang } = useLang();
@@ -70,7 +65,6 @@ export function IntegrityTab({ canManage }: { canManage: boolean }) {
 
   const runs = useMemo(() => data?.runs ?? [], [data]);
   const anchors = useMemo(() => data?.anchors ?? [], [data]);
-  // The failures shown under the table: the chosen run, else the newest run with failures.
   const failingRun =
     runs.find((run) => run.id === selectedRunId && run.failures.length > 0) ??
     runs.find((run) => run.failures.length > 0) ??

@@ -40,7 +40,6 @@ describe("document preview API", () => {
     expect(documentPreviewSandbox("text/plain")).toBe("");
     expect(documentPreviewSandbox("text/plain;charset=utf-8")).toBe("");
     expect(documentPreviewSandbox("image/png")).toBe("");
-    // Nothing else is rendered: the frame may only start a download.
     expect(documentPreviewSandbox("application/octet-stream")).toBe("allow-downloads");
     expect(documentPreviewSandbox("text/html")).toBe("allow-downloads");
     expect(documentPreviewSandbox("image/svg+xml")).toBe("allow-downloads");
@@ -212,8 +211,6 @@ describe("document preview API", () => {
       url: "blob:inline-preview",
     });
     expect(previewBlob?.type).toBe("application/pdf");
-    // The bytes travel along so the dialog draws the pages with pdf.js and
-    // never depends on the browser's built-in PDF viewer (owner 2026-11-14).
     expect(new TextDecoder().decode(preview.pdfData)).toBe("%PDF-1.7");
   });
 

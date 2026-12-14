@@ -1,8 +1,3 @@
-//! A minor patient turns 18 (owner decision 2026-10-20): the daily job ends
-//! the parents' access to the patient record and the converted request,
-//! tells the staff once to issue the patient's own login, and the login the
-//! child had as a lead becomes the patient's login. Synthetic data only, in
-//! disposable databases.
 use crate::support;
 
 use axum::{
@@ -119,8 +114,6 @@ async fn assign(pool: &PgPool, patient: Uuid, user: Uuid, actor: Uuid, source: &
     .unwrap();
 }
 
-/// The converted request of the child: its own login (closed while it was
-/// a minor) and the mother's guardian access.
 async fn converted_request(
     pool: &PgPool,
     actor: Uuid,
@@ -175,8 +168,6 @@ async fn count(pool: &PgPool, sql: &str, id: Uuid) -> i64 {
         .unwrap()
 }
 
-/// The realtime events of `event_type` about `entity`, as published (and
-/// persisted for the replay): `(target users, payload)`.
 async fn realtime(pool: &PgPool, event_type: &str, entity: Uuid) -> Vec<(Vec<Uuid>, Value)> {
     sqlx::query_as(
         "SELECT target_user_ids, payload FROM realtime_events
@@ -215,7 +206,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     .await;
     assign(pool, child, mother, suite.admin_id, "lead_guardian").await;
     assign(pool, child, father, suite.admin_id, "lead_guardian").await;
-    // The father has his own record: his login stays.
     let father_own = patient(
         pool,
         suite.admin_id,
@@ -232,7 +222,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
             .await
             .unwrap();
 
-    // Before turning 18 (birthday tomorrow): the father opens the child's record.
     sqlx::query("UPDATE patients SET birth_date = $2 WHERE id = $1")
         .bind(child)
         .bind(birth.succ_opt().unwrap())
@@ -249,8 +238,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // On the 18th birthday itself, request-time enforcement already denies
-    // guardian access even before the scheduled coming-of-age job runs (CAB-07).
     sqlx::query("UPDATE patients SET birth_date = $2 WHERE id = $1")
         .bind(child)
         .bind(birth)
@@ -267,7 +254,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The day before the birthday nothing happens.
     let eve = today.pred_opt().unwrap();
     let report = run_on(&suite.state, eve).await.unwrap();
     assert_eq!(report.assignments_revoked, 0, "{report:?}");
@@ -302,7 +288,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     .unwrap();
     assert_eq!(access, (true, Some(REVOKE_REASON.to_string())));
 
-    // The mother's login reaches nothing else: switched off, never deleted.
     let mother_active: bool = sqlx::query_scalar("SELECT is_active FROM users WHERE id = $1")
         .bind(mother)
         .fetch_one(pool)
@@ -323,7 +308,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
         .unwrap();
     assert!(father_active, "a parent with an own record keeps the login");
 
-    // The father no longer reaches the child's record; his own still opens.
     let (status, body) = request(
         &suite.app,
         "GET",
@@ -344,7 +328,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["patient"]["id"], father_own.to_string(), "{body}");
 
-    // Audit in the same transaction.
     assert_eq!(
         count(
             pool,
@@ -377,8 +360,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     .unwrap();
     assert_eq!(recipient, manager, "the patient's own manager is told");
 
-    // Live (owner request 2026-10-26): the patient's open card reloads, the
-    // mother's open cabinet of the converted request hears that it ended.
     let came_of_age = realtime(pool, CAME_OF_AGE_EVENT, child).await;
     assert_eq!(came_of_age.len(), 1, "{came_of_age:?}");
     assert!(came_of_age[0].0.contains(&manager), "{came_of_age:?}");
@@ -389,7 +370,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     assert_eq!(ended[0].0, vec![mother], "only the parent who lost it");
     assert_eq!(ended[0].1, json!({ "reason": REVOKE_REASON }));
 
-    // Idempotent: a second run changes nothing and tells nobody again.
     let again = run_on(&suite.state, today).await.unwrap();
     assert_eq!(again, ComingOfAgeReport::default());
     assert_eq!(count(pool, &notice_sql, child).await, 1);
@@ -406,8 +386,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
         1
     );
 
-    // The patient's own login: the child's login of the request is linked
-    // instead of a conflict over its e-mail, with a new one-time password.
     let (status, body) = request(
         &suite.app,
         "POST",
@@ -439,7 +417,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
         .await,
         1
     );
-    // A second issue only renews the password of the now linked login.
     let (status, body) = request(
         &suite.app,
         "POST",
@@ -453,8 +430,6 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     assert_eq!(body["linked_request_login"], false, "{body}");
 }
 
-/// A document row of the patient, `status` and signed as given, visible to the
-/// patient by its template; `shared_with` holds a portal share of it.
 async fn document(
     pool: &PgPool,
     patient: Uuid,
@@ -500,9 +475,6 @@ async fn document(
     id
 }
 
-/// QA 2026-10-31: the own login that takes over at 18 sees what the parents
-/// saw, and `patient_visible` alone is no release: a template's default never
-/// opens a draft or a treatment plan nobody released.
 #[tokio::test]
 async fn the_own_login_at_18_gets_the_released_documents_only() {
     let Some(suite) = support::suite_context(SECRET).await else {
@@ -518,7 +490,6 @@ async fn the_own_login_at_18_gets_the_released_documents_only() {
     converted_request(pool, actor, child, birth, child_login, Some(mother)).await;
     assign(pool, child, mother, actor, "lead_guardian").await;
 
-    // Released to the mother, signed, and of the contract: these three.
     let plan_released = document(
         pool,
         child,
@@ -540,7 +511,6 @@ async fn the_own_login_at_18_gets_the_released_documents_only() {
         None,
     )
     .await;
-    // Never released, only `patient_visible` by the template.
     document(pool, child, actor, "treatment_plan", "draft", false, None).await;
     document(
         pool,
@@ -562,7 +532,6 @@ async fn the_own_login_at_18_gets_the_released_documents_only() {
         None,
     )
     .await;
-    // Withdrawn by staff while it stayed `patient_visible` (before QA 2026-10-31).
     let withdrawn = document(
         pool,
         child,
@@ -625,7 +594,6 @@ async fn the_own_login_at_18_gets_the_released_documents_only() {
     );
 }
 
-/// QA 2026-10-31: a login issued later gets what is already released.
 #[tokio::test]
 async fn a_new_patient_login_gets_the_released_documents() {
     let Some(suite) = support::suite_context(SECRET).await else {
@@ -694,9 +662,7 @@ async fn staff_granted_access_and_minors_stay_untouched() {
         Some(parent),
     )
     .await;
-    // Staff granted the aunt access to the adult explicitly.
     assign(pool, adult, aunt, suite.admin_id, "manual").await;
-    // The minor sibling keeps the parent's access.
     assign(pool, sibling, parent, suite.admin_id, "lead_guardian").await;
 
     let report = run_on(&suite.state, today).await.unwrap();
@@ -713,7 +679,6 @@ async fn staff_granted_access_and_minors_stay_untouched() {
         1
     );
 
-    // A minor still gets no own login.
     let (status, body) = request(
         &suite.app,
         "POST",
@@ -757,7 +722,6 @@ async fn a_new_password_on_the_converted_request_links_the_adults_own_login() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["user_id"], child_login.to_string(), "{body}");
-    // The signed consent waits in the portal (QA 2026-10-31).
     assert_eq!(
         count(
             pool,
@@ -778,7 +742,6 @@ async fn a_new_password_on_the_converted_request_links_the_adults_own_login() {
     .await
     .unwrap();
     assert_eq!(active, 1);
-    // The child's login now reaches its own record.
     let (status, body) = request(
         &suite.app,
         "GET",
@@ -813,7 +776,6 @@ async fn an_adults_new_order_names_the_patient_not_the_parents_of_the_minors_con
         .execute(pool)
         .await
         .unwrap();
-    // The parents concluded the framework contract a year ago.
     let contract: Uuid = sqlx::query_scalar(
         "INSERT INTO framework_contracts (patient_id, contract_number, status, created_by, created_at,
                                           contracting_party)
@@ -854,7 +816,6 @@ async fn an_adults_new_order_names_the_patient_not_the_parents_of_the_minors_con
     assert!(!party.explicit);
     assert!(party.representatives.is_empty());
 
-    // The custody parents stored at the conversion applied while a minor only.
     let before = gmed_server::services::contracting_party::load_representatives(
         &mut conn,
         child,
@@ -869,10 +830,6 @@ async fn an_adults_new_order_names_the_patient_not_the_parents_of_the_minors_con
     );
 }
 
-/// A minor's request (lead) that was not converted when the person turned 18
-/// (owner decision 2026-10-23): the parents' access ends on the birthday,
-/// staff are told once to issue the lead's own login, the parents' cabinet
-/// says why, and a second run does nothing.
 #[tokio::test]
 async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday() {
     let Some(suite) = support::suite_context(SECRET).await else {
@@ -906,7 +863,6 @@ async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday()
         .await
         .unwrap();
     }
-    // A younger sibling's request keeps the mother's access.
     let sibling: Uuid = sqlx::query_scalar(
         "INSERT INTO leads (first_name, last_name, date_of_birth, created_by)
          VALUES ('Finn', 'Muster', $1, $2) RETURNING id",
@@ -928,7 +884,6 @@ async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday()
     let active_sql =
         "SELECT count(*) FROM lead_portal_access WHERE lead_id = $1 AND revoked_at IS NULL";
 
-    // The day before the birthday nothing happens.
     let report = run_on(&suite.state, today.pred_opt().unwrap())
         .await
         .unwrap();
@@ -984,7 +939,6 @@ async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday()
     .unwrap();
     assert!(owner_told, "the request's owner is told");
 
-    // The parents keep their logins; the father's cabinet says why it is empty.
     let active: Vec<bool> = sqlx::query_scalar("SELECT is_active FROM users WHERE id = ANY($1)")
         .bind(vec![mother, father])
         .fetch_all(pool)
@@ -1012,7 +966,6 @@ async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday()
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 
-    // Live: open wizards reload, both parents' open cabinets hear it ended.
     let came_of_age = realtime(pool, LEAD_CAME_OF_AGE_EVENT, lead).await;
     assert_eq!(came_of_age.len(), 1, "{came_of_age:?}");
     assert!(
@@ -1039,7 +992,6 @@ async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday()
         "the sibling's request stays open"
     );
 
-    // Idempotent: nothing again, nobody told twice.
     let again = run_on(&suite.state, today).await.unwrap();
     assert_eq!(again, ComingOfAgeReport::default());
     assert_eq!(count(pool, &notice_sql, lead).await, notices);
@@ -1056,11 +1008,6 @@ async fn parents_lose_the_access_to_an_open_request_on_the_eighteenth_birthday()
     );
 }
 
-/// Owner request 2026-10-26: staff hear 30 days ahead that a minor patient
-/// (or an open request of a minor) turns 18 and the parents' access ends,
-/// once per person, with a realtime event for the open card or wizard. A
-/// person further away, already of age, or without a parent's access is not
-/// told; neither is the patient of a request that was told already.
 #[tokio::test]
 async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
     let Some(suite) = support::suite_context(SECRET).await else {
@@ -1074,20 +1021,16 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
     let (mother, _) = user(pool, "Anna", "patient").await;
     let (_, child_email) = user(pool, "Mia", "patient").await;
     let (_, later_email) = user(pool, "Lena", "patient").await;
-    // Turns 18 in 20 days: inside the window.
     let child = patient(pool, suite.admin_id, "Mia", turns_18_in(20), &child_email).await;
     assign(pool, child, manager, suite.admin_id, "manual").await;
     assign(pool, child, mother, suite.admin_id, "lead_guardian").await;
-    // Turns 18 in 40 days: not yet.
     let later = patient(pool, suite.admin_id, "Lena", turns_18_in(40), &later_email).await;
     assign(pool, later, manager, suite.admin_id, "manual").await;
     assign(pool, later, mother, suite.admin_id, "lead_guardian").await;
-    // Inside the window but no parent has access: nothing ends.
     let (_, alone_email) = user(pool, "Ole", "patient").await;
     let alone = patient(pool, suite.admin_id, "Ole", turns_18_in(10), &alone_email).await;
     assign(pool, alone, manager, suite.admin_id, "manual").await;
 
-    // An open request turning 18 in exactly 30 days, with a parent's access.
     let open_lead: Uuid = sqlx::query_scalar(
         "INSERT INTO leads (first_name, last_name, date_of_birth, created_by)
          VALUES ('Finn', 'Muster', $1, $2) RETURNING id",
@@ -1110,7 +1053,6 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
     let report = run_advance_notices_on(&suite.state, today).await.unwrap();
     assert!(report.patients >= 1 && report.leads >= 1, "{report:?}");
 
-    // The patient: the assigned manager, with the day and the days left.
     let notices: Vec<(Uuid, Option<Value>)> = sqlx::query_as(
         "SELECT user_id, params FROM user_notifications
          WHERE kind = $1 AND entity_type = 'patient' AND entity_id = $2",
@@ -1137,7 +1079,6 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
     assert_eq!(events.len(), 1, "{events:?}");
     assert!(events[0].0.contains(&manager), "{events:?}");
     assert_eq!(events[0].1["days_left"], 20);
-    // Not told: too far away, or nobody's access ends.
     for quiet in [later, alone] {
         assert_eq!(
             count(
@@ -1152,7 +1093,6 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
         );
     }
 
-    // The open request: its owner (and the patient managers) are told.
     let lead_notice_sql = format!(
         "SELECT count(*) FROM user_notifications WHERE kind = '{LEAD_SOON_NOTIFICATION_KIND}' AND entity_type = 'lead' AND entity_id = $1"
     );
@@ -1177,7 +1117,6 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
         "{lead_events:?}"
     );
 
-    // Once per person: the next day's run and a repeated run tell nobody again.
     run_advance_notices_on(&suite.state, today).await.unwrap();
     run_advance_notices_on(&suite.state, today.succ_opt().unwrap())
         .await
@@ -1218,7 +1157,6 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
         1
     );
 
-    // The request becomes the patient record: the patient is not told again.
     let (_, converted_email) = user(pool, "Finn", "patient").await;
     let converted = patient(
         pool,
@@ -1252,9 +1190,6 @@ async fn staff_hear_thirty_days_ahead_once_that_a_minor_turns_eighteen() {
     );
 }
 
-/// The job trigger for live tests (`POST /e2e/jobs/run`) exists only with
-/// `ENABLE_E2E_SUPPORT` and the secret: without them it answers 404 to
-/// anything, before it reads the body.
 #[tokio::test]
 async fn the_job_trigger_is_not_reachable_without_e2e_support() {
     if std::env::var_os("ENABLE_E2E_SUPPORT").is_some() {
@@ -1286,8 +1221,6 @@ async fn the_job_trigger_is_not_reachable_without_e2e_support() {
     }
 }
 
-/// F-127: a request login an administrator deactivated is not opened again
-/// when the adult patient gets a portal login.
 #[tokio::test]
 async fn an_admin_deactivated_request_login_stays_closed() {
     let Some(suite) = support::suite_context(SECRET).await else {

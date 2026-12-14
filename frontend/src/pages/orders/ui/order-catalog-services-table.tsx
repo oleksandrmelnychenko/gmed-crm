@@ -17,24 +17,19 @@ import type { PositionTaxProfile } from "../model/order-model";
 import { money, germanDateLabel, formatMoneyValue, priceVersionDisplayName, serviceBillingUnitLabel, serviceBillingUnitBadgeLabel, serviceBillingUnitBadgeClass } from "../model/order-service-presentation";
 type Tx = (ru: string, de: string) => string;
 const inputString = (value: unknown) => String(value ?? "");
-/** The discount of a line as a number (an unreadable entry counts as none until fixed). */
 export function serviceLineDiscount(line: ServiceLine): number {
   if (line.isCostPassthrough) return 0;
   return parseDiscountPercent(line.discount ?? "") ?? 0;
 }
 
-/** Net of a line after its discount, as the server prices it. */
 function serviceLineNet(line: ServiceLine): number {
   return moneyLineAmounts(money(line.quantity), money(line.price), 0, serviceLineDiscount(line)).net;
 }
 
-/** The profiles a line may carry: the pass-through profile for a pass-through cost only. */
 export function taxProfilesForLine(line: Pick<ServiceLine, "isCostPassthrough">, profiles: readonly PositionTaxProfile[]) {
   return profiles.filter((profile) => (profile.vat_category === "pass_through") === (line.isCostPassthrough === true));
 }
 
-/** The profile as a pill or option: the UI name of a system profile
- * («Стандартная ставка 19 %», QA3), else «Name · 7 %». */
 export function taxProfileLabel(
   profile: Pick<PositionTaxProfile, "name" | "vat_rate"> & { profile_key?: string | null },
   lang = "ru",
@@ -44,7 +39,6 @@ export function taxProfileLabel(
   return `${profile.name} · ${String(Number(profile.vat_rate)).replace(".", ",")} %`;
 }
 
-/** The profile's name without its rate, for a cell that shows the rate beside it. */
 function taxProfileShortLabel(
   profile: Pick<PositionTaxProfile, "name" | "vat_rate"> & { profile_key?: string | null },
   lang = "ru",
@@ -58,19 +52,14 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
   selectedPriceId: (line: ServiceLine, service: AgencyServiceItem) => string;
   onQuantityChange: (line: ServiceLine, value: string) => void;
   onPriceChange: (line: ServiceLine, service: AgencyServiceItem, priceId: string) => void;
-  /** Without it the discount is shown, not edited. */
   onDiscountChange?: (line: ServiceLine, value: string) => void;
-  /** The position's tax profile picked (owner 2026-11-19); without it the profile is a pill. */
   onTaxProfileChange?: (line: ServiceLine, profile: PositionTaxProfile | null) => void;
   taxProfiles?: readonly PositionTaxProfile[];
   onDelete: (line: ServiceLine) => void;
   totals: { net: number; vat: number; gross: number };
-  /** A line this table shows but does not change (the lead wizard: one the order workspace added). */
   lineLocked?: (line: ServiceLine) => boolean;
 }) {
   const locked = (line: ServiceLine) => lineLocked?.(line) ?? false;
-  // Names and descriptions in the UI language; the line keeps the catalogue's
-  // German text for the documents (QA 2026-10-11).
   const translations = translationsFor(lang);
   const lineService = (line: ServiceLine) => (line.agencyServiceId ? catalogById.get(line.agencyServiceId) : undefined);
   const displayName = (line: ServiceLine) => agencyServiceLineDisplayName(line.description, lineService(line), translations, lang);
@@ -269,7 +258,6 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
       align: "right",
       width: 92,
       render: (line) => {
-        // «12,5», not «12.5» (QA3); both are read.
         const value = line.isCostPassthrough ? "" : String(line.discount ?? "").replace(".", ",");
         const invalid = parseDiscountPercent(value) === null;
         return (

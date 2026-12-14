@@ -1,6 +1,3 @@
-// Audit regressions: run explicitly with --ignored against a disposable database.
-// Assertions describe the expected correct behavior; failures reproduce defects.
-
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use rust_decimal::Decimal;
@@ -16,8 +13,6 @@ use gmed_server::auth::jwt;
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
 
 async fn test_context() -> Option<(axum::Router, PgPool, Uuid)> {
-    // No application data is cloned. This DB contains schema only and synthetic
-    // records; using it separates route defects from the broken fresh migration.
     let url = std::env::var("AUDIT_TEST_DATABASE_URL")
         .expect("Set AUDIT_TEST_DATABASE_URL to the isolated schema-only audit DB");
     assert!(
@@ -657,7 +652,6 @@ async fn accounting_migrations_must_bootstrap_from_empty_database() {
     gmed_db::run_migrations(&database.pool)
         .await
         .expect("Every migration must succeed from empty schema");
-    // Running again also checks SQLx checksums and idempotent startup.
     gmed_db::run_migrations(&database.pool).await.unwrap();
 }
 
@@ -994,7 +988,6 @@ async fn audit_payment_deadline_notifies_once_without_blocking_work() {
     let (status,body)=json_request(&app,"POST",&format!("/api/v1/orders/{order}/commercial-basis"),&bearer,Some(json!({"prepayment_required":true,"prepayment_amount":"100","prepayment_due_at":due.to_rfc3339()}))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["prepayment_due_at"].as_str().is_some());
-    // The client signs the prepayment with the other terms.
     sqlx::query("UPDATE orders SET signed_patient=true,signed_agency=true WHERE id=$1")
         .bind(order)
         .execute(&pool)
@@ -1164,7 +1157,6 @@ async fn audit_quote_manual_flag_is_not_a_payment() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    // Cash counts for the quote whose invoice received it (QA D-23).
     let invoice = seed_invoice_with_options(
         &pool,
         order,

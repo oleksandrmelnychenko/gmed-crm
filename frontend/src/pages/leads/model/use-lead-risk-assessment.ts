@@ -12,7 +12,6 @@ import {
 } from "../data/lead-risk-api";
 import type { LeadRiskAssessment, RiskDecisionKind } from "./lead-risk-assessment";
 
-/** The staff actions of the risk panel; each reloads the assessment afterwards. */
 export type LeadRiskController = {
   decide: (input: { decision: RiskDecisionKind; reason: string; blocks?: string[] }) => Promise<void>;
   confirm: (decisionId: string, reason: string) => Promise<void>;
@@ -22,15 +21,6 @@ export type LeadRiskController = {
   reload: () => Promise<LeadRiskAssessment | null>;
 };
 
-/**
- * Loads the lead's risk assessment (`GET /leads/{id}/risk-assessment`) and
- * keeps it fresh: again whenever `version` changes (the wizard passes the
- * lead and the payer declaration) and on `lead.updated` /
- * `lead.portal_updated` of the lead (the cabinet, the payer link, a
- * sanctions decision). A failed load keeps the last answer and reports the
- * `error` (the wizard shows it with a retry instead of an empty section); an
- * older server leaves `null` and the panel is not shown.
- */
 export function useLeadRiskAssessment(leadId: string | null | undefined, version?: unknown) {
   const [assessment, setAssessment] = useState<LeadRiskAssessment | null>(null);
   const [loaded, setLoaded] = useState(false);

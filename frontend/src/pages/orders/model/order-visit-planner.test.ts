@@ -76,7 +76,6 @@ describe("unsaved grid kept per order (bug 77)", () => {
     writeStoredPlannerDrafts(store, key, drafts, 1_000);
     expect(readStoredPlannerDrafts(store, key, 2_000)).toEqual(drafts);
     expect(nextDraftNumber(readStoredPlannerDrafts(store, key, 2_000))).toBe(8);
-    // Another order sees nothing.
     expect(readStoredPlannerDrafts(store, plannerDraftStorageKey("o2", "u1"), 2_000)).toEqual([]);
     writeStoredPlannerDrafts(store, key, [], 3_000);
     expect(store.data.has(key)).toBe(false);
@@ -129,7 +128,6 @@ describe("order visit planner grid", () => {
     expect(minutesToTime(slots[0])).toBe("00:00");
     expect(minutesToTime(slots.at(-1)!)).toBe("23:30");
     expect(slots).toHaveLength(48);
-    // Wednesday 02.12.2026: its week starts on Monday 30.11.
     expect(gridDays("2026-12-02")).toEqual([
       "2026-11-30",
       "2026-12-01",
@@ -139,13 +137,11 @@ describe("order visit planner grid", () => {
       "2026-12-05",
       "2026-12-06",
     ]);
-    // A Monday and a Sunday stay in their own week.
     expect(gridDays("2026-11-30")[0]).toBe("2026-11-30");
     expect(gridDays("2026-11-29")).toEqual(gridDays("2026-11-23"));
     expect(timeToMinutes("09:30:00")).toBe(570);
     expect(gridRangeLabel(gridDays("2026-11-13"))).toBe("09.11 – 15.11.2026");
     expect(gridRangeLabel(gridDays("2026-12-30"))).toBe("28.12.2026 – 03.01.2027");
-    // An operation takes six to eight hours: the long durations read in hours.
     expect(VISIT_DURATIONS.at(-1)).toBe(480);
     expect(VISIT_DURATIONS.map((minutes) => visitDurationLabel(minutes, false))).toEqual([
       "30 мин", "45 мин", "60 мин", "90 мин", "120 мин", "3 ч", "4 ч", "6 ч", "8 ч",
@@ -155,8 +151,6 @@ describe("order visit planner grid", () => {
   });
 
   it("a new draft lasts an hour, shortened to end the same day, never titled after the doctor", () => {
-    // The portal shows a future visit's title but not its doctor: the title
-    // is the specialty, else the clinic.
     expect(newDraft("a", mueller, "2026-11-16", 9 * 60)).toMatchObject({
       duration: 60,
       title: "Charité",
@@ -164,7 +158,6 @@ describe("order visit planner grid", () => {
     });
     expect(newDraft("k", { ...mueller, specialty: "Kardiologie" }, "2026-11-16", 540).title).toBe("Kardiologie");
     expect(newDraft("b", mri, "2026-11-16", 19 * 60 + 30).duration).toBe(60);
-    // The last row ends at 23:59: a visit there never runs into the next day.
     expect(newDraft("b", mri, "2026-11-16", 23 * 60 + 30).duration).toBe(29);
     expect(isMultiDayDraft(newDraft("b", mri, "2026-11-16", 23 * 60 + 30))).toBe(false);
     expect(newDraft("c", mri, "2026-11-16", 8 * 60).title).toBe("Radiologie Mitte");
@@ -188,11 +181,11 @@ describe("draftConflicts", () => {
   it("marks the patient for overlapping drafts and the shared doctor and interpreter", () => {
     const a = { ...newDraft("a", mueller, "2026-11-16", 540), interpreterNeeded: true, interpreterId: "i1" };
     const b = { ...newDraft("b", mueller, "2026-11-16", 570), interpreterNeeded: true, interpreterId: "i1" };
-    const c = newDraft("c", schmidt, "2026-11-16", 600); // touches a at 10:00
-    const d = newDraft("d", schmidt, "2026-11-17", 570); // other day
+    const c = newDraft("c", schmidt, "2026-11-16", 600);
+    const d = newDraft("d", schmidt, "2026-11-17", 570);
     const conflicts = draftConflicts([a, b, c, d], []);
     expect([...conflicts.get("a")!].sort()).toEqual(["doctor", "interpreter", "patient"]);
-    expect([...conflicts.get("c")!]).toEqual(["patient"]); // overlaps b (09:30–10:30)
+    expect([...conflicts.get("c")!]).toEqual(["patient"]);
     expect(conflicts.has("d")).toBe(false);
   });
 
@@ -327,7 +320,6 @@ describe("patient plan texts travel with the visit (fix 63)", () => {
 });
 
 describe("a visit that ends on a later day", () => {
-  // An operation: Tuesday 01.12 20:00 to Wednesday 02.12 10:00.
   const operation = { ...newDraft("op", mueller, "2026-12-01", 20 * 60), duration: 14 * 60, title: "Operation" };
   const sameDay = { ...newDraft("visit", schmidt, "2026-12-01", 9 * 60), duration: 90 };
 
@@ -341,7 +333,6 @@ describe("a visit that ends on a later day", () => {
     expect(payload.items[0]).toMatchObject({
       date: "2026-12-01", time_start: "20:00", end_date: "2026-12-02", time_end: "10:00",
     });
-    // Unchanged apart from the explicit null.
     expect(payload.items[1]).toEqual({
       provider_id: "p2", doctor_id: "d2", title: "Helios", date: "2026-12-01", time_start: "09:00",
       end_date: null, time_end: "10:30", interpreter_needed: null, interpreter_id: null,
@@ -350,7 +341,6 @@ describe("a visit that ends on a later day", () => {
     expect(draftSavePayload([operation]).items[0]).toMatchObject({
       date: "2026-12-01", time_start: "20:00", end_date: "2026-12-02", time_end: "10:00",
     });
-    // Several days: a stay from Tuesday 08:00 to Friday 12:00.
     const stay = { ...newDraft("stay", mueller, "2026-12-01", 8 * 60), duration: 3 * 24 * 60 + 4 * 60 };
     expect(batchPayload([stay], true).items[0]).toMatchObject({ end_date: "2026-12-04", time_end: "12:00" });
   });
@@ -364,14 +354,11 @@ describe("a visit that ends on a later day", () => {
     const restored = draftsFromSaved([
       saved("a", { end_date: "2026-12-02" }),
       saved("b", { end_date: "2026-12-02", time_end: "00:00" }),
-      // No end day: 20:00 to 10:00 is no visit.
       saved("c", { end_date: null }),
       saved("d", {}),
-      // An end day before the start, too far away, or unreadable.
       saved("e", { end_date: "2026-11-30" }),
       saved("f", { end_date: "2027-03-01" }),
       saved("g", { end_date: "soon" }),
-      // The end day equal to the first one is a visit of one day.
       saved("h", { end_date: "2026-12-01", time_end: "21:30" }),
     ]);
     expect(restored.map((draft) => [draft.key, draft.start, draft.duration])).toEqual([
@@ -385,7 +372,6 @@ describe("a visit that ends on a later day", () => {
       ["2026-12-01", "20:00", "2026-12-02", "00:00"],
       ["2026-12-01", "20:00", null, "21:30"],
     ]);
-    // The payload of the restored grid equals the saved one: nothing counts as changed.
     expect(draftSavePayload(draftsFromSaved([saved("a", { end_date: "2026-12-02" })]))).toEqual(
       draftSavePayload([{ ...operation, key: "saved-a" }]),
     );
@@ -400,7 +386,6 @@ describe("a visit that ends on a later day", () => {
     expect(draftConflictDetails([operation], [morning]).get("op")!.map((d) => conflictDetailText(d, "ru"))).toEqual([
       "врач занят 08:00–09:00",
     ]);
-    // A visit planned for the next morning overlaps the operation; one the evening before does not.
     const nextMorning = newDraft("next", schmidt, "2026-12-02", 9 * 60);
     const eveningBefore = newDraft("before", schmidt, "2026-12-01", 18 * 60);
     const conflicts = draftConflicts([operation, nextMorning, eveningBefore], []);
@@ -422,7 +407,6 @@ describe("a visit that ends on a later day", () => {
       "04:00", "04:30", "05:00", "05:30", "06:00", "06:30",
       "07:00", "07:30", "08:00", "08:30", "09:00", "09:30",
     ]);
-    // The first day is taken from 20:00 to the end of the grid at midnight.
     expect([...patientTakenSlotStarts("2026-12-01", [stay])].map(minutesToTime)).toEqual([
       "20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00", "23:30",
     ]);
@@ -438,14 +422,12 @@ describe("a visit that ends on a later day", () => {
     expect(draftConflictDetails([next], [stay]).get("next")!.map((d) => conflictDetailText(d, "ru"))).toEqual([
       "пациент уже записан на 01.12 20:00 – 02.12 10:00 Operation (Dr. Müller)",
     ]);
-    // A hospital stay without times takes each of its days in full.
     const hospital = busy({ date: "2026-12-01", end_date: "2026-12-03", time_start: null, time_end: null, scopes: ["patient"] });
     for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) {
       expect(patientTakenSlotStarts(day, [hospital]).size).toBe(gridSlots().length);
     }
     expect(patientTakenSlotStarts("2026-12-04", [hospital]).size).toBe(0);
     expect(busySpanLabel(hospital)).toBe("01.12 – 03.12");
-    // A planned overnight visit covers its rows on both days as well.
     expect([...coveredSlotStarts("2026-12-02", [], [operation])].map(minutesToTime)).toEqual([
       "00:00", "00:30", "01:00", "01:30", "02:00", "02:30", "03:00", "03:30",
       "04:00", "04:30", "05:00", "05:30", "06:00", "06:30",
@@ -458,28 +440,22 @@ describe("a visit that ends on a later day", () => {
 
   it("shows on every day it touches across the full 00:00–24:00 grid", () => {
     const span = draftSpan(operation);
-    // 20:00 to midnight fills the evening rows down to the grid's end.
     expect(gridDaySegment(span, "2026-12-01")).toEqual({ start: 1200, end: 1440, edge: null, startsHere: true, endsHere: false });
     expect(gridDaySegment(span, "2026-12-02")).toEqual({ start: 0, end: 600, edge: null, startsHere: false, endsHere: true });
     expect(gridDaySegment(span, "2026-12-03")).toBeNull();
     expect(gridDaySegment(span, "2026-11-30")).toBeNull();
-    // 22:00 to 06:00: both the evening and the 00:00–06:00 morning render as full blocks.
     const night = draftSpan({ date: "2026-12-01", start: 22 * 60, duration: 8 * 60 });
     expect(gridDaySegment(night, "2026-12-01")).toMatchObject({ start: 1320, end: 1440, edge: null });
     expect(gridDaySegment(night, "2026-12-02")).toMatchObject({ start: 0, end: 360, edge: null });
     expect(edgeMarkerLabel({ start: 0, end: 360, edge: "top", startsHere: false, endsHere: true }, "de")).toBe("bis 06:00");
-    // A visit ending at midnight leaves no marker on the next day.
     const toMidnight = draftSpan({ date: "2026-12-01", start: 22 * 60, duration: 2 * 60 });
     expect(gridDaySegment(toMidnight, "2026-12-01")).toMatchObject({ start: 1320, end: 1440, edge: null });
     expect(gridDaySegment(toMidnight, "2026-12-02")).toBeNull();
-    // The bottom marker's text, for a part after the grid's last row.
     expect(
       edgeMarkerLabel({ start: 1200, end: 1440, edge: "bottom", startsHere: true, endsHere: false }, "ru"),
     ).toBe("с 20:00");
-    // A day in between takes the whole 00:00–24:00 column.
     const stay = busy({ date: "2026-12-01", end_date: "2026-12-03", time_start: "12:00", time_end: "09:00" });
     expect(gridDaySegment(stay, "2026-12-02")).toMatchObject({ start: 0, end: 1440, edge: null, startsHere: false, endsHere: false });
-    // Single-day visits across all 24 hours render at their exact wall times.
     expect(gridDaySegment(busy({ time_start: "10:00", time_end: "11:00" }), "2026-11-16")).toMatchObject({ start: 600, end: 660, edge: null });
     expect(gridDaySegment(busy({ time_start: "06:00", time_end: "08:00" }), "2026-11-16")).toMatchObject({ start: 360, end: 480 });
     expect(gridDaySegment(busy({ time_start: "20:30", time_end: "21:00" }), "2026-11-16")).toMatchObject({ start: 1230, end: 1260, edge: null });
@@ -492,11 +468,9 @@ describe("a visit that ends on a later day", () => {
 
   it("the end day and time set the length; a day before the start or over 60 days away is refused", () => {
     const visit = newDraft("a", mueller, "2026-12-01", 10 * 60);
-    // An end day keeps the time of day the visit ended at.
     expect(draftDurationForEnd(visit, "2026-12-02", "")).toEqual({ duration: 25 * 60, problem: null });
     expect(draftDurationForEnd(visit, "2026-12-02", "08:30")).toEqual({ duration: 22 * 60 + 30, problem: null });
     expect(draftDurationForEnd(operation, "2026-12-03", "10:00")).toEqual({ duration: 38 * 60, problem: null });
-    // No end day, or the first day itself: a visit of one day keeps its length, an overnight one gets an hour.
     expect(draftDurationForEnd(visit, "", "")).toEqual({ duration: 60, problem: null });
     expect(draftDurationForEnd(visit, "2026-12-01", "18:00")).toEqual({ duration: 60, problem: null });
     expect(draftDurationForEnd({ ...operation, start: 23 * 60 + 30 }, "", "")).toEqual({ duration: 29, problem: null });
@@ -507,7 +481,6 @@ describe("a visit that ends on a later day", () => {
 
   it("edits start date/time and end time directly for both single-day and multi-day visits", () => {
     const single = { ...newDraft("s", mueller, "2026-11-24", 12 * 60), duration: 60 };
-    // Moving single-day start date or start time preserves its duration.
     expect(draftForStartChange(single, "2026-11-26", "12:00")).toEqual({
       date: "2026-11-26",
       start: 12 * 60,
@@ -518,22 +491,18 @@ describe("a visit that ends on a later day", () => {
       start: 12 * 60 + 15,
       duration: 60,
     });
-    // 23:59 is rejected for a single-day draft so it never silently flips overnight; 23:58 clamps to 1 min.
     expect(draftForStartChange(single, "2026-11-24", "23:59")).toBeNull();
     const lateSameDay = draftForStartChange(single, "2026-11-24", "23:58")!;
     expect(lateSameDay).toEqual({ date: "2026-11-24", start: 23 * 60 + 58, duration: 1 });
     expect(isMultiDayDraft(lateSameDay)).toBe(false);
-    // Single-day end time adjusts duration directly and rejects an end at/before start.
     expect(draftDurationForEndTime(single, "13:45")).toEqual({ duration: 105, problem: null });
     expect(draftDurationForEndTime(single, "12:00")).toEqual({ duration: null, problem: "end_before_start" });
     expect(draftDurationForEndTime(single, "11:30")).toEqual({ duration: null, problem: "end_before_start" });
 
-    // Multi-day stay: 24.11 12:00 – 29.11 13:10.
     const multi = {
       ...newDraft("m", mueller, "2026-11-24", 12 * 60),
       duration: 5 * 24 * 60 + 70,
     };
-    // Moving start date forward before end date keeps the end point (29.11 13:10) fixed.
     const trimmed = draftForStartChange(multi, "2026-11-25", "12:00")!;
     expect(draftSpan(trimmed)).toEqual({
       date: "2026-11-25",
@@ -541,7 +510,6 @@ describe("a visit that ends on a later day", () => {
       time_start: "12:00",
       time_end: "13:10",
     });
-    // Moving start time on a multi-day stay keeps the end point fixed.
     const earlierStart = draftForStartChange(multi, "2026-11-24", "10:00")!;
     expect(draftSpan(earlierStart)).toEqual({
       date: "2026-11-24",
@@ -549,7 +517,6 @@ describe("a visit that ends on a later day", () => {
       time_start: "10:00",
       time_end: "13:10",
     });
-    // Moving start date to equal end date (with end time > start time) turns it into a same-day visit.
     const sameDayEnd = draftForStartChange(multi, "2026-11-29", "12:00")!;
     expect(draftSpan(sameDayEnd)).toEqual({
       date: "2026-11-29",
@@ -557,7 +524,6 @@ describe("a visit that ends on a later day", () => {
       time_start: "12:00",
       time_end: "13:10",
     });
-    // Moving start date past old end shifts the whole multi-day span preserving its length.
     const shifted = draftForStartChange(multi, "2026-12-01", "12:00")!;
     expect(draftSpan(shifted)).toEqual({
       date: "2026-12-01",
@@ -565,7 +531,6 @@ describe("a visit that ends on a later day", () => {
       time_start: "12:00",
       time_end: "13:10",
     });
-    // Multi-day end time can be earlier than start time (e.g. 09:30 on 29.11).
     const earlierEnd = draftDurationForEndTime(multi, "09:30")!;
     expect(earlierEnd).toEqual({ duration: 5 * 24 * 60 - 150, problem: null });
     expect(draftSpan({ ...multi, duration: earlierEnd.duration! })).toEqual({
@@ -582,7 +547,6 @@ describe("a visit that ends on a later day", () => {
     expect(busyWindowEnd(days, [operation, sameDay])).toBe("2026-12-06");
     const weekend = { ...newDraft("w", mueller, "2026-12-06", 18 * 60), duration: 3 * 24 * 60 };
     expect(busyWindowEnd(days, [weekend])).toBe("2026-12-09");
-    // A visit of another week does not widen this one.
     expect(busyWindowEnd(gridDays("2026-11-24"), [weekend])).toBe("2026-11-29");
   });
 
@@ -603,18 +567,15 @@ describe("a visit that ends on a later day", () => {
   });
 
   it("keeps every busy-slot query within the server's 31-day limit across distant weeks and long stays", () => {
-    const week1 = gridDays("2026-12-01"); // 2026-11-30..2026-12-06
-    const week6 = gridDays("2027-01-05"); // 2027-01-04..2027-01-10
-    // Nearby draft merges into one single window.
+    const week1 = gridDays("2026-12-01");
+    const week6 = gridDays("2027-01-05");
     expect(busyDateWindows(week1, [operation])).toEqual([
       { from: "2026-11-30", to: "2026-12-06" },
     ]);
-    // Distant draft (>31 days away) splits into two separate bounded windows.
     expect(busyDateWindows(week6, [operation])).toEqual([
       { from: "2026-12-01", to: "2026-12-02" },
       { from: "2027-01-04", to: "2027-01-10" },
     ]);
-    // Multi-day stay spanning 45 days is sliced into <=31-day chunks.
     const longStay = {
       ...newDraft("stay45", mueller, "2026-12-01", 8 * 60),
       duration: 45 * 24 * 60,
@@ -624,7 +585,6 @@ describe("a visit that ends on a later day", () => {
       { from: "2026-11-30", to: "2026-12-31" },
       { from: "2027-01-01", to: "2027-01-15" },
     ]);
-    // A multi-day draft starting after Sunday still includes its full end_date.
     const futureStay = {
       ...newDraft("later", mueller, "2026-12-10", 12 * 60),
       duration: 4 * 24 * 60,
@@ -632,7 +592,6 @@ describe("a visit that ends on a later day", () => {
     expect(busyDateWindows(week1, [futureStay])).toEqual([
       { from: "2026-11-30", to: "2026-12-14" },
     ]);
-    // Deduplication collapses identical slots returned across adjacent windows.
     const dup = busy({ id: "v9", date: "2026-12-31", end_date: "2027-01-02" });
     expect(dedupeBusySlots([dup, { ...dup }])).toHaveLength(1);
   });
@@ -743,7 +702,6 @@ describe("high-priority estimate queue for the calendar planner", () => {
     expect(morning.title).toBe("Kardiologische Untersuchung");
     expect(morning.duration).toBe(120);
 
-    // A late evening slot clamps cleanly to 23:59 instead of running into the next day.
     const late = newDraft("d2", mueller, "2026-12-01", 23 * 60, cardio);
     expect(late.duration).toBe(59);
 
@@ -761,7 +719,6 @@ describe("high-priority estimate queue for the calendar planner", () => {
     ]);
 
     const [derma] = buildPlannerEstimateItems({ estimateServices: [dermaService], lang: "ru" });
-    // Even if the bound estimate doctor isn't in the list yet, they appear first.
     const byBoundDoctor = sortDoctorsForEstimateItem([schmidt, mueller], derma);
     expect(byBoundDoctor[0]).toEqual({
       doctor: expect.objectContaining({ providerId: "p-derma", doctorId: "d-derma" }),
@@ -789,7 +746,6 @@ describe("high-priority estimate queue for the calendar planner", () => {
     };
     expect(draftDoctorsLabel(jointOp)).toBe("Dr. Müller, Dr. Schmidt");
 
-    // Busy slot matching the 2nd professor flags a doctor conflict.
     const busyConflicts = draftConflicts([jointOp], [
       {
         id: null,
@@ -806,7 +762,6 @@ describe("high-priority estimate queue for the calendar planner", () => {
     ]);
     expect([...(busyConflicts.get("op-1") ?? [])]).toEqual(["doctor"]);
 
-    // Batch payload and draft save/restore round-trip additional doctors.
     const batch = batchPayload([jointOp], false);
     expect(batch.items[0].additional_doctors).toEqual([{ provider_id: "p2", doctor_id: "d2" }]);
     const savedPayload = draftSavePayload([jointOp]);
@@ -837,7 +792,6 @@ describe("high-priority estimate queue for the calendar planner", () => {
     ]);
     expect(restored[0].additionalDoctors).toEqual([schmidt]);
 
-    // Existing visit editor hydrates primary + additional doctors separately and serializes updates.
     const detail = {
       id: "apt-1",
       title: "OP gemeinsam",
@@ -929,7 +883,6 @@ describe("splitAllDayBusy", () => {
       ["a2", ["doctor"]],
       ["a3", ["patient"]],
     ]);
-    // A stay does not take the patient's hours on its middle day.
     expect(patientTakenSlotStarts("2026-12-11", timedBusy).size).toBeGreaterThan(0);
     expect(
       patientTakenSlotStarts("2026-12-11", splitAllDayBusy([{ ...base, all_day: true, scopes: ["patient"] }]).timedBusy).size,

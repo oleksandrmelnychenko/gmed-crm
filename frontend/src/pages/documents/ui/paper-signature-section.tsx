@@ -12,18 +12,11 @@ const MAX_SCAN_SIZE = 25 * 1024 * 1024;
 
 type Props = {
   lang: "de" | "ru";
-  /** The law excludes the electronic form for this document, e.g. "§ 766 S. 2 BGB". */
   electronicFormExcluded?: string | null;
   disabled?: boolean;
-  /** Stores the scan as the signed version; resolves to whether it was stored. */
   onSubmit: (scan: File, signedOn: string) => Promise<boolean>;
 };
 
-/**
- * A signature given on paper: staff choose the scan of the signed copy and the
- * day it was signed. The scan becomes the signed version of the document, with
- * the same effects as an electronic signature.
- */
 export function PaperSignatureSection({ lang, electronicFormExcluded, disabled = false, onSubmit }: Props) {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const inputId = useId();
@@ -103,7 +96,6 @@ export function PaperSignatureSection({ lang, electronicFormExcluded, disabled =
             {tx("Скан больше 25 МБ.", "Der Scan ist größer als 25 MB.")}
           </p>
         ) : null}
-        {/* The app's DD.MM.YYYY date field, not the browser's own (QA C3-02). */}
         <label className="grid max-w-56 gap-1.5 text-xs font-medium text-foreground">
           <span className="font-mono">{tx("Дата подписи", "Unterschrieben am")}</span>
           <Input

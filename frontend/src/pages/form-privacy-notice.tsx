@@ -12,10 +12,8 @@ export type FormPrivacyAgency = Partial<Record<
   string
 >>;
 
-/** The website's privacy policy the document refers to (owner 2026-10-14). */
 const WEBSITE_POLICY = "www.gmed-health.com/legal";
 
-/** Text with the website's policy address as a link. */
 function Linked({ text }: { text: string }) {
   const at = text.indexOf(WEBSITE_POLICY);
   if (at < 0) return <>{text}</>;
@@ -28,21 +26,14 @@ function Linked({ text }: { text: string }) {
   );
 }
 
-/** A paragraph or item as the document writes it: its bold beginning, then the rest. */
 function Text({ entry }: { entry: FormPrivacyText }) {
   return entry.lead ? <><strong>{entry.lead}</strong> <Linked text={entry.text} /></> : <Linked text={entry.text} />;
 }
 
-/**
- * The notice for an inquiry, available before consent and inside the lead cabinet. It shows the
- * document word for word (owner 2026-10-14), so the agency settings fill nothing in here; the
- * `agency` prop is kept for the callers' signature.
- */
 export function FormPrivacyNotice({ lang }: { lang: FormPrivacyLanguage; agency?: FormPrivacyAgency | null }) {
   const translationNote = FORM_PRIVACY_TRANSLATION_NOTE[lang];
   return (
     <div className="space-y-5" data-testid="form-privacy-notice" data-version={FORM_PRIVACY_VERSION} lang={lang}>
-      {/* A translation made for convenience says so first: the German version counts (owner 2026-11-10). */}
       {translationNote ? (
         <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-muted-foreground" data-testid="form-privacy-translation-note">
           {translationNote}
@@ -71,7 +62,6 @@ export function FormPrivacyNotice({ lang }: { lang: FormPrivacyLanguage; agency?
                 </ul>
               );
             }
-            // The page's earlier styles: a short lead-in sentence ending with a colon stands out a little.
             const leadIn = !block.lead && block.text.endsWith(":") && block.text.length < 160;
             return <p key={index} className={leadIn ? "font-medium" : undefined}><Text entry={block} /></p>;
           })}

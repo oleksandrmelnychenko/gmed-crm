@@ -1,6 +1,3 @@
-//! Explicit links to an existing parent's basic identity, without copying
-//! clinical data, and their effect on the child's sanctions/country gate.
-
 use crate::support;
 
 use axum::body::Body;
@@ -190,8 +187,6 @@ async fn linked_parent_identity_is_screened_and_its_country_holds_the_child() {
         "Screening parents does not need a login or payer role"
     );
 
-    // Current linked identity is read again, and the migration queues the
-    // child when the linked parent's screened identity changes.
     sqlx::query(
         "DELETE FROM sanctions_screening_queue WHERE subject_type='lead' AND subject_id=$1",
     )
@@ -300,7 +295,6 @@ async fn local_parent_answers_win_and_only_missing_basic_identity_is_prefilled()
         "Loading does not copy canonical values into the child"
     );
 
-    // A partial local name without a display name fills only its missing part.
     sqlx::query("UPDATE leads SET trusted_contacts=$2 WHERE id=$1")
         .bind(child)
         .bind(json!([{"id":mother,"related_patient_id":existing_parent,"relation":"mother"}]))
@@ -396,8 +390,6 @@ async fn deleted_missing_unrelated_and_removed_links_do_not_supply_parent_identi
         json!([])
     );
 
-    // Reusing an e-mail is not an identity link, and a deleted contact's row
-    // alone cannot keep that person in the child's screening scope.
     sqlx::query("INSERT INTO lead_representatives(lead_id,contact_id,role,citizenships,country) VALUES($1,$2,'legal_representative',ARRAY['RU'],'RU')")
         .bind(child)
         .bind(mother)

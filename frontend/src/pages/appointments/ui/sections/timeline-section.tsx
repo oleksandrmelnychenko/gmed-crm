@@ -119,7 +119,6 @@ function AppointmentTimelineSection({
       <div className="relative z-30 flex flex-wrap items-center gap-1.5 border-b border-border/70 bg-card px-3 py-2">
         <NativeComboboxSelect
           key={`kind-${timelineEvents.length}`}
-          // A filter is reading: it stays usable on a read-only appointment.
           data-readonly="exempt"
           value={timelineFilter}
           onChange={(event) =>
@@ -156,7 +155,6 @@ function AppointmentTimelineSection({
               {group.items.map((item) => (
                 <div
                   key={item.id}
-                  // Phones wrap the row instead of pushing the date out of the sheet (QA C2-10).
                   className="flex w-full flex-wrap items-center gap-2.5 border-b border-border/50 px-3 py-2 last:border-b-0 sm:flex-nowrap"
                 >
                   <span
@@ -181,7 +179,6 @@ function AppointmentTimelineSection({
                   >
                     {appointmentTimelineToneLabel(item.tone)}
                   </span>
-                  {/* The title keeps its words; the detail takes the rest of the row (owner 2026-11-28). */}
                   <span
                     className="min-w-0 flex-1 truncate text-xs font-medium text-foreground lg:max-w-[45%] lg:flex-none"
                     title={item.title}

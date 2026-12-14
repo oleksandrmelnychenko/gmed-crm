@@ -42,9 +42,6 @@ const NO_ASKS = { payer_funds: false, funds: false, occupation: false, sector: f
 
 describe("follow-up blocks", () => {
   it("shows only live country questions before sending, keeping staff requests and conditional yes details out", () => {
-    // A level-2 preview (black-list country, owner 2026-10-24): the server opens A, F, K and L before
-    // sending; I and G are staff blocks that wait for the submission. Which blocks open is the
-    // server's call — the model only filters what it is given.
     const request = {
       submitted_at: null,
       identification: { pep_self: null, pep_related: false, sanctions_links: false } as import("./lead-request-api").LeadRequest["identification"],
@@ -53,7 +50,6 @@ describe("follow-up blocks", () => {
     expect(followUpBeforeSubmit(request)).toBe(true);
     expect(followUpShown(request)).toBe(true);
     expect(openFollowUpBlocks(request)).toEqual(["K", "L", "A", "F"]);
-    // A level-1 preview (list-1 country alone) opens only the residence block F.
     const levelOne = { ...request, follow_up: { ...request.follow_up, blocks: ["F"], missing: { F: ["residence_since"] } } };
     expect(openFollowUpBlocks(levelOne)).toEqual(["F"]);
     expect(followUpMissingAll(levelOne)).toEqual([{ block: "F", key: "residence_since" }]);
@@ -72,7 +68,6 @@ describe("follow-up blocks", () => {
     expect(openFollowUpBlocks({ follow_up: { ...followUp, required: false } })).toEqual([]);
     expect(openFollowUpBlocks({ follow_up: undefined })).toEqual([]);
     expect(followUpMissing({ follow_up: followUp }, "A")).toEqual(["sector"]);
-    // A block that is not open misses nothing.
     expect(followUpMissing({ follow_up: followUp }, "B")).toEqual([]);
     expect(followUpAnswered({ follow_up: { ...followUp, answered_at: "2026-10-07T10:00:00Z" } })).toBe(false);
     expect(followUpAnswered({ follow_up: { ...followUp, missing: {}, answered_at: "2026-10-07T10:00:00Z" } })).toBe(true);
@@ -92,7 +87,6 @@ describe("follow-up blocks", () => {
     expect(followUpRequestedAgainAt({ follow_up: { ...followUp, requested_at: null } })).toBeNull();
     expect(followUpRequestedAgainAt({ follow_up: followUp })).toBeNull();
     expect(followUpRequestedAgainAt({ follow_up: undefined })).toBeNull();
-    // A renewed request leaves the answer unsent until the lead sends again.
     expect(followUpAnswered({ follow_up: { ...followUp, missing: {}, requested_at: "2026-10-24T09:00:00Z" } })).toBe(false);
   });
 
@@ -108,22 +102,18 @@ describe("follow-up blocks", () => {
     expect(blockAAsks({ payer: payer("self") })).toMatchObject({ funds: true, occupation: true, sector: true, funds_proof: true, payer_funds: false });
     expect(blockAAsks({ payer: null })).toMatchObject({ funds: false, funds_proof: false, occupation: true, sector: true });
     expect([...askedExtraFields(blockAAsks({ payer: null }))]).toEqual(["occupation", "sector"]);
-    // Below the enhanced check the server asks no source of funds (owner 2026-10-19).
     const noFunds = { required: true, blocks: ["A"], missing: { A: ["occupation"] }, answered_at: null, funds_asked: false };
     expect(blockAAsks({ payer: payer("self"), follow_up: noFunds })).toMatchObject({ funds: false, funds_proof: false, occupation: true, sector: true });
     expect(blockAAsks({ payer: payer("self"), follow_up: { ...noFunds, funds_asked: true } })).toMatchObject({ funds: true, funds_proof: true });
-    // A paying parent states the funds in the payer questionnaire, even with the enhanced check.
     expect(blockAAsks({ payer: payer("representative"), follow_up: { ...noFunds, funds_asked: true } })).toEqual({
       funds: false, funds_proof: false, payer_funds: false, payer_states_funds: false, occupation: false, sector: true,
     });
-    // A child states no profession or sector (owner 2026-10-24), whoever pays; the payer notes stay.
     expect(blockAAsks({ payer: null, minor: true })).toEqual({ ...NO_ASKS });
     expect(blockAAsks({ payer: payer("self"), minor: true, follow_up: { ...noFunds, funds_asked: true } })).toEqual({ ...NO_ASKS, funds: true, funds_proof: true });
     expect(blockAAsks({ payer: payer("representative"), minor: true })).toEqual({ ...NO_ASKS });
     expect(blockAAsks({ payer: payer("third_party"), minor: true })).toEqual({ ...NO_ASKS, payer_states_funds: true });
     expect(blockAAsks({ payer: payer("representative"), payer_questionnaire: { available: true } as never, minor: true })).toEqual({ ...NO_ASKS, payer_states_funds: true });
     expect([...askedExtraFields(blockAAsks({ payer: payer("representative"), minor: true }))]).toEqual([]);
-    // Even stale server missing keys never ask the lead for a third party's funds.
     const asked = { required: true, blocks: ["A"], missing: { A: ["payer_funds_source", "sector"] }, answered_at: null };
     expect(blockAAsks({ payer: payer("third_party"), follow_up: asked })).toMatchObject({ payer_funds: false, payer_states_funds: true, funds: false, funds_proof: false });
     expect(blockAAsks({ payer: payer("third_party"), follow_up: { ...asked, missing: { A: ["sector"] } } })).toMatchObject({ payer_funds: false, sector: true });
@@ -141,7 +131,6 @@ describe("follow-up blocks", () => {
       funds_description: "Gehalt\nund Bonus",
     });
     expect(extraPatch(saved, { ...saved }, asked)).toEqual({});
-    // A value the server refused is not sent again until it changes.
     expect(extraPatch(saved, { ...saved, sector: "IT" }, asked, { sector: "IT" })).toEqual({});
     expect(fundsSourceOptions({ funds_source_options: ["income", "savings", "unknown"] })).toEqual(["income", "savings"]);
     expect(fundsSourceOptions(undefined)).toEqual(["income", "savings", "asset_sale", "inheritance_gift", "other"]);
@@ -166,7 +155,6 @@ describe("follow-up blocks", () => {
     expect(parseEuroAmount("zwölf")).toBeUndefined();
     const saved = draftFromBillingExtras({ via_third_party_kind: null, expected_total_eur: "12500.00" });
     expect(saved).toEqual({ via_third_party_kind: "", expected_total_eur: "12500.00" });
-    // An older answer stays readable; the amount is no longer sent.
     expect(billingExtrasPatch(saved, { ...saved, expected_total_eur: "900" })).toEqual({});
     expect(billingExtrasPatch(saved, { via_third_party_kind: "psp", expected_total_eur: "" })).toEqual({
       via_third_party_kind: "psp",

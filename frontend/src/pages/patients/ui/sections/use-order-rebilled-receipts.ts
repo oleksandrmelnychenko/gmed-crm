@@ -4,11 +4,6 @@ import { apiFetch } from "@/lib/api";
 
 import { rebilledOrderExpenses, type RebilledReceipt } from "./patient-billing-double-billing";
 
-/**
- * Receipts of an order already re-billed to the patient, read from the
- * patient billing workspace while `enabled` (a transit line is being added
- * or billed). A refused or failed read yields none: the warning is advisory.
- */
 export function useOrderRebilledReceipts({
   patientId,
   orderId,

@@ -460,7 +460,6 @@ async fn bfarm_snapshot_is_atomic_idempotent_and_matches_only_exact_active_subst
         Uuid::new_v4().simple()
     );
     let payload = bfarm_sample(&item_link);
-    // PostgreSQL timestamps persist microseconds, not chrono's nanoseconds.
     let old_fetched_at = chrono::DateTime::from_timestamp_micros(
         (Utc::now() - Duration::hours(10)).timestamp_micros(),
     )
@@ -529,8 +528,6 @@ async fn bfarm_snapshot_is_atomic_idempotent_and_matches_only_exact_active_subst
     assert_eq!(official["evidence_refs"].as_array().unwrap().len(), 2);
     assert!(!response.to_string().contains("This body must never"));
 
-    // An unchanged hourly fetch is skipped but is a fresh successful
-    // verification. It must refresh health without mutating provenance time.
     let duplicate = enqueue_source_ingestion(
         &ctx.pool,
         "bfarm_rote_hand",
@@ -751,8 +748,6 @@ async fn gba_ais_complete_delivery_is_stored_atomically_without_exposing_secret_
     assert_eq!(empty_page["pagination"]["returned_count"], 0);
     assert_eq!(empty_page["evidence"], json!([]));
 
-    // A supplied PZN remains authoritative even when a broader ATC would
-    // match. A zero-result PZN lookup must never broaden silently.
     let (status, no_broader_match) = json_request(
         &ctx.app,
         "/api/v1/medication-intelligence/evidence/benefit-assessments?pzn=87654321&atc=A01AA01",

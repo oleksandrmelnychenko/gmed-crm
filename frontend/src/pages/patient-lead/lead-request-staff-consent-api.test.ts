@@ -22,8 +22,6 @@ vi.mock("@/lib/api", async (original) => ({
   apiFetch: vi.fn(),
 }));
 
-// Staff record what the client consented to with how it was given (owner decision 2026-10-29);
-// the client's own saves send exactly what they sent before.
 const choices = { ...NO_CONSENT_FORM_CHOICES, agency_processing: true, doctors_to_agency: true, data_system: true };
 const disclosure: LeadDisclosureInput = {
   persons: [],
@@ -91,7 +89,6 @@ describe("consent saves recorded by staff", () => {
     });
   });
 
-  // Owner 2026-10-30: the consent that GMED contacts the payer was saved at once in staff mode.
   it("payer contact consent: the answer that gives it carries the record staff took", async () => {
     const payer: LeadRequestPayerInput = { payer_kind: "third_party", first_name: "Viktor", contact_consent: true };
     rememberPayerContactConsentRecord(null);
@@ -102,11 +99,9 @@ describe("consent saves recorded by staff", () => {
     expect(lastBody()).toEqual({
       ...payer, contact_consent_recorded_how: "phone", contact_consent_recorded_note: "rief am Vormittag an",
     });
-    // Without the consent in the answer nothing is recorded.
     await saveLeadPayer("lead-1", { ...payer, contact_consent: false });
     expect(lastBody()).toEqual({ ...payer, contact_consent: false });
     rememberPayerContactConsentRecord(null);
-    // Release QA 2026-11-11, F2: a confirmed replacement of the payer on file says so.
     await saveLeadPayer("lead-1", { payer_kind: "self" }, true);
     expect(lastBody()).toEqual({ payer_kind: "self", payer_replacement_confirmed: true });
     await saveLeadInvoiceRecipient("lead-1", { invoice_recipient_is_payer: true }, undefined, true);

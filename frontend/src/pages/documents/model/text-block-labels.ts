@@ -2,12 +2,6 @@ import type { Lang } from "@/lib/i18n";
 
 type LocalizedText = { label: string; description: string };
 
-/**
- * Localized (de/ru) names + descriptions for the reusable document text blocks.
- * The backend (DOCUMENT_TEXT_BLOCKS) only serves English label/description; these
- * are UI chrome, so they are localized client-side like the other document codes.
- * Keyed by the text-block `key`; falls back to the API value when a key is unknown.
- */
 const TEXT_BLOCK_LABELS: Record<string, Record<Lang, LocalizedText>> = {
   fasting: {
     de: {

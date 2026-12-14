@@ -1,22 +1,8 @@
 import { ApiRequestError } from "@/lib/api";
 import type { DocumentItem } from "@/pages/documents/model/types";
 
-/**
- * The GwG identification sheet ("Dokumentationsbogen für natürliche
- * Personen") of a lead: one for the patient and one for a third-party payer.
- * A minor has no sheet of his own — each legal representative gets one. The
- * representative and the legal guardian an adult named in the cabinet get one
- * each beside the adult's own (owner decision 2026-10-10). The server fills
- * the sheet from the lead; the only choice is whose sheet it is. A payer
- * that is a company, an organisation or an insurer gets the sheet for legal
- * entities under the same subject `payer` (owner decision 2026-10-22).
- */
 export const GWG_IDENTIFICATION_TEMPLATE = "gwg_identification";
 
-/**
- * A person who acts for the lead — a legal representative of a minor, or an
- * adult's representative or legal guardian: `representative:<id of the trusted contact>`.
- */
 export type GwgRepresentativeSubject = `representative:${string}`;
 
 export type GwgSheetSubject = "contract_partner" | "payer" | GwgRepresentativeSubject;
@@ -33,7 +19,6 @@ function isRepresentativeSubject(value: unknown): value is GwgRepresentativeSubj
   return typeof value === "string" && value.startsWith(REPRESENTATIVE_PREFIX) && value.length > REPRESENTATIVE_PREFIX.length;
 }
 
-/** Whose sheet a stored document is; older or foreign documents count as the patient's. */
 export function gwgSheetSubject(document: Pick<DocumentItem, "generated_bindings">): GwgSheetSubject {
   const binding = document.generated_bindings?.gwg_identification;
   const subject = binding && typeof binding === "object" ? (binding as { subject?: unknown }).subject : null;
@@ -41,7 +26,6 @@ export function gwgSheetSubject(document: Pick<DocumentItem, "generated_bindings
   return subject === "payer" ? "payer" : "contract_partner";
 }
 
-/** The current sheet of that person, which a new one replaces as the next version. */
 export function currentGwgSheet(
   documents: readonly DocumentItem[],
   subject: GwgSheetSubject,
@@ -55,21 +39,11 @@ export function currentGwgSheet(
     .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0];
 }
 
-/**
- * Request body of `POST /documents/generate` for the sheet of a lead. The
- * server names the document after the person on the sheet ("Dokumentations-
- * bogen natürliche Personen · <name> · <date>"), so no name is sent.
- */
 export function gwgSheetRequest(input: {
   leadId: string;
   subject: GwgSheetSubject;
   orderId?: string | null;
   orderNumber?: string | null;
-  /**
-   * The current sheet the new one replaces. A replacement keeps the order
-   * context of that sheet (the server refuses another one), whichever of the
-   * wizard or the lead row made it.
-   */
   replaceDocument?: Pick<DocumentItem, "id" | "order_id"> | null;
 }): Record<string, unknown> {
   const replaced = input.replaceDocument ?? null;
@@ -93,30 +67,14 @@ export function gwgSheetRequest(input: {
   };
 }
 
-/**
- * Document types of the lead-cabinet uploads for a person who acts for the
- * lead: the identity document and the proof of authority of a representative.
- * They are deliberately not `identity`: a parent's passport is not the child's
- * identity document.
- */
 const REPRESENTATIVE_UPLOAD_ARTS = new Set(["representative_identity", "representative_authority"]);
 
 export function isRepresentativeUploadArt(art: string | null | undefined): boolean {
   return REPRESENTATIVE_UPLOAD_ARTS.has((art ?? "").trim().toLowerCase());
 }
 
-/**
- * Document types of the payer's own uploads on the payer link: the payer's
- * identity document and the proof of the source of funds. Filed with the
- * lead (category `identity`), they are never the patient's documents.
- */
 const PAYER_UPLOAD_ARTS = new Set(["payer_identity", "payer_funds_proof"]);
 
-/**
- * An upload about another person than the patient — a representative's or
- * the payer's — although its category or type says "identity": it is never
- * shown or confirmed as the patient's identity document.
- */
 export function isOtherPersonUploadArt(art: string | null | undefined): boolean {
   const key = (art ?? "").trim().toLowerCase();
   return REPRESENTATIVE_UPLOAD_ARTS.has(key) || PAYER_UPLOAD_ARTS.has(key);
@@ -124,30 +82,18 @@ export function isOtherPersonUploadArt(art: string | null | undefined): boolean 
 
 export type GwgSheetButton = {
   subject: GwgSheetSubject;
-  /** The representative the sheet is for; "" for the patient and the payer. */
   personName: string;
-  /**
-   * The payer is a company, an organisation or an insurer: the server makes
-   * the sheet for legal entities (owner decision 2026-10-22).
-   */
   organisation?: true;
 };
 
-/** `generated_bindings.gwg_identification.form` of the sheet for legal entities. */
 export const GWG_LEGAL_ENTITY_FORM = "legal_entity";
 
-/** Whether a stored sheet is the one for legal entities (a paying organisation). */
 export function isGwgLegalEntitySheet(document: Pick<DocumentItem, "generated_bindings">): boolean {
   const binding = document.generated_bindings?.gwg_identification;
   const form = binding && typeof binding === "object" ? (binding as { form?: unknown }).form : null;
   return form === GWG_LEGAL_ENTITY_FORM;
 }
 
-/**
- * The representative (slot `agent`) and the legal guardian (slot `guardian`)
- * an adult named in the cabinet: the cabinet gives these slots only while the
- * lead answered "yes" to the question. Each gets an own sheet.
- */
 const ADULT_ACTING_SLOTS = new Set(["agent", "guardian"]);
 
 export function adultActingPersons<T extends { slot: string | null }>(
@@ -156,43 +102,19 @@ export function adultActingPersons<T extends { slot: string | null }>(
   return (representatives ?? []).filter((person) => person.slot !== null && ADULT_ACTING_SLOTS.has(person.slot));
 }
 
-/**
- * Which sheets the wizard offers. Adult: the patient's, one for each person
- * who acts for the adult (representative, legal guardian) and, for a
- * third-party payer, the payer's — for a company, an organisation or an
- * insurer the sheet for legal entities (owner decision 2026-10-22). Minor:
- * one per legal representative and none for the child; the payer's own sheet
- * is left out when the payer is one of the representatives (the same person
- * gets one sheet), with a note that says so.
- */
 export type GwgSheetPlan = {
   buttons: GwgSheetButton[];
-  /** A minor without a parent or guardian on file: no sheet can be made yet. */
   lacksRepresentative: boolean;
-  /** The payer is a company, an organisation or an insurer: its button makes the sheet for legal entities. */
   payerIsOrganisation: boolean;
-  /** The name of the representative the payer is the same person as; null otherwise. */
   payerSamePersonName: string | null;
 };
 
 export function gwgSheetPlan(input: {
   minor: boolean;
-  /** The legal representatives of a minor; not read for an adult. */
   representatives: ReadonlyArray<{ id: string; name: string }>;
-  /**
-   * The representative and the legal guardian an adult named in the cabinet
-   * ({@link adultActingPersons}); not read for a minor.
-   */
   actingPersons?: ReadonlyArray<{ id: string; name: string }>;
-  /** The payer declaration: who pays and, for a third party, what the payer is. */
   payer: { payer_kind?: string | null; payer_type?: string | null } | null | undefined;
-  /** The name of the representative the payer is the same person as (identification status). */
   payerSamePersonName?: string | null;
-  /**
-   * The identification status has not answered yet, so it is not known whether
-   * the payer of a minor is one of the representatives: the payer's sheet is
-   * not offered until it is.
-   */
   payerSamePersonUnknown?: boolean;
 }): GwgSheetPlan {
   const representativeButton = (person: { id: string; name: string }): GwgSheetButton => ({
@@ -206,7 +128,6 @@ export function gwgSheetPlan(input: {
         ...(input.actingPersons ?? []).map(representativeButton),
       ];
   const thirdParty = input.payer?.payer_kind === "third_party";
-  // A declaration stored before the payer type existed is a private person.
   const payerIsOrganisation = thirdParty && (input.payer?.payer_type ?? "person") !== "person";
   const privatePayer = thirdParty && !payerIsOrganisation;
   const samePerson = privatePayer && input.minor ? input.payerSamePersonName ?? null : null;
@@ -214,7 +135,6 @@ export function gwgSheetPlan(input: {
   if (privatePayer && samePerson === null && !undecided) {
     buttons.push({ subject: "payer", personName: "" });
   }
-  // An organisation is never one of the parents: nothing to wait for.
   if (payerIsOrganisation) {
     buttons.push({ subject: "payer", personName: "", organisation: true });
   }
@@ -226,18 +146,8 @@ export function gwgSheetPlan(input: {
   };
 }
 
-/**
- * «Подтвердить подпись» of the sheet for legal entities is refused while the
- * organisation's data are incomplete (422 `payer_details_incomplete`, keys
- * `payer_<field>` in `missing`).
- */
 export const PAYER_DETAILS_INCOMPLETE = "payer_details_incomplete";
 
-/**
- * A refusal of the server to make a sheet — or to confirm the signature of
- * the sheet for legal entities —, as localized text; `null` for other
- * errors. The server names the reason in `error` and `code`.
- */
 export function gwgSheetErrorText(error: unknown, tx: Tx): string | null {
   if (!(error instanceof ApiRequestError)) return null;
   const codes = [error.body?.code, error.body?.error, error.code];
@@ -273,29 +183,27 @@ export function gwgSheetErrorText(error: unknown, tx: Tx): string | null {
   return null;
 }
 
-/**
- * `scope` of `payer_details_incomplete` for the sheet of a person who pays
- * (qa-fix-117): the document data staff enter from the payer's copy.
- */
 export const PAYER_PERSON_SCOPE = "payer_person";
 
-/** The person payer's missing document data in words (keys `payer_id_*`). */
 export function gwgPersonPayerSheetMissingLabels(missing: unknown, tx: Tx): string[] {
   const person: Record<string, [string, string]> = {
     id_document_type: ["вид документа", "Ausweisart"],
   };
   const labels: string[] = [];
+  const seen = new Set<string>();
   for (const key of Array.isArray(missing) ? missing : []) {
     if (typeof key !== "string") continue;
     const field = key.startsWith("payer_") ? key.slice("payer_".length) : key;
     const pair = person[field] ?? PAYER_SHEET_FIELD_LABELS[field];
     const label = pair ? tx(...pair) : field.replaceAll("_", " ");
-    if (!labels.includes(label)) labels.push(label);
+    if (!seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
   }
   return labels;
 }
 
-/** Where staff enter the person payer's document data, and that the sheet is made again. */
 export function gwgPersonPayerSheetHint(tx: Tx): string {
   return tx(
     "Внесите данные со скана в карточке «Документ плательщика» (раздел «Кто платит»), затем сформируйте лист заново.",
@@ -303,7 +211,6 @@ export function gwgPersonPayerSheetHint(tx: Tx): string {
   );
 }
 
-/** "Подтвердить подпись нельзя: данные документа плательщика не внесены: …" */
 export function gwgPersonPayerSheetMissingText(missing: unknown, tx: Tx): string {
   const labels = gwgPersonPayerSheetMissingLabels(missing, tx);
   const base = tx(
@@ -339,10 +246,6 @@ const PAYER_SHEET_FIELD_LABELS: Record<string, [string, string]> = {
   funds: ["источник средств", "Herkunft der Mittel"],
 };
 
-/**
- * "Подтвердить подпись нельзя: не хватает данных организации-плательщика: …"
- * from the keys of the refusal; unknown keys are shown as they are.
- */
 export function gwgPayerSheetMissingText(missing: unknown, tx: Tx): string {
   const labels = gwgPayerSheetMissingLabels(missing, tx);
   const base = tx(
@@ -353,26 +256,22 @@ export function gwgPayerSheetMissingText(missing: unknown, tx: Tx): string {
   return labels.length > 0 ? `${base}: ${labels.join(", ")}. ${hint}` : `${base}. ${hint}`;
 }
 
-/** The paying organisation's missing data in words (keys of the refusal; unknown keys as they are). */
 export function gwgPayerSheetMissingLabels(missing: unknown, tx: Tx): string[] {
   const labels: string[] = [];
+  const seen = new Set<string>();
   for (const key of Array.isArray(missing) ? missing : []) {
     if (typeof key !== "string") continue;
     const field = key.startsWith("payer_") ? key.slice("payer_".length) : key;
     const pair = PAYER_SHEET_FIELD_LABELS[field];
     const label = pair ? tx(...pair) : field.replaceAll("_", " ");
-    if (!labels.includes(label)) labels.push(label);
+    if (!seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
   }
   return labels;
 }
 
-/**
- * Who enters the paying organisation's data, and that the sheet is made again
- * afterwards. Beneficial owners, the representative, PEP answers and the
- * reason of the payment are the payer's own statement: through its link, or
- * — owner rule 2026-10-29 replacing the link-only rule of 2026-10-24 — from
- * its signed paper Selbstauskunft, entered by staff on the paper path.
- */
 export function gwgPayerSheetHint(tx: Tx): string {
   return tx(
     "Эти данные организация-плательщик вносит по своей ссылке, либо их вносит сотрудник с подписанной бумажной анкеты («Анкета плательщика» → «На бумаге» в разделе «Кто платит»); затем сформируйте лист заново.",
@@ -380,7 +279,6 @@ export function gwgPayerSheetHint(tx: Tx): string {
   );
 }
 
-/** The refusal names the paying organisation's data: the wizard offers the way to the payer section. */
 export function isGwgPayerSheetIncomplete(error: unknown): boolean {
   if (!(error instanceof ApiRequestError)) return false;
   return [error.body?.code, error.body?.error, error.code].includes(PAYER_DETAILS_INCOMPLETE);

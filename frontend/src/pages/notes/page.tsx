@@ -39,7 +39,6 @@ type NoteAttachment = {
   created_at: string;
 };
 
-/** Who reads a note, chosen by its author; the CEO reads every note (owner 2026-10-12). */
 export type NoteVisibility = "private" | "role" | "staff";
 
 export const NOTE_VISIBILITIES: readonly NoteVisibility[] = ["private", "role", "staff"];
@@ -50,16 +49,13 @@ type NoteSummary = {
   body: string | null;
   created_by: string;
   created_by_name: string;
-  /** The author's current role: "Моя роль" of a note means this role (QA E3-02). */
   created_by_role?: string | null;
   updated_by_name: string;
   attachment_count: number;
-  /** Older servers send no visibility: their notes were visible to all staff. */
   visibility?: NoteVisibility;
   visible_role?: string | null;
   created_at: string;
   updated_at: string;
-  /** Set in the archive list (`?archived=true`). */
   archived_at?: string | null;
 };
 
@@ -164,7 +160,6 @@ export const NOTES_COPY = {
 
 type NotesCopy = (typeof NOTES_COPY)[keyof typeof NOTES_COPY];
 
-/** Who may change the visibility, archive and restore: the author or the CEO (QA E3-03). */
 export function canManageNote(
   note: Pick<NoteSummary, "created_by"> | null | undefined,
   viewer: { id: string; role: string } | null | undefined,
@@ -173,16 +168,10 @@ export function canManageNote(
   return note.created_by === viewer.id || viewer.role === "ceo";
 }
 
-/** The CEO Assistant reads notes but writes none (owner rule, QA E3-03); the server refuses it too. */
 export function canWriteNotes(role: string | null | undefined): boolean {
   return Boolean(role) && role !== "ceo_assistant";
 }
 
-/**
- * The visibility choices as the editor reads them. The server applies the
- * choice to the AUTHOR (QA E3-02): for the author they read "Только я /
- * Моя роль", for anyone else (the CEO) "Только автор / Роль автора: Sales".
- */
 export function noteVisibilityChoices(
   note: Pick<NoteSummary, "visibility" | "visible_role" | "created_by" | "created_by_role"> | null | undefined,
   viewerId: string | undefined,
@@ -190,7 +179,6 @@ export function noteVisibilityChoices(
   roleName: (role: string) => string,
 ): Record<NoteVisibility, string> {
   if (!note || !viewerId || note.created_by === viewerId) return labels.visibilityOwn;
-  // "Role" keeps the role the note was shared with; switching to it takes the author's current role.
   const role = note.visibility === "role" && note.visible_role ? note.visible_role : note.created_by_role;
   return {
     private: labels.visibilityOther.private,
@@ -199,11 +187,6 @@ export function noteVisibilityChoices(
   };
 }
 
-/**
- * The badge of a note: the author reads the choices of the form ("Только я",
- * "Моя роль", "Все сотрудники"); everyone else (the CEO, a colleague) reads
- * whose note it is ("Только автор", "Роль: …").
- */
 export function noteVisibilityLabel(
   note: Pick<NoteSummary, "visibility" | "visible_role" | "created_by">,
   viewerId: string | undefined,
@@ -218,7 +201,6 @@ export function noteVisibilityLabel(
   return labels.visibilityOther[visibility];
 }
 
-/** Server refusals of the notes API in the UI language. */
 export function noteErrorMessage(error: unknown, labels: NotesCopy): string {
   const code = error instanceof ApiRequestError ? error.code : undefined;
   switch (code) {
@@ -261,7 +243,9 @@ export function InternalNotesPage() {
   const { user } = useAuth();
   const labels = NOTES_COPY[lang];
   const labelsRef = useRef(labels);
-  labelsRef.current = labels;
+  useEffect(() => {
+    labelsRef.current = labels;
+  }, [labels]);
   const roleName = useCallback(
     (role: string) => formatRoleLabel(role, t),
     [t],
@@ -282,17 +266,12 @@ export function InternalNotesPage() {
   const [newNoteOpen, setNewNoteOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newBody, setNewBody] = useState("");
-  // New notes stay with their author unless the author shares them.
   const [newVisibility, setNewVisibility] = useState<NoteVisibility>("private");
-  // "archive": archived notes the viewer may restore (own notes; the CEO all).
   const [view, setView] = useState<"active" | "archive">("active");
-  // The CEO Assistant only reads notes (QA E3-03); the server refuses its writes too.
   const readOnly = !canWriteNotes(user?.role);
-  // Only the author (or the CEO) decides who reads a note and archives it; the server checks it too.
   const canManage = canManageNote(activeNote, user);
   const canChangeVisibility = canManage;
   const visibilityChoices = noteVisibilityChoices(activeNote, user?.id, labels, roleName);
-  // A plain list: the select reads its <option> children, not a fragment.
   const optionsFor = (choices: Record<NoteVisibility, string>) =>
     NOTE_VISIBILITIES.map((value) => (
       <option key={value} value={value}>
@@ -479,7 +458,6 @@ export function InternalNotesPage() {
     try {
       const restored = await apiFetch<InternalNote>(`/internal-notes/${note.id}/restore`, { method: "POST" });
       clearApiCache("/internal-notes");
-      // Back to the current notes with the restored one open.
       setActiveNote(null);
       setSelectedId(restored.id);
       setView("active");
@@ -605,11 +583,8 @@ export function InternalNotesPage() {
             <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
                 <div className="min-w-0">
-                  {/* The open note shows its whole title, also on a phone where
-                      no tooltip can be hovered (QA C-15). */}
                   <h2 className="text-base font-semibold text-foreground [overflow-wrap:anywhere]" title={activeNote?.title ?? labels.untitled}>{activeNote?.title ?? labels.untitled}</h2>
                   <p className="mt-1 text-xs text-muted-foreground">{`${labels.updated} ${activeNote ? formatDate(activeNote.updated_at) : ""}`}</p>
-                  {/* The author is who created the note; a later editor is named apart (QA 2026-11-12 B-07). */}
                   {activeNote ? <p className="mt-1 text-xs text-muted-foreground">{labels.by} {activeNote.created_by_name}{activeNote.updated_by_name && activeNote.updated_by_name !== activeNote.created_by_name ? ` · ${labels.editedBy} ${activeNote.updated_by_name}` : ""}</p> : null}
                 </div>
                 {readOnly ? null : (

@@ -9,7 +9,6 @@ const normalEmail = (email: string) => email.trim().toLowerCase();
 
 function providerStatus(request: SignatureRequest, signer: Signer) {
   const matches = request.evidence.signatures?.filter(item => normalEmail(item.email) === normalEmail(signer.email));
-  // Missing or ambiguous evidence must not imply readiness or a signature.
   return matches?.length === 1 ? matches[0].status : undefined;
 }
 
@@ -22,7 +21,6 @@ export function signatureSignerProgress(request: SignatureRequest): SignaturePro
     agency_signed: agency.filter(signed).length, agency_total: agency.length };
 }
 
-/** A request being open does not mean every person can already sign it. */
 export function signatureSignerPresentation(request: SignatureRequest, signer: Signer, lang: string): SignerPresentation {
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const status = providerStatus(request, signer);
@@ -34,8 +32,6 @@ export function signatureSignerPresentation(request: SignatureRequest, signer: S
   if (request.status === "pending") {
     if (status === "OPEN") return { state: "ready", tone: "info", label: tx("Готов к подписи", "Zur Unterschrift bereit") };
     if (status === "WAITING") {
-      // Only name people whose provider evidence says OPEN; array order and
-      // client/agency roles alone do not prove the configured signing sequence.
       const preceding = request.signers.filter(other => normalEmail(other.email) !== normalEmail(signer.email)
         && providerStatus(request, other) === "OPEN").map(other => `${other.first_name} ${other.last_name}`.trim() || other.email);
       return {

@@ -1,12 +1,3 @@
-//! The 2026-11-14 repair of legacy cancelled orders (QA F05/F10) and the
-//! `orders_cancelled_at_consistent` constraint it adds.
-//!
-//! Migrations run before the suite, so the legacy shapes cannot exist any
-//! more. The migration only touches inconsistent rows and re-adds its
-//! constraint with `DROP CONSTRAINT IF EXISTS`, so it is re-runnable: this
-//! suite drops the constraint in its own disposable database, writes the rows
-//! the old code left behind, runs the very same migration file again and
-//! checks the repaired rows, their audit rows and the validated constraint.
 use crate::support;
 
 use chrono::{DateTime, Utc};
@@ -37,7 +28,6 @@ async fn seed_user(pool: &PgPool, role: &str, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// An order written directly, the way legacy code and manual edits left it.
 #[allow(clippy::too_many_arguments)]
 async fn legacy_order(
     pool: &PgPool,
@@ -85,7 +75,6 @@ async fn seed_line(pool: &PgPool, order_id: Uuid, patient_id: Uuid, status: &str
     .unwrap()
 }
 
-/// An order checklist item with its linked task.
 async fn seed_item_with_task(
     pool: &PgPool,
     order_id: Uuid,
@@ -186,7 +175,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     .await
     .unwrap();
 
-    // The migrations already added the constraint, validated.
     let validated: bool = sqlx::query_scalar(
         "SELECT convalidated FROM pg_constraint WHERE conname = 'orders_cancelled_at_consistent'",
     )
@@ -199,7 +187,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         .await
         .unwrap();
 
-    // (a1) Cancelled without cancelled_at, cancelled by the old status change.
     let audited = legacy_order(
         pool,
         patient_id,
@@ -224,8 +211,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     .fetch_one(pool)
     .await
     .unwrap();
-    // (a2) Cancelled without cancelled_at and without an audit row (the
-    // repeat-intake trigger): the last update is the best known time.
     let unaudited = legacy_order(
         pool,
         patient_id,
@@ -238,7 +223,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         at("2026-09-05T10:00:00Z"),
     )
     .await;
-    // (b) cancelled_at on an active order (manual database edit).
     let stale = legacy_order(
         pool,
         patient_id,
@@ -251,8 +235,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         at("2026-10-01T09:00:00Z"),
     )
     .await;
-    // (c) Cancelled with a planned line, an open checklist item and its open
-    // task, next to a delivered line and a completed item that stay as they are.
     let leftovers = legacy_order(
         pool,
         patient_id,
@@ -271,7 +253,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         seed_item_with_task(pool, leftovers, patient_id, manager, "open_item", false).await;
     let (done_item, done_task) =
         seed_item_with_task(pool, leftovers, patient_id, manager, "done_item", true).await;
-    // A running order with the same leftovers is not touched.
     let running = legacy_order(
         pool,
         patient_id,
@@ -290,7 +271,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
 
     sqlx::raw_sql(REPAIR).execute(pool).await.unwrap();
 
-    // (a1) from the cancelling audit row, which stays unchanged.
     assert_eq!(
         order_state(pool, audited).await,
         (
@@ -315,7 +295,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     assert_eq!(original.1["status"], "cancelled");
     assert_eq!(original.2, at("2026-09-01T08:00:00Z"));
 
-    // (a2) from the order's last update.
     assert_eq!(
         order_state(pool, unaudited).await.1,
         Some(at("2026-09-05T10:00:00Z"))
@@ -325,7 +304,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     assert_eq!(audit[0].1["cancelled_at_source"], "order_updated_at");
     assert!(audit[0].1["source_audit_id"].is_null());
 
-    // (b) the status wins; the old values are kept in the audit.
     assert_eq!(
         order_state(pool, stale).await,
         ("active".to_string(), None, None, None)
@@ -343,8 +321,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         .unwrap();
     assert_eq!(previous_at, at("2026-10-01T09:00:00Z"));
 
-    // (c) the planned line is cancelled (columns empty, as for a termination),
-    // the delivered one stays.
     assert_eq!(
         line_status(pool, planned_line).await,
         ("cancelled".to_string(), None)
@@ -354,7 +330,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     assert_eq!(audit.len(), 1);
     assert_eq!(audit[0].1["order_leistung_id"], planned_line.to_string());
 
-    // The open item is resolved by the canceller at the cancellation time.
     let item: (
         bool,
         bool,
@@ -394,7 +369,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     assert_eq!(item_audit[0]["checklist_item_id"], open_item.to_string());
     assert_eq!(item_audit[0]["task_id"], open_task.to_string());
 
-    // Its open task is cancelled with a history entry and an audit row.
     let task_status: String = sqlx::query_scalar("SELECT status FROM tasks WHERE id = $1")
         .bind(open_task)
         .fetch_one(pool)
@@ -416,7 +390,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
     assert_eq!(task_audit.len(), 1);
     assert_eq!(task_audit[0].1["previous_status"], "open");
 
-    // Completed work of the cancelled order and the running order stay.
     let done: (bool, Option<String>) = sqlx::query_as(
         "SELECT not_required, not_required_reason FROM workflow_checklist_items WHERE id = $1",
     )
@@ -445,8 +418,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         ("active".to_string(), None, None, None)
     );
 
-    // The constraint is back and validated; a status change without its
-    // cancelled_at is refused.
     let validated: bool = sqlx::query_scalar(
         "SELECT convalidated FROM pg_constraint WHERE conname = 'orders_cancelled_at_consistent'",
     )
@@ -470,7 +441,6 @@ async fn repairs_legacy_cancelled_orders_and_adds_the_consistency_constraint() {
         );
     }
 
-    // A second run changes nothing more.
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log")
         .fetch_one(pool)
         .await

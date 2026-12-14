@@ -1,29 +1,15 @@
-import { asLeadCabinetLang, type LeadCabinetLang } from "./lead-request-text";
+import { asLeadCabinetLang, type LeadCabinetLang } from "./lead-cabinet-lang-helpers";
 
-/**
- * The texts of the shell around the lead cabinet: side bar, top bar and the dialog of a locked
- * patient-portal entry (QA 2026-10-24, A-7). The cabinet speaks DE, EN, UA and RU, the app's
- * catalogs only DE and RU; this table gives the shell the other two languages. German is the
- * original; DE and RU repeat the catalog texts, so the shell of a German or Russian cabinet reads
- * as before. Used only for a login in the lead cabinet (`isLeadPortalUser`); the staff and the
- * patient-portal shells keep the catalogs.
- */
 export interface LeadShellText {
-  /** Caption next to the wordmark ("GMED Patientenportal" for screen readers). */
   portalName: string;
   toggleSidebar: string;
-  /** The visible menu button on a phone (owner 2026-10-27: the bare icon was not obvious). */
   menu: string;
   skipToContent: string;
-  /** Suffix of a locked patient-portal entry ("Dashboard — Gesperrt"). */
   locked: string;
   signOut: string;
-  /** Side-bar entries by id: the cabinet's own and the locked patient-portal ones. */
   nav: Record<LeadShellNavId, string>;
-  /** The dialog behind a locked entry: interest in a package. */
   planDialog: {
     title: string;
-    /** Above the list of the portal's areas (the one entry "what comes after your request"). */
     featuresIntro: string;
     locked: string;
     disclaimer: string;
@@ -61,10 +47,8 @@ export type LeadShellNavId =
   | "privacy"
   | "after_request";
 
-/** The one side-bar entry for the patient portal to come (owner 2026-10-26, C1). */
 export const LEAD_PORTAL_AFTER_REQUEST = "after_request";
 
-/** The areas of the patient portal a lead gets later, listed in the dialog of that entry. */
 const PORTAL_FEATURES = [
   "dashboard",
   "notifications",
@@ -262,7 +246,6 @@ const en: LeadShellText = {
   },
 };
 
-/** The shell texts in the cabinet language; an unknown value reads as Russian, like the cabinet. */
 export function leadShellText(lang: LeadCabinetLang | string | null | undefined): LeadShellText {
   switch (asLeadCabinetLang(lang)) {
     case "de":
@@ -276,23 +259,15 @@ export function leadShellText(lang: LeadCabinetLang | string | null | undefined)
   }
 }
 
-/** The names of the patient portal's areas in the cabinet language. */
 export function leadPortalFeatureLabels(lang: LeadCabinetLang | string | null | undefined): string[] {
   const text = leadShellText(lang);
   return PORTAL_FEATURES.map((id) => text.nav[id]);
 }
 
-/** The side-bar label of a nav item by id; an id outside the cabinet falls back to `fallback`. */
 export function leadShellNavLabel(text: LeadShellText, id: string, fallback: string): string {
   return (text.nav as Partial<Record<string, string>>)[id] ?? fallback;
 }
 
-/**
- * The account page of the lead cabinet (profile, language, appearance) in the
- * cabinet language, keyed like the catalog texts it replaces (QA 2026-11-12,
- * B S3-1: in EN and UA the page was German). The lead has no password, second
- * factor or sessions there, so the subtitle names what the page holds.
- */
 type LeadAccountTextKey =
   | "account_title"
   | "account_subtitle"
@@ -366,7 +341,6 @@ const LEAD_ACCOUNT_TEXT: Record<LeadCabinetLang, Record<LeadAccountTextKey, stri
   },
 };
 
-/** A text of the lead cabinet's account page, or `null` for a key it does not word. */
 export function leadAccountText(lang: LeadCabinetLang | string | null | undefined, key: string): string | null {
   const table = LEAD_ACCOUNT_TEXT[asLeadCabinetLang(lang) ?? "ru"];
   return (table as Partial<Record<string, string>>)[key] ?? null;

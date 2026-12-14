@@ -15,7 +15,6 @@ type DirtyDismissConfirmDialogProps = {
   onConfirm: () => void
   open: boolean
   title: string
-  /** Optional third action: save the pending changes, then close. */
   saveLabel?: string
   onSave?: () => void
 }

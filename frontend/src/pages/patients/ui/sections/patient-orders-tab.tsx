@@ -38,7 +38,6 @@ function orderAmount(item: OrderItem) {
   if (raw == null || raw === "") return null;
   const value = Number(raw);
   if (!Number.isFinite(value)) return null;
-  // Same money format as the order page ("3.333,20 €"), not "3333.20 EUR".
   return formatMoneyAmount(value, item.currency || "EUR");
 }
 
@@ -122,9 +121,6 @@ export function PatientOrdersTab({
         searchable: true,
         width: 520,
         render: (item) => {
-          // needs_description carries the labeled intake summary from the lead
-          // wizard; the table shows only the concern line, the rest lives in
-          // the tooltip.
           const concern = (item.needs_description ?? "")
             .split("\n")
             .map((line) => line.trim())
@@ -244,7 +240,6 @@ export function PatientOrdersTab({
     ],
     [dict, formatDate, labelLang, orderNumberLabel, orderPhaseLabel, statusColors, statusLabel],
   );
-  // The team lead's projection carries no needs or amounts (QA 2026-11-01 E3).
   const readsOrderPart = orders.some((item) => Boolean(item.read_scope));
   const visibleColumns = useMemo(
     () =>

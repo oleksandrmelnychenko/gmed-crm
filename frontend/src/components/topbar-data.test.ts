@@ -51,7 +51,6 @@ it("renders payment deadlines as localized follow-up notices with the correct cu
   expect(copy.title).toContain("Zahlungsfrist überschritten");
   expect(copy.body).toContain("60,00 $");
   expect(localizedNotificationCopy(notice,"ru").title).toContain("Срок оплаты истёк");
-  // The deadline is German time: 22:30Z is already 28.09 00:30 in Berlin.
   const due = { ...notice, body: JSON.stringify({ order_number: "A-1", payment_status: "overdue", received_amount: "40", remaining_amount: "60", currency: "EUR", due_at: "2026-09-27T22:30:00Z" }) };
   expect(localizedNotificationCopy(due, "de").body).toContain("Frist: 28.09.2026 00:30");
 });
@@ -62,7 +61,6 @@ it("names the open prepayment, never an open rest of an order without a required
   expect(ru).toMatch(/Предоплата: 300,00\s€/);
   expect(ru).toMatch(/Остаток предоплаты: 200,00\s€/);
   expect(localizedNotificationCopy(required, "de").body).toMatch(/Offene Vorauszahlung: 200,00\s€/);
-  // Older notices of orders without a required prepayment.
   const legacy = { kind: "order_payment_status", body: JSON.stringify({ order_number: "A-3", payment_status: "not_required", required_amount: "0", received_amount: "600", remaining_amount: "0", currency: "EUR" }) } as Notification;
   const copy = localizedNotificationCopy(legacy, "ru");
   expect(copy.body).toMatch(/^Получено: 600,00\s€$/);
@@ -517,7 +515,6 @@ describe("localizedNotificationCopy", () => {
 it("keeps an error announcement on screen while it is active", () => {
   expect(isAnnouncementDismissible({ variant: "error", dismissible: false })).toBe(false);
   expect(isAnnouncementDismissible({ variant: "warning", dismissible: true })).toBe(true);
-  // Without the flag (older server) the level decides.
   expect(isAnnouncementDismissible({ variant: "error" })).toBe(false);
   expect(isAnnouncementDismissible({ variant: "info" })).toBe(true);
 });
@@ -631,7 +628,6 @@ describe("lead retention notifications", () => {
       "The patient withdrew the consent in the portal (health data). Decide on the documents already uploaded.",
     );
     expect(localizedNotificationCopy(revoked, "de").title).toBe("Einwilligung zu Gesundheitsdaten widerrufen");
-    // The notice names the lead when the server sends the name.
     expect(localizedNotificationCopy(revoked, "ru").body).toBe(
       "Пациент отозвал согласие в портале. Решите, как действовать дальше.",
     );

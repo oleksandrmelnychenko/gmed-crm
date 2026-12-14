@@ -6,12 +6,6 @@ import {
   allergySeverityLabel,
 } from "../../model/allergy-severity";
 
-/**
- * The severity of an allergy as a fixed choice (QA 2026-10-12 B3-03): the
- * code is stored, the label follows the UI language and every document prints
- * it in its own language. A free text of an older entry stays selectable as
- * it was entered until someone picks a value.
- */
 export function AllergySeveritySelect({
   value,
   lang,

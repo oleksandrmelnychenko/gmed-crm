@@ -11,7 +11,6 @@ pub enum AppError {
 }
 
 impl AppError {
-    /// Safe message for external clients — never leaks internals.
     pub fn client_message(&self) -> &str {
         match self {
             AppError::Auth(_) => "Authentication failed",
@@ -23,7 +22,6 @@ impl AppError {
         }
     }
 
-    /// HTTP status code.
     pub fn status_code(&self) -> u16 {
         match self {
             AppError::Auth(_) => 401,

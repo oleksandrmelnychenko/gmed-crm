@@ -250,8 +250,6 @@ function useAppointmentBillingHandoffSectionContentContent({
 
     setSubmitBusy(true);
     try {
-      // The handoff is a task for billing. Billing cannot open appointments,
-      // so the server refuses appointment reminders addressed to it.
       await apiFetch<{ id: string }>("/tasks", {
         method: "POST",
         body: JSON.stringify({
@@ -324,7 +322,6 @@ function useAppointmentBillingHandoffSectionContentContent({
       ) : null}
 
       <div className="mt-5 space-y-4">
-        {/* Earlier handoffs also reminded billing; new handoffs are tasks only. */}
         {reminders.length > 0 ? (
           <AppointmentRemindersTable
             reminders={reminders}

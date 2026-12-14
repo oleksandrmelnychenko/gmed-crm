@@ -81,7 +81,6 @@ describe("GwG instruction form", () => {
     expect(form.instructions).toEqual([...GWG_INSTRUCTION_CODES]);
     expect(form.position).toBe("Dolmetscher/in");
     expect(form.department).toBe("Dolmetscherdienst");
-    // Employed since 2019: long-standing, no checks of a new employee.
     expect(form.reliability).toBe("long_standing");
     expect(form.reliabilityInterview).toBe(false);
     expect(trainingFormErrors(form, TODAY)).toEqual([]);

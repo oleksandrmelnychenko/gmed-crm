@@ -68,10 +68,6 @@ export function defaultValueForOperator(
   return "";
 }
 
-/**
- * The value after the operator changed: a chosen date stays, «равно» to «до» must
- * not make the user pick the day again (QA 2026-10-31). Other values start over.
- */
 export function valueForOperatorChange(
   next: FilterOperator,
   current: FilterValue,
@@ -148,10 +144,6 @@ export function labelForOperator(
   return overrides?.[operator] ?? defaultOperatorLabel(operator);
 }
 
-/**
- * The operator label for a field: amounts are «меньше» / «больше», not the
- * date words «до» / «после» (QA T2-24). Other fields use `labelForOperator`.
- */
 export function labelForFieldOperator(
   operator: FilterOperator,
   fieldType: FilterFieldType | undefined,
@@ -164,11 +156,6 @@ export function labelForFieldOperator(
   return labelForOperator(operator, overrides);
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useFilterOperatorLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const FILTER_OPERATOR_LANGUAGE_HELPERS = {
   labelForOperator,
   labelForFieldOperator,

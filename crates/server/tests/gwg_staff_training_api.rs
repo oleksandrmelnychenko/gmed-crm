@@ -1,7 +1,3 @@
-//! GwG instruction and reliability of the staff (§ 6 Abs. 2 GwG) in "SOP und
-//! Lernen": records, the generated sheet in the personnel file, the signed
-//! scan, the employee's own view and who may do what. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -156,7 +152,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     .await;
     assert_eq!(status, StatusCode::CREATED, "{employee}");
     let employee_id = str_of(&employee, "id").to_string();
-    // A former employee is not listed.
     let (status, former) = send(
         &ctx.app,
         "POST",
@@ -172,7 +167,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     .await;
     assert_eq!(status, StatusCode::CREATED, "{former}");
 
-    // Never instructed: listed, due, prefilled from the role.
     let (status, overview) = send(&ctx.app, "GET", "/api/v1/sops/gwg-training", &ceo, None).await;
     assert_eq!(status, StatusCode::OK, "{overview}");
     assert_eq!(overview["management_name"], "Ben Beispiel");
@@ -192,7 +186,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
         "former employees are not listed"
     );
 
-    // Other roles neither see nor create records.
     for (user_id, role) in [(pm_id, "patient_manager"), (interpreter_id, "interpreter")] {
         let token = bearer(user_id, role);
         let (status, _) = send(&ctx.app, "GET", "/api/v1/sops/gwg-training", &token, None).await;
@@ -208,7 +201,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} creates");
     }
 
-    // Invalid records are refused before anything is archived.
     let today = chrono::Utc::now().date_naive();
     let valid = json!({
         "employee_id": employee_id,
@@ -269,7 +261,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     .unwrap();
     assert_eq!(archived, 0);
 
-    // Saving creates the record with all six instructions and archives the sheet.
     let (status, record) = send(
         &ctx.app,
         "POST",
@@ -334,7 +325,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     assert!(text.contains("GWU-"));
     assert!(!text.contains("Güterhändler"));
 
-    // The audit row names the fields, never their values.
     let context: Value = sqlx::query_scalar(
         "SELECT context FROM audit_log WHERE action = 'gwg_staff_training_created' AND entity_id = $1",
     )
@@ -351,7 +341,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     assert!(!context.to_string().contains("Dolmetscherdienst"));
     assert!(!context.to_string().contains("Ben Beispiel"));
 
-    // Instructed today: not due, signature outstanding.
     let (_, overview) = send(&ctx.app, "GET", "/api/v1/sops/gwg-training", &ceo, None).await;
     let row = employee_row(&overview, &employee_id);
     assert_eq!(row["status"], "unsigned");
@@ -362,7 +351,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     );
     assert_eq!(row["records"].as_array().unwrap().len(), 1);
 
-    // The employee reads the own record and opens the sheet, but cannot sign for the CEO.
     let own = bearer(interpreter_id, "interpreter");
     let (status, mine) = send(
         &ctx.app,
@@ -395,7 +383,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // Someone without a personnel file has no records.
     let (status, none) = send(
         &ctx.app,
         "GET",
@@ -407,7 +394,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     assert_eq!(status, StatusCode::OK);
     assert_eq!(none["records"], json!([]));
 
-    // The signed scan becomes version 2 of the sheet and marks the record signed.
     let (status, signed) = upload(
         &ctx.app,
         &format!("/api/v1/sops/gwg-training/{record_id}/signed-copy"),
@@ -457,7 +443,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
     .unwrap();
     assert_eq!(audited, 1);
 
-    // A record is evidence: its content cannot be changed or deleted.
     let changed = sqlx::query("UPDATE gwg_staff_trainings SET position = 'x' WHERE id = $1")
         .bind(Uuid::parse_str(&record_id).unwrap())
         .execute(&ctx.pool)
@@ -469,7 +454,6 @@ async fn the_ceo_documents_an_instruction_and_files_the_signed_sheet_in_the_pers
         .await;
     assert!(deleted.is_err());
 
-    // A second instruction a year later keeps the history; the newest decides the status.
     let mut later = valid.clone();
     later["instructions"] = json!(["identify_partner", "suspicious_activity_report"]);
     later["reliability"] = json!("new_employee");
@@ -541,7 +525,6 @@ async fn an_instruction_older_than_twelve_months_is_due_again() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{record}");
-    // No linked account: position and department stay empty.
     assert_eq!(record["position"], "");
     let (_, overview) = send(&ctx.app, "GET", "/api/v1/sops/gwg-training", &ceo, None).await;
     let row = employee_row(&overview, &employee_id);

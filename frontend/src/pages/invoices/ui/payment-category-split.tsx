@@ -16,13 +16,11 @@ type Props = {
   lang: string;
   categories: AdvanceCategory[];
   amount: number;
-  /** `null`: pro rata (the default); otherwise the parts set by hand. */
   value: PaymentSplitValues | null;
   disabled?: boolean;
   onChange: (value: PaymentSplitValues | null) => void;
 };
 
-/** «Распределить вручную»: the VAT split of a part payment on an advance. */
 export function PaymentCategorySplit({ lang, categories, amount, value, disabled, onChange }: Props) {
   const de = lang === "de";
   const problem = value ? paymentSplitProblem(categories, amount, value, lang) : null;

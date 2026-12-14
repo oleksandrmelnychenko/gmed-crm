@@ -37,20 +37,10 @@ export function sortWizardDocumentsNewestFirst<
     .map(({ document }) => document);
 }
 
-/**
- * The server put the document aside (status `archived`): e.g. the previous
- * payer's identity copy after a payer change (lead_payer_link.rs renames it
- * "Früherer Zahler – …"). Not an old version: the latest version can be archived.
- */
 export function wizardDocumentIsArchived(document: Pick<DocumentItem, "status">): boolean {
   return document.status === "archived";
 }
 
-/**
- * The name of a put-aside document as listed: the name the server gave it
- * when archiving (QA 2026-10-24, C-7: the previous payer's scan was listed as
- * a plain "payer-id.pdf"), the file name only when there is none.
- */
 export function wizardArchivedDocumentTitle(
   document: Pick<DocumentItem, "auto_name" | "original_filename">,
 ): string {
@@ -61,9 +51,7 @@ export function wizardArchivedDocumentTitle(
 
 function formatFileSize(size: number | null, lang: Lang) {
   if (!size || size <= 0) return "";
-  // The unit in the language of the UI (QA 2026-10-10: "<1 KB" in Russian).
   const [kb, mb] = lang === "de" ? ["KB", "MB"] : ["КБ", "МБ"];
-  // A few hundred bytes are not "0 KB".
   if (size < 1024) return `<1 ${kb}`;
   const formatter = cachedNumberFormat(lang === "de" ? "de-DE" : "ru-RU", {
     maximumFractionDigits: size >= 1024 * 1024 ? 1 : 0,
@@ -92,7 +80,6 @@ export function leadWizardDocumentTotal(
   return typeof total === "string" && total.trim() ? total.trim() : null;
 }
 
-/** Documents the client signs: their row says whether the signature is there (owner 2026-11-14). */
 const SIGNED_BY_CLIENT = new Set([
   "order_cost_estimate",
   "single_order",
@@ -108,11 +95,6 @@ export function leadWizardDocumentNeedsSignature(document: { generated_template_
 
 const GERMAN_AMOUNT = cachedNumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/**
- * The stored total as shown: an older document stored "550.00 EUR" (a dot) or
- * "550,00 EUR"; it is shown "550,00 €" like the documents written since
- * (QA 2026-10-10; owner rule "1.234,56 €").
- */
 export function leadWizardDocumentTotalLabel(total: string | null): string | null {
   if (!total) return total;
   const plain = /^(\d+)\.(\d{2}) ([A-Z]{3})$/u.exec(total);

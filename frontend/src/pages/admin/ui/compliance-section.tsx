@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 
-/** A consistent section for the privacy registers and their patient evidence. */
 export function ComplianceSection({
   icon,
   title,

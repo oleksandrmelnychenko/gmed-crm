@@ -1,11 +1,3 @@
-//! What a completed electronic signature changes, in the archiving
-//! transaction: the canonical signed bundle of a package, the signed state of
-//! every covered document and the business records that depend on it (signed
-//! framework contract, order signatures, consents, lead compliance).
-//!
-//! Effects are applied only for live, verified, current signatures, or when
-//! staff accept a signature in review. Test (DEMO) signatures and withdrawn,
-//! declined or expired requests never create them.
 use super::*;
 use crate::routes::documents::{
     DocumentSignatureRecord, DocumentSignatureRecordError, compliance_kind_for_signed_document,
@@ -20,12 +12,8 @@ fn database(_: sqlx::Error) -> &'static str {
 
 const REVIEW_PREFIX: &str = "Prüfung erforderlich – ";
 
-/// Key of the signature effects (audit context) that records GMED's
-/// signature on an Einzelauftrag waiting for the order's KÜE.
 const AGENCY_WAITS_FOR_COST_COVERAGE: &str = "order_agency_signature_waits_for_cost_coverage";
 
-/// Visibility of a bundle: patient-visible only if every covered document is;
-/// otherwise internal. Medical if any document is medical.
 async fn bundle_classification(
     tx: &mut Tx<'_>,
     ids: &[Uuid],
@@ -83,12 +71,6 @@ async fn bundle_classification(
     ))
 }
 
-/// Stores the signed package once, as its own document. The members keep their
-/// own rows and link to it (with the page range that holds them); the signed
-/// PDF is never split, because an extract would no longer carry the signature.
-///
-/// Access follows the strictest member: any member's record-level deny applies
-/// to the bundle, a record-level allow only if every member has it.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn insert_bundle_document(
     tx: &mut Tx<'_>,
@@ -203,7 +185,6 @@ async fn copy_strictest_access_rules(
     Ok(())
 }
 
-/// Signers of the patient side as consent evidence (Art. 7 Abs. 1 DSGVO).
 fn patient_signers(evidence: &Value) -> Vec<Value> {
     evidence["signatures"]
         .as_array()
@@ -237,10 +218,6 @@ fn signed_role(evidence: &Value, role: &str) -> bool {
     })
 }
 
-/// Applies the legal effects of a signed request in the caller's transaction.
-/// A single document's signed version is `result_id`; a package's documents
-/// are the members themselves, each marked signed in place and linked to the
-/// bundle. Idempotent per request.
 pub(super) async fn apply(
     tx: &mut Tx<'_>,
     request: &PgRow,
@@ -296,7 +273,6 @@ pub(super) async fn apply(
     Ok(())
 }
 
-/// The signed document the business effects are derived from.
 #[derive(Clone, Copy)]
 pub(super) struct SignedDocument<'a> {
     pub(super) document_id: Uuid,
@@ -307,19 +283,12 @@ pub(super) struct SignedDocument<'a> {
     pub(super) order_id: Option<Uuid>,
 }
 
-/// How the signature was given, for the audit trail of its effects.
 pub(super) struct SignatureSource {
-    /// `electronic_signature` or `paper_signature`.
     pub(super) name: &'static str,
     pub(super) request_id: Option<Uuid>,
-    /// The staff member who recorded a paper signature; `None` for an
-    /// electronic one, whose signers are external.
     pub(super) actor: Option<Uuid>,
 }
 
-/// What a signed document means for the records around it, whichever way it
-/// was signed: a framework contract becomes signed, a single order records
-/// which parties signed. The details of what changed are added to `effects`.
 pub(super) async fn apply_business_effects(
     tx: &mut Tx<'_>,
     document: &SignedDocument<'_>,
@@ -341,9 +310,6 @@ pub(super) async fn apply_business_effects(
         && client_signed
         && agency_signed
     {
-        // The contract the document was generated for: the order's, else the
-        // latest of the patient or lead, also when the order has no contract
-        // link (QA 2026-10-31; the fallback of the generation).
         let contract_id: Option<Uuid> = sqlx::query_scalar(
             r#"SELECT COALESCE(
                    (SELECT o.contract_id FROM orders o WHERE o.id = $1),
@@ -358,8 +324,6 @@ pub(super) async fn apply_business_effects(
         .fetch_one(&mut **tx)
         .await
         .map_err(database)?;
-        // A signature finished on a version made before the contracting
-        // parent changed signs what no longer holds (QA 2026-11-01, W2 N1).
         let current: Option<bool> = sqlx::query_scalar("SELECT document_terms_current($1)")
             .bind(document_id)
             .fetch_one(&mut **tx)
@@ -407,10 +371,6 @@ pub(super) async fn apply_business_effects(
         && let Some(order_id) = order_id
         && (client_signed || agency_signed)
     {
-        // Owner decision 2026-11-12 (QA L11): the KÜE says GMED confirms the
-        // Einzelauftrag only once the signed Kostenübernahmeerklärung is
-        // there. While a KÜE of the order is unsigned, GMED's signature waits;
-        // the KÜE's signature sets it (see the branch below).
         let agency_waits = agency_signed
             && sqlx::query_scalar::<_, bool>(super::ORDER_COST_COVERAGE_PENDING_SQL)
                 .bind(order_id)
@@ -422,12 +382,6 @@ pub(super) async fn apply_business_effects(
             effects["order_id"] = json!(order_id);
             effects[AGENCY_WAITS_FOR_COST_COVERAGE] = json!(true);
         }
-        // QA C3-01: a signature counts for the order only on a document made
-        // after the last staff change of its terms (services, period); an
-        // older version shows terms the order no longer has. The signed
-        // version keeps the terms the client signed (`order_client_terms`).
-        // A paper scan or a single QES result is a new version of the
-        // generated document it was made from: that one's age counts.
         let order = sqlx::query(
             r#"WITH source AS (
                    SELECT COALESCE(original.created_at, signed.created_at) AS generated_at
@@ -488,10 +442,6 @@ pub(super) async fn apply_business_effects(
             }
         }
     }
-    // The signed KÜE releases GMED's signature on the Einzelauftrag that
-    // waited for it (owner decision 2026-11-12): only when a signed current
-    // Einzelauftrag recorded the wait and the order's terms did not change
-    // since.
     if (template == Some("cost_coverage_declaration")
         || (template.is_none() && art == "cost_coverage_declaration"))
         && let Some(order_id) = order_id
@@ -531,11 +481,6 @@ pub(super) async fn apply_business_effects(
             effects["order_agency_signature_after_cost_coverage"] = json!(true);
         }
     }
-    // Owner decision 2026-11-11: the client's signature on the
-    // Kostenvoranschlag — electronic, or on paper with the scan — confirms
-    // the estimate; the order's open quote becomes accepted. A quote that no
-    // longer matches the order, or a version older than the order's terms,
-    // confirms nothing: the reason goes into the audit of the signature.
     if template == Some("order_cost_estimate")
         && let Some(order_id) = order_id
         && client_signed
@@ -675,9 +620,6 @@ async fn apply_one(
     .map_err(database)
 }
 
-/// A signature in review is accepted: the archived result becomes the
-/// operational signed document and the effects follow. The result keeps its
-/// own place (it does not become a new version of a source that changed).
 pub(super) async fn promote(tx: &mut Tx<'_>, request: &PgRow) -> Result<(), &'static str> {
     let result_id: Uuid = request
         .get::<Option<Uuid>, _>("result_document_id")

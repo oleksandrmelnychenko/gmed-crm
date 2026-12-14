@@ -1,8 +1,3 @@
-//! Closing signature requests outside the provider status (owner decision
-//! 2026-09-28, Q9): an age cap for requests the poller cannot track, an
-//! audited "abandon" for staff, and the resolution of `needs_review`.
-//! Every closure notifies the requesting staff member and the CEO.
-
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -25,9 +20,6 @@ pub const MAX_STUCK_DAYS: i64 = 90;
 const MIN_REASON_CHARS: usize = 10;
 const MAX_REASON_CHARS: usize = 2000;
 
-/// The poller can no longer resolve the request: an unknown submission without
-/// a provider id, or the provider answers "not found". Healthy pending
-/// requests (waiting for signers) are never closed by the age cap.
 pub(crate) const UNTRACKABLE_CONDITION: &str =
     "((r.status = 'submission_unknown' AND r.provider_request_id IS NULL)
       OR (r.status IN ('pending', 'submission_unknown') AND r.last_error = 'provider_not_found'))";
@@ -51,9 +43,6 @@ async fn stuck_days(state: &AppState) -> i64 {
     )
 }
 
-/// Tells the staff member who sent the request and every active CEO. The UI
-/// words the notice in its language from `kind` and `params` (`outcome` plus
-/// the facts of the outcome); `title`/`body` are the English fallback.
 pub(crate) async fn notify_staff(
     state: &AppState,
     requested_by: Uuid,
@@ -97,8 +86,6 @@ pub(crate) async fn notify_staff(
     }
 }
 
-/// The provider closed a request without a signature (declined, withdrawn,
-/// expired, error): staff must know, the documents are not signed.
 pub(crate) async fn notify_terminal(state: &AppState, row: &PgRow, status: &str) {
     let (title, body) = match status {
         "declined" => (
@@ -134,7 +121,6 @@ pub(crate) async fn notify_terminal(state: &AppState, row: &PgRow, status: &str)
     .await;
 }
 
-/// The signed PDF and the report were archived.
 pub(crate) async fn notify_archived(state: &AppState, row: &PgRow, status: &str, result_id: Uuid) {
     let test_mode: bool = row.get("test_mode");
     let (kind, title, body, outcome) = if status == "needs_review" {
@@ -171,8 +157,6 @@ pub(crate) async fn notify_archived(state: &AppState, row: &PgRow, status: &str,
     .await;
 }
 
-/// Closes requests that stayed untrackable longer than
-/// `signature_stuck_request_days` as `error`. Returns how many were closed.
 pub async fn close_stuck_requests(state: &AppState) -> Result<u64, sqlx::Error> {
     let days = stuck_days(state).await;
     let mut tx = state.db.begin().await?;
@@ -239,8 +223,6 @@ pub(crate) struct ReasonRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResolveReviewRequest {
-    /// `accept`: the signed content is accepted as valid (`completed`);
-    /// `reject`: it is not (`error`), a new request can be sent.
     decision: String,
     reason: String,
 }
@@ -258,8 +240,6 @@ fn checked_reason(reason: &str) -> Result<String, Response> {
     Ok(reason.to_string())
 }
 
-/// Whether staff may give up a request: untrackable, still unconfirmed, or
-/// failing to poll. A healthy pending request is withdrawn instead.
 pub(crate) fn can_abandon(
     status: &str,
     provider_request_id: Option<Uuid>,
@@ -272,7 +252,6 @@ pub(crate) fn can_abandon(
     }
 }
 
-/// One audit row per document of the request, in the closing transaction.
 async fn audit_documents(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request: &PgRow,
@@ -295,13 +274,6 @@ async fn audit_documents(
     Ok(())
 }
 
-/// `POST /document-signature-requests/{id}/abandon` — CEO/PM with edit access
-/// to a document of the request, or the signature administrator.
-///
-/// When the provider knows the request, it is withdrawn there first, so that no
-/// invitation stays open after GMED gave the request up. A provider that does
-/// not know it any more needs no withdrawal; any other provider error keeps the
-/// request open so that staff can retry.
 pub(crate) async fn abandon(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -408,10 +380,6 @@ pub(crate) async fn abandon(
     ))
 }
 
-/// `POST /document-signature-requests/{id}/resolve-review` — CEO/PM with edit
-/// access decide on a request signed while one of its documents changed.
-/// Accepting makes the archived result the signed document and applies the
-/// same effects as a regular completion; rejecting keeps it as evidence only.
 pub(crate) async fn resolve_review(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -498,10 +466,6 @@ pub(crate) struct DeliveryRequest {
     channel: String,
 }
 
-/// `POST /document-signature-requests/{id}/delivered` — staff record that the
-/// signers received the signed copy on a durable medium (§ 312f Abs. 2 BGB),
-/// e.g. Skribble's completion e-mail, an own e-mail, the patient portal, by
-/// hand or by post. Recorded once; the audit log keeps who and when.
 pub(crate) async fn record_delivery(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

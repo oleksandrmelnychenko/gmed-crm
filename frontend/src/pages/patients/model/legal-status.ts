@@ -16,7 +16,6 @@ export type PatientLegalStatus = {
   documentPackComplete: boolean;
   complianceCompleted: boolean;
   contractStatus: string;
-  /** The server took the status from the patient's framework contracts. */
   contractStatusFromContracts?: boolean;
   notes: string;
 };
@@ -78,7 +77,6 @@ function readString(record: LegalStatusRecord | null, key: string) {
   return typeof record?.[key] === "string" ? String(record[key]).trim() : "";
 }
 
-/** The document-bound items, their stored flag and the key of their revocation. */
 const REVOCABLE_LEGAL_ITEMS = [
   { kind: "dsgvo", flagKey: "dsgvo_signed", revokedKey: "dsgvo_revoked_at" },
   {
@@ -88,11 +86,6 @@ const REVOCABLE_LEGAL_ITEMS = [
   },
 ] as const;
 
-/**
- * The consents the patient revoked and has not signed again (as the server's
- * `active_consent_revocations`): the item is unticked and its revocation date
- * is stored.
- */
 function activeConsentRevocations(record: LegalStatusRecord | null) {
   return REVOCABLE_LEGAL_ITEMS.filter(
     (item) => !readBool(record, item.flagKey) && readString(record, item.revokedKey) !== "",
@@ -116,8 +109,6 @@ export function normalizePatientLegalStatus(value: unknown): PatientLegalStatus 
     confidentialityReleaseSigned: readBool(record, "confidentiality_release_signed"),
     identityVerified: readBool(record, "identity_verified"),
     documentPackComplete: readBool(record, "document_pack_complete"),
-    // A revoked consent switches "compliance completed" off (QA 2026-10-12
-    // B2-13); a record revoked before the server did so reads the same.
     complianceCompleted:
       readBool(record, "compliance_completed") && activeConsentRevocations(record).length === 0,
     contractStatus:
@@ -133,19 +124,12 @@ export function normalizePatientLegalStatus(value: unknown): PatientLegalStatus 
   };
 }
 
-/** Historical onboarding evidence, separate from the patient's current legal status. */
 export function patientHasDemoOnboarding(value: unknown): boolean {
   const demo = asRecord(asRecord(value)?.demo_onboarding);
   return demo?.enabled === true && demo.applied === true
     && Array.isArray(demo.request_ids) && demo.request_ids.length > 0;
 }
 
-/**
- * The checklist items staff save on the card. DSGVO consent and the
- * confidentiality release are left out: they follow signed documents only —
- * the scan of the paper copy or a QES (owner decision 2026-10-12) — and the
- * server refuses a changed value (`legal_status_requires_signed_document`).
- */
 export function serializePatientLegalStatus(status: PatientLegalStatus) {
   return {
     identity_verified: status.identityVerified,
@@ -156,10 +140,6 @@ export function serializePatientLegalStatus(status: PatientLegalStatus) {
   };
 }
 
-/**
- * `lang` is the UI language of a React caller: the labels follow a language
- * switch instead of staying in the language of the first render (QA B-22).
- */
 export function getPatientLegalStatusChecklist(status: PatientLegalStatus, lang?: Lang) {
   const translations = legalStatusTranslations(lang);
   return [
@@ -199,7 +179,6 @@ export function isPatientLegalStatusComplete(status: PatientLegalStatus) {
   return completion.total > 0 && completion.completed === completion.total;
 }
 
-/** The checklist items that follow signed documents only (owner decision 2026-10-12). */
 export const DOCUMENT_BOUND_LEGAL_STATUS_ITEMS = [
   { checklistKey: "dsgvo", kind: "dsgvo", templateId: "privacy_consents" },
   { checklistKey: "confidentiality", kind: "confidentiality_release", templateId: "confidentiality_release" },
@@ -207,38 +186,26 @@ export const DOCUMENT_BOUND_LEGAL_STATUS_ITEMS = [
 
 export type DocumentBoundLegalStatusKind = (typeof DOCUMENT_BOUND_LEGAL_STATUS_ITEMS)[number]["kind"];
 
-/**
- * `signed`: set by a current signed document; `manual`: set without one
- * (ticked by hand before 2026-10-12, or its signed document archived) — it
- * keeps counting for the gates and is flagged; `revoked`: unticked because
- * the patient revoked the consent in the register (`revokedAt`) — new orders
- * wait for a consent signed after it; `missing`: not set.
- */
 export type LegalStatusEvidenceState = "signed" | "manual" | "revoked" | "missing";
 
 const EVIDENCE_STATES: readonly LegalStatusEvidenceState[] = ["signed", "manual", "revoked", "missing"];
 
 export type LegalStatusEvidenceItem = {
   state: LegalStatusEvidenceState;
-  /** When the consent was revoked (state `revoked`). */
   revokedAt: string | null;
   signedDocument: {
     id: string;
     name: string;
     documentNumber: string | null;
     signedAt: string | null;
-    /** `paper_signature`, `electronic_signature` or `signed_document` (an upload marked signed). */
     source: string;
   } | null;
-  /** The newest document of the kind still to be signed: the target of "Подписано на бумаге". */
   pendingDocument: {
     id: string;
     name: string;
     documentNumber: string | null;
-    /** In an open electronic signature request: no paper signature until it is withdrawn. */
     signaturePending: boolean;
   } | null;
-  /** The template the card offers when the patient has no document of the kind yet. */
   templateId: string;
 };
 
@@ -249,10 +216,6 @@ function readNullableString(record: LegalStatusRecord | null, key: string) {
   return value || null;
 }
 
-/**
- * `legal_status_evidence` of the patient detail. An older server without it
- * yields `missing`/`signed` from the stored flag alone, without documents.
- */
 export function normalizePatientLegalStatusEvidence(
   value: unknown,
   status: PatientLegalStatus,
@@ -297,12 +260,6 @@ const SIGNATURE_SOURCE_KEYS: Record<string, string> = {
   signed_document: "patient_legal_doc_source_signed_document",
 };
 
-/**
- * The state line of a document-bound item: "Подписано 12.10.2026 · скан на
- * бумаге", "Отмечено вручную, подписанный документ отсутствует", "Согласие
- * отозвано 12.10.2026" or "Нет подписанного документа". Dates in DD.MM.YYYY,
- * Berlin day.
- */
 export function legalStatusDocumentStateText(evidence: LegalStatusEvidenceItem, lang: Lang): string {
   const text = (key: string, values?: Record<string, string>) => uiText(key, lang, values);
   if (evidence.state === "manual") return text("patient_legal_doc_manual");
@@ -319,12 +276,6 @@ export function legalStatusDocumentStateText(evidence: LegalStatusEvidenceItem, 
   return sourceKey ? `${signed} · ${text(sourceKey)}` : signed;
 }
 
-/**
- * Why "compliance completed" is off (QA 2026-10-12 B2-13): `blocked` while a
- * consent it rests on is revoked and not signed again — it cannot be ticked;
- * `reopened` when a revocation switched it off and the consent is signed
- * again — staff tick it once more. `null` otherwise.
- */
 export type ComplianceRevocationNote = {
   state: "blocked" | "reopened";
   items: Array<"dsgvo" | "confidentiality_release">;
@@ -361,7 +312,6 @@ export function complianceRevocationNote(value: unknown): ComplianceRevocationNo
   return null;
 }
 
-/** "Снято: согласие DSGVO — отзыв 12.10.2026" / the blocked hint, in `lang`. */
 export function complianceRevocationText(note: ComplianceRevocationNote, lang: Lang): string {
   const items = note.items
     .map((kind) =>
@@ -395,11 +345,6 @@ export function getPatientLegalStatusSummary(status: PatientLegalStatus) {
     .replace("{total}", String(completion.total));
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useLegalStatusLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const LEGAL_STATUS_LANGUAGE_HELPERS = {
   getPatientLegalStatusChecklist,
   getPatientLegalStatusCompletion,

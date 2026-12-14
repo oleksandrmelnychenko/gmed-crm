@@ -110,27 +110,13 @@ import {
 import { useServerDraftSync } from "./lead-request-server-sync";
 import { PERSON_CITY_MAX } from "@/lib/person-fields";
 
-// Who acts for the lead (owner spec "Patientenformular", section 3). An adult
-// says whether somebody acts for him and whether he is under legal
-// guardianship; each "yes" names one person. For a minor the parent says who
-// has custody and names the legal representatives. Every person has a form of
-// its own that saves on its own, with identity document and uploads.
-
-/** The save state of the answers; a person's form reports under its slot. */
 const ANSWERS = "answers";
-/** The server's refusal of a custody GMED staff stated (owner decision 2026-10-22). */
 const CUSTODY_SET_BY_STAFF = "custody_set_by_staff";
 const CUSTODY_ENDS_OWN_ACCESS = "custody_ends_own_access";
-/** The other parent holds an access: only GMED ends it, on proof (CAB-08). */
 const CUSTODY_OTHER_PARENT_ACTIVE = "custody_other_parent_active";
-/** The parent who would lose the custody pays or receives the invoices (owner 2026-11-30). */
 const CUSTODY_CHANGE_PAYER_ROLE = "custody_change_payer_role";
 const RELATION_GUARDIAN_NEEDS_CUSTODY = "relation_guardian_needs_custody";
 
-/**
- * The persons of whom the missing keys name more than the first step's names
- * and contacts (`<slot>_<part>`, the uploads included).
- */
 function slotsBeyondBase(missing: readonly string[]): Set<RepresentativeSlot> {
   const slots = new Set<RepresentativeSlot>();
   for (const key of missing) {
@@ -140,12 +126,6 @@ function slotsBeyondBase(missing: readonly string[]): Set<RepresentativeSlot> {
   return slots;
 }
 
-/**
- * Whether the stored person holds more than names and contacts (date and
- * place of birth, citizenship, address, an uploaded scan): such a person's
- * form stays whole after a reload, so the data stay visible and editable
- * (QA 2026-10-10: a parent's card collapsed to name / e-mail / phone).
- */
 function storedBeyondBase(person: LeadRequestRepresentative | null | undefined): boolean {
   if (!person) return false;
   const draft = draftFromRepresentative(person);
@@ -158,28 +138,23 @@ function storedBeyondBase(person: LeadRequestRepresentative | null | undefined):
     || person.authority_documents.length > 0;
 }
 
-/** The form of one person as typed, with what the server refused. */
 type RepresentativeForm = {
   draft: RepresentativeDraft;
   set: <Field extends RepresentativeField>(field: Field, value: RepresentativeDraft[Field]) => void;
   update: (change: (draft: RepresentativeDraft) => RepresentativeDraft) => void;
   errorFor: (field: RepresentativeField) => string | undefined;
-  /** What the server refused about the person as a whole. */
   problem: string | undefined;
-  /** While the person is being removed nothing of the form is saved. */
   setRemoved: (removed: boolean) => void;
 };
 
 type RefusedValues = { values: RejectedRepresentative; codes: Partial<Record<RepresentativeField, string>> };
 
-/** The latest date of birth of a person of full age today (`YYYY-MM-DD`); 29 February falls back to the 28th. */
 function adultBirthDateLimit(): string {
   const today = appDateKey();
   const monthDay = today.slice(5) === "02-29" ? "02-28" : today.slice(5);
   return `${Number(today.slice(0, 4)) - 18}-${monthDay}`;
 }
 
-// The client-side refusal of an address whose domain receives no mail.
 const EMAIL_DOMAIN_NO_MAIL = "email_domain_no_mail";
 
 function refusalText(text: LeadRequestText, code: string | undefined): string {
@@ -207,13 +182,6 @@ function problemText(text: LeadRequestText, code: string): string | undefined {
   return code === "representative_in_use" ? text.representativeInUse : text.notSaved;
 }
 
-/**
- * Autosave of one person, like the statements for the identification: only
- * what changed, after the draft has rested; a refused value stays out until
- * it is changed and does not hold back the other fields. A person the server
- * does not know yet is created by the first save, with an id made here, once
- * the last name is there.
- */
 function useRepresentativeForm({
   request,
   slot,
@@ -233,13 +201,11 @@ function useRepresentativeForm({
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
-  /** Whether the answers still ask for this person; a form that was taken away saves nothing. */
   isShown: (slot: RepresentativeSlot) => boolean;
 }): RepresentativeForm {
   const [draft, setDraft] = useState<RepresentativeDraft>(() => draftFromRepresentative(person));
-  const savedRef = useRef<RepresentativeDraft>(draftFromRepresentative(person));
-  const queuedDraftRef = useRef<RepresentativeDraft>(draftFromRepresentative(person));
-  // The id the person has on the server, or the one made for the first save.
+  const savedRef = useRef<RepresentativeDraft>(draft);
+  const queuedDraftRef = useRef<RepresentativeDraft>(draft);
   const idRef = useRef<string | null>(person?.id ?? null);
   const existsRef = useRef(Boolean(person));
   const lockedRef = useRef(Boolean(person?.email_locked));
@@ -270,7 +236,6 @@ function useRepresentativeForm({
         let anotherId = false;
         let rejected = stillRejectedRepresentative(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        // Each round either saves or sets one more refused field aside.
         for (;;) {
           const candidate = representativePatch(savedRef.current, snapshot, {
             rejected,
@@ -280,13 +245,11 @@ function useRepresentativeForm({
           if (!candidate) break;
           const patch = scopedDraftPatch(candidate, fields);
           if (Object.keys(patch).length === 0) break;
-          // An address the server would refuse is set aside here, like a refusal of the server.
           if (typeof patch.email === "string" && patch.email.trim() && !isValidEmailAddress(patch.email)) {
             rejected = withRejectedRepresentative(rejected, "email", snapshot);
             codes.email = "email_invalid";
             continue;
           }
-          // So is one whose domain is known to receive no mail (the server refuses it too).
           if (typeof patch.email === "string" && isKnownNoMailEmail(patch.email)) {
             rejected = withRejectedRepresentative(rejected, "email", snapshot);
             codes.email = EMAIL_DOMAIN_NO_MAIL;
@@ -311,7 +274,6 @@ function useRepresentativeForm({
           } catch (cause) {
             const body = errorBody(cause);
             const code = typeof body?.code === "string" ? body.code : "";
-            // The id made here is somebody else's on the server: another one, once.
             if (code === "representative_id_taken" && !existsRef.current && !anotherId) {
               idRef.current = null;
               anotherId = true;
@@ -341,8 +303,6 @@ function useRepresentativeForm({
   );
 
   useAutosave(draft, save);
-  // The other parent saved this person meanwhile (the request was re-read):
-  // a person entered there is this form's from now on, untouched fields follow.
   const serverId = person?.id ?? null;
   useLayoutEffect(() => {
     if (serverId && !existsRef.current && idRef.current === null) {
@@ -365,23 +325,16 @@ function useRepresentativeForm({
     set: (field, value) => setDraft((current) => ({ ...current, [field]: value })),
     update: (change) => setDraft(change),
     errorFor: (field) => {
-      // A representative born after the adult limit: said at once (QA 2026-10-10: the
-      // date picker's limit dropped the value without a word).
       if (field === "date_of_birth" && draft.date_of_birth && draft.date_of_birth > adultBirthDateLimit()) {
         return text.representativeMinor;
       }
-      // The message belongs to the refused value: it goes as soon as the value is changed.
       const value = refused.values[field];
       if (value !== undefined && value === representativeValue(field, draft)) {
-        // A representative born after the adult limit: say why, not only "check this field".
         if (field === "date_of_birth" && draft.date_of_birth && draft.date_of_birth > adultBirthDateLimit()) return text.representativeMinor;
         if (refused.codes[field] === EMAIL_DOMAIN_NO_MAIL) return emailDomainWarningText(draft.email, lang);
-        // Say what a phone number needs, as at the payer's phone (live check 2026-10-24).
         if (field === "phone" && refused.codes[field] === "invalid_field") return text.invalidPhone;
         return refusalText(text, refused.codes[field]);
       }
-      // Nothing about a person is saved before the last name is there: said once "next" (or
-      // "send") of the step was pressed, not while the person is still typing (QA 2026-10-10).
       if (field === "last_name" && missingShown && !representativeValue(field, draft) && hasRepresentativeEntries(draft)) {
         return text.required;
       }
@@ -394,11 +347,6 @@ function useRepresentativeForm({
   };
 }
 
-/**
- * Whether a minor's parent is the mother or the father (owner 2026-10-30): a
- * parent entered here was "parent, role not stated" for staff, who had to set
- * it by hand. Saved at once, on its own, for a person the server knows.
- */
 function ParentRelationField({
   request,
   person,
@@ -421,7 +369,6 @@ function ParentRelationField({
   const stored = PARENT_RELATIONS.find((relation) => relation === person.relation) ?? "";
   const [value, setValue] = useState<ParentRelation | "">(stored);
   const [error, setError] = useState("");
-  // Another tab or staff set it meanwhile: the stored answer counts.
   const [seen, setSeen] = useState(stored);
   if (seen !== stored) {
     setSeen(stored);
@@ -460,10 +407,6 @@ function ParentRelationField({
   );
 }
 
-/**
- * An upload of a person: a copy of the identity document, or the proof of
- * authority. Also on step "Document" for a parent's own copy (owner report 2026-10-21).
- */
 export function RepresentativeUpload({
   request,
   slot,
@@ -482,29 +425,23 @@ export function RepresentativeUpload({
   kind: RepresentativeUploadKind;
   label: string;
   required: boolean;
-  /** `null` until the first save has created the person: there is nobody to upload for yet. */
   person: LeadRequestRepresentative | null;
   documents: readonly LeadRequestDocument[];
   text: LeadRequestText;
-  /** With the language, the fields of the identity document show under its copies. */
   lang?: string;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
 }) {
   const consentReady = consentGiven(request, INQUIRY_CONSENT);
   const consentNoteAbove = useContext(ConsentNoteAboveContext);
-  // The client only uploads the copy (owner 2026-11-21): the document's data are staff's,
-  // typed here only by staff filling in the form for the client.
   const staffMode = useCabinetStaffMode();
-  // A representative's files count to the request's file limit like the medical documents.
   const full = uploadLimitReached(request);
   const ready = consentReady && person !== null && !full;
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const uploadRequestRef = useRef(0);
   const id = `lead-request-${slot}-${kind}`;
-  // A copy of this person's identity document GMED could not use shows under the person,
-  // with its reason, until a new one replaces it (QA 2026-10-25, G F-G4).
   const shown = kind === "identity" && person
     ? identityDocumentsInStep(request, documents, person.id)
     : { current: documents, refused: [] };
@@ -521,9 +458,9 @@ export function RepresentativeUpload({
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0 || !person) return;
+    const uploadRequest = ++uploadRequestRef.current;
     setUploading(true);
     const nextErrors: string[] = [];
-    // The parent step may unmount while the selection is still uploading.
     await enqueue(async () => {
       for (const file of files) {
         if (file.size === 0) {
@@ -544,9 +481,12 @@ export function RepresentativeUpload({
           );
         }
       }
+    }).finally(() => {
+      if (uploadRequestRef.current === uploadRequest) {
+        setErrors(Array.from(new Set(nextErrors)));
+        setUploading(false);
+      }
     });
-    setErrors(Array.from(new Set(nextErrors)));
-    setUploading(false);
   }
 
   async function remove(documentId: string) {
@@ -594,7 +534,6 @@ export function RepresentativeUpload({
           type="button"
           variant={secondaryAction ? "outline" : "default"}
           className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
-          // Several uploads share the wording of the button: each is named with what it is for.
           aria-label={`${label}: ${text.uploadButton}`}
           disabled={!ready || uploading}
           onClick={() => fileInput.current?.click()}
@@ -619,7 +558,6 @@ export function RepresentativeUpload({
         emptyText={kind === "identity" ? text.noIdentityDocuments : text.noAuthorityDocuments}
         testId={`${id}-list`}
         onRemove={(documentId) => void remove(documentId)}
-        // The other parent's document comes from that parent's own request (QA 2026-12-08, T9-07).
         own={Boolean(person?.mine) && !staffMode}
       />
       {kind === "identity" && person && lang && staffMode ? (
@@ -629,17 +567,6 @@ export function RepresentativeUpload({
   );
 }
 
-/**
- * One person who acts for the lead: who that is and the uploads of the
- * identity document and of the authority. `fields` are the fields asked in
- * this step (a minor's parents give names and contacts in the first step,
- * the rest in block G); `uploads` whether the uploads are asked here;
- * `uploadsRequired` whether they (and the address) are needed for sending now.
- * In the first-request stage of a minor the details for the contract can be
- * shown, but the server asks them only at the document stage: they carry no
- * star there unless the server lists them (QA 2026-10-25, M F-10: step 1
- * read "complete" while the starred deed was empty).
- */
 function RepresentativeBlock({
   request,
   childAddress,
@@ -661,34 +588,24 @@ function RepresentativeBlock({
   hintsAbove = false,
 }: {
   request: LeadRequest;
-  /**
-   * The section above says once what is greyed out and how names are written (labels audit
-   * 2026-10-26, B5/B6): the block repeats neither.
-   */
   hintsAbove?: boolean;
   childAddress?: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">;
   slot: RepresentativeSlot;
-  /** The person on the server; `null` until the first save of this form has created it. */
   person: LeadRequestRepresentative | null;
-  /** A minor's custody as chosen in the form; `null` for an adult. */
   custody: Custody | null;
   fields: ReadonlySet<RepresentativeField>;
   uploads: boolean;
-  /** The uploads and the address are needed for sending now (default: when asked). */
   uploadsRequired?: boolean;
-  /** The identity document copy is asked here (a minor's parent: as soon as the person exists). */
   identityUpload: boolean;
   text: LeadRequestText;
   lang: string;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
   onPartState: (part: string, state: SaveState) => void;
-  /** Tells the block whether anything is typed here, so that hiding the form can ask first. */
   onEntries: (slot: RepresentativeSlot, entries: boolean) => void;
   onRemoved: (slot: RepresentativeSlot) => void;
   isShown: (slot: RepresentativeSlot) => boolean;
 }) {
-  // A save that answers after the form is gone must not leave its state behind.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -723,11 +640,9 @@ function RepresentativeBlock({
   const pickerLang = asLeadCabinetLang(lang) ?? undefined;
   const heading = representativeHeading(text, slot, Boolean(person?.mine), custody);
   const locked = Boolean(person?.email_locked);
-  // GMED entered the other parent's address: GMED changes it (owner 2026-10-23).
   const staffEmail = person?.email_locked_reason === "staff";
   const proof = authorityProofOf(slot, custody);
   const fieldId = (field: RepresentativeField) => `lead-request-${slot}_${field}`;
-  // The other parent this login entered stays editable (QA 2026-10-23: the date of birth locked after the first save).
   const identityLocked = request.access_kind === "guardian" && Boolean(person) && !person?.mine && (person?.identity_locked ?? true);
   const control = (field: RepresentativeField) => {
     const invalid = Boolean(form.errorFor(field));
@@ -772,7 +687,6 @@ function RepresentativeBlock({
       type="date"
       autoComplete="off"
       pickerLang={pickerLang}
-      // A person's date of birth is no day in the future (QA 2026-11-10, finding 4).
       min="1900-01-01"
       max={appDateKey()}
       onPickerValidation={birthRefusal.onPickerValidation}
@@ -789,7 +703,6 @@ function RepresentativeBlock({
       onChange={(code) => form.set(field, code ?? "")}
     />
   );
-  // No hint label under the e-mail (QA 2026-10-10: filler); a sign-in address is read-only.
   const emailDescribedBy = form.errorFor("email") ? `${fieldId("email")}-error` : undefined;
 
   async function remove() {
@@ -797,7 +710,6 @@ function RepresentativeBlock({
     if (!window.confirm(text.representativeRemoveConfirm(representativeName(person) || heading))) return;
     setRemoving(true);
     setRemoveError("");
-    // What is still unsaved in this form goes with the person.
     form.setRemoved(true);
     try {
       onChange(await enqueue(() => removeLeadRepresentative(request.lead_id, person.id)));
@@ -827,7 +739,6 @@ function RepresentativeBlock({
             variant="ghost"
             size="sm"
             className="h-auto min-h-10 gap-1.5 px-2.5 py-1.5 text-xs sm:h-8 sm:min-h-0 sm:py-0"
-            // The uploads below have a "remove" of their own: this one names the person.
             aria-label={`${heading}: ${text.representativeRemove}`}
             disabled={removing}
             onClick={() => void remove()}
@@ -895,7 +806,6 @@ function RepresentativeBlock({
             />
           </LabeledField>
         ) : null}
-        {/* A parent usually lives with the child: the address need not be typed twice. */}
         {minor && asked("street") ? (
           <div className="sm:col-span-2 lg:col-span-3">
             <Button
@@ -928,7 +838,6 @@ function RepresentativeBlock({
               type="email"
               autoComplete="off"
               maxLength={254}
-              // A sign-in address is changed by staff only.
               readOnly={locked}
               value={form.draft.email}
               onChange={(event) => form.set("email", event.target.value)}
@@ -944,7 +853,6 @@ function RepresentativeBlock({
         {asked("phone") ? <LabeledField {...labeled("phone")}>{textInput("phone", 50, "tel")}</LabeledField> : null}
       </div>
 
-      {/* Every legal representative answers PEP and sanctions for themselves (owner 2026-11-03). */}
       {person ? (
         <RepresentativePepQuestions
           request={request}
@@ -956,7 +864,6 @@ function RepresentativeBlock({
           onSaveState={onPepState}
         />
       ) : null}
-      {/* The identity document: the copy and, optional, its data (owner 2026-11-10). */}
       {identityUpload ? (
         <RepresentativeUpload
           request={request}
@@ -995,15 +902,6 @@ function RepresentativeBlock({
   );
 }
 
-/**
- * Who acts for the lead (trigger flow 2026-10-07). `mode="base"` is the part
- * of step "Einwilligung & Person": an adult's two yes/no questions, or a
- * minor's custody with the names and contacts of the parents (they consent
- * and sign). `mode="follow_up"` is block G: the persons named by those
- * answers with the rest of their data and the uploads. A key the server
- * still lists as missing in the step (`stepMissing`) is asked there in any
- * case. `request.minor` says which questions are asked.
- */
 export function RepresentationSection({
   request,
   childAddress,
@@ -1028,10 +926,8 @@ export function RepresentationSection({
   const representation = request.representation;
   const minor = request.minor;
   const [draft, setDraft] = useState<RepresentationDraft>(() => draftFromRepresentation(representation));
-  const savedRef = useRef<RepresentationDraft>(draftFromRepresentation(representation));
-  const queuedDraftRef = useRef(savedRef.current);
-  // The other parent's answer arrives with a re-read: untouched answers follow it, and the saved
-  // state is the server's, so choosing the shown answer again is saved (QA 2026-10-30).
+  const savedRef = useRef<RepresentationDraft>(draft);
+  const queuedDraftRef = useRef<RepresentationDraft>(draft);
   useServerDraftSync({
     incoming: draftFromRepresentation(representation),
     draft,
@@ -1042,31 +938,16 @@ export function RepresentationSection({
   });
   const refusedRef = useRef<string | null>(null);
   const failedRef = useRef(false);
-  // "in_use": the server keeps a person, so the answer went back. "failed": the answers are not saved.
-  // "by_staff": GMED staff stated the custody, the cabinet may not change it (owner 2026-10-22).
-  // "guardian_contact": a contact GMED marked as guardian keeps the custody "guardian".
-  // "own_access": the answer would end this parent's own access: only GMED states that (QA 2026-10-31, B-1).
-  // "payer_role": the parent who would lose the custody pays or receives the invoices (owner 2026-11-30).
   const [problem, setProblem] = useState<"in_use" | "failed" | "by_staff" | "guardian_contact" | "own_access" | "other_parent" | "payer_role" | null>(null);
-  // A person removed with "remove" leaves an empty form in its place.
   const [generations, setGenerations] = useState<Partial<Record<RepresentativeSlot, number>>>({});
   const [states, setStates] = useState<Record<string, SaveState>>({});
   const staffMode = useCabinetStaffMode();
   const [detailsAsked, setShowDocumentDetails] = useState(false);
   const showDocumentDetails = detailsAsked || Boolean(request.submitted_at && staffMode);
-  // A person's form opens once the server has the answer that asks for it (it
-  // then knows whom it holds for that place), and closes with the answer.
-  const stored = shownSlots(minor, draftFromRepresentation(representation), representation);
-  const answered = shownSlots(minor, draft, representation).filter((slot) => stored.includes(slot));
-  // What the step asks of each person: everything in block G; in the first step
-  // an adult's representative or guardian whole (owner 2026-10-07: identified
-  // before sending), a minor's parents names and contacts. A server that lists
-  // more of a parent as missing in the first step gets the whole person there —
-  // from the visit's start on, so the form does not lose a field the moment it
-  // is saved.
+  const stored = new Set(shownSlots(minor, draftFromRepresentation(representation), representation));
+  const answered = shownSlots(minor, draft, representation).filter((slot) => stored.has(slot));
   const [missingAtStart] = useState(() => slotsBeyondBase(stepMissing));
   const missingNow = slotsBeyondBase(stepMissing);
-  // A parent who already gave more than names and contacts keeps the whole form.
   const whole = (slot: RepresentativeSlot) => mode === "follow_up" || !minor || showDocumentDetails || representation?.document_stage === true
     || (representation?.document_stage === undefined && (missingAtStart.has(slot) || missingNow.has(slot)
       || storedBeyondBase(representativeInSlot(representation, slot))));
@@ -1076,7 +957,6 @@ export function RepresentationSection({
   const shownRef = useRef(shown);
   const entriesRef = useRef<Partial<Record<RepresentativeSlot, boolean>>>({});
 
-  // In the layout phase, so before a form that was taken away is asked for its last save.
   useLayoutEffect(() => {
     shownRef.current = shown;
   });
@@ -1088,7 +968,6 @@ export function RepresentationSection({
     setGenerations((current) => ({ ...current, [slot]: (current[slot] ?? 0) + 1 }));
   }, []);
 
-  // The footer shows one state for the answers and every person.
   const setPartState = useCallback((part: string, state: SaveState) => {
     setStates((current) => (current[part] === state ? current : { ...current, [part]: state }));
   }, []);
@@ -1104,7 +983,6 @@ export function RepresentationSection({
         const patch = representationPatch(savedRef.current, snapshot, minor);
         const key = JSON.stringify(patch);
         if (Object.keys(patch).length === 0) {
-          // Back at the saved answers: what the server refused in between is no error any more.
           if (failedRef.current) {
             failedRef.current = false;
             refusedRef.current = null;
@@ -1128,7 +1006,6 @@ export function RepresentationSection({
           setPartState(ANSWERS, "error");
           const code = errorBody(cause)?.code;
           if (code === "representative_in_use" || code === RELATION_GUARDIAN_NEEDS_CUSTODY || code === CUSTODY_ENDS_OWN_ACCESS || code === CUSTODY_OTHER_PARENT_ACTIVE || code === CUSTODY_CHANGE_PAYER_ROLE) {
-            // Nothing was saved and the person stays: the form shows the stored answers again.
             const stored = savedRef.current;
             setProblem(code === "representative_in_use" ? "in_use" : code === CUSTODY_ENDS_OWN_ACCESS ? "own_access" : code === CUSTODY_OTHER_PARENT_ACTIVE ? "other_parent" : code === CUSTODY_CHANGE_PAYER_ROLE ? "payer_role" : "guardian_contact");
             setDraft((current) => ({
@@ -1137,11 +1014,9 @@ export function RepresentationSection({
               custody: "custody" in patch ? stored.custody : current.custody,
             }));
           } else if (code === CUSTODY_SET_BY_STAFF) {
-            // GMED staff stated the custody meanwhile: it is not repeated; the parent writes to GMED.
             refusedRef.current = key;
             setProblem("by_staff");
           } else {
-            // The refused answers are not repeated until they are changed.
             refusedRef.current = cause instanceof ApiRequestError && cause.status === 422 ? key : null;
             setProblem("failed");
           }
@@ -1155,15 +1030,12 @@ export function RepresentationSection({
   useAutosave(draft, save);
 
   if (!representation) return null;
-  // The custody GMED staff stated is shown as text (owner decision 2026-10-22).
   const custodyByStaff = minor && representation.custody_set_by_staff === true;
 
-  /** Takes over new answers; asks first when they take a person away. */
   const change = (next: RepresentationDraft) => {
-    const stays = shownSlots(minor, next);
-    const hidden = shown.filter((slot) => !stays.includes(slot));
+    const stays = new Set(shownSlots(minor, next));
+    const hidden = shown.filter((slot) => !stays.has(slot));
     const removed = removedByAnswers(representation, minor, next);
-    // A person typed in, but not saved yet, goes with the form.
     const typed = hidden.filter((slot) => !representativeInSlot(representation, slot) && entriesRef.current[slot]);
     if (removed.length > 0 || typed.length > 0) {
       const who = [
@@ -1174,7 +1046,6 @@ export function RepresentationSection({
     }
     setProblem((current) => (current === "in_use" || current === "guardian_contact" || current === "own_access" || current === "other_parent" || current === "payer_role" ? null : current));
     setDraft(next);
-    // An answer is a choice, not typing: it is saved at once, and the form it asks for opens with the reply.
     save(next);
   };
 
@@ -1187,12 +1058,8 @@ export function RepresentationSection({
       person={representativeInSlot(representation, slot)}
       custody={minor ? draft.custody || null : null}
       fields={fieldsOf(slot)}
-      // A Vormund shows the appointment certificate with the identity copy, also before
-      // the document stage (QA 2026-10-31, R2-E): nothing else proves the authority.
       uploads={whole(slot) || (minor && mode !== "base" && draft.custody === "guardian")}
       uploadsRequired={whole(slot) && !(minor && mode === "base" && representation?.document_stage === false)}
-      // A parent uploads the identity document copy as soon as the person
-      // exists, not only at the document stage (owner report 2026-10-19).
       identityUpload={minor ? mode !== "base" : whole(slot)}
       text={text}
       lang={lang}
@@ -1205,8 +1072,6 @@ export function RepresentationSection({
       hintsAbove={minor && mode !== "follow_up"}
     />
   );
-  // Name and date of birth of another login, the address GMED entered and the custody GMED stated
-  // are greyed out: one line says so for the whole section instead of one note per field (B6).
   const lockedByGmed = custodyByStaff || shown.some((slot) => {
     const person = representativeInSlot(representation, slot);
     return Boolean(person) && (
@@ -1234,7 +1099,6 @@ export function RepresentationSection({
     );
 
   if (mode === "follow_up") {
-    // Block G: the persons the answers of the first step name, with the rest of their data and the uploads.
     return (
       <div className="space-y-3" data-testid="lead-request-representation-follow-up">
         {problems}
@@ -1245,7 +1109,6 @@ export function RepresentationSection({
 
   if (minor) {
     return (
-      // Nothing opens in a sent, read-only form: staff see the details at once (QA 2026-10-31, B-6).
       <Section icon={UsersRound} title={text.sectionLegalRepresentatives} accessory={representation.document_stage === false && !request.submitted_at ? (
         <Button type="button" variant="outline" size="sm" className="h-auto min-h-10 max-w-full whitespace-normal py-1.5 text-left sm:min-h-8" onClick={() => setShowDocumentDetails((value) => !value)} data-testid="lead-request-parent-document-details">
           {showDocumentDetails ? text.parentShortForm : text.parentDocumentDetails}
@@ -1257,8 +1120,6 @@ export function RepresentationSection({
             <CircleAlert aria-hidden="true" className="mt-[3px]" />
             <span>{text.namePassportHint}</span>
           </StatusChip>
-          {/* The server lists `custody` as missing until it is stated. Staff's statement is read-only
-              here (owner decision 2026-10-22): the parent writes to GMED instead. */}
           {custodyByStaff ? (
             <div className="space-y-1" data-testid="lead-request-custody-by-staff">
               <p className="font-mono text-xs font-medium leading-5 text-foreground/75">{text.custodyQuestion}</p>
@@ -1287,7 +1148,6 @@ export function RepresentationSection({
           </LabeledField>
           )}
           {problems}
-          {/* Somebody with custody whom staff entered and the form does not ask for. */}
           {representativesOnFile(representation).map((person) => (
             <p
               key={person.id}
@@ -1304,9 +1164,6 @@ export function RepresentationSection({
     );
   }
 
-  // The questions in their card, each person's details as a card of their own below it (owner 2026-10-09).
-  // "Does somebody act on your behalf?" first; only its "yes" asks whether that is a court-appointed
-  // representative (owner 2026-10-11), and that answer decides whose details the form asks.
   return (
     <div className="space-y-3" data-testid="lead-request-representation">
       <Section icon={Scale} title={text.sectionRepresentation}>

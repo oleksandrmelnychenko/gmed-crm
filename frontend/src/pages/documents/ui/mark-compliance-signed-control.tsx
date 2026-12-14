@@ -45,7 +45,6 @@ function kindLabel(kind: DocumentComplianceKind, tx: Bilingual): string {
   }
 }
 
-/** Template / document type codes → the compliance item they fulfil. */
 const KIND_BY_DOCUMENT_CODE: Record<string, DocumentComplianceKind> = {
   privacy_consents: "dsgvo",
   consent_data_release: "dsgvo",
@@ -62,12 +61,6 @@ const KIND_BY_DOCUMENT_CODE: Record<string, DocumentComplianceKind> = {
   id_card: "identity",
 };
 
-/**
- * The compliance item the picker starts with: the document's own (a document
- * already recorded), else the one its template or type fulfils, else DSGVO —
- * a Schweigepflichtentbindung starts with "Schweigepflichtentbindung", not
- * with DSGVO (QA 2026-10-12 B3-10).
- */
 export function defaultComplianceKind(
   document?: Partial<Pick<DocumentItem, "compliance_kind" | "generated_template_id" | "art">> | null,
 ): DocumentComplianceKind {
@@ -84,17 +77,6 @@ export function defaultComplianceKind(
   return "dsgvo";
 }
 
-/**
- * Record a document as signed compliance evidence and, atomically on the
- * backend, flip the matching flag on the linked patient's legal_status (#13).
- * Replaces the old two-step "upload a scan" + "tick a checkbox" dance.
- *
- * A document GMED generated for a signature (consents, contract, enhanced
- * due diligence, cost coverage declaration, patient form) counts as signed
- * only with the scan of the signed copy or a QES (owner decisions
- * 2026-10-11): for it the control offers "Подписано на бумаге" instead of the
- * one-click confirmation.
- */
 export function MarkComplianceSignedControl({
   documentId,
   patientId,
@@ -103,7 +85,6 @@ export function MarkComplianceSignedControl({
 }: {
   documentId: string;
   patientId: string | null;
-  /** The document's template, signature and name: decides whether proof is needed. */
   document?: Pick<DocumentItem, "generated_template_id" | "signed_at" | "auto_name" | "original_filename">
     & Partial<Pick<DocumentItem, "art" | "compliance_kind">>;
   onDone?: () => void;
@@ -126,7 +107,6 @@ export function MarkComplianceSignedControl({
       onDone?.();
     } catch (nextError) {
       setError(
-        // A lead gate names its reason (risk assessment, sanctions, blocked country).
         signatureGateErrorText(nextError, tx)
           ?? (nextError instanceof Error
             ? nextError.message

@@ -30,7 +30,6 @@ export function fetchBasketBillingQueue(patientId?: string) {
   return apiFetch<BasketBillingQueueData>(`/basket-billing-queue${query}`, { forceFresh: true });
 }
 
-/** Orders with unbilled basket items, for the tab badge; 0 without access. */
 export function useBasketBillingQueueCount(reloadToken: number): number {
   const { user } = useAuth();
   const allowed = canReadBasketBillingQueue(user?.role);
@@ -52,14 +51,12 @@ export function useBasketBillingQueueCount(reloadToken: number): number {
   return allowed ? count : 0;
 }
 
-/** Billing work list: orders whose basket holds items no invoice bills yet. */
 export function BasketBillingQueue({
   patientId = "",
   reloadToken = 0,
   onCount,
 }: {
   patientId?: string;
-  /** Changes when an invoice was created or changed on the page: the list is read again. */
   reloadToken?: number;
   onCount?: (count: number) => void;
 }) {
@@ -115,7 +112,6 @@ export function BasketBillingQueue({
       label: tx("Пациент", "Patient"),
       accessor: (row) => basketQueuePatientLabel(row),
       width: 220,
-      // The row opens the order basket: the patient link must not reach it.
       render: (row) => (
         <span onClick={(event) => event.stopPropagation()}>
           <StaffLink className="hover:text-primary hover:underline" to={`/patients/${encodeURIComponent(row.patient_id)}`}>

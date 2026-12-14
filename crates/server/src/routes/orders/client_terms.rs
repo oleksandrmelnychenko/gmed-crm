@@ -1,37 +1,3 @@
-//! The client's signature of an order covers the terms it was given for (QA
-//! C3-01, 2026-10-12).
-//!
-//! The terms are what the client agrees to with the single order
-//! (Einzelauftrag): the not cancelled services (description, quantity, unit
-//! price, VAT rate, pass-through), the programme period, the prepayment and
-//! the gross total (`order_client_terms` in the database; on a repeat draft
-//! also the purpose and the contract, which its documents print). A staff edit
-//! that changes them — a service added or changed in the lead wizard or the
-//! order workspace, a wizard line removed, a service cancelled in the order
-//! workspace, the programme period moved, the prepayment changed — works like
-//! this:
-//!
-//! * the order row is locked and its terms are read before the change;
-//! * after the change the terms are read again; when they differ, the order
-//!   records `client_terms_changed_at` (order documents generated before it
-//!   are outdated and no longer count as the signed version);
-//! * when the client had signed the order, the change is refused with 409
-//!   `order_signed_terms_change` (the signed and the new total in German
-//!   format, for the confirmation) unless the request confirms the reset; with
-//!   the confirmation the client's and GMED's order signatures are reset in the
-//!   same transaction and audited (`reset_order_client_signature`).
-//!
-//! Billing actuals — hours of an approved interpreter report, a completed
-//! appointment, an approved amendment — do not pass through here: they keep
-//! the signature, and the order shows the signed total next to the current
-//! one. So does billing work on such a line or on a delivered, approved or
-//! invoiced one ([`BILLING_ACTUAL_LINE_SQL`]): its storno (with or without a
-//! credit note), its discount or VAT, a split of a delivered quantity — a
-//! billing correction, not a change of what the client signed (PROD
-//! 2026-12-10: the storno of a wrongly billed interpreter report line reset a
-//! signed order). Such a change neither resets the signature nor outdates the
-//! order documents (`client_terms_changed_at`).
-
 use std::collections::HashMap;
 
 use axum::{Json, http::StatusCode, response::IntoResponse};
@@ -42,15 +8,8 @@ use uuid::Uuid;
 
 use crate::audit;
 
-/// Error code of a refused change of signed terms.
 pub(crate) const SIGNED_TERMS_CHANGE: &str = "order_signed_terms_change";
 
-/// SQL condition on an `order_leistungen` row aliased `line`, read before the
-/// change: the line is a billing actual, not a planned service of the signed
-/// terms — delivered, approved or invoiced, billed from an interpreter report
-/// or an amendment, a basket item, or added keeping the signature. Cancelling
-/// it or changing its discount keeps the order signatures and documents
-/// ([`keep_signature_for_actual`] instead of [`settle`]).
 pub(crate) const BILLING_ACTUAL_LINE_SQL: &str = r#"(
     line.status IN ('delivered', 'approved', 'invoiced')
     OR line.delivered_at IS NOT NULL
@@ -60,12 +19,8 @@ pub(crate) const BILLING_ACTUAL_LINE_SQL: &str = r#"(
     OR line.added_keeping_signature_at IS NOT NULL
 )"#;
 
-/// Error code of a refused `keep_signature` before execution (QA 2026-12-08,
-/// T1-06): only a service added in execution or closure keeps the signature.
 pub(crate) const KEEP_SIGNATURE_PHASE: &str = "order_keep_signature_phase";
 
-/// The refusal of `keep_signature` outside execution and closure
-/// ([`TermsBefore::allows_keep_signature_on_add`]).
 pub(crate) fn keep_signature_phase_refusal() -> axum::response::Response {
     (
         StatusCode::CONFLICT,
@@ -77,17 +32,11 @@ pub(crate) fn keep_signature_phase_refusal() -> axum::response::Response {
         .into_response()
 }
 
-/// The order before a staff edit, read under its row lock.
 pub(crate) struct TermsBefore {
     terms: Value,
     signed_patient: bool,
     signed_agency: bool,
     signed_terms: Option<Value>,
-    /// What counts as signed when the signature has no recorded version (an
-    /// order signed before the rule): the terms before this change without
-    /// the billing actuals added since the signature — an approved
-    /// interpreter report, a completed visit, an approved amendment never
-    /// were part of what the client signed (QA 2026-11-30 D-5).
     recorded_terms: Value,
     currency: String,
     phase: String,
@@ -98,22 +47,15 @@ impl TermsBefore {
         self.signed_patient
     }
 
-    /// Operational additions that preserve an existing client signature are
-    /// only permitted once the order has entered execution or closure.
     pub(crate) fn allows_keep_signature_on_add(&self) -> bool {
         matches!(self.phase.as_str(), "execution" | "closure")
     }
 }
 
-/// What the edit did to the client's signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TermsChange {
-    /// The terms are the same (also: nothing was written).
     Unchanged,
-    /// The terms changed on an order the client had not signed.
     Changed,
-    /// The terms of a signed order changed with the confirmation: the order
-    /// signatures were reset.
     SignatureReset,
 }
 
@@ -123,7 +65,6 @@ impl TermsChange {
     }
 }
 
-/// Locks the order and reads its terms before an edit. `None`: no such order.
 pub(crate) async fn lock_before(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -166,13 +107,6 @@ pub(crate) async fn lock_before(
     }))
 }
 
-/// `terms` without the lines billing actuals added after the order's
-/// signature (an approved interpreter report, a completed visit, an approved
-/// amendment) and their gross in the total. Staff edits of a signed order
-/// pass through [`settle`] and reset the signature, so a line created after
-/// the signature on a still signed order comes from such actuals; without a
-/// signature time only interpreter-report and amendment lines are known to be
-/// actuals.
 async fn terms_without_actuals(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -244,21 +178,12 @@ fn total_of(terms: Option<&Value>) -> Option<Decimal> {
     amount_of(terms?, "total_gross")
 }
 
-/// How an order line counts towards the order total, by id: billed to the
-/// patient, a basket item (`order_service_total_gross`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LineFlags {
     billable: bool,
     basket: bool,
 }
 
-/// The gross of GMED's own services in a signed version: its lines without
-/// the pass-through costs (durchlaufende Posten), which the contract sum does
-/// not limit (owner 2026-11-17). Counted like its total
-/// (`order_service_total_gross`): lines billed to the patient, basket items
-/// only without a planned line; a line no longer stored counts as planned.
-/// The budget deviation of a signed order counts only these (QA 2026-12-08,
-/// T1-23). `None` without lines or with an unreadable quantity or price.
 fn own_total_of(terms: Option<&Value>, flags: &HashMap<Uuid, LineFlags>) -> Option<Decimal> {
     let lines = terms?.get("lines")?.as_array()?;
     let number = |line: &Value, key: &str| -> Option<Decimal> {
@@ -302,9 +227,6 @@ fn own_total_of(terms: Option<&Value>, flags: &HashMap<Uuid, LineFlags>) -> Opti
     Some(total.normalize())
 }
 
-/// The own-services gross of the signed version: the recorded one, or (an
-/// order signed before the rule) the terms before this change without the
-/// billing actuals.
 async fn signed_own_total(
     conn: &mut PgConnection,
     before: &TermsBefore,
@@ -346,10 +268,6 @@ async fn signed_own_total(
     Ok(own_total_of(Some(terms), &flags))
 }
 
-/// The own-services gross of the order as it stands: `order_service_total_gross`
-/// without the pass-through lines — the services billed to the patient, basket
-/// items only on an order without planned services — so it never exceeds the
-/// new total next to it (QA 2026-12-08, T1-23). `None` without a line.
 async fn current_own_total(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -392,8 +310,6 @@ fn money_label(value: Option<Decimal>, currency: &str) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-/// The refusal of a change of signed terms without the confirmation. The
-/// labels are placeholders of the translated message ("889,15 €").
 fn signed_terms_change_refusal(
     signed_total: Option<Decimal>,
     new_total: Option<Decimal>,
@@ -422,20 +338,13 @@ fn signed_terms_change_refusal(
         .into_response()
 }
 
-/// What differs from the signed version: the totals alone do not say it when
-/// the prepayment, the period or a neutral line swap changed (QA 2026-11-01,
-/// R3-4).
 #[derive(Default)]
 struct TermsDifference {
-    /// `services`, `period`, `prepayment`, `purpose`, `contract`.
     changed: Vec<&'static str>,
     signed_prepayment: Option<Decimal>,
     new_prepayment: Option<Decimal>,
 }
 
-/// jsonb compares numbers by value, like [`matches_signed_terms`]. A key the
-/// signed version does not have (signed before the prepayment rule) is compared
-/// with the terms right before this change.
 async fn terms_difference(
     conn: &mut PgConnection,
     before: &TermsBefore,
@@ -486,10 +395,6 @@ async fn terms_difference(
     })
 }
 
-/// The terms equal the signed version. Only the keys of the terms count: the
-/// version also records when and by which document it was signed, and one
-/// signed before the prepayment rule has no prepayment keys. jsonb compares
-/// numbers by value (1 = 1.00).
 async fn matches_signed_terms(
     conn: &mut PgConnection,
     terms: &Value,
@@ -513,8 +418,6 @@ async fn matches_signed_terms(
     .await
 }
 
-/// Compares the terms after an edit with `before` (same transaction, the
-/// order row still locked). See the module documentation.
 pub(crate) async fn settle(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -536,8 +439,6 @@ pub(crate) async fn settle(
         return Ok(TermsChange::Unchanged);
     }
     let after: Value = row.try_get("terms").unwrap_or(Value::Null);
-    // The edit led back to what the client signed (a line added by actuals was
-    // removed): nothing the signature covers changed (QA 2026-10-31, R3-3).
     if before.signed_patient
         && let Some(signed) = before
             .signed_terms
@@ -550,9 +451,6 @@ pub(crate) async fn settle(
         return Ok(TermsChange::Unchanged);
     }
     let new_total = total_of(Some(&after));
-    // The signed version: recorded at the signature, or (orders signed before
-    // the rule without a record) the terms right before this change without
-    // the billing actuals added since.
     let signed_total =
         total_of(before.signed_terms.as_ref()).or_else(|| total_of(Some(&before.recorded_terms)));
 
@@ -636,10 +534,6 @@ pub(crate) async fn settle(
     Ok(TermsChange::SignatureReset)
 }
 
-/// Preserves the client's and GMED's existing signatures when an operational
-/// service is added in progress without re-signing the whole order. Ensures the
-/// original signed total remains snapshotted in `client_signed_terms` next to
-/// the updated `total_estimated`, and writes a transaction-coupled audit event.
 pub(crate) async fn preserve_signature_for_added_service(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -658,10 +552,6 @@ pub(crate) async fn preserve_signature_for_added_service(
     .await
 }
 
-/// Keeps the order signatures through a billing actual — a basket item
-/// added, changed or removed (client requirement 2026-12-01): a delivered
-/// fact is no change of the terms the client signed. Like
-/// [`preserve_signature_for_added_service`], audited as `action`.
 pub(crate) async fn keep_signature_for_actual(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -715,16 +605,11 @@ pub(crate) async fn keep_signature_for_actual(
     Ok(())
 }
 
-/// Why `settle` stopped the edit.
 pub(crate) enum TermsError {
-    /// A change of signed terms without the confirmation (409); the caller
-    /// returns it and drops its transaction, so nothing is written.
     Refused(axum::response::Response),
     Database(sqlx::Error),
 }
 
-/// The client signature part of an order payload: the version the client
-/// signed and whether changes made since wait for a new signature.
 pub(crate) fn signature_payload(
     signed_patient: bool,
     signed_terms: Option<&Value>,
@@ -738,8 +623,6 @@ pub(crate) fn signature_payload(
         .as_str()
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
         .map(|value| value.with_timezone(&chrono::Utc));
-    // Changes after the last signature: the order was signed once and its
-    // terms were changed since (the change reset the signature).
     let changes_await_signature = !signed_patient
         && signed_terms.is_some()
         && terms_changed_at.is_some_and(|changed| signed_at_time.is_none_or(|at| changed > at));
@@ -781,21 +664,17 @@ mod tests {
         let earlier = chrono::DateTime::parse_from_rfc3339("2026-10-12T09:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        // Signed, nothing changed since.
         assert_eq!(
             signature_payload(true, Some(&signed), None)["changes_await_signature"],
             json!(false)
         );
-        // The change reset the signature.
         let payload = signature_payload(false, Some(&signed), Some(changed));
         assert_eq!(payload["changes_await_signature"], json!(true));
         assert_eq!(payload["signed_total"], json!("889.15"));
-        // A change before the signature (unsigned draft) is not "awaiting".
         assert_eq!(
             signature_payload(false, Some(&signed), Some(earlier))["changes_await_signature"],
             json!(false)
         );
-        // Never signed.
         assert_eq!(
             signature_payload(false, None, Some(changed))["changes_await_signature"],
             json!(false)
@@ -817,8 +696,6 @@ mod tests {
 
     #[test]
     fn own_total_leaves_out_pass_through_lines() {
-        // QA 2026-12-08 T1-23: 1,5 × 133,33 −12,5 % at 19 %, a pass-through
-        // 2.500 and a 0 % line; only GMED's own services count.
         let terms = json!({
             "total_gross": 2808.20,
             "lines": [
@@ -827,7 +704,6 @@ mod tests {
                 {"quantity": "1", "unit_price": "99.99", "vat_rate": "0", "is_cost_passthrough": false}
             ]
         });
-        // 199,995 → 200,00 − 25,00 = 175,00 + 33,25 VAT = 208,25; + 99,99.
         let none = HashMap::new();
         assert_eq!(
             own_total_of(Some(&terms), &none),
@@ -845,8 +721,6 @@ mod tests {
             ),
             None
         );
-        // Like the order total: a basket item beside a planned line and a line
-        // not billed to the patient do not count.
         let (planned, basket, unbilled) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let terms = json!({"lines": [
             {"id": planned.to_string(), "quantity": 1, "unit_price": 100, "vat_rate": 0},
@@ -877,7 +751,6 @@ mod tests {
             ),
         ]);
         assert_eq!(own_total_of(Some(&terms), &flags), Some(Decimal::from(100)));
-        // Without a planned line the basket items are the order.
         let basket_only = json!({"lines": [
             {"id": basket.to_string(), "quantity": 1, "unit_price": 40, "vat_rate": 0}
         ]});

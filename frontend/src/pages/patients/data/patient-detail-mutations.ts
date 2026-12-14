@@ -62,10 +62,6 @@ export async function createPatientWorkflowChecklistItem(
   });
 }
 
-/**
- * Released invoices are addressed to this relative (§ 14 UStG, GoBD): the
- * relation can be edited but not deleted or linked to another person.
- */
 export function relationMutationError(error: unknown): unknown {
   const code =
     error && typeof error === "object" && "code" in error
@@ -79,7 +75,6 @@ export function relationMutationError(error: unknown): unknown {
   );
 }
 
-/** Staff confirm the suggested patient record of an unlinked relation (owner decision 2026-10-28). */
 export function linkPatientRelation(patientId: string, relationId: string, relatedPatientId: string) {
   return apiFetch<RelationItem>(`/patients/${patientId}/relations/${relationId}/link`, {
     method: "POST",

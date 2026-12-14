@@ -1,8 +1,3 @@
-//! Consolidated integration test binary: `leads_suite`.
-//! Groups domain test modules into one executable to avoid linking 130
-//! separate binaries against `gmed_server` while preserving per-test
-//! process isolation under `cargo-nextest`.
-
 mod lead_citizenships_backfill_api;
 mod lead_contact_email_check_api;
 mod lead_documents_render_api;

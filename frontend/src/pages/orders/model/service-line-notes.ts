@@ -1,22 +1,7 @@
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
-// Lines that only carried a technical reference; the reference itself stays
-// on the service line (source appointment / report, catalog link).
 const TECHNICAL_LINE = /^(katalogschlüssel|catalog key|service key)\s*:/i;
 
-/**
- * Notes of an automatically created order service line as readable text.
- * Lines written before the notes became readable carry raw IDs, catalog keys
- * and ISO dates ("Automatisch aus abgeschlossenem medizinischem Termin
- * 5f1c… erstellt", "Katalogschlüssel: treatment_organization"): IDs and
- * key-only lines are left out and dates read DD.MM.YYYY. Staff-written notes
- * pass through unchanged apart from that.
- *
- * With a UI language the system lines are also shown in it (QA C3-10): the
- * server writes them in German, because the notes travel to the German order
- * documents; the Russian UI reads them in Russian, and hours read with a
- * decimal comma ("Stunden: 1.5" → "1,5") in both languages.
- */
 export function readableServiceLineNotes(
   notes: string | null | undefined,
   lang?: "de" | "ru",
@@ -33,13 +18,11 @@ export function readableServiceLineNotes(
         .replace(/\s+([.,;:])/g, "$1")
         .trim(),
     )
-    // A line that held only a reference ("Termin: <id>") is empty now.
     .filter((line) => line !== "" && !/^[^:]{1,40}:$/.test(line))
     .map((line) => (lang ? localizeSystemNoteLine(line, lang) : line));
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
-/** A number written with a decimal point as the UI writes it ("1.5" → "1,5"). */
 function decimalComma(value: string): string {
   return value.replace(/^(\d+)\.(\d+)$/, "$1,$2");
 }
@@ -50,8 +33,6 @@ type NoteRule = {
   ru: (match: RegExpMatchArray) => string;
 };
 
-// System lines written by the server (appointments.rs, orders.rs,
-// order_service_groups.rs), the current and the older wording.
 const HEADLINE_RULES: NoteRule[] = [
   {
     pattern: /^Automatisch aus (dem )?abgeschlossene[mn] medizinische[mn] Termin erstellt$/,
@@ -62,7 +43,6 @@ const HEADLINE_RULES: NoteRule[] = [
     ru: () => "Запланированная услуга оказана на завершённом медицинском приёме",
   },
   {
-    // A planned remainder below one unit topped up by the visit (QA T2-07).
     pattern: /^Menge auf 1 ergänzt \(geplant waren ([\d.,]+)\): ein Termin ist eine Einheit$/,
     ru: (match) => `Количество дополнено до 1 (в плане было ${decimalComma(match[1])}): один приём — одна единица`,
   },

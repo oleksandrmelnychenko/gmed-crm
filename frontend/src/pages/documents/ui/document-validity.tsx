@@ -19,12 +19,6 @@ import {
 } from "../model/document-validity";
 import { RenewOutdatedDocumentButton } from "./outdated-document-renewal";
 
-/**
- * The validity of a document (owner 2026-11-15): «Просрочен» (red),
- * «Истекает через N дн.» (amber) or «Действует до DD.MM.YYYY» (neutral).
- * Nothing for a document without a date. `compact`: the short status only,
- * the date in the tooltip (lists).
- */
 export function DocumentValidityChip({
   document,
   compact = false,
@@ -61,10 +55,6 @@ export function DocumentValidityChip({
   );
 }
 
-/**
- * «Продлить срок до …» of a Kostenvoranschlag: a date (today + the usual
- * offer validity), then the quote and the estimate's new version take it.
- */
 function ExtendValidityButton({
   documentId,
   busyId,
@@ -87,7 +77,6 @@ function ExtendValidityButton({
   const label = tx("Продлить срок до …", "Gültigkeit verlängern bis …");
   const valid = Boolean(date) && date >= today;
   return (
-    // The dialog sits in clickable rows: its clicks must not open the row.
     <span className="contents" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
       <Button
         type="button"
@@ -151,12 +140,6 @@ function ExtendValidityButton({
   );
 }
 
-/**
- * What staff do with an expiring or expired document (`validityRenewalKind`):
- * a Kostenvoranschlag «Продлить срок до …» (its quote's date), another
- * document made from a template «Создать новую версию» (the fix-65 path), an
- * uploaded scan «Загрузить новый» (its next version by upload).
- */
 export function DocumentValidityAction({
   document,
   busyId,
@@ -190,8 +173,6 @@ export function DocumentValidityAction({
     );
   }
   if (kind === "new_version") {
-    // The new version is made for a patient's document only (the server's
-    // replace path); the caller passes `onRenew` where that holds.
     if (!onRenew) return null;
     return (
       <RenewOutdatedDocumentButton
@@ -223,7 +204,6 @@ export function DocumentValidityAction({
   );
 }
 
-/** Options of the validity filter, in list order. */
 export function validityFilterOptions(lang: string): Array<{ value: DocumentValidityFilter; label: string }> {
   const de = lang === "de";
   return [

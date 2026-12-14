@@ -16,7 +16,6 @@ export function appointmentRuntimeLocale() {
   return getLang() === "ru" ? "ru-RU" : "de-DE";
 }
 
-/** The weekday and "DD.MM.YYYY" of an appointment day ("Mo., 13.04.2026"). */
 export function formatAppointmentDateLabel(date: string) {
   const day = formatAppDate(date);
   if (!day) return date;
@@ -26,7 +25,6 @@ export function formatAppointmentDateLabel(date: string) {
   return `${weekday}, ${day}`;
 }
 
-/** "DD.MM.YYYY HH:mm" in Berlin time. */
 export function formatAppointmentDateTimeLabel(
   dateTime: string | null | undefined,
 ) {
@@ -40,7 +38,6 @@ export function formatAppointmentSlotLabel(item: {
   time_start: string | null;
   time_end: string | null;
 }) {
-  // A visit over several days: «Di., 01.12.2026 · 20:00 – Mi., 02.12.2026 10:00».
   if (isMultiDayAppointment(item)) {
     return multiDayAppointmentLabel(item, formatAppointmentDateLabel);
   }
@@ -49,11 +46,6 @@ export function formatAppointmentSlotLabel(item: {
     : formatAppointmentDateLabel(item.date);
 }
 
-/**
- * The slot of a visit as shown under one day of a day-by-day list: the whole
- * slot on its first day, on a later day of a visit over several days only
- * its end («до Mi., 02.12.2026 10:00»).
- */
 export function formatAppointmentDaySlotLabel(
   item: {
     date: string;
@@ -73,7 +65,6 @@ export function formatAppointmentDaySlotLabel(
   );
 }
 
-/** Interpreter hours with a decimal comma ("1,5 ч"), like the order lines. */
 export function formatInterpreterHours(value: string | number | null | undefined) {
   const numeric =
     typeof value === "number" ? value : Number(String(value ?? "").trim().replace(",", "."));
@@ -90,7 +81,6 @@ export function formatAppointmentMoneyLabel(
   if (!value) return appointmentRuntimeTranslations().common_not_set;
   const numeric = Number(value);
   if (Number.isNaN(numeric)) return `${value} ${currency}`;
-  // Owner money format in every UI language: "1.234,56 €".
   try {
     return formatMoneyAmount(numeric, currency || "EUR");
   } catch {
@@ -98,11 +88,6 @@ export function formatAppointmentMoneyLabel(
   }
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useAppointmentFormatters()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const APPOINTMENT_FORMATTER_LANGUAGE_HELPERS = {
   appointmentRuntimeLocale,
   formatAppointmentDateLabel,

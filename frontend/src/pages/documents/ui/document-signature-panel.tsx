@@ -37,8 +37,6 @@ const initialSigners = (policy: SignerPolicy | "conflict" = "flexible") =>
       ? [emptySigner("payer"), emptySigner("agency")]
     : [emptySigner("client"), emptySigner("agency")];
 
-/** Suggested signers that fit a policy: every recorded legal representative
- * of a minor, the patient, the Kostenübernehmer or the agency representatives. */
 export function signersForPolicy(suggested: Signer[] | undefined, policy: SignerPolicy | "conflict" = "flexible") {
   const list = suggested ?? [];
   const patientSide = list.filter(signer => signer.role === "client");
@@ -53,7 +51,6 @@ export function signersForPolicy(suggested: Signer[] | undefined, policy: Signer
   return list.length > 0 ? list : initialSigners(policy);
 }
 
-/** Suggestions of the document first, then those of the package, once per address. */
 function mergeSuggestions(...groups: (Signer[] | undefined)[]) {
   const seen = new Set<string>();
   return groups.flatMap(group => group ?? []).filter(signer => {
@@ -116,8 +113,6 @@ const ineligibleMessages: Record<string, [string, string]> = {
     "Dies ist ein Informationsdokument: Es wird nicht unterschrieben. Es geht automatisch als Anlage zur Kenntnisnahme mit dem Vertrag, dem Auftrag oder der Einwilligung mit – senden Sie diese zur Unterschrift.",
   ],
   electronic_form_excluded: ["Для этого документа закон исключает электронную форму — нужна подпись на бумаге.", "Für dieses Dokument ist die elektronische Form gesetzlich ausgeschlossen – Unterschrift auf Papier erforderlich."],
-  // The consent form: with an electronic signature nobody can tick its boxes, so it needs the
-  // patient's own choice from the cabinet (2026-10-12); paper stays possible.
   consent_choice_missing: [
     "В документе нет выбора согласий. Выберите их в кабинете или за клиента в анкете («Заполнить анкету за клиента»), затем создайте документ заново — или используйте бумажную подпись.",
     "Das Dokument enthält keine Auswahl der Einwilligungen. Lassen Sie sie im Kundenkabinett treffen oder tragen Sie sie im Kundenformular für den Kunden ein und erstellen Sie das Dokument neu – oder nutzen Sie die Unterschrift auf Papier.",
@@ -126,7 +121,6 @@ const ineligibleMessages: Record<string, [string, string]> = {
     "Выбор согласий изменился после создания документа (пациентом или исправлением сотрудника) — создайте документ заново или используйте бумажную подпись.",
     "Die Auswahl der Einwilligungen hat sich nach dem Erstellen des Dokuments geändert (durch den Patienten oder eine Korrektur der Mitarbeitenden) – erstellen Sie das Dokument neu oder nutzen Sie die Unterschrift auf Papier.",
   ],
-  // A choice without the three consents the service runs on (QA 2026-10-12, A2-02).
   consent_choice_incomplete: [
     "В сохранённом выборе нет трёх обязательных согласий — такую форму электронно не подписывают. Попросите выбрать заново в кабинете или используйте бумажную подпись.",
     "In der gespeicherten Auswahl fehlen die drei erforderlichen Einwilligungen – so wird das Formular nicht elektronisch unterschrieben. Bitten Sie um eine neue Auswahl im Kundenkabinett oder nutzen Sie die Unterschrift auf Papier.",
@@ -146,8 +140,6 @@ const pageRange = (start: number | null, count: number | null, tx: (ru: string, 
 
 export type PackagePreviewSelection = { documents: { id: string; title: string }[]; attachments: { id: string; title: string }[] };
 
-/** The documents a request covers, in bundle order with their pages, and its
- * read-only attachments. Documents the viewer may not open stay anonymous. */
 const OPEN_LINK = "min-w-0 max-w-full wrap-anywhere rounded-sm text-left underline decoration-border underline-offset-2 hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export function SignatureRequestMembers({ request, documentId, onPreview }: { request: SignatureRequest; documentId: string; onPreview?: (id: string, kind: "signing" | "review") => void }) {
@@ -207,11 +199,9 @@ type SignaturePanelProps = {
   previewedDocumentIds?: string[];
   expanded?: boolean;
   previewReady?: boolean;
-  /** The outdated version this document replaces: its last request's recipients are suggested. */
   prefillSignersFrom?: string;
 };
 
-/** The recipients of a document's most recent signature request, without the frames of that PDF. */
 export function previousRequestSigners(state: Pick<SignatureState, "requests"> | null | undefined): Signer[] {
   const last = state?.requests[0];
   return (last?.signers ?? []).map(({ first_name, last_name, email, role }) => ({ first_name, last_name, email, role }));
@@ -238,7 +228,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const [forbidden, setForbidden] = useState(false);
   const [revision, setRevision] = useState(0);
   const [awaitingState, setAwaitingState] = useState(false);
-  // HTTP 202 reserves an ID. Only Skribble's later status confirms acceptance.
   const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
   const submittedRequest = state?.requests.find(request => request.id === submittedRequestId);
   const waitingForRequest = Boolean(submittedRequestId && !submittedRequest);
@@ -246,8 +235,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const submittedCardRef = useRef<HTMLElement>(null);
   const [refreshCheck, setRefreshCheck] = useState<{ id: string; before?: string } | null>(null);
   const [paperSigned, setPaperSigned] = useState(false);
-  // The lead's known patient-side people, offered when staff add a legal
-  // representative by hand (QA 2026-10-25, F-F6).
   const [representativeSigners, setRepresentativeSigners] = useState<Signer[]>([]);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [pendingReasonAction, setPendingReasonAction] = useState<PendingReasonAction | null>(null);
@@ -262,14 +249,15 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const initialized = useRef(false);
   const signersTouched = useRef(false);
   const appliedPolicy = useRef<string>("");
-  // The suggested package is not a change by staff; only edits to it are.
   const [suggestedSelection, setSuggestedSelection] = useState(() => JSON.stringify(emptyPackageSelection(documentId)));
   const selectionRef = useRef(selection);
   useEffect(() => { selectionRef.current = selection; }, [selection]);
   useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
   useEffect(() => { onSentRef.current = onSent; }, [onSent]);
   useEffect(() => { onStateChangeRef.current = onStateChange; }, [onStateChange]);
-  const selectedSigners = signers.filter((_, index) => !excludedSigners.includes(index));
+  const excludedSignerSet = new Set(excludedSigners);
+  const editingSignerSet = new Set(editingSigners);
+  const selectedSigners = signers.filter((_, index) => !excludedSignerSet.has(index));
   const dirty = confirmed || excludedSigners.length > 0 || JSON.stringify(signers) !== JSON.stringify(baseline) || JSON.stringify(selection) !== suggestedSelection;
   useLayoutEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
@@ -297,13 +285,10 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     }
   }, [actionError, error, waitingForRequest, submittedStatus, submittedError, submittedTestMode, signerIssue]);
   const resolved = resolvePackage(candidates, selection);
-  // The document's own rules come from its signature state; added documents
-  // bring theirs from the candidate list.
   const others = resolved.selected.filter(document => document.id !== documentId);
   const policy = combinedSignerPolicy([state?.signer_policy ?? "flexible", ...others.map(document => document.signer_policy)]);
   const minimumLevel = packageMinimumLevel([state?.minimum_level ?? "QES", ...others.map(document => document.minimum_level)]);
 
-  // The workspace previews every PDF that will be sent, in sending order.
   const titleOf = (id: string) => candidates?.documents.find(document => document.id === id)?.title
     ?? candidates?.attachments.find(attachment => attachment.id === id)?.title ?? "";
   const previewKey = JSON.stringify([selection.documentIds, resolved.attachmentIds, Boolean(candidates)]);
@@ -314,7 +299,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
       documents: documentIds.map(id => ({ id, title: titleOf(id) })),
       attachments: attachmentIds.map(id => ({ id, title: titleOf(id) })),
     });
-    // titleOf reads the same candidates that previewKey tracks.
   }, [previewKey, onPackageSelectionChange]);
 
   useEffect(() => {
@@ -351,7 +335,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     return () => { cancelled = true; clearTimeout(timer); };
   }, [documentId, open, revision, submittedRequestId]);
 
-  // Candidates of the same patient or lead, with the suggested package.
   useEffect(() => {
     if (!composing) return;
     let cancelled = false;
@@ -366,7 +349,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
         const suggested = { ...emptyPackageSelection(documentId, next.suggested_language), documentIds: [documentId, ...preset],
           ...(paperSignedDocumentIds?.length ? { paperSignedDocumentIds } : {}) };
         setSuggestedSelection(JSON.stringify(suggested));
-        // A reload after an action keeps the staff's choice while it is still possible.
         const stillPossible = current.documentIds.every(id => next.documents.some(document => document.id === id && !document.ineligible_reason));
         if (current.documentIds.length > 1 && stillPossible) return;
         if (JSON.stringify(current) !== JSON.stringify(suggested)) setConfirmed(false);
@@ -382,13 +364,10 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     let cancelled = false;
     fetchLeadRepresentativeSigners(representativeLeadId)
       .then(next => { if (!cancelled) setRepresentativeSigners(next); })
-      // Only a convenience: without it the row is filled by hand.
       .catch(() => { if (!cancelled) setRepresentativeSigners([]); });
     return () => { cancelled = true; };
   }, [representativeLeadId]);
 
-  // A package with a contract needs the agency too; consents only the patient
-  // side. Suggestions follow the package until staff edit the signers.
   const documentSuggestions = state?.suggested_signers;
   useEffect(() => {
     if (!candidates || signersTouched.current || policy === appliedPolicy.current) return;
@@ -397,16 +376,12 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     setSigners(next); setBaseline(next); setExcludedSigners([]); setEditingSigners([]);
   }, [candidates, policy, documentSuggestions]);
 
-  // A new version of an outdated document goes to the people the previous
-  // version was sent to (owner request 2026-11-15). Only a suggestion: staff
-  // still check the list and press «Отправить» themselves; nothing is sent here.
   const prefillRequested = useRef(false);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     if (!prefillSignersFrom || !state || prefillRequested.current) return;
     prefillRequested.current = true;
-    // The new version's own requests come first.
     if (state.requests.length > 0) return;
     const signerPolicy = state.signer_policy;
     fetchSignatureState(prefillSignersFrom)
@@ -417,11 +392,9 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
         signersTouched.current = true;
         setSigners(next); setBaseline(next); setExcludedSigners([]); setEditingSigners([]);
       })
-      // Only a convenience: without it the server's suggestions stay.
       .catch(() => undefined);
   }, [prefillSignersFrom, state]);
 
-  // The parent keys the component by document ID: draft recipients cannot cross documents.
   if (forbidden) return expanded ? <p role="alert" className="text-sm text-destructive">{tx("Недостаточно прав для электронного подписания этого документа.", "Keine Berechtigung für die elektronische Signatur dieses Dokuments.")}</p> : null;
   async function run(action: () => Promise<unknown>, refresh = true) {
     if (busyRef.current) return;
@@ -430,7 +403,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     try { await action(); }
     catch (reason) {
       const body = reason instanceof ApiRequestError ? reason.body as ({ error?: string; code?: string; statute?: string; minimum_level?: string; rejected?: boolean; countries_label?: string } | null | undefined) : null;
-      // A lead gate (risk assessment, sanctions, blocked country) names its reason.
       setActionError(signatureErrorText(body?.error ?? body?.code, tx, {
         statute: body?.statute,
         minimum_level: body?.minimum_level,
@@ -439,8 +411,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
       }));
     }
     finally {
-      // A successful POST or an ambiguous timeout must be reconciled before
-      // another mutation. Stale cached state must never re-enable sending.
       if (refresh) { setAwaitingState(true); setRevision(value => value + 1); }
       busyRef.current = false; setBusy(false);
     }
@@ -448,7 +418,8 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const mutationDisabled = busy || awaitingState || error || waitingForRequest;
   const policyError = signerPolicyError(policy, selectedSigners);
   const previewIds = [...selection.documentIds, ...resolved.attachmentIds];
-  const allPreviewed = previewReady && previewIds.every(id => previewedDocumentIds.includes(id));
+  const previewedDocumentIdSet = new Set(previewedDocumentIds);
+  const allPreviewed = previewReady && previewIds.every(id => previewedDocumentIdSet.has(id));
   const levelOk = !(minimumLevel === "QES" && selection.level === "AES");
   const touchSigners = () => { signersTouched.current = true; setConfirmed(false); setActionError(null); };
   const updateSigner = (index: number, patch: Partial<Signer>) => {
@@ -470,7 +441,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     touchSigners();
     setClientPickerOpen(false);
     setSigners(current => [...current, person ? { ...person, role } : emptySigner(role)]);
-    // A known person with a valid address needs no edit; the row opens by itself otherwise.
     if (!person) setEditingSigners(current => [...current, signers.length]);
   };
   const knownClients = knownClientSigners([state?.suggested_signers, candidates?.suggested_signers, representativeSigners], signers);
@@ -687,8 +657,8 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                 {policy === "payer_and_agency" || policy === "payer_package" ? <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{tx("Заявление о принятии расходов подписывает плательщик в своём поле подписи, затем GMED.", "Die Kostenübernahmeerklärung unterschreibt die zahlende Person in ihrem eigenen Unterschriftsfeld, danach GMED.")}</span></div> : null}
                 {policy === "both_parties" && isPackage ? <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{tx("Сторона пациента получит одно приглашение со всеми документами и подпишет первой; GMED получит пакет после неё.", "Die Patientenseite erhält eine Einladung mit allen Dokumenten und unterschreibt zuerst; GMED erhält das Paket danach.")}</span></div> : null}
                 {signers.map((signer, index) => {
-                  const selected = !excludedSigners.includes(index);
-                  const editing = selected && (!validSigners([signer]) || editingSigners.includes(index));
+                  const selected = !excludedSignerSet.has(index);
+                  const editing = selected && (!validSigners([signer]) || editingSignerSet.has(index));
                   const name = `${signer.first_name} ${signer.last_name}`.trim() || `${tx("Подписант", "Unterzeichnende Person")} ${index + 1}`;
                   return <div key={index} className={`min-w-0 rounded-lg border p-3 ${selected ? "border-[var(--brand)]/40 bg-card" : "border-border/70 bg-muted/20"}`}>
                     <div className="flex min-w-0 items-start gap-2">
@@ -736,9 +706,10 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
               <label className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-amber-50/60 px-3.5 py-3 text-xs leading-5 dark:border-amber-800 dark:bg-amber-950/30"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" /><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--brand)]" /><span>{isPackage ? tx("Я проверил все PDF пакета, порядок документов и адреса. Отправить пакет выбранным подписантам через Skribble.", "Ich habe alle PDFs des Pakets, ihre Reihenfolge und die Adressen geprüft. Dieses Paket über Skribble versenden.") : tx("Я проверил сохранённый PDF и адреса. Отправить этот документ выбранным подписантам через Skribble.", "Ich habe die gespeicherte PDF und die Adressen geprüft. Dieses Dokument über Skribble an die ausgewählten Personen senden.")}</span></label>
               <div className="mt-3 flex justify-end">
                 <Button type="button" className="h-9 rounded-lg" disabled={!canSend} onClick={() => void run(async () => {
+                  const selectedDocumentIdSet = new Set(selection.documentIds);
                   const created = await createSignaturePackage({
                     document_ids: selection.documentIds, signers: selectedSigners, attachment_ids: resolved.attachmentIds,
-                    paper_signed_document_ids: selection.paperSignedDocumentIds?.filter(id => selection.documentIds.includes(id)),
+                    paper_signed_document_ids: selection.paperSignedDocumentIds?.filter(id => selectedDocumentIdSet.has(id)),
                     level: selection.level, expires_at: expiryInstant(selection.expiresOn), message: selection.message, language: selection.language,
                   });
                   setSubmittedRequestId(created.id);

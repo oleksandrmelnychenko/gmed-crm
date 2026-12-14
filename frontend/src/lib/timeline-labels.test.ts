@@ -92,7 +92,6 @@ describe("timeline labels", () => {
     expect(localizeTimelineTitle("Consent: custom_type", lc)).toBe(
       "Согласие: Custom Type",
     );
-    // Without a translation the server title stays readable.
     expect(localizeTimelineTitle("Privacy request approved", lc)).toBe(
       "Privacy request approved",
     );
@@ -129,7 +128,6 @@ describe("timeline labels", () => {
     expect(localizeTimelineTitle("Profile updated: some_new_field", lr)).toBe(
       "Профиль изменён: Some New Field",
     );
-    // A profile save audited before the field names were kept (legacy row).
     expect(localizeTimelineTitle("Profile updated:", lr)).toBe("Профиль изменён");
   });
 
@@ -151,7 +149,6 @@ describe("timeline labels", () => {
     );
   });
 
-  // QA 2026-11-13 F-B8: the lead's consents carried over at conversion.
   it("names the lead's consents in the UI language", () => {
     const ru = translateCatalog("ru").uiText;
     const lr = (key: string) => ru[key] ?? key;
@@ -168,9 +165,6 @@ describe("timeline labels", () => {
     );
   });
 
-  // QA 2026-10-12 B-26b: every code the patient timeline receives reads in
-  // the UI language — statuses, the German clinical titles, relation types,
-  // privacy request types, invoice types and the document visibility.
   for (const lang of ["ru", "de"] as const) {
     const catalog = translateCatalog(lang).uiText;
     const lx = (key: string) => catalog[key] ?? key;
@@ -207,7 +201,6 @@ describe("timeline labels", () => {
       expect(localizeTimelineStatus("recorded", lx)).toBe(expected.recorded);
       expect(localizeTimelineStatus("delivered", lx)).toBe(expected.delivered);
       expect(localizeTimelineStatus("accepted", lx)).toBe(expected.accepted);
-      // Statuses the card's general labels name fall back to them.
       expect(localizeTimelineStatus("completed", lx)).toBe("");
       expect(localizeTimelineTitle("Diagnosen aktualisiert", lx)).toBe(expected.diagnoses);
       expect(localizeTimelineItemCategory("relation", "relation", lx)).toBe(expected.relation);
@@ -215,7 +208,6 @@ describe("timeline labels", () => {
       expect(localizeTimelineSource("CEO Muster · erasure", lx)).toBe(expected.erasure);
       expect(localizeTimelineItemCategory("invoice", "advance", lx)).toBe(expected.advance);
       expect(localizeTimelineItemCategory("appointment", "medical", lx)).toBe(expected.medical);
-      // "medical" of a document is its category, not an appointment type.
       expect(localizeTimelineItemCategory("document", "medical", lx)).not.toBe(expected.medical);
       expect(localizeTimelineSource("patient_visible", lx)).toBe(expected.visible);
       expect(

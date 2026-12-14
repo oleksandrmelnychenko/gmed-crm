@@ -1,9 +1,4 @@
-/**
- * Texts of internal notes and re-billing waivers (owner 2026-10-12).
- * Merged into `uiText`; every key exists in German and Russian.
- */
 export const billingUiDe = {
-  // Server refusals (lib/billing-api-errors.ts)
   "api_billing_internal_note_too_long": "Die interne Notiz darf höchstens 4000 Zeichen haben.",
   "api_billing_rebilling_waiver_reason_required": "Bitte einen Grund mit 3 bis 1000 Zeichen angeben.",
   "api_billing_rebilling_waiver_nothing_to_waive":
@@ -15,7 +10,6 @@ export const billingUiDe = {
     "Die Abrechnung des Auftrags ist abgeschlossen; die Ausnahme bleibt bestehen.",
   "api_billing_credit_note_rebilled":
     "Eine spätere Rechnung berechnet diese Positionen erneut. Bitte zuerst diese Rechnung stornieren oder korrigieren.",
-  // Invoices and correction documents name GMED's tax registration (QA D2-09).
   "api_billing_issuer_tax_registration_missing":
     "Ausstellung nicht möglich: Steuernummer und USt-IdNr. der GMED fehlen. Bitte in den Systemeinstellungen eintragen lassen; es wurde nichts gebucht.",
   "api_billing_invoice_bills_cancelled_service":

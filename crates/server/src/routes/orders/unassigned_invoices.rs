@@ -1,8 +1,3 @@
-//! Correcting and cancelling supplier invoices without an order: company
-//! costs and patient costs not assigned to an order yet (owner decision
-//! 2026-09-28, status audit Q12). Finance roles only (CEO, billing). Each
-//! change is audited in its own transaction.
-
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
 use axum::{
     Json, Router,
@@ -17,8 +12,6 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-/// Whether the invoice's patient is closed to the caller: an explicit deny
-/// rule, or no active assignment for an assignment-scoped role.
 async fn patient_hidden(
     state: &AppState,
     auth: &AuthUser,
@@ -49,7 +42,6 @@ pub(super) fn router() -> Router<AppState> {
         .route("/external-invoices/{invoice_id}/cancel", post(cancel))
 }
 
-/// Omitted fields keep their value.
 #[derive(Deserialize)]
 struct UpdateRequest {
     supplier_name: Option<String>,
@@ -64,7 +56,6 @@ struct UpdateRequest {
     amount_gross: Option<f64>,
     currency: Option<String>,
     notes: Option<String>,
-    /// `updated_at` the client edited; a concurrent change answers 409.
     expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -73,9 +64,6 @@ struct CancelRequest {
     reason: Option<String>,
 }
 
-/// An invoice without an order stays correctable until it is paid: no
-/// payment by GMED or the patient, not cancelled. Company invoices are
-/// approved for payment on import, so approval alone does not freeze them.
 fn editable(status: &str, paid_by: &str, company_paid: rust_decimal::Decimal) -> bool {
     matches!(status, "expected" | "received" | "approved" | "overdue")
         && paid_by == "unpaid"
@@ -230,9 +218,6 @@ async fn update(
         Ok(None) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed(error, "lock"),
     };
-    // The invoice's patient under the same view rules as the card, inside
-    // the lock (security review F-199): a denied patient's invoice is not
-    // there for this caller.
     match patient_hidden(&state, &auth, &current).await {
         Ok(false) => {}
         Ok(true) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
@@ -410,9 +395,6 @@ async fn cancel(
         Ok(None) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed(error, "lock"),
     };
-    // The invoice's patient under the same view rules as the card, inside
-    // the lock (security review F-199): a denied patient's invoice is not
-    // there for this caller.
     match patient_hidden(&state, &auth, &current).await {
         Ok(false) => {}
         Ok(true) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),

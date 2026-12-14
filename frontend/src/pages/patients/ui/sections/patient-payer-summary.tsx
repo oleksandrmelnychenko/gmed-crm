@@ -50,9 +50,6 @@ export type PatientPayerSummaryState =
 
 const TEST_ID = "patient-payer-summary";
 
-// The look of the profile cards (`ProfileSummaryCard`, `ProfileSummaryLine`
-// in patient-profile-section.tsx), without the edit affordance: the card is
-// read-only.
 function SummaryCard({
   title,
   state,
@@ -143,8 +140,6 @@ function OpenLeadLink({ leadId, onOpenLead, tx }: { leadId: string; onOpenLead: 
   );
 }
 
-// A long label wraps on a phone instead of widening the card (the wizard's
-// identification block does the same).
 const IDENTIFICATION_LABEL_CLASS = "h-auto min-h-6 max-w-full shrink justify-start text-left leading-4 whitespace-normal";
 
 function LoadedCard({
@@ -160,10 +155,8 @@ function LoadedCard({
 }) {
   const tx: Tx = (ru, de) => (lang === "de" ? de : ru);
   const { declaration, contracting_party: party, invoice_recipient: recipient, identification, source, open_request: openRequest } = summary;
-  // A third-party row of before that names one of the minor's parents reads as a paying parent.
   const parentOfBefore = legacyPayingParent(summary);
   const thirdParty = isThirdPartyPayer(declaration) && !parentOfBefore ? declaration : null;
-  // A paying parent: name, address and contact, none of a third party's consents.
   const representative = declaration && (isRepresentativePayer(declaration) || parentOfBefore) ? declaration : null;
   const partyParent = payingParentOfParty(summary);
   const addressWarning = recipient ? missingAddressWarning(recipient, tx) : null;
@@ -332,9 +325,6 @@ function LoadedCard({
       ) : null}
       {identification ? (
         <div className="bg-muted/40" data-testid={`${TEST_ID}-identification`}>
-          {/* The § 12 GwG route (QES plus a payment from the person's own
-              account) is a check of its own, next to the identity document
-              ticked in the legal status (QA B-17, 2026-10-11). */}
           <GroupHeading>{tx(
             "Идентификация по GwG: КЭП и платёж с собственного счёта",
             "GwG-Identifizierung: QES und Zahlung vom eigenen Konto",
@@ -380,11 +370,6 @@ function LoadedCard({
   );
 }
 
-/**
- * The card for a known state: a skeleton while loading, nothing when the
- * role may not see the patient's finances (403), a retry on any other
- * failure, the six line groups once loaded.
- */
 export function PatientPayerSummaryCardView({
   state,
   lang,
@@ -433,12 +418,6 @@ export function PatientPayerSummaryCardView({
   );
 }
 
-/**
- * "Плательщик" in the profile tab: loads `GET /patients/{id}/payer-summary`
- * on mount and again whenever `reloadKey` (the page's patient detail)
- * changes. The link to the request needs `leads.view`; the server decides
- * everything else (a 403 hides the card without an error).
- */
 export function PatientPayerSummaryCard({
   patientId,
   staffGo,

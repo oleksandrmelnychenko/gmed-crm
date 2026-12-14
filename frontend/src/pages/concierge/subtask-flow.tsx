@@ -52,15 +52,10 @@ const copy = {
   },
 } as const;
 
-/** Checklist steps of a task that are not ticked yet. */
 export function openChecklistCount(task: Pick<ConciergeTask, "checklist_total" | "checklist_completed">) {
   return Math.max(0, (task.checklist_total ?? 0) - (task.checklist_completed ?? 0));
 }
 
-/**
- * Completing a task with unticked checklist steps is confirmed first
- * (concierge QA A F8 / B S3-3); the server allows it either way.
- */
 export function needsOpenChecklistConfirmation(
   task: Pick<ConciergeTask, "status" | "checklist_total" | "checklist_completed">,
   status: string,
@@ -73,7 +68,6 @@ export type OpenChecklistRequest = {
   run: () => Promise<unknown> | unknown;
 };
 
-/** Asks before a task with open checklist steps is completed. */
 export function OpenChecklistCompletionDialog({
   request,
   lang,
@@ -83,7 +77,6 @@ export function OpenChecklistCompletionDialog({
   request: OpenChecklistRequest | null;
   lang: Lang;
   onDone: () => void;
-  /** Runs instead of `onDone` when the person keeps the task open. */
   onCancel?: () => void;
 }) {
   const labels = copy[lang];
@@ -112,18 +105,10 @@ export function OpenChecklistCompletionDialog({
 
 export type ParentCloseAction = "complete" | "cancel" | "archive";
 
-/** The status a parent's open sub-tasks are closed with, or null. */
 export function subtaskCloseStatus(status: string): "completed" | "cancelled" | null {
   return status === "completed" || status === "cancelled" ? status : null;
 }
 
-/**
- * Closes the open sub-tasks and events below a task (any depth) with the
- * parent's new status, before the parent itself is completed, cancelled or
- * archived. The server applies the review rule per sub-task: only those the
- * actor may close (its creator or a higher role) are closed, the others stay
- * open and are reported as `skipped_count`.
- */
 export async function closeOpenSubtasks(taskId: string, status: "completed" | "cancelled") {
   const result = await apiFetch<{ closed_count: number; skipped_count?: number }>(
     `/concierge-operational-items/${taskId}/close-children`,
@@ -133,7 +118,6 @@ export async function closeOpenSubtasks(taskId: string, status: "completed" | "c
   return result;
 }
 
-/** A notice about sub-tasks the actor was not allowed to close, or null. */
 export function skippedSubtasksNotice(
   result: { skipped_count?: number } | null | undefined,
   lang: Lang,
@@ -146,9 +130,7 @@ export type ParentCloseRequest = {
   task: ConciergeTask;
   openCount: number;
   archive: boolean;
-  /** The parent's new status when it is completed or cancelled. */
   status?: "completed" | "cancelled";
-  /** Runs the parent's change, closing its sub-tasks first when asked. */
   run: (closeChildren: boolean) => Promise<void>;
 };
 
@@ -157,7 +139,6 @@ function parentCloseAction(request: ParentCloseRequest): ParentCloseAction {
   return request.status === "cancelled" ? "cancel" : "complete";
 }
 
-/** Asks what happens to open sub-tasks when their parent is closed. */
 export function ParentCloseChoiceDialog({
   request,
   lang,
@@ -167,7 +148,6 @@ export function ParentCloseChoiceDialog({
   request: ParentCloseRequest | null;
   lang: Lang;
   onDone: () => void;
-  /** Runs instead of `onDone` when the person closes nothing. */
   onCancel?: () => void;
 }) {
   const labels = copy[lang];
@@ -196,11 +176,6 @@ export type ParentCompletionSuggestion = {
   canComplete: boolean;
 };
 
-/**
- * After a sub-task was completed: the parent when it is still open and has no
- * open sub-tasks left, so completing it can be suggested (never done
- * silently).
- */
 export async function completableParentAfterChild(
   child: Pick<ConciergeTask, "parent_task_id">,
   actorId: string | null | undefined,
@@ -223,12 +198,10 @@ export async function completableParentAfterChild(
     }
     return { parent, canComplete: parentCompletionPath(parent, actorId, actorRole) !== null };
   } catch {
-    // The parent may be invisible to the actor; nothing to suggest then.
     return null;
   }
 }
 
-/** Status steps that complete a task for this actor, or null if they cannot. */
 export function parentCompletionPath(
   parent: Pick<ConciergeTask, "status" | "assigned_to" | "assigned_by" | "assigned_by_role" | "can_manage">,
   actorId: string | null | undefined,
@@ -245,7 +218,6 @@ export function parentCompletionPath(
   return afterStart.includes("completed") ? ["in_progress", "completed"] : null;
 }
 
-/** Completes the parent, starting it first when it was never started. */
 export async function completeParentTask(
   parent: ConciergeTask,
   actorId: string | null | undefined,
@@ -264,7 +236,6 @@ export async function completeParentTask(
   return current;
 }
 
-/** Suggests completing a parent whose last open sub-task was just completed. */
 export function ParentCompletionSuggestionDialog({
   suggestion,
   lang,
@@ -289,7 +260,6 @@ export function ParentCompletionSuggestionDialog({
     onDone();
     if (parent && onOpenParent) onOpenParent(parent);
   };
-  // Without a way to open the parent here, completing it is the only action.
   const opensParent = Boolean(onOpenParent);
   return (
     <DirtyDismissConfirmDialog

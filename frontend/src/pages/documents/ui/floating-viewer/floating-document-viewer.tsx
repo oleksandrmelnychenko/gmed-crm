@@ -39,8 +39,6 @@ export function clampFloatingPosition(
   viewport: { width: number; height: number },
   margin = FLOATING_VIEWPORT_MARGIN,
 ): { x: number; y: number } {
-  // Keep the right edge (and Close button) inside the viewport, and keep the
-  // left edge inside whenever the panel fits within the viewport width.
   const maxX = viewport.width - panel.width - margin;
   const minX = Math.min(margin, maxX);
   const x = Math.min(maxX, Math.max(minX, position.x));
@@ -69,10 +67,6 @@ export type FloatingDocumentViewerProps = {
   children: ReactNode;
 };
 
-/**
- * Inner panel rendered inside the body portal (exported separately so unit
- * tests can inspect both docked and floating markup without a browser DOM).
- */
 export function FloatingDocumentViewerPanel({
   title,
   page,
@@ -202,7 +196,7 @@ export function FloatingDocumentViewerPanel({
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
-      // Ignore synthetic events without an active pointer.
+      void 0;
     }
   };
 
@@ -230,7 +224,7 @@ export function FloatingDocumentViewerPanel({
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
       } catch {
-        // Ignore synthetic events without active pointer capture.
+        void 0;
       }
       dragRef.current = null;
     }
@@ -321,16 +315,6 @@ export function FloatingDocumentViewerPanel({
   );
 }
 
-/**
- * The document preview as a movable window over the whole screen (owner
- * 2026-11-30): staff keep a document in view while they work in any page or
- * dialog of the staff app. It lives on the page, above every dialog, and is
- * marked as an auxiliary overlay so a click in it never dismisses the dialog
- * underneath; `data-overlay-floating-window` keeps Escape closing those
- * dialogs while it stays open. On compact/short viewports it docks cleanly
- * inside the safe-area viewport; on desktop the header moves it and the corner
- * resizes it.
- */
 export function FloatingDocumentViewer(props: FloatingDocumentViewerProps) {
   if (typeof document === "undefined") return null;
   return createPortal(<FloatingDocumentViewerPanel {...props} />, document.body);

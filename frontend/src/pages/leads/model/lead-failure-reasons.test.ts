@@ -44,7 +44,6 @@ describe("the failure reason of a lead", () => {
     expect(leadFailureReasonLabel(null, ru)).toBeNull();
     expect(leadFailureReasonLabel(undefined, ru)).toBeNull();
     expect(leadFailureReasonLabel("other", ru)).toBeNull();
-    // QA 2026-11-10: a code of older data is never shown raw.
     expect(leadFailureReasonLabel("insurance_gap", ru)).toBe("Страховка не покрывает услуги");
     expect(leadFailureReasonLabel("insurance_gap", de)).toBe("Versicherung deckt die Leistungen nicht");
     expect(leadFailureReasonLabel("some_unknown_code", ru)).toBe("Другая причина");
@@ -88,7 +87,6 @@ describe("the notes of the lead history (QA 2026-10-12, A3-02)", () => {
     expect(leadLifecycleNoteLabel("archived", "Umzug ins Ausland", de)).toBe("Umzug ins Ausland");
     expect(leadLifecycleNoteLabel("status_change", null, ru)).toBeNull();
     expect(leadLifecycleNoteLabel("status_change", "  ", ru)).toBeNull();
-    // Other entries keep their note as it is.
     expect(leadLifecycleNoteLabel("converted", "Lead converted to patient", ru)).toBe("Создан пациент");
     expect(leadLifecycleNoteLabel("converted", "Lead converted to patient", de)).toBe("Patient angelegt");
     expect(leadLifecycleNoteLabel("converted", "other", ru)).toBe("other");

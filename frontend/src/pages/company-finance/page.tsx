@@ -72,7 +72,6 @@ const initialFilters: CompanyFinancialFilters = {
   search: "",
 };
 
-// "Нужно сверить 1 пациентский баланс / 2 пациентских баланса / 5 пациентских балансов".
 const RECONCILIATION_BALANCE_WORDS = {
   ru: ["пациентский баланс", "пациентских баланса", "пациентских балансов"],
   de: ["Patientensaldo muss abgestimmt werden", "Patientensalden müssen abgestimmt werden"],
@@ -308,7 +307,6 @@ function parseAmount(value: string | null | undefined) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-// One money style app-wide ("1.234,56 €", see lib/money), whatever the UI language.
 function formatMoney(value: string | null | undefined, currency: string, _locale: string) {
   void _locale;
   return formatMoneyAmount(parseAmount(value), currency);
@@ -416,9 +414,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     setReloadToken((current) => current + 1);
   }, loading);
 
-  // The tab badge counts receipts waiting for review before the tab is
-  // opened; the panel (mounted only when open) keeps it current after that
-  // (QA 2026-11-12 C-6). A role without the queue keeps 0.
   useEffect(() => {
     if (activeTab === "concierge-expenses") return;
     let active = true;
@@ -517,8 +512,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
   }
 
   const money = (value: string | null | undefined) => formatMoney(value, currency, locale);
-  // One minus style in every column: "− 1.500,00 €", as the movement and
-  // advance columns already write it (screens QA 2026-11-12, E F19).
   const signedMoney = (value: string | null | undefined) => {
     const amount = parseAmount(value);
     return amount < 0 ? `− ${formatMoneyAmount(-amount, currency)}` : money(value);
@@ -574,7 +567,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     { id: "external_receivable", label: text.externalReceivable, accessor: (row) => parseAmount(row.external_receivable), filterType: "number", sortable: true, width: 150, render: (row) => <span className="money">{money(row.external_receivable)}</span> },
     { id: "manual_balance", label: text.adjustments, accessor: (row) => parseAmount(row.manual_balance), filterType: "number", sortable: true, width: 140, render: (row) => <span className="money">{signedMoney(row.manual_balance)}</span> },
     { id: "prepayment", label: text.advances, accessor: (row) => parseAmount(row.available_prepayment), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.available_prepayment) > 0 ? <span className="money text-sky-700 dark:text-sky-400">− {money(row.available_prepayment)}</span> : <span className="money">{money("0")}</span> },
-    // A balance of overpayments only showed as zero in every column (QA 2026-11-01, R4-7).
     { id: "overpayment", label: text.overpayments, accessor: (row) => parseAmount(row.invoice_cash_credit), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.invoice_cash_credit) > 0 ? <span className="money text-sky-700 dark:text-sky-400">− {money(row.invoice_cash_credit)}</span> : <span className="money">{money("0")}</span> },
     {
       id: "balance",
@@ -619,8 +611,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     },
   ], [money, signedMoney, text]);
 
-  // Invoices to clinics, doctors and other non-patients count in «Расчетная
-  // позиция» and now have their own list (QA 2026-12-08 T5-03).
   const counterpartyColumns = useMemo<ColumnDef<CompanyCounterpartyBalance>[]>(() => [
     {
       id: "counterparty",
@@ -694,7 +684,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     if (documentPreviewBusy.current) return;
     setDocumentError(null);
     const standalonePwa = isStandalonePwa();
-    // Reserve the tab inside the click event, before the authenticated file request.
     const previewWindow = standalonePwa ? null : window.open("", "_blank");
     if (!standalonePwa && !previewWindow) {
       setDocumentError(text.documentPopupBlocked);
@@ -764,8 +753,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     {
       id: "status",
       label: text.status,
-      // An overdue payable reads "overdue" here as on the order and incoming
-      // invoice pages; it outranks a partial payment.
       accessor: (row) =>
         row.liability_kind === "payable" && row.status === "overdue"
           ? "overdue"
@@ -889,7 +876,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       sortable: true,
       width: 210,
       render: (row) => (
-        // The list is portaled, but React events still bubble to the row: keep row clicks out.
         <div className="min-w-0" onClick={(event) => event.stopPropagation()}>
         <NativeComboboxSelect
           className={cn(shellSelectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:min-w-44 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
@@ -904,10 +890,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         </div>
       ),
     },
-    // Net and VAT carry the sign of the movement like the gross (E F19:
-    // a reversal read "84,03 € / 15,97 €" next to "− 100,00 €"); the sign is
-    // the money's direction, so a reversal reads opposite to what it cancels
-    // (QA 2026-12-08 T5-01).
     { id: "net", label: text.net, accessor: (row) => parseAmount(row.amount_net), filterType: "number", sortable: true, width: 130, render: (row) => <span className="money">{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_net)}</span> },
     { id: "vat", label: text.vat, accessor: (row) => parseAmount(row.amount_vat), filterType: "number", sortable: true, width: 120, render: (row) => <span className="money">{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_vat)}</span> },
     { id: "gross", label: text.gross, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 150, render: (row) => <span className={cn("money font-semibold", cashMovementIsInflow(row) ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_gross)}</span> },
@@ -989,7 +971,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
             <SummaryCard label={text.patientReceivables} value={money(summary.patient_receivables_calculated)} tone={parseAmount(summary.patient_receivables_calculated) > 0 ? "negative" : "default"} />
             {parseAmount(summary.payer_receivables_calculated ?? "0") > 0 ? <SummaryCard label={text.payerReceivables} value={money(summary.payer_receivables_calculated ?? "0")} tone="negative" /> : null}
             <SummaryCard label={text.patientCredits} value={money(summary.patient_credits)} tone={parseAmount(summary.patient_credits) > 0 ? "info" : "default"} />
-            {/* Every part of «Расчетная позиция» has a tile, so the tiles add up to it (QA 2026-12-08 T5-03). */}
             {parseAmount(summary.payer_credits ?? "0") > 0 ? <SummaryCard label={text.payerCredits} value={money(summary.payer_credits ?? "0")} tone="info" /> : null}
             {parseAmount(summary.counterparty_receivables_calculated ?? "0") > 0 ? <SummaryCard label={text.counterpartyReceivables} value={money(summary.counterparty_receivables_calculated ?? "0")} tone="negative" /> : null}
             {parseAmount(summary.counterparty_credits ?? "0") > 0 ? <SummaryCard label={text.counterpartyCredits} value={money(summary.counterparty_credits ?? "0")} tone="info" /> : null}
@@ -1183,8 +1164,6 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                 mobileDetailColumnIds={["status", "provider", "amount", "company_paid", "remaining", "order"]}
                 rowActionsWidth={185}
                 rowActions={(row) => {
-                  // Read-only roles open the settlement to look, not to pay.
-                  // An invoice in review is paid only once approved (QA T5-39).
                   const pay = !readOnly && row.liability_kind === "payable" && Number(row.remaining_gross) > 0;
                   return <Button type="button" size="sm" variant={pay ? "default" : "outline"} onClick={(event) => { event.stopPropagation(); setSelectedProviderLiability(row); }}>{pay ? text.recordPayment : text.providerSettlements}</Button>;
                 }}

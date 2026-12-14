@@ -1,10 +1,3 @@
-//! Owner decision 2026-09-29: services whose billing is in force can be
-//! cancelled. An approved line that no released invoice bills is cancelled
-//! with a reason; an invoiced line is cancelled together with a credit note
-//! (finance roles); appointments with an approved interpreter report and
-//! billed concierge services are cancelled with their billing reversed, in
-//! one transaction. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -169,8 +162,6 @@ async fn seed_line(
     .unwrap()
 }
 
-/// An invoice billing `service_id` (100 + 19 % VAT) and a second, unrelated
-/// line (50 + 19 % VAT).
 async fn seed_invoice(
     pool: &PgPool,
     admin_id: Uuid,
@@ -249,7 +240,6 @@ async fn approved_lines_without_released_invoice_are_cancelled_with_a_reason() {
     let delivered = seed_line(&ctx.pool, &case, "Delivered transfer", "delivered", None).await;
     let reason = "Service was not needed after all";
 
-    // Other roles cannot cancel; a reason is required.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -269,7 +259,6 @@ async fn approved_lines_without_released_invoice_are_cancelled_with_a_reason() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The preview tells the dialog that no credit note is needed.
     let (status, preview) = json_request(
         &ctx.app,
         "GET",
@@ -301,7 +290,6 @@ async fn approved_lines_without_released_invoice_are_cancelled_with_a_reason() {
         line_status(&ctx.pool, approved).await,
         ("cancelled".to_string(), Some(reason.to_string()))
     );
-    // Audited in the same transaction: the row is there right after the answer.
     let audited: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM audit_log
            WHERE action = 'cancel_order_service' AND entity_id = $1
@@ -314,7 +302,6 @@ async fn approved_lines_without_released_invoice_are_cancelled_with_a_reason() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Billing (invoices.finance) may cancel too.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -326,7 +313,6 @@ async fn approved_lines_without_released_invoice_are_cancelled_with_a_reason() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["previous_status"], "delivered");
 
-    // Already cancelled: 409.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -338,8 +324,6 @@ async fn approved_lines_without_released_invoice_are_cancelled_with_a_reason() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "order_service_already_cancelled");
 
-    // A line reserved by a draft invoice is refused until the draft is
-    // cancelled; the answer names the draft.
     let drafted = seed_line(&ctx.pool, &case, "Drafted transfer", "approved", None).await;
     let draft_id = seed_invoice(&ctx.pool, ctx.admin_id, &case, drafted, "draft", None).await;
     let (status, body) = json_request(
@@ -411,7 +395,6 @@ async fn invoiced_lines_are_cancelled_with_a_credit_note_by_finance_roles() {
     );
     assert_eq!(preview["can_issue_credit_note"], true);
 
-    // A patient manager cannot issue credit notes.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -423,7 +406,6 @@ async fn invoiced_lines_are_cancelled_with_a_credit_note_by_finance_roles() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "order_service_reversal_requires_finance");
 
-    // Without the confirmation nothing happens; the answer carries the amount.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -456,7 +438,6 @@ async fn invoiced_lines_are_cancelled_with_a_credit_note_by_finance_roles() {
         Uuid::parse_str(credit["credit_note_transaction_id"].as_str().unwrap()).unwrap();
     assert_eq!(line_status(&ctx.pool, line).await.0, "cancelled");
 
-    // Balances, the credited line, the archived PDF and the link to the line.
     let (credited, source, credited_line): (Decimal, Option<Uuid>, Option<i64>) = sqlx::query_as(
         r#"SELECT invoice.credited_amount, credit.source_order_leistung_id,
                   (credit.line_items -> 0 ->> 'invoice_line_index')::BIGINT
@@ -498,7 +479,6 @@ async fn invoiced_lines_are_cancelled_with_a_credit_note_by_finance_roles() {
         1
     );
 
-    // The credit note belongs to the cancellation and is not reversed alone.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -511,9 +491,6 @@ async fn invoiced_lines_are_cancelled_with_a_credit_note_by_finance_roles() {
     assert_eq!(body["code"], "credit_note_of_cancelled_order_service");
 }
 
-/// QA 2026-10-31: a draft only reserves its services. The order cancellation
-/// waits for the draft as a single service does, and a draft that bills a
-/// service cancelled under it (a contract termination) is not released.
 #[tokio::test]
 async fn an_order_on_a_draft_invoice_is_not_cancelled_and_the_draft_bills_no_cancelled_service() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -559,7 +536,6 @@ async fn an_order_on_a_draft_invoice_is_not_cancelled_and_the_draft_bills_no_can
         .unwrap();
     assert_eq!(order_status, "active");
 
-    // A contract termination cancels planned lines without looking at drafts.
     sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
         .bind(planned)
         .execute(&ctx.pool)
@@ -585,7 +561,6 @@ async fn an_order_on_a_draft_invoice_is_not_cancelled_and_the_draft_bills_no_can
             .unwrap();
     assert_eq!((invoice_status.as_str(), number), ("draft", None));
 
-    // Without the draft the order goes.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -674,7 +649,6 @@ async fn appointments_with_an_approved_report_are_cancelled_with_billing_reversa
     let ceo = auth_header_for(ctx.admin_id, "ceo");
     let reason = "Patient did not attend, hours are not charged";
 
-    // Approved line, not invoiced: the patient manager reverses it.
     let (appointment_id, report_id) =
         seed_visit_with_report(&ctx.pool, ctx.admin_id, &case, &tag, "08:00").await;
     let line = seed_line(
@@ -721,8 +695,6 @@ async fn appointments_with_an_approved_report_are_cancelled_with_billing_reversa
     .unwrap();
     assert_eq!(origin, "appointment_cancellation");
 
-    // Invoiced line: the patient manager is refused (credit note), the CEO
-    // cancels with a credit note; everything or nothing is written.
     let (appointment_id, report_id) =
         seed_visit_with_report(&ctx.pool, ctx.admin_id, &case, &format!("{tag}-2"), "10:00").await;
     let line = seed_line(
@@ -763,8 +735,6 @@ async fn appointments_with_an_approved_report_are_cancelled_with_billing_reversa
     assert_eq!(credit["invoice_id"], invoice_id.to_string());
     assert_eq!(line_status(&ctx.pool, line).await.0, "cancelled");
 
-    // Approved report without a line yet: the billing is reversed on the
-    // report and the billing sync never bills it afterwards.
     let (appointment_id, report_id) =
         seed_visit_with_report(&ctx.pool, ctx.admin_id, &case, &format!("{tag}-3"), "12:00").await;
     let (status, body) = cancel_appointment(&ctx.app, &pm, appointment_id, Some(reason)).await;
@@ -857,7 +827,6 @@ async fn billed_concierge_services_are_cancelled_with_billing_reversal() {
     )
     .await;
 
-    // The ordinary cancellation still answers 409 with the hint.
     let (status, body) = json_request(
         &ctx.app,
         "POST",
@@ -868,7 +837,6 @@ async fn billed_concierge_services_are_cancelled_with_billing_reversal() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // The options list the patient's service line with its credit note.
     let (status, options) = json_request(
         &ctx.app,
         "GET",
@@ -951,7 +919,6 @@ async fn billed_concierge_services_are_cancelled_with_billing_reversal() {
         1
     );
 
-    // Reopening the service starts a new billing cycle.
     let (task_id, updated_at): (Uuid, String) = sqlx::query_as(
         r#"SELECT id, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
            FROM tasks WHERE id = concierge_service_canonical_task_id($1)"#,
@@ -971,8 +938,6 @@ async fn billed_concierge_services_are_cancelled_with_billing_reversal() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(service_state(&ctx.pool, service_id).await.1, "draft");
 
-    // A service billed outside GMED: the patient manager reverses its
-    // billing state without an order line.
     let outside = create_billed_service(&ctx, &case, "Hotel booking").await;
     let (status, body) = json_request(
         &ctx.app,
@@ -986,7 +951,6 @@ async fn billed_concierge_services_are_cancelled_with_billing_reversal() {
     assert_eq!(body["billing_status"], "reversed");
     assert!(body["billing_reversal_order_leistung_id"].is_null());
 
-    // Not billed: the ordinary cancellation applies.
     let (status, body) = json_request(
         &ctx.app,
         "POST",

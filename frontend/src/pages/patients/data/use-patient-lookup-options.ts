@@ -6,7 +6,6 @@ import type { PatientLookupItem } from "../model/detail-tab-types";
 
 type UsePatientLookupOptionsArgs = {
   enabled: boolean;
-  /** Free-text term sent to the server (`?search=`). Debounce/defer before passing. */
   search?: string;
 };
 
@@ -77,8 +76,6 @@ export function usePatientLookupOptions({
   const ready = lookupState.settledKey === requestKey;
 
   return {
-    // Keep the last settled options visible while a new search is loading so the
-    // combobox does not flash empty on every keystroke.
     patientOptions: lookupState.patientOptions,
     patientOptionsLoading: Boolean(requestKey) && !ready,
   };

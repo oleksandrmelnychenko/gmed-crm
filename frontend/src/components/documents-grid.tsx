@@ -49,7 +49,6 @@ import {
 
 type DocumentsGridItem = {
   id: string;
-  /** Specialty subcategory under `medical` (owner 2026-12-13). */
   medical_specialty?: string | null;
   auto_name: string;
   original_filename: string | null;
@@ -57,15 +56,12 @@ type DocumentsGridItem = {
   translation_source_document_id?: string | null;
   version_number: number;
   is_latest_version: boolean;
-  /** `false`: the order or its terms changed after this PDF was made. */
   terms_current?: boolean | null;
-  /** Optional «Gültig bis» and its server status (owner 2026-11-15). */
   valid_until?: string | null;
   validity_status?: DocumentValidityStatus | null;
   validity_days_left?: number | null;
   patient_name: string | null;
   patient_pid: string | null;
-  /** A lead's document has no patient yet: the lead names it. */
   lead_name?: string | null;
   has_active_portal_release?: boolean;
   art: string;
@@ -76,19 +72,15 @@ type DocumentsGridItem = {
   file_size: number | null;
   uploaded_by_name: string | null;
   updated_at: string;
-  /** The date on the document (staff enter it), not the upload. */
   document_date?: string | null;
-  /** Data of the document was taken into the clinical record (client 2026-12-12). */
   clinical_import_applied?: boolean;
   needs_categorization: boolean;
   signed_at?: string | null;
   patient_id?: string | null;
   lead_id?: string | null;
   generated_template_id?: string | null;
-  /** `not_sent` / `sent` / `signed` of a document made to be signed (fix-98). */
   signature_state?: DocumentSignatureState | null;
   signature_sent_at?: string | null;
-  /** The earlier versions the caller may open, newest first (fix-98). */
   previous_versions?: DocumentsGridItem[];
 };
 
@@ -107,15 +99,9 @@ type DocumentsGridLabels = {
   notSet: string;
   unknownUploader: string;
   needsCategorization: string;
-  /** Prefix of a lead's name in the patient column ("Лид", "Anfrage"). */
   lead?: string;
 };
 
-/**
- * The type the lists show for a document: a payer's or representative's
- * upload by its own type, any other by its category (the type when it has
- * none) — the same text as the patient card's documents tab (QA 2026-10-11).
- */
 function documentTypeLabel(
   item: Pick<DocumentsGridItem, "art" | "category">,
   localizeCode: (value: string) => string,
@@ -149,10 +135,8 @@ type DocumentsGridProps = {
   formatDateTime: (value?: string | null) => string;
   paginated?: boolean;
   paginationResetKey?: string;
-  /** Actions of a current version's row, e.g. «Изменить согласия» (fix-98). */
   rowActions?: (item: DocumentsGridItem) => ReactNode;
   rowActionsWidth?: number;
-  /** Documents whose earlier versions start opened. */
   initialExpandedVersions?: readonly string[];
 };
 
@@ -258,8 +242,6 @@ function PaginatedDocumentsTable({
       ),
     [enhancedColumns],
   );
-  // Saved translations follow their source document; only roots are sorted,
-  // filtered and paginated so the tree never splits across pages.
   const tree = useMemo(() => splitTranslationTree(documents), [documents]);
   const visibleRows = useMemo(
     () =>
@@ -273,7 +255,6 @@ function PaginatedDocumentsTable({
       const roots = buildDocumentPage(visibleRows, pageIndex, pageSize);
       return {
         ...roots,
-        // Earlier versions open under their document; the counts stay per document.
         rows: withPreviousVersionRows(
           withTranslationChildren(roots.rows, tree.childrenByParent),
           expandedVersions,
@@ -566,8 +547,6 @@ export function DocumentsGrid({
             {item.patient_name}
           </span>
         ) : item.lead_name ? (
-          // A lead's document: the lead names it until the conversion
-          // (QA 2026-10-11 B-13).
           <span className="block truncate text-xs text-foreground" title={item.lead_name}>
             <span className="text-muted-foreground">{leadLabel ?? "Lead"}:</span>{" "}
             {item.lead_name}
@@ -596,7 +575,6 @@ export function DocumentsGrid({
         ),
     },
     {
-      // Specialty is its own field (owner 2026-12-13).
       id: "medical_specialty",
       label: lang === "de" ? "Fachgebiet" : "Специализация",
       accessor: (item) => (item.medical_specialty ? localizeCode(item.medical_specialty) : ""),
@@ -614,7 +592,6 @@ export function DocumentsGrid({
       accessor: (item) => item.status,
       sortable: true,
       width: 170,
-      // Chips wrap instead of being cut (QA verify2 C S3-6).
       cellClassName: "min-w-0 py-1",
       render: (item) => isPreviousVersionRow(item) ? (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -628,7 +605,6 @@ export function DocumentsGrid({
           >
             {formatStatusLabel(item.status)}
           </Badge>
-          {/* Needs a new version before it is signed (owner 2026-11-15). */}
           {isOutdatedCurrentVersion(item) ? (
             <Badge
               variant="outline"
@@ -639,9 +615,7 @@ export function DocumentsGrid({
               {lang === "de" ? "Veraltet" : "Устарел"}
             </Badge>
           ) : null}
-          {/* Not sent / sent / signed (fix-98); only documents made to be signed. */}
           <DocumentStateChip chip={signatureStateChip(item, lang)} documentId={item.id} />
-          {/* Optional validity date (owner 2026-11-15); nothing without one. */}
           <DocumentValidityChip document={item} compact className="min-w-0" />
         </div>
       ),
@@ -660,9 +634,6 @@ export function DocumentsGrid({
           >
             {formatVisibilityLabel(item.visibility, item.has_active_portal_release, item.status)}
           </Badge>
-          {/* The second badge stays inside the column: a long label
-              («Финансовые данные») is cut with "…" and shown whole on
-              hover instead of running into the next column. */}
           <Badge
             variant="outline"
             title={formatSensitivityLabel(item.data_sensitivity)}

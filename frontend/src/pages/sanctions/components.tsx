@@ -1,7 +1,3 @@
-/**
- * Sanctions screening pieces shared by the lead wizard, the leads list, the
- * admin settings and the CEO review page.
- */
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { ShieldCheck, ShieldMinus, type LucideIcon, Scale, CircleCheck, Info, LoaderCircle, ShieldAlert } from "lucide-react";
 
@@ -35,14 +31,12 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** Fired after a live check found a possible match, so banners reload. */
 const SANCTIONS_CHANGED_EVENT = "gmed:sanctions-changed";
 
 function announceSanctionsChange() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(SANCTIONS_CHANGED_EVENT));
 }
 
-/** A reason dialog for the CEO's decisions (mandatory, at least 10 characters). */
 export function SanctionsReasonDialog({
   open,
   icon = Scale,
@@ -156,10 +150,6 @@ type LiveCheckState =
   | { phase: "done"; key: string; result: LiveCheckResult }
   | { phase: "error"; key: string };
 
-/**
- * Debounced live check of a name. Typing is never blocked; an outdated answer
- * is dropped.
- */
 export function useSanctionsLiveCheck(input: LiveCheckInput | null): LiveCheckState {
   const key = liveCheckKey(input);
   const [state, setState] = useState<LiveCheckState>({ phase: "idle" });
@@ -179,7 +169,6 @@ export function useSanctionsLiveCheck(input: LiveCheckInput | null): LiveCheckSt
         })
         .catch((checkError: unknown) => {
           if (controller.signal.aborted) return;
-          // Read-only roles may not run the check: show nothing.
           const forbidden = (checkError as { status?: number } | null)?.status === 403;
           setState(forbidden ? { phase: "idle" } : { phase: "error", key });
         });
@@ -188,7 +177,6 @@ export function useSanctionsLiveCheck(input: LiveCheckInput | null): LiveCheckSt
       window.clearTimeout(timer);
       controller.abort();
     };
-    // `key` covers every screened field of `input`.
   }, [key]);
 
   return state;
@@ -196,13 +184,6 @@ export function useSanctionsLiveCheck(input: LiveCheckInput | null): LiveCheckSt
 
 type StoredScreening = { key: string; screening: LeadSanctionsStatus["screening"] | null };
 
-/**
- * One line under the name fields of wizard step 1. The check itself stores
- * nothing; for a lead that exists and whose screened data are saved, a
- * possible match shows the stored screening, so the line says what the CEO
- * decided (QA 2026-10-11 N-14, A-39b). `saved` is false while the wizard has
- * unsaved changes.
- */
 export function SanctionsLiveCheckNotice({
   input,
   saved = true,
@@ -217,10 +198,7 @@ export function SanctionsLiveCheckNotice({
   const key = liveCheckKey(input);
   const leadId = input?.lead_id ?? null;
   const possible = state.phase === "done" && state.result.status === "possible_match";
-  // The lead and screened data of the shown result.
   const resultKey = leadId && state.phase === "done" ? `${leadId}|${state.key}` : "";
-  // A result for the current data with nothing pending is about saved data;
-  // remembered, so that a later edit of an unscreened field keeps it.
   const savedNow = Boolean(saved && resultKey && state.phase === "done" && state.key === key);
   const [savedKey, setSavedKey] = useState("");
   const storedKey = possible && resultKey && (savedNow || savedKey === resultKey) ? resultKey : "";
@@ -242,8 +220,6 @@ export function SanctionsLiveCheckNotice({
         if (!cancelled) setStored({ key: storedKey, screening: null });
       })
       .finally(() => {
-        // The status call screened the saved data; the banner reloads after
-        // it, not at the same time.
         if (!cancelled) announceSanctionsChange();
       });
     return () => {
@@ -252,7 +228,6 @@ export function SanctionsLiveCheckNotice({
   }, [storedKey]);
 
   useEffect(() => {
-    // The server screened the lead's saved data with the check; the banner reloads.
     if (possible && leadId && !storedKey) announceSanctionsChange();
   }, [possible, leadId, storedKey]);
 
@@ -272,7 +247,6 @@ export function SanctionsLiveCheckNotice({
         date: state.result.list_version_date ? formatAppDate(state.result.list_version_date) : "—",
       });
     } else if (state.result.status === "possible_match") {
-      // While the stored screening loads, the spinner stays.
       if (!storedKey || stored?.key === storedKey) {
         const match = livePossibleMatch(
           !leadId ? "new_lead" : storedKey ? "saved" : "unsaved",
@@ -310,10 +284,6 @@ export function SanctionsLiveCheckNotice({
   );
 }
 
-/**
- * Sanctions and blocked-country banners of a lead, with the CEO's lift of
- * the country block. Reloads when `refreshKey` changes.
- */
 export function SanctionsLeadBanner({
   leadId,
   refreshKey,
@@ -428,7 +398,6 @@ export function SanctionsLeadBanner({
   );
 }
 
-/** Loads the leads-list flags once per `refreshKey`. */
 export function useLeadSanctionsFlags(enabled: boolean, refreshKey?: unknown) {
   const [flags, setFlags] = useState<Map<string, LeadSanctionsFlag["flag"]>>(() => new Map());
   useEffect(() => {
@@ -447,7 +416,6 @@ export function useLeadSanctionsFlags(enabled: boolean, refreshKey?: unknown) {
   return flags;
 }
 
-/** Badge of a lead in the leads list. */
 export function LeadSanctionsBadge({ flag }: { flag: LeadSanctionsFlag["flag"] | undefined }) {
   const { t } = useLang();
   if (!flag) return null;

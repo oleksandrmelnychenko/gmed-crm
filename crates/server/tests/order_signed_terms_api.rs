@@ -1,10 +1,3 @@
-//! The client's signature of an order covers the terms it was given for (QA
-//! C3-01, 2026-10-12): staff changes of the services or the programme period
-//! of a signed order need an explicit confirmation that resets the signature,
-//! the order keeps the signed version, and an order document made before the
-//! last change of the terms no longer records a signature. Synthetic data only
-//! (Anna Muster, example.com).
-
 use crate::support;
 
 use axum::body::Body;
@@ -53,7 +46,6 @@ async fn json_request(
     )
 }
 
-/// `POST /documents/{id}/paper-signature` with the scan of the signed copy.
 async fn sign_on_paper(app: &axum::Router, document_id: Uuid, bearer: &str) -> (StatusCode, Value) {
     let boundary = format!("----gmed-boundary-{}", Uuid::new_v4().simple());
     let mut body = Vec::new();
@@ -99,7 +91,6 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid) -> Uuid {
     .unwrap()
 }
 
-/// An Einzelauftrag GMED generated for the order, not signed yet.
 async fn seed_order_document(pool: &PgPool, patient_id: Uuid, order_id: Uuid, by: Uuid) -> Uuid {
     let document_id = Uuid::new_v4();
     sqlx::query(
@@ -123,7 +114,6 @@ async fn seed_order_document(pool: &PgPool, patient_id: Uuid, order_id: Uuid, by
     document_id
 }
 
-/// A Kostenübernahmeerklärung GMED generated for the order, not signed yet.
 async fn seed_cost_coverage_document(
     pool: &PgPool,
     patient_id: Uuid,
@@ -186,7 +176,6 @@ async fn create_order_with_interpreter_hours(
     order_id
 }
 
-/// 95,00 € per hour at 19 % VAT, upserted by its client reference.
 async fn add_interpreter_hours(
     app: &axum::Router,
     bearer: &str,
@@ -219,7 +208,6 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     let patient_id = seed_patient(&pool, admin_id).await;
     let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
 
-    // A version generated before the client signed and one signed on paper.
     let stale_unsigned = seed_order_document(&pool, patient_id, order_id, admin_id).await;
     let signed_version = seed_order_document(&pool, patient_id, order_id, admin_id).await;
     let (status, signed) = sign_on_paper(&app, signed_version, &ceo).await;
@@ -238,19 +226,16 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(order["client_signature"]["signed_total"], "339.15");
     assert_eq!(order["client_signature"]["changes_await_signature"], false);
 
-    // Re-sending the signed terms changes nothing and keeps the signature.
     let (status, replay) = add_interpreter_hours(&app, &ceo, order_id, 3.0, false).await;
     assert_eq!(status, StatusCode::OK, "{replay}");
     assert_eq!(replay["signature_reset"], false);
     assert_eq!(order_signatures(&pool, order_id).await, (true, true));
 
-    // 3 h → 4 h without the confirmation: refused, nothing written.
     let (status, refused) = add_interpreter_hours(&app, &ceo, order_id, 4.0, false).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "order_signed_terms_change");
     assert_eq!(refused["signed_total_label"], "339,15 €");
     assert_eq!(refused["new_total_label"], "452,20 €");
-    // The budget deviation counts GMED's own services (QA 2026-12-08 T1-23).
     assert_eq!(refused["signed_own_total"], "339.15");
     assert_eq!(refused["new_own_total"], "452.2");
     let quantity: rust_decimal::Decimal = sqlx::query_scalar(
@@ -263,7 +248,6 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(quantity, rust_decimal::Decimal::from(3));
     assert_eq!(order_signatures(&pool, order_id).await, (true, true));
 
-    // A new service is refused the same way.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -281,7 +265,6 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(refused["error"], "order_signed_terms_change");
     assert_eq!(refused["new_own_total"], "481.95");
 
-    // A pass-through cost raises the total, not GMED's own services (T1-23).
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -301,7 +284,6 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(refused["signed_own_total"], "339.15");
     assert_eq!(refused["new_own_total"], "339.15");
 
-    // Confirmed: the change is saved and the order signatures are reset.
     let (status, changed) = add_interpreter_hours(&app, &ceo, order_id, 4.0, true).await;
     assert_eq!(status, StatusCode::OK, "{changed}");
     assert_eq!(changed["signature_reset"], true);
@@ -329,15 +311,12 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(order["client_signature"]["changes_await_signature"], true);
     assert!(order["client_signature"]["terms_changed_at"].is_string());
 
-    // A further change of an unsigned order needs no confirmation.
     let (status, unsigned_change) = add_interpreter_hours(&app, &ceo, order_id, 5.0, false).await;
     assert_eq!(status, StatusCode::OK, "{unsigned_change}");
     assert_eq!(unsigned_change["signature_reset"], false);
     let (status, _) = add_interpreter_hours(&app, &ceo, order_id, 4.0, false).await;
     assert_eq!(status, StatusCode::OK);
 
-    // The version made before the change shows the old terms: it cannot be
-    // signed any more; a version made now can.
     let (status, outdated) = sign_on_paper(&app, stale_unsigned, &ceo).await;
     assert_eq!(status, StatusCode::CONFLICT, "{outdated}");
     assert_eq!(outdated["error"], "order_document_outdated");
@@ -360,9 +339,6 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(order["client_signature"]["changes_await_signature"], false);
 }
 
-/// A service added to a signed order keeps the signature only in execution
-/// or closure; earlier the request says so with its own code instead of the
-/// reset question (QA 2026-12-08, T1-06).
 #[tokio::test]
 async fn keeping_the_signature_for_an_added_service_names_the_phase_rule() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -416,10 +392,6 @@ async fn keeping_the_signature_for_an_added_service_names_the_phase_rule() {
     assert_eq!(order_signatures(&pool, order_id).await, (true, true));
 }
 
-/// Owner decision 2026-11-12 (QA L11): the KÜE says GMED confirms the
-/// Einzelauftrag only once the signed Kostenübernahmeerklärung is there. The
-/// paper scan of the Einzelauftrag records the client's signature; GMED's
-/// waits (also by hand) until the KÜE of the order is signed.
 #[tokio::test]
 async fn gmed_signs_the_single_order_only_after_the_cost_coverage_declaration() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -434,7 +406,6 @@ async fn gmed_signs_the_single_order_only_after_the_cost_coverage_declaration() 
     assert_eq!(status, StatusCode::OK, "{signed}");
     assert_eq!(order_signatures(&pool, order_id).await, (true, false));
 
-    // Not by hand either while the KÜE is unsigned.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -450,7 +421,6 @@ async fn gmed_signs_the_single_order_only_after_the_cost_coverage_declaration() 
     );
     assert_eq!(order_signatures(&pool, order_id).await, (true, false));
 
-    // The signed KÜE releases GMED's signature.
     let (status, signed) = sign_on_paper(&app, coverage, &ceo).await;
     assert_eq!(status, StatusCode::OK, "{signed}");
     assert_eq!(order_signatures(&pool, order_id).await, (true, true));
@@ -465,9 +435,6 @@ async fn gmed_signs_the_single_order_only_after_the_cost_coverage_declaration() 
     .unwrap();
     assert_eq!(released, 1);
 
-    // Without a KÜE in the order nothing waits. A fresh patient's first
-    // order, as in the other tests: a further order of the same patient
-    // needs the complete paperwork of a repeat order.
     let other_patient = seed_patient(&pool, admin_id).await;
     let other_order = create_order_with_interpreter_hours(&app, &ceo, other_patient).await;
     let document = seed_order_document(&pool, other_patient, other_order, admin_id).await;
@@ -487,7 +454,6 @@ async fn moving_the_period_of_a_signed_order_needs_a_confirmed_signature_reset()
     let (status, signed) = sign_on_paper(&app, document, &ceo).await;
     assert_eq!(status, StatusCode::OK, "{signed}");
 
-    // Other commercial fields (the needs text) keep the signature.
     let (status, unchanged) = json_request(
         &app,
         "POST",
@@ -543,7 +509,6 @@ async fn moving_the_period_of_a_signed_order_needs_a_confirmed_signature_reset()
     assert_eq!(order_signatures(&pool, order_id).await, (false, false));
 }
 
-/// A service line that stays or goes next to the interpreter hours.
 async fn add_transfer(app: &axum::Router, bearer: &str, order_id: Uuid) -> Uuid {
     let (status, line) = json_request(
         app,
@@ -562,8 +527,6 @@ async fn add_transfer(app: &axum::Router, bearer: &str, order_id: Uuid) -> Uuid 
     Uuid::parse_str(line["id"].as_str().unwrap()).unwrap()
 }
 
-/// QA 2026-10-31: `order_client_terms` drops cancelled lines, so a line
-/// cancelled in the order workspace changes what the client signed.
 #[tokio::test]
 async fn cancelling_a_service_of_a_signed_order_needs_a_confirmed_signature_reset() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -620,7 +583,6 @@ async fn cancelling_a_service_of_a_signed_order_needs_a_confirmed_signature_rese
     .unwrap();
     assert_eq!(resets, 1);
 
-    // Nothing is signed any more: the next line goes without a confirmation.
     let hours: Uuid = sqlx::query_scalar(
         "SELECT id FROM order_leistungen WHERE order_id = $1 AND client_reference = 'terms-test:interpreter'",
     )
@@ -640,11 +602,6 @@ async fn cancelling_a_service_of_a_signed_order_needs_a_confirmed_signature_rese
     assert_eq!(next["signature_reset"], false);
 }
 
-/// QA 2026-10-31: the guard read a stored total that service lines did not
-/// update, and after a cancelled line every new quote failed with no way to
-/// change the prepayment from the order workspace.
-/// R3-3: a line that actuals added on top of the signed terms goes again: the
-/// terms are the signed ones, nothing to confirm and no reset.
 #[tokio::test]
 async fn removing_a_line_added_by_actuals_keeps_the_signature() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -681,10 +638,6 @@ async fn removing_a_line_added_by_actuals_keeps_the_signature() {
     assert!(order_signatures(&pool, order_id).await.0);
 }
 
-/// QA 2026-11-30 D-5: an order signed without a recorded version (signed
-/// before the rule) takes the terms before the change as the signed ones —
-/// but not the lines billing actuals added since the signature: the client
-/// never signed an approved interpreter report or a completed visit.
 #[tokio::test]
 async fn a_legacy_signed_order_never_counts_actuals_as_signed() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -702,8 +655,6 @@ async fn a_legacy_signed_order_never_counts_actuals_as_signed() {
     .execute(&pool)
     .await
     .unwrap();
-    // A completed visit's line, added by actuals after the signature:
-    // 1,5 h × 95 € + 19 % = 169,58 €.
     let visit: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (patient_id, order_id, appointment_type, title, date,
                                      status, created_by)
@@ -845,7 +796,6 @@ async fn the_prepayment_is_measured_against_the_services_and_can_be_adjusted() {
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
 
-    // The cancelled line takes the total below the prepayment.
     let (status, cancelled) = json_request(
         &app,
         "POST",
@@ -872,7 +822,6 @@ async fn the_prepayment_is_measured_against_the_services_and_can_be_adjusted() {
     assert_eq!(order["prepayment_amount"], "458.15");
     assert_eq!(order["total_estimated"], "339.15");
 
-    // No new quote until the prepayment is adjusted; other saves go on.
     let quotes = format!("/api/v1/orders/{order_id}/quotes");
     let (status, refused) = json_request(&app, "POST", &quotes, &ceo, Some(json!({}))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
@@ -899,8 +848,6 @@ async fn the_prepayment_is_measured_against_the_services_and_can_be_adjusted() {
     assert!(status.is_success(), "{quote}");
 }
 
-/// QA 2026-10-31, owner rule: the signed terms are the services, the programme
-/// period, the prepayment and the gross total.
 #[tokio::test]
 async fn changing_the_prepayment_of_a_signed_order_needs_a_confirmed_signature_reset() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -922,7 +869,6 @@ async fn changing_the_prepayment_of_a_signed_order_needs_a_confirmed_signature_r
     let (status, signed) = sign_on_paper(&app, document, &ceo).await;
     assert_eq!(status, StatusCode::OK, "{signed}");
 
-    // The same amount again changes nothing.
     let (status, unchanged) = json_request(
         &app,
         "POST",
@@ -940,7 +886,6 @@ async fn changing_the_prepayment_of_a_signed_order_needs_a_confirmed_signature_r
     assert_eq!(refused["error"], "order_signed_terms_change");
     assert_eq!(refused["signed_total_label"], "339,15 €");
     assert_eq!(refused["new_total_label"], "339,15 €");
-    // Equal totals: the refusal names what changed (QA 2026-11-01, R3-4).
     assert_eq!(refused["changed_terms"], json!(["prepayment"]));
     assert_eq!(refused["signed_prepayment_label"], "100,00 €");
     assert_eq!(refused["new_prepayment_label"], "150,00 €");
@@ -953,7 +898,6 @@ async fn changing_the_prepayment_of_a_signed_order_needs_a_confirmed_signature_r
     assert_eq!(amount, Some(rust_decimal::Decimal::from(100)));
     assert_eq!(order_signatures(&pool, order_id).await, (true, true));
 
-    // Dropping the prepayment is a change of the terms as well.
     let (status, reset) = json_request(
         &app,
         "POST",
@@ -975,10 +919,6 @@ async fn changing_the_prepayment_of_a_signed_order_needs_a_confirmed_signature_r
     assert_eq!(source, "order_commercial_basis");
 }
 
-/// QA 2026-12-08, T1-11: adding an operational service to a signed order in
-/// execution with `keep_signature: true` («Добавить без сброса подписи») keeps
-/// `process_gates.estimate_outdated` null while a regular commercial edit or
-/// upward update clears the flag and triggers `estimate_outdated`.
 #[tokio::test]
 async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdated() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -987,7 +927,6 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
     let patient_id = seed_patient(&pool, admin_id).await;
     let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
 
-    // Create and accept the order's quote, then sign the Einzelauftrag and enter execution.
     let (status, quote) = json_request(
         &app,
         "POST",
@@ -998,7 +937,6 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
     .await;
     assert_eq!(status, StatusCode::CREATED, "{quote}");
     let quote_id = quote["id"].as_str().unwrap();
-    // An estimate is accepted by its signature (owner 2026-11-11).
     support::seed_signed_order_estimate(&pool, order_id).await;
     let (status, accepted) = json_request(
         &app,
@@ -1019,7 +957,6 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
         .await
         .unwrap();
 
-    // Operational addition with keep_signature=true: stamped and stays out of estimate_outdated.
     let path = format!("/api/v1/orders/{order_id}/leistungen");
     let (status, added) = json_request(
         &app,
@@ -1063,8 +1000,6 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
         order["process_gates"]
     );
 
-    // A commercial update on that line with confirm_signature_reset clears the flag
-    // and marks the accepted estimate outdated.
     let (status, updated) = json_request(
         &app,
         "POST",
@@ -1107,8 +1042,6 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
     );
 }
 
-/// An approved interpreter report's line of `hours` × 95 € on the order, the
-/// way report approval bills it (synthetic visit and report).
 async fn add_report_line(
     pool: &PgPool,
     patient_id: Uuid,
@@ -1159,8 +1092,6 @@ async fn add_report_line(
     line_id
 }
 
-/// The Einzelauftrag versions of the order are current for its terms
-/// (`document_terms_current`): none shows «Veraltet».
 async fn documents_current(pool: &PgPool, order_id: Uuid) -> bool {
     sqlx::query_scalar(
         r#"SELECT COALESCE(bool_and(document_terms_current(d.id)), true)
@@ -1173,7 +1104,6 @@ async fn documents_current(pool: &PgPool, order_id: Uuid) -> bool {
     .unwrap()
 }
 
-/// When the order last recorded a change of its terms.
 async fn terms_changed_at(pool: &PgPool, order_id: Uuid) -> Option<chrono::DateTime<chrono::Utc>> {
     sqlx::query_scalar("SELECT client_terms_changed_at FROM orders WHERE id = $1")
         .bind(order_id)
@@ -1191,12 +1121,6 @@ async fn audit_count(pool: &PgPool, action: &str, order_id: Uuid) -> i64 {
         .unwrap()
 }
 
-/// PROD 2026-12-10 (A-20261207-0020): on a signed order whose planned hours
-/// were partly delivered (a split), the storno of a wrongly billed interpreter
-/// report line asked to reset the signature and outdated the order documents.
-/// A billing actual's storno, discount or delivered split keeps both; only a
-/// planned service the client signed still needs the confirmed reset, and its
-/// refusal names the real new total.
 #[tokio::test]
 async fn a_billing_actual_storno_keeps_the_signature_and_a_planned_cancel_still_asks() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -1219,7 +1143,6 @@ async fn a_billing_actual_storno_keeps_the_signature_and_a_planned_cancel_still_
     .await
     .unwrap();
 
-    // 1 h of the 3 planned delivered yesterday: the plan keeps 2 h.
     let yesterday = gmed_server::app_time::today() - chrono::Duration::days(1);
     let (status, delivered) = json_request(
         &app,
@@ -1240,7 +1163,6 @@ async fn a_billing_actual_storno_keeps_the_signature_and_a_planned_cancel_still_
     assert!(documents_current(&pool, order_id).await);
     assert_eq!(terms_changed_at(&pool, order_id).await, baseline);
 
-    // The wrongly billed report line goes without a question.
     let report_line =
         add_report_line(&pool, patient_id, order_id, admin_id, Uuid::new_v4(), 3.5).await;
     let (status, cancelled) = json_request(
@@ -1267,7 +1189,6 @@ async fn a_billing_actual_storno_keeps_the_signature_and_a_planned_cancel_still_
         1
     );
 
-    // Billing work on the delivered hour: a discount, then its storno.
     let (status, discounted) = json_request(
         &app,
         "POST",
@@ -1295,8 +1216,6 @@ async fn a_billing_actual_storno_keeps_the_signature_and_a_planned_cancel_still_
         0
     );
 
-    // A planned service the client signed: 409 with the signed and the real
-    // new total (2 h × 95 € + 19 % left).
     let path = format!("/api/v1/orders/{order_id}/leistungen/{transfer}/cancel");
     let (status, refused) = json_request(
         &app,
@@ -1329,10 +1248,6 @@ const SIGNATURE_REPAIR: &str = include_str!(
     "../../../migrations/20261210210000_restore_signature_after_report_line_storno.sql"
 );
 
-/// The 2026-12-10 repair, run against a synthetic order in the state PROD
-/// left: signed, a report line cancelled with the confirmed reset. The file
-/// is scoped to the PROD order, its line and day; the test points it at the
-/// synthetic ones.
 #[tokio::test]
 async fn the_signature_repair_restores_an_order_reset_by_a_report_line_storno() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -1357,7 +1272,6 @@ async fn the_signature_repair_restores_an_order_reset_by_a_report_line_storno() 
     let line_id = Uuid::new_v4();
     add_report_line(&pool, patient_id, order_id, admin_id, line_id, 3.5).await;
 
-    // What the old code did: the line cancelled, the signatures reset.
     let previous_terms: Value = sqlx::query_scalar("SELECT order_client_terms($1)")
         .bind(order_id)
         .fetch_one(&pool)
@@ -1422,7 +1336,6 @@ async fn the_signature_repair_restores_an_order_reset_by_a_report_line_storno() 
         .execute(&pool)
         .await
         .unwrap();
-    // Idempotent: a second run changes nothing.
     sqlx::raw_sql(sqlx::AssertSqlSafe(repair))
         .execute(&pool)
         .await
@@ -1465,8 +1378,6 @@ async fn the_signature_repair_restores_an_order_reset_by_a_report_line_storno() 
     );
 }
 
-/// A released invoice of the order billing `lines` (each 1 × the net given,
-/// 19 % VAT, exact in cents) and marking them invoiced, as a release does.
 async fn seed_sent_invoice(
     pool: &PgPool,
     patient_id: Uuid,
@@ -1485,8 +1396,6 @@ async fn seed_sent_invoice(
                 "quantity": "1", "unit_price": line_net.to_string(), "vat_rate": "19",
                 "line_net": line_net.to_string(), "line_vat": line_vat.to_string(),
                 "line_gross": (*line_net + line_vat).to_string(),
-                // As a final invoice bills a delivered service straight from
-                // the order line: its Storno returns the line to `approved`.
                 "source": "final_order_service",
                 "source_order_leistung_id": id,
             })
@@ -1522,8 +1431,6 @@ async fn seed_sent_invoice(
     invoice_id
 }
 
-/// Both order signatures stand, the order documents are current and the terms
-/// were not changed since `baseline`.
 async fn signature_kept(
     pool: &PgPool,
     order_id: Uuid,
@@ -1538,11 +1445,6 @@ async fn signature_kept(
     );
 }
 
-/// QA 2026-12-11 (browser round on the signed-order rule): billing work after
-/// the client signed — the storno of an invoiced line with its credit note, a
-/// credit note on the invoice and its reversal, the Storno of another invoice
-/// — keeps the client's and GMED's signatures and the order documents; only
-/// a planned service still asks, with the real change in the refusal.
 #[tokio::test]
 async fn credit_notes_and_invoice_storno_keep_the_signature() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -1564,7 +1466,6 @@ async fn credit_notes_and_invoice_storno_keep_the_signature() {
     .await
     .unwrap();
 
-    // The transfer and 1 h of the 3 planned hours are delivered and invoiced.
     let yesterday = gmed_server::app_time::today() - chrono::Duration::days(1);
     for (line, quantity) in [(transfer, "1"), (hours, "1")] {
         let (status, delivered) = json_request(
@@ -1577,7 +1478,6 @@ async fn credit_notes_and_invoice_storno_keep_the_signature() {
         .await;
         assert_eq!(status, StatusCode::OK, "{delivered}");
     }
-    // The delivery splits the line: the delivered hour and the planned rest.
     let hour_line = |status: &'static str| {
         let pool = pool.clone();
         async move {
@@ -1620,7 +1520,6 @@ async fn credit_notes_and_invoice_storno_keep_the_signature() {
     .await;
     signature_kept(&pool, order_id, baseline).await;
 
-    // A credit note on the first invoice and its reversal.
     let (status, credited) = json_request(
         &app,
         "POST",
@@ -1652,7 +1551,6 @@ async fn credit_notes_and_invoice_storno_keep_the_signature() {
     assert_eq!(status, StatusCode::OK, "{reversed}");
     signature_kept(&pool, order_id, baseline).await;
 
-    // The storno of the invoiced transfer issues its credit note.
     let (status, cancelled) = json_request(
         &app,
         "POST",
@@ -1680,7 +1578,6 @@ async fn credit_notes_and_invoice_storno_keep_the_signature() {
         1
     );
 
-    // The Storno of the second invoice.
     let (status, storno) = json_request(
         &app,
         "POST",
@@ -1693,9 +1590,6 @@ async fn credit_notes_and_invoice_storno_keep_the_signature() {
     assert_eq!(storno["status"], "cancelled");
     signature_kept(&pool, order_id, baseline).await;
 
-    // The 2 h still planned: the refusal names the real new total (no
-    // «0,00 €»): the delivered hour stays, 95 € + 19 %. Confirmed, only the
-    // planned hours go; the delivered hour split from them stays approved.
     let (status, refused) = json_request(
         &app,
         "POST",

@@ -1,27 +1,3 @@
-//! Delivery status of sign-in e-mails (owner request 2026-10-05: staff see
-//! whether the access e-mail arrived, bounced or was blocked).
-//!
-//! The provider documents `GET /emails/{id}` for the status of an accepted
-//! message, so the server asks (no inbound webhook endpoint is needed). Every
-//! minute the scheduler claims the messages that are due — the first hour
-//! every minute, then every 15 minutes, after a day hourly, for three days —
-//! and stores the status in `portal_login_emails` and, since 2026-10-24, in
-//! `lead_payer_link_emails` (the payer's invitation and code) and
-//! `lead_retention_reminder_emails` (the reminder before the deletion). Only
-//! messages sent through the current provider ([`PROVIDER_ID`]) are asked
-//! about; messages of an earlier provider keep their last status.
-//! A message stops being checked once it is delivered, bounced, failed,
-//! suppressed or reported as spam, or when the provider does not know it.
-//! The first problem state of a message (bounced, failed, suppressed,
-//! complained) is audited and told once to the staff member who sent it
-//! (for a payer's code: who sent the link), without the address.
-//!
-//! eusend's status words are `queued`, `scheduled`, `canceled`, `sending`,
-//! `sent`, `delivered`, `bounced`, `complained`, `suppressed` and `failed`
-//! (docs/emails/statuses); Resend's `last_event` adds `delivery_delayed`. The
-//! mapping also accepts the usual synonyms and keeps the original word next to
-//! the result.
-
 use std::time::Duration;
 
 use serde_json::json;
@@ -34,26 +10,18 @@ use crate::audit;
 use crate::state::AppState;
 
 const TICK: Duration = Duration::from_secs(60);
-/// Messages checked per run.
 const BATCH: i64 = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryStatus {
-    /// Waiting at the provider.
     Queued,
-    /// Being handed to the receiving server.
     Sending,
-    /// The receiving server accepted the message.
     Sent,
     Delivered,
-    /// The receiving server asked to try later; the provider retries.
     Deferred,
-    /// The receiving server refused the address for good.
     Bounced,
     Failed,
-    /// The provider blocked the address after an earlier bounce or complaint.
     Suppressed,
-    /// The recipient reported the message as spam.
     Complained,
     Unknown,
 }
@@ -70,11 +38,9 @@ impl DeliveryStatus {
             | "retrying" => Self::Deferred,
             "bounced" | "bounce" | "hard_bounce" | "hard_bounced" | "undeliverable"
             | "rejected" => Self::Bounced,
-            // GMED schedules nothing, so a cancelled message did not go out.
             "failed" | "error" | "canceled" | "cancelled" => Self::Failed,
             "suppressed" | "blocked" => Self::Suppressed,
             "complained" | "complaint" | "spam" | "spam_complaint" => Self::Complained,
-            // An unknown word: the SMTP code still tells a refusal from a delay.
             _ => match smtp_code.and_then(|code| code.trim().chars().next()) {
                 Some('5') => Self::Bounced,
                 Some('4') => Self::Deferred,
@@ -98,7 +64,6 @@ impl DeliveryStatus {
         }
     }
 
-    /// Nothing more will change.
     pub fn is_final(self) -> bool {
         matches!(
             self,
@@ -106,8 +71,6 @@ impl DeliveryStatus {
         )
     }
 
-    /// The person did not get the e-mail (or flagged it): access has to be
-    /// passed on another way.
     pub fn is_problem(self) -> bool {
         matches!(
             self,
@@ -116,14 +79,10 @@ impl DeliveryStatus {
     }
 }
 
-/// The logs whose messages are followed: the sign-in e-mails and the e-mails
-/// of a payer's link (invitation and confirmation code, owner request
-/// 2026-10-24). Both have the same delivery columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Log {
     Login,
     PayerLink,
-    /// The reminder to the lead before the deletion (owner decision 2026-10-24).
     RetentionReminder,
 }
 
@@ -138,10 +97,6 @@ impl Log {
         }
     }
 
-    /// Claims the messages that are due and marks them checked, so a second
-    /// server instance takes other rows. `sender` is the staff member who
-    /// sent the message: for a payer's code (requested by the payer) the one
-    /// who sent the link.
     fn claim_sql(self) -> String {
         let (from, sender, subject, kind) = match self {
             Self::Login => (
@@ -156,7 +111,6 @@ impl Log {
                 "x.lead_id, NULL::uuid AS patient_id",
                 "x.kind",
             ),
-            // Sent by the sweep: the lead's staff hear of a bounce.
             Self::RetentionReminder => (
                 "lead_retention_reminder_emails x",
                 "NULL::uuid",
@@ -230,7 +184,6 @@ impl Log {
         }
     }
 
-    /// `user_notifications.kind` of the notice to the sender.
     fn notification_kind(self) -> &'static str {
         match self {
             Self::Login => LOGIN_UNDELIVERED_KIND,
@@ -240,17 +193,10 @@ impl Log {
     }
 }
 
-/// `user_notifications.kind`: a sign-in e-mail did not arrive.
 pub const LOGIN_UNDELIVERED_KIND: &str = "login_email_undelivered";
-/// `user_notifications.kind`: an e-mail of a payer's link did not arrive.
 pub const PAYER_LINK_UNDELIVERED_KIND: &str = "payer_link_email_undelivered";
-/// `user_notifications.kind`: the deletion reminder to the lead did not arrive.
 pub const RETENTION_REMINDER_UNDELIVERED_KIND: &str = "retention_reminder_email_undelivered";
 
-/// Who hears that a message did not arrive: the staff member who sent it
-/// while that login is active; otherwise the lead's staff
-/// ([`crate::routes::lead_portal_intake::LEAD_NOTIFICATION_RECIPIENTS_SQL`]),
-/// or for a patient's login every CEO.
 const UNDELIVERED_RECIPIENTS_SQL: &str = r#"
     WITH sender AS (
         SELECT id FROM users
@@ -278,7 +224,6 @@ fn undelivered_recipients_sql() -> String {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SyncOutcome {
     pub checked: usize,
-    /// Messages whose status changed.
     pub changed: usize,
 }
 
@@ -301,7 +246,6 @@ pub fn spawn_scheduler(state: AppState) {
     });
 }
 
-/// Asks the provider about the messages that are due and stores the answers.
 pub async fn sync_due(state: &AppState) -> SyncOutcome {
     let mut outcome = SyncOutcome::default();
     let Ok(mailer) = current_mailer(state).await else {
@@ -318,7 +262,6 @@ pub async fn sync_due(state: &AppState) -> SyncOutcome {
     outcome
 }
 
-/// One log; `false` when the provider cannot be asked right now.
 async fn sync_log(
     state: &AppState,
     mailer: &super::Mailer,
@@ -346,12 +289,8 @@ async fn sync_log(
                     DeliveryStatus::from_provider(&found.status, found.smtp_code.as_deref());
                 (status, found.status, found.smtp_code, status.is_final())
             }
-            // Sent with another account or purged at the provider: nothing to
-            // learn any more.
             Err(MailError::NotFound) => (DeliveryStatus::Unknown, "not_found".into(), None, true),
             Err(error) => {
-                // A key without read access, a quota or an outage: the claimed
-                // rows are due again later.
                 tracing::warn!(code = error.code(), "read e-mail delivery status");
                 return false;
             }
@@ -373,8 +312,6 @@ async fn sync_log(
             continue;
         }
         outcome.changed += 1;
-        // Told once per message: a later change between problem states
-        // (bounced, then complained) adds nothing to do.
         let was_problem = previous
             .as_deref()
             .is_some_and(|word| DeliveryStatus::from_provider(word, None).is_problem());
@@ -416,9 +353,6 @@ async fn sync_log(
     true
 }
 
-/// The notice that a message did not arrive. It names neither the person nor
-/// the address: the entity link leads to the lead or patient, the facts are
-/// which e-mail it was and what the provider reported. Best effort.
 #[allow(clippy::too_many_arguments)]
 async fn notify_undelivered(
     state: &AppState,
@@ -502,7 +436,6 @@ mod tests {
             let claim = log.claim_sql();
             assert!(claim.contains(log.table()), "{claim}");
             assert!(claim.contains("SKIP LOCKED"), "{claim}");
-            // Messages of an earlier provider are never asked about.
             assert!(claim.contains("x.provider = 'eusend'"), "{claim}");
             assert!(log.update_sql().contains(log.table()));
         }
@@ -511,8 +444,6 @@ mod tests {
             Log::PayerLink.notification_kind(),
             "payer_link_email_undelivered"
         );
-        // The stored words map back to the same state, so a second problem
-        // state of a message is recognised as already told.
         for status in [
             DeliveryStatus::Bounced,
             DeliveryStatus::Failed,
@@ -541,7 +472,6 @@ mod tests {
             ("canceled", None, DeliveryStatus::Failed),
             ("delivery_delayed", None, DeliveryStatus::Deferred),
             ("complained", None, DeliveryStatus::Complained),
-            // Unknown words fall back to the SMTP code.
             ("rejected_by_policy", Some("554"), DeliveryStatus::Bounced),
             ("greylisted", Some("450"), DeliveryStatus::Deferred),
             ("whatever", None, DeliveryStatus::Unknown),

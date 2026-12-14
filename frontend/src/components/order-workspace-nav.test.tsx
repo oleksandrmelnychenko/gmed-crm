@@ -28,7 +28,6 @@ function render(props: Partial<Parameters<typeof OrderWorkspaceNavView>[0]> = {}
   );
 }
 
-// Static markup escapes the query separator in attributes.
 const links = (html: string) =>
   [...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(match => match[1].replaceAll("&amp;", "&"));
 
@@ -43,7 +42,6 @@ describe("OrderWorkspaceNavView", () => {
       "/orders/order-1?section=followup",
       "/orders/order-1?section=commercial",
     ]);
-    // Every section stays open in every phase (owner 2026-12-01).
     expect(html).not.toContain("Откроется на этапе");
     expect(html).not.toContain("Закрытие»");
     expect(html).toContain('aria-current="page"');

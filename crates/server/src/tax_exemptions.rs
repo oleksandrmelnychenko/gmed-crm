@@ -1,11 +1,3 @@
-//! Why a line carries no VAT, per tax profile (QA3 B S2-2): each profile has
-//! its own German reason (BT-120) and optionally a VATEX code (BT-121),
-//! editable in «Налоговые профили». The printed invoice, the order documents
-//! (Kostenvoranschlag, Einzelauftrag) and the embedded e-invoice state the
-//! same reason. Lines without a profile keep the former classification:
-//! a pass-through cost is a durchlaufender Posten, any other 0 % line
-//! steuerfreie Heilbehandlung.
-
 use std::collections::HashMap;
 
 use rust_decimal::Decimal;
@@ -13,47 +5,13 @@ use serde_json::Value;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-/// Durchlaufende Posten: § 10 Abs. 1 Satz 5 UStG (Satz 6 is the
-/// Mehrzweck-Gutschein rule since 2019).
-pub const PASSTHROUGH_REASON: &str = "Durchlaufender Posten gemäß § 10 Abs. 1 Satz 5 UStG";
-/// Medical care, § 4 Nr. 14 UStG (Art. 132 VAT Directive).
-pub const MEDICAL_REASON: &str = "Steuerfreie Heilbehandlung nach § 4 Nr. 14 UStG";
-pub const MEDICAL_REASON_CODE: &str = "VATEX-EU-132";
-/// A profile without a reason of its own: no legal paragraph is invented.
-pub const GENERIC_REASON: &str = "Steuerfreie Leistung";
+pub use gmed_shared::tax_exemptions::{
+    Exemption, GENERIC_REASON, MEDICAL_REASON, MEDICAL_REASON_CODE, PASSTHROUGH_REASON,
+};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Exemption {
-    pub reason: String,
-    pub code: Option<String>,
-    /// A pass-through cost (durchlaufender Posten), not a VAT-free supply.
-    pub pass_through: bool,
-}
-
-impl Exemption {
-    pub fn pass_through() -> Self {
-        Self {
-            reason: PASSTHROUGH_REASON.to_string(),
-            code: None,
-            pass_through: true,
-        }
-    }
-
-    pub fn medical() -> Self {
-        Self {
-            reason: MEDICAL_REASON.to_string(),
-            code: Some(MEDICAL_REASON_CODE.to_string()),
-            pass_through: false,
-        }
-    }
-}
-
-/// The reasons of the tax profiles, loaded once per document.
 #[derive(Clone, Debug, Default)]
 pub struct ExemptionCatalog {
     by_id: HashMap<Uuid, (String, Exemption)>,
-    /// The system profile of a category: `termin_fee_0` (zero rated),
-    /// `vat_exempt_0` (exempt), `pass_through_0`.
     by_category: HashMap<String, Exemption>,
 }
 
@@ -107,7 +65,6 @@ impl ExemptionCatalog {
         Ok(catalog)
     }
 
-    /// The reason of a line: `None` for a taxed line.
     pub fn resolve(
         &self,
         vat_rate: Decimal,
@@ -141,7 +98,6 @@ impl ExemptionCatalog {
         )
     }
 
-    /// [`Self::resolve`] for a stored invoice or quote line.
     pub fn for_json_line(&self, line: &Value) -> Option<Exemption> {
         let vat_rate = match line.get("vat_rate") {
             Some(Value::String(text)) => text.trim().parse::<Decimal>().ok(),
@@ -220,7 +176,6 @@ mod tests {
             .for_json_line(&json!({"vat_rate": 0, "tax_profile_id": medical_id.to_string()}))
             .unwrap();
         assert_eq!(medical, Exemption::medical());
-        // A category without its profile id, a line without either.
         assert_eq!(
             catalog
                 .for_json_line(&json!({"vat_rate": "0", "vat_category": "exempt"}))

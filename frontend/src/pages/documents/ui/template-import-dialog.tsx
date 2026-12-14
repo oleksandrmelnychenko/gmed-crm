@@ -50,19 +50,8 @@ import {
 import { offeredDocumentLanguage } from "../model/document-model";
 import { PdfPagesPreview } from "@/components/pdf-pages-preview";
 
-/**
- * Import of the agency's own document templates on the documents page.
- *
- * The owner's wish of 2026-11-10: "I write something in Word, upload it and
- * it simply looks like that, plus the frames at the top and the bottom." So
- * the dialog is: choose the file → see the finished page on the GMED
- * letterhead → save. The fields that fill in patient data (`{{…}}`) stay
- * possible but out of the way, in a collapsed block.
- */
-
 const FILE_INPUT_ID = "template-import-file";
 
-/** What each `{{field}}` stands for; keys mirror the server catalog. */
 const VARIABLE_LABELS: Record<string, { de: string; ru: string }> = {
   patient_id: { de: "Patientennummer (beim Lead: Anfragenummer)", ru: "Номер пациента (у лида — номер обращения)" },
   patient_name: { de: "Vor- und Nachname", ru: "Имя и фамилия" },
@@ -152,8 +141,6 @@ function texts(lang: Lang) {
   };
 }
 
-/** The server's file check refuses content that is not what its name says
- * (a damaged .docx): it answers in English, the dialog says it in words. */
 const FILE_CONTENT_MISMATCH = "Uploaded file content does not match the declared MIME type or filename extension";
 
 function errorMessage(error: unknown, fallback: string, damagedFile?: string) {
@@ -200,7 +187,6 @@ export function TemplateImportDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** A saved or disabled template changed what "generate from template" offers. */
   onCatalogChanged: () => void;
 }) {
   const { lang } = useLang();
@@ -217,7 +203,6 @@ export function TemplateImportDialog({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<"" | "upload" | "save" | "other">("");
 
-  /** The saved template a newly chosen file replaces (a new version of it). */
   const [replaceTarget, setReplaceTarget] = useState<ImportedTemplate | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState("");
@@ -298,7 +283,6 @@ export function TemplateImportDialog({
     }
   }
 
-  /** Choosing a file uploads it at once and shows how the document will look. */
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] ?? null;
     event.target.value = "";
@@ -309,15 +293,12 @@ export function TemplateImportDialog({
       return;
     }
     const target = replaceTarget;
-    // The corrected file replaces the unsaved draft on screen: the refused
-    // upload stayed behind as a second, unusable entry (QA 2026-11-12 A-06).
     const previousDraft = selected?.status === "draft" ? selected : null;
     void run("upload", tx.importFailed, async () => {
       const response = await importTemplateFile({
         file,
         label: target ? "" : templateLabelFromFileName(file.name),
         description: "",
-        // A new version of a template imported in Ukrainian before is German (owner 2026-12-09, QA T9-15).
         language: offeredDocumentLanguage(target?.language) ?? "de",
         familyId: target?.family_id ?? null,
       });
@@ -343,7 +324,6 @@ export function TemplateImportDialog({
         await updateImportedTemplate(selected.id, { label });
       }
       await activateImportedTemplate(selected.id);
-      // The version that was active before steps back: reload the list.
       await reload();
       onCatalogChanged();
       setNotice(tx.saved);
@@ -378,7 +358,6 @@ export function TemplateImportDialog({
   const fieldsBroken = Boolean(
     selected && (selected.unknown_variables.length > 0 || selected.unclosed_variable),
   );
-  // A discarded draft is of no further use: the list shows what was saved.
   const listed = templates.filter(
     (template) => template.status !== "disabled" || template.activated_at || template.id === selectedId,
   );
@@ -584,8 +563,6 @@ export function TemplateImportDialog({
                       setError("");
                       setNotice("");
                       select(template);
-                      // The opened template shows above the list: bring it
-                      // into view, a click seemed to do nothing (A-06).
                       window.requestAnimationFrame(() => {
                         const panel = document.querySelector('[data-testid="template-import-selected"]');
                         if (panel && typeof panel.scrollIntoView === "function") {

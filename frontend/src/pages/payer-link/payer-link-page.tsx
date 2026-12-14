@@ -8,7 +8,7 @@ import { ComboboxTextContext, comboboxTextFor } from "@/components/ui/combobox-t
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { payerSignaturePackageOf } from "@/pages/patient-lead/lead-request-payer-questionnaire-model";
-import { LEAD_CABINET_LANGS, offeredLeadCabinetLang, type LeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
+import { LEAD_CABINET_LANGS, offeredLeadCabinetLang, type LeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 
 import {
   PayerLinkError,
@@ -39,31 +39,16 @@ import {
 import { Notice } from "./payer-link-parts";
 import { payerLinkText } from "./payer-link-text";
 
-/**
- * The payer's own page (contract phase 3a, 5.1): reached by the link in the
- * invitation e-mail, `/payer#<token>`, without an account. The token is taken
- * out of the address at once and kept for this tab only; the questionnaire
- * opens after a code mailed to the payer. Submission replaces this route by
- * `/payer/completed`. Nothing of the staff app (session,
- * menu, `/me`) is used here.
- */
-
 const PAYER_PATH = "/payer";
 const COMPLETED_PATH = "/payer/completed";
 
 let secretsOfTab: PayerSecrets | null = null;
 
-/** The secrets of this tab, created on first use (the storage may throw in a private window). */
 function tabSecrets(): PayerSecrets {
   secretsOfTab ??= new PayerSecrets(browserSessionStorage());
   return secretsOfTab;
 }
 
-/**
- * Reads the token from `#<token>`, keeps it, and removes it from the address
- * so the token is neither in the history nor in a bookmark nor in a
- * referrer. Safe to run twice (strict mode): the second run finds the stored token.
- */
 function takeLinkFromAddress(secrets: PayerSecrets): string | null {
   if (typeof window === "undefined") return secrets.get(LINK_STORAGE_KEY);
   const { hash, search, pathname } = window.location;
@@ -73,7 +58,7 @@ function takeLinkFromAddress(secrets: PayerSecrets): string | null {
     try {
       window.history.replaceState(window.history.state, "", path);
     } catch {
-      // An address that cannot be replaced still shows the page; the token is kept anyway.
+      void 0;
     }
   }
   return token;
@@ -88,7 +73,6 @@ function browserLang(): LeadCabinetLang {
   return "de";
 }
 
-/** Why the payer is at the code step again; the message is written in the language shown. */
 type CodeNotice = "session_expired";
 
 type View =
@@ -98,14 +82,12 @@ type View =
   | { kind: "code"; info: PayerLinkInfo; notice: CodeNotice | null }
   | { kind: "form"; info: PayerLinkInfo; questionnaire: PayerQuestionnaire };
 
-/** The link this page works with; `generation` counts the links opened in this tab. */
 type OpenLink = { token: string | null; generation: number };
 
 export function PayerLinkPage() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   const secrets = tabSecrets();
-  // Before anything is shown: the token leaves the address.
   const [link, setLink] = useState<OpenLink>(() => ({ token: takeLinkFromAddress(secrets), generation: 0 }));
   const [view, setView] = useState<View>(() =>
     link.token ? { kind: "loading" } : { kind: "fatal", reason: "link_incomplete" },
@@ -116,8 +98,6 @@ export function PayerLinkPage() {
   useEffect(() => {
     if (completed) mainRef.current?.scrollTo({ top: 0 });
   }, [completed]);
-  // The choice of the switch is kept in the browser: the link opened again, also once it is
-  // dead, reads in that language (QA 2026-10-25, H-13).
   const [chosenLang, setChosenLang] = useState<LeadCabinetLang | null>(() => readPayerPageLang(browserLocalStorage()));
   const chooseLang = useCallback((next: LeadCabinetLang) => {
     setChosenLang(next);
@@ -125,19 +105,18 @@ export function PayerLinkPage() {
   }, []);
   const [linkLang, setLinkLang] = useState<LeadCabinetLang | null>(null);
   const [fallbackLang] = useState(browserLang);
-  // A dead link (revoked, expired, locked) is shown in the language chosen before or sent with
-  // the link, else in German; the browser language is no promise the e-mail made.
   const lang = view.kind === "fatal" ? fatalPageLang(chosenLang, linkLang) : chosenLang ?? linkLang ?? fallbackLang;
   const text = payerLinkText(lang);
-  // The shared controls (search in the select lists) speak the app language: DE or RU
-  // like the page (QA 2026-10-10: "Поиск..." on the German page).
   const { setLang: setAppLang } = useLang();
   useEffect(() => {
     if (lang === "de" || lang === "ru") setAppLang(lang);
   }, [lang, setAppLang]);
-  // What answers late for a link this tab has left behind changes nothing.
   const generationRef = useRef(link.generation);
-  generationRef.current = link.generation;
+  useEffect(() => {
+    if (link.generation > generationRef.current) {
+      generationRef.current = link.generation;
+    }
+  }, [link.generation]);
 
   const client = useMemo(
     () =>
@@ -176,7 +155,6 @@ export function PayerLinkPage() {
       try {
         info = await client.info(withSession);
       } catch (cause) {
-        // A stale session must not hide the link: ask again without it.
         if (!(withSession && cause instanceof PayerLinkError && payerErrorKind(cause.status, cause.code) === "session")) throw cause;
         if (!current()) return;
         secrets.set(SESSION_STORAGE_KEY, null);
@@ -197,8 +175,6 @@ export function PayerLinkPage() {
     }
   }, [client, fail, secrets]);
 
-  // Loaded once per link, also under strict mode's second mount (opening the
-  // link is recorded by the server); "try again" loads on request.
   const loadedGeneration = useRef<number | null>(null);
   useEffect(() => {
     if (!link.token || loadedGeneration.current === link.generation) return;
@@ -206,8 +182,6 @@ export function PayerLinkPage() {
     void load();
   }, [link, load]);
 
-  // Another link opened in this tab changes only the fragment: the page takes
-  // it like a fresh visit — the new token is kept, the old session goes.
   useEffect(() => {
     const opened = () => {
       if (!window.location.hash) return;
@@ -215,11 +189,9 @@ export function PayerLinkPage() {
       const token = takeLinkFromAddress(secrets);
       if (token && token === before) return;
       if (!token) {
-        // A cut-off link: the one opened before is not used any more either.
         secrets.set(LINK_STORAGE_KEY, null);
         secrets.set(SESSION_STORAGE_KEY, null);
       }
-      // At once, not with the next render: a late answer for the old link is ignored from now on.
       const generation = generationRef.current + 1;
       generationRef.current = generation;
       setLinkLang(null);
@@ -230,8 +202,6 @@ export function PayerLinkPage() {
     return () => window.removeEventListener("hashchange", opened);
   }, [secrets]);
 
-  // The callbacks of the steps answer for the link they were shown for: one
-  // that comes back after another link was opened in this tab is dropped.
   const generation = link.generation;
   const stale = useCallback(() => generation !== generationRef.current, [generation]);
 
@@ -242,8 +212,6 @@ export function PayerLinkPage() {
       setView((current) =>
         current.kind === "code" ? { kind: "form", info: current.info, questionnaire: result.questionnaire } : current,
       );
-      // Details sent before: where the documents for signing stand is asked for
-      // once more, now with the session (the answer before the code may leave it out).
       if (result.questionnaire.state === "submitted" && result.questionnaire.signature_package === undefined) {
         client
           .info(true)
@@ -251,7 +219,6 @@ export function PayerLinkPage() {
             if (!stale()) setView((current) => (current.kind === "form" ? { ...current, info } : current));
           })
           .catch(() => {
-            // The thanks are shown without it; the next visit asks again.
           });
       }
     },
@@ -271,8 +238,6 @@ export function PayerLinkPage() {
     (questionnaire: PayerQuestionnaire) => {
       if (stale()) return;
       if (questionnaire.state === "submitted") {
-        // Clear the verified bearer session immediately on submission so it
-        // does not linger in sessionStorage on shared browsers (CAB-09).
         secrets.set(SESSION_STORAGE_KEY, null);
       }
       setView((current) => (current.kind === "form" ? { ...current, questionnaire } : current));
@@ -289,7 +254,6 @@ export function PayerLinkPage() {
           current.kind === "form"
             ? {
                 kind: "code",
-                // The code of this session was used: a new one is to be sent.
                 info: { ...current.info, code_sent_at: null, code_pending: false, session_valid: false, state: current.questionnaire.state === "submitted" ? "submitted" : current.info.state },
                 notice: "session_expired",
               }
@@ -348,7 +312,6 @@ export function PayerLinkPage() {
     case "code":
       body = (
         <PayerCodeStep
-          // A new notice (session ended) starts the step afresh.
           key={view.notice ?? "start"}
           info={view.info}
           text={text}
@@ -396,7 +359,6 @@ export function PayerLinkPage() {
         </header>
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
           <div className={cn("mx-auto w-full pt-5 pb-[max(4rem,calc(1.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom))))] pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))] sm:pt-6", completed ? "max-w-2xl sm:pt-12" : "max-w-5xl")}>
-            {/* Another link opened in this tab starts every step afresh. */}
             <div key={generation} className="rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6 sm:py-6">
               {body}
             </div>

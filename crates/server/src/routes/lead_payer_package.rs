@@ -1,36 +1,3 @@
-//! The payer's signature package (owner decisions 2026-10-06, phase 3b).
-//!
-//! A third-party payer signs ONE package of four documents electronically
-//! (Skribble), with a qualified electronic signature (QES), which also
-//! identifies the payer under the GwG:
-//!
-//! 1. `self_disclosure` — "Selbstauskunft der zahlenden Person"
-//!    (`payer_self_disclosure`), the payer's own answers;
-//! 2. `cost_coverage` — the Kostenübernahmeerklärung
-//!    (`cost_coverage_declaration`);
-//! 3. `patient_statement` — "Erklärung zur Kostenübernahme durch Dritte"
-//!    (`patient_payer_statement`), what the patient side said about the payer;
-//! 4. `cost_estimate` — the payer's copy of the client's Kostenvoranschlag
-//!    (`payer_cost_estimate`): service types and amounts only, never a line
-//!    text, a diagnosis, a treatment, a clinic or a doctor, and without the
-//!    medical cost calculation.
-//!
-//! Staff prepare the package (`prepare`: fresh versions of the four
-//! documents, recorded with what they were made from) and send it (`send`:
-//! one signature request with the payer and GMED's default signers, level
-//! QES). The package goes out only after the payer sent its answers (phase
-//! 3a), with the patient's consent to pass the cost estimate on, a lead order
-//! and the client's current cost estimate (one made after the last change of
-//! the order's services, period and prepayment terms). A later change makes
-//! the package `outdated`; nothing is withdrawn automatically. Completion
-//! needs no write of its own: the Kostenübernahmeerklärung is marked signed
-//! by the signature effects, the identification is derived, the status is
-//! read from the request. A signed version of a package document (a paper
-//! scan, a QES copy) is the same document: the package shows it and counts
-//! as signed, not as replaced (QA 2026-10-25). The payer sees one status
-//! line (`payer_view`). See docs/architecture/lead-payer-declaration_ua.md
-//! («Пакет підписів платника (фаза 3b)»).
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -55,8 +22,6 @@ use crate::routes::{lead_identification, lead_representatives};
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// The four documents of the package in bundle order: the slot key of the
-/// API and the template.
 const SLOTS: [(&str, &str); 4] = [
     ("self_disclosure", "payer_self_disclosure"),
     ("cost_coverage", "cost_coverage_declaration"),
@@ -64,7 +29,6 @@ const SLOTS: [(&str, &str); 4] = [
     ("cost_estimate", "payer_cost_estimate"),
 ];
 
-/// The slots generated for the lead's order (the others belong to the lead).
 fn slot_needs_order(template: &str) -> bool {
     matches!(
         template,
@@ -90,11 +54,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-// ----------------------------------------------------------------------------
-// Errors
-// ----------------------------------------------------------------------------
-
-/// `{ "error": code, "code": code, "message", …extra }`.
 fn refuse(status: StatusCode, code: &str, message: &str, extra: Value) -> Response {
     let mut body = json!({ "error": code, "code": code, "message": message });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
@@ -136,10 +95,6 @@ fn blocked_message(reason: &str) -> &'static str {
     }
 }
 
-/// The invitation language for the payer's own language: Skribble invites in
-/// German, English, French and Italian only; a payer who chose Russian or
-/// Ukrainian gets the English invitation (owner decision 2026-10-22), any
-/// other or no language the German one.
 fn suggested_invitation_language(payer_language: Option<&str>) -> &'static str {
     let language = payer_language
         .map(|language| language.trim().to_ascii_lowercase())
@@ -156,16 +111,10 @@ fn suggested_invitation_language(payer_language: Option<&str>) -> &'static str {
     }
 }
 
-/// CEO and patient manager prepare and send; the other readers only look.
 fn may_send(auth: &AuthUser) -> bool {
     matches!(auth.role, Role::Ceo | Role::PatientManager)
 }
 
-// ----------------------------------------------------------------------------
-// State
-// ----------------------------------------------------------------------------
-
-/// The non-superseded package of a lead.
 struct PackageRow {
     id: Uuid,
     mode: String,
@@ -240,7 +189,6 @@ async fn load_package(
         .transpose()
 }
 
-/// The signature request of a package.
 struct RequestFacts {
     status: String,
     test_mode: bool,
@@ -270,8 +218,6 @@ async fn load_request(
     .transpose()
 }
 
-/// The package status the API shows, from its request: `prepared` before it
-/// was sent.
 fn package_status(request: Option<&RequestFacts>) -> &'static str {
     match request.map(|request| request.status.as_str()) {
         None => "prepared",
@@ -286,24 +232,15 @@ fn package_status(request: Option<&RequestFacts>) -> &'static str {
     }
 }
 
-/// One document of the package as it stands now: the newest version of the
-/// document the package recorded.
 struct SlotDocument {
-    /// The version the package recorded when it was prepared.
     recorded_id: Uuid,
-    /// The newest version: the recorded one, or the signed version made from
-    /// it (a paper scan or a QES copy is the same document, QA 2026-10-25).
     id: Uuid,
     title: String,
     version: i32,
     signed_at: Option<DateTime<Utc>>,
-    /// The newest version is the recorded one or its signed version, not
-    /// archived, the file not deleted. False when another document replaced
-    /// it (a new unsigned version) or it is gone.
     current: bool,
 }
 
-/// `documents.ursprung` of the versions a signature adds to a document.
 const SIGNED_VERSION_ORIGINS: [&str; 2] = ["paper_signature", "electronic_signature"];
 
 async fn load_slot_documents(
@@ -311,8 +248,6 @@ async fn load_slot_documents(
     ids: &[Option<Uuid>; 4],
 ) -> Result<Vec<SlotDocument>, sqlx::Error> {
     let ids: Vec<Uuid> = ids.iter().flatten().copied().collect();
-    // The newest version of each recorded document along its replacement
-    // chain, with whether every step of the chain was a signature.
     let rows = sqlx::query(
         r#"WITH RECURSIVE chain AS (
                SELECT d.id, d.id AS recorded_id, 0 AS depth, true AS only_signatures
@@ -352,8 +287,6 @@ async fn load_slot_documents(
         .collect()
 }
 
-/// Whether the client's estimate still shows the order's terms (services,
-/// period, prepayment): `document_terms_current`. `None` without an estimate.
 async fn client_cost_estimate_current(
     conn: &mut PgConnection,
     estimate: Option<Uuid>,
@@ -367,8 +300,6 @@ async fn client_cost_estimate_current(
         .await
 }
 
-/// The generated estimate behind the client's current one: the document a
-/// signed version replaced, else the document itself.
 async fn client_cost_estimate_source(
     conn: &mut PgConnection,
     estimate: Option<Uuid>,
@@ -387,9 +318,6 @@ async fn client_cost_estimate_source(
     .await
 }
 
-/// The newest document of a slot template in the lead's scope (the lead or
-/// its orders): replaced by the next version when it is unsigned and not out
-/// for signature.
 struct NewestSlot {
     id: Uuid,
     order_id: Option<Uuid>,
@@ -440,8 +368,6 @@ async fn newest_slot_documents(
     Ok(newest)
 }
 
-/// The client's current Kostenvoranschlag of the order: the newest latest
-/// version that is neither archived nor deleted.
 async fn client_cost_estimate(
     conn: &mut PgConnection,
     order_id: Option<Uuid>,
@@ -464,9 +390,6 @@ async fn client_cost_estimate(
     .await
 }
 
-/// SHA-256 of what document 3 prints of the patient side's answers: the
-/// payer named, the relationship, the consent to contact the payer and why
-/// the payer pays.
 fn patient_statement_fingerprint(
     declaration: &Declaration,
     payment_background: Option<&str>,
@@ -487,8 +410,6 @@ fn patient_statement_fingerprint(
     document_signatures::provider::sha256(value.to_string().as_bytes())
 }
 
-/// Who signs, as recorded and compared: trimmed names, the address in lower
-/// case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SignerFacts {
     first_name: String,
@@ -534,13 +455,11 @@ impl SignerFacts {
         self.named() && crate::email_address::is_valid_email(&self.email)
     }
 
-    /// The signer is named: enough for documents signed on paper.
     fn named(&self) -> bool {
         !self.first_name.is_empty() && !self.last_name.is_empty()
     }
 }
 
-/// Everything the package API decides on.
 struct Facts {
     converted: bool,
     deleted: bool,
@@ -548,12 +467,7 @@ struct Facts {
     payer: PayerState,
     consent_required: bool,
     client_estimate: Option<Uuid>,
-    /// `Some(false)`: the client's estimate was made before the last change
-    /// of the order's terms or prepayment and has to be created again.
     client_estimate_current: Option<bool>,
-    /// The generated estimate the current one is the signed version of (the
-    /// scan of the paper signature, the electronically signed result); the
-    /// current one itself when it is the generated PDF.
     client_estimate_source: Option<Uuid>,
     fingerprint: Option<String>,
     package: Option<PackageRow>,
@@ -618,9 +532,6 @@ async fn load_facts(conn: &mut PgConnection, lead_id: Uuid) -> Result<Option<Fac
     }))
 }
 
-/// Whether the payer's copy of the cost estimate of this lead (or of the lead
-/// of `order_id`) lacks the patient's consent: a third party pays, the consent
-/// is needed and not given (`Facts::blocked_reason` for the package).
 pub(crate) async fn cost_estimate_consent_missing(
     conn: &mut PgConnection,
     lead_id: Option<Uuid>,
@@ -660,8 +571,6 @@ impl Facts {
             .filter(|declaration| declaration.is_third_party())
     }
 
-    /// What the declaration still lacks besides the Kostenübernahmeerklärung
-    /// (which this package brings).
     fn declaration_missing(&self) -> Vec<&'static str> {
         if self.third_party().is_none() {
             return Vec::new();
@@ -687,7 +596,6 @@ impl Facts {
         self.subject.as_ref().map(SignerFacts::of)
     }
 
-    /// The first reason why the package cannot be prepared or sent now.
     fn blocked_reason(&self) -> Option<&'static str> {
         if self.converted {
             return Some("lead_converted");
@@ -695,10 +603,6 @@ impl Facts {
         if self.deleted {
             return Some("lead_deleted");
         }
-        // A minor's paying parent — named as such, or a third party of before
-        // who is that parent — is the contracting party: no
-        // Kostenübernahmeerklärung, no payer's self-disclosure (owner decision
-        // 2026-10-19).
         if self.payer.paying_parent
             || self
                 .payer
@@ -711,10 +615,6 @@ impl Facts {
         let (Some(declaration), Some(subject)) = (self.third_party(), self.subject.as_ref()) else {
             return Some("no_third_party");
         };
-        // Answers submitted via the manual phone code or entered from the
-        // paper form may lack a confirmed e-mail address: documents can still
-        // be prepared for paper signature, while electronic QES sending stays
-        // gated on a verified address (`send`, `can_send`).
         if subject.submitted_at.is_none() {
             return Some("payer_not_submitted");
         }
@@ -730,9 +630,6 @@ impl Facts {
         if self.client_estimate.is_none() {
             return Some("cost_estimate_missing");
         }
-        // The payer's copy carries the client's lines, totals and prepayment:
-        // an estimate made before the last change of them is created again
-        // first (QA 2026-10-25).
         if self.client_estimate_current == Some(false) {
             return Some("cost_estimate_outdated");
         }
@@ -749,9 +646,6 @@ impl Facts {
         None
     }
 
-    /// The package's status: from its request once sent; before, `signed`
-    /// when the Kostenübernahmeerklärung was signed outside the request (a
-    /// scan of the paper signature), else `prepared`.
     fn status(&self) -> Option<&'static str> {
         let package = self.package.as_ref()?;
         if self.request.is_none() && self.cost_coverage_signed(package) {
@@ -760,8 +654,6 @@ impl Facts {
         Some(package_status(self.request.as_ref()))
     }
 
-    /// The package's Kostenübernahmeerklärung (slot 2) stands in a signed
-    /// version.
     fn cost_coverage_signed(&self, package: &PackageRow) -> bool {
         package.documents[1].is_some_and(|recorded| {
             self.documents.iter().any(|document| {
@@ -770,7 +662,6 @@ impl Facts {
         })
     }
 
-    /// Why the prepared documents no longer say what holds now.
     fn outdated_reasons(&self) -> Vec<&'static str> {
         let Some(package) = &self.package else {
             return Vec::new();
@@ -789,9 +680,6 @@ impl Facts {
         if self.signer() != Some(SignerFacts::recorded(package)) {
             reasons.push("signer_changed");
         }
-        // The client's signature on the estimate (a scan, a signed result) is
-        // a version of the same estimate: its lines and amounts are the ones
-        // the payer's copy was made from (release QA 2026-11-11).
         if self.client_estimate != package.cost_estimate_document_id
             && self.client_estimate_source != package.cost_estimate_document_id
         {
@@ -803,9 +691,6 @@ impl Facts {
         if self.fingerprint.as_deref() != Some(package.patient_statement_fingerprint.as_str()) {
             reasons.push("patient_statement_changed");
         }
-        // The patient withdrew the consent to pass the cost estimate on after
-        // the package was made (Art. 7(3) DSGVO): what was prepared must not
-        // reach the payer; an open request stopped with the withdrawal.
         if self.consent_required
             && self
                 .third_party()
@@ -813,8 +698,6 @@ impl Facts {
         {
             reasons.push("cost_estimate_consent_withdrawn");
         }
-        // A signed version of a package document is the same document, not a
-        // replacement (QA 2026-10-25).
         let replaced = package.documents.iter().any(|id| {
             !id.is_some_and(|id| {
                 self.documents
@@ -828,10 +711,6 @@ impl Facts {
         reasons
     }
 }
-
-// ----------------------------------------------------------------------------
-// Views
-// ----------------------------------------------------------------------------
 
 async fn view(
     state: &AppState,
@@ -850,8 +729,6 @@ async fn view(
     let status = facts.status();
     let outdated = facts.outdated_reasons();
     let manager = may_send(auth);
-    // The risk gate refuses the send (409 risk_review_required) while the
-    // stored assessment holds it: the panel says so before the click (QA 2026-10-30).
     let risk_hold = crate::risk::store::load(conn, lead_id)
         .await?
         .filter(|assessment| assessment.holds())
@@ -906,9 +783,6 @@ async fn view(
             .iter()
             .zip(package.documents.iter())
             .map(|((slot, _), id)| {
-                // The newest version of the recorded document: a signed scan
-                // or QES copy shows as "Version 2 · signed", not as a
-                // replacement (QA 2026-10-25).
                 let document =
                     id.and_then(|id| facts.documents.iter().find(|doc| doc.recorded_id == id));
                 json!({
@@ -963,8 +837,6 @@ async fn view(
         "signature_enabled": signature_enabled,
         "languages": document_signatures::invitation_languages(),
         "suggested_language": suggested_language,
-        // The payer's own language: the wizard says when Skribble cannot
-        // invite in it (Russian, Ukrainian).
         "payer_language": payer_language,
         "signer": facts.signer().map(|signer| json!({
             "first_name": Some(signer.first_name).filter(|value| !value.is_empty()),
@@ -1004,9 +876,6 @@ async fn view_response(
     }
 }
 
-/// `status.payer_package` of `GET /leads/{id}/payer-declaration`: the
-/// package's status, whether it is outdated and its two dates; `null`
-/// without a package.
 pub(crate) async fn status_summary(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1034,11 +903,6 @@ pub(crate) async fn status_summary(
     }))
 }
 
-/// `signature_package` of the payer's own page and of the paying parent's
-/// cabinet section: `sent` while the invitation is out, `signed` once the
-/// signed documents arrived, else `null` — and only for the package whose
-/// signer is the confirmed address of the payer's statement. No titles, ids
-/// or request data.
 pub(crate) async fn payer_view(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1083,11 +947,6 @@ pub(crate) async fn payer_view(
     }))
 }
 
-// ----------------------------------------------------------------------------
-// Handlers
-// ----------------------------------------------------------------------------
-
-/// `GET /leads/{id}/payer-signature-package`.
 async fn get_package(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1104,10 +963,6 @@ async fn get_package(
     view_response(&state, &auth, lead_id, StatusCode::OK).await
 }
 
-/// Serialises prepare and send of one lead's package across requests and
-/// server processes. An advisory lock rather than a row lock of the lead: the
-/// documents are generated on other connections, and their foreign key to
-/// the lead would wait for a row lock held here.
 async fn lock_package(
     tx: &mut Transaction<'static, Postgres>,
     lead_id: Uuid,
@@ -1121,7 +976,6 @@ async fn lock_package(
     .map(|_| ())
 }
 
-/// The refusal for a package whose status allows neither prepare nor send.
 fn status_refusal(status: Option<&str>, outdated: &[&str]) -> Option<Response> {
     match status {
         Some("sending" | "pending" | "needs_review") => Some(refuse(
@@ -1140,8 +994,6 @@ fn status_refusal(status: Option<&str>, outdated: &[&str]) -> Option<Response> {
     }
 }
 
-/// `POST /leads/{id}/payer-signature-package/prepare`: fresh versions of the
-/// four documents and a new package row recording what they were made from.
 async fn prepare(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1185,7 +1037,6 @@ async fn prepare(
     if let Some(response) = status_refusal(facts.status(), &facts.outdated_reasons()) {
         return response;
     }
-    // What the documents are made from (checked by `blocked_reason`).
     let (Some(subject), Some(signer), Some(order_id), Some(client_estimate), Some(identity)) = (
         facts.subject.as_ref(),
         facts.signer(),
@@ -1211,8 +1062,6 @@ async fn prepare(
     };
     let mut document_ids = Vec::with_capacity(SLOTS.len());
     for (index, (_, template)) in SLOTS.into_iter().enumerate() {
-        // The payer answered on paper: the Selbstauskunft the payer signed by
-        // hand is the package's, not a new unsigned copy (owner 2026-10-30).
         if subject.paper
             && template == "payer_self_disclosure"
             && let Some(signed) = facts.newest[index]
@@ -1229,7 +1078,7 @@ async fn prepare(
                 !newest.signed && newest.active_request.is_none() && newest.order_id == order
             })
             .map(|newest| newest.id);
-        match generate_lead_document(
+        match Box::pin(generate_lead_document(
             &state,
             &auth,
             LeadDocumentGeneration {
@@ -1240,7 +1089,7 @@ async fn prepare(
                 bindings_from_document_id: (template == "payer_cost_estimate")
                     .then_some(client_estimate),
             },
-        )
+        ))
         .await
         {
             Ok(id) => document_ids.push(id),
@@ -1325,8 +1174,6 @@ struct SendBody {
     expires_at: Option<DateTime<Utc>>,
 }
 
-/// `POST /leads/{id}/payer-signature-package/send`: the signature request of
-/// exactly the prepared documents, signed by the payer and GMED, level QES.
 async fn send(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1341,7 +1188,6 @@ async fn send(
             json!({}),
         );
     }
-    // Defense-in-depth sanctions/country gate alongside the router middleware (CAB-01).
     match crate::sanctions::gate::evaluate(
         &state,
         crate::sanctions::gate::Scope::lead(lead_id),
@@ -1380,8 +1226,6 @@ async fn send(
             json!({ "missing": facts.declaration_missing() }),
         );
     }
-    // Documents made for the paper signature (no confirmed address) are not
-    // sent electronically (owner 2026-10-30).
     if !facts.signer().is_some_and(|signer| signer.complete()) {
         return refuse(
             StatusCode::CONFLICT,
@@ -1533,8 +1377,6 @@ async fn publish(state: &AppState, actor: Uuid, lead_id: Uuid) {
 #[serde(deny_unknown_fields)]
 struct CostEstimateConsentBody {
     consent: bool,
-    /// Staff record the client's consent (owner decision 2026-10-29): how
-    /// the client gave it; required for staff.
     #[serde(default)]
     recorded_how: Option<String>,
     #[serde(default)]
@@ -1548,12 +1390,6 @@ struct StaffContactConsentBody {
     recorded_note: Option<String>,
 }
 
-/// `POST /me/lead-requests/{lead_id}/payer/contact-consent`: staff record the
-/// client's consent that GMED contacts the payer, with how the client gave it.
-/// Another payer named on a sent form drops the consent, the form stays locked
-/// for the client, and nobody could record it again (QA 2026-10-31, S2-1). The
-/// client answers in the form; a withdrawal goes through it too. Returns the
-/// request object.
 async fn staff_contact_consent(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1641,19 +1477,12 @@ async fn staff_contact_consent(
     }
 }
 
-/// `POST /me/lead-requests/{lead_id}/payer/cost-estimate-consent`: the
-/// lead's own consent that GMED passes the cost estimate — service types and
-/// amounts only — on to the third-party payer named (owner decision
-/// 2026-10-06). `true` records it now unless it is recorded, `false` removes
-/// it. Also while the payer's identity is the payer's own answer: the
-/// consent is the patient's. Returns the request object.
 async fn cost_estimate_consent(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(lead_id): Path<Uuid>,
     Json(body): Json<CostEstimateConsentBody>,
 ) -> Response {
-    // Staff record the client's consent too (owner decision 2026-10-29).
     if let Err(response) = intake::require_cabinet_editor(&auth) {
         return response;
     }
@@ -1741,8 +1570,6 @@ async fn cost_estimate_consent(
         {
             return intake::internal(error, "audit cost estimate consent");
         }
-        // A withdrawal also stops what is already out for signature (Art. 7
-        // Abs. 3 DSGVO, QA 2026-10-31), as a changed consent choice does.
         let (stopped, remote) = if next.is_none() {
             match document_signatures::invalidate_cost_estimate_consent(
                 &mut tx,
@@ -1839,7 +1666,6 @@ mod tests {
             base,
             patient_statement_fingerprint(&consented, Some("Er ist mein Onkel."))
         );
-        // What document 3 does not print changes nothing.
         let elsewhere = Declaration {
             phone: Some("+43 1 000000".into()),
             date_of_birth: chrono::NaiveDate::from_ymd_opt(1970, 5, 1),

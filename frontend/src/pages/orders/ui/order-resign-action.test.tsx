@@ -25,7 +25,6 @@ vi.mock("@/pages/documents/data/document-api", () => ({
   fetchDocuments: state.fetch,
   generateDocument: state.generate,
 }));
-// Capture the real action callback without mounting a browser or reaching an API.
 vi.mock("@/components/ui/button", () => ({
   Button: ({ children, onClick, ...props }: ComponentProps<"button">) => {
     state.click = onClick ? () => onClick({} as never) : null;

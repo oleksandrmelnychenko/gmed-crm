@@ -70,7 +70,6 @@ export type NonMedicalAppointmentSeed = {
   mode?: NonMedicalAppointmentMode;
   date?: string;
   timeStart?: string;
-  /** An existing non-medical visit of the order: the form changes it (owner 2026-11-30). */
   appointmentId?: string;
 };
 
@@ -86,7 +85,6 @@ type OrderNonMedicalAppointmentDialogProps = {
   patientId: string;
   seed: NonMedicalAppointmentSeed | null;
   lang: string;
-  /** The order's programme period: a date outside it is warned (QA T2-12). */
   orderPeriod?: VisitOrderPeriod | null;
   canCreateCalendarSlot?: boolean;
   onClose: () => void;
@@ -101,12 +99,6 @@ function parseCostEstimate(raw: string): number | null | "invalid" {
   return value;
 }
 
-/**
- * Creates a calendar-only non-medical appointment OR a concierge service
- * (optionally linked to a non-medical calendar slot) right inside the order
- * planning workspace so the coordinator never gets redirected away to
- * `/appointments` or `/services` and never loses unsaved grid drafts.
- */
 export function OrderNonMedicalAppointmentDialog({
   open,
   orderId,
@@ -139,9 +131,8 @@ export function OrderNonMedicalAppointmentDialog({
   const [providerId, setProviderId] = useState("");
   const [interpreterId, setInterpreterId] = useState("");
   const [location, setLocation] = useState("");
-  const [locationTouched, setLocationTouched] = useState(false);
+  const locationTouchedRef = useRef(false);
   const [notes, setNotes] = useState("");
-  // Concierge-specific fields
   const [serviceKind, setServiceKind] = useState<ConciergeServiceKind>("transfer");
   const [assignedConciergeId, setAssignedConciergeId] = useState("");
   const [billingStatus, setBillingStatus] = useState<ConciergeBillingChoice>("draft");
@@ -160,13 +151,14 @@ export function OrderNonMedicalAppointmentDialog({
   const endAutofill = useAppointmentEndAutofill();
   const endDateRefusal = useEndDateRefusal(lang);
   const resetEndDateRefusalRef = useRef(endDateRefusal.reset);
-  resetEndDateRefusalRef.current = endDateRefusal.reset;
+  useEffect(() => {
+    resetEndDateRefusalRef.current = endDateRefusal.reset;
+  }, [endDateRefusal.reset]);
 
   const seedMode: NonMedicalAppointmentMode = seed?.mode ?? "non_medical";
   const seedDate = seed?.date ?? "";
   const seedTimeStart = seed?.timeStart ?? "";
   const editId = seed?.appointmentId ?? "";
-  // The visit being changed, as stored; null while creating or loading.
   const [editing, setEditing] = useState<AppointmentDetail | null>(null);
   const isConcierge = !editId && (!canCreateCalendarSlot || mode === "concierge");
   const effectiveWithoutCalendarSlot = !canCreateCalendarSlot || withoutCalendarSlot;
@@ -191,7 +183,7 @@ export function OrderNonMedicalAppointmentDialog({
     setProviderId("");
     setInterpreterId("");
     setLocation("");
-    setLocationTouched(false);
+    locationTouchedRef.current = false;
     setNotes("");
     setServiceKind("transfer");
     setAssignedConciergeId("");
@@ -225,7 +217,7 @@ export function OrderNonMedicalAppointmentDialog({
         setProviderId(detail.provider_id ?? "");
         setInterpreterId(detail.interpreter_id ?? "");
         setLocation(detail.location ?? "");
-        setLocationTouched(true);
+        locationTouchedRef.current = true;
         setNotes(detail.notes ?? "");
       })
       .catch((reason: unknown) => {
@@ -252,7 +244,6 @@ export function OrderNonMedicalAppointmentDialog({
         );
       })
       .catch(() => {
-        // Non-medical appointments do not require a provider.
       });
     apiFetch<InterpreterOption[]>("/appointments/meta/interpreters", {
       cacheTtlMs: CATALOG_CACHE_TTL_MS,
@@ -262,7 +253,6 @@ export function OrderNonMedicalAppointmentDialog({
         setInterpreters(rows);
       })
       .catch(() => {
-        // Interpreter is optional.
       });
     apiFetch<ConciergeStaffOption[]>("/appointments/meta/staff", {
       cacheTtlMs: CATALOG_CACHE_TTL_MS,
@@ -276,7 +266,6 @@ export function OrderNonMedicalAppointmentDialog({
         );
       })
       .catch(() => {
-        // Concierge assignee is optional; backend falls back to patient's concierge.
       });
     return () => {
       cancelled = true;
@@ -287,8 +276,6 @@ export function OrderNonMedicalAppointmentDialog({
     () => assignableInterpreterOptions(interpreters, interpreterId),
     [interpreters, interpreterId],
   );
-  // A date in the past or outside the order's period is warned, still saved
-  // (QA T2-12); a stored visit whose date and end date are unchanged is not warned again.
   const editDateWarnings = useMemo(() => {
     if (editing && editing.date === date && (editing.end_date ?? "") === (endDate || "")) {
       return [];
@@ -301,7 +288,6 @@ export function OrderNonMedicalAppointmentDialog({
     });
   }, [date, editing, endDate, orderPeriod]);
 
-  // Live conflict check for patient and selected interpreter before saving.
   useEffect(() => {
     if (!open || !createsCalendarSlot || !patientId || !date || !timeStart || !timeEnd) {
       setConflictLines([]);
@@ -321,7 +307,6 @@ export function OrderNonMedicalAppointmentDialog({
     const normalizedEndDate = normalizeAppointmentEndDate(date, endDate);
     if (normalizedEndDate) params.set("end_date", normalizedEndDate);
     if (interpreterId) params.set("interpreter_id", interpreterId);
-    // A visit being changed is no conflict with itself.
     if (editId) params.set("appointment_id", editId);
     const timer = window.setTimeout(() => {
       apiFetch<ConflictSummary>(`/appointments/meta/conflicts?${params.toString()}`)
@@ -340,7 +325,7 @@ export function OrderNonMedicalAppointmentDialog({
 
   function handleProviderChange(nextProviderId: string) {
     setProviderId(nextProviderId);
-    if (locationTouched) return;
+    if (locationTouchedRef.current) return;
     const selected = providers.find((provider) => provider.id === nextProviderId);
     setLocation(selected?.name ?? "");
   }
@@ -383,7 +368,6 @@ export function OrderNonMedicalAppointmentDialog({
           ? toRfc3339(`${normalizedEndDate}T23:59`) || null
           : null;
 
-    // Concierge service WITHOUT a calendar slot: POST /concierge-services directly with order_id.
     if (isConcierge && effectiveWithoutCalendarSlot) {
       if (!trimmedTitle) {
         setError(`${t.appointments_title_col}: ${t.cf_required}`);
@@ -619,7 +603,6 @@ export function OrderNonMedicalAppointmentDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-3">
-          {/* 2-mode switcher: calendar-only non-medical vs concierge service */}
           {!editId && canCreateCalendarSlot ? (
           <div
             role="group"
@@ -972,7 +955,7 @@ export function OrderNonMedicalAppointmentDialog({
                 disabled={controlsDisabled}
                 placeholder={tx("Локация или адрес", "Ort oder Adresse")}
                 onChange={(event) => {
-                  setLocationTouched(true);
+                  locationTouchedRef.current = true;
                   setLocation(event.target.value);
                 }}
               />

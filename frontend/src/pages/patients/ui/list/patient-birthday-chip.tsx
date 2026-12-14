@@ -4,11 +4,6 @@ import type { ReactNode } from "react";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import { birthdayAgeOn } from "@/lib/patient-birthdays";
 
-/**
- * «День рождения · 46» in the collapsed list row when the patient has a
- * birthday today (Berlin), the birth date as the tooltip (owner 2026-12-10);
- * null on other days.
- */
 export function patientBirthdayChip(
   birthDate: string | null | undefined,
   lang: "ru" | "de",

@@ -14,12 +14,6 @@ import { ColumnTitle, PatientOverviewCard } from "@/pages/patients/ui/sections/p
 
 const OPEN_KEY = "gmed.order.planningMedicalOpen";
 
-/**
- * What staff keep in view while they plan an order (owner 2026-11-30): the
- * programme period stays pinned at the top, the patient's medical data is a
- * collapsible read-only card. A role without access to the medical record
- * gets no card (the server refuses the read).
- */
 export function OrderPlanningContext({
   patientId,
   dateFrom,
@@ -36,7 +30,7 @@ export function OrderPlanningContext({
     try { return window.localStorage.getItem(OPEN_KEY) !== "0"; } catch { return true; }
   });
   useEffect(() => {
-    try { window.localStorage.setItem(OPEN_KEY, open ? "1" : "0"); } catch { /* per-viewer convenience only */ }
+    try { window.localStorage.setItem(OPEN_KEY, open ? "1" : "0"); } catch { void 0; }
   }, [open]);
   const [clinical, setClinical] = useState<{ patientId: string; profile: PatientClinicalProfile | null } | null>(null);
   useEffect(() => {

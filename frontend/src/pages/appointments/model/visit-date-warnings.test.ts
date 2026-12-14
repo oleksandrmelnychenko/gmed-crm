@@ -43,7 +43,6 @@ describe("buildVisitDateWarnings (QA T2-12)", () => {
   it("warns when a visit date or multi-day end date falls outside the order period", () => {
     const orderPeriod = { dateFrom: "2026-12-10", dateTo: "2026-12-20" };
 
-    // Inside inclusive bounds -> no warning
     expect(
       buildVisitDateWarnings({
         status: "planned",
@@ -54,7 +53,6 @@ describe("buildVisitDateWarnings (QA T2-12)", () => {
       }),
     ).toEqual([]);
 
-    // Before dateFrom
     const before = buildVisitDateWarnings({
       status: "planned",
       date: "2026-12-09",
@@ -70,7 +68,6 @@ describe("buildVisitDateWarnings (QA T2-12)", () => {
       "Das Termindatum liegt außerhalb des Auftragszeitraums (10.12.2026 – 20.12.2026).",
     );
 
-    // Multi-day visit starts inside the period but ends after dateTo
     const spanningPastEnd = buildVisitDateWarnings({
       status: "confirmed",
       date: "2026-12-19",

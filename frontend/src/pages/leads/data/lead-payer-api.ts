@@ -24,12 +24,6 @@ export async function saveLeadPayerDeclaration(
   );
 }
 
-/**
- * `PUT /leads/{id}/representatives/{representative_id}/billing-role`
- * (leads.edit, owner 2026-11-02): whether a minor's parent receives the
- * invoice and/or pays; the server writes the lead's recipient and payer and
- * answers with the roles as stored.
- */
 export async function saveLeadParentBillingRole(
   leadId: string,
   representativeId: string,

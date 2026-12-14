@@ -69,6 +69,12 @@ const ExecutiveSparkline = lazy(async () => {
   };
 });
 
+const EXECUTIVE_CASH_CURRENCY_FORMATTER = new Intl.NumberFormat("de-DE", {
+  style: "currency",
+  currency: "EUR",
+  maximumFractionDigits: 0,
+});
+
 const ExecutiveCashChart = lazy(async () => {
   const {
     Bar,
@@ -84,19 +90,11 @@ const ExecutiveCashChart = lazy(async () => {
   return {
     default: function ExecutiveCashChart({ data, locale, labels }: { data: CashDatum[]; locale: string; labels: { inflow: string; outflow: string; net: string } }) {
     void locale;
-    // Axis ticks in whole euros, German style ("5.850 €"); the tooltip shows cents.
-    const currency = new Intl.NumberFormat("de-DE", {
-      style: "currency",
-      currency: "EUR",
-      maximumFractionDigits: 0,
-    });
-    // The axis is as wide as its longest tick label ("12.000.000 €" needs
-    // about 70 px at 10 px font); a fixed width cut the millions (QA C-4).
     const largest = data.reduce(
       (max, datum) => Math.max(max, Math.abs(datum.inflow), Math.abs(datum.outflow), Math.abs(datum.net)),
       0,
     );
-    const yAxisWidth = Math.max(48, Math.ceil(currency.format(-largest * 1.25).length * 6.2) + 8);
+    const yAxisWidth = Math.max(48, Math.ceil(EXECUTIVE_CASH_CURRENCY_FORMATTER.format(-largest * 1.25).length * 6.2) + 8);
     return (
       <ResponsiveContainer width="100%" height={178}>
         <ComposedChart data={data} margin={{ top: 10, right: 10, bottom: 0, left: 0 }}>
@@ -108,7 +106,7 @@ const ExecutiveCashChart = lazy(async () => {
             tickLine={false}
             fontSize={10}
             stroke="var(--muted-foreground)"
-            tickFormatter={(value) => currency.format(Number(value))}
+            tickFormatter={(value) => EXECUTIVE_CASH_CURRENCY_FORMATTER.format(Number(value))}
           />
           <Tooltip
             formatter={(value, key) => [formatMoneyAmount(Number(value), "EUR"), String(key)]}
@@ -147,7 +145,6 @@ const NEW_PATIENT_WORDS = {
   ru: ["новый", "новых", "новых"],
   de: ["neu", "neu"],
 } as const;
-// Prepositional case: "в 1 фазе", "в 2 фазах", "в 5 фазах".
 const PHASE_WORDS = {
   ru: ["фазе", "фазах", "фазах"],
   de: ["Phase", "Phasen"],
@@ -161,7 +158,6 @@ const UNASSIGNED_WORDS = {
   de: ["Buchung", "Buchungen"],
 } as const;
 
-/** Order phases in the order the pipeline runs them. */
 const ORDER_PHASE_SEQUENCE = ["discovery", "intake", "execution", "closure", "followup"];
 
 function phaseRank(phase: string) {
@@ -193,7 +189,6 @@ const COPY = {
       `${pluralWord("ru", count, NEW_PATIENT_WORDS)} в этом месяце`,
     orderCount: "Открытые заказы",
     pipeline: "Открытые заказы по фазам",
-    // "в 1 фазе", "в 3 фазах".
     phases: (count: number) => `в ${count} ${pluralWord("ru", count, PHASE_WORDS)}`,
     noOrders: "открытых заказов нет",
     providerPayables: "К оплате провайдерам",
@@ -207,7 +202,6 @@ const COPY = {
     providerAction: "Открыть расчёты с провайдерами",
     moneyAction: "Открыть баланс компании",
     decisions: "Требует решения",
-    // The queue lists the most urgent open actions; the badge says how many of all.
     queueCount: (shown: number, total: number) =>
       shown < total ? `${shown} из ${total}` : String(total),
     noDecisions: "Срочных управленческих действий нет",
@@ -303,7 +297,6 @@ function isTaskOpen(task: TaskItem) {
 }
 
 function weeklyCashData(finance: ExecutiveFinanceSnapshot | null): CashDatum[] {
-  // Seven-day buckets of the current Berlin month, as calendar dates.
   const today = appDateKey();
   const start = startOfMonthKey(today);
   const weeks = Array.from({ length: 5 }, (_, index) => {
@@ -316,8 +309,6 @@ function weeklyCashData(finance: ExecutiveFinanceSnapshot | null): CashDatum[] {
     const date = appDateKeyOf(movement.entry_date);
     const week = weeks.find((item) => date >= item.from && date <= item.to);
     if (!week) return;
-    // The sign of the money decides the side: a reversal keeps the
-    // `movement` of the operation it cancels (QA 2026-12-08, T5-01).
     const signed = safeNumber(movement.signed_amount);
     if (signed >= 0) week.inflow += signed;
     else week.outflow += -signed;
@@ -422,7 +413,6 @@ export function ExecutiveBusinessMap({
   upcoming,
   go,
 }: {
-  /** Open orders by phase: the same orders the "open orders" number counts. */
   activeOrderPhases: ActiveOrderPhase[];
   activePatientCount: number;
   finance: ExecutiveFinanceSnapshot | null;
@@ -442,7 +432,6 @@ export function ExecutiveBusinessMap({
   const l = (key: string) =>
     t.uiText[key] ?? (t as unknown as Record<string, string>)[key] ?? key;
   const locale = lang === "de" ? "de-DE" : "ru-RU";
-  // One money style app-wide ("1.234,56 €", lib/money), whatever the language.
   const money = useMemo(
     () => ({ format: (value: number) => formatMoneyAmount(value, "EUR") }),
     [],
@@ -470,8 +459,6 @@ export function ExecutiveBusinessMap({
   const payables = safeNumber(finance?.provider_payables);
   const moneyTone = signalTone(netCashFlow);
   const providerTone = signalTone(payables, true);
-  // The number, its sparkline and the phase count describe the same open
-  // orders; the 30-day statistic counts the orders created in the period.
   const orderPhases = useMemo(
     () =>
       activeOrderPhases
@@ -502,7 +489,6 @@ export function ExecutiveBusinessMap({
     <div className="executive-dashboard grid min-w-0 gap-3">
       <header className="staff-overview-card p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          {/* A long unbroken name wraps instead of widening the page (QA D-21). */}
           <div className="min-w-0 max-w-full">
             <h1 className="text-[24px] font-semibold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]">{greeting}</h1>
             <p className="mt-1 text-[12px] text-muted-foreground first-letter:uppercase">{date}</p>
@@ -605,7 +591,6 @@ export function ExecutiveBusinessMap({
         </aside>
       </section>
 
-      {/* One shrinkable column on phones: long unbroken titles must not widen the page (QA E3-04). */}
       <section className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(280px,0.75fr)]" data-testid="executive-cash-and-events">
         <div className="staff-overview-card min-w-0 p-4">
           <div className="flex items-start justify-between gap-3">

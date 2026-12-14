@@ -35,7 +35,6 @@ describe("leadGateFormErrors", () => {
 });
 
 describe("formAfterBackgroundReload", () => {
-  // QA 2026-11-10, C-F2: a realtime refresh reloaded the open lead and wiped a typed date of birth.
   it("keeps what was typed and not saved when the same lead is loaded again", () => {
     const typed: LeadGateForm = { ...stored, dateOfBirth: "1985-03-14", phone: "+49 30 5550100", internalNote: "Rückruf" };
     expect(formAfterBackgroundReload(typed, stored, { ...stored })).toEqual(typed);

@@ -1,13 +1,3 @@
-//! Which order services the lines of an order's invoices already bill.
-//!
-//! Invoice lines built from a quote carry the order service they came from
-//! (`source_order_leistung_id`). Quotes written by hand or before that link
-//! existed do not, so their invoice lines named no service and the settlement
-//! counted the service as not invoiced: "create final invoice" billed a flat
-//! fee a second time (1,000 € while only 29.30 € was actually open). Such
-//! legacy lines are matched to the order's services by description, unit
-//! price and VAT rate; a line that matches nothing is reported, never guessed.
-
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -16,24 +6,18 @@ use uuid::Uuid;
 
 use crate::money::CommercialRounding;
 
-/// An order service lines can bill.
 #[derive(Debug, Clone)]
 pub(crate) struct ServiceKey {
     pub id: Uuid,
-    /// Normalised names the service is known by (catalog name, description).
     pub names: Vec<String>,
     pub quantity: Decimal,
     pub unit_price: Decimal,
     pub vat_rate: Decimal,
 }
 
-/// One line of a non-cancelled settlement invoice of the order.
 #[derive(Debug, Clone)]
 pub(crate) struct InvoicedLine {
     pub source_service_id: Option<Uuid>,
-    /// Third-party cost lines are matched through their receivable allocation,
-    /// package overage lines through their consumption: neither bills a
-    /// service of the order.
     pub third_party: bool,
     pub description: String,
     pub quantity: Decimal,
@@ -50,7 +34,6 @@ fn json_decimal(item: &Value, key: &str) -> Option<Decimal> {
     }
 }
 
-/// Lower-case, single-spaced text for comparing service names.
 pub(crate) fn normalize_name(value: &str) -> String {
     value
         .split_whitespace()
@@ -88,8 +71,6 @@ impl InvoicedLine {
     }
 }
 
-/// Invoiced quantity per service and the gross of lines that bill no known
-/// service.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct InvoicedQuantities {
     pub by_service: BTreeMap<Uuid, Decimal>,
@@ -104,10 +85,6 @@ fn same_price(service: &ServiceKey, line: &InvoicedLine) -> bool {
             .is_none_or(|rate| rate == service.vat_rate.round_commercial(2))
 }
 
-/// Attributes invoice lines to services: linked lines to their service, then
-/// legacy lines to a service with the same name, price and VAT rate, then to
-/// the only service with the same price and VAT rate. A service takes at most
-/// its own quantity; what no service can take is unmatched.
 pub(crate) fn attribute_invoiced_lines(
     services: &[ServiceKey],
     lines: &[InvoicedLine],

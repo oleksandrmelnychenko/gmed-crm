@@ -290,7 +290,6 @@ async fn patient_billing_constructor_uses_closed_anchor_and_reserves_late_invoic
         .await
         .unwrap();
     let bearer = auth_header_for(admin_id, "ceo");
-    // The supplier's original invoice, filed on the source order.
     let original_document_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -387,7 +386,6 @@ async fn patient_billing_constructor_uses_closed_anchor_and_reserves_late_invoic
         external_id.to_string()
     );
     assert_eq!(invoice["line_items"][0]["is_cost_passthrough"], true);
-    // The supplier's original backs the passthrough line on the patient invoice.
     assert!(
         invoice["supporting_documents"]
             .as_array()
@@ -475,8 +473,6 @@ async fn patient_billing_constructor_uses_closed_anchor_and_reserves_late_invoic
         row["id"] == invoice_without_order_id.to_string() && row["order_id"].is_null()
     }));
 
-    // Released through the API: a released invoice needs the number that the
-    // release assigns.
     let (status, released) = json_request(
         &app,
         "POST",
@@ -551,7 +547,6 @@ async fn json_request(
     (status, payload)
 }
 
-/// A new supplier invoice is in review; approval is its own step (QA T5-40).
 async fn approve_external_invoice(app: &axum::Router, bearer: &str, external_invoice_id: Uuid) {
     let (status, body) = json_request(
         app,
@@ -807,8 +802,6 @@ async fn company_invoice_import_does_not_require_patient_or_order() {
         saved.try_get::<String, _>("supplier_name").unwrap(),
         "K.B.M. GmbH"
     );
-    // Owner 2026-12-09 (QA T5-40): also the CEO's company invoice starts in
-    // review; only approval makes it payable.
     assert_eq!(saved.try_get::<String, _>("status").unwrap(), "received");
     assert_eq!(saved.try_get::<String, _>("paid_by").unwrap(), "unpaid");
     approve_external_invoice(&app, &bearer, invoice_id).await;
@@ -1142,7 +1135,6 @@ async fn external_invoices_round_trip_through_order_detail_and_status_update() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Approval and payment are finance decisions, also on the order route.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1168,8 +1160,6 @@ async fn external_invoices_round_trip_through_order_detail_and_status_update() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // Owner 2026-12-09 (QA T5-40): one review flow. Billing too creates a
-    // supplier invoice in review and approves it as a separate step.
     for initial_status in ["approved", "overdue"] {
         let (status, body) = json_request(
             &app,
@@ -1242,7 +1232,6 @@ async fn external_invoice_deadline_scheduler_marks_overdue_and_notifies_billing(
 
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
 
-    // Approving a supplier invoice is a finance decision.
     let finance_bearer = auth_header_for(billing_id, "billing");
     let due_date = (gmed_server::app_time::today() - chrono::Duration::days(3)).to_string();
 
@@ -1312,7 +1301,6 @@ async fn external_invoice_deadline_scheduler_marks_overdue_and_notifies_billing(
     .unwrap();
     assert_eq!(notifications, 1);
 
-    // A new due date in the future makes the invoice payable again.
     let new_due_date = (gmed_server::app_time::today() + chrono::Duration::days(10)).to_string();
     let (status, body) = json_request(
         &app,
@@ -1464,7 +1452,6 @@ async fn company_invoice_can_be_corrected_and_cancelled_by_finance_until_paid() 
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let invoice_id = created["id"].as_str().unwrap().to_string();
-    // Billing's company invoice starts in review too (QA T5-40).
     let review_status: String =
         sqlx::query_scalar("SELECT status FROM external_invoices WHERE id::text = $1")
             .bind(&invoice_id)
@@ -1474,7 +1461,6 @@ async fn company_invoice_can_be_corrected_and_cancelled_by_finance_until_paid() 
     assert_eq!(review_status, "received");
     approve_external_invoice(&app, &billing, Uuid::parse_str(&invoice_id).unwrap()).await;
 
-    // Finance roles only.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1485,7 +1471,6 @@ async fn company_invoice_can_be_corrected_and_cancelled_by_finance_until_paid() 
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A wrong amount is corrected; a past due date makes it overdue at once.
     let (status, updated) = json_request(
         &app,
         "POST",

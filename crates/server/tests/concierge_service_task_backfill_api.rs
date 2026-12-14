@@ -1,7 +1,3 @@
-//! The 2026-09-28 repairs of concierge services and their tasks: services
-//! follow their tasks (Q1) and patient-portal tasks get a staff author (Q15).
-//! The migrations are re-runnable; this suite writes inconsistent rows the
-//! way the old code left them (triggers off) and runs them again.
 use crate::support;
 
 use sqlx::PgPool;
@@ -27,7 +23,6 @@ async fn seed_user(pool: &PgPool, role: &str, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// A service and its task written without the derivation triggers.
 async fn legacy_pair(
     pool: &PgPool,
     patient_id: Uuid,
@@ -101,7 +96,6 @@ async fn repairs_services_from_tasks_and_patient_authored_tasks() {
     .await
     .unwrap();
 
-    // Task done, service left planned: the service follows the task.
     let (stale_service, _) = legacy_pair(
         &ctx.pool,
         patient_id,
@@ -111,7 +105,6 @@ async fn repairs_services_from_tasks_and_patient_authored_tasks() {
         "completed",
     )
     .await;
-    // Service closed on its surface, task left open: the task follows.
     let (closed_service, open_task) = legacy_pair(
         &ctx.pool,
         patient_id,
@@ -121,7 +114,6 @@ async fn repairs_services_from_tasks_and_patient_authored_tasks() {
         "open",
     )
     .await;
-    // A portal request whose task the patient authored and is assigned.
     let (_, patient_task) = legacy_pair(
         &ctx.pool,
         patient_id,
@@ -193,7 +185,6 @@ async fn repairs_services_from_tasks_and_patient_authored_tasks() {
     .unwrap();
     assert_eq!(history, 2);
 
-    // A second run changes nothing more.
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log")
         .fetch_one(&ctx.pool)
         .await

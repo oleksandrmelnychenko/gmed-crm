@@ -1,20 +1,9 @@
-/**
- * One list of the people and institutions of a lead on the wizard's documents
- * step (owner 2026-10-26: «кожна особа один раз з мітками»). Two sources stay
- * apart in the data: the contacts and representatives staff record, and the
- * trusted persons (Auskunft an Dritte, Anlage 1) — named by the client in the
- * cabinet or by staff for the client with the same fields (owner
- * 2026-11-18). A person in both appears once.
- */
-
 import type { LeadPortalConsentForm, LeadPortalConsentRecipient } from "./lead-portal-consents";
 import { isParentOrGuardianRelation } from "./lead-trusted-contacts";
 
-/** A cabinet person as the wizard reads it; phone and birth date since 2026-10-26. */
 export type CabinetPerson = LeadPortalConsentRecipient & {
   phone?: string | null;
   birth_date?: string | null;
-  /** ISO codes, optional (client decision 2026-11-02); never sanctions-screened. */
   citizenships?: string[] | null;
 };
 
@@ -23,13 +12,10 @@ type StaffContact = { id: string; name: string; relation: string };
 export type LeadPersonRow<T extends StaffContact> = {
   key: string;
   name: string;
-  /** The entry staff recorded (editable), if any. */
   contact: T | null;
-  /** What the client stated in the cabinet (read-only), if any. */
   cabinet: CabinetPerson | null;
 };
 
-/** «Kurz, Inga» and «Inga Kurz» are the same person. */
 export function personNameKey(name: string): string {
   return name
     .normalize("NFKC")
@@ -41,10 +27,6 @@ export function personNameKey(name: string): string {
     .join(" ");
 }
 
-/**
- * Staff contacts first (in their order), each with the cabinet person of the
- * same name attached; then the cabinet persons nobody recorded.
- */
 export function mergeLeadPeople<T extends StaffContact>(
   contacts: readonly T[],
   cabinetPersons: readonly CabinetPerson[],
@@ -67,7 +49,6 @@ export function mergeLeadPeople<T extends StaffContact>(
   return rows;
 }
 
-/** The cabinet persons of a lead: the trusted persons and the recipients of the stored choice, once each. */
 export function cabinetPeople(
   trustedPersons: readonly CabinetPerson[] | null | undefined,
   consentForm: LeadPortalConsentForm | null | undefined,
@@ -84,18 +65,10 @@ export function cabinetPeople(
 }
 
 export type ConsentFormRecipients = {
-  /** Whose list the consent form prints. */
   source: "cabinet" | "staff";
   names: string[];
 };
 
-/**
- * Who the consent form names under «an folgende Personen oder Institutionen»,
- * by the server's rule (`routes/documents.rs`): a choice stored in the cabinet
- * prints its recipients, and only while «named recipients» is ticked; without
- * a choice the staff contacts are printed, on a minor's form without the
- * parents and the guardian, who declare themselves.
- */
 export function consentFormRecipients(
   consentForm: LeadPortalConsentForm | null | undefined,
   contacts: readonly StaffContact[],

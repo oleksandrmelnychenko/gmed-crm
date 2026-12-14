@@ -85,12 +85,6 @@ function Section({ icon, title, action, children }: { icon: LucideIcon; title: s
   );
 }
 
-/**
- * The e-mail connection (eusend) on the API connections page: key, sender and
- * reply-to (the key is stored encrypted and never shown again) and a test
- * letter. A connection saved here takes precedence over the server
- * configuration.
- */
 export function MailConnectionForm({ canConfigure }: { canConfigure: boolean }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -117,7 +111,6 @@ export function MailConnectionForm({ canConfigure }: { canConfigure: boolean }) 
         setReplyTo(value.reply_to ?? "");
       })
       .catch(() => {
-        // Discovery is best-effort; errors are shown for explicit actions.
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

@@ -2,14 +2,6 @@ import { ApiRequestError } from "@/lib/api";
 import { BILLING_API_ERROR_KEYS } from "@/lib/billing-api-errors";
 import { formatMoneyAmount } from "@/lib/money";
 
-/**
- * Cancelling a service whose billing is in force (owner decision
- * 2026-09-29): an approved line no released invoice bills is cancelled; a
- * line on a released invoice is cancelled together with a credit note
- * (CEO / billing); a line on a draft invoice waits until the draft is
- * cancelled. The server answers what a cancellation would do with a preview.
- */
-
 type Bilingual = (ru: string, de: string) => string;
 
 export const BILLING_REVERSAL_REASON_MIN = 3;
@@ -40,11 +32,8 @@ export type BillingReversalPreview = {
   draft_invoice_ids: string[];
   requires_credit_note: boolean;
   credit_total_gross: string;
-  /** The required prepayment would exceed the order total after the cancellation (QA 2026-10-31). */
   prepayment_above_total?: { prepayment: string; new_total: string };
-  /** Advance money credited into the invoice that the credit note releases (refundable). */
   prepayment_released_gross?: string;
-  /** Re-billed supplier costs the credit note unbills. */
   supplier_cost_released_gross?: string;
   credit_notes: BillingReversalCreditPreview[];
   blocked_reason: BillingReversalBlockedReason | null;
@@ -62,7 +51,6 @@ export type IssuedCreditNote = {
   currency: string;
 };
 
-/** Counts characters like the server: Unicode scalars of the trimmed text. */
 export function isValidBillingReversalReason(reason: string) {
   const length = Array.from(reason.trim()).length;
   return length >= BILLING_REVERSAL_REASON_MIN && length <= BILLING_REVERSAL_REASON_MAX;
@@ -82,7 +70,6 @@ function invoiceNumbers(preview: Pick<BillingReversalPreview, "credit_notes">) {
     .join(", ");
 }
 
-/** Why the service cannot be cancelled now; `null` when it can. */
 export function billingReversalBlockedMessage(
   preview: Pick<BillingReversalPreview, "blocked_reason">,
   tx: Bilingual,
@@ -110,7 +97,6 @@ export function billingReversalBlockedMessage(
   }
 }
 
-/** What confirming the cancellation does, for the confirm dialogs. */
 export function billingReversalEffect(preview: BillingReversalPreview, tx: Bilingual): string {
   if (preview.requires_credit_note) {
     const amount = formatMoneyAmount(preview.credit_total_gross, preview.currency);
@@ -119,7 +105,6 @@ export function billingReversalEffect(preview: BillingReversalPreview, tx: Bilin
       `Услуга уже в выпущенном счёте (${invoices}). Будет выставлена кредит-нота на ${amount}, затем услуга будет отменена. Выпущенный счёт не меняется.`,
       `Die Leistung steht in einer ausgestellten Rechnung (${invoices}). Es wird eine Gutschrift über ${amount} ausgestellt und die Leistung storniert. Die ausgestellte Rechnung bleibt unverändert.`,
     );
-    // The patient prepaid more than the corrected invoice keeps (QA D-63).
     const released = Number(preview.prepayment_released_gross ?? 0);
     const prepaymentNote =
       released > 0
@@ -144,7 +129,6 @@ export function billingReversalEffect(preview: BillingReversalPreview, tx: Bilin
   );
 }
 
-/** Only the CEO and billing issue credit notes. */
 export function billingReversalNeedsFinanceRole(
   preview: Pick<BillingReversalPreview, "requires_credit_note">,
   canIssueCreditNote: boolean,
@@ -159,7 +143,6 @@ export function billingReversalFinanceHint(tx: Bilingual) {
   );
 }
 
-/** "CN-2026-000012 (119,00 €)" for each credit note a cancellation issued. */
 export function issuedCreditNotesText(creditNotes: readonly IssuedCreditNote[]) {
   return creditNotes
     .map(
@@ -185,7 +168,6 @@ export function billingReversalSuccessMessage(
 
 const LOCALIZED_TRANSPORT_CODES = new Set(["aborted", "network", "timeout", "rate_limited"]);
 
-/** Localized refusals of a cancellation with billing reversal. */
 export function billingReversalErrorMessage(error: unknown, tx: Bilingual): string {
   if (error instanceof ApiRequestError) {
     const code = typeof error.body?.code === "string" ? error.body.code : "";
@@ -210,7 +192,6 @@ export function billingReversalErrorMessage(error: unknown, tx: Bilingual): stri
       default:
         break;
     }
-    // Refusals of the credit note itself carry their code in `error`.
     const creditCode = typeof error.body?.error === "string" ? error.body.error : "";
     if (creditCode === "credit_note_balance_rules") {
       return tx(

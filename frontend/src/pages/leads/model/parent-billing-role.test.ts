@@ -31,7 +31,6 @@ describe("parent billing role", () => {
     expect(parentBillingRole(FATHER, billing("self", MOTHER), motherPays)).toBe("none");
     expect(parentBillingRole(FATHER, billing("self", FATHER), motherPays)).toBe("recipient");
     expect(parentBillingRole(MOTHER, billing("self", FATHER), motherPays)).toBe("payer");
-    // A third party receives the invoice; nobody declared as payer yet.
     expect(parentBillingRole(MOTHER, billing("third_party"), null)).toBe("none");
   });
 
@@ -41,7 +40,6 @@ describe("parent billing role", () => {
     expect(parentBillingRole(MOTHER, billing(null), byEmail, anna)).toBe("payer");
     const byName = { payer_kind: "third_party" as const, first_name: "anna", last_name: "Muster", date_of_birth: "1985-03-02" };
     expect(parentBillingRole(MOTHER, billing(null), byName, { ...anna, email: null })).toBe("payer");
-    // Another person, an organisation, or a parent without a place in the form.
     expect(parentBillingRole(MOTHER, billing(null), { ...byName, date_of_birth: "1990-01-01" }, { ...anna, email: null })).toBe("none");
     expect(parentBillingRole(MOTHER, billing(null), { ...byEmail, payer_type: "company" as const }, anna)).toBe("none");
     expect(parentBillingRole(MOTHER, billing(null), byEmail, { ...anna, slot: null })).toBe("none");
@@ -50,7 +48,6 @@ describe("parent billing role", () => {
   it("is unknown while the lead's data are not loaded", () => {
     expect(parentBillingRole(MOTHER, undefined, null)).toBeNull();
     expect(parentBillingRole(MOTHER, null, undefined)).toBeNull();
-    // Nobody answered yet: not "no role" (QA 2026-11-03, F6).
     expect(parentBillingRole(MOTHER, billing(null), null)).toBeNull();
     expect(parentBillingRole(MOTHER, null, null)).toBeNull();
   });
@@ -84,9 +81,7 @@ describe("representativeCountsForRisk", () => {
     expect(representativeCountsForRisk(MOTHER, true, billing("self", FATHER), motherPays)).toBe(true);
     expect(representativeCountsForRisk(FATHER, true, billing("self", FATHER), motherPays)).toBe(true);
     expect(representativeCountsForRisk(FATHER, true, billing("self", MOTHER), motherPays)).toBe(false);
-    // Nobody answered yet: no role, like the server.
     expect(representativeCountsForRisk(FATHER, true, null, null)).toBe(false);
-    // Not loaded: unknown.
     expect(representativeCountsForRisk(FATHER, true, undefined, motherPays)).toBeNull();
     expect(representativeCountsForRisk(FATHER, false, undefined, undefined)).toBe(true);
   });

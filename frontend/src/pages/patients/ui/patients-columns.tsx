@@ -58,7 +58,6 @@ function formatRelativeDate(
   now: Date = new Date(),
 ): string {
   if (!value) return "";
-  // Calendar days in German time: "today" means since Berlin midnight.
   const day = appDateKeyOf(value);
   if (!day) return value;
   const days = daysBetweenDateKeys(day, appDateKey(now));
@@ -169,12 +168,10 @@ export function patientColumnGroupLabels(
   );
 }
 
-/** The chevron that opens a patient's login row (like the leads table). */
 export type PatientRowExpansion = {
   isExpanded: (patientId: string) => boolean;
   toggle: (patientId: string) => void;
   lang: string;
-  /** The viewer's role: where the «Новый запрос» chip leads. */
   role?: string;
 };
 
@@ -246,7 +243,6 @@ export function buildPatientColumns(
       cellClassName: "min-w-0 whitespace-normal text-left",
       group: "identity",
       render: (p: PatientSummary) => {
-        // The login row is offered to the roles that receive the login state.
         const expansion = p.portal_account !== undefined ? options.expansion : undefined;
         const expanded = expansion?.isExpanded(p.id) ?? false;
         const de = expansion?.lang === "de";
@@ -495,7 +491,6 @@ export function buildPatientColumns(
         <TagListCell
           renderId="languages"
           values={p.languages ?? []}
-          // Named as on the card («Немецкий»), not as codes «de / en» (QA T6-15).
           format={(code) => languageName(code, getLang())}
           emptyLabel={tr.common_not_set}
         />
@@ -532,7 +527,6 @@ export function buildPatientColumns(
       width: 190,
       group: "financial",
       render: (patient) => {
-        // The figure and word of the card header (QA verify2 B-3).
         const shown = patientListBalance(patient.account_balance_summary, getLang());
         const side = shown?.side ?? patient.account_balance_side;
         const rawValue = shown ? shown.amount : Number(patient.account_balance);
@@ -637,9 +631,7 @@ type TagListCellProps = {
   dataValueAttribute?: (value: string) => string;
   emptyLabel?: string;
   format?: (value: string) => string;
-  /** «День рождения» of a patient with a birthday today, first in the cell. */
   birthday?: ReactNode;
-  /** Rendered before the tags (and instead of the empty label). */
   leading?: ReactNode;
   maxVisible?: number;
   renderId: string;
@@ -690,7 +682,6 @@ function TagListCell({
   );
 }
 
-/** Open «Passwort vergessen?» request of the patient's login, visible without expanding the row. */
 function AccessRequestPill({ requestedAt, de }: { requestedAt: string; de: boolean }) {
   const label = de ? "Neuer Zugang angefragt" : "Просит новый доступ";
   return (
@@ -731,11 +722,6 @@ function StatusPill({ active, tr }: StatusPillProps) {
   );
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `usePatientColumnLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const PATIENT_COLUMN_LANGUAGE_HELPERS = {
   buildPatientColumns,
 };

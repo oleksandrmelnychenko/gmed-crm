@@ -1,10 +1,3 @@
-//! Minimal eSCL (AirScan / "AirPrint scan") client.
-//!
-//! eSCL is HTTP + XML: `ScannerCapabilities` and `ScannerStatus` describe the
-//! device, `POST ScanJobs` starts a job and answers with the job URL in
-//! `Location`, and every `GET <job>/NextDocument` returns one page until the
-//! scanner answers 404 (no more pages).
-
 use std::io::Read;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -19,7 +12,6 @@ use reqwest::{StatusCode, Url, redirect};
 
 pub const JPEG: &str = "image/jpeg";
 
-/// How long a busy scanner (HTTP 503) is waited for before giving up.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ESCL_XML_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ESCL_PAGE_BYTES: usize = 25 * 1024 * 1024;
@@ -28,9 +20,7 @@ const MAX_ESCL_XML_EVENTS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Source {
-    /// Automatic document feeder.
     Adf,
-    /// Flatbed glass.
     Flatbed,
 }
 
@@ -38,7 +28,6 @@ pub enum Source {
 pub enum ColorMode {
     Color,
     Gray,
-    /// Black and white (1 bit), where the scanner offers it.
     Bw,
 }
 
@@ -60,8 +49,6 @@ impl ColorMode {
     }
 }
 
-/// The document feeder holds no paper. A type of its own so the local
-/// bridge can tell it from other scanner errors without reading messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdfEmpty;
 
@@ -79,12 +66,10 @@ pub enum Paper {
     A5,
     Letter,
     Legal,
-    /// The largest area the input source reports.
     Max,
 }
 
 impl Paper {
-    /// Width and height in eSCL units (1/300 inch), `None` for [`Paper::Max`].
     pub fn size(self) -> Option<(u32, u32)> {
         match self {
             Self::A4 => Some((2480, 3508)),
@@ -105,16 +90,12 @@ pub struct ScanRequest {
     pub paper: Paper,
 }
 
-/// What one input source (flatbed, feeder simplex, feeder duplex) offers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputCaps {
-    /// Maximum scan width in 1/300 inch.
     pub max_width: Option<u32>,
-    /// Maximum scan height in 1/300 inch.
     pub max_height: Option<u32>,
     pub color_modes: Vec<String>,
     pub formats: Vec<String>,
-    /// Discrete resolutions; empty when the device reports a range instead.
     pub resolutions: Vec<u32>,
 }
 
@@ -133,8 +114,6 @@ impl Capabilities {
         self.adf_duplex.is_some() || self.adf_options.iter().any(|option| option == "Duplex")
     }
 
-    /// The caps for a source; duplex falls back to the simplex feeder caps
-    /// for devices that only announce duplex through `AdfOptions`.
     pub fn input(&self, source: Source, duplex: bool) -> Option<&InputCaps> {
         match source {
             Source::Flatbed => self.platen.as_ref(),
@@ -150,8 +129,6 @@ impl Capabilities {
             .unwrap_or(2.0)
     }
 
-    /// Check a request against the device and return the scan region
-    /// (width, height in 1/300 inch).
     pub fn validate(&self, request: &ScanRequest) -> Result<(u32, u32)> {
         if request.source == Source::Adf && request.duplex && !self.supports_duplex() {
             bail!("the scanner does not offer duplex scanning");
@@ -208,9 +185,6 @@ pub struct Status {
     pub adf_state: Option<String>,
 }
 
-/// Normalise what the operator typed (`192.168.1.20`, `scanner.local`,
-/// `http://host:8080`, `https://host/eSCL`) into the eSCL root URL with a
-/// trailing slash.
 pub fn normalize_scanner_url(target: &str) -> Result<Url> {
     let target = target.trim();
     if target.is_empty() {
@@ -237,8 +211,6 @@ pub fn normalize_scanner_url(target: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// The scan settings document for `POST ScanJobs`. Only fixed tokens and
-/// numbers are interpolated.
 pub fn scan_settings_xml(caps: &Capabilities, request: &ScanRequest, region: (u32, u32)) -> String {
     let version = caps.version.as_deref().unwrap_or("2.0").trim();
     let version = if version.chars().all(|c| c.is_ascii_digit() || c == '.') && !version.is_empty()
@@ -286,8 +258,6 @@ pub fn scan_settings_xml(caps: &Capabilities, request: &ScanRequest, region: (u3
     )
 }
 
-/// Walk an XML document and hand every element's text to `visit` together
-/// with the local names of its ancestors (namespace prefixes dropped).
 fn walk_xml(xml: &str, mut visit: impl FnMut(&[String], &str)) -> Result<()> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -389,7 +359,6 @@ pub fn parse_capabilities(xml: &str) -> Result<Capabilities> {
 pub fn parse_status(xml: &str) -> Result<Status> {
     let mut status = Status::default();
     walk_xml(xml, |path, text| match path.last().map(String::as_str) {
-        // Only the scanner-level state; jobs inside `Jobs` carry their own.
         Some("State") if path.len() == 2 => status.state = Some(text.to_string()),
         Some("AdfState") => status.adf_state = Some(text.to_string()),
         _ => {}
@@ -397,8 +366,6 @@ pub fn parse_status(xml: &str) -> Result<Status> {
     Ok(status)
 }
 
-/// Context for a failed connection. On macOS a missing Local Network
-/// permission for Terminal looks exactly like an unreachable scanner.
 fn cannot_reach(url: &Url) -> String {
     if cfg!(target_os = "macos") {
         format!(
@@ -435,14 +402,8 @@ fn read_bounded(response: Response, max_bytes: usize, label: &str) -> Result<Vec
 impl Scanner {
     pub fn new(target: &str) -> Result<Self> {
         let base = normalize_scanner_url(target)?;
-        // Scanners serve eSCL over plain HTTP or HTTPS with a self-signed
-        // certificate that cannot be verified; TLS here only adds encryption.
-        // Disable HTTP redirects so a rogue scanner cannot redirect requests
-        // to another internal host.
         let http = Client::builder()
             .user_agent(concat!("gmed-scan/", env!("CARGO_PKG_VERSION")))
-            // The scanner is on the local network: never route it through
-            // an HTTP(S)_PROXY meant for the internet.
             .no_proxy()
             .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
@@ -479,7 +440,6 @@ impl Scanner {
         parse_status(&self.get_text("ScannerStatus")?)
     }
 
-    /// Fail early with an operator-friendly message instead of a job error.
     pub fn wait_until_ready(&self, source: Source) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -526,9 +486,6 @@ impl Scanner {
                         .get(LOCATION)
                         .and_then(|value| value.to_str().ok())
                         .ok_or_else(|| anyhow!("the scanner accepted the job without a job URL"))?;
-                    // Keep talking to the address that answered: devices may
-                    // put a host name or another interface into `Location`
-                    // that this computer cannot resolve.
                     let job_path = match Url::parse(location) {
                         Ok(absolute) => absolute.path().to_string(),
                         Err(_) => location.to_string(),
@@ -556,7 +513,6 @@ impl Scanner {
         }
     }
 
-    /// The next page of a job, `None` once the scanner has no more pages.
     pub fn next_document(&self, job: &Url) -> Result<Option<Vec<u8>>> {
         let url = Url::parse(&format!(
             "{}/NextDocument",
@@ -583,12 +539,10 @@ impl Scanner {
         }
     }
 
-    /// Best-effort job cancellation; errors are irrelevant once we give up.
     pub fn cancel(&self, job: &Url) {
         let _ = self.http.delete(job.clone()).send();
     }
 
-    /// Run a whole job and return the JPEG pages in scan order.
     pub fn scan_pages(
         &self,
         caps: &Capabilities,
@@ -738,7 +692,6 @@ pub(crate) mod tests {
         let xml = scan_settings_xml(&caps, &flatbed, (2480, 3508));
         assert!(xml.contains("<pwg:InputSource>Platen</pwg:InputSource>"));
         assert!(!xml.contains("Duplex"));
-        // The written document must be well-formed.
         walk_xml(&xml, |_, _| {}).unwrap();
     }
 
@@ -772,7 +725,6 @@ pub(crate) mod tests {
                         MockReply::status(201).header("Location", "/eSCL/ScanJobs/job-1")
                     }
                     ("GET", "/eSCL/ScanJobs/job-1/NextDocument") => match request.seen {
-                        // The first poll arrives while the scanner is still warming up.
                         0 => MockReply::status(503),
                         1 => MockReply::bytes("image/jpeg", b"page-1".to_vec()),
                         2 => MockReply::bytes("image/jpeg", b"page-2".to_vec()),

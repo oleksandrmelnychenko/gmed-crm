@@ -14,10 +14,8 @@ describe("portal account label", () => {
     expect(render("parent-1")).toBe("<span>role</span>");
     setPortalAccountLabel("parent-1", "Elternteil / gesetzliche Vertretung");
     expect(render("parent-1")).toBe("<span>Elternteil / gesetzliche Vertretung</span>");
-    // Another login in the same tab (after a sign-out) keeps its role name.
     expect(render("patient-2")).toBe("<span>role</span>");
     expect(render(null)).toBe("<span>role</span>");
-    // Clearing for another login leaves the label alone.
     setPortalAccountLabel("patient-2", null);
     expect(render("parent-1")).toBe("<span>Elternteil / gesetzliche Vertretung</span>");
     setPortalAccountLabel("parent-1", "  ");

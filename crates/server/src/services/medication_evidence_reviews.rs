@@ -769,9 +769,6 @@ fn snapshot_projection(
         version: snapshot.version.clone(),
         checksum_sha256: snapshot.checksum_sha256.clone(),
         item_count: snapshot.item_count,
-        // The fetch URL may be a server-side permanent link (for example G-BA
-        // AIS). Evidence responses expose the source registry's public official
-        // reference URL, never a worker fetch URL or query credential.
         source_url: public_source_url.to_string(),
     }
 }

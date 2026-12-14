@@ -813,9 +813,6 @@ async fn planned_cost_is_idempotent_and_service_links_enforce_financial_context(
             .await
         }
     });
-    // Both updates must have read the row and be queued behind the blocker
-    // before it lets go; a request that reads only after the first one
-    // committed sees the new version and rightly succeeds (CI under load).
     support::wait_until(
         "both external invoice updates wait for the row lock",
         || {
@@ -1095,7 +1092,6 @@ async fn billed_service_keeps_its_terms_and_closed_orders_take_no_new_services()
     let (status, created) = json_request(&app, "POST", &path, &manager, Some(service(250.0))).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let service_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
-    // A planned line still takes new terms under its client reference.
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(service(260.0))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let price = |pool: PgPool| async move {
@@ -1107,7 +1103,6 @@ async fn billed_service_keeps_its_terms_and_closed_orders_take_no_new_services()
     };
     assert_eq!(price(pool.clone()).await, Decimal::from(260));
 
-    // Once billed, the line keeps the terms it was invoiced on.
     sqlx::query("UPDATE order_leistungen SET status = 'invoiced' WHERE id = $1")
         .bind(service_id)
         .execute(&pool)
@@ -1116,12 +1111,10 @@ async fn billed_service_keeps_its_terms_and_closed_orders_take_no_new_services()
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(service(300.0))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(price(pool.clone()).await, Decimal::from(260));
-    // Replaying the same terms stays a harmless replay.
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(service(260.0))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["idempotent_replay"], true, "{body}");
 
-    // A cancelled order takes no new planned work.
     sqlx::query(
         r#"UPDATE orders
            SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2,
@@ -1241,8 +1234,6 @@ async fn economics_plan_skips_cancelled_services() {
     assert_eq!(kept["planned_revenue_net"], "100");
 }
 
-/// A pass-through line (hotel bought at 7 %) is re-billed at 0 %: the plan
-/// counts no VAT for it, so "revenue with VAT" matches the quote and invoice.
 #[tokio::test]
 async fn economics_plan_bills_pass_through_lines_at_zero_vat() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1308,7 +1299,6 @@ async fn economics_plan_bills_pass_through_lines_at_zero_vat() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "economics: {economics:?}");
-    // 237.50 + 45.13 VAT (19 %) and 360 at 0 %.
     assert_eq!(economics["planned"]["revenue_net"], "597.5");
     assert_eq!(economics["planned"]["revenue_vat"], "45.13");
     assert_eq!(economics["planned"]["revenue_gross"], "642.63");
@@ -1322,9 +1312,6 @@ async fn economics_plan_bills_pass_through_lines_at_zero_vat() {
     assert_eq!(hotel["planned_revenue_gross"], "360");
 }
 
-/// "Billed to the patient" includes issued advance invoices; once an advance
-/// is credited into a settlement invoice it is not counted twice. The unpaid
-/// part of an advance is still to be received.
 #[tokio::test]
 async fn economics_bills_issued_advances_once() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1348,7 +1335,6 @@ async fn economics_bills_issued_advances_once() {
     .await
     .unwrap();
 
-    // An issued, unpaid 500 EUR advance and a draft advance (not billed yet).
     seed_invoice(
         &pool,
         order_id,
@@ -1396,7 +1382,6 @@ async fn economics_bills_issued_advances_once() {
     assert_eq!(first["actual"]["billed_to_patient_gross"], "500");
     assert_eq!(first["actual"]["patient_outstanding_gross"], "500");
 
-    // A final invoice of 669 that credits 500 of the advance: billed 669 in total.
     let final_id = seed_invoice(
         &pool,
         order_id,
@@ -1431,14 +1416,6 @@ fn economics_service(economics: &Value, service_id: Uuid) -> &Value {
         .unwrap_or_else(|| panic!("service {service_id} in {economics:?}"))
 }
 
-/// QA D-20 (order A-20260928-0005): six services, one of them pass-through
-/// ("Voraussichtliche Auslagen"), a paid 1000 EUR advance, an interim invoice
-/// (700) and a final invoice (3608.90) the advance is applied to, and a line
-/// credit note of 226.10 for the interpreter hours only.
-///
-/// Every service shows what its own invoice lines billed: the credit note
-/// reduces only the interpreter line, the advance changes no line. The
-/// pass-through service stays out of the agency margin on both sides.
 #[tokio::test]
 async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1462,7 +1439,6 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
     .unwrap();
     let clinic_id = seed_provider(&pool, &tag, "Charite").await;
 
-    // (description, quantity, unit price, VAT %, pass-through, planned cost, clinic)
     let lines: [(&str, i64, Decimal, i64, bool, Decimal, bool); 6] = [
         (
             "Organisation der Behandlung",
@@ -1577,8 +1553,6 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
     .await
     .unwrap();
 
-    // One settlement invoice per slice of the quote. A line is
-    // (quote line, service, quantity, net, VAT, gross, VAT %, pass-through).
     type InvoiceLine<'a> = (
         i32,
         Uuid,
@@ -1757,13 +1731,11 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
         ],
     )
     .await;
-    // The advance is credited into the final invoice (a payment, no revenue).
     sqlx::query("UPDATE invoices SET prepayment_applied_amount = 1000 WHERE id = $1")
         .bind(final_id)
         .execute(&pool)
         .await
         .unwrap();
-    // Credit note for the interpreter line (line 0 of the final invoice).
     let credited_lines = json!([{
         "invoice_line_index": 0,
         "description": "Interpreter support",
@@ -1791,8 +1763,6 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
     .await
     .unwrap();
 
-    // Supplier costs: the clinic for the check-up and the receipts behind the
-    // pass-through line.
     for (service_id, number, net) in [
         (kardio, "CHA", Decimal::new(620, 0)),
         (auslagen, "HOTEL", Decimal::new(1150, 0)),
@@ -1879,7 +1849,6 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
         "{economics:?}"
     );
 
-    // Reversing the credit note gives the interpreter line its revenue back.
     sqlx::query(
         r#"INSERT INTO invoice_credit_note_transactions (
                invoice_id, transaction_type, reverses_transaction_id, document_number, reason,
@@ -1908,7 +1877,6 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
     assert_eq!(economics["actual"]["recognized_revenue_net"], "4036.05");
     assert_eq!(economics["actual"]["margin_net"], "2216.05");
 
-    // The patient-side readers see the transit revenue but no margin.
     let manager_id = seed_user(&pool, &tag, "patient_manager").await;
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
@@ -1933,9 +1901,6 @@ async fn economics_assigns_line_credits_and_keeps_pass_through_out_of_the_margin
     assert!(manager_view["actual"]["margin_net"].is_null());
 }
 
-/// QA D2-07 (owner decision 2026-10-12): the CEO Assistant reads every
-/// order's money, debt management, supplier payouts and concierge expenses,
-/// also of patients nobody assigned to it, and changes none of them.
 #[tokio::test]
 async fn the_ceo_assistant_reads_order_money_and_changes_nothing() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -1983,8 +1948,6 @@ async fn the_ceo_assistant_reads_order_money_and_changes_nothing() {
             .any(|order| order["id"] == order_id.to_string()),
         "the order of an unassigned patient is listed"
     );
-    // The payout history is open to the assistant (unknown document: 404,
-    // not 403).
     let unknown = Uuid::new_v4();
     let (status, body) = json_request(
         &app,
@@ -1996,7 +1959,6 @@ async fn the_ceo_assistant_reads_order_money_and_changes_nothing() {
     .await;
     assert_ne!(status, StatusCode::FORBIDDEN, "{body:?}");
 
-    // Writes stay closed.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2023,11 +1985,6 @@ async fn the_ceo_assistant_reads_order_money_and_changes_nothing() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
 }
 
-/// Basket items (`basket_added_at IS NOT NULL`) are delivered billing actuals,
-/// not part of the planned estimate (`order_service_total_gross`, `budget.rs`).
-/// `GET /orders/{id}/economics` excludes them from `planned.revenue_*` whenever
-/// non-cancelled billable planned services exist, and skips non-billable lines;
-/// basket-only orders keep summing their billable basket items.
 #[tokio::test]
 async fn economics_planned_excludes_basket_actuals_when_planned_services_exist() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -2049,8 +2006,6 @@ async fn economics_planned_excludes_basket_actuals_when_planned_services_exist()
     .await
     .unwrap();
 
-    // 3 planned services (240 + 360 + 200 = 800 net / 952 gross) + 2 basket
-    // actuals (360 + 200 = 560 net / 666.40 gross) + 1 non-billable line.
     sqlx::query(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency,
@@ -2083,7 +2038,6 @@ async fn economics_planned_excludes_basket_actuals_when_planned_services_exist()
     assert_eq!(economics["planned"]["revenue_net"], "800");
     assert_eq!(economics["planned"]["revenue_gross"], "952");
 
-    // Basket-only order sums billable basket items and excludes non-billable ones.
     let basket_only_order: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
            VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
@@ -2124,9 +2078,6 @@ async fn economics_planned_excludes_basket_actuals_when_planned_services_exist()
     assert_eq!(basket_only["planned"]["revenue_gross"], "428.4");
 }
 
-/// Owner 2026-12-09 (QA T5-39): a supplier invoice still in review is a cost
-/// of the delivered service but nothing GMED owes yet; «Осталось выплатить
-/// партнёрам» counts it only once it is approved.
 #[tokio::test]
 async fn economics_counts_only_approved_supplier_invoices_as_still_to_pay() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -2176,8 +2127,6 @@ async fn economics_counts_only_approved_supplier_invoices_as_still_to_pay() {
     .await
     .unwrap();
     let economics_path = format!("/api/v1/orders/{order_id}/economics");
-    // «К выплате партнёру» of the invoice on the order page and in the
-    // order's supplier invoice list.
     let order_path = format!("/api/v1/orders/{order_id}");
     let list_path = format!("/api/v1/orders/{order_id}/external-invoices");
     let to_partner = |app: axum::Router, ceo: String| {

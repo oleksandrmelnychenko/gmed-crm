@@ -18,7 +18,6 @@ describe("incoming invoice VAT calculation", () => {
     ["999999999999.99", "19", "amount_gross", "840336134453.77", "159663865546.22", "999999999999.99"],
   ] as const)("calculates %s at %s%% from %s with cent rounding", (value, rate, base, net, vat, gross) => {
     const amounts = calculateInvoiceAmounts(value, rate, base);
-    // Shown as staff type money ("119,00", owner 2026-11-11).
     const german = (amount: string) => amount.replace(".", ",");
     expect(amounts).toEqual({ amount_net: german(net), amount_vat: german(vat), amount_gross: german(gross) });
     expect(importTotalsMatch({ ...blankImportFields(), ...amounts })).toBe(true);

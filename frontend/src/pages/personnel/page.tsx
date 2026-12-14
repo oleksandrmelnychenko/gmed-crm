@@ -38,11 +38,6 @@ const TAB_ICONS: Record<PersonnelTab, LucideIcon> = {
   settings: Settings,
 };
 
-/**
- * Personnel files (Personalakte): one append-only archive per employee for
- * the documents § 8 BVV requires to be kept digitally from 01.01.2027.
- * Tabs follow the capabilities `personnel.*`; the server checks them again.
- */
 export function PersonnelPage() {
   const { errorMessage } = usePersonnelLabels();
   const { t } = useLang();

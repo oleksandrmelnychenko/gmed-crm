@@ -1,12 +1,5 @@
-/**
- * GwG instruction and reliability of the staff (§ 6 Abs. 2 GwG) in
- * "SOP и обучение": wire types of `crates/server/src/routes/sops_gwg_training.rs`
- * and the pure rules of the form. See docs/architecture/gwg-staff-training_ua.md.
- */
-
 import { addMonthsToDateKey } from "@/lib/app-time-zone";
 
-/** The six instructions of section 2, in the order of the sheet. */
 export const GWG_INSTRUCTION_CODES = [
   "identify_partner",
   "identify_acting_person",
@@ -20,7 +13,6 @@ export type GwgInstructionCode = (typeof GWG_INSTRUCTION_CODES)[number];
 export type GwgTrainingStatus = "none" | "unsigned" | "signed";
 export type GwgReliability = "long_standing" | "new_employee";
 
-/** An instruction is due again after this many months. */
 export const GWG_DUE_AFTER_MONTHS = 12;
 
 export type GwgTrainingRecord = {
@@ -56,7 +48,6 @@ export type GwgTrainingRecord = {
   created_at: string;
 };
 
-/** Status, last date and due flag of one employee, newest record first. */
 export type GwgTrainingSummary = {
   status: GwgTrainingStatus;
   last_instructed_on: string | null;
@@ -114,20 +105,11 @@ export type GwgTrainingFormError =
   | "reliability"
   | "reliability_other";
 
-/**
- * Employed for at least twelve months on `today` counts as long-standing
- * (section 3 a); a newer or unknown start date as new (section 3 b).
- */
 export function isLongStanding(employmentStart: string | null, today: string): boolean {
   if (!employmentStart) return false;
   return addMonthsToDateKey(employmentStart, GWG_DUE_AFTER_MONTHS) <= today;
 }
 
-/**
- * The form of a new instruction: today, in-house, oral plus the information
- * sheet, all six instructions; "als" / "im Bereich" from the last record or
- * the role, the reliability from the length of employment.
- */
 export function defaultTrainingForm(employee: GwgTrainingEmployee, today: string): GwgTrainingForm {
   const last = employee.records[0];
   const longStanding = isLongStanding(employee.employment_start, today);
@@ -151,7 +133,6 @@ export function defaultTrainingForm(employee: GwgTrainingEmployee, today: string
   };
 }
 
-/** What the server would refuse, in the order of the form. */
 export function trainingFormErrors(form: GwgTrainingForm, today: string): GwgTrainingFormError[] {
   const errors: GwgTrainingFormError[] = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.instructedOn) || form.instructedOn > today) errors.push("date");
@@ -168,7 +149,6 @@ export function trainingFormErrors(form: GwgTrainingForm, today: string): GwgTra
   return errors;
 }
 
-/** The body of `POST /sops/gwg-training`; texts of unticked boxes are dropped. */
 export function trainingPayload(form: GwgTrainingForm): Record<string, unknown> {
   const newEmployee = form.reliability === "new_employee";
   return {
@@ -191,14 +171,12 @@ export function trainingPayload(form: GwgTrainingForm): Record<string, unknown> 
   };
 }
 
-/** Badge colours of the three statuses. */
 export function gwgStatusTone(status: GwgTrainingStatus): string {
   if (status === "signed") return "bg-emerald-100 text-emerald-700 hover:bg-emerald-100";
   if (status === "unsigned") return "bg-amber-100 text-amber-700 hover:bg-amber-100";
   return "bg-slate-100 text-slate-700 hover:bg-slate-100";
 }
 
-/** Employees whose instruction is due first, then by name. */
 export function sortForAttention(employees: GwgTrainingEmployee[]): GwgTrainingEmployee[] {
   return [...employees].sort(
     (left, right) =>

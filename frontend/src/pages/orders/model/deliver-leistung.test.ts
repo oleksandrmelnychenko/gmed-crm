@@ -23,7 +23,6 @@ const TODAY = "2026-12-07";
 
 describe("excessOwnServicesGross", () => {
   it("adds the excess at the line's price, discount and VAT to the plan, never a pass-through line (QA T3-13)", () => {
-    // 4.687,50 planned → 4.973,10 after one more day at 240,00 + 19 %.
     expect(excessOwnServicesGross({ excessQuantity: 1, unitPrice: 240, vatRate: "19.00" })).toBe(285.6);
     expect(excessOwnServicesGross({ excessQuantity: 2, unitPrice: 100, vatRate: "19.00", discountPercent: "10.00" })).toBe(214.2);
     expect(excessOwnServicesGross({ excessQuantity: 1, unitPrice: 240, vatRate: "0", isCostPassthrough: true })).toBe(0);
@@ -121,9 +120,7 @@ describe("initialDeliveryRows and nextDeliveryRowQuantity", () => {
     expect(initial).toEqual([
       { id: "delivery-row-1", serviceDate: TODAY, quantity: "9", dateRefused: false },
     ]);
-    // Plan already covered -> leave new row empty to avoid accidental over-delivery.
     expect(nextDeliveryRowQuantity(initial, 9)).toBe("");
-    // Partial -> pre-fill exact remaining quantity.
     expect(nextDeliveryRowQuantity([row({ quantity: "4" })], 9)).toBe("5");
     expect(nextDeliveryRowQuantity([row({ quantity: "1,25" })], 3.5)).toBe("2,25");
   });

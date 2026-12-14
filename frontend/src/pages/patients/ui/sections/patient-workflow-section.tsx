@@ -69,7 +69,6 @@ type PatientWorkflowTabProps = {
   priorityLabel: PriorityLabelFn;
   priorityBadgeClass: PriorityBadgeClassFn;
   onCompleteWorkflowItem: (itemId: string) => void | Promise<void>;
-  /** Whether the user may complete this item; without it every open item offers the control. */
   canCompleteWorkflowItem?: (item: WorkflowChecklistItem) => boolean;
   onSubmitWorkflowItem: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
   onWorkflowItemTextChange: (value: string) => void;
@@ -230,7 +229,6 @@ function WorkflowItemForm({
     </div>
   );
 }
-
 
 function WorkflowCreateFooter({ l, workflowBusy, itemText, onCancel }: WorkflowCreateFooterProps) {
   return (
@@ -437,7 +435,6 @@ function WorkflowContent({
     [commonNotSet, formatDateTime, l, priorityBadgeClass, priorityLabel, roleLabel, statusColors, statusLabel, t],
   );
 
-  // Also offered in the empty state: the table toolbar only exists once there is an item.
   const addItemButton = canManageWorkflowChecklist ? (
     <Button
       type="button"

@@ -1,16 +1,3 @@
-//! Moving a patient's credit balance to another invoice.
-//!
-//! A credit balance arises when the patient paid more than an invoice asks
-//! for after credit notes and applied advances (an overpayment, or a credit
-//! note issued after payment). Billing either refunds it (the refund journal)
-//! or moves it to another open invoice of the same patient, currency and
-//! invoice recipient person (never another person's, 2026-11-12). A
-//! move is a `credit_transfer` refund leg on the source invoice and a
-//! `credit_transfer` payment leg on the target, written in one transaction
-//! and linked in `invoice_credit_transfers`, so every balance, status, ledger
-//! and accounting consumer sees ordinary journal rows. The legs are reversed
-//! together only.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -44,8 +31,6 @@ pub(crate) struct CreateCreditTransferRequest {
     amount_gross: MoneyInput,
     transferred_on: Option<String>,
     note: Option<String>,
-    // `confirm_recipient_mismatch` is gone: credit never moves to another
-    // person's invoice (owner decision 2026-11-12); serde ignores the field.
 }
 
 #[derive(Deserialize)]
@@ -54,7 +39,6 @@ pub(crate) struct ReverseCreditTransferRequest {
     reversed_on: Option<String>,
 }
 
-/// Payment context and balances of an invoice locked by the caller.
 pub(crate) struct LockedInvoice {
     pub context: InvoicePaymentContext,
     pub invoice_type: String,
@@ -63,7 +47,6 @@ pub(crate) struct LockedInvoice {
 }
 
 impl LockedInvoice {
-    /// What the patient still owes on the invoice.
     pub fn balance_due(&self) -> Decimal {
         invoice_balance_due(
             &self.status,
@@ -74,7 +57,6 @@ impl LockedInvoice {
         )
     }
 
-    /// Cash beyond what the invoice asks for: the patient's credit balance.
     pub fn refundable_credit(&self) -> Decimal {
         (self.paid_amount
             - (self.context.total_gross
@@ -85,7 +67,6 @@ impl LockedInvoice {
     }
 }
 
-/// Loads the payment context of an invoice the caller has locked.
 pub(crate) async fn load_locked_invoice(
     transaction: &mut Transaction<'_, Postgres>,
     invoice_id: Uuid,
@@ -131,7 +112,6 @@ pub(crate) async fn load_locked_invoice(
     }))
 }
 
-/// Transfers in and out of an invoice, newest first.
 pub(crate) async fn load_invoice_credit_transfers(
     state: &AppState,
     invoice_id: Uuid,
@@ -183,8 +163,6 @@ pub(crate) async fn load_invoice_credit_transfers(
         .collect())
 }
 
-/// The recipient (JSON) of the invoice aliased `alias`: the snapshot taken at
-/// release, else the recipient its payer fields resolve to.
 fn recipient_value(alias: &str) -> String {
     format!(
         "COALESCE({alias}.recipient_snapshot, invoice_recipient_resolve(
@@ -198,10 +176,6 @@ fn recipient_value(alias: &str) -> String {
     )
 }
 
-/// Open invoices of the same patient (or same counterparty recipient), currency
-/// and invoice recipient person a credit balance can settle, each with its
-/// recipient. Invoices of another recipient are left out: credit never moves
-/// to another person (owner decision 2026-11-12).
 pub(crate) async fn load_credit_transfer_targets(
     state: &AppState,
     invoice_id: Uuid,
@@ -277,8 +251,6 @@ pub(crate) async fn load_credit_transfer_targets(
             let payer_role = row
                 .try_get::<Option<String>, _>("payer_role")
                 .unwrap_or_default();
-            // The same person at another address is the same recipient, as at
-            // the release of a final invoice (QA D R-02).
             let same_recipient = row.try_get::<bool, _>("same_recipient").unwrap_or(false)
                 || super::payer::advance_names_same_person(
                     source_recipient_name.as_deref(),
@@ -296,7 +268,6 @@ pub(crate) async fn load_credit_transfer_targets(
                 "same_recipient": same_recipient,
             })
         })
-        // Another person's invoice is no target (owner decision 2026-11-12).
         .filter(|target| target["same_recipient"] == true)
         .collect())
 }
@@ -309,9 +280,6 @@ fn transfer_date(value: Option<&str>) -> Result<NaiveDate, &'static str> {
     }
 }
 
-/// Locks both invoices' order advances (in deterministic order) and then both
-/// invoices in id order so concurrent transfers and advance applications cannot
-/// deadlock.
 async fn lock_pair(
     transaction: &mut Transaction<'_, Postgres>,
     first: Uuid,
@@ -484,10 +452,6 @@ pub(crate) async fn create_credit_transfer(
             "Credit transfers require released invoices",
         );
     }
-    // Credit belongs to whoever paid it: it moves only between invoices of the
-    // same patient and the same invoice recipient person, also when its
-    // invoice belongs to a cancelled order (owner decision 2026-11-12, QA
-    // L12; before, billing could confirm a move to another recipient).
     let recipients = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT CASE
                       WHEN source.patient_id IS NULL THEN
@@ -518,9 +482,6 @@ pub(crate) async fn create_credit_transfer(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    // The patient and the patient's own name at another invoice address are
-    // one recipient, as at the release of a final invoice (QA D R-02).
-    // Counterparty invoices require exact matching recipient identity.
     let same_recipient = recipients
         .try_get::<bool, _>("same_recipient")
         .unwrap_or(false)
@@ -545,7 +506,6 @@ pub(crate) async fn create_credit_transfer(
                     .as_deref(),
             ));
     if !same_recipient {
-        // Both recipients, so the refusal names whose credit it is (QA D3-04).
         return coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "credit_transfer_other_person",
@@ -753,19 +713,15 @@ pub(crate) async fn reverse_credit_transfer(
     }
 }
 
-/// A credit transfer to write: amount, day and who moves it.
 pub(crate) struct TransferRequest {
     pub request_id: Uuid,
     pub amount_gross: Decimal,
     pub transferred_on: NaiveDate,
     pub note: Option<String>,
     pub actor_id: Uuid,
-    /// The final invoice whose release moves an advance's unused rest onto
-    /// itself (owner 2026-11-17); its Storno reverses the transfer.
     pub final_release_invoice_id: Option<Uuid>,
 }
 
-/// The rows a credit transfer wrote.
 pub(crate) struct TransferLegs {
     pub transfer_id: Uuid,
     pub payment_id: Uuid,
@@ -773,9 +729,6 @@ pub(crate) struct TransferLegs {
     pub applied_advances: Vec<super::advance_application::AppliedAdvance>,
 }
 
-/// Writes both legs of a credit transfer from `source` to `target` (locked
-/// by the caller, checks done), books them, links them and audits both
-/// invoices, inside the caller's transaction.
 pub(crate) async fn transfer_credit_tx(
     transaction: &mut Transaction<'_, Postgres>,
     request: &TransferRequest,
@@ -958,7 +911,6 @@ pub(crate) async fn transfer_credit_tx(
         "transferred_on": request.transferred_on.to_string(),
         "patient_id": source.context.patient_id,
     });
-    // Both legs are audited in the transfer's transaction.
     for (id, action) in [
         (source.context.invoice_id, "credit_transferred_out"),
         (target.context.invoice_id, "credit_transferred_in"),
@@ -989,7 +941,6 @@ pub(crate) async fn transfer_credit_tx(
     })
 }
 
-/// A credit transfer as stored, for its reversal.
 pub(crate) struct StoredTransfer {
     pub id: Uuid,
     pub source_id: Uuid,
@@ -1032,9 +983,6 @@ pub(crate) async fn load_stored_transfer(
     }))
 }
 
-/// Reverses both legs of a credit transfer inside the caller's transaction:
-/// locks both invoices, refuses when the moved credit is no longer on the
-/// target, books, recomputes and audits. Returns the audit payload.
 pub(crate) async fn reverse_credit_transfer_tx(
     transaction: &mut Transaction<'_, Postgres>,
     transfer: &StoredTransfer,
@@ -1089,8 +1037,6 @@ pub(crate) async fn reverse_credit_transfer_tx(
             "Credit transfer reversals require active released invoices",
         ));
     }
-    // The moved credit must still be on the target: refunds or advances drawn
-    // from it have to be reversed first.
     let target_capacity = match sqlx::query(
         r#"SELECT
                COALESCE((
@@ -1291,11 +1237,9 @@ mod tests {
 
     #[test]
     fn credit_balance_is_cash_beyond_what_the_invoice_still_asks_for() {
-        // 1000 invoiced, 700 advance applied, 400 paid: 100 overpaid.
         let overpaid = locked("paid", 1000, 0, 400, 700);
         assert_eq!(overpaid.refundable_credit(), Decimal::from(100));
         assert_eq!(overpaid.balance_due(), Decimal::ZERO);
-        // A credit note after full payment leaves its amount as credit.
         let credited = locked("paid", 1000, 300, 1000, 0);
         assert_eq!(credited.refundable_credit(), Decimal::from(300));
         let open = locked("partially_paid", 1000, 0, 250, 0);

@@ -25,7 +25,6 @@ import {
   type BillingField,
 } from "./lead-request-billing-model";
 
-/** Nothing answered yet: an adult who pays himself. */
 function billing(overrides: Partial<LeadRequestBilling> = {}): LeadRequestBilling {
   return {
     invoice_to: null,
@@ -79,7 +78,6 @@ describe("lead request billing: what is asked", () => {
       "via_third_party",
       "via_third_party_details",
     ]);
-    // Optional invoice fields are never missing: they are not keys of the missing list.
     expect(BILLING_SUBMIT_FIELDS).toEqual(
       BILLING_FIELDS.filter(
         (field) => field !== "invoice_email" && field !== "invoice_address_supplement",
@@ -99,7 +97,6 @@ describe("lead request billing: what is asked", () => {
     expect(asked({ ...empty, invoice_to: "self" }, patient)).not.toContain("invoice_name");
     expect(asked({ ...empty, invoice_to: "other" }, patient).slice(0, INVOICE_FIELDS.length)).toEqual(INVOICE_FIELDS);
     expect(asked({ ...empty, invoice_to: "payer" }, payerAnswers)).toEqual(["invoice_to"]);
-    // The e-mail is optional: it is never required, whatever the answer.
     expect(required({ ...empty, invoice_to: "other" }, patient)).not.toContain("invoice_email");
     expect(required({ ...empty, invoice_to: "other" }, patient)).toEqual([
       "invoice_to",
@@ -136,7 +133,6 @@ describe("lead request billing: what is asked", () => {
     expect(section8({ ...empty, payment_method: "other" })).toEqual(["payment_method", "payment_method_details", "via_third_party"]);
     expect(section8({ ...empty, via_third_party: "yes" })).toEqual(["payment_method", "via_third_party", "via_third_party_details"]);
     expect(section8({ ...empty, via_third_party: "no" })).toEqual(["payment_method", "via_third_party"]);
-    // The bank is required for a transfer, optional for a card.
     expect(required({ ...empty, payment_method: "bank_transfer" }, patient)).toContain("bank_name");
     expect(required({ ...empty, payment_method: "card" }, patient)).not.toContain("bank_name");
     expect(required({ ...empty, payment_method: "card" }, patient)).toContain("account_holder");
@@ -198,11 +194,9 @@ describe("lead request billing: the draft after an answer", () => {
     const empty = draftFromBilling(billing());
     const transfer = withPaymentMethod(empty, "bank_transfer", "Anna Muster");
     expect(transfer).toMatchObject({ payment_method: "bank_transfer", account_holder: "Anna Muster" });
-    // The holder typed stays; the suggestion fills an empty field only.
     expect(withPaymentMethod({ ...empty, account_holder: "Ben Muster" }, "card", "Anna Muster").account_holder).toBe("Ben Muster");
     expect(withPaymentMethod(empty, "card", null).account_holder).toBe("");
     expect(withPaymentMethod(empty, "cash", "Anna Muster").account_holder).toBe("");
-    // Cash has no account; "other" has its details, and nothing else.
     const filled = { ...transfer, account_country: "DE", bank_name: "Musterbank", payment_method_details: "stale" };
     expect(withPaymentMethod(filled, "cash")).toMatchObject({
       payment_method: "cash",
@@ -268,7 +262,6 @@ describe("lead request billing autosave patch", () => {
     const rejected = withRejectedBilling({}, "invoice_email", draft);
     expect(rejected).toEqual({ invoice_email: "not-an-address" });
     expect(billingPatch(saved, draft, "patient", rejected ?? {})).toEqual({ account_holder: "Anna Muster" });
-    // Changed: the refusal is over, and the new value goes.
     const corrected = { ...draft, invoice_email: "anna.muster@example.com" };
     expect(stillRejectedBilling(rejected ?? {}, corrected)).toEqual({});
     expect(billingPatch(saved, corrected, "patient", stillRejectedBilling(rejected ?? {}, corrected))).toEqual({
@@ -282,7 +275,6 @@ describe("lead request billing autosave patch", () => {
     const saved = draftFromBilling(
       billing({ invoice_to: "payer", payer_declared: true, payment_method: "bank_transfer", account_holder: "Viktor Zahler" }),
     );
-    // "Who pays" became "I pay myself": "to the payer" is taken back and section 8 is cleared.
     const incoming = draftFromBilling(billing({ invoice_to: null, payer_declared: false }));
     expect(changedOnServer(saved, incoming)).toEqual(["invoice_to", "payment_method", "account_holder"]);
     expect(changedOnServer(saved, saved)).toEqual([]);
@@ -298,15 +290,12 @@ describe("lead request billing autosave patch", () => {
     const cleared = draftFromBilling(billing({ invoice_to: "self", payment_route_by: "payer" }));
     expect(hasPaymentRoute(own)).toBe(true);
     expect(hasPaymentRoute(cleared)).toBe(false);
-    // A third party was named: the server cleared section 8 the patient had answered.
     const kept = clearedOwnRoute(own, "patient", cleared);
     expect(kept).toMatchObject({ payment_method: "bank_transfer", bank_name: "" });
     expect(Object.keys(kept ?? {})).toEqual([...PAYMENT_ROUTE_FIELDS]);
     expect(paymentRouteOf(own)).toEqual(kept);
-    // The payer's own answer, or nothing answered, is not kept.
     expect(clearedOwnRoute(own, "payer", cleared)).toBeNull();
     expect(clearedOwnRoute(cleared, "patient", cleared)).toBeNull();
-    // Back to "I pay": given back while section 8 is empty, for the same side only.
     const back = draftFromBilling(billing({ invoice_to: "self" }));
     expect(ownRouteToRestore({ routeBy: "patient", route: kept! }, "patient", back)).toEqual(kept);
     expect(ownRouteToRestore({ routeBy: "patient", route: kept! }, "payer", back)).toBeNull();

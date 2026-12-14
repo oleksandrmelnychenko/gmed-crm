@@ -12,10 +12,8 @@
 export type QrErrorCorrection = "L" | "M" | "Q" | "H";
 
 const ECC_ORDINAL: Record<QrErrorCorrection, number> = { L: 0, M: 1, Q: 2, H: 3 };
-/** Format bits of each level (ISO/IEC 18004 table 12). */
 const ECC_FORMAT_BITS: Record<QrErrorCorrection, number> = { L: 1, M: 0, Q: 3, H: 2 };
 
-// Error correction codewords per block, by level and version (index 0 unused).
 const ECC_CODEWORDS_PER_BLOCK: readonly (readonly number[])[] = [
   [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
   [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
@@ -23,7 +21,6 @@ const ECC_CODEWORDS_PER_BLOCK: readonly (readonly number[])[] = [
   [-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
 ];
 
-// Number of error correction blocks, by level and version (index 0 unused).
 const NUM_ERROR_CORRECTION_BLOCKS: readonly (readonly number[])[] = [
   [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
   [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
@@ -36,7 +33,6 @@ const PENALTY_N2 = 3;
 const PENALTY_N3 = 40;
 const PENALTY_N4 = 10;
 
-/** An encoded symbol: `modules[y][x]` is true for a dark module. */
 export type QrMatrix = {
   version: number;
   size: number;
@@ -48,7 +44,6 @@ function getBit(value: number, index: number): boolean {
   return ((value >>> index) & 1) !== 0;
 }
 
-/** Bits of raw data modules in a symbol of `version` (no function patterns). */
 export function numRawDataModules(version: number): number {
   let result = (16 * version + 128) * version + 64;
   if (version >= 2) {
@@ -59,7 +54,6 @@ export function numRawDataModules(version: number): number {
   return result;
 }
 
-/** Data codewords (bytes) of a symbol of `version` at level `ecl`. */
 export function numDataCodewords(version: number, ecl: QrErrorCorrection): number {
   const ordinal = ECC_ORDINAL[ecl];
   return (
@@ -68,7 +62,6 @@ export function numDataCodewords(version: number, ecl: QrErrorCorrection): numbe
   );
 }
 
-/** Product of two elements of GF(2^8) modulo x^8 + x^4 + x^3 + x^2 + 1. */
 function gfMultiply(x: number, y: number): number {
   let z = 0;
   for (let i = 7; i >= 0; i--) {
@@ -78,7 +71,6 @@ function gfMultiply(x: number, y: number): number {
   return z & 0xff;
 }
 
-/** Generator polynomial of `degree` (coefficients from highest to lowest, leading 1 omitted). */
 export function reedSolomonDivisor(degree: number): number[] {
   const result: number[] = new Array<number>(degree).fill(0);
   result[degree - 1] = 1;
@@ -93,7 +85,6 @@ export function reedSolomonDivisor(degree: number): number[] {
   return result;
 }
 
-/** Error correction codewords of `data` for the divisor. */
 export function reedSolomonRemainder(data: readonly number[], divisor: readonly number[]): number[] {
   const result: number[] = divisor.map(() => 0);
   for (const byte of data) {
@@ -110,17 +101,16 @@ function utf8Bytes(text: string): number[] {
   return Array.from(new TextEncoder().encode(text));
 }
 
-/** The data codewords of a byte-mode segment, padded to the symbol's capacity. */
 function dataCodewords(bytes: readonly number[], version: number, ecl: QrErrorCorrection): number[] {
   const bits: number[] = [];
   const append = (value: number, length: number) => {
     for (let i = length - 1; i >= 0; i--) bits.push((value >>> i) & 1);
   };
-  append(0x4, 4); // byte mode
+  append(0x4, 4);
   append(bytes.length, version <= 9 ? 8 : 16);
   for (const byte of bytes) append(byte, 8);
   const capacityBits = numDataCodewords(version, ecl) * 8;
-  append(0, Math.min(4, capacityBits - bits.length)); // terminator
+  append(0, Math.min(4, capacityBits - bits.length));
   append(0, (8 - (bits.length % 8)) % 8);
   for (let pad = 0xec; bits.length < capacityBits; pad ^= 0xec ^ 0x11) append(pad, 8);
   const result: number[] = [];
@@ -132,7 +122,6 @@ function dataCodewords(bytes: readonly number[], version: number, ecl: QrErrorCo
   return result;
 }
 
-/** Splits the data into blocks, adds their error correction and interleaves. */
 export function addEccAndInterleave(data: readonly number[], version: number, ecl: QrErrorCorrection): number[] {
   const ordinal = ECC_ORDINAL[ecl];
   const numBlocks = NUM_ERROR_CORRECTION_BLOCKS[ordinal][version];
@@ -152,14 +141,12 @@ export function addEccAndInterleave(data: readonly number[], version: number, ec
   const result: number[] = [];
   for (let i = 0; i < blocks[0].length; i++) {
     blocks.forEach((block, j) => {
-      // Skip the padding byte of the short blocks.
       if (i !== shortBlockLength - blockEccLength || j >= numShortBlocks) result.push(block[i]);
     });
   }
   return result;
 }
 
-/** Positions of the alignment pattern centres along one axis. */
 export function alignmentPatternPositions(version: number): number[] {
   if (version === 1) return [];
   const size = version * 4 + 17;
@@ -172,7 +159,6 @@ export function alignmentPatternPositions(version: number): number[] {
   return result;
 }
 
-/** The 15 format bits of a level and mask (BCH code, XOR mask 0x5412). */
 export function formatBits(ecl: QrErrorCorrection, mask: number): number {
   const data = (ECC_FORMAT_BITS[ecl] << 3) | mask;
   let remainder = data;
@@ -180,7 +166,6 @@ export function formatBits(ecl: QrErrorCorrection, mask: number): number {
   return ((data << 10) | remainder) ^ 0x5412;
 }
 
-/** The 18 version bits (versions 7 and up). */
 export function versionBits(version: number): number {
   let remainder = version;
   for (let i = 0; i < 12; i++) remainder = (remainder << 1) ^ ((remainder >>> 11) * 0x1f25);
@@ -219,12 +204,11 @@ class QrSymbol {
     const count = positions.length;
     for (let i = 0; i < count; i++) {
       for (let j = 0; j < count; j++) {
-        // Not over the three finder patterns.
         if ((i === 0 && j === 0) || (i === 0 && j === count - 1) || (i === count - 1 && j === 0)) continue;
         this.drawAlignment(positions[i], positions[j]);
       }
     }
-    this.drawFormat(0); // reserved now, written with the chosen mask later
+    this.drawFormat(0);
     this.drawVersion();
   }
 
@@ -237,7 +221,7 @@ class QrSymbol {
     for (let i = 9; i < 15; i++) this.setFunction(14 - i, 8, getBit(bits, i));
     for (let i = 0; i < 8; i++) this.setFunction(this.size - 1 - i, 8, getBit(bits, i));
     for (let i = 8; i < 15; i++) this.setFunction(8, this.size - 15 + i, getBit(bits, i));
-    this.setFunction(8, this.size - 8, true); // the dark module
+    this.setFunction(8, this.size - 8, true);
   }
 
   private drawVersion() {
@@ -276,7 +260,7 @@ class QrSymbol {
   drawCodewords(codewords: readonly number[]) {
     let bitIndex = 0;
     for (let right = this.size - 1; right >= 1; right -= 2) {
-      if (right === 6) right = 5; // skip the vertical timing pattern
+      if (right === 6) right = 5;
       for (let vertical = 0; vertical < this.size; vertical++) {
         for (let j = 0; j < 2; j++) {
           const x = right - j;
@@ -304,7 +288,6 @@ class QrSymbol {
     const size = this.size;
     const at = (x: number, y: number) => this.modules[y][x];
     let result = 0;
-    // Rule 1: runs of five or more modules of one colour.
     for (let pass = 0; pass < 2; pass++) {
       for (let a = 0; a < size; a++) {
         let runColor = false;
@@ -322,14 +305,12 @@ class QrSymbol {
         if (runLength >= 5) result += PENALTY_N1 + (runLength - 5);
       }
     }
-    // Rule 2: 2x2 blocks of one colour.
     for (let y = 0; y < size - 1; y++) {
       for (let x = 0; x < size - 1; x++) {
         const color = at(x, y);
         if (color === at(x + 1, y) && color === at(x, y + 1) && color === at(x + 1, y + 1)) result += PENALTY_N2;
       }
     }
-    // Rule 3: finder-like patterns 1:1:3:1:1 with four light modules on a side.
     const patterns = [
       [true, false, true, true, true, false, true, false, false, false, false],
       [false, false, false, false, true, false, true, true, true, false, true],
@@ -348,7 +329,6 @@ class QrSymbol {
         }
       }
     }
-    // Rule 4: balance of dark and light modules.
     let dark = 0;
     for (const row of this.modules) for (const module of row) if (module) dark++;
     const total = size * size;
@@ -372,10 +352,6 @@ function maskApplies(mask: number, x: number, y: number): boolean {
   }
 }
 
-/**
- * Encodes `text` (UTF-8, byte mode) in the smallest version that fits at
- * level `ecl`, with the mask of the lowest penalty.
- */
 export function encodeQr(text: string, ecl: QrErrorCorrection = "M"): QrMatrix {
   const bytes = utf8Bytes(text);
   let version = 1;
@@ -406,7 +382,6 @@ export function encodeQr(text: string, ecl: QrErrorCorrection = "M"): QrMatrix {
   return { version, size: chosen.size, mask: bestMask, modules: chosen.modules };
 }
 
-/** SVG path (one unit per module, with a quiet zone of `border` modules). */
 export function qrSvgPath(matrix: QrMatrix, border = 4): string {
   const parts: string[] = [];
   for (let y = 0; y < matrix.size; y++) {

@@ -114,6 +114,12 @@ import {
  * Since the trigger flow (2026-10-07) the form is a stepper of short steps in
  * a wider layout, with the follow-up blocks as a step of their own.
  */
+type LeadSession = {
+  enqueue: RequestQueue;
+  flushers: Set<AutosaveFlush>;
+  saved: () => void;
+};
+
 /**
  * The cabinet of the logged-in client, or — with `staffLeadId` — the form of
  * one request that staff fill in for the client from the wizard (owner
@@ -143,7 +149,9 @@ export function LeadRequestPage({
   const linkedChild = location.state?.childQuestionnaireId;
   const addressLead = embedded ? null : searchParams.get("lead");
   const addressLeadRef = useRef(addressLead);
-  addressLeadRef.current = addressLead;
+  useLayoutEffect(() => {
+    addressLeadRef.current = addressLead;
+  }, [addressLead]);
   const seenAddressLead = useRef(addressLead);
   const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
@@ -180,12 +188,15 @@ export function LeadRequestPage({
   const switchRequestToken = useRef(0);
   const [error, setError] = useState("");
   // Switching requests must not replace a queue whose uploads are still running.
-  const [sessions] = useState(() => new Map<string, { enqueue: RequestQueue; flushers: Set<AutosaveFlush>; saved: () => void }>());
+  const [sessionsByLead, setSessionsByLead] = useState<Record<string, LeadSession>>({});
+  const sessionsRef = useRef<Record<string, LeadSession>>({});
   const [saveBlocked, setSaveBlocked] = useState(false);
   // Every refused step change: the step then names the fields to check.
   const [blockedCount, setBlockedCount] = useState(0);
   const saveBlockedRef = useRef(false);
-  saveBlockedRef.current = saveBlocked;
+  useLayoutEffect(() => {
+    saveBlockedRef.current = saveBlocked;
+  }, [saveBlocked]);
   const leaving = useRef(false);
   // Writes the server refused because the request is already sent (QA 2026-11-10, A-1): such an
   // entry can never be saved, so it must not keep the person on the step.
@@ -199,16 +210,34 @@ export function LeadRequestPage({
   // goes once every part of the step is saved, without another step change.
   const savedAfterBlock = useCallback((leadId: string) => {
     if (!saveBlockedRef.current || leaving.current) return;
-    const flushers = Array.from(sessions.get(leadId)?.flushers ?? []);
+    const flushers = Array.from(sessionsRef.current[leadId]?.flushers ?? []);
     void Promise.all(flushers.map((flush) => flush.save())).then((results) => {
       if (results.every(Boolean) && !leaving.current) setSaveBlocked(false);
     });
-  }, [sessions]);
+  }, []);
+  const ensureSessions = useCallback((leadIds: string[]) => {
+    const current = sessionsRef.current;
+    let next: Record<string, LeadSession> | null = null;
+    for (const leadId of leadIds) {
+      if (!current[leadId]) {
+        next ??= { ...current };
+        next[leadId] = {
+          enqueue: createRequestQueue(),
+          flushers: new Set(),
+          saved: () => savedAfterBlock(leadId),
+        };
+      }
+    }
+    if (next) {
+      sessionsRef.current = next;
+      setSessionsByLead(next);
+    }
+  }, [savedAfterBlock]);
   const switchAfterSave = useCallback(async (leadId: string, action: () => void, onBlocked?: () => void) => {
     if (leaving.current) return;
     leaving.current = true;
     try {
-      const flushers = sessions.get(leadId)?.flushers ?? new Set<AutosaveFlush>();
+      const flushers = sessionsRef.current[leadId]?.flushers ?? new Set<AutosaveFlush>();
       for (;;) {
         const versions = new Map(Array.from(flushers, (flush) => [flush, flush.version()] as const));
         const refusedBefore = sentRefusals.current;
@@ -244,7 +273,7 @@ export function LeadRequestPage({
     } finally {
       leaving.current = false;
     }
-  }, [sessions]);
+  }, []);
   // Switching between family requests (parent ↔ child) always succeeds: valid
   // edits are flushed first, but an incomplete, held, or rejected field on one
   // request must never trap the user from opening another person's request.
@@ -256,7 +285,7 @@ export function LeadRequestPage({
       await flushAndSwitchRequest({
         fromLeadId,
         toLeadId,
-        flushers: sessions.get(fromLeadId)?.flushers ?? [],
+        flushers: sessionsRef.current[fromLeadId]?.flushers ?? [],
         isCurrent: () => switchRequestToken.current === token,
         onSwitch: (targetLeadId) => {
           setSaveBlocked(false);
@@ -273,20 +302,20 @@ export function LeadRequestPage({
     } finally {
       if (switchRequestToken.current === token) setSwitchingToId(null);
     }
-  }, [embedded, sessions, setSearchParams]);
+  }, [embedded, setSearchParams]);
   // The wizard's dialog saves every open entry before it closes (owner 2026-10-29).
   useEffect(() => {
     if (!saveRef) return;
     saveRef.current = () => {
       const leadId = selected;
-      if (!leadId || !sessions.has(leadId)) return Promise.resolve(true);
+      if (!leadId || !sessionsRef.current[leadId]) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
         // Resolved by the first of: saved, blocked, or a step change already under way (not saved yet).
         void switchAfterSave(leadId, () => resolve(true), () => resolve(false)).then(() => resolve(false));
       });
     };
     return () => { saveRef.current = null; };
-  }, [saveRef, selected, sessions, switchAfterSave]);
+  }, [saveRef, selected, switchAfterSave]);
 
   const chooseLang = useCallback(
     (next: LeadCabinetLang) => {
@@ -309,6 +338,7 @@ export function LeadRequestPage({
     if (staffLeadId) {
       try {
         const one = await fetchMyLeadRequest(staffLeadId);
+        ensureSessions([one.lead_id]);
         setRequestLang(offeredLeadCabinetLang(one.personal_data.primary_language));
         setRequests([one]);
         setSelected(staffLeadId);
@@ -325,6 +355,7 @@ export function LeadRequestPage({
         guardianAccessEndedReason: endedReason,
         requestArchived: archived,
       } = await fetchMyLeadRequestList();
+      ensureSessions(loaded.map((item) => item.lead_id));
       setRequestLang(offeredLeadCabinetLang(loaded[0]?.personal_data.primary_language));
       setOwnAccessClosed(closed);
       setGuardianAccessEnded(ended);
@@ -346,7 +377,7 @@ export function LeadRequestPage({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [refreshUser, staffLeadId]);
+  }, [ensureSessions, refreshUser, staffLeadId]);
 
   // Loaded again when the account changes between the cabinet and the patient portal.
   useEffect(() => {
@@ -524,12 +555,8 @@ export function LeadRequestPage({
     );
   }
 
-  let session = sessions.get(request.lead_id);
-  if (!session) {
-    const leadId = request.lead_id;
-    session = { enqueue: createRequestQueue(), flushers: new Set(), saved: () => savedAfterBlock(leadId) };
-    sessions.set(request.lead_id, session);
-  }
+  const session = sessionsByLead[request.lead_id];
+  if (!session) return null;
   return (
     <CabinetStaffModeContext.Provider value={staffMode}>
     <LeadCabinetFrame lang={lang} onLang={chooseLang}>
@@ -759,7 +786,9 @@ function LeadRequestView({
   const requestedStep = startStep ?? addressStep;
   const [chosenStep, setChosenStep] = useState<StepId>(() => visibleSteps(request).find((step) => step === requestedStep) ?? initialStep(request));
   const chosenStepRef = useRef(chosenStep);
-  chosenStepRef.current = chosenStep;
+  useLayoutEffect(() => {
+    chosenStepRef.current = chosenStep;
+  }, [chosenStep]);
   useEffect(() => {
     const reload = () => { void onAccessLost(); };
     window.addEventListener(LEAD_REQUEST_ACCESS_CHANGED, reload);
@@ -862,14 +891,13 @@ function LeadRequestView({
   // step that are still empty and that the step shows. Not for staff, who take the client's
   // answers in several calls (owner 2026-10-29), and not once the request is sent (it is
   // read-only then and must never trap anybody, QA 2026-11-10, A-1).
-  const heldKeys = useRef<(current: LeadRequest, id: StepId) => string[]>(() => []);
-  heldKeys.current = (current, id) => {
+  const getHeldKeys = useCallback((current: LeadRequest, id: StepId): string[] => {
     if (!nextIsStrict({ staff: staffMode, submitted: Boolean(current.submitted_at) })) return [];
     const root = stepRef.current ?? document;
     return nextHoldKeys(current, id, cabinetMissing(current)).filter(
       (key) => !keyLockedForViewer(current, key) && findCabinetTarget({ field: key }, root) !== null,
     );
-  };
+  }, [staffMode]);
   // The step the address named when the page last looked at it, or last wrote itself.
   const seenAddressStep = useRef(addressStep);
   const go = useCallback((next: StepId, validateCurrent = false, target?: CabinetTarget) => {
@@ -884,7 +912,7 @@ function LeadRequestView({
       // does not leave a step while a required field of it is empty (owner 2026-11-11, replacing
       // the rule of 2026-10-09): every press shows the list, leads to the first field and stays.
       if (validateCurrent) {
-        const holding = heldKeys.current(latestRequest.current, step);
+        const holding = getHeldKeys(latestRequest.current, step);
         if (holding.length > 0) {
           showMissingOf(step);
           setPendingHold({ missing: holding });
@@ -975,7 +1003,7 @@ function LeadRequestView({
       // message), not only the banner above the card, which may be out of sight.
       setPendingHold({ problem: true });
     });
-  }, [switchAfterSave, request.lead_id, setSearchParams, syncAddress, step, showMissingOf, staffMode]);
+  }, [switchAfterSave, request.lead_id, setSearchParams, syncAddress, step, showMissingOf, staffMode, getHeldKeys]);
 
   // Browser Back / Forward: the step on screen follows the address, saved first like any step
   // change. The entry before the first step change names no step: the request's own first step.
@@ -1002,7 +1030,7 @@ function LeadRequestView({
       // field either. Back, and Forward over a complete step, follow the address.
       const order = visibleSteps(latestRequest.current);
       const from = chosenStepRef.current;
-      const holding = order.indexOf(target) > order.indexOf(from) ? heldKeys.current(latestRequest.current, from) : [];
+      const holding = order.indexOf(target) > order.indexOf(from) ? getHeldKeys(latestRequest.current, from) : [];
       if (holding.length > 0) {
         setNextPressed(true);
         showMissingOf(from);
@@ -1043,7 +1071,7 @@ function LeadRequestView({
         return next;
       }, { replace: true });
     });
-  }, [addressStep, popCount, setSearchParams, showMissingOf, startStep, switchAfterSave, syncAddress, staffMode]);
+  }, [addressStep, popCount, setSearchParams, showMissingOf, startStep, switchAfterSave, syncAddress, staffMode, getHeldKeys]);
 
   const nav: StepNav = {
     index: position + 1,

@@ -96,7 +96,6 @@ describe("lineGross fractional quantities (FE-5)", () => {
         "interim",
       ),
     ).toBe(59.5);
-    // Fallback path when unit_price is absent still divides by exact fractional quantity.
     expect(lineGross(fractionalLine({ unit_price: "" }), "interim")).toBe(119);
   });
 

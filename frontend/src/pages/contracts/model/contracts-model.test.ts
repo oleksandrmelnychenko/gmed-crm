@@ -223,7 +223,6 @@ describe("validateContractStatusForm", () => {
     expect(contractConditionsText({ notes: "Termine vormittags" })).toBe("Termine vormittags");
     expect(contractConditionsText({ portal_enabled: true })).toBe('{\n  "portal_enabled": true\n}');
     expect(contractConditionsText(null)).toBe("");
-    // The form text of stored conditions gives the same conditions back.
     for (const stored of [{ notes: "x" }, { discount: 5, notes: "y" }]) {
       expect(parseContractConditionsText(contractConditionsText(stored))).toEqual(stored);
     }
@@ -321,7 +320,6 @@ describe("status audit decisions 2026-09-28", () => {
     expect(selectableQuoteStatuses("draft", null, "2026-09-28")).not.toContain("accepted");
     expect(selectableQuoteStatuses("sent", "2026-09-28", "2026-09-28")).not.toContain("accepted");
     expect(selectableQuoteStatuses("rejected", null, "2026-09-28")).not.toContain("accepted");
-    // An accepted quote still shows its own status.
     expect(selectableQuoteStatuses("accepted", null, "2026-09-28")).toContain("accepted");
   });
 });
@@ -387,9 +385,7 @@ describe("contractActionErrorMessage", () => {
 describe("contract dates in Berlin time", () => {
   it("formats calendar dates and timestamps on their Berlin day", () => {
     expect(formatDate("2026-09-27", "de-DE")).toBe(formatDate("2026-09-27T10:00:00Z", "de-DE"));
-    // 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(formatDate("2026-09-27T21:30:00Z", "de-DE")).toBe(formatDate("2026-09-27", "de-DE"));
-    // 00:30 in Berlin, still 27 Sep in UTC.
     expect(formatDate("2026-09-27T22:30:00Z", "de-DE")).toBe(formatDate("2026-09-28", "de-DE"));
     expect(formatDateTime("2026-09-27T21:30:00Z", "de-DE")).toContain("23:30");
     expect(formatDate("2026-09-27", "ru-RU")).toBe("27.09.2026");

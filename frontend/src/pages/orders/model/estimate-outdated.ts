@@ -1,10 +1,3 @@
-/**
- * What changed since the accepted estimate was signed (server
- * `load_estimate_outdated`, the only place that decides it). Actuals that only
- * lower the amount (approved interpreter hours below the plan, a cancelled
- * service) leave the estimate current (owner 2026-11-13); more units, a new
- * line or a changed price or VAT rate outdate it.
- */
 export type EstimateOutdatedReason = "lines" | "vat" | "prepayment" | "contracting_party";
 
 export type EstimateOutdatedGate = {
@@ -40,12 +33,6 @@ function sameAmount(left: string, right: string | null): boolean {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.abs(a - b) < 0.005 : left === right;
 }
 
-/**
- * The outdated-estimate blocker (QA 2026-11-11, B-17): names what changed
- * instead of only the two sums, which are equal when only the VAT split, the
- * prepayment or the contracting party changed. The order sum is shown only
- * when it differs from the estimate.
- */
 function outdatedParts(
   gate: EstimateOutdatedGate,
   lang: "de" | "ru",
@@ -62,11 +49,6 @@ function outdatedParts(
   };
 }
 
-/**
- * The question before a draft quote the order outgrew is marked sent (server
- * `open_estimate_outdated`; QA 2026-12-08, T1-05): it warns, sending stays
- * possible.
- */
 export function openEstimateOutdatedQuestion(
   gate: EstimateOutdatedGate,
   lang: "de" | "ru",

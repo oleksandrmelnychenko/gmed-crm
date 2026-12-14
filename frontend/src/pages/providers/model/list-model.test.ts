@@ -56,7 +56,6 @@ describe("compact provider dates", () => {
   it("shows calendar dates unshifted and timestamps in Berlin time", () => {
     expect(compactDate("2026-09-28")).toBe("28.09.2026");
     expect(compactDate("not a date")).toBe("not a date");
-    // 28 Sep 00:30 in Berlin, still 27 Sep in UTC; 27 Sep 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(compactDateTime("2026-09-27T22:30:00Z")).toBe("28.09.2026 00:30");
     expect(compactDateTime("2026-09-27T21:30:00Z")).toBe("27.09.2026 23:30");
   });
@@ -690,7 +689,6 @@ describe("doctor title helpers", () => {
       gender: "female" as const,
     };
 
-    // Salutation is shown in every locale, not gated to German.
     expect(doctorListDisplayName(maleDoctor)).toBe("Herr Prof. Dr. JOHN REMBO");
     expect(doctorListDisplayName(femaleDoctor)).toBe("Frau Priv.-Doz. Dr. med. ANNA KELLER");
   });
@@ -704,7 +702,6 @@ describe("doctor title helpers", () => {
   it("keeps a salutation baked into the name without doubling it", () => {
     const doctor = { name: "Herr Max Mustermann", title: "Dr.", gender: "male" as const };
 
-    // Salutation stays in front, title slots after it, and it is not repeated.
     expect(doctorListDisplayName(doctor)).toBe("Herr Dr. Max Mustermann");
   });
 });
@@ -745,16 +742,12 @@ describe("applyDoctorFieldChange", () => {
   });
 
   it("always recomposes the read-only display name when name parts change", () => {
-    // The field is read-only/derived, so a stray name value is overwritten as
-    // soon as a name part changes.
     const withStray = applyDoctorFieldChange(base, "name", "Chief Surgeon");
     const afterFirst = applyDoctorFieldChange(withStray, "firstName", "Max");
     expect(afterFirst.name).toBe("Max");
   });
 
   it("tracks the display name through char-by-char typing, then adds the salutation", () => {
-    // Simulate a real "Новый врач" session: type first name, then last name,
-    // then pick the gender — the display name should follow the whole time.
     let form = base;
     for (const value of ["ц", "цу", "цуу", "цууц", "цууцу", "цууцуц"]) {
       form = applyDoctorFieldChange(form, "firstName", value);
@@ -927,7 +920,6 @@ describe("weekly availability helpers", () => {
   });
 
   it("shows nothing (the caller says «не указано») when no hours were entered", () => {
-    // Concierge QA 2026-11-12 D-11: not seven «Закрыто» days.
     expect(formatWeeklyAvailabilityDisplayItems("", "ru")).toEqual([]);
     expect(formatWeeklyAvailabilityDisplayItems(null, "de")).toEqual([]);
   });
@@ -1003,7 +995,6 @@ describe("weekly availability helpers", () => {
         intervals: [{ start: "09:00", end: "17:00", comment: "Mittagspause 13-14" }],
       },
     ]);
-    // Comments cannot ride in the legacy string, so the encoder switches to JSON.
     expect(value.startsWith("[")).toBe(true);
     expect(formatWeeklyAvailabilityDisplay(value, "ru")).toBe(
       "Пн 09:00-17:00 (Mittagspause 13-14)",
@@ -1020,7 +1011,6 @@ describe("weekly availability helpers", () => {
     ]);
     const parsed = parseWeeklyAvailability(value);
     const tue = parsed.find((row) => row.day === "tue");
-    // The inner "13:00-14:00" must NOT be mis-parsed as a second interval.
     expect(tue?.intervals).toEqual([
       { start: "08:00", end: "18:00", comment: "Pause 13:00-14:00" },
     ]);

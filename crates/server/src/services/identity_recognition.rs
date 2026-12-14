@@ -1,27 +1,3 @@
-//! Reads the machine readable zone of an uploaded identity document (image
-//! or PDF) with local pure-Rust preprocessing and `tesseract` (+ `pdftoppm` for
-//! PDFs). The file never leaves the host; temporary files live in a private
-//! directory for the run and are removed on drop.
-//!
-//! Pipeline stages:
-//! 1. Decode with strict pixel/memory limits and apply JPEG EXIF orientation.
-//! 2. Fast cropped MRZ-strip OCR across all pages upright (0 deg): detects MRZ
-//!    strips anywhere on the page (including upper-half A4 flatbed scans),
-//!    auto-deskews tilt (-8..+8 deg), isolates black ink from colored security
-//!    guilloche (`max(R,G,B)`), flattens uneven lighting, upscales to optimal
-//!    OCR-B height with a white quiet zone, and runs `ocrb` (when installed)
-//!    and/or `eng` with MRZ whitelist.
-//! 3. If not yet verified with full Line 1, checks 180/90/270 deg rotated MRZ
-//!    strips in memory (takes milliseconds per rotation).
-//! 4. Deep fallback to full-page OCR (`--psm 6`, `--psm 1`, `--psm 11`) only if
-//!    strip passes did not yield a complete verified reading.
-//! 5. Once MRZ is found, rotates the winning page upright, flattens lighting,
-//!    and reads printed visual fields (`issued_on`, `issuing_authority`) using
-//!    country-aware Tesseract language packs (`eng+deu`, `eng+ukr`, `eng+rus`).
-//!
-//! Nothing read is logged or stored here: the caller offers it to staff as a
-//! proposal (see [`crate::services::mrz`]).
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -39,19 +15,11 @@ use crate::services::identity_preprocess::{
 use crate::services::identity_visual::{self, VisualData, Word};
 use crate::services::mrz::{self, MrzData};
 
-/// Maximum input scan size accepted for local identity OCR.
 const MAX_IDENTITY_OCR_BYTES: usize = 25 * 1024 * 1024;
-/// Maximum stdout bytes accepted from `tesseract` / `pdftoppm`.
 const MAX_OCR_STDOUT_BYTES: usize = 4 * 1024 * 1024;
-/// Pages inspected in a PDF: covers multi-page uploads where the data page
-/// sits after cover or visa pages.
 const MAX_PDF_PAGES: u32 = 5;
-/// The whole run of one file, all pages and passes.
 const RUN_TIMEOUT: Duration = Duration::from_secs(75);
-/// The zone's alphabet; nothing else is on those lines.
 const MRZ_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<";
-/// Full-page fallback passes used only when fast MRZ strip crops did not yield
-/// a complete verified reading.
 const FALLBACK_PASSES: [(&str, &str); 4] = [("6", "0"), ("6", "2"), ("1", "2"), ("11", "2")];
 
 static HAS_OCRB_LANG: OnceLock<bool> = OnceLock::new();
@@ -83,17 +51,11 @@ fn mrz_language_order() -> &'static [&'static str] {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecognitionError {
-    /// Neither a PDF nor an image this server reads.
     UnsupportedFile,
-    /// The OCR tools are not installed on this host.
     Unavailable,
-    /// The tools ran out of time or failed.
     Failed,
 }
 
-/// The file type by its first bytes; the extension for the temporary file.
-/// A PDF may carry a few bytes before its `%PDF-` header (the format allows
-/// it within the first 1024 bytes, and readers accept it).
 fn file_extension(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [b'%', b'P', b'D', b'F', ..] => Some("pdf"),
@@ -167,7 +129,6 @@ async fn run(
     };
     match tokio::time::timeout(remaining, read_and_wait).await {
         Ok(Ok((status, buf))) if status.success() => Ok(Some(buf)),
-        // The tool refused this input or this mode: the next pass may do.
         Ok(Ok(_)) => Ok(None),
         Ok(Err(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
             tracing::warn!(tool, "identity recognition output exceeded byte limit");
@@ -185,8 +146,6 @@ async fn run(
     }
 }
 
-/// The pages of a PDF as color PNG images (preserving RGB channels so colored
-/// security guilloche can be suppressed during preprocessing), in page order.
 async fn pdf_pages(
     pdf: &Path,
     work_dir: &Path,
@@ -222,19 +181,15 @@ async fn pdf_pages(
             pages.push(entry.path());
         }
     }
-    // pdftoppm zero-pads page numbers, so the name order is the page order.
     pages.sort();
     Ok(pages)
 }
 
-/// Write a grayscale image into the private working directory as a PNG.
 fn save_gray_png(image: &GrayImage, path: &Path) -> Result<(), RecognitionError> {
     create_private_ocr_temp_file(path).map_err(|_| RecognitionError::Failed)?;
     image.save(path).map_err(|_| RecognitionError::Failed)
 }
 
-/// The text of one image in one pass, limited to the zone's alphabet;
-/// `None` when the pass does not run on this host or image.
 async fn ocr_mrz(
     image: &Path,
     lang: &str,
@@ -280,8 +235,6 @@ fn visual_language_order(issuing_country: Option<&str>) -> &'static [&'static st
     }
 }
 
-/// The words of one image with their boxes, all of the page's text;
-/// `None` when the pass does not run on this host or image.
 async fn ocr_words(
     image: &Path,
     mode: &str,
@@ -335,7 +288,6 @@ fn update_best(
     used_osd: bool,
 ) {
     if let Some(current) = best.as_mut() {
-        // Fuse clean Line 1 fields across passes that verified the exact same document.
         current.data.merge_line1_from(&candidate);
         if candidate.quality_score() > current.data.quality_score() {
             let mut next = candidate;
@@ -365,7 +317,6 @@ struct StripScanContext<'a> {
     counter: &'a mut usize,
 }
 
-/// Evaluate preprocessed MRZ candidate strips for one page at one orientation.
 async fn scan_orientation_strips(
     oriented: &DynamicImage,
     page_index: usize,
@@ -384,12 +335,6 @@ async fn scan_orientation_strips(
         }
         let strip = prepare_mrz_strip(&luma, ink_page.as_ref(), crop);
 
-        // Order variants for maximum speed on real passports:
-        // 1. Ink-isolated grayscale (erases colored guilloche instantly) if color
-        // 2. Flattened contrast-stretched grayscale (upright pass; skipped on rotated
-        //    exploratory passes when ink-isolated already exists to keep multi-page
-        //    rotated PDFs fast)
-        // 3. Adaptive binarized (defeats strong shadows / glare)
         let mut variants: Vec<&GrayImage> = Vec::with_capacity(3);
         if let Some(ink) = strip.ink_isolated.as_ref() {
             variants.push(ink);
@@ -431,18 +376,12 @@ async fn scan_orientation_strips(
                             let _ = std::fs::remove_file(&strip_path);
                             return Ok(true);
                         }
-                        // If primary model already got 4/4 check digits, try secondary
-                        // model only on this same strip to see if Line 1 cleans up.
                         if got_all {
                             continue;
                         }
                     }
                 }
             }
-            // When the strip includes nearby signature/hologram graphics (common
-            // on fallback bottom-40% crops of Ukrainian passports/ID cards),
-            // `--psm 4` (variable-size column) often separates MRZ lines that
-            // `--psm 6` merged with visual noise.
             if variant_idx == 0
                 && primary_has_text
                 && !ctx
@@ -470,9 +409,6 @@ async fn scan_orientation_strips(
     Ok(false)
 }
 
-/// Read printed visual fields (`issued_on`, `issuing_authority`) from the
-/// upright-oriented, background-flattened winning page first, then other pages
-/// (for double-sided ID cards).
 async fn read_visual(
     pages: &[PageSource],
     win: &WinningMrz,
@@ -528,8 +464,6 @@ async fn read_visual(
                 return visual;
             }
         }
-        // If primary country-specific pack didn't find both fields, try `eng+deu`
-        // fallback for bilingual passports (e.g. Ukrainian passport with English labels).
         if !visual.complete()
             && languages.first().copied() != Some("eng+deu")
             && let Ok(Some(words)) = ocr_words(&visual_path, "3", "0", &["eng+deu"], deadline).await
@@ -557,8 +491,6 @@ async fn read_pages(
     let mut best: Option<WinningMrz> = None;
     let mut counter = 0usize;
 
-    // Stage 1: Fast upright (0 deg) MRZ strip scan across ALL pages first so a
-    // data page on page 2..5 is found immediately without burning budget on page 1.
     for (index, page) in pages.iter().enumerate() {
         let mut ctx = StripScanContext {
             work_dir,
@@ -574,8 +506,6 @@ async fn read_pages(
         }
     }
 
-    // Stage 2: Rotated orientations (180, 90, 270 deg) MRZ strips if not yet
-    // completely verified.
     if !best
         .as_ref()
         .is_some_and(|win| win.data.is_complete_verified())
@@ -604,8 +534,6 @@ async fn read_pages(
         }
     }
 
-    // Stage 3: Deep full-page fallback only if strip scans did not achieve a
-    // fully verified reading (covers unusual crops or undecodable formats).
     if !best.as_ref().is_some_and(|win| win.data.checks.all()) {
         let langs = mrz_language_order();
         'fallback: for (index, page) in pages.iter().enumerate() {
@@ -668,9 +596,6 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// The zone of the document in `bytes`: `Ok(None)` when no zone is found.
-/// A zone whose check digits do not all hold is returned as read, with the
-/// checks that failed; the caller warns and leaves the entry to staff.
 pub(crate) async fn recognize(
     bytes: &[u8],
     today: NaiveDate,
@@ -730,7 +655,6 @@ mod tests {
         assert_eq!(file_extension(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
         assert_eq!(file_extension(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
         assert_eq!(file_extension(b"\xEF\xBB\xBF\n%PDF-1.4 ..."), Some("pdf"));
-        // A text file named «….pdf» (QA 2026-11-11, B-11) is no PDF.
         assert_eq!(file_extension(b"GMED live E2E lead fixture\n"), None);
         assert_eq!(file_extension(b"PK\x03\x04"), None);
         assert_eq!(file_extension(b""), None);

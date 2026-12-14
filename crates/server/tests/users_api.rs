@@ -183,8 +183,6 @@ async fn external_interpreter_profiles_are_hidden_from_users_and_roles() {
     );
 }
 
-/// /employees lists every active staff account except external interpreters
-/// (owner decision 2026-11-12, screens QA D-5).
 #[tokio::test]
 async fn staff_directory_lists_all_staff_except_external_interpreters() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -517,7 +515,6 @@ async fn it_admin_onboards_a_user_with_a_one_time_password_that_must_be_changed(
     let bearer = auth_header_for(it_admin_id, "it_admin");
     let email = format!("onboarded-{}@example.com", Uuid::new_v4().simple());
 
-    // No password in the request: the server generates one and returns it once.
     let (status, created) = json_request(
         &app,
         "POST",
@@ -544,8 +541,6 @@ async fn it_admin_onboards_a_user_with_a_one_time_password_that_must_be_changed(
         .expect("generated password satisfies the policy");
     let created_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
 
-    // The secret never reaches the audit trail; the event only records that
-    // a one-time password was issued.
     support::wait_until("create_user audit event", || {
         let pool = pool.clone();
         async move {
@@ -572,7 +567,6 @@ async fn it_admin_onboards_a_user_with_a_one_time_password_that_must_be_changed(
         "audit context must not carry the secret: {context}"
     );
 
-    // The list endpoint does not repeat the secret either.
     let (status, listed) = json_request(
         &app,
         "GET",
@@ -591,8 +585,6 @@ async fn it_admin_onboards_a_user_with_a_one_time_password_that_must_be_changed(
     assert!(row.get("one_time_password").is_none(), "{row}");
     assert_eq!(row["password_reset_required"], true);
 
-    // First login with the one-time password works and demands a change
-    // (Stage 1's forced password change screen takes over).
     let (status, session) = login(&app, &email, &one_time_password).await;
     assert_eq!(status, StatusCode::OK, "{session}");
     assert_eq!(session["password_change_required"], true);
@@ -640,7 +632,6 @@ async fn reset_password_with_generate_returns_a_one_time_password_and_forces_cha
     assert_eq!(status, StatusCode::OK, "{session}");
     assert_eq!(session["password_change_required"], true);
 
-    // An empty body behaves like `generate: true`.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -722,9 +713,6 @@ async fn users_list_exposes_second_factor_session_and_reset_state() {
     assert_eq!(detail["active_sessions"], 1);
 }
 
-/// QA 2026-11-10 (E F-4): a pause after wrong passwords at one address leaves
-/// `users.locked_until` empty; the administration still has to see it and the
-/// unlock has to lift it.
 #[tokio::test]
 async fn users_list_shows_a_sign_in_pause_and_the_unlock_lifts_it() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -837,7 +825,6 @@ async fn last_active_ceo_cannot_be_deactivated_or_demoted() {
     let Some((app, pool, admin_id)) = test_context().await else {
         return;
     };
-    // Each test owns its database, so it is safe to make `admin` the only CEO.
     let second_ceo = seed_user(&pool, "users-api-last-ceo", "ceo").await;
     sqlx::query("UPDATE users SET is_active = false WHERE role = 'ceo' AND id NOT IN ($1, $2)")
         .bind(admin_id)
@@ -848,7 +835,6 @@ async fn last_active_ceo_cannot_be_deactivated_or_demoted() {
     let admin = auth_header_for(admin_id, "ceo");
     let second = auth_header_for(second_ceo, "ceo");
 
-    // Two active CEOs: deactivating one of them is allowed.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -859,7 +845,6 @@ async fn last_active_ceo_cannot_be_deactivated_or_demoted() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // `admin` is now the only active CEO: demotion is refused and rolled back.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -877,8 +862,6 @@ async fn last_active_ceo_cannot_be_deactivated_or_demoted() {
         .unwrap();
     assert_eq!(role, "ceo", "the transaction rolled back");
 
-    // Re-activate the second CEO: with two active CEOs the admin may be
-    // deactivated, after which the second CEO is protected in turn.
     sqlx::query("UPDATE users SET is_active = true WHERE id = $1")
         .bind(second_ceo)
         .execute(&pool)
@@ -911,7 +894,6 @@ async fn last_active_ceo_cannot_be_deactivated_or_demoted() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "last_ceo_protected");
 
-    // Renaming without touching the role is still fine for the last CEO.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -933,7 +915,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     let bearer = auth_header_for(it_admin_id, "it_admin");
     let suffix = Uuid::new_v4().simple().to_string();
 
-    // Listing and reading accounts is part of the technical cabinet.
     let (status, body) = json_request(&app, "GET", "/api/v1/users", &bearer, json!(null)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = json_request(
@@ -946,7 +927,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Creating a regular staff account works...
     let (status, created) = json_request(
         &app,
         "POST",
@@ -962,9 +942,7 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let created_id = created["id"].as_str().expect("created id").to_string();
-    // The administrator knows the first password: it must be replaced.
     assert_eq!(created["password_reset_required"], true, "{created}");
-    // The technical admin opened an account with patient access: the CEO is told.
     let ceo_notices: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM user_notifications
          WHERE user_id = $1 AND kind = 'security_account_change' AND entity_id = $2::uuid",
@@ -976,7 +954,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     .unwrap();
     assert_eq!(ceo_notices, 1);
 
-    // Nobody changes their own role.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -988,7 +965,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "own_role_change_forbidden");
 
-    // ...but a CEO account can only be created by the CEO.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1004,7 +980,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // Regular accounts may be updated, locked, unlocked and reset.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1061,7 +1036,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     .await;
     assert_ne!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // Every operation that targets an existing CEO account is refused.
     for path in [
         format!("/api/v1/users/{admin_id}/update"),
         format!("/api/v1/users/{admin_id}/deactivate"),
@@ -1086,7 +1060,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
         .unwrap();
     assert_ne!(ceo_name, "Tampered");
 
-    // Other roles never reach user administration.
     let billing_id = seed_user(&pool, "users-api-it-admin", "billing").await;
     let (status, body) = json_request(
         &app,
@@ -1099,8 +1072,6 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// Owner decision 2026-09-20: the IT admin manages every user except the CEO,
-/// so also the CEO Assistant (QA E-4 2026-11-30); the CEO is told of it.
 #[tokio::test]
 async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1136,7 +1107,6 @@ async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
     .unwrap();
     assert_eq!(ceo_notices, 1);
 
-    // An existing assistant (not created by this admin) is edited and deactivated.
     let assistant_id = seed_user(&pool, "users-api-assistant", "ceo_assistant").await;
     let (status, body) = json_request(
         &app,
@@ -1166,7 +1136,6 @@ async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 
-    // A password reset (the takeover path) works and is told to the CEO.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1188,7 +1157,6 @@ async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
     .unwrap();
     assert!(reset_notices >= 1, "{reset_notices}");
 
-    // The CEO role stays with the CEO: no assistant becomes a CEO.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1215,8 +1183,6 @@ async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// Owner decision 2026-09-28 (Q14): patient portal accounts come only from
-/// the CEO/PM portal activation, never from the generic user administration.
 #[tokio::test]
 async fn generic_user_administration_cannot_create_patient_accounts() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1249,7 +1215,6 @@ async fn generic_user_administration_cannot_create_patient_accounts() {
         .unwrap();
     assert_eq!(created, 0);
 
-    // A staff account cannot be turned into a patient account either.
     let staff_id = seed_user(&pool, "users-api-no-patient", "billing").await;
     let (status, body) = json_request(
         &app,
@@ -1268,11 +1233,6 @@ async fn generic_user_administration_cannot_create_patient_accounts() {
     assert_eq!(role, "billing");
 }
 
-/// QA E-05 / E-30 (2026-10-11): the IT admin manages staff accounts only. A
-/// patient or lead portal login is neither listed nor changed by it — no
-/// password reset (which handed it a one-time password to the patient's
-/// medical documents), no 2FA reset, role change, block, edit or sign-out.
-/// Nobody turns a portal login into a staff login or back.
 #[tokio::test]
 async fn portal_accounts_stay_outside_the_technical_user_administration() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1291,7 +1251,6 @@ async fn portal_accounts_stay_outside_the_technical_user_administration() {
     .unwrap();
     let pending = seed_pending_login(&pool, portal_id).await;
 
-    // Not listed, not readable for the IT admin; the CEO still sees it.
     let (status, listed) = json_request(
         &app,
         "GET",
@@ -1336,7 +1295,6 @@ async fn portal_accounts_stay_outside_the_technical_user_administration() {
         "{listed}"
     );
 
-    // Every account action is refused to the IT admin.
     let mut requests: Vec<(String, Value)> = vec![
         (
             format!("/api/v1/users/{portal_id}/reset-password"),
@@ -1374,7 +1332,6 @@ async fn portal_accounts_stay_outside_the_technical_user_administration() {
     assert_eq!(role, "patient");
     assert!(locked && !reset_required);
 
-    // Even the CEO cannot move a portal login to a staff role or back.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1404,8 +1361,6 @@ async fn portal_accounts_stay_outside_the_technical_user_administration() {
     assert_eq!(role, "patient");
 }
 
-/// Owner decision 2026-09-28 (Q12): e-mail addresses are unique regardless of
-/// case, so an edit cannot create a login collision.
 #[tokio::test]
 async fn user_email_edits_cannot_collide_by_case() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1427,8 +1382,6 @@ async fn user_email_edits_cannot_collide_by_case() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    // A stable code: the administration names the refusal in the viewer's
-    // language (QA 2026-11-10, E F-8).
     assert_eq!(body["error"], "email_already_exists", "{body}");
 }
 
@@ -1444,9 +1397,6 @@ async fn seed_pending_login(pool: &PgPool, user_id: Uuid) -> Uuid {
     .unwrap()
 }
 
-/// The account-security actions of the technical cabinet (MFA, sessions,
-/// lockout, forced password reset, pending logins), one request each for
-/// `user_id`, in an order that keeps every later action applicable.
 fn account_security_requests(user_id: Uuid, approve: Uuid, reject: Uuid) -> Vec<(String, Value)> {
     vec![
         (
@@ -1492,8 +1442,6 @@ async fn it_admin_security_actions_never_reach_an_existing_ceo() {
         .unwrap();
     }
 
-    // Every account-security action on an existing CEO is refused to the
-    // technical admin and leaves the account as it was.
     let ceo_approve = seed_pending_login(&pool, ceo_id).await;
     let ceo_reject = seed_pending_login(&pool, ceo_id).await;
     for (path, body) in account_security_requests(ceo_id, ceo_approve, ceo_reject) {
@@ -1517,7 +1465,6 @@ async fn it_admin_security_actions_never_reach_an_existing_ceo() {
     .unwrap();
     assert_eq!(open_ceo_pending, 2);
 
-    // The same actions on any other account stay with the technical admin.
     let staff_approve = seed_pending_login(&pool, staff_id).await;
     let staff_reject = seed_pending_login(&pool, staff_id).await;
     for (path, body) in account_security_requests(staff_id, staff_approve, staff_reject) {
@@ -1533,7 +1480,6 @@ async fn it_admin_security_actions_never_reach_an_existing_ceo() {
     .unwrap();
     assert!(mfa_required && !locked && reset_required);
 
-    // The CEO keeps every one of them for a CEO account.
     let ceo = auth_header_for(admin_id, "ceo");
     for (path, body) in account_security_requests(ceo_id, ceo_approve, ceo_reject) {
         let (status, response) = json_request(&app, "POST", &path, &ceo, body).await;
@@ -1548,7 +1494,6 @@ async fn it_admin_security_actions_never_reach_an_existing_ceo() {
     .unwrap();
     assert!(mfa_required && !locked && reset_required);
 
-    // An unknown account or pending login is still a 404, not a 403.
     let unknown = Uuid::new_v4();
     for (path, body) in account_security_requests(unknown, unknown, unknown) {
         let (status, response) = json_request(&app, "POST", &path, &it_admin, body).await;

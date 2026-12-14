@@ -1,22 +1,9 @@
-//! Personnel files (Personalakte / Entgeltunterlagen): archive file names.
-//!
-//! The payroll office requires every archived document to carry a name that
-//! says what it is, for whom and for which period, at most 64 characters long
-//! and without periods, commas, special characters, umlauts, `ß` or spaces.
-//! The name is generated here from the category, the period and the
-//! employee's name; nobody types it. The extension keeps its dot, the only
-//! one in the name.
-//!
-//! See `docs/personnel-files-plan-2026-09-30_ua.md`, section 3.4.
-
 use std::fmt;
 
 use chrono::{Datelike, NaiveDate};
 
-/// Longest archive file name, extension included.
 pub const MAX_ARCHIVE_FILE_NAME_LEN: usize = 64;
 
-/// File types accepted for personnel documents, as `(mime type, extension)`.
 pub const ALLOWED_TYPES: &[(&str, &str)] = &[
     ("application/pdf", "pdf"),
     ("image/jpeg", "jpg"),
@@ -25,7 +12,6 @@ pub const ALLOWED_TYPES: &[(&str, &str)] = &[
     ("image/tiff", "tif"),
 ];
 
-/// The archive extension for an accepted MIME type.
 pub fn extension_for_mime(mime_type: &str) -> Option<&'static str> {
     let mime_type = mime_type.trim().to_ascii_lowercase();
     let mime_type = match mime_type.as_str() {
@@ -40,12 +26,9 @@ pub fn extension_for_mime(mime_type: &str) -> Option<&'static str> {
         .map(|(_, extension)| *extension)
 }
 
-/// What period a document belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchivePeriod {
-    /// A monthly document (timesheet, payslip): `2026_05`.
     Month { year: i32, month: u32 },
-    /// A dated document (contract, sick note): `20260514`.
     Date(NaiveDate),
 }
 
@@ -60,16 +43,11 @@ impl ArchivePeriod {
     }
 }
 
-/// Why no archive name could be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArchiveNameError {
-    /// The category label has no usable characters.
     EmptyCategory,
-    /// The last name has no usable characters.
     EmptyLastName,
-    /// The extension is not one of [`ALLOWED_TYPES`].
     UnsupportedExtension,
-    /// Even fully shortened, the name does not fit the limit.
     TooLong,
 }
 
@@ -86,10 +64,6 @@ impl fmt::Display for ArchiveNameError {
 
 impl std::error::Error for ArchiveNameError {}
 
-/// Replaces German and other Latin letters by plain ASCII (`ä` → `ae`,
-/// `ß` → `ss`, `é` → `e`) and drops every character that is not an ASCII
-/// letter or digit. Word boundaries are kept as single spaces so callers can
-/// join the words.
 pub fn transliterate(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -149,8 +123,6 @@ pub fn transliterate(input: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One name part without separators: `Müller-Lüdenscheidt` →
-/// `MuellerLuedenscheidt`, `anna maria` → `AnnaMaria`.
 pub fn name_token(input: &str) -> String {
     transliterate(input)
         .split(' ')
@@ -188,16 +160,6 @@ fn normalized_extension(extension: &str) -> Option<&'static str> {
     }
 }
 
-/// Builds the archive file name, for example
-/// `Stundenzettel_2026_05_Mustermann_Gabriele.pdf`.
-///
-/// `suffix` tells versions and duplicates apart (`V2`, `2`, `V2_2`); only
-/// ASCII letters and digits are kept, other characters separate parts. When the result
-/// is longer than [`MAX_ARCHIVE_FILE_NAME_LEN`], a long last name gives way
-/// first (down to 16 characters), then the first name (down to 8) and the
-/// category (down to 12), then the last name again (down to 8); only after
-/// that are the first name, the category and the last name cut further. The
-/// period and the suffix are never shortened.
 pub fn archive_file_name(
     category_label: &str,
     period: ArchivePeriod,
@@ -240,10 +202,6 @@ pub fn archive_file_name(
     };
 
     let mut name = assemble(&category, &last, &first);
-    // ASCII only from here on, so byte length is character length. Each
-    // step shortens one part down to its floor for that step; the category
-    // and the first name stay readable for the tax adviser as long as a
-    // long last name can give way.
     const STEPS: [(NamePart, usize); 7] = [
         (NamePart::Last, 16),
         (NamePart::First, 8),
@@ -275,9 +233,6 @@ pub fn archive_file_name(
     Ok(name)
 }
 
-/// Whether `name` satisfies the archive naming rules: at most 64
-/// characters, ASCII letters, digits and `_` only, and one dot before an
-/// allowed extension.
 pub fn is_valid_archive_file_name(name: &str) -> bool {
     if name.len() > MAX_ARCHIVE_FILE_NAME_LEN || !name.is_ascii() {
         return false;
@@ -296,9 +251,6 @@ pub fn is_valid_archive_file_name(name: &str) -> bool {
             .any(|(_, allowed)| *allowed == extension)
 }
 
-/// Whether a monthly document was archived later than `late_days` after the
-/// end of its month (or a dated document later than `late_days` after its
-/// date).
 pub fn archived_late(period: ArchivePeriod, archived_on: NaiveDate, late_days: u32) -> bool {
     let reference = match period {
         ArchivePeriod::Month { year, month } => {
@@ -351,7 +303,6 @@ mod tests {
             None,
         )
         .unwrap();
-        // 66 characters in full, so the last name loses two.
         assert_eq!(
             name,
             "Arbeitsunfaehigkeit_20260309_MuellerLuedenschei_JoergStrauss.jpg"
@@ -395,8 +346,6 @@ mod tests {
         assert!(name.ends_with("A_Eva.pdf"));
         assert!(is_valid_archive_file_name(&name));
 
-        // QA 2026-11-12: a 61-character surname used to cut the category
-        // to "Arbe" and the first name to "S".
         let last = "X".repeat(61);
         let name = archive_file_name(
             "Arbeitsvertrag",
@@ -415,7 +364,6 @@ mod tests {
 
     #[test]
     fn exactly_64_characters_is_kept_as_is() {
-        // 13 + 8 + (1 + 34) + 4 + 4 = 64
         let last = "B".repeat(34);
         let name =
             archive_file_name("Stundenzettel", month(2026, 5), &last, "Eva", "pdf", None).unwrap();

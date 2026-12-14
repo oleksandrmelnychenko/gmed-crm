@@ -1,13 +1,5 @@
 import type { Lang } from "@/lib/i18n";
 
-/**
- * Local scan bridge of the GMED Scan agent (`gmed-scan serve`,
- * crates/scan-agent/src/bridge.rs): it scans on the network scanner and
- * hands the PDF to this page, which uploads it like a dropped file.
- *
- * Plain `fetch` on purpose, never `apiFetch`: the bridge is another origin
- * on this computer and must never receive a GMED token or cookie.
- */
 export const BRIDGE_URL = "http://127.0.0.1:47913";
 
 const STATUS_TIMEOUT_MS = 1500;
@@ -31,7 +23,6 @@ export type ScanBridgeOptions = {
   resolution?: number;
 };
 
-/** `unreachable` when the bridge does not answer, else the bridge's code. */
 export class ScanBridgeError extends Error {
   readonly code: string;
 
@@ -58,7 +49,6 @@ function isScanner(value: unknown): value is ScanBridgeScanner {
   );
 }
 
-/** The bridge's status, or `null` when no bridge answers on this computer. */
 export async function fetchScanBridgeStatus(): Promise<ScanBridgeStatus | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), STATUS_TIMEOUT_MS);
@@ -91,7 +81,6 @@ function fallbackScanName(now = new Date()) {
   return `scan-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.pdf`;
 }
 
-/** File name from a `Content-Disposition` header, without any path. */
 export function scanFileName(header: string | null, now = new Date()): string {
   let name = "";
   if (header) {
@@ -112,10 +101,6 @@ export function scanFileName(header: string | null, now = new Date()): string {
   return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
 }
 
-/**
- * Scan on the bridge's scanner and return the PDF as a file. No timeout:
- * a thick stack in the feeder takes minutes.
- */
 export async function scanViaBridge(options: ScanBridgeOptions = {}): Promise<File> {
   let response: Response;
   try {
@@ -136,7 +121,7 @@ export async function scanViaBridge(options: ScanBridgeOptions = {}): Promise<Fi
       if (typeof body.error === "string" && body.error) code = body.error;
       if (typeof body.message === "string") message = body.message;
     } catch {
-      // No JSON body: keep the generic code.
+      void 0;
     }
     throw new ScanBridgeError(code, message);
   }
@@ -147,10 +132,6 @@ export async function scanViaBridge(options: ScanBridgeOptions = {}): Promise<Fi
   });
 }
 
-/**
- * Safari itself: Chrome, Edge and Opera also carry "Safari/" in the user
- * agent but name themselves next to it, Firefox does not carry it.
- */
 export function isSafari(userAgent: string): boolean {
   return (
     /Safari\//.test(userAgent) &&
@@ -162,7 +143,6 @@ function currentUserAgent(): string {
   return typeof navigator === "undefined" ? "" : navigator.userAgent;
 }
 
-/** The message for the intake error banner. */
 export function scanBridgeErrorMessage(
   error: unknown,
   lang: Lang,
@@ -172,9 +152,6 @@ export function scanBridgeErrorMessage(
   const code = error instanceof ScanBridgeError ? error.code : "unreachable";
   switch (code) {
     case "unreachable":
-      // Safari refuses an HTTPS page's request to http://127.0.0.1, so the
-      // bridge never hears from it even while it runs (clinic Mac,
-      // 2026-12-13: Chrome scanned, Safari did not).
       if (isSafari(userAgent)) {
         return ru
           ? "Safari блокирует связь с GMED Scan: откройте консоль в Chrome, Edge или Firefox"

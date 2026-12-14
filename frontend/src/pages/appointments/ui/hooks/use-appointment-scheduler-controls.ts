@@ -48,7 +48,6 @@ type UseAppointmentSchedulerControlsOptions = {
   }) => void;
   syncQuery: (next: Record<string, string | null>) => void;
   onRefreshAppointments: () => void;
-  /** Patient and order the calendar was opened for (`?patient=&order=`). */
   createContextPatientId?: string;
   createContextOrderId?: string;
   onOpenCreateSeed: (seed: AppointmentFormState) => void;

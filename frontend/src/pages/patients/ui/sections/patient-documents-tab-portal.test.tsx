@@ -139,9 +139,7 @@ describe("Staff patient documents portal-release UX", () => {
     expect(html).toContain("Не передан в портал");
     expect(html).toContain('data-testid="patient-doc-portal-status-draft_not_in_portal"');
     expect(html).toContain("Черновик — не в портале");
-    // Only the active unreleased doc gets the row-level release button (not released or draft).
     expect(html.match(/data-testid="document-release-to-client-row"/g)).toHaveLength(1);
-    // The released doc gets the row-level hide button (client list 2026-12-10).
     expect(html.match(/data-testid="document-hide-from-client-row"/g)).toHaveLength(1);
   });
 

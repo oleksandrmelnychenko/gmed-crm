@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { invoiceCreationErrorMessage } from "./billing-release";
 
-// Every `error` text POST /quotes/{id}/invoices can answer with
-// (crates/server/src/routes/invoices.rs, create_invoice_from_quote and its helpers).
 const SERVER_MESSAGES = [
   "Insufficient permissions",
   "Quote not found",

@@ -6,7 +6,6 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
-/** Opt-in form layout matching the clinical dialogs in the lead wizard. */
 export function AdminDialogScaffold({
   title,
   icon,

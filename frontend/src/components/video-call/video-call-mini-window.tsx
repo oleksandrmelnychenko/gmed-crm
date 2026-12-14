@@ -12,7 +12,7 @@ import {
 import { isInCall, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
 
 import { TrackView } from "./track-view";
-import { useCallScreen } from "./video-call-provider";
+import { useCallScreen } from "./use-call-screen";
 
 type Drag = { pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean };
 

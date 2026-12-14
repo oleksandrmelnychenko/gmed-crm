@@ -1,6 +1,5 @@
 export type ServiceDescriptionItem = { id: string; text: string };
 
-/** Compatibility with the paragraph/list rules used by existing documents. */
 export function legacyServiceDescriptionItems(text: string | null | undefined): ServiceDescriptionItem[] {
   const points: string[] = [];
   let current = "";

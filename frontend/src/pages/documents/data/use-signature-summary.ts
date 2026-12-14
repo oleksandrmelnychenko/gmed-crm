@@ -37,7 +37,7 @@ function createStore() {
         }
       }
     } catch {
-      // Retain the last known state; opening the workspace offers a fresh read.
+      void 0;
     } finally {
       if (generation === current) schedule([...values.values()].some(row => isSignaturePending(row.status)) ? 15_000 : 60_000);
     }

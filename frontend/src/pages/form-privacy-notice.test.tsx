@@ -19,26 +19,21 @@ describe("inquiry privacy notice", () => {
     }} />);
     expect(FORM_PRIVACY_SECTIONS[lang].map((section) => section.number)).toEqual(Array.from({ length: 14 }, (_, index) => index + 1));
     expect(html).toContain('data-version="2026-10-12"');
-    // The document's own contact data, never the agency settings (owner 2026-10-14).
     expect(html).toContain("GMED - Agentur für Patientenbetreuung,");
     expect(html).toContain("contact@gmed-health.com");
     expect(html).toContain("datenschutz@gmed-health.com");
     expect(html).toContain("GMED-EDV-System");
-    // The document's placeholder for the website policy is the website's legal page.
     expect(html).toContain('href="https://www.gmed-health.com/legal"');
     expect(html).not.toContain("[Link");
     expect(html).not.toContain("[ссылка");
     for (const setting of ["Testagentur", "Test CRM", "privacy@example.com", "contact@example.com"]) expect(html).not.toContain(setting);
     expect(html.match(/<address\b/g)).toHaveLength(1);
-    // The bold beginnings of the purposes, the recipients and the right to object, and the controller name.
     expect(html.match(/<strong\b/g)).toHaveLength(9);
     expect(html).toContain("FiSaLis");
     expect(html).toContain("Hetzner");
     expect(html).toContain("Skribble");
     expect(html).toContain("180");
     expect(html).toContain("12.10.2026");
-    // The lists in the reference remain semantic lists: data, purposes,
-    // processors, other recipients, and the five retention cases.
     expect(html.match(/<ul\b/g)).toHaveLength(5);
     expect(html.match(/<li\b/g)).toHaveLength(22);
     expect(FORM_PRIVACY_SECTIONS[lang].find((section) => section.number === 6)?.blocks
@@ -53,7 +48,6 @@ describe("inquiry privacy notice", () => {
     expect(html).toContain(`lang="${lang}"`);
     expect(html).toContain(FORM_PRIVACY_SECTIONS[lang][0].title);
     expect(html).toContain(FORM_PRIVACY_SECTIONS[lang][13].title);
-    // The body is the reader's language too, not German below translated headings (QA 2026-11-10, finding 21).
     if (lang !== "de") expect(html).not.toContain(FORM_PRIVACY_SECTIONS.de[4].title);
     expect(html).toContain({ de: "Impressum", en: "Legal notice", ru: "Правовая информация" }[lang]);
   });
@@ -72,7 +66,6 @@ describe("inquiry privacy notice", () => {
     expect(html).toContain(FORM_PRIVACY_TRANSLATION_NOTE[lang]);
     expect(FORM_PRIVACY_TRANSLATION_NOTE.de).toBeUndefined();
     expect(FORM_PRIVACY_TRANSLATION_NOTE.ru).toBeUndefined();
-    // The same sections, blocks and list items as the German original, with the same bold beginnings.
     const shape = (code: "de" | "en" | "uk") => FORM_PRIVACY_SECTIONS[code].map((section) => [
       section.number,
       section.blocks.map((block) => block.kind === "list"
@@ -80,7 +73,6 @@ describe("inquiry privacy notice", () => {
         : block.kind === "address" ? block.lines.length : Boolean(block.lead)),
     ]);
     expect(shape(lang)).toEqual(shape("de"));
-    // Names, addresses, periods and references stay as in the original.
     for (const fixed of [
       "GMED - Agentur für Patientenbetreuung,", "Albert-Schweitzer-Straße 56", "81735 München", "contact@gmed-health.com",
       "datenschutz@gmed-health.com", "+49 151 20943768", "GMED-EDV-System", "Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen",
@@ -88,7 +80,6 @@ describe("inquiry privacy notice", () => {
     ]) expect(html).toContain(fixed);
     const text = JSON.stringify(FORM_PRIVACY_SECTIONS[lang]);
     expect(text).not.toContain("DSGVO");
-    // Every article the German text cites is cited, as often.
     const articles = (value: string, word: string) => (value.match(new RegExp(`${word}\\.? ?(\\d+)`, "g")) ?? []).map((hit) => hit.replace(/\D+/g, "")).sort();
     expect(articles(text, lang === "en" ? "Art" : "ст")).toEqual(articles(JSON.stringify(FORM_PRIVACY_SECTIONS.de), "Art"));
     for (const period of ["14", "180", "3"]) expect(JSON.stringify(FORM_PRIVACY_SECTIONS[lang][8])).toContain(period);

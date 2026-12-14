@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -123,11 +123,6 @@ export async function openOrderInvoicePdf(invoiceId: string, invoiceNumber?: str
   }
 }
 
-/**
- * In-place release/issue dialog for a draft patient invoice right inside an Order.
- * Mirrors the release flow in `/invoices`, including due date defaults and
- * server confirmation warnings (minor recipient, other payer, etc.).
- */
 export function OrderInvoiceReleaseDialog({
   invoice,
   currency,
@@ -359,9 +354,6 @@ export function OrderInvoiceReleaseDialog({
   );
 }
 
-/**
- * In-place payment recording dialog for an issued open patient invoice.
- */
 export function OrderInvoicePaymentDialog({
   invoice,
   currency,
@@ -379,25 +371,29 @@ export function OrderInvoicePaymentDialog({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [amountGross, setAmountGross] = useState("");
   const [receivedOn, setReceivedOn] = useState(() => appDateKey());
-  const [dateRefused, setDateRefused] = useState(false);
+  const dateRefusedRef = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
   const [paymentReference, setPaymentReference] = useState("");
   const [note, setNote] = useState("");
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const requestIdRef = useRef<string | null>(null);
   const [acceptOverpayment, setAcceptOverpayment] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
 
+  const handleDateRefusedChange = useCallback((refused: boolean) => {
+    dateRefusedRef.current = refused;
+  }, []);
+
   useEffect(() => {
     if (!invoice) return;
     setAmountGross(formatEditableAmount(invoice.balance_due));
     setReceivedOn(appDateKey());
-    setDateRefused(false);
+    dateRefusedRef.current = false;
     setPaymentMethod("bank_transfer");
     setPaymentReference("");
     setNote("");
-    setRequestId(crypto.randomUUID());
+    requestIdRef.current = null;
     setAcceptOverpayment(false);
     setError(null);
     setBusy(false);
@@ -416,7 +412,7 @@ export function OrderInvoicePaymentDialog({
       setError(moneyInputMessage(problem, lang));
       return;
     }
-    if (dateRefused || !receivedOn) {
+    if (dateRefusedRef.current || !receivedOn) {
       setError(
         tx(
           "Укажите корректную дату поступления оплаты.",
@@ -435,6 +431,8 @@ export function OrderInvoicePaymentDialog({
       return;
     }
 
+    const requestId = requestIdRef.current ?? crypto.randomUUID();
+    requestIdRef.current = requestId;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -517,7 +515,7 @@ export function OrderInvoicePaymentDialog({
                 max={appDateKey()}
                 disabled={busy}
                 onChange={(event) => setReceivedOn(event.target.value)}
-                onRefusedChange={setDateRefused}
+                onRefusedChange={handleDateRefusedChange}
               />
             </Field>
           </div>
@@ -608,9 +606,6 @@ export function OrderInvoicePaymentDialog({
   );
 }
 
-/**
- * Confirmation dialog for deleting an unreleased draft invoice right from the Order.
- */
 export function OrderInvoiceDeleteDraftDialog({
   invoice,
   currency,
@@ -717,9 +712,6 @@ export function OrderInvoiceDeleteDraftDialog({
   );
 }
 
-/**
- * In-place PDF preview dialog for an order's patient invoice.
- */
 export function OrderInvoicePdfPreviewDialog({
   preview,
   lang,

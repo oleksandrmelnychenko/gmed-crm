@@ -15,9 +15,7 @@ const CREATE_FAILED: LocalizedText = {
   ru: "Не удалось создать счёт. Повторите попытку.",
 };
 
-/** Messages of POST /quotes/{id}/invoices, keyed by the server's `error` text. */
 const INVOICE_CREATION_ERRORS: Record<string, LocalizedText> = {
-  // Owner 2026-11-29: hours paid ahead and fewer worked, nothing else to bill.
   "The positions add up to a negative amount: more was billed before than was delivered. Credit the difference with a credit note on the earlier invoice": {
     de: "Die Positionen ergeben einen negativen Betrag: Es wurde mehr abgerechnet als erbracht. Die Differenz per Gutschrift zur früheren Rechnung erstatten.",
     ru: "Сумма позиций отрицательная: выставлено больше, чем оказано. Верните разницу кредит-нотой к ранее выставленному счёту.",
@@ -72,7 +70,6 @@ const INVOICE_CREATION_ERRORS: Record<string, LocalizedText> = {
     de: "Für einen genehmigten Mehrverbrauch fehlt der Preis, er lässt sich nicht berechnen. Lehnen Sie ihn mit Begründung im Tarif des Patienten ab und erfassen Sie ihn nach der Preisangabe neu.",
     ru: "Для подтверждённого превышения не указана цена, его нельзя выставить. Отклоните его с причиной в тарифе пациента, а после указания цены запишите заново.",
   },
-  // Patient billing tab: concierge services (F-C8).
   "Selected concierge service not found": {
     de: "Die gewählte Concierge-Leistung wurde nicht gefunden. Aktualisieren Sie die Daten.",
     ru: "Выбранная услуга Concierge не найдена. Обновите данные.",

@@ -18,16 +18,11 @@ import {
 const controlClass =
   "w-full rounded-lg border border-border bg-field px-3 text-base lg:text-sm pointer-coarse:text-base outline-none focus:border-ring focus:ring-2 focus:ring-ring aria-[invalid=true]:border-destructive";
 
-const DETAIL_FIELDS: Partial<Record<ClinicalDocumentImportTarget, string[]>> = {
-  examination: ["title", "performed_on"],
-  diagnosis: ["certainty", "kind", "icd_code", "diagnosed_on"],
+const DETAIL_FIELDS: Partial<Record<ClinicalDocumentImportTarget, ReadonlySet<string>>> = {
+  examination: new Set(["title", "performed_on"]),
+  diagnosis: new Set(["certainty", "kind", "icd_code", "diagnosed_on"]),
 };
 
-/**
- * The fields of a review block that become part of the record besides its
- * text (examination title and date, diagnosis certainty, kind, ICD and date),
- * so recognized blocks can be checked and corrected before the import.
- */
 export function ClinicalImportCandidateDetails({
   candidate,
   lang,
@@ -42,7 +37,7 @@ export function ClinicalImportCandidateDetails({
   const keys = DETAIL_FIELDS[candidate.target];
   if (!keys) return null;
   const de = lang === "de";
-  const specs = constructorFieldSpecs[candidate.target].filter((spec) => keys.includes(spec.key));
+  const specs = constructorFieldSpecs[candidate.target].filter((spec) => keys.has(spec.key));
   const value = (key: string) => {
     const raw = candidate.normalized[key];
     if (key === "certainty") return raw === "verdacht" ? "verdacht" : "bestaetigt";
@@ -109,7 +104,6 @@ export function ClinicalImportConstructorForm({
 }: {
   target: ClinicalDocumentImportTarget;
   targetLabel: string;
-  /** Owned by the sheet, which also adds text selected later in the document. */
   fields: ConstructorFields;
   onFieldsChange: (fields: ConstructorFields) => void;
   lang: string;
@@ -120,11 +114,11 @@ export function ClinicalImportConstructorForm({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [showMissing, setShowMissing] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  // Opened from the toolbar, the form can sit below the visible list.
   useEffect(() => {
     formRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, []);
   const missing = missingConstructorFields(target, fields);
+  const missingSet = new Set(missing);
   const specs = constructorFieldSpecs[target];
   const wide = (kind: string) => kind === "textarea";
 
@@ -159,7 +153,7 @@ export function ClinicalImportConstructorForm({
       <div className="grid gap-3 sm:grid-cols-2">
         {specs.map((spec, index) => {
           const value = fields[spec.key] ?? "";
-          const invalid = showMissing && missing.includes(spec.key);
+          const invalid = showMissing && missingSet.has(spec.key);
           const label = spec.label[de ? "de" : "ru"];
           const placeholder = spec.placeholder?.[de ? "de" : "ru"];
           const update = (next: string) => onFieldsChange({ ...fields, [spec.key]: next });
@@ -175,7 +169,6 @@ export function ClinicalImportConstructorForm({
                   value={value}
                   aria-invalid={invalid}
                   placeholder={placeholder}
-                  // Tall enough to read a pasted finding; grows with its text.
                   className={cn(controlClass, "min-h-40 max-h-[calc(var(--vvh,100dvh)*0.45)] resize-y py-2 leading-6 [field-sizing:content] sm:min-h-48")}
                   onChange={(event) => update(event.target.value)}
                 />
@@ -206,7 +199,7 @@ export function ClinicalImportConstructorForm({
 
       {showMissing && missing.length > 0 ? (
         <p role="alert" className="text-xs text-destructive">
-          {target === "vital" && missing.includes("bp_systolic")
+          {target === "vital" && missingSet.has("bp_systolic")
             ? tx("Укажите дату и хотя бы один показатель.", "Datum und mindestens einen Messwert angeben.")
             : tx("Заполните обязательные поля.", "Pflichtfelder ausfüllen.")}
         </p>

@@ -1,27 +1,11 @@
 import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
 
-/**
- * Interpreter bookings that wait for somebody, shown first in "Focus today"
- * of the interpreter and the interpreter team lead (QA 2026-11-10, D-16 and
- * the owner decision on D-14):
- *
- * - `answer_booking`: the signed-in interpreter was booked and has not
- *   answered yet (the notification says "confirm or decline");
- * - `replace_interpreter`: the booked interpreter declined and the team lead
- *   may book another one;
- * - `clarification_open`: the signed-in interpreter asked a question about
- *   its booking and waits for the coordinator;
- * - `accepted_booking`: a visit the signed-in interpreter accepted. An
- *   interpreter has no other tasks, so its next visits are its focus (owner
- *   2026-11-28: the block was empty once everything was answered).
- */
 export type DashboardBookingKind =
   | "answer_booking"
   | "replace_interpreter"
   | "clarification_open"
   | "accepted_booking";
 
-/** What waits for an action first, then the visits that are simply ahead. */
 const KIND_ORDER: Record<DashboardBookingKind, number> = {
   answer_booking: 0,
   replace_interpreter: 0,
@@ -39,7 +23,6 @@ export type DashboardBookingItem = {
   interpreterName: string | null;
 };
 
-/** The fields of an appointment list row the dashboard reads. */
 export type DashboardAppointmentRow = {
   id: string;
   title: string;
@@ -56,14 +39,12 @@ export type DashboardAppointmentRow = {
 
 const BOOKING_ROLES = new Set(["interpreter", "teamlead_interpreter"]);
 
-/** Days ahead the dashboard looks for bookings (one calendar window of the list). */
 const BOOKING_WINDOW_DAYS = 60;
 
 export function roleHasDashboardBookings(role: string | null | undefined): boolean {
   return Boolean(role && BOOKING_ROLES.has(role));
 }
 
-/** The appointment list request of the dashboard: today and the next weeks. */
 export function dashboardBookingsPath(now: Date = new Date()): string {
   const from = appDateKey(now);
   const to = addDaysToDateKey(from, BOOKING_WINDOW_DAYS);

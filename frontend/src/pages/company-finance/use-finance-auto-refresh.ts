@@ -18,8 +18,6 @@ export const COMPANY_FINANCE_REALTIME_EVENTS = [
   "provider_invoice.created", "provider_invoice.approved",
 ] as const;
 
-// Callers expose their loading/mutation state so events arriving during a
-// request produce one follow-up refresh instead of cancelling slow requests.
 export function useFinanceAutoRefresh(
   refresh: () => void,
   busy: boolean,

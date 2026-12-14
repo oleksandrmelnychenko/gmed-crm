@@ -1,12 +1,3 @@
-/**
- * The editor of a draft invoice (owner 2026-11-14): due date and printed
- * remark always; the lines when the draft was made from quote positions
- * (quantities within what the quote still has open, the draft's own
- * quantities included); the split of a prepayment advance over the quote's
- * VAT groups (own services first by default, or by hand). The server
- * (`PUT /invoices/{id}/draft`) checks everything again.
- */
-
 import { moneyFinalLinePartAmounts, moneyLineAmounts, moneyLinePartAmounts, normalizeMoneyInput, parseMoneyInput, roundCents, sameCents, toCents } from "@/lib/money";
 import { taxProfileLabel } from "@/lib/tax-profile-label";
 import { netForGross } from "./invoice-model";
@@ -30,21 +21,17 @@ export type DraftEditorQuoteLine = {
   unit: string | null;
   unit_price: string | null;
   vat_rate: string | null;
-  /** Discount in percent of the quote line (owner 2026-11-18). */
   discount_percent?: string | null;
   is_cost_passthrough: boolean;
   quoted_quantity: string;
   open_quantity: string;
-  /** What other invoices bill of the line already (quantity, net, gross). */
   billed_quantity?: string;
   billed_net?: string;
   billed_gross?: string;
-  /** The whole quote line's net and gross. */
   line_net?: string;
   line_gross?: string;
   selected_quantity: string | null;
   comment: string | null;
-  /** False on a final invoice: it bills the delivered quantity, above the quote too (owner 2026-11-17). */
   quantity_capped?: boolean;
   delivery_basis?: "actual" | "estimate";
 };
@@ -94,17 +81,12 @@ export type DraftEditorPayload = {
   notes: string | null;
   lines_mode: "quote_positions" | "advance_split" | "free_form" | "locked";
   lines_locked_reason: string | null;
-  /** Days a release without a due date adds to the invoice date. */
   payment_term_days?: number;
-  /** Money noted as received before the invoice. */
   payment_received?: ReceivedPaymentPayload | null;
-  /** Service period set by staff; null = the default below. */
   service_period?: ServicePeriodPayload | null;
-  /** The period of the lines and the order. */
   service_period_default?: { from: string; to: string } | null;
   quote_lines: DraftEditorQuoteLine[];
   free_form_lines?: DraftEditorFreeFormLine[];
-  /** Final drafts: delivered services outside the quote (kept unless sent). */
   order_service_lines?: {
     order_leistung_id: string;
     selected_quantity: string | null;
@@ -132,13 +114,10 @@ export type DraftForm = {
   notes: string;
   recipientLanguage: string;
   lines: Record<number, DraftLineForm>;
-  /** Counterparty drafts: editable free-form lines. */
   freeFormLines: DraftFreeFormLineForm[];
-  /** Gross per advance group, as typed ("119,00"), in the order of `advance.groups`. */
   split: string[];
   receivedPayment: ReceivedPaymentForm;
   servicePeriod: ServicePeriodForm;
-  /** Final drafts: remarks of the kept services outside the estimate, by order service id. */
   serviceComments?: Record<string, string>;
 };
 
@@ -146,12 +125,10 @@ function storedPeriod(payload: DraftEditorPayload): ServicePeriodForm {
   return { from: payload.service_period?.from ?? "", to: payload.service_period?.to ?? "" };
 }
 
-/** The period the release prints without one set by staff. */
 export function draftPeriodDefault(payload: DraftEditorPayload): ServicePeriodForm {
   return { from: payload.service_period_default?.from ?? "", to: payload.service_period_default?.to ?? "" };
 }
 
-/** The period shown: the one set by staff, else the default. */
 function shownPeriod(payload: DraftEditorPayload): ServicePeriodForm {
   return payload.service_period ? storedPeriod(payload) : draftPeriodDefault(payload);
 }
@@ -183,7 +160,6 @@ export function blankFreeFormLine(key: string): DraftFreeFormLineForm {
   };
 }
 
-/** A new free-form line, on the standard 19 % profile when there is one (as the create dialog does). */
 export function blankFreeFormLineFor(key: string, profiles: readonly TaxProfileOption[]): DraftFreeFormLineForm {
   const line = blankFreeFormLine(key);
   const standard = profiles.find(
@@ -192,14 +168,12 @@ export function blankFreeFormLineFor(key: string, profiles: readonly TaxProfileO
   return standard ? { ...line, ...freeFormVatPatch(standard) } : line;
 }
 
-/** A VAT choice of a free-form (counterparty) line: a tax profile or a plain rate. */
 export type FreeFormVatChoice = {
   value: string;
   label: string;
   patch: Pick<DraftFreeFormLineForm, "taxProfileId" | "vatRate" | "vatCategory">;
 };
 
-/** The rates a free-form line offers without a profile, when no profile carries them. */
 const PLAIN_VAT_RATES: ReadonlyArray<{ rate: number; category: string }> = [
   { rate: 19, category: "standard" },
   { rate: 7, category: "reduced" },
@@ -218,19 +192,12 @@ function freeFormVatPatch(profile: TaxProfileOption): FreeFormVatChoice["patch"]
   };
 }
 
-/** The select value of a line: its tax profile, else its plain rate. */
 export function freeFormVatValue(line: Pick<DraftFreeFormLineForm, "taxProfileId" | "vatRate">): string {
   if (line.taxProfileId) return line.taxProfileId;
   const rate = line.vatRate.trim() === "" ? 0 : parseMoneyInput(line.vatRate);
   return `rate:${Number.isFinite(rate) ? rate : line.vatRate.trim()}`;
 }
 
-/**
- * The VAT select of a free-form (counterparty) line (QA 2026-12-08, T5-06):
- * the tax profiles under their UI names, as on patient positions, and 19, 7
- * and 0 % as plain rates where no profile carries the rate, so every rate is
- * offered once. The line's own rate stays selectable when it is neither.
- */
 export function freeFormVatChoices(
   profiles: readonly TaxProfileOption[],
   line: Pick<DraftFreeFormLineForm, "taxProfileId" | "vatRate" | "vatCategory">,
@@ -291,10 +258,6 @@ function freeFormLinesFrom(payload: DraftEditorPayload): DraftFreeFormLineForm[]
   }));
 }
 
-/**
- * The stored document language as the select shows it: a Ukrainian one saved before counts as none
- * (owner 2026-12-09, QA T9-15), so the draft prints in German unless another language is picked.
- */
 export function storedRecipientLanguage(payload: Pick<DraftEditorPayload, "recipient_language">): string {
   const stored = payload.recipient_language ?? "";
   const code = stored.trim().toLowerCase();
@@ -323,7 +286,6 @@ export function draftFormFrom(payload: DraftEditorPayload): DraftForm {
   };
 }
 
-/** The default split (own services first) as typed amounts. */
 export function defaultSplitForm(payload: DraftEditorPayload): string[] {
   return (payload.advance?.default_split ?? []).map((value) => amountText(value));
 }
@@ -334,7 +296,6 @@ function readQuantity(value: string): number {
 
 export type DraftLinesProblem = "no_line" | "quantity_invalid" | "quantity_over_open";
 
-/** Why the chosen lines cannot be saved; null when they can. */
 export function draftLinesProblem(payload: DraftEditorPayload, form: DraftForm): DraftLinesProblem | null {
   if (payload.lines_mode !== "quote_positions") return null;
   const chosen = payload.quote_lines.filter((line) => form.lines[line.line_index]?.selected);
@@ -348,7 +309,6 @@ export function draftLinesProblem(payload: DraftEditorPayload, form: DraftForm):
   return null;
 }
 
-/** Whether the chosen lines differ from what the draft bills now. */
 export function draftLinesChanged(payload: DraftEditorPayload, form: DraftForm): boolean {
   if (payload.lines_mode !== "quote_positions") return false;
   return payload.quote_lines.some((line) => {
@@ -364,12 +324,6 @@ export function draftLinesChanged(payload: DraftEditorPayload, form: DraftForm):
 
 export type SplitRow = { net: number; vat: number; gross: number };
 
-/**
- * One part of a quote line the way the server bills it
- * (`money::line_part_amounts`): the part completing the line takes exactly
- * what is left of the line total; any other part is rounded on its own,
- * never above that rest (QA 2026-11-15, A-1).
- */
 export function linePartAmounts(line: DraftEditorQuoteLine, quantity: number): SplitRow {
   return (line.quantity_capped === false ? moneyFinalLinePartAmounts : moneyLinePartAmounts)({
     quantity,
@@ -385,7 +339,6 @@ export function linePartAmounts(line: DraftEditorQuoteLine, quantity: number): S
   });
 }
 
-/** Running net, VAT and gross of the chosen lines; null while a quantity cannot be read. */
 export function draftLinesTotal(payload: DraftEditorPayload, form: DraftForm): SplitRow | null {
   if (payload.lines_mode !== "quote_positions") return null;
   let total: SplitRow = { net: 0, vat: 0, gross: 0 };
@@ -401,8 +354,6 @@ export function draftLinesTotal(payload: DraftEditorPayload, form: DraftForm): S
       gross: roundCents(total.gross + part.gross),
     };
   }
-  // A final draft also bills the services outside the estimate it keeps
-  // (verify2-A S3-2: the running total left them out).
   for (const service of draftKeptServices(payload)) {
     total = {
       net: roundCents(total.net + service.amounts.net),
@@ -413,7 +364,6 @@ export function draftLinesTotal(payload: DraftEditorPayload, form: DraftForm): S
   return total;
 }
 
-/** Final drafts: the services outside the estimate the draft bills, with their amounts (shown read-only). */
 export function draftKeptServices(payload: DraftEditorPayload) {
   return (payload.order_service_lines ?? [])
     .filter((service) => service.selected_quantity !== null)
@@ -424,7 +374,6 @@ export function draftKeptServices(payload: DraftEditorPayload) {
     }));
 }
 
-/** Own services of the draft (no pass-through costs): what the contract budget counts. */
 export function draftOwnServicesTotal(payload: DraftEditorPayload, form: DraftForm): SplitRow | null {
   return draftLinesTotal({
     ...payload,
@@ -433,11 +382,6 @@ export function draftOwnServicesTotal(payload: DraftEditorPayload, form: DraftFo
   }, form);
 }
 
-/**
- * Net and VAT of a gross share, worked back like the server
- * (`line_amounts_for_gross`: the cent net whose VAT reaches the gross), so
- * the preview and the stored split agree to the cent (QA2 A S3-6).
- */
 export function amountsForGross(gross: number, vatRatePercent: number): SplitRow {
   const rounded = roundCents(gross);
   const net = netForGross(rounded, vatRatePercent);
@@ -446,7 +390,6 @@ export function amountsForGross(gross: number, vatRatePercent: number): SplitRow
 
 export type SplitPreview = { rows: SplitRow[]; total: SplitRow; difference: number };
 
-/** Net, VAT and gross of every typed share, their sum and how far it is from the advance amount. */
 export function advanceSplitPreview(payload: DraftEditorPayload, split: string[]): SplitPreview {
   const groups = payload.advance?.groups ?? [];
   const rows = groups.map((group, index) => {
@@ -546,11 +489,6 @@ export function draftFreeFormTotals(lines: DraftFreeFormLineForm[]): SplitRow | 
   return total;
 }
 
-/**
- * The totals shown while typing: a position that cannot be read yet (a new
- * empty one) is left out instead of turning every total into 0,00 (QA
- * 2026-12-08 T5-16). Saving still needs every position readable.
- */
 export function draftFreeFormRunningTotals(lines: DraftFreeFormLineForm[]): SplitRow {
   return lines.reduce<SplitRow>((total, line) => {
     const amounts = draftFreeFormTotals([line]);
@@ -588,7 +526,6 @@ export function draftFreeFormChanged(
   });
 }
 
-/** The body of `PUT /invoices/{id}/draft`: the header always, lines or split only when changed. */
 export function draftUpdatePayload(payload: DraftEditorPayload, form: DraftForm): Record<string, unknown> {
   const body: Record<string, unknown> = {
     due_date: form.dueDate || null,
@@ -639,7 +576,6 @@ export function draftUpdatePayload(payload: DraftEditorPayload, form: DraftForm)
     body.payment_received = receivedPaymentPayload(form.receivedPayment);
   }
   if (draftServiceCommentsChanged(payload, form)) {
-    // The kept services outside the estimate with their remarks (quantities unchanged).
     body.order_services = (payload.order_service_lines ?? [])
       .filter((service) => service.selected_quantity !== null)
       .map((service) => ({
@@ -649,7 +585,6 @@ export function draftUpdatePayload(payload: DraftEditorPayload, form: DraftForm)
       }));
   }
   if (draftPeriodChanged(payload, form)) {
-    // The default again = none set by staff.
     body.service_period = servicePeriodPayload(form.servicePeriod, draftPeriodDefault(payload));
   }
   return body;
@@ -659,7 +594,6 @@ export function draftReceivedPaymentChanged(payload: DraftEditorPayload, form: D
   return !sameReceivedPayment(form.receivedPayment, receivedPaymentFormFrom(payload.payment_received));
 }
 
-/** Whether a remark of a kept service outside the estimate was changed. */
 export function draftServiceCommentsChanged(payload: DraftEditorPayload, form: DraftForm): boolean {
   return (payload.order_service_lines ?? [])
     .filter((service) => service.selected_quantity !== null)
@@ -670,7 +604,6 @@ export function draftPeriodChanged(payload: DraftEditorPayload, form: DraftForm)
   return !samePeriod(form.servicePeriod, shownPeriod(payload));
 }
 
-/** Whether anything in the editor differs from the stored draft. */
 export function draftFormDirty(payload: DraftEditorPayload, form: DraftForm): boolean {
   return (
     form.dueDate !== (payload.due_date ?? "") ||
@@ -685,26 +618,20 @@ export function draftFormDirty(payload: DraftEditorPayload, form: DraftForm): bo
   );
 }
 
-/** A final invoice draft: it bills the delivered quantities (owner 2026-11-17). */
 export function isFinalDraft(payload: DraftEditorPayload): boolean {
   return payload.invoice_type === "final" && payload.quote_lines.some((line) => line.quantity_capped === false);
 }
 
-/** An estimate line against what the draft bills of it: «по смете X · фактически Y» and the difference. */
 export function draftFinalLineComparison(payload: DraftEditorPayload, line: DraftEditorQuoteLine, form: DraftForm) {
   const entry = form.lines[line.line_index];
   const own = entry?.selected ? readQuantity(entry.quantity) : 0;
   const estimate = Number(line.quoted_quantity);
-  // The line's own part (QA 2026-11-19), and with the delivery days the draft
-  // keeps on rows of their own the actual against the estimate (owner
-  // 2026-12-09, QA T4-10), matching `finalLineComparison`.
   const ownActual = roundCents(Number(line.billed_quantity ?? 0) + (Number.isFinite(own) ? own : 0));
   const days = draftKeptServices(payload)
     .filter((service) => service.quote_line_index === line.line_index)
     .reduce((sum, service) => sum + (Number.isFinite(service.quantity) && service.quantity > 0 ? service.quantity : 0), 0);
   const actual = roundCents(ownActual + days);
   const difference = roundCents(actual - estimate);
-  // The difference priced as one line (VAT on its net), not Math.abs(difference) × rounded unit gross.
   const differenceLineGross = moneyLineAmounts(
     Math.abs(difference),
     Number(line.unit_price ?? 0),
@@ -724,11 +651,9 @@ export function draftFinalLineComparison(payload: DraftEditorPayload, line: Draf
   };
 }
 
-/** «по смете X € · фактически Y €» of a final draft: estimate gross against billed before + this draft. */
 export function draftFinalSummary(payload: DraftEditorPayload, form: DraftForm) {
   const estimate = roundCents(payload.quote_lines.reduce((sum, line) => sum + Number(line.line_gross ?? 0), 0));
   const billedBefore = roundCents(payload.quote_lines.reduce((sum, line) => sum + Number(line.billed_gross ?? 0), 0));
-  // The draft's own total carries the services outside the estimate it keeps.
   const actual = roundCents(billedBefore + (draftLinesTotal(payload, form)?.gross ?? 0));
   return { estimate, actual, difference: roundCents(actual - estimate) };
 }

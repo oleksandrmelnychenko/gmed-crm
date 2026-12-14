@@ -30,23 +30,10 @@ import type { FollowupStatus, OrderFollowupFlow, OrderFollowupFormState } from "
 
 type Bilingual = (ru: string, de: string) => string;
 
-/** DOM id of the milestone planner; the follow-up blockers open it directly. */
 export const ORDER_FOLLOWUP_MILESTONES_ANCHOR = FOLLOWUP_MILESTONES_ANCHOR_ID;
 
 type Notice = { milestone: FollowupMilestone; text: string; tone: "success" | "error" };
 
-/**
- * The 1-week / 1-month / 6-month follow-up contacts of an order. Each one is
- * planned here with a status and a date (prefilled from the closure anchor);
- * "scheduled" with a date counts for the follow-up gate. A reminder (on the
- * order's appointment) or a follow-up visit can be created directly for the
- * date, with visible confirmation.
- *
- * "Completed" follows the milestone's visits: it is offered only once they
- * took place (or, without a visit, from the planned date on). A visit still
- * open for a contact marked not required keeps the order from completing, so
- * it can be cancelled from here.
- */
 export function OrderFollowupMilestones({
   orderId,
   patientId,
@@ -75,7 +62,6 @@ export function OrderFollowupMilestones({
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<FollowupMilestone | null>(null);
 
-  /** Marks the milestone not required and cancels its open visits in one step. */
   async function cancelOpenVisits(milestone: FollowupMilestone) {
     const keys = followupMilestoneKeys(milestone);
     setBusy(`${milestone}:cancel`);

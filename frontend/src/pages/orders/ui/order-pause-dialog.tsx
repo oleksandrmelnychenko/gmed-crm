@@ -17,11 +17,6 @@ import { cn } from "@/lib/utils";
 import { updateOrderStatus } from "../data/order-api";
 import { ORDER_CANCEL_REASON_MAX, isValidOrderCancelReason } from "../model/order-cancellation";
 
-/**
- * Pauses the order with a required reason (QA T2-34). The reason follows the
- * rule of a cancellation reason (3–1000 characters) and is kept with the
- * status change.
- */
 export function OrderPauseDialog({
   orderId,
   open,

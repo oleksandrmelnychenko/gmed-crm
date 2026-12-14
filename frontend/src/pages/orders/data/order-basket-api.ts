@@ -30,7 +30,6 @@ export function removeOrderBasketItem(orderId: string, itemId: string, reason: s
   );
 }
 
-/** Bills `quantity` of the item; the rest becomes an item of its own. */
 export function splitOrderBasketItem(
   orderId: string,
   itemId: string,
@@ -43,7 +42,6 @@ export function splitOrderBasketItem(
   );
 }
 
-/** Uploads the original invoice of a Kostenübernahme as a finance document of the order. */
 export function uploadOutlayDocument(file: File, patientId: string, orderId: string, title: string, paidOn: string) {
   const body = new FormData();
   body.set("file", file);
@@ -62,11 +60,6 @@ export function fetchOrderQuotes(orderId: string) {
   );
 }
 
-/**
- * The order's estimate, made when the basket is billed and the order has none
- * yet: it lists the planned services, or the basket items of an order that
- * holds nothing else.
- */
 export function createOrderEstimate(orderId: string) {
   return apiFetch<{ id: string }>(`/orders/${encodeURIComponent(orderId)}/quotes`, {
     method: "POST",
@@ -83,7 +76,6 @@ export function fetchQuoteLines(quoteId: string) {
   );
 }
 
-/** A draft patient invoice of the items in the invoice column. */
 export async function createBasketInvoice({
   requestId,
   patientId,

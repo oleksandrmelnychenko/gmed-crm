@@ -996,7 +996,6 @@ function useCasesPageContent() {
           <NativeComboboxSelect
             value={filters.status || "__all__"}
 
-
             onChange={(event) => setFilters((current) => ({
                 ...current,
                 status: event.target.value && event.target.value !== "__all__" ? event.target.value : "",
@@ -1013,7 +1012,6 @@ function useCasesPageContent() {
           <ToolbarField label={t.orders_patient}>
           <NativeComboboxSelect
             value={filters.patientId || "__all__"}
-
 
             onChange={(event) => {
               const patientId = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
@@ -1089,7 +1087,6 @@ function useCasesPageContent() {
                   <NativeComboboxSelect
                     value={createForm.patientId || "__none__"}
 
-
                     onChange={(event) => {
                       const patientId = event.target.value && event.target.value !== "__none__" ? event.target.value : "";
                       setCreateForm((current) => ({ ...current, patientId }));
@@ -1137,7 +1134,6 @@ function useCasesPageContent() {
                 <Field label={t.cases_referrer}>
                   <NativeComboboxSelect
                     value={caseDoctorSelectValue(createForm.zuweiserDoctorId, null, doctors)}
-
 
                     onChange={(event) => {
                       const selectedDoctor = findCaseDoctorBySelection(event.target.value, doctors);
@@ -1428,10 +1424,6 @@ function EmptyPanel({ title, text, action }: EmptyPanelProps) {
   );
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   caseText,
   closeReasonLabel,

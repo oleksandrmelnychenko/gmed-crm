@@ -81,16 +81,6 @@ import {
 import { payerQuestionnaireFieldLabel, payerSendNeeds, type LeadRequestText } from "./lead-request-text";
 import { mergeSavedDraft, queuedDraftFields, scopedDraftPatch } from "./lead-request-autosave";
 
-/**
- * "Your details as the paying person" (contract phase 3a, 5.2): the parent
- * who pays for the child answers here what only a payer is asked — the payer
- * notice first, then salutation, former names, habitual residence, language,
- * occupation, the source of funds with its proof and the legal questions —
- * and sends these answers on their own. Name, address and identity document
- * are the parent's data in the representatives' block, the payment route is
- * the section above; what is missing there is named with the section. Not
- * part of what the request itself needs before it is sent.
- */
 export function PayerQuestionnaireSection({
   request,
   text,
@@ -108,7 +98,6 @@ export function PayerQuestionnaireSection({
 }) {
   const [questionnaire, setQuestionnaire] = useState<LeadPayerQuestionnaire | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  // An answer changes only the request's short form of the questionnaire, in the newest request.
   const patch = useRequestPatch(onChange, request);
 
   const apply = useCallback(
@@ -121,15 +110,11 @@ export function PayerQuestionnaireSection({
 
   const load = useCallback(async () => {
     try {
-      // The read never overtakes a save of the cabinet still in flight, but it does not wait
-      // for a proof upload batch: billing opened again during one shows its form at once
-      // (a send then queues behind the batch).
       const { result, uploadsPending } = await readAfterWrites(enqueue, () => fetchLeadPayerQuestionnaire(request.lead_id));
       const next = normalizeLeadPayerQuestionnaire(result);
       if (!next) throw new Error("not a questionnaire");
       setLoadFailed(false);
       apply(next);
-      // The files the batch still uploads: read once more after it.
       if (uploadsPending) {
         void enqueue(() => fetchLeadPayerQuestionnaire(request.lead_id))
           .then((later) => {
@@ -187,7 +172,6 @@ export function PayerQuestionnaireSection({
 
 type RefusedValues = { values: RejectedPayerFields; codes: Partial<Record<PayerQuestionnaireField, string>> };
 
-/** The legal questions and their details: labelled as in the cabinet's own legal questions. */
 type LegalField = PayerLegalQuestion | (typeof PAYER_LEGAL_DETAILS)[PayerLegalQuestion];
 
 const LEGAL_FIELDS: ReadonlySet<string> = new Set<LegalField>([
@@ -223,27 +207,24 @@ function PayerQuestionnaireForm({
     request.follow_up,
     request.representation?.representatives.find((person) => person.mine)?.id,
   );
-  const savedRef = useRef<PayerQuestionnaireDraft>(draftFromPayerQuestionnaire(questionnaire));
-  const queuedDraftRef = useRef(savedRef.current);
+  const savedRef = useRef<PayerQuestionnaireDraft>(draft);
+  const queuedDraftRef = useRef<PayerQuestionnaireDraft>(draft);
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
   const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
-  // Nothing is writable before the notice nor after the questionnaire was sent (403 / 409 on the server).
-  const writableRef = useRef(acknowledged && !submitted);
-  writableRef.current = acknowledged && !submitted;
-  // What the server last answered, also before the next render: "send" checks it after the last save.
+  const writable = acknowledged && !submitted;
+  const writableRef = useRef(writable);
   const questionnaireRef = useRef(questionnaire);
-  questionnaireRef.current = questionnaire;
-  // The paying parent already answered the three legal questions as the child's representative:
-  // the payer's set takes those answers over once it can be written, to be checked here
-  // (QA 2026-11-10, finding 15). Saved like every other entry of the form.
   const ownLegalAnswers = request.follow_up?.representatives?.find(
     (person) => person.id === request.representation?.representatives.find((item) => item.mine)?.id,
   )?.fields;
   const ownLegalRef = useRef(ownLegalAnswers);
-  ownLegalRef.current = ownLegalAnswers;
+  useEffect(() => {
+    writableRef.current = writable;
+    questionnaireRef.current = questionnaire;
+    ownLegalRef.current = ownLegalAnswers;
+  }, [writable, questionnaire, ownLegalAnswers]);
   const legalTakenOver = useRef(false);
-  const writable = acknowledged && !submitted;
   useEffect(() => {
     if (legalTakenOver.current || !writable) return;
     legalTakenOver.current = true;
@@ -255,8 +236,9 @@ function PayerQuestionnaireForm({
   const [declared, setDeclared] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const noticeRequestRef = useRef(0);
+  const uploadRequestRef = useRef(0);
 
-  /** What the server said about a write, in the parent's language. */
   const messageOf = useCallback(
     (cause: unknown): string => {
       const code = errorBody(cause)?.code;
@@ -280,7 +262,6 @@ function PayerQuestionnaireForm({
         let failed = false;
         let rejected = stillRejectedPayerFields(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        // Each round either saves or sets one more refused field aside.
         for (;;) {
           const patch = scopedDraftPatch(payerQuestionnairePatch(savedRef.current, snapshot, rejected), fields);
           if (Object.keys(patch).length === 0) break;
@@ -327,7 +308,6 @@ function PayerQuestionnaireForm({
   useAutosave(draft, useCallback((snapshot: PayerQuestionnaireDraft) => !writableRef.current || save(snapshot), [save]));
 
   const errorFor = (field: PayerQuestionnaireField) => {
-    // The message belongs to the refused value: it goes as soon as the parent changes it.
     const value = refused.values[field];
     if (value === undefined || value !== payerQuestionnaireValue(field, draft)) return undefined;
     return text.invalidField;
@@ -343,12 +323,11 @@ function PayerQuestionnaireForm({
       "aria-describedby": invalid ? `${fieldId(field)}-error` : undefined,
     };
   };
-  // The legal questions ask the parent about themself: the cabinet's wording with "Sie".
   const labelOf = (field: PayerQuestionnaireField) =>
     LEGAL_FIELDS.has(field) ? text.payerLegalFields[field as LegalField] : payerQuestionnaireFieldLabel(text, field);
 
-  /** Acknowledges the notice, or sends the changed contact channels with it once it is acknowledged. */
   async function acknowledge(nextChannels: string[]) {
+    const noticeRequest = ++noticeRequestRef.current;
     setNoticeBusy(true);
     setErrors([]);
     try {
@@ -358,9 +337,13 @@ function PayerQuestionnaireForm({
       if (next) apply(next);
       else await reload();
     } catch (cause) {
-      setErrors([messageOf(cause)]);
+      if (noticeRequestRef.current === noticeRequest) {
+        setErrors([messageOf(cause)]);
+      }
     } finally {
-      setNoticeBusy(false);
+      if (noticeRequestRef.current === noticeRequest) {
+        setNoticeBusy(false);
+      }
     }
   }
 
@@ -372,6 +355,7 @@ function PayerQuestionnaireForm({
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0) return;
+    const uploadRequest = ++uploadRequestRef.current;
     setUploading(true);
     const nextErrors: string[] = [];
     await enqueueUploadBatch(enqueue, async () => {
@@ -392,9 +376,12 @@ function PayerQuestionnaireForm({
           nextErrors.push(`${file.name}: ${messageOf(cause)}`);
         }
       }
+    }).finally(() => {
+      if (uploadRequestRef.current === uploadRequest) {
+        setErrors(Array.from(new Set(nextErrors)));
+        setUploading(false);
+      }
     });
-    setErrors(Array.from(new Set(nextErrors)));
-    setUploading(false);
   }
 
   async function remove(documentId: string) {
@@ -407,25 +394,19 @@ function PayerQuestionnaireForm({
     }
   }
 
-  // The yellow lists only after the first send (owner 2026-10-09: "only after Далее").
   const [showMissing, setShowMissing] = useState(false);
 
   async function submit() {
     if (submitting || uploading) return;
     setShowMissing(true);
-    // Nothing can be saved yet (the notice first): what is missing is all there is to show.
     if (!writableRef.current) return;
     setSubmitting(true);
     setErrors([]);
     try {
-      // The last entries go first: the queue sends the submit after them.
       if (!await save(draft)) {
         setErrors([text.notSaved]);
         return;
       }
-      // Something is still missing after that save: the press shows what (QA 2026-10-10: a
-      // disabled button left the parent without a hint). The server's list from before the
-      // save would still name the answer typed just before the press.
       if (questionnaireRef.current.missing_for_submit.length > 0) return;
       if (!declared) {
         setErrors([text.payerDeclarationRequired]);
@@ -436,7 +417,6 @@ function PayerQuestionnaireForm({
       else await reload();
     } catch (cause) {
       setErrors([messageOf(cause)]);
-      // `questionnaire_incomplete` names what is missing: the questionnaire shows it.
       await reload();
     } finally {
       setSubmitting(false);
@@ -452,7 +432,6 @@ function PayerQuestionnaireForm({
     can_delete: document.can_delete && !submitted && !submitting,
   }));
   const readOnly = !acknowledged || submitted || submitting;
-  // What the send still waits for, next to the button: the notice, the server's list, the confirmation.
   const sendNeeds = payerSendNeeds(text, { acknowledged, declared, missing: questionnaire.missing_for_submit });
   const fileInput = useRef<HTMLInputElement | null>(null);
 
@@ -479,9 +458,7 @@ function PayerQuestionnaireForm({
             type="checkbox"
             aria-label={text.payerNoticeAck}
             className={cn(checkboxClass, "mt-0.5")}
-            // Ticked at once while the acknowledgement is on its way.
             checked={acknowledged || noticeBusy}
-            // An acknowledgement is not taken back: the first one stays on record.
             disabled={acknowledged || noticeBusy}
             onChange={(event) => {
               if (event.target.checked) void acknowledge(channels);
@@ -524,8 +501,6 @@ function PayerQuestionnaireForm({
         </div>
       </div>
 
-      {/* The fields are visible from the start, locked until the notice is confirmed, so that the
-          parent sees what is asked before the first click (QA 2026-10-25, R-1). */}
       {!acknowledged ? (
         <p className="text-xs leading-5 text-muted-foreground" data-testid="lead-request-payer-notice-first">
           {text.payerNoticeFirst}
@@ -652,7 +627,6 @@ function PayerQuestionnaireForm({
             >
               <textarea
                 {...control("funds_description")}
-                // 16 px on phones: a smaller text makes iOS zoom into the field.
                 className={cn(textareaClass, "text-base md:text-sm")}
                 rows={3}
                 maxLength={2000}
@@ -669,7 +643,6 @@ function PayerQuestionnaireForm({
                   {proofRequired ? text.payerFundsProofRequired : text.payerFundsProofOptional}
                 </span>
               </p>
-              {/* "Required" alone: why the proof is required this time is never said (no tipping-off). */}
               <input
                 ref={fileInput}
                 id="lead-request-payer-funds-proof-files"
@@ -773,8 +746,6 @@ function PayerQuestionnaireForm({
           <Button
             type="button"
             className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
-            // Pressable while something is missing: the press lists it (QA 2026-10-25, R-1: a disabled
-            // button said nothing, and the statement seemed sent).
             disabled={submitting || uploading}
             aria-describedby={sendNeeds.length > 0 ? "lead-request-payer-send-needs" : undefined}
             data-testid="lead-request-payer-submit"
@@ -799,11 +770,6 @@ function PayerQuestionnaireForm({
   );
 }
 
-/**
- * Where the documents for the payer's signature stand (contract phase 3b,
- * 6.3): sent through Skribble, or signed and back at GMED. Nothing without a
- * package, nor on a server that does not say.
- */
 function PayerSignatureStatus({ signature, text }: { signature: LeadPayerSignaturePackage | null; text: LeadRequestText }) {
   if (!signature) return null;
   const signed = signature.status === "signed";
@@ -826,7 +792,6 @@ function PayerSignatureStatus({ signature, text }: { signature: LeadPayerSignatu
   );
 }
 
-/** What is still missing: here, and — with the section's name — what is answered elsewhere. */
 export function PayerMissingLists({
   request,
   text,
@@ -837,7 +802,6 @@ export function PayerMissingLists({
   parts: ReturnType<typeof payerMissingParts>;
 }) {
   const goTo = useContext(CabinetGoToContext);
-  // A box that names another section carries the way there (owner report 2026-10-21).
   const lists = [
     { key: "own", title: text.payerOwnMissingTitle, fields: parts.own, section: null },
     { key: "representatives", title: text.payerElsewhere(text.sectionLegalRepresentatives), fields: parts.representative, section: { name: text.sectionLegalRepresentatives, target: payerElsewhereTarget("representative", request) } },
@@ -857,7 +821,6 @@ export function PayerMissingLists({
           <ul className="mt-1 list-disc space-y-1 pl-5 sm:space-y-0.5">
             {list.fields.map((field) => (
               <li key={field}>
-                {/* Each item answered elsewhere leads to its field in that section (owner report 2026-10-21). */}
                 {goTo && list.section ? (
                   <MissingItemLink
                     field={field}

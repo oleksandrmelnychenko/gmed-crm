@@ -44,7 +44,6 @@ describe("createSignedContractScanSaver", () => {
     const file = scan();
 
     await save("patient-1", file, null);
-    // The contract's own status update failed afterwards: the retry reaches it directly.
     await save("patient-1", file, null);
 
     expect(upload).toHaveBeenCalledTimes(1);
@@ -85,7 +84,6 @@ describe("notLaterThanNow", () => {
 
   it("keeps a past instant and replaces a future one with now", () => {
     expect(notLaterThanNow("2026-12-01T11:00:00.000Z", now)).toBe("2026-12-01T11:00:00.000Z");
-    // Valid from today at noon, imported at nine: not signed three hours ahead.
     expect(notLaterThanNow("2026-12-07T11:00:00.000Z", now)).toBe("2026-12-07T08:00:00.000Z");
     expect(notLaterThanNow("2027-01-01T11:00:00.000Z", now)).toBe("2026-12-07T08:00:00.000Z");
   });
@@ -99,7 +97,6 @@ describe("canImportSignedContractScan", () => {
   it("is the CEO's and the patient manager's", () => {
     expect(canImportSignedContractScan("ceo")).toBe(true);
     expect(canImportSignedContractScan("patient_manager")).toBe(true);
-    // Billing edits contracts but cannot confirm a signature.
     expect(canImportSignedContractScan("billing")).toBe(false);
     expect(canImportSignedContractScan(undefined)).toBe(false);
   });
@@ -178,15 +175,12 @@ describe("signedContractScanContentMatches", () => {
   });
 
   it("refuses a renamed file before any draft contract is created (QA T6-05)", async () => {
-    // A text renamed to .pdf: the server answers "content does not match".
     await expect(
       signedContractScanContentMatches(file("synthetic notes", "vertrag.pdf", "application/pdf")),
     ).resolves.toBe(false);
-    // A JPEG named .pdf.
     await expect(
       signedContractScanContentMatches(file([0xff, 0xd8, 0xff, 0xe0], "vertrag.pdf", "application/pdf")),
     ).resolves.toBe(false);
-    // A program renamed to .png.
     await expect(
       signedContractScanContentMatches(file("MZ\u0090\u0000\u0003", "seite.png", "image/png")),
     ).resolves.toBe(false);

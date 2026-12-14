@@ -76,7 +76,6 @@ export function usePatientsListTableModel({
     return map;
   }, [columns]);
 
-  // A column may sort by another value than it filters by (the patient by name, without the title).
   const sortAccessors = useMemo(() => {
     const map: Record<string, ColumnDef<PatientSummary>["accessor"]> = {};
     for (const column of columns) {

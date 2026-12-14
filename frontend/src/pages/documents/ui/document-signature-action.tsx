@@ -19,12 +19,9 @@ import { isClientSignableDocument, OutdatedSignatureDocuments, signaturePresenta
 
 type DocumentScope = { patientId?: string | null; orderId?: string | null; leadId?: string | null };
 
-/** A document's name in the picker with its dates as DD.MM.YYYY (the stored name carries "2026-10-10"). */
 function signatureOptionName(name: string | null | undefined): string {
   return (name ?? "").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3.$2.$1");
 }
-// Sending needs document access as CEO or Patient Manager on the server. IT
-// administrators configure the provider in the admin area instead.
 export const SIGNING_ROLES: string[] = ["ceo", "patient_manager"];
 type Props = {
   title: string;
@@ -33,19 +30,13 @@ type Props = {
   disabled?: boolean;
   signed?: boolean;
   onDone?: () => void;
-  /** Controlled dialog: opened by the caller, e.g. right after a new version was made. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Only the dialog, without its own button (the caller opens it). */
   hideTrigger?: boolean;
-  /** The outdated version this one replaces: its last request's recipients are the suggested signers. */
   prefillSignersFrom?: string;
-  /** More actions in the dialog header, e.g. «Передать клиенту» for a new version. */
   headerExtra?: ReactNode;
 } & ({ documentId: string; scope?: never } | { documentId?: never; scope: DocumentScope });
 
-// Opening a dialog is read-only. The existing signing API remains the authority
-// for document ACLs, PDF eligibility and permission to send invitations.
 export function DocumentSignatureAction({ documentId, scope, title, showRequestDetails, iconOnly, disabled, signed = false, onDone, open: controlledOpen, onOpenChange, hideTrigger = false, prefillSignersFrom, headerExtra }: Props) {
   const { user } = useAuth();
   const { lang } = useLang();
@@ -115,7 +106,6 @@ function SignatureWorkspace({ documentId, scope, title, prefillSignersFrom, onDo
   const overlay = useContext(OverlayDirtyContext);
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  // The card holds PDFs, but all of them are informational attachments.
   const [informationalOnly, setInformationalOnly] = useState(false);
   const [selectedId, setSelectedId] = useState(documentId ?? "");
   const [loading, setLoading] = useState(!documentId);
@@ -157,10 +147,6 @@ function SignatureWorkspace({ documentId, scope, title, prefillSignersFrom, onDo
       .then(rows => {
         if (cancelled) return;
         const pdfs = rows.filter(row => row.has_stored_file && row.mime_type?.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf");
-        // An informational document is never the subject of a request: offering
-        // it here led to a composer that could not send anything.
-        // Nor are medical uploads, identity scans, uploaded proofs, the staff's GwG sheet and
-        // the internal § 15 form a document for the client's signature (QA 2026-10-10).
         const signable = pdfs.filter(isClientSignableDocument);
         setDocuments(signable);
         setInformationalOnly(pdfs.length > 0 && signable.length === 0);
@@ -171,8 +157,6 @@ function SignatureWorkspace({ documentId, scope, title, prefillSignersFrom, onDo
   }, [documentId, patientId, orderId, leadId]);
 
   const selectedTitle = documentId ? title : documents.find(row => row.id === selectedId)?.auto_name ?? title;
-  // While a request is being composed, the preview shows every PDF that will be
-  // sent, in sending order, so nothing leaves without having been on screen.
   const signingMembers = packageSelection.documents.filter(row => row.id !== selectedId).map(row => ({ id: row.id, title: row.title, kind: "signing" as const }));
   const reviewAttachments = packageSelection.attachments.map(row => ({ id: row.id, title: row.title, kind: "review" as const }));
   const packageDocuments: SignaturePreviewSource[] = !relatedPreview && previewId === selectedId && (!availableResult || composingNew) && (signingMembers.length > 0 || reviewAttachments.length > 0)

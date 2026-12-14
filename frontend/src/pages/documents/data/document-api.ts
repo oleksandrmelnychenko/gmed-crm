@@ -45,14 +45,11 @@ export type PatientDocumentContext = {
   appointments: AppointmentOption[];
   frameworkContracts: FrameworkContractOption[] | null;
   profile: PatientDocumentProfile | null;
-  /** The default payer and the parents prefill their templates (QA B3-06, B3-09). */
   relations: DocumentRelationSource[];
 };
 
 export type PatientDocumentProfile = {
-  /** The child consent forms are offered only for a minor. */
   birth_date?: string | null;
-  /** "female" / "male" / …: gendered wording of the letters (QA B3-08). */
   gender?: string | null;
   address_city?: string | null;
   address_country?: string | null;
@@ -79,11 +76,6 @@ export type DocumentDetailBundle = {
 export type DocumentPreviewObjectUrl = {
   contentType: string;
   url: string;
-  /**
-   * The bytes of a PDF preview. The preview draws them with pdf.js, because a
-   * PDF `<iframe>` stays blank where the browser's built-in viewer is missing
-   * or switched off (owner report 2026-11-14, generated treatment plan).
-   */
   pdfData?: ArrayBuffer;
 };
 
@@ -91,9 +83,6 @@ function normalizedMime(contentType?: string | null) {
   return contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
-// The only types a preview may hand to the browser for rendering. None of them
-// can run script: no HTML, no SVG, no XML of any kind. Everything else is
-// shown as plain text or offered as a download.
 const INLINE_PREVIEW_IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -122,22 +111,13 @@ export function supportsInlineDocumentPreview(contentType?: string | null) {
   return mime === "application/pdf" || mime === "text/plain" || INLINE_PREVIEW_IMAGE_TYPES.has(mime);
 }
 
-/**
- * The `sandbox` attribute of an iframe that shows a preview blob. Chromium's
- * built-in PDF viewer cannot start inside a sandboxed frame, so a PDF (whose
- * blob type is forced by `safePreviewBlob`) stays unsandboxed. Images and
- * plain text are fully sandboxed; a file that cannot be shown may only be
- * downloaded.
- */
 export function documentPreviewSandbox(contentType?: string) {
   const mime = normalizedMime(contentType);
   if (mime === "application/pdf") return undefined;
   return mime === "text/plain" || INLINE_PREVIEW_IMAGE_TYPES.has(mime) ? "" : "allow-downloads";
 }
 
-/** A copy of the blob typed as PDF, or `null` when the bytes are not a PDF. */
 export async function pdfPreviewBlob(blob: Blob): Promise<Blob | null> {
-  // PDF readers accept the header anywhere in the first 1024 bytes.
   const head = await blob.slice(0, 1024).text();
   return head.includes("%PDF-") ? new Blob([blob], { type: "application/pdf" }) : null;
 }
@@ -150,8 +130,6 @@ function postJson<T>(path: string, payload: JsonPayload, timeoutMs?: number) {
   });
 }
 
-// Machine translation may OCR a scanned PDF and runs on CPU; the default
-// 20 s API timeout would abort a request the server is still completing.
 const MACHINE_TRANSLATION_TIMEOUT_MS = 180_000;
 
 function post(path: string) {
@@ -165,18 +143,12 @@ export async function fetchDocumentBlob(id: string, noStore = false) {
   );
 }
 
-// Allow-list: a PDF (checked by its header), raster images and plain text keep
-// a type the browser renders; any other textual type is shown as plain text and
-// the rest is re-typed to a download. The blob type is always set here, never
-// taken from the response, so the browser has nothing to sniff.
 async function safePreviewBlob(blob: Blob, contentType: string, filename?: string | null) {
   const mime = normalizedMime(contentType);
   if (mime === "application/pdf") {
     return (await pdfPreviewBlob(blob)) ?? new Blob([blob], { type: "application/octet-stream" });
   }
   if (INLINE_PREVIEW_IMAGE_TYPES.has(mime)) return new Blob([blob], { type: mime });
-  // Plain-text files (e.g. saved translations) are UTF-8; without an explicit
-  // charset the browser iframe would decode Cyrillic as Latin-1.
   const charset = mime === "text/plain" ? /charset=([\w-]+)/i.exec(contentType)?.[1] : undefined;
   if (charset) return new Blob([blob], { type: `text/plain;charset=${charset.toLowerCase()}` });
   const invoiceXmlDownload = mime === "application/octet-stream"
@@ -188,20 +160,23 @@ async function safePreviewBlob(blob: Blob, contentType: string, filename?: strin
 }
 
 function openBlobPreviewWindow(previewWindow: Window | null, blob: Blob) {
-  // `window.open` with "noopener" returns null by specification, so the tab is
-  // opened plainly and detached from this page before it is navigated.
   const openedWindow = previewWindow ?? window.open("", "_blank");
   if (!openedWindow) return false;
   openedWindow.opener = null;
-  // The tab and its URL end with the session (sign-out, idle, another account).
   trackSessionWindow(openedWindow);
   const objectUrl = URL.createObjectURL(blob);
   trackSessionObjectUrl(objectUrl);
-  openedWindow.location.href = objectUrl;
-  window.setTimeout(
-    () => revokeDocumentPreviewObjectUrl(objectUrl),
-    OBJECT_URL_REVOCATION_DELAY_MS,
-  );
+  try {
+    openedWindow.location.href = objectUrl;
+  } catch (error) {
+    untrackSessionObjectUrl(objectUrl);
+    URL.revokeObjectURL(objectUrl);
+    throw error;
+  }
+  window.setTimeout(() => {
+    untrackSessionObjectUrl(objectUrl);
+    URL.revokeObjectURL(objectUrl);
+  }, OBJECT_URL_REVOCATION_DELAY_MS);
   return true;
 }
 
@@ -241,8 +216,6 @@ export async function openDocumentPreview(
   popupBlockedMessage: string,
   previewWindow?: Window | null,
 ) {
-  // Open synchronously before awaiting network I/O so iOS Safari/WebKit
-  // preserves the user gesture and does not block the preview tab.
   const targetWindow = previewWindow ?? window.open("", "_blank");
   if (!targetWindow) {
     throw new Error(popupBlockedMessage);
@@ -274,15 +247,16 @@ export async function createPreviewObjectUrlFromFile(file: {
     file.filename ?? undefined,
   );
   const previewType = previewBlob.type || "application/octet-stream";
+  const pdfData = previewType === "application/pdf"
+    ? await previewBlob.arrayBuffer()
+    : undefined;
   const url = URL.createObjectURL(previewBlob);
   trackSessionObjectUrl(url);
 
   return {
     contentType: previewType,
     url,
-    ...(previewType === "application/pdf"
-      ? { pdfData: await previewBlob.arrayBuffer() }
-      : {}),
+    ...(pdfData !== undefined ? { pdfData } : {}),
   };
 }
 
@@ -355,7 +329,6 @@ export function fetchDocuments(path: string) {
   return apiFetch<DocumentItem[]>(path);
 }
 
-/** Documents the server reads per page of the document list. */
 export const DOCUMENT_LIST_PAGE_SIZE = 300;
 
 export type DocumentListPage = {
@@ -364,10 +337,6 @@ export type DocumentListPage = {
   has_more: boolean;
 };
 
-/**
- * One page of the document list: `offset` counts the documents the caller
- * may see, `has_more` says whether older ones follow (QA 2026-11-12 A-01).
- */
 export async function fetchDocumentListPage(
   path: string,
   offset: number,
@@ -381,7 +350,6 @@ export async function fetchDocumentListPage(
   const page = await apiFetch<DocumentListPage | DocumentItem[]>(
     `${path}${separator}${params.toString()}`,
   );
-  // A server without paging answers the plain list.
   if (Array.isArray(page)) return { items: page, offset, has_more: false };
   return {
     items: Array.isArray(page.items) ? page.items : [],
@@ -450,10 +418,6 @@ export function uploadDocument(formData: FormData) {
   return apiFetch<UploadDocumentResponse>("/documents/upload", {
     method: "POST",
     body: formData,
-    // Uploads include malware scanning and can legitimately take longer when
-    // several documents are submitted together. The generic 20 second API
-    // timeout can otherwise report a failure after the server accepted the
-    // document, inviting a duplicate retry.
     timeoutMs: 120_000,
   });
 }
@@ -481,10 +445,6 @@ export type MarkDocumentSignedResponse = {
   compliance_updated: boolean;
 };
 
-/**
- * Record a document as the signed evidence for a compliance requirement and,
- * atomically, flip the matching flag on the linked patient's legal_status (#13).
- */
 export function markDocumentSigned(
   id: string,
   complianceKind: DocumentComplianceKind,
@@ -533,10 +493,6 @@ export function fetchTranslationRequestQueue(status: TranslationQueueStatusFilte
   );
 }
 
-/**
- * Whether «Загрузить» may be offered: the concierge needs the CEO's "all
- * documents · upload" rule (owner 2026-11-12). The upload route checks again.
- */
 export function fetchDocumentUploadAccess() {
   return apiFetch<{ can_upload: boolean }>("/documents/meta/upload-access", {
     cache: "no-store",

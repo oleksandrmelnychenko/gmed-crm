@@ -138,7 +138,6 @@ describe("lead-wizard-steps", () => {
       ).toBe(expectedField);
     }
 
-    // Ensure every payer readiness reason is explicitly mapped.
     for (const payerReason of Object.keys(PAYER_READINESS_REASON_CODES)) {
       const target = readinessReasonWizardStep(payerReason);
       expect(["payer_compliance", "signing_release"]).toContain(target);

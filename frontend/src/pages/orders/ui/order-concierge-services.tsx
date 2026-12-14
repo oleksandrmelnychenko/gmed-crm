@@ -48,7 +48,6 @@ const COPY = {
   },
 } as const;
 
-/** Single concierge service row with assignee, «Бух / Не бух», and Work Center task link. */
 export function OrderConciergeServiceRow({
   service,
   lang,
@@ -131,11 +130,6 @@ export function OrderConciergeServiceRow({
   );
 }
 
-/**
- * The concierge bookings linked to an order (concierge QA 2026-11-12 D-13 /
- * B S3-1): the PM sees which transfer, hotel or table belongs to the order
- * and how far it is, next to «Немедицинское исполнение».
- */
 export function OrderConciergeServicesList({
   orderId,
   patientId,
@@ -178,7 +172,6 @@ export function OrderConciergeServicesList({
     };
   }, [orderId, patientId, reloadNonce]);
 
-  // A role without the services page (the server refuses the list) sees nothing here.
   if (services === null || failed) return null;
   const active = services.filter((service) => service.status !== "cancelled");
 

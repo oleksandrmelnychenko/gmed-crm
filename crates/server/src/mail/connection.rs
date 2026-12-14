@@ -1,15 +1,3 @@
-//! The e-mail connection (eusend, a Resend-compatible API) entered on the API
-//! connections page (owner decision
-//! 2026-10-05: every external key on one page, `/admin/api-connections`).
-//!
-//! The API key is stored encrypted with the server key registry, like the
-//! Skribble connection, and never returned. A saved connection takes
-//! precedence over the `GMED_MAIL_*` environment; "disconnect" stores a
-//! disabled row, which switches e-mail off even when the environment still
-//! has a key. API and console URL always come from the environment.
-
-use std::sync::{Arc, Mutex};
-
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State},
@@ -18,24 +6,19 @@ use axum::{
     routing::{get, post},
 };
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::mail::connection::{SERVICE, Source, StoredCredentials, resolve, valid_key};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+pub use gmed_server_core::mail::connection::{Cache, current_mailer};
+
 use super::templates::{self, ConnectionTestEmail, MailLanguage};
-use super::{Mailer, OutgoingEmail, coded, error_response};
-use crate::config::MailConfig;
+use super::{OutgoingEmail, coded, error_response};
 use crate::routes::lead_portal_account::normalize_portal_email;
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
-
-pub type Cache = Mutex<Option<(Uuid, Arc<Mailer>)>>;
-
-/// Tag inside the encrypted credentials. Keys of the earlier provider were
-/// dropped by the migration of 2026-11-16 (`20261116150005`).
-const SERVICE: &str = "mail-resend-api-v1";
-const MAX_KEY_LENGTH: usize = 512;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -45,96 +28,7 @@ pub fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(16 * 1024))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredCredentials {
-    service: String,
-    api_key: SecretString,
-}
-
-enum Source {
-    Database,
-    /// Switched off on this page, or a connection of an earlier provider
-    /// whose key was dropped (sender and reply-to kept for the form).
-    Disconnected {
-        sender: Option<String>,
-        reply_to: Option<String>,
-    },
-    Environment,
-}
-
-/// The mailer every sender uses: the saved connection, otherwise the
-/// environment.
-pub async fn current_mailer(state: &AppState) -> Result<Arc<Mailer>, &'static str> {
-    Ok(resolve(state).await?.0)
-}
-
-async fn resolve(state: &AppState) -> Result<(Arc<Mailer>, Source), &'static str> {
-    let row = sqlx::query(
-        "SELECT revision, enabled, sender, reply_to, ciphertext, nonce, key_id
-         FROM mail_provider_connection WHERE singleton",
-    )
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|_| "mail_connection_database_error")?;
-    let Some(row) = row else {
-        return Ok((state.mailer.clone(), Source::Environment));
-    };
-    if !row.get::<bool, _>("enabled") {
-        let sender: Option<String> = row.get("sender");
-        // "Disconnect" clears the sender too; a sender without a key is the
-        // connection of the earlier provider, waiting for an eusend key.
-        let reason = if sender.is_some() {
-            "mail_api_key_missing"
-        } else {
-            "mail_disconnected"
-        };
-        return Ok((
-            Arc::new(Mailer::off(reason)),
-            Source::Disconnected {
-                sender,
-                reply_to: row.get("reply_to"),
-            },
-        ));
-    }
-    let revision: Uuid = row.get("revision");
-    let mut cached = state
-        .mail_connection_cache
-        .lock()
-        .map_err(|_| "mail_connection_unavailable")?;
-    if let Some((cached_revision, mailer)) = cached.as_ref()
-        && *cached_revision == revision
-    {
-        return Ok((mailer.clone(), Source::Database));
-    }
-    let plaintext = state
-        .message_keys
-        .decrypt_to_string_aad(
-            &row.get::<String, _>("key_id"),
-            crate::crypto::Domain::MailCredentials,
-            b"mail_provider_connection:singleton",
-            &row.get::<Vec<u8>, _>("ciphertext"),
-            &row.get::<Vec<u8>, _>("nonce"),
-        )
-        .map_err(|_| "mail_connection_decryption_failed")?;
-    let credentials: StoredCredentials =
-        serde_json::from_str(&plaintext).map_err(|_| "mail_connection_invalid")?;
-    if credentials.service != SERVICE {
-        return Err("mail_connection_invalid");
-    }
-    let mailer = Arc::new(Mailer::new(MailConfig {
-        api_key: Some(credentials.api_key),
-        api_url: state.mail_config.api_url.clone(),
-        from: row.get("sender"),
-        reply_to: row.get("reply_to"),
-        console_url: state.mail_config.console_url.clone(),
-    }));
-    *cached = Some((revision, mailer.clone()));
-    Ok((mailer, Source::Database))
-}
-
 fn require_admin(auth: &AuthUser) -> Result<(), Response> {
-    // The same roles as the API connections page (CEO, IT admin).
     auth.require_capability(Capability::AdminSignatures)
 }
 
@@ -173,12 +67,10 @@ async fn info(state: &AppState) -> Result<Value, Response> {
         "sender": sender,
         "reply_to": reply_to,
         "key_hint": summary.as_ref().map(|summary| summary.key_hint.clone()),
-        // Links in e-mails point here; it comes from the server configuration.
         "console_url": state.mail_config.console_url,
     }))
 }
 
-/// `GET /mail/connection`: what is set up, without the key.
 async fn status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -190,7 +82,6 @@ async fn status(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveBody {
-    /// Empty or missing keeps the saved key (changing only the sender).
     #[serde(default)]
     api_key: Option<SecretString>,
     sender: String,
@@ -198,20 +89,6 @@ struct SaveBody {
     reply_to: Option<String>,
 }
 
-/// eusend keys look like `eu_live_…` / `eu_test_…` (a test key runs the
-/// whole pipeline without delivering).
-fn valid_key(key: &str) -> bool {
-    (key.starts_with("eu_live_") || key.starts_with("eu_test_"))
-        && key.len() <= MAX_KEY_LENGTH
-        && key.len() > 9
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-}
-
-/// `POST /mail/connection`: saves key, sender and reply-to. A send-only key
-/// cannot read anything, so the key is not checked here; the page offers a
-/// test letter right after saving.
 async fn save(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -267,7 +144,6 @@ async fn save(
     let api_key = match new_key {
         Some(key) => key,
         None => {
-            // Keep the saved key; there is none after a disconnect.
             let saved = existing
                 .as_ref()
                 .filter(|row| row.get::<bool, _>("enabled"))
@@ -349,15 +225,12 @@ async fn save(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TestBody {
-    /// Defaults to the address of the signed-in user.
     #[serde(default)]
     to: Option<String>,
     #[serde(default)]
     language: Option<String>,
 }
 
-/// `POST /mail/connection/test`: a branded test letter through the current
-/// connection, without patient data.
 async fn send_test(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -442,8 +315,6 @@ async fn send_test(
     }
 }
 
-/// `POST /mail/connection/disconnect`: switches e-mail off, also over a key
-/// in the environment, and forgets the saved key.
 async fn disconnect(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -473,34 +344,4 @@ async fn disconnect(
         json!({ "provider": super::PROVIDER_ID }),
     ));
     Ok(Json(info(&state).await?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_eusend_shaped_keys_are_accepted() {
-        assert!(valid_key("eu_live_AbC123xyz"));
-        assert!(valid_key("eu_test_abc-123.def"));
-        for invalid in [
-            "",
-            "eu_live_",
-            "eu_other_abc123",
-            "live_abc123456",
-            "eu_live abc",
-            "eu_live_ä123456",
-            // A key of the earlier provider.
-            "tx_live_AbC123xyz",
-        ] {
-            assert!(!valid_key(invalid), "{invalid}");
-        }
-        assert!(!valid_key(&format!("eu_live_{}", "a".repeat(600))));
-    }
-
-    #[test]
-    fn the_key_hint_shows_only_the_last_four_characters() {
-        assert_eq!(super::super::key_hint("eu_live_secretABCD"), "…ABCD");
-        assert_eq!(super::super::key_hint("abc"), "…abc");
-    }
 }

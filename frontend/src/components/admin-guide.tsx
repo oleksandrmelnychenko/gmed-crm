@@ -17,9 +17,7 @@ type AdminGuideButtonProps = {
   title: ReactNode;
   description?: ReactNode;
   children?: ReactNode;
-  /** Render the standard data-table toolbar guide section. Defaults to true. */
   showTableToolbarGuide?: boolean;
-  /** Visual size of the trigger button. Defaults to a compact, bare icon. */
   buttonClassName?: string;
 };
 

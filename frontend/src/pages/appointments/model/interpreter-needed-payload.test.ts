@@ -88,7 +88,6 @@ describe("the visit's mark «an interpreter is needed»", () => {
       "interpreter_needed" in
         editPayload({ ...detail, interpreter_needed: true }, undefined),
     ).toBe(false);
-    // Ticked and unticked again: the same answer as stored.
     expect("interpreter_needed" in editPayload(detail, false)).toBe(false);
   });
 

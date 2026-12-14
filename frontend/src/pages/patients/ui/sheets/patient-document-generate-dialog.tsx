@@ -73,8 +73,6 @@ type PatientDocumentGenerateDialogProps = {
   patient?: PatientOption;
   initialTemplateId?: string | null;
   onOpenChange: (open: boolean) => void;
-  /** Called after a document is generated (the list also refreshes via realtime). */
-  /** The created document, so the card can offer signature and the client's portal next. */
   onGenerated?: (created: { id: string; title: string }) => void;
 };
 
@@ -112,7 +110,6 @@ export function PatientDocumentGenerateDialog({
     [patient, patientId],
   );
 
-  // Reset the form whenever the sheet is closed.
   useEffect(() => {
     if (!open) {
       setForm(emptyGenerateForm(patientId ?? ""));
@@ -120,9 +117,6 @@ export function PatientDocumentGenerateDialog({
     }
   }, [open, patientId]);
 
-  // Load the template catalog on first open. On failure we surface the error and
-  // leave `templatesLoaded` false so reopening (or the retry link) tries again —
-  // a transient failure must not strand the dialog with a permanently empty list.
   useEffect(() => {
     if (!open || templatesLoaded) return;
     let active = true;
@@ -130,8 +124,6 @@ export function PatientDocumentGenerateDialog({
     apiFetch<TemplateCatalogResponse>("/documents/templates")
       .then((res) => {
         if (!active) return;
-        // A patient's dialog: the lead's own templates (GwG sheet, patient
-        // form, payer package) are never offered (QA 2026-10-11 B-19).
         setTemplates(
           (res.templates ?? []).filter((template) => !isLeadOnlyDocumentTemplate(template)),
         );
@@ -172,7 +164,6 @@ export function PatientDocumentGenerateDialog({
         ...current,
         bindings: {
           ...patientPartyBindingDefaults(context.profile),
-          // A template chosen before the context arrived gets its defaults too.
           ...templateBindingDefaults(
             current.templateId,
             current.orderId,
@@ -188,11 +179,6 @@ export function PatientDocumentGenerateDialog({
     };
   }, [open, patientId]);
 
-  /**
-   * Template-specific starting values: the Kostenübernehmer is the default
-   * payer while no order is chosen (QA 2026-10-12 B3-09), the child's form
-   * names the child and its parents with their address (B3-06).
-   */
   function templateBindingDefaults(
     templateId: string,
     orderId: string,
@@ -367,7 +353,6 @@ export function PatientDocumentGenerateDialog({
     setValidationError("");
     setBusy(true);
     try {
-      // The changed consent choice is saved first; the form then prints it.
       if (printsConsentChoice(selectedTemplate.id) && consentEditor.current && !(await consentEditor.current.commit())) {
         return;
       }
@@ -391,7 +376,6 @@ export function PatientDocumentGenerateDialog({
       });
       onOpenChange(false);
     } catch (error) {
-      // Every refusal in the user's language (QA 2026-10-11 B-19).
       toast.error(formatDocumentGenerationError(error, lang));
     } finally {
       setBusy(false);
@@ -584,7 +568,6 @@ export function PatientDocumentGenerateDialog({
                       return {
                         ...current,
                         orderId,
-                        // The order's payer replaces an untouched default payer (B3-09).
                         bindings:
                           current.templateId === "cost_coverage_declaration"
                             ? payerBindingsForOrder(bindings, orderId, relations)

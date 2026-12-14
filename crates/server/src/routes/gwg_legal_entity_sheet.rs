@@ -1,88 +1,45 @@
-//! "Dokumentationsbogen – Identifizierung juristischer Personen" (owner
-//! decision 2026-10-22): the GwG sheet of a third-party payer that is a
-//! company, an organisation or an insurer. Same template (`gwg_identification`,
-//! subject `payer`), numbering (`GWG-`), versioning, viewer and "confirm
-//! signature" flow as the sheet for natural persons; the server picks this
-//! form when the payer is not a natural person and records it as
-//! `generated_bindings.gwg_identification.form = "legal_entity"`.
-//!
-//! The sections follow the federal "Dokumentationsbogen juristische Personen"
-//! of the supervisory authorities. Data: the payer declaration
-//! (`lead_payer_declarations`, staff and the lead) and the payer's own sent
-//! answers through the link (`lead_payer_statements`). A sheet can be
-//! generated with gaps ("—"); confirming its signature is refused with the
-//! list of what is missing ([`signature_missing`], code
-//! `payer_details_incomplete`). See docs/architecture/gwg-identification-sheet_ua.md.
-
 use super::*;
 
-/// `generated_bindings.gwg_identification.form` of a legal-entity sheet.
 pub(crate) const FORM_BINDING_KEY: &str = "form";
 pub(crate) const LEGAL_ENTITY_FORM: &str = "legal_entity";
-/// The base of the document name ("… · Beispiel GmbH · 22.10.2026").
 pub(super) const TITLE: &str = "Dokumentationsbogen juristische Personen";
 pub(super) const PREVIEW_TITLE: &str = "Dokumentationsbogen juristische Personen (GwG)";
-/// Owner decision 2026-10-22.
 const SUBTITLE: &str = "Freiwillige Anwendung – GMED ist kein Verpflichteter nach § 2 GwG";
-/// Where the payer's own answers come from.
 const STATEMENT_SOURCE: &str = "Angaben der zahlenden Person über den eigenen Zugang";
-/// The same answers from the signed paper Selbstauskunft, entered by GMED.
 const PAPER_STATEMENT_SOURCE: &str =
     "Befragung der zahlenden Person: Selbstauskunft auf Papier, von GMED erfasst";
 
-/// One paying company, organisation or insurer on the sheet.
 #[derive(Debug, Default, Clone)]
 pub(super) struct LegalEntitySheet {
-    /// `company`, `organisation` or `insurance`.
     pub payer_type: Option<String>,
     pub organisation_name: Option<String>,
     pub legal_form: Option<String>,
     pub register_court: Option<String>,
     pub register_number: Option<String>,
     pub vat_id: Option<String>,
-    /// The seat.
     pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
     pub country: Option<String>,
-    /// The person who acts for the organisation (and, as far as known, the
-    /// member of its representative body), as the payer named it.
     pub representative_name: Option<String>,
     pub representative_role: Option<String>,
     pub representative_birth_date: Option<NaiveDate>,
     pub representative_address: Option<String>,
-    /// ISO codes of that person's citizenships (client decision 2026-11-02:
-    /// several may be entered).
     pub representative_citizenships: Vec<String>,
-    /// The identity document of that person, from the payer's link.
     pub id_document_type: Option<String>,
     pub id_document_number: Option<String>,
     pub id_issuing_authority: Option<String>,
     pub id_issuing_country: Option<String>,
     pub id_issued_on: Option<NaiveDate>,
     pub id_valid_until: Option<NaiveDate>,
-    /// A copy of that document was uploaded through the link.
     pub id_document_on_file: bool,
-    /// Staff filed the organisation's commercial register extract on the
-    /// paper path (a `payer_identity` document noted "Handelsregisterauszug"):
-    /// enough for an organisation, no representative's ID needed (owner
-    /// 2026-10-30).
     pub register_extract_on_file: bool,
-    /// The day the payer sent the answers; `None` while nothing was sent.
     pub statement_submitted_on: Option<NaiveDate>,
-    /// Staff entered the answers from the organisation's signed paper
-    /// Selbstauskunft (owner 2026-10-30).
     pub statement_by_staff: bool,
-    /// The beneficial owners the payer listed (`first_name`, `last_name`,
-    /// `date_of_birth`, `birth_place`, `street`, `zip`, `city`, `country`,
-    /// `share_percent`).
     pub beneficial_owners: Vec<Value>,
-    /// "There is no natural person with more than 25 %".
     pub beneficial_owners_none: Option<bool>,
-    /// Why the organisation pays.
     pub payment_reason: Option<String>,
-    /// The reason is the patient's words (the payer has not stated one).
     pub payment_reason_from_patient: bool,
     pub pep_self: Option<bool>,
     pub pep_self_details: Option<String>,
@@ -92,38 +49,26 @@ pub(super) struct LegalEntitySheet {
     pub sanctions_links_details: Option<String>,
     pub high_risk_country: Option<bool>,
     pub high_risk_country_code: Option<String>,
-    /// The enhanced check is required (owner rule 2026-10-07): the source of
-    /// the funds is printed and needed.
     pub enhanced_check_required: bool,
     pub funds_sources: Vec<String>,
     pub funds_description: Option<String>,
-    /// Staff's review of the payer's PEP status (subject `payer`, owner
-    /// decision 2026-10-23): shown apart from the payer's own answers.
     pub pep_review: crate::services::pep_review::PepReview,
-    /// Questions 5 a) to d). b) is staff's conclusion once staff reviewed
-    /// the payer, the payer's own answer before; never both ORed.
     pub increased_risk: bool,
     pub politically_exposed: bool,
     pub high_risk_third_country: bool,
     pub unusual_transaction: bool,
     pub payment_route: Option<GwgPaymentRoute>,
-    /// "Mia Muster, geb. 05.04.2016": the patient the payment is for.
     pub treated_person: Option<String>,
     pub reviewer_name: String,
     pub review_date: NaiveDate,
 }
 
-/// One line of the sheet, in the order printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SheetItem {
     Heading(&'static str),
-    /// A label with its value; "—" without one.
     Value(&'static str, Option<String>),
     Check(bool, String),
-    /// A question of section 5 with "[X] Ja / [ ] Nein"; `None` ticks
-    /// neither box (no recorded answer).
     YesNo(&'static str, Option<bool>),
-    /// A closing sentence of a section.
     Note(String),
 }
 
@@ -138,8 +83,6 @@ fn date(value: Option<NaiveDate>) -> Option<String> {
     value.map(|day| day.format("%d.%m.%Y").to_string())
 }
 
-/// Question 5 b) of the sheet from the payer's own answers and staff's
-/// review of the payer (owner decision 2026-10-23).
 fn politically_exposed(sheet: &LegalEntitySheet) -> bool {
     crate::services::pep_review::politically_exposed(&pep_answers(sheet), &sheet.pep_review)
 }
@@ -152,8 +95,6 @@ fn pep_answers(sheet: &LegalEntitySheet) -> crate::services::pep_review::PersonA
     }
 }
 
-/// The boxes of 5 b): ticked only for a recorded answer, the payer's own or
-/// staff's review (DEV QA 2026-10-30: "[X] Nein" beside no answer).
 fn politically_exposed_boxes(sheet: &LegalEntitySheet) -> Option<bool> {
     sheet.politically_exposed.then_some(true).or_else(|| {
         crate::services::pep_review::politically_exposed_answer(
@@ -163,7 +104,6 @@ fn politically_exposed_boxes(sheet: &LegalEntitySheet) -> Option<bool> {
     })
 }
 
-/// "ja – <details>", "nein" or `None` (not answered).
 fn answer(value: Option<bool>, details: Option<&str>) -> Option<String> {
     match value {
         Some(true) => Some(match trimmed(details) {
@@ -175,8 +115,6 @@ fn answer(value: Option<bool>, details: Option<&str>) -> Option<String> {
     }
 }
 
-/// Citizenship codes as German country names, comma separated; `None`
-/// without any.
 fn citizenship_line<'a>(codes: impl Iterator<Item = &'a str>) -> Option<String> {
     let names = codes
         .map(str::trim)
@@ -186,12 +124,10 @@ fn citizenship_line<'a>(codes: impl Iterator<Item = &'a str>) -> Option<String> 
     (!names.is_empty()).then(|| names.join(", "))
 }
 
-/// The text of one beneficial owner's key, trimmed.
 fn owner_text(owner: &Value, key: &str) -> Option<String> {
     trimmed(owner.get(key).and_then(Value::as_str))
 }
 
-/// "Anteil 30 %" from a number or a text.
 fn owner_share(owner: &Value) -> Option<String> {
     owner
         .get("share_percent")
@@ -218,8 +154,6 @@ fn owner_name(owner: &Value) -> Option<String> {
 }
 
 impl LegalEntitySheet {
-    /// The organisation's name, which names the document; "Organisation"
-    /// while none is known.
     pub(super) fn display_name(&self) -> String {
         trimmed(self.organisation_name.as_deref()).unwrap_or_else(|| "Organisation".to_string())
     }
@@ -253,7 +187,6 @@ impl LegalEntitySheet {
         }
     }
 
-    /// "Erika Zahler (Geschäftsführerin)".
     fn representative_line(&self) -> Option<String> {
         let name = trimmed(self.representative_name.as_deref())?;
         Some(match trimmed(self.representative_role.as_deref()) {
@@ -303,7 +236,6 @@ impl LegalEntitySheet {
     }
 }
 
-/// The head of the sheet.
 pub(super) fn meta_cells(
     sheet: &LegalEntitySheet,
     agency_name: &str,
@@ -332,8 +264,6 @@ pub(super) fn meta_cells(
     ]
 }
 
-/// The sections of the sheet as lines; `today` decides whether the identity
-/// document is still valid.
 pub(super) fn content(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<SheetItem> {
     use SheetItem::{Check, Heading, Note, Value as Line, YesNo};
     let mut items = Vec::new();
@@ -376,7 +306,6 @@ pub(super) fn content(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<SheetIt
                 .to_string()
         })),
     ));
-    // The extract staff filed is the proof of this sheet (QA 2026-10-31).
     items.push(Check(
         sheet.register_extract_on_file,
         "Die Angaben wurden anhand eines Auszugs aus dem Handels-, Genossenschafts-, Partnerschafts- oder Vereinsregister bzw. eines vergleichbaren amtlichen Registers oder Verzeichnisses überprüft; der Auszug ist beigefügt."
@@ -536,9 +465,6 @@ pub(super) fn content(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<SheetIt
             sheet.sanctions_links_details.as_deref(),
         ),
     ));
-    // The payer is no longer asked about a high-risk third country (owner
-    // 2026-10-22, GMED checks the countries itself): only an answer stored
-    // before is printed, never "—" for a question that was not asked.
     if sheet.high_risk_country.is_some() {
         items.push(Line(
             "Bezug zu einem Drittstaat mit hohem Risiko (Angabe der zahlenden Person)",
@@ -552,8 +478,6 @@ pub(super) fn content(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<SheetIt
             ),
         ));
     }
-    // The source of the funds only when the enhanced check is required
-    // (owner rule 2026-10-07): it is asked then and only then.
     if sheet.enhanced_check_required {
         items.push(Line(
             "Herkunft der Mittel (verstärkte Prüfung erforderlich)",
@@ -608,13 +532,6 @@ pub(super) fn content(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<SheetIt
     items
 }
 
-/// What keeps the signature of the sheet from being confirmed, as keys
-/// `payer_<field>` in sheet order: the organisation, its seat, the person who
-/// acts for it with a valid identity document and its copy, the beneficial
-/// owners (or the statement that there are none), the reason of the payment,
-/// the PEP and sanctions answers and — when the enhanced check is required —
-/// the source of the funds. The register number is asked "soweit vorhanden"
-/// and is not required.
 pub(super) fn missing_fields(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<String> {
     let filled = |value: &Option<String>| trimmed(value.as_deref()).is_some();
     let mut missing: Vec<String> = Vec::new();
@@ -648,7 +565,6 @@ pub(super) fn missing_fields(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<
         valid_until: sheet.id_valid_until,
         unreadable: false,
     };
-    // A register extract stands for the representative's ID.
     if !sheet.register_extract_on_file {
         let problems = crate::services::identity_document::problems(
             &document,
@@ -680,9 +596,6 @@ pub(super) fn missing_fields(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<
     missing
 }
 
-/// Reads the sheet of the lead's paying organisation; `None` when the payer
-/// is not a company, an organisation or an insurer. `reviewer` names the
-/// staff member who generates it.
 pub(super) async fn load(
     conn: &mut sqlx::PgConnection,
     lead_id: Uuid,
@@ -757,8 +670,6 @@ pub(super) async fn load(
         crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut *conn, lead_id)
             .await?
             .required;
-    // The lists of high-risk third countries live only in the risk
-    // configuration (owner rule 2026-10-22); the sheet reads them there.
     let risk_config = crate::risk::store::load_config(&mut *conn).await?;
 
     let wizard_state = lead
@@ -834,7 +745,6 @@ pub(super) async fn load(
         sheet.statement_submitted_on = Some(crate::app_time::date_of(submitted_at));
         sheet.statement_by_staff = statement.try_get::<String, _>("source")?
             == crate::routes::lead_payer_link::SOURCE_STAFF;
-        // The payer's own answers come first; the declaration fills the gaps.
         sheet.organisation_name = text("organisation_name").or(sheet.organisation_name);
         sheet.legal_form = text("legal_form").or(sheet.legal_form);
         sheet.register_court = text("register_court");
@@ -893,16 +803,12 @@ pub(super) async fn load(
             .unwrap_or_default();
         sheet.funds_description = text("funds_description");
     }
-    // Without the payer's own reason the patient's words in block B ("why a
-    // third person pays") stand in, marked as such.
     if sheet.payment_reason.is_none()
         && let Some(reason) = lead_text("payment_background")
     {
         sheet.payment_reason = Some(reason);
         sheet.payment_reason_from_patient = true;
     }
-    // The payer's own answers and staff's review of the payer (owner
-    // decision 2026-10-23); the patient's review never counts here.
     sheet.pep_review = crate::services::pep_review::review_of(
         wizard_state
             .get("aml_enhanced_due_diligence")
@@ -919,9 +825,6 @@ pub(super) async fn load(
             .iter()
             .filter_map(|owner| owner_text(owner, "country")),
     );
-    // "Hochrisiko-Drittstaat": a country of the configured lists of high-risk
-    // third countries (list 1, the long list, and list 2, the black list);
-    // the retired payer question (owner 2026-10-22) does not count.
     sheet.high_risk_third_country = aml.high_risk_country_transaction
         || aml.high_risk_country_resident
         || !aml.triggered_countries.is_empty()
@@ -931,8 +834,6 @@ pub(super) async fn load(
     Ok(Some(sheet))
 }
 
-/// The sheet for `POST /documents/generate`: `None` when the payer is a
-/// natural person (the sheet for natural persons is generated instead).
 pub(super) async fn load_for_generation(
     state: &AppState,
     lead_id: Uuid,
@@ -945,17 +846,12 @@ pub(super) async fn load_for_generation(
             "Failed to load the identification sheet data",
         )
     };
-    // `failed` captures only the lead id: it is `Copy` and serves twice.
     let mut conn = state.db.acquire().await.map_err(failed)?;
     load(&mut conn, lead_id, Some(reviewer))
         .await
         .map_err(failed)
 }
 
-/// What the signature of a legal-entity sheet of the lead still lacks
-/// ([`missing_fields`]); `payer_not_an_organisation` when the payer named now
-/// is no longer a company, an organisation or an insurer (the sheet is
-/// outdated). Call inside the operation's transaction.
 pub(crate) async fn signature_missing(
     conn: &mut sqlx::PgConnection,
     lead_id: Uuid,
@@ -966,7 +862,6 @@ pub(crate) async fn signature_missing(
     })
 }
 
-/// "Dokumentationsbogen juristische Personen · Beispiel GmbH · 22.10.2026".
 pub(super) fn document_name(
     organisation: &str,
     generated_at: chrono::DateTime<chrono::Utc>,
@@ -977,7 +872,6 @@ pub(super) fn document_name(
     )
 }
 
-/// The sheet in the GMED layout of the sheet for natural persons.
 pub(super) fn build_pdf(
     sheet: &LegalEntitySheet,
     agency: &AgencyContractSettings,
@@ -1026,7 +920,6 @@ mod tests {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
     }
 
-    /// A paying company whose answers through the link are complete.
     fn complete() -> LegalEntitySheet {
         LegalEntitySheet {
             payer_type: Some("company".to_string()),
@@ -1092,10 +985,8 @@ mod tests {
     fn the_high_risk_country_line_is_printed_only_for_an_answer_given_before() {
         const LABEL: &str =
             "Bezug zu einem Drittstaat mit hohem Risiko (Angabe der zahlenden Person)";
-        // An answer stored before the question was dropped stays visible.
         let items = content(&complete(), day(2026, 10, 22));
         assert_eq!(value(&items, LABEL), Some("nein"));
-        // Not asked since 2026-10-22: no line with "—".
         let not_asked = LegalEntitySheet {
             high_risk_country: None,
             ..complete()
@@ -1106,7 +997,6 @@ mod tests {
 
     #[test]
     fn the_sheet_lists_every_citizenship_of_the_representative_and_the_owners() {
-        // Client decision 2026-11-02: several citizenships may be entered.
         let sheet = LegalEntitySheet {
             representative_citizenships: vec!["AT".to_string(), "DE".to_string()],
             beneficial_owners: vec![json!({
@@ -1128,7 +1018,6 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(lines, ["Österreich, Deutschland", "Österreich, Ukraine"]);
-        // Without an answer the line stays empty ("—").
         let items = content(&complete(), day(2026, 10, 22));
         assert_eq!(value(&items, "Staatsangehörigkeit(en)"), Some("—"));
     }
@@ -1210,7 +1099,6 @@ mod tests {
             value(&items, "Quelle der Angaben"),
             Some("Angaben der zahlenden Person über den eigenen Zugang (abgesendet am 20.10.2026)")
         );
-        // Entered by staff from the signed paper Selbstauskunft (owner 2026-10-30).
         let paper = LegalEntitySheet {
             statement_by_staff: true,
             ..complete()
@@ -1221,7 +1109,6 @@ mod tests {
                 "Befragung der zahlenden Person: Selbstauskunft auf Papier, von GMED erfasst (erfasst am 20.10.2026)"
             )
         );
-        // The source of funds only with a required enhanced check.
         assert_eq!(
             value(
                 &items,
@@ -1268,7 +1155,6 @@ mod tests {
     fn a_complete_sheet_can_be_confirmed_and_gaps_are_named() {
         assert!(missing_fields(&complete(), day(2026, 10, 22)).is_empty());
 
-        // Only what the declaration knows: the payer has not answered yet.
         let declared = LegalEntitySheet {
             payer_type: Some("insurance".to_string()),
             organisation_name: Some("Beispiel Versicherung AG".to_string()),
@@ -1298,7 +1184,6 @@ mod tests {
                 "payer_funds",
             ]
         );
-        // The sheet can still be generated and shows the gaps as "—".
         let items = content(&declared, day(2026, 10, 22));
         assert_eq!(value(&items, "Rechtsform"), Some("—"));
         assert_eq!(
@@ -1306,7 +1191,6 @@ mod tests {
             Some("Angaben zum Zahler in der Anfrage; die Angaben der zahlenden Person stehen aus")
         );
 
-        // An expired document is named, and its copy is not ticked as valid.
         let expired = LegalEntitySheet {
             id_valid_until: Some(day(2026, 1, 1)),
             ..complete()
@@ -1323,8 +1207,6 @@ mod tests {
             Some(false)
         );
 
-        // A register extract stands for the representative's ID (owner
-        // 2026-10-30): no ID data is asked, the authority check is ticked.
         let extract = LegalEntitySheet {
             id_document_type: None,
             id_document_number: None,
@@ -1350,8 +1232,6 @@ mod tests {
             Some("Handelsregisterauszug (statt Ausweis)")
         );
 
-        // "No owner above 25 %" answers the question; the patient's reason
-        // stands in for the payer's and is marked.
         let no_owner = LegalEntitySheet {
             beneficial_owners: Vec::new(),
             beneficial_owners_none: Some(true),
@@ -1374,15 +1254,12 @@ mod tests {
     #[test]
     fn question_b_shows_the_payers_answer_and_staffs_review_apart() {
         use crate::services::pep_review::PepReview;
-        // Not reviewed: the payer's own "yes" (a relative of a PEP) answers b).
         let open = complete();
         assert!(politically_exposed(&open));
         assert_eq!(
             value(&content(&open, day(2026, 10, 22)), "Prüfung durch GMED"),
             Some("noch nicht geprüft")
         );
-        // Staff checked the payer and found no PEP: b) follows the review,
-        // the payer's answer stays printed as the payer's.
         let reviewed = LegalEntitySheet {
             pep_review: PepReview {
                 checked: true,
@@ -1418,7 +1295,6 @@ mod tests {
         };
         assert_eq!(boxes(&reviewed), Some(false));
         assert_eq!(boxes(&open), Some(true));
-        // DEV QA 2026-10-30: no answer and no review tick neither box.
         let unanswered = LegalEntitySheet {
             pep_self: None,
             pep_related: None,
@@ -1441,7 +1317,6 @@ mod tests {
         )
         .unwrap();
         assert!(generated.bytes.starts_with(b"%PDF"));
-        // The agency signs under "Bearbeiter/in".
         assert!(!generated.signature_anchors.is_empty());
     }
 }

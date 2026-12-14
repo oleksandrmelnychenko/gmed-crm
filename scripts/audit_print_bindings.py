@@ -102,7 +102,10 @@ def validate_generated_template_registration(
             errors.append(f"{label}: frontend binding schema is missing: {template_id}")
     if f'"{wizard_kind}"' not in lead_wizard:
         errors.append(f"{label}: lead wizard kind is missing: {wizard_kind}")
-    if f'generateLeadComplianceDocument("{template_id}")' not in lead_wizard:
+    if (
+        f'generateLeadComplianceDocument("{template_id}")' not in lead_wizard
+        and f'onGenerateLeadComplianceDocument("{template_id}")' not in lead_wizard
+    ):
         errors.append(f"{label}: lead wizard generation action is missing: {template_id}")
     if f"wizardDocuments.{wizard_kind}" not in lead_wizard:
         errors.append(f"{label}: lead wizard document list is missing: {wizard_kind}")
@@ -123,6 +126,24 @@ def validate_generated_template_registration(
             errors.append(f"{label}: backend PDF builder is missing: {token}")
 
 
+def read_source_tree(root_file: Path, extra_dirs: tuple[Path, ...] = ()) -> str:
+    parts = [root_file.read_text(encoding="utf-8")]
+    for directory in extra_dirs:
+        if not directory.is_dir():
+            continue
+        for child in sorted(directory.rglob("*")):
+            if not child.is_file():
+                continue
+            if child == root_file:
+                continue
+            if child.suffix not in {".rs", ".ts", ".tsx"}:
+                continue
+            if child.name == "tests.rs" or ".test." in child.name:
+                continue
+            parts.append(child.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def main() -> int:
     errors: list[str] = []
     if not MANIFEST_PATH.is_file():
@@ -135,12 +156,24 @@ def main() -> int:
         print("Print binding manifest contains no documents", file=sys.stderr)
         return 1
 
-    backend = BACKEND_PATH.read_text(encoding="utf-8")
+    backend = read_source_tree(
+        BACKEND_PATH,
+        (
+            BACKEND_PATH.with_suffix(""),
+            ROOT / "crates" / "doc-pdfs" / "src",
+        ),
+    )
     frontend = FRONTEND_PATH.read_text(encoding="utf-8")
-    lead_wizard = LEAD_WIZARD_PATH.read_text(encoding="utf-8")
+    lead_wizard = read_source_tree(
+        LEAD_WIZARD_PATH,
+        (
+            LEAD_WIZARD_PATH.parent / "wizard",
+            LEAD_WIZARD_PATH.parent.parent / "model",
+        ),
+    )
     generation_forms = "\n".join(
         (
-            DOCUMENTS_PAGE_PATH.read_text(encoding="utf-8"),
+            read_source_tree(DOCUMENTS_PAGE_PATH, (DOCUMENTS_PAGE_PATH.parent,)),
             PATIENT_DOCUMENT_FORM_PATH.read_text(encoding="utf-8"),
             DOCUMENT_BINDING_FIELDS_FORM_PATH.read_text(encoding="utf-8"),
         )

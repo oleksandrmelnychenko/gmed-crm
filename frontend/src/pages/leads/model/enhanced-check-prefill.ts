@@ -1,31 +1,15 @@
-/**
- * The § 15 GwG form (verstärkte Sorgfaltspflichten) takes what the lead and the
- * payer already answered (QA 2026-10-10): the profession of the cabinet's
- * follow-up block A, the PEP details of block H, the links to sanctioned
- * persons of block J and the uploaded proofs of the funds. It only fills
- * fields staff left empty and never changes what staff typed. The texts are
- * German: they are printed on the German document.
- *
- * The source of funds itself is no prefill any more (one source per person,
- * owner decision 2026-10-23): the form edits the record and the server prints
- * it from there.
- */
 import type { AssetOriginEvidence } from "@/pages/documents/model/asset-origin-evidence";
 
 import type { LeadGwgIdentification, LeadPortalEnhancedDetails } from "../data/lead-portal-intake-api";
 import type { StaffPayerQuestionnaire } from "../data/lead-payer-link-api";
 
-/** What the lead and the payer answered, as the wizard has it. */
 export type AmlLeadAnswers = {
   identification: LeadGwgIdentification | null | undefined;
   enhancedDetails: LeadPortalEnhancedDetails | null | undefined;
-  /** The payer's own answers; only a sent questionnaire counts. */
   payer: StaffPayerQuestionnaire | null | undefined;
-  /** ISO code → German country name. */
   countryName: (code: string) => string;
 };
 
-/** The fields of the form the answers fill. */
 export type AmlPrefillTarget = {
   assetOriginEvidence: AssetOriginEvidence[];
   additionalContractPartnerInfo: string;
@@ -39,7 +23,6 @@ export type AmlPrefillTarget = {
 export type AmlLeadPrefill = {
   evidence: AssetOriginEvidence[];
   contractPartnerInfo: string;
-  /** The lead said "yes" to "are you a PEP yourself". */
   pepSelf: boolean;
   pepOfficeFunction: string;
   pepAssetOrigin: string;
@@ -65,7 +48,6 @@ function sanctionsLinkKindLabel(kind: string | null | undefined): string {
   }
 }
 
-/** The payer's answers once the payer sent them; drafts are not a statement. */
 function sentPayer(payer: StaffPayerQuestionnaire | null | undefined) {
   return payer && (payer.submitted_at || payer.state === "submitted") ? payer : null;
 }
@@ -75,7 +57,6 @@ function payerName(payer: StaffPayerQuestionnaire) {
   return clean(answers.organisation_name) || joined([answers.first_name, answers.last_name], " ");
 }
 
-/** The lead's and the payer's answers as texts of the form. */
 export function amlPrefillFromLeadAnswers(input: AmlLeadAnswers): AmlLeadPrefill {
   const identification = input.identification ?? null;
   const details = input.enhancedDetails ?? null;
@@ -87,7 +68,6 @@ export function amlPrefillFromLeadAnswers(input: AmlLeadAnswers): AmlLeadPrefill
         details.answers.sector ? `Branche: ${clean(details.answers.sector)}` : "",
       ], "; ")
     : "";
-  // The payer's own occupation from the payer link (owner decision 2026-11-10).
   const payerInfo = payer
     ? joined([
         payer.answers.occupation ? `Beruf: ${clean(payer.answers.occupation)}` : "",
@@ -102,7 +82,6 @@ export function amlPrefillFromLeadAnswers(input: AmlLeadAnswers): AmlLeadPrefill
       ], "\n")
     : patientInfo;
 
-  // The proofs of the funds the lead and the payer uploaded.
   const evidence: AssetOriginEvidence[] = [];
   const addEvidence = (documents: readonly { id: string; file_name: string }[] | undefined) => {
     for (const document of documents ?? []) {
@@ -113,7 +92,6 @@ export function amlPrefillFromLeadAnswers(input: AmlLeadAnswers): AmlLeadPrefill
   addEvidence(details?.funds_proof_documents);
   addEvidence(payer?.funds_proof_documents);
 
-  // Block H: the PEP details; a family member or close associate says how.
   const pepSelf = identification?.pep_self === true;
   const pepRelated = identification?.pep_related === true;
   let pepOfficeFunction = "";
@@ -130,7 +108,6 @@ export function amlPrefillFromLeadAnswers(input: AmlLeadAnswers): AmlLeadPrefill
   }
   const pepAssetOrigin = pepSelf || pepRelated ? clean(identification?.pep_wealth_origin) : "";
 
-  // Block J: the link to a sanctioned person; the payer's own answer as well.
   const sanctionsLines: string[] = [];
   if (identification?.sanctions_links === true) {
     const link = joined([
@@ -156,12 +133,6 @@ export function amlPrefillFromLeadAnswers(input: AmlLeadAnswers): AmlLeadPrefill
   };
 }
 
-/**
- * The form with the answers in every field staff left empty. The PEP boxes
- * are staff's review and stay as staff set them (owner decision 2026-10-23:
- * the lead's answer is shown per person, never copied into the review); the
- * proofs are named only while the form names none (staff may remove them).
- */
 export function applyAmlLeadPrefill<T extends AmlPrefillTarget>(form: T, prefill: AmlLeadPrefill): T {
   const fill = (current: string, value: string) => (current.trim() ? current : value || current);
   return {

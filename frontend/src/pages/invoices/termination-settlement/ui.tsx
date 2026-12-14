@@ -65,7 +65,6 @@ function Figure({ label, value, className }: { label: string; value: string; cla
   );
 }
 
-/** Accrued / invoiced / paid / uninvoiced and the balance verdict for one order. */
 export function SettlementFigures({
   figures,
   currency,
@@ -100,8 +99,6 @@ export function SettlementFigures({
       ? text.finance_settlement_billable_now.replace("{amount}", money(figures.billable_gross))
       : null,
   ].filter((note): note is string => Boolean(note));
-  // An issued advance bills no service of its own: shown beside «Уже
-  // выставлено» so it does not read as nothing invoiced (QA T2-02).
   const advanceShown = isPositiveAmount(figures.advance_invoiced_gross);
   return (
     <div className={cn("grid gap-3", className)}>
@@ -135,7 +132,6 @@ export function SettlementFigures({
   );
 }
 
-/** Collapsible breakdown of the accrued lines. */
 export function SettlementLines({
   lines,
   currency,
@@ -181,7 +177,6 @@ export function SettlementLines({
   );
 }
 
-/** Forced close: requires a note because the remaining balance is written off. */
 function ForceSettleDialog({
   settlement,
   lang,
@@ -259,10 +254,6 @@ function ForceSettleDialog({
   );
 }
 
-/**
- * Billing actions on a termination settlement: draft the final invoice for the
- * uninvoiced accrued amount, and close the settlement (forced close = write-off).
- */
 export function SettlementActions({
   settlement,
   lang,
@@ -282,7 +273,6 @@ export function SettlementActions({
   const [busy, setBusy] = useState<"invoice" | "settle" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forceTarget, setForceTarget] = useState<TerminationSettlement | null>(null);
-  // The draft is created only after a confirmation (screens QA 2026-11-12, F-C13).
   const [confirmInvoice, setConfirmInvoice] = useState(false);
 
   if (settlement.status !== "open" || (!canCreate && !canFinance)) return null;
@@ -432,7 +422,6 @@ export function FinalInvoiceLink({
   );
 }
 
-/** One settlement as a card: figures, lines, final invoice and billing actions. */
 export function TerminationSettlementCard({
   settlement,
   lang,
@@ -510,7 +499,6 @@ export function TerminationSettlementCard({
   );
 }
 
-/** Patient billing area: every termination settlement of the patient (hidden when none). */
 export function PatientTerminationSettlements({
   patientId,
   lang,
@@ -518,7 +506,6 @@ export function PatientTerminationSettlements({
 }: {
   patientId: string;
   lang: Lang;
-  /** A closed settlement also changes the page around it, e.g. its waiver buttons (QA 2026-11-01, X3 NEW-5). */
   onChanged?: () => void;
 }) {
   const canView = useCan("invoices.view");
@@ -563,7 +550,6 @@ export function PatientTerminationSettlements({
   );
 }
 
-/** Order page banner for orders stopped by a framework-contract termination. */
 export function OrderTerminationBanner({
   orderId,
   patientId,
@@ -573,7 +559,6 @@ export function OrderTerminationBanner({
   orderId: string;
   patientId: string | null;
   lang: Lang;
-  /** The order was cancelled by hand, no contract was terminated (doc 7). */
   cancelledByHand?: boolean;
 }) {
   const tx = txFor(lang);
@@ -591,7 +576,6 @@ export function OrderTerminationBanner({
         if (active) setSettlement(row);
       })
       .catch(() => {
-        // 404 = no settlement stored; the banner still explains the stop.
       });
     return () => {
       active = false;

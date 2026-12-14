@@ -69,7 +69,6 @@ export function valueSummary(
 ): string {
   const { operator, value } = predicate;
   if (!operatorTakesValue(operator)) return "";
-  // Dates read DD.MM.YYYY everywhere, also on the filter chip (QA 2026-10-31).
   const shownDate = (day: string) => (fieldType === "date" ? formatAppDate(day) || day : day);
   if (operator === "between") {
     const range = (value ?? {}) as { from?: string; to?: string };
@@ -121,12 +120,6 @@ export type FilterBuilderTranslations = {
   operatorLabels?: FilterOperatorLabels;
 };
 
-/**
- * The group a field belongs to, as the field picker shows it: the table's
- * translated group name (the same names as the columns menu). A group key
- * without a name ("identity", "audit") is left out instead of being printed
- * raw (QA 2026-10-11, N-17 for every table).
- */
 export function filterColumnGroupLabel(
   group: string | undefined,
   groupLabels?: Readonly<Record<string, string>>,
@@ -143,7 +136,6 @@ export type FilterBuilderProps<T> = {
   filters: readonly FilterPredicate[];
   onChange: (next: FilterPredicate[]) => void;
   translations?: FilterBuilderTranslations;
-  /** Translated names of the column groups (`ColumnDef.group` → name). */
   groupLabels?: Readonly<Record<string, string>>;
   className?: string;
 };
@@ -489,10 +481,6 @@ function FilterChip<T>({
   );
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   valueSummary,
 };

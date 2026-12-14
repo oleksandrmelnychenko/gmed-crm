@@ -142,7 +142,6 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     let sales_id = seed_user(&ctx.pool, &tag, "sales").await;
     let patient_a = seed_patient(&ctx.pool, ctx.admin_id, &tag, "A").await;
     let patient_b = seed_patient(&ctx.pool, ctx.admin_id, &tag, "B").await;
-    // Keep aggregate assertions independent of the migrated EUR demo ledger.
     let order_id = seed_order(&ctx.pool, patient_a, ctx.admin_id, &tag, "GBP").await;
 
     let invoice_id = seed_invoice(
@@ -253,8 +252,6 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     .await
     .unwrap();
 
-    // Only an approved invoice is a debt to the supplier; one still in review
-    // is listed apart (owner 2026-12-09, QA T5-39).
     for (number, status, gross) in [
         ("PAYABLE", "approved", 25_i64),
         ("IN-REVIEW", "received", 40_i64),
@@ -344,8 +341,6 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
         .unwrap();
     }
 
-    // A credit transfer of 30 from one invoice to another moves no money:
-    // its refund and payment legs are neither receipts nor payouts.
     for (entry_kind, gross) in [("invoice_refund", -30_i64), ("invoice_payment", 30_i64)] {
         sqlx::query(
             r#"INSERT INTO accounting_entries (
@@ -378,7 +373,6 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     assert_eq!(status, StatusCode::OK, "position: {result:?}");
     assert_eq!(result["summary"]["patient_receivables_calculated"], "45");
     assert_eq!(result["summary"]["patient_credits"], "12");
-    // The 40 in review is neither «Долг поставщикам» nor part of the position.
     assert_eq!(result["summary"]["provider_payables"], "25");
     assert_eq!(result["summary"]["provider_in_review"], "40");
     assert_eq!(result["summary"]["expected_provider_costs"], "15");
@@ -390,7 +384,6 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     assert_eq!(result["summary"]["cash_outflow"], "50");
     assert_eq!(result["summary"]["net_cash_flow"], "50");
     assert_eq!(result["summary"]["non_cash_offsets"], "30");
-    // The paid advance is no open request.
     assert_eq!(result["summary"]["open_advance_requests"], "0");
     assert!(
         result["cash_movements"]

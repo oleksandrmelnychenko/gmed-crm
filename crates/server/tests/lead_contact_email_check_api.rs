@@ -1,6 +1,3 @@
-//! `POST /leads/{id}/contact-email-check` (DEV QA V-A6, owner 2026-10-26):
-//! the wizard warns when a contact's e-mail is the login of another person.
-//! Synthetic data only, in disposable databases.
 use crate::support;
 
 use axum::{
@@ -59,7 +56,6 @@ async fn user(pool: &PgPool, name: &str, role: &str, email: &str) -> Uuid {
     .unwrap()
 }
 
-/// A patient record with its own login.
 async fn patient_with_login(pool: &PgPool, actor: Uuid, number: &str, login: Uuid) -> Uuid {
     let patient: Uuid = sqlx::query_scalar(
         "INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
@@ -82,7 +78,6 @@ async fn patient_with_login(pool: &PgPool, actor: Uuid, number: &str, login: Uui
     patient
 }
 
-/// A minor's request with one parent contact and the lead's own login.
 async fn lead_with_contact(
     pool: &PgPool,
     actor: Uuid,
@@ -125,8 +120,6 @@ async fn another_patients_login_names_the_patient_only_to_a_caller_with_access()
     )
     .await;
 
-    // Typed with other case and surrounding spaces: the login compares the
-    // normalised address.
     let typed = format!("  {}  ", login_email.to_uppercase());
     let (status, body) = check(
         &suite.app,
@@ -142,7 +135,6 @@ async fn another_patients_login_names_the_patient_only_to_a_caller_with_access()
     assert_eq!(owner["patient_number"], json!(number));
     assert_eq!(owner["display_name"], "Olga Beispiel");
 
-    // A patient manager not assigned to the patient learns only the kind.
     let (status, body) = check(
         &suite.app,
         lead,
@@ -157,7 +149,6 @@ async fn another_patients_login_names_the_patient_only_to_a_caller_with_access()
                 "lead_id": null, "display_name": null })
     );
 
-    // The contact linked to that patient record is that person: no warning.
     let (_, body) = check(
         &suite.app,
         lead,
@@ -211,8 +202,6 @@ async fn the_contacts_own_guardian_login_and_the_leads_own_login_are_not_reporte
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["login_owner"], Value::Null, "{body}");
 
-    // The same address typed for another contact is somebody else's login:
-    // a parent's login for a request, reported as a lead login by its name.
     let (_, body) = check(
         &suite.app,
         lead,
@@ -224,10 +213,8 @@ async fn the_contacts_own_guardian_login_and_the_leads_own_login_are_not_reporte
     assert_eq!(body["login_owner"]["display_name"], "Anna Muster");
     assert_eq!(body["login_owner"]["patient_number"], Value::Null);
 
-    // The lead's own address against the lead's own login: no warning.
     let (_, body) = check(&suite.app, lead, &token, json!({ "email": own_email })).await;
     assert_eq!(body["login_owner"], Value::Null, "{body}");
-    // ... but typed for a contact it is the lead's login.
     let (_, body) = check(
         &suite.app,
         lead,

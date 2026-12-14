@@ -176,11 +176,6 @@ async fn patient_workflow_starts_empty_while_order_workflow_uses_phase_templates
     }));
 }
 
-/// The order checklist is the order pipeline: the concierge and the
-/// interpreter team lead read only their projection of an order and the
-/// interpreter reads no order, so every order checklist read and write answers
-/// 403 for them even when they are assigned to the patient (RBAC matrix,
-/// `/orders`); the patient manager and the CEO keep it.
 #[tokio::test]
 async fn order_checklist_is_closed_to_order_projection_readers() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -405,7 +400,6 @@ async fn completing_workflow_item_closes_task_and_writes_patient_timeline_event(
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(task_body["status"], "completed");
-    // The task history records the completion with its cause.
     let history: Vec<Value> = sqlx::query_scalar(
         r#"SELECT payload FROM concierge_operational_task_events
            WHERE task_id = $1::uuid AND event_type = 'status_changed'"#,
@@ -463,9 +457,6 @@ async fn completing_linked_task_updates_workflow_item_state() {
     let task_id = created_item["task_id"].as_str().unwrap();
     let item_id = created_item["id"].as_str().unwrap().to_string();
 
-    // The legacy status path follows the work-center rules: every change
-    // carries the optimistic-lock token and an open task is started before
-    // it is completed.
     let mut task = load_work_center_task(&app, &pm_bearer, task_id).await;
     for next_status in ["in_progress", "completed"] {
         let (status, body) = json_request(
@@ -561,14 +552,12 @@ async fn completing_linked_task_in_work_center_completes_order_checklist_item() 
         .collect();
     assert_eq!(linked.len(), 2, "{checklist}");
 
-    // Status endpoint: the work-center board and the patient-card task dialog.
     let (first_item_id, first_task_id) = &linked[0];
     let task = load_work_center_task(&app, &pm_bearer, first_task_id).await;
     let task = set_work_center_task_status(&app, &pm_bearer, &task, "in_progress").await;
     let task = set_work_center_task_status(&app, &pm_bearer, &task, "completed").await;
     assert_eq!(task["status"], "completed");
 
-    // Edit endpoint: the task edit dialog with a changed status.
     let (second_item_id, second_task_id) = &linked[1];
     let task = load_work_center_task(&app, &pm_bearer, second_task_id).await;
     let task = set_work_center_task_status(&app, &pm_bearer, &task, "in_progress").await;
@@ -654,7 +643,6 @@ async fn checklist_task_cannot_be_deleted_and_not_required_closes_item_until_reo
     let initial_open = checklist["open_count"].as_u64().unwrap();
     let (item_id, task_id) = first_open_linked_item(&checklist, "order_discovery");
 
-    // The work center knows the task backs a checklist item of this order.
     let task = load_work_center_task(&app, &pm_bearer, &task_id).await;
     assert_eq!(task["order_id"], json!(order_id), "{task}");
     assert_eq!(task["workflow_checklist_item_id"], json!(item_id), "{task}");
@@ -692,8 +680,6 @@ async fn checklist_task_cannot_be_deleted_and_not_required_closes_item_until_reo
     assert_eq!(checklist["not_required_count"], 1);
     assert_eq!(checklist["completed_count"], 0);
 
-    // A "not required" item is not completed on top: that would complete its
-    // cancelled task.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -708,7 +694,6 @@ async fn checklist_task_cannot_be_deleted_and_not_required_closes_item_until_reo
     assert_eq!(item["not_required"], true, "{item}");
     assert_eq!(item["linked_task_status"], "cancelled", "{item}");
 
-    // Reopening brings the item and its task back.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -727,7 +712,6 @@ async fn checklist_task_cannot_be_deleted_and_not_required_closes_item_until_reo
     assert_eq!(item["linked_task_status"], "open", "{item}");
     assert_eq!(checklist["open_count"].as_u64().unwrap(), initial_open);
 
-    // A completed item is neither turned into "not required" nor reopened here.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -857,7 +841,6 @@ async fn passing_a_stage_resolves_its_open_items_as_not_required() {
     let done_task = load_work_center_task(&app, &pm_bearer, &done_task_id).await;
     assert_eq!(done_task["status"], "completed");
 
-    // Reopening a passed stage's item brings its task back for real work.
     let passed_item_id = checklist["items"]
         .as_array()
         .unwrap()
@@ -893,7 +876,6 @@ async fn items_of_passed_stages_created_on_first_view_are_not_required_without_t
     let patient_id = create_patient(&app, &pm_bearer, &tag).await;
     let order_id = create_order(&app, &pm_bearer, patient_id).await;
 
-    // An order that reached a later stage before its checklist was seeded.
     sqlx::query("DELETE FROM workflow_checklist_items WHERE order_id = $1")
         .bind(order_id)
         .execute(&pool)
@@ -930,9 +912,6 @@ async fn items_of_passed_stages_created_on_first_view_are_not_required_without_t
     assert_eq!(checklist["not_required_count"], 2);
 }
 
-/// QA 2026-11-13, D-09: an order checklist item is internal work. The
-/// patient's or a parent's portal account is assigned to the patient but
-/// owns no item; billing owns billing items without an assignment.
 #[tokio::test]
 async fn checklist_items_are_owned_by_staff_and_billing_only() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -987,9 +966,6 @@ async fn checklist_items_are_owned_by_staff_and_billing_only() {
     assert_eq!(owner, (Some(billing_id), "billing".to_string()));
 }
 
-// The limit of a checklist item is 255 characters, not bytes: a Cyrillic
-// text of 200 characters (400 bytes) is taken, 256 characters are not
-// (QA T2-13).
 #[tokio::test]
 async fn checklist_item_text_is_limited_by_characters_not_bytes() {
     let Some((app, pool, _admin_id)) = test_context().await else {

@@ -50,7 +50,6 @@ describe("document versions (fix-98)", () => {
     expect(signatureStateChip({ id: "scan", signature_state: null }, "ru")).toBeNull();
     expect(previousVersionChip(signedV2, "ru").label).toBe("Подписан 01.11.2026");
     expect(previousVersionChip(draftV1, "ru").label).toBe("Заменён");
-    // Every earlier unsigned version is replaced, whatever its stored status (QA verify2 C S3-1).
     expect(previousVersionChip({ ...draftV1, status: "draft" }, "ru").label).toBe("Заменён");
     expect(previousVersionChip({ ...draftV1, status: "active" }, "de").label).toBe("Ersetzt");
   });
@@ -131,9 +130,7 @@ describe("document versions (fix-98)", () => {
     expect(html).toContain("Подписан 01.11.2026");
     expect(html).toContain('data-testid="version-replaced-v1"');
     expect(html).toContain('aria-expanded="true"');
-    // The action belongs to the current version only.
     expect(html.match(/document-row-change-consents/g)).toHaveLength(1);
-    // Counted per document, not per version.
     expect(html).toMatch(/1\s*(документ|Dokument)/);
   });
 });

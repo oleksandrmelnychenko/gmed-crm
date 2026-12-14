@@ -19,7 +19,6 @@ function groupKey(name: string) {
   return name.trim().toLocaleLowerCase();
 }
 
-/** The longest name usually carries both spellings («GOT (ASAT)»). */
 export function defaultLabMergeTarget(names: readonly string[]): string {
   return names.reduce(
     (best, name) => (name.trim().length > best.trim().length ? name : best),
@@ -27,11 +26,6 @@ export function defaultLabMergeTarget(names: readonly string[]): string {
   );
 }
 
-/**
- * Puts several names of one lab test under one name (owner 2026-12-13: GOT
- * and GOT (ASAT), PSA twice): their values then show in one row, by date and
- * with their files.
- */
 export function PatientLabMergeSheet({
   patientId,
   groups,
@@ -61,34 +55,42 @@ export function PatientLabMergeSheet({
     setError("");
   }, [open]);
 
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const groupsByKey = useMemo(() => {
+    const map = new Map<string, PatientLabMergeGroup>();
+    for (const group of groups) {
+      const key = groupKey(group.name);
+      if (!map.has(key)) map.set(key, group);
+    }
+    return map;
+  }, [groups]);
   const selectedNames = useMemo(
     () =>
       selected
-        .map((key) => groups.find((group) => groupKey(group.name) === key)?.name)
+        .map((key) => groupsByKey.get(key)?.name)
         .filter((name): name is string => Boolean(name)),
-    [groups, selected],
+    [groupsByKey, selected],
   );
   const visibleGroups = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     if (!query) return groups;
     return groups.filter(
       (group) =>
-        selected.includes(groupKey(group.name)) ||
+        selectedSet.has(groupKey(group.name)) ||
         group.name.toLocaleLowerCase().includes(query),
     );
-  }, [groups, search, selected]);
-  // Values in different units stay as recorded; the dialog names the mix.
+  }, [groups, search, selectedSet]);
   const selectedUnits = useMemo(() => {
     const units = new Set<string>();
     for (const key of selected) {
-      const group = groups.find((item) => groupKey(item.name) === key);
+      const group = groupsByKey.get(key);
       for (const row of group?.rows ?? []) {
         const unit = row.unit?.trim();
         if (unit) units.add(unit);
       }
     }
     return [...units];
-  }, [groups, selected]);
+  }, [groupsByKey, selected]);
   const effectiveTarget =
     target && selectedNames.includes(target) ? target : defaultLabMergeTarget(selectedNames);
 
@@ -177,7 +179,7 @@ export function PatientLabMergeSheet({
       >
         {visibleGroups.map((group) => {
           const latest = group.rows[0];
-          const checked = selected.includes(groupKey(group.name));
+          const checked = selectedSet.has(groupKey(group.name));
           return (
             <label
               key={groupKey(group.name)}

@@ -22,10 +22,6 @@ export type BindingFieldDef = {
 
 export type DocumentBindingForm = Record<string, string>;
 
-/**
- * Binding of the due-diligence form that holds the uploaded proofs of the
- * origin of assets, as JSON text (the form keeps string values only).
- */
 export const ASSET_ORIGIN_EVIDENCE_BINDING_KEY = "assetOriginEvidence";
 
 export type PatientPartyBindingSource = {
@@ -66,7 +62,6 @@ export function patientPartyBindingDefaults(
   );
 }
 
-/** A relation of the patient as `GET /patients/{id}/relations` lists it. */
 export type DocumentRelationSource = {
   related_name?: string | null;
   related_display_name?: string | null;
@@ -81,7 +76,6 @@ export type DocumentRelationSource = {
   created_at?: string | null;
 };
 
-/** "Internat St. Gallen, Musterweg 1, 10115 Berlin" from the parts that are filled in. */
 function addressText(source: {
   address_supplement?: string | null;
   address_street?: string | null;
@@ -100,11 +94,6 @@ function onlyFilled(values: DocumentBindingForm): DocumentBindingForm {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value));
 }
 
-/**
- * The Kostenübernehmer of the Kostenübernahmeerklärung starts as the
- * patient's default paying relation — a person or an organisation (QA
- * 2026-10-12 B3-09). The server falls back to the same payer.
- */
 export function defaultPayerBindings(
   relations: readonly DocumentRelationSource[] | null | undefined,
 ): DocumentBindingForm {
@@ -121,13 +110,6 @@ export function defaultPayerBindings(
   });
 }
 
-/**
- * The payer fields when the order of a Kostenübernahmeerklärung changes:
- * with an order the default payer the user left unchanged gives way, so the
- * server takes the order's (or its invoice's) payer and falls back to the
- * default payer itself; without an order the default payer fills the empty
- * fields again (QA 2026-10-12 B3-09).
- */
 export function payerBindingsForOrder(
   bindings: DocumentBindingForm,
   orderId: string,
@@ -146,12 +128,6 @@ export function payerBindingsForOrder(
   return next;
 }
 
-/**
- * The child's consent form starts with the child (the patient) and the
- * parents or the guardian from the relations, in the order they were
- * recorded — as the server fills the PDF (QA 2026-10-12 B3-06: the parent's
- * address printed "Adresse: ____").
- */
 export function childConsentBindingDefaults(
   templateId: string,
   child: {
@@ -212,9 +188,7 @@ const FIXED_LEGAL_TEMPLATE_IDS = new Set([
   "privacy_consents",
   "enhanced_due_diligence",
   "gwg_identification",
-  // The lead's patient form: filled by the server from the sent request.
   "lead_self_disclosure",
-  // The payer's signature package (phase 3b): no free-form overrides.
   "payer_self_disclosure",
   "patient_payer_statement",
   "payer_cost_estimate",
@@ -238,7 +212,6 @@ const DESIGNED_AGENCY_TEMPLATE_IDS = new Set([
   "consent_data_release_single",
 ]);
 
-/** Templates the server generates only for a lead (it marks them `lead_only`). */
 const LEAD_ONLY_TEMPLATE_IDS = new Set([
   "gwg_identification",
   "lead_self_disclosure",
@@ -247,22 +220,12 @@ const LEAD_ONLY_TEMPLATE_IDS = new Set([
   "payer_cost_estimate",
 ]);
 
-/**
- * Whether a template is generated only for a lead: the patient dialogs never
- * offer it, the server would refuse it (QA 2026-10-11 B-19).
- */
 export function isLeadOnlyDocumentTemplate(template: { id: string; lead_only?: boolean }) {
   return template.lead_only === true || LEAD_ONLY_TEMPLATE_IDS.has(template.id);
 }
 
-/**
- * The Einverständniserklärung for a child (two custodians, sole custody): a
- * parent signs for a minor, so the forms are offered only for a patient under
- * 18; the server refuses them for an adult (QA 2026-10-12 B2-05).
- */
 const MINOR_ONLY_TEMPLATE_IDS = new Set(["consent_data_release_child", "consent_data_release_single"]);
 
-/** Whether the patient born on `birthDate` is 18 or older on `todayKey` (YYYY-MM-DD, Berlin). */
 export function isAdultOn(birthDate: string | null | undefined, todayKey: string): boolean {
   const birth = /^(\d{4})-(\d{2})-(\d{2})/.exec(birthDate ?? "");
   const today = /^(\d{4})-(\d{2})-(\d{2})/.exec(todayKey);
@@ -271,19 +234,12 @@ export function isAdultOn(birthDate: string | null | undefined, todayKey: string
   return eighteenth <= `${today[1]}-${today[2]}-${today[3]}`;
 }
 
-/**
- * The adult forms the server refuses for a minor (`minor_consent_form_required`):
- * for a child the parents declare on the child's form, which also carries the
- * Schweigepflichtsentbindung (QA 2026-10-12 B3-06).
- */
 const ADULT_ONLY_TEMPLATE_IDS = new Set(["privacy_consents", "confidentiality_release"]);
 
-/** Whether the patient born on `birthDate` is known to be under 18 on `todayKey`. */
 function isKnownMinorOn(birthDate: string | null | undefined, todayKey: string): boolean {
   return /^\d{4}-\d{2}-\d{2}/.test(birthDate ?? "") && !isAdultOn(birthDate, todayKey);
 }
 
-/** Whether the template may be generated for a patient born on `birthDate`. */
 export function isTemplateForPatientAge(
   templateId: string,
   birthDate: string | null | undefined,
@@ -298,11 +254,6 @@ export function isFixedLegalDocumentTemplate(templateId: string) {
   return FIXED_LEGAL_TEMPLATE_IDS.has(templateId);
 }
 
-/**
- * An imported agency template (`agency_template:<id>`, documents page →
- * "Импорт шаблона"): the server fills its text and prints it on the
- * letterhead, so the dialogs offer no free-text fields for it.
- */
 export function isImportedAgencyTemplateId(templateId?: string | null) {
   return (templateId?.trim() ?? "").startsWith("agency_template:");
 }
@@ -314,11 +265,6 @@ export function isDesignedAgencyDocumentTemplate(templateId: string) {
   );
 }
 
-/**
- * Templates whose service lines come from the selected order and its quote.
- * The preliminary cost calculation (`cost_estimate`) is not one of them: it
- * lists medical services only, never the agency's order lines.
- */
 export function documentTemplateUsesOrderServices(templateId: string, orderId?: string | null) {
   return Boolean(orderId) && (templateId === "single_order" || templateId === "order_cost_estimate");
 }
@@ -381,20 +327,12 @@ export const ENHANCED_DUE_DILIGENCE_BINDING_FIELDS: BindingFieldDef[] = [
   { key: "reviewDate", label: "Prüfdatum", labelRu: "Дата проверки", kind: "date" },
 ];
 
-/**
- * Risk tiers whose check the owner's rule requires (2026-10-07: a black-list
- * country or a confirmed sanctions hit). Only for them the higher risk is the
- * finding of the internal risk analysis; a high-risk country, a PEP or a
- * voluntary check ("Einzelfallprüfung") is the individual review's.
- */
 export function enhancedDueDiligenceTierRequiresCheck(tier: string | null | undefined): boolean {
   return tier === "blacklist" || tier === "sanctions";
 }
 
 export function enhancedDueDiligenceBindingDefaults(): DocumentBindingForm {
   return {
-    // Ticked with a required risk tier only (QA 2026-10-11), see
-    // `enhancedDueDiligenceTierRequiresCheck`.
     internalRiskAnalysis: "false",
     individualReview: "false",
     pepContractPartner: "false",
@@ -460,8 +398,6 @@ export function validateEnhancedDueDiligenceBindings(
     }
   };
   const riskTier = bindings.riskTier?.trim();
-  // Owner rule 2026-10-07: a confirmed sanctions match, or a check staff
-  // carry out without any trigger, are tiers of their own.
   if (!["pep", "high_risk", "blacklist", "sanctions", "individual"].includes(riskTier ?? "")) {
     missing.push(labels.get("riskTier") ?? "Risikostufe");
   }
@@ -514,7 +450,6 @@ export function formatEnhancedDueDiligenceError(
   return message;
 }
 
-/** Server refusals for a preliminary cost calculation without medical services. */
 export function formatCostEstimateGenerationError(
   error: unknown,
   lang: "de" | "ru",
@@ -533,12 +468,6 @@ export function formatCostEstimateGenerationError(
   return null;
 }
 
-/**
- * The server's refusals of `POST /documents/generate` (crates/server/src/
- * routes/documents.rs `generate_document` and its helpers), in the user's
- * language. A stable error code wins over the message (`lead_document_only`
- * and the other codes of the lead's documents).
- */
 const DOCUMENT_GENERATION_ERRORS: Array<{
   match: string[];
   ru: string;
@@ -550,7 +479,6 @@ const DOCUMENT_GENERATION_ERRORS: Array<{
     de: "Dieses Dokument wird nur für eine Anfrage erstellt, nicht für einen Patienten.",
   },
   {
-    // A minor's paying parent is the contracting party (owner decision 2026-10-19).
     match: ["payer_is_representative", "pays as the contracting party", "identified on their representative sheet"],
     ru: "Платит родитель / законный представитель ребёнка — он сторона договора: документы третьего плательщика для него не создаются.",
     de: "Ein Elternteil / gesetzlicher Vertreter des Kindes zahlt als Vertragspartei: Unterlagen für einen dritten Zahler werden nicht erstellt.",
@@ -671,7 +599,6 @@ const DOCUMENT_GENERATION_ERRORS: Array<{
     de: "Die neue Version muss Patient, Auftrag, Termin und Vorlage des Dokuments beibehalten.",
   },
   {
-    // QA 2026-10-12 B2-05: the child forms are signed by the parents of a minor.
     match: ["child_consent_for_adult", "generated only for a minor patient"],
     ru: "Согласие для ребёнка оформляется только для несовершеннолетнего пациента. Для взрослого выберите «Einverständniserklärung zur Datenübermittlung».",
     de: "Die Einverständniserklärung für ein Kind wird nur für minderjährige Patienten erstellt. Für Erwachsene wählen Sie „Einverständniserklärung zur Datenübermittlung“.",
@@ -719,11 +646,6 @@ const ALREADY_LOCALIZED_ERROR_CODES = new Set([
   "aborted",
 ]);
 
-/**
- * A refusal of document generation in the user's language (QA 2026-10-11
- * B-19): the cost estimate and AML messages, then the known refusals, else
- * a localized fallback that keeps the server's text for support.
- */
 export function formatDocumentGenerationError(
   error: unknown,
   lang: "de" | "ru",
@@ -733,7 +655,6 @@ export function formatDocumentGenerationError(
     error && typeof error === "object" && "code" in error && typeof error.code === "string"
       ? error.code
       : "";
-  // Messages the API client already put into the user's language.
   if (ALREADY_LOCALIZED_ERROR_CODES.has(code) && message) return message;
   const costEstimate = formatCostEstimateGenerationError(error, lang);
   if (costEstimate) return costEstimate;
@@ -773,8 +694,6 @@ const PAYER_SIGNATURE_BINDING_FIELDS: BindingFieldDef[] = [
   { key: "payer_sign_date", label: "Zahler/in Unterzeichnungsdatum", labelRu: "Дата подписи плательщика", kind: "date" },
 ];
 
-// Manual "binding socket" fields per generated template id. Field keys match
-// the backend `bindings` field names; `*_text` keys are parsed into arrays.
 export const DOCUMENT_BINDING_FIELDS: Record<string, BindingFieldDef[]> = {
   enhanced_due_diligence: ENHANCED_DUE_DILIGENCE_BINDING_FIELDS,
   framework_contract: [
@@ -929,8 +848,6 @@ export const DOCUMENT_BINDING_FIELDS: Record<string, BindingFieldDef[]> = {
       kind: "date",
     },
   ],
-  // The consent options (core consents, channels) are no staff bindings: the form ticks only
-  // what the person chose in the cabinet, else it prints empty boxes (2026-10-11/12).
   privacy_consents: [
     {
       key: "extra_release_recipients",
@@ -1001,7 +918,7 @@ export function parseBindingServiceLines(text: string, templateId: string): Bind
       const parsed: unknown = JSON.parse(text);
       if (Array.isArray(parsed)) return parsed.filter((line): line is BindingServiceLine =>
         !!line && typeof line === "object" && typeof line.description === "string");
-    } catch { /* Older bindings use one pipe-separated service per line. */ }
+    } catch { void 0; }
   }
   const isCostEstimate = templateId === "cost_estimate";
   return text

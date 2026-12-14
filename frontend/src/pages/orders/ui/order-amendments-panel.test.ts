@@ -86,7 +86,6 @@ describe("amendmentsNeedAttention", () => {
 
   it("asks for attention while an amendment waits for a decision or for billing", () => {
     expect(amendmentsNeedAttention([...decided, pending], "billing-1", true)).toBe(true);
-    // The requester can still withdraw their own proposal.
     expect(amendmentsNeedAttention([pending], "pm-1", true)).toBe(true);
     expect(amendmentsNeedAttention([...decided, unbilled], "billing-1", true)).toBe(true);
   });
@@ -110,7 +109,6 @@ describe("parseAmendmentDelta", () => {
     expect(parseAmendmentDelta("150")).toBe("150");
     expect(parseAmendmentDelta(" 150,5 ")).toBe("150.5");
     expect(parseAmendmentDelta("0.01")).toBe("0.01");
-    // German thousands dots (owner 2026-11-11).
     expect(parseAmendmentDelta("1.234,56")).toBe("1234.56");
     expect(parseAmendmentDelta("1.500")).toBe("1500");
   });

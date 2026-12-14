@@ -1,6 +1,5 @@
 import { formatAppDate, formatAppDateTime, formatAppTime } from "./app-time-zone";
 
-/** Display a Berlin timestamp compactly; a calendar date has no clock. */
 export function formatPortalTimestamp(value?: string | null): string {
   return formatAppDateTime(value).replace(" ", " · ");
 }

@@ -66,10 +66,6 @@ pub fn check_access(ctx: &AccessContext) -> AccessDecision {
     let sensitivity_allowed = match role {
         Role::Ceo => true,
 
-        // Owner decision 2026-10-11: the CEO assistant reads everything the
-        // CEO reads — identity scans, medical and internal documents,
-        // financial and service data — whether or not it was released. It
-        // writes nothing: every mutation route leaves the role out.
         Role::CeoAssistant => true,
 
         Role::PatientManager => true,
@@ -110,9 +106,6 @@ pub fn check_access(ctx: &AccessContext) -> AccessDecision {
             DataSensitivity::Service => false,
         },
 
-        // Sales uploads and corrects the identity scans of a lead and of a
-        // minor's parents, so it opens them too (owner 2026-10-24); medical,
-        // financial and internal data stay closed.
         Role::Sales => match data_sensitivity {
             DataSensitivity::General => true,
             DataSensitivity::PatientIdentity => true,
@@ -586,8 +579,6 @@ mod tests {
     }
 
     #[test]
-    /// Owner decision 2026-10-11: the CEO assistant reads everything, released
-    /// or not, without an assignment (read-only; writes are refused by role).
     fn rbac_matrix_ceo_assistant_reads_everything_independent_of_assignment() {
         for assigned in [false, true] {
             for sens in ALL_SENSITIVITIES {

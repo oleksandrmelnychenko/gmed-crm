@@ -12,7 +12,6 @@ export function PatientClinicalDocumentActions({
   patientId: string;
   lang: "ru" | "de";
   canViewClinical: boolean;
-  /** Only roles the server admits to the clinical import (CEO) see "Scan and recognise". */
   canImportDocuments: boolean;
   importAttentionCount: number;
   onScan: () => void;

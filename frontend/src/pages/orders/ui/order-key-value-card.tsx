@@ -4,10 +4,6 @@ import type { LucideIcon } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { cn } from "@/lib/utils";
 
-/**
- * A section card in the patient card's style («Личные данные», «Контакты»):
- * icon, title and marker in a header row, then full-width label/value rows.
- */
 export function OrderKeyValueCard({
   icon,
   title,
@@ -39,7 +35,6 @@ export function OrderKeyValueCard({
   );
 }
 
-/** One row: the label in muted text on the left, the value at a fixed column. */
 export function OrderKeyValueRow({
   label,
   children,

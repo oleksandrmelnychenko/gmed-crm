@@ -14,12 +14,6 @@ type Bilingual = (ru: string, de: string) => string;
 const inputClass =
   "h-8 rounded-md border border-border bg-field px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40";
 
-/**
- * The yes/no questions of a specialization's anamnesis template. The
- * follow-ups of a question — its fields and the sub-questions below it —
- * unfold once it is answered the way its template line names ("ja" unless
- * the line says `if nein`); until then they stay folded.
- */
 export function SpecializationChecklistForm({
   checklist,
   tx,
@@ -54,6 +48,7 @@ export function SpecializationChecklistForm({
           );
         }
         const open = checklistUnfolded(item, answer);
+        const selectedOptions = new Set(answer.options ?? []);
         return (
           <div
             key={item.index}
@@ -78,7 +73,6 @@ export function SpecializationChecklistForm({
                         compact && "h-7 rounded text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                         compact && answer.value === value && "bg-card text-foreground shadow-sm",
                       )}
-                      // A second click withdraws the answer.
                       onClick={() => patch(item, (current) => ({ ...current, value: current.value === value ? null : value }))}
                     >
                       {value === "ja" ? tx("Да", "Ja") : tx("Нет", "Nein")}
@@ -90,7 +84,7 @@ export function SpecializationChecklistForm({
             {open && (item.options.length > 0 || item.fields.length > 0) ? (
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
                 {item.options.map((option) => {
-                  const checked = (answer.options ?? []).includes(option);
+                  const checked = selectedOptions.has(option);
                   return (
                     <label key={option} className="inline-flex items-center gap-1.5 text-xs text-foreground">
                       <input

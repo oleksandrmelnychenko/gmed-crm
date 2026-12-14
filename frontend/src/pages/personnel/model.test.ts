@@ -81,7 +81,6 @@ describe("months", () => {
   });
 
   it("defaults the completeness range to the last six months in Berlin time", () => {
-    // 31.12.2026 23:30 UTC is already January in Berlin.
     expect(defaultMonthRange(Date.UTC(2026, 11, 31, 23, 30))).toEqual({ from: "2026-08", to: "2027-01" });
   });
 });

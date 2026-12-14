@@ -11,31 +11,17 @@ import { PaperSignatureSection } from "./paper-signature-section";
 
 type Props = {
   documentId: string;
-  /** File name or title of the document, shown in the dialog. */
   title: string;
   lang: "de" | "ru";
   disabled?: boolean;
-  /** Button text; defaults to "Подтвердить подпись" / "Unterschrift bestätigen". */
   label?: string;
   size?: "xs" | "sm";
-  /** A screen-specific text for a refusal (e.g. the payer gate of a lead); `null` falls back. */
   errorText?: (error: unknown) => string | null;
-  /** Runs after the scan was stored as the signed version (a new document version). */
   onDone?: (result: { documentId: string; replacedDocumentId: string; signedAt: string }) => void;
-  /**
-   * A way to what blocks the refusal (DEV 2026-10-27: «Укажите источник
-   * средств» named the gap but not where to fill it); closes the dialog.
-   */
   errorAction?: (error: unknown) => { label: string; onClick: () => void } | null;
-  /** A consent form with the person's choice: the dialog says when that choice changed. */
   consentChoiceForm?: boolean;
 };
 
-/**
- * «The choice changed since this form was made», the same refusal the e-sign dialog
- * shows: on paper the signature is still possible, but the sheet would carry the old
- * choice (QA 2026-10-31, D-13: the row and the paper dialog stayed silent).
- */
 export function ConsentChoiceChangedNote({ documentId, lang, className }: { documentId: string; lang: "de" | "ru"; className?: string }) {
   const [changed, setChanged] = useState(false);
   useEffect(() => {
@@ -53,14 +39,6 @@ export function ConsentChoiceChangedNote({ documentId, lang, className }: { docu
   );
 }
 
-/**
- * Confirms a signature given on paper: staff upload the scan of the signed
- * copy and attest that they compared it ("Подписано на бумаге"). Owner
- * decisions 2026-10-11: a generated consent, confidentiality release,
- * framework contract, enhanced due diligence form, cost coverage declaration
- * or patient form becomes "signed" only with this proof or a QES, never by
- * one click (`model/signature-proof.ts`).
- */
 export function PaperSignatureConfirmButton({
   documentId,
   title,

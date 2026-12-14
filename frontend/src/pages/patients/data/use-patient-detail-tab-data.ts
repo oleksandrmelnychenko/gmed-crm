@@ -256,7 +256,6 @@ export function usePatientDetailTabData({
             ] = canViewCareHistory
               ? await Promise.all([
                   apiFetch<OrderItem[]>(`/patients/${id}/orders`, { signal }).catch(() => []),
-                  // Billing reads the care history without the calendar.
                   canViewAppointments
                     ? apiFetch<AppointmentItem[]>(`/patients/${id}/appointments`, { signal }).catch(() => [])
                     : Promise.resolve([]),

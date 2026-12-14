@@ -31,7 +31,6 @@ describe("portal missing-document notice", () => {
   });
 
   it("counts only what the patient can provide in the portal (global QA 2026-11-10)", () => {
-    // Passport uploaded, consent not signed yet: nothing of the patient's is missing.
     expect(
       portalRequiredDocumentProgress({
         required_documents: [
@@ -46,7 +45,6 @@ describe("portal missing-document notice", () => {
       ownMissing: [],
       consentsMissing: [{ key: "consent_form", label: "Форма согласия" }],
     });
-    // Before the passport upload it is the one missing document.
     expect(
       portalRequiredDocumentProgress({
         required_documents: [

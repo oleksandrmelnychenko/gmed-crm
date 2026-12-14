@@ -37,10 +37,7 @@ export const VISIBILITY_OPTIONS: DocumentVisibility[] = [
 const ORDER_CONTEXT_REQUIRED_TEMPLATE_IDS = new Set([
   "single_order",
   "order_cost_estimate",
-  // The payer's copy of the order's cost estimate (phase 3b).
   "payer_cost_estimate",
-  // The Kostenübernahmeerklärung covers one Einzelauftrag; without an order
-  // it was saved blank (QA 2026-11-11 L9).
   "cost_coverage_declaration",
 ]);
 
@@ -66,7 +63,6 @@ const APPOINTMENT_CONTEXT_SUPPORTED_TEMPLATE_IDS = new Set([
   "appointment_confirmation",
 ]);
 
-/** Label of a document status (draft / active / archived), shared by every document list. */
 export function formatDocumentStatusLabel(
   status: string,
   tr: Translations,
@@ -83,14 +79,6 @@ export function formatDocumentStatusLabel(
   }
 }
 
-/**
- * Label of a document visibility level, shared by every document list.
- * `patient_visible` alone shows nothing in the portal — only an active
- * portal release does — so it reads "ready for release" until a release
- * exists (QA 2026-10-11 B-13). A draft is never released (the server refuses
- * it), so a draft meant for the patient only reads "for the patient"
- * (QA 2026-11-30 D-2).
- */
 export function formatVisibilityLabel(
   visibility: string,
   tr: Translations,
@@ -140,10 +128,6 @@ export function formatBusinessDocumentNumber(documentNumber?: string | null) {
   return documentNumber?.trim().replace(/-V\d+$/i, "") ?? "";
 }
 
-/**
- * The number of one version as its PDF prints it («EW-…-000631-V03»): the
- * version tables show it, so every row names its own version (QA verify2 C S3-2).
- */
 export function formatVersionDocumentNumber(documentNumber?: string | null) {
   return documentNumber?.trim() ?? "";
 }
@@ -160,11 +144,6 @@ export function canManageDocumentIntake(actor?: Actor) {
   return hasCapability(actor, "documents.intake");
 }
 
-/**
- * Intake queue & review of draft interpreter uploads: roles with `documents.intake`
- * plus `teamlead_interpreter`, matching backend `list_document_intake_queue` and
- * `update_document` draft review in `documents.rs`.
- */
 export function canAccessDocumentIntakeQueue(actor?: Actor) {
   return (
     canManageDocumentIntake(actor) ||
@@ -177,14 +156,10 @@ export function canViewDocuments(actor?: Actor) {
   return hasCapability(actor, "documents.view");
 }
 
-/** Translation requests are open to every role that may upload (server: create/update gates). */
 export function canRequestTranslations(actor?: Actor) {
   return hasCapability(actor, "documents.upload");
 }
 
-// Roles the backend accepts as a translation assignee (validate_translation_assignee).
-// The shared /documents/meta/staff list also returns billing/it_admin, who would be
-// rejected with a 422 if offered here — so the assignee dropdown is filtered to these.
 const TRANSLATION_ASSIGNEE_ROLES: readonly string[] = [
   "ceo",
   "patient_manager",
@@ -192,16 +167,12 @@ const TRANSLATION_ASSIGNEE_ROLES: readonly string[] = [
   "interpreter",
   "concierge",
 ];
-// A medical document goes only to someone who may open it
-// (refuse_medical_paper_assignment, QA 2026-11-12 A-03).
 const MEDICAL_TRANSLATION_ASSIGNEE_ROLES: readonly string[] = [
   "ceo",
   "patient_manager",
   "interpreter",
 ];
 
-// The order of the team lead's translator picker: the interpreters he
-// distributes to first, then the other allowed roles (QA 2026-11-13 F-x9).
 const TRANSLATION_ASSIGNEE_ORDER: readonly string[] = [
   "interpreter",
   "teamlead_interpreter",
@@ -210,7 +181,6 @@ const TRANSLATION_ASSIGNEE_ORDER: readonly string[] = [
   "concierge",
 ];
 
-/** Allowed translation assignees, interpreters first, each role by name. */
 export function sortTranslationAssignees<T extends { role: string; name: string }>(
   members: readonly T[],
 ): T[] {
@@ -225,18 +195,12 @@ export function sortTranslationAssignees<T extends { role: string; name: string 
   );
 }
 
-/** Whether a staff member of this role can be given the translation. */
 export function isTranslationAssigneeRole(role: string, isMedicalDocument: boolean) {
   return (isMedicalDocument ? MEDICAL_TRANSLATION_ASSIGNEE_ROLES : TRANSLATION_ASSIGNEE_ROLES).includes(
     role,
   );
 }
 
-/**
- * Data categories a staff role may receive, the same table the server checks
- * before a share to a person (domain `access::policy::check_access`). Keys are
- * the `data_sensitivity` names the document list sends.
- */
 const SHARE_ROLE_SENSITIVITIES: Record<string, readonly string[] | "all"> = {
   ceo: "all",
   ceo_assistant: "all",
@@ -249,11 +213,6 @@ const SHARE_ROLE_SENSITIVITIES: Record<string, readonly string[] | "all"> = {
   sales: ["General", "Patient Identity"],
 };
 
-/**
- * Whether the server would accept sharing this document with a person of this
- * role: the role must read the document's data category, and an interpreter
- * gets a medical document only once it is released (not `internal`).
- */
 export function canShareDocumentWithRole(
   role: string,
   document: Pick<DocumentItem, "data_sensitivity" | "visibility">,
@@ -267,10 +226,6 @@ export function canShareDocumentWithRole(
   return true;
 }
 
-/**
- * A refused upload in the user's language instead of the server's English
- * text (QA 2026-11-12 A-05). Unknown errors keep the server text.
- */
 export function formatDocumentUploadError(error: unknown, lang: Lang, fallback: string) {
   const message = error instanceof Error ? error.message : "";
   if (message.includes("Interpreter document upload requires patient-linked context")) {
@@ -300,10 +255,6 @@ export function canUpdateTranslations(actor?: Actor) {
   return hasCapability(actor, "documents.upload");
 }
 
-/**
- * `GET /documents/{id}/shares` (recipients, channel, cover message) needs
- * `documents.shares.view`; the server still applies the row-level rule.
- */
 export function canViewDocumentShares(actor?: Actor) {
   return hasCapability(actor, "documents.shares.view");
 }
@@ -352,7 +303,6 @@ export function patientDocumentAddresseeLabel(
 
 export type StandardDocumentNameInput = {
   category?: string | null;
-  /** Specialty subcategory (owner 2026-12-13): its code leads the name. */
   medicalSpecialty?: string | null;
   art?: string | null;
   isMedical?: boolean | null;
@@ -387,31 +337,24 @@ const DOCUMENT_ART_LABELS: Record<string, string> = {
   cost_estimate: "Vorläufige Kostenkalkulation",
   enhanced_due_diligence: "Durchführung verstärkter Sorgfaltspflichten",
   framework_contract: "Rahmendienstleistungsvertrag",
-  // The lead's own answers of the cabinet, signed in the lead's package.
   lead_self_disclosure: "Patientenformular – Angaben und Erklärungen",
   medication_summary: "Medikamentenübersicht",
   patient_sticker: "Patientenetikett",
   privacy_information: "Informationsblatt zum Datenschutz",
   privacy_consents: "Einverständniserklärung zur Datenübermittlung",
   order_cost_estimate: "Kostenvoranschlag zum Einzelauftrag",
-  // The payer's signature package (phase 3b): generated for the payer, never the patient's.
   patient_payer_statement: "Erklärung zur Kostenübernahme durch Dritte",
   payer_cost_estimate: "Kostenvoranschlag für die zahlende Person",
   payer_self_disclosure: "Selbstauskunft der zahlenden Person",
-  // Uploads of the payer on the payer link: never the patient's documents.
   payer_funds_proof: "Nachweis der Mittelherkunft",
   payer_identity: "Ausweis (Zahler/in)",
-  // The self-paying patient's own proof of funds from the lead cabinet.
   self_funds_proof: "Nachweis der Mittelherkunft (Patient/in)",
-  // Uploads of the lead cabinet for a person who acts for the lead.
   representative_authority: "Vertretungsnachweis",
   representative_identity: "Ausweis (Vertreter/in)",
   single_order: "Einzelauftrag",
   treatment_plan: "Untersuchungsplan",
   visa_invitation: "Einladungsschreiben (Visum)",
   visa_invitation_letter: "Einladungsschreiben (Visum)",
-  // Uploads: German names instead of the humanised English codes
-  // («DOK-Uploaded Document vom …», QA 2026-11-16 S3-2).
   uploaded_document: "Dokument",
   document: "Dokument",
   identity: "Ausweisdokument",
@@ -437,7 +380,6 @@ const DOCUMENT_ART_LABELS: Record<string, string> = {
   patient_upload: "Upload des Patienten",
 };
 
-/** Types of identity documents: their standard name starts with PERS. */
 const IDENTITY_DOCUMENT_ARTS = new Set([
   "identity",
   "passport_scan",
@@ -448,12 +390,6 @@ const IDENTITY_DOCUMENT_ARTS = new Set([
   "personal_residence_permit",
 ]);
 
-/**
- * Uploads of a person other than the patient: the payer on the payer link
- * (source "payer"), a legal representative in the lead cabinet. Their
- * category is "identity" or "administrative" like the patient's own files,
- * so lists name the person and the art instead.
- */
 export type DocumentPartyUpload = "payer" | "representative";
 
 const PARTY_UPLOAD_ARTS: Record<string, DocumentPartyUpload> = {
@@ -463,7 +399,6 @@ const PARTY_UPLOAD_ARTS: Record<string, DocumentPartyUpload> = {
   representative_authority: "representative",
 };
 
-/** Whose upload a document is, when it is a payer's or a representative's; null otherwise. */
 export function documentPartyUpload(
   document: { art?: string | null; source_person?: string | null },
 ): DocumentPartyUpload | null {
@@ -472,7 +407,6 @@ export function documentPartyUpload(
   return document.source_person?.trim().toLowerCase() === "payer" ? "payer" : null;
 }
 
-/** The type of such an upload from the art labels ("Ausweis (Zahler/in)", …); null for other documents. */
 export function documentPartyUploadTypeLabel(art: string | null | undefined): string | null {
   const key = art?.trim().toLowerCase() ?? "";
   return Object.hasOwn(PARTY_UPLOAD_ARTS, key) ? DOCUMENT_ART_LABELS[key] ?? null : null;
@@ -700,7 +634,6 @@ function formatDocumentArt(value?: string | null) {
 export function buildStandardDocumentName(input: StandardDocumentNameInput) {
   const categoryCode = standardDocumentCategoryCode(input);
   const date = formatDocumentDate(input.documentDate);
-  // Without a type the name says «Dokument», never just «DOK-vom …».
   const documentType = formatDocumentArt(input.art) || "Dokument";
   const typeAndDate = cleanDocumentNamePart(
     [documentType, date ? `vom ${date}` : ""].filter(Boolean).join(" "),
@@ -784,10 +717,6 @@ function joinDraftLines(lines: Array<string | false | null | undefined>) {
     .trim();
 }
 
-/**
- * "die Patientin" / "der Patient" and the dative, from the patient's sex;
- * both forms when it is not known (as the server's Terminbestätigung).
- */
 export function appointmentPatientNoun(gender?: string | null): [string, string] {
   switch (gender?.trim().toLowerCase()) {
     case "female":
@@ -805,7 +734,6 @@ function buildKnownGeneratedDocumentDraft(
     form: GenerateFormState;
     patientLabel: string;
     patientAddressee?: string;
-    /** The patient's sex (`female`, `male`, …) for gendered wording. */
     patientGender?: string | null;
     orderNumber?: string | null;
     appointment?: AppointmentOption | null;
@@ -834,9 +762,6 @@ function buildKnownGeneratedDocumentDraft(
 
   switch (template.id) {
     case "appointment_confirmation": {
-      // "finden am 17.11.2026 statt" / "finden in Kürze statt", never "am in
-      // Kürze"; "die Patientin" / "der Patient" from the patient's sex; no
-      // technical header label (QA 2026-10-12 B3-08, as the server PDF).
       const firstExamination = draftValue(form.bindings.period_from)
         ? `am ${draftDate(form.bindings.period_from, formatDisplayDate)}`
         : "in Kürze";
@@ -1088,8 +1013,9 @@ export function buildGeneratedDocumentManualTextDraft(input: {
   }
 
   const availableTemplateBlocks = input.availableTemplateBlocks ?? [];
+  const textBlockKeySet = new Set(form.textBlockKeys);
   const selectedBlocks = availableTemplateBlocks.filter((block) =>
-    form.textBlockKeys.includes(block.key),
+    textBlockKeySet.has(block.key),
   );
   if (selectedBlocks.length > 0) {
     lines.push("");
@@ -1260,10 +1186,8 @@ export function normalizeTemplateLanguage(value?: string | null) {
   return null;
 }
 
-/** The languages a document is marked with; no Ukrainian (owner 2026-12-09, QA T9-15). */
 export const DOCUMENT_LANGUAGE_OPTIONS = ["de", "en", "ru"] as const;
 
-/** A stored document language as a new choice: a Ukrainian one counts as none (owner 2026-12-09, QA T9-15). */
 export function offeredDocumentLanguage(value?: string | null): string | null {
   const trimmed = value?.trim() ?? "";
   return trimmed === "" || normalizeTemplateLanguage(trimmed) === "uk" ? null : trimmed;
@@ -1421,22 +1345,12 @@ export function detailToEditForm(detail: DocumentItem): EditFormState {
   };
 }
 
-/**
- * The edit form of a document under review. A manual intake upload is
- * activated by saving its review, so the form starts on "active".
- */
 export function reviewEditForm(detail: DocumentItem): EditFormState {
   const form = detailToEditForm(detail);
   if (detail.ursprung === "manual_intake") form.status = "active";
   return form;
 }
 
-/**
- * What opening an intake document for review has to do. The detail loader
- * runs when the selected id changes, so reopening the same document after the
- * review was closed must not clear the loaded detail: it restarts the review
- * from it, or loads it again when it never arrived.
- */
 export function intakeOpenAction(
   selectedId: string,
   loadedDetailId: string | null | undefined,
@@ -1446,13 +1360,6 @@ export function intakeOpenAction(
   return loadedDetailId === id ? "reset-form" : "reload";
 }
 
-/**
- * Document types that say nothing about the content ("uploaded document",
- * every portal upload kind). The server refuses to finish an intake review
- * with one of them or without a category, and keeps such documents in the
- * intake queue whatever their origin (`document_needs_categorization`,
- * `UNSPECIFIC_DOCUMENT_ARTS` in `documents.rs`).
- */
 const UNSPECIFIC_DOCUMENT_ARTS = new Set([
   "",
   "document",
@@ -1472,7 +1379,6 @@ export function isUnspecificDocumentArt(art: string | null | undefined): boolean
   return UNSPECIFIC_DOCUMENT_ARTS.has((art ?? "").trim().toLowerCase());
 }
 
-/** Whether an intake review still lacks a specific document type or a category. */
 export function intakeReviewNeedsClassification(
   art: string | null | undefined,
   category: string | null | undefined,
@@ -1485,38 +1391,26 @@ export function intakeReviewNeedsClassification(
   );
 }
 
-/**
- * Whether a document category or document type is medical (mirrors the
- * server): its key is a category marked medical in the category catalogue
- * (e.g. `medical_arztbrief`, `lab_analysis`, `treatment_plan`). The server
- * stores such a document as medical data with the medical access category
- * whatever the form sends, so the form shows the flag set and locked.
- */
 export function isMedicalDocumentClassification(
   categoryKey: string | null | undefined,
   art: string | null | undefined,
   categories: ReadonlyArray<Pick<CategoryOption, "key" | "is_medical">>,
 ): boolean {
-  const keys = [categoryKey, art]
-    .map((value) => (value ?? "").trim().toLowerCase())
-    .filter(Boolean);
+  const keys = new Set(
+    [categoryKey, art]
+      .map((value) => (value ?? "").trim().toLowerCase())
+      .filter(Boolean),
+  );
   return categories.some(
-    (category) => category.is_medical && keys.includes(category.key.trim().toLowerCase()),
+    (category) => category.is_medical && keys.has(category.key.trim().toLowerCase()),
   );
 }
 
-/**
- * Picks a document category. A category of medical documents (doctor letter,
- * findings, radiology …) marks the document as medical data, so roles without
- * medical access (concierge, billing, …) do not see it; the server enforces the
- * same rule. Choosing another category never clears the flag.
- */
 export function withDocumentCategory<T extends EditFormState | UploadFormState>(
   form: T,
   categoryKey: string,
   categories: ReadonlyArray<Pick<CategoryOption, "key" | "is_medical"> & Partial<CategoryOption>>,
 ): T {
-  // A LAB or RAD type names its specialty when none is chosen yet.
   const impliedSpecialty = specialtyOfCategory(categoryKey, categories as readonly CategoryOption[]);
   const withSpecialty =
     impliedSpecialty && !form.medicalSpecialty ? { ...form, medicalSpecialty: impliedSpecialty } : form;
@@ -1528,7 +1422,6 @@ export function withDocumentCategory<T extends EditFormState | UploadFormState>(
   return { ...withSpecialty, category: categoryKey, isMedical: true, accessCategory };
 }
 
-/** A chosen medical specialty (owner 2026-12-13) makes the document medical data. */
 export function withMedicalSpecialty<T extends EditFormState | UploadFormState>(
   form: T,
   specialtyKey: string,
@@ -1538,7 +1431,6 @@ export function withMedicalSpecialty<T extends EditFormState | UploadFormState>(
   return { ...form, medicalSpecialty: specialtyKey, isMedical: true, accessCategory };
 }
 
-/** The translation request queue is readable by every document viewer (read-only for some). */
 export function canViewTranslationQueue(actor?: Actor) {
   return hasCapability(actor, "documents.view");
 }

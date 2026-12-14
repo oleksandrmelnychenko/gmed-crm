@@ -31,7 +31,6 @@ describe("in-app navigation blocker rules", () => {
       }),
     ).toBe(true);
 
-    // Same pathname + search (e.g. hash-only or no-op click) must not block.
     expect(
       shouldBlockInAppNavigation({
         currentLocation: { pathname: "/orders/1", search: "?tab=basket" },
@@ -40,7 +39,6 @@ describe("in-app navigation blocker rules", () => {
       }),
     ).toBe(false);
 
-    // Clean state never blocks.
     expect(
       shouldBlockInAppNavigation({
         currentLocation: { pathname: "/orders/1", search: "" },
@@ -98,7 +96,6 @@ describe("InAppNavigationBlockerRegistry", () => {
     expect(onDialogProceed).not.toHaveBeenCalled();
     expect(onFormProceed).toHaveBeenCalledTimes(1);
 
-    // Only clean once every active guard is clean or unmounted.
     formDirty = false;
     dialogDirty = true;
     expect(registry.hasDirty()).toBe(true);
@@ -190,30 +187,24 @@ describe("React Router v7 Data Router & MemoryRouter compatibility", () => {
         hasUnsavedChanges: registry.hasDirty(),
       });
 
-    // Attach blocker to the real React Router v7 Data Router instance.
     router.getBlocker(key, blockerFn);
 
-    // 1. Navigating away while dirty is blocked.
     await router.navigate("/patients");
     expect(router.state.location.pathname).toBe("/orders");
     expect(router.state.blockers.get(key)?.state).toBe("blocked");
 
-    // 2. Canceling keeps the user on /orders and unblocks state.
     router.getBlocker(key, blockerFn).reset?.();
     expect(router.state.location.pathname).toBe("/orders");
     expect(router.state.blockers.get(key)?.state).toBe("unblocked");
 
-    // 3. Same-URL hash navigation does not trigger the blocker.
     await router.navigate("/orders#details");
     expect(router.state.location.pathname).toBe("/orders");
     expect(router.state.location.hash).toBe("#details");
     expect(router.state.blockers.get(key)?.state).toBe("unblocked");
 
-    // 4. Forced auth redirect (/login) bypasses the blocker even while dirty.
     await router.navigate("/login");
     expect(router.state.location.pathname).toBe("/login");
 
-    // 5. Return to /orders, re-dirty, block navigation to /patients, then confirm proceed.
     dirty = false;
     await router.navigate("/orders");
     expect(router.state.location.pathname).toBe("/orders");

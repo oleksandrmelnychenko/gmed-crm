@@ -23,9 +23,6 @@ export function PrivacyPage() {
     );
   }
 
-  // Staff keep the DSGVO requests of all people in the compliance register;
-  // this page was a dead end for them (QA 2026-11-12 S3-6): it now has a
-  // title and leads there. The register checks its own rights.
   return (
     <div className="space-y-3">
       <PageHeader title={t.nav_my_privacy} />

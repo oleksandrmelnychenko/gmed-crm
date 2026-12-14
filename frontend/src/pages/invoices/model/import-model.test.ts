@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importFieldsWithDefaultCurrency, importInvoiceDateInFuture, importMoneyCents, importTotalsMatch, invoiceSourceCanSave, normalizeInvoiceFile, type InvoiceImportPreview } from "./import-model";
 
-// QA 2026-12-08, T5-05: a future invoice date read «готов к сохранению».
 describe("incoming invoice date", () => {
   it("is never after today in Berlin", () => {
     expect(importInvoiceDateInFuture({ invoice_date: "2026-12-31" }, "2026-12-08")).toBe(true);
@@ -50,7 +49,6 @@ describe("reviewed invoice amounts", () => {
     expect(fields.currency).toBe("");
     expect(importTotalsMatch(fields)).toBe(false);
   });
-  // Owner 2026-11-11: recognized amounts are shown as staff type money.
   it("shows recognized amounts in the German format and still knows them as recognized", () => {
     const preview = { schema_version: "1.0", requires_review: true,
       fields: { amount_net: "1234.50", amount_vat: "0.00", supplier_name: "Shop" }, warnings: [], text: "invoice", extraction_complete: true };
@@ -64,7 +62,6 @@ describe("reviewed invoice amounts", () => {
   });
 });
 
-// QA 2026-12-08, T5-33: the currency was an empty mandatory field.
 describe("incoming invoice currency", () => {
   it("starts with EUR when the document names none and keeps a recognized one", () => {
     expect(importFieldsWithDefaultCurrency(blankImportFields()).currency).toBe("EUR");

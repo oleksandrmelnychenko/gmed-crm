@@ -1,7 +1,6 @@
 import type { StatusTone } from "@/components/ui-shell";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 
-/** Whole days elapsed since the lead entered its current status; null when unknown. */
 export function daysInStatus(
   statusChangedAt?: string | null,
   now: Date = new Date(),
@@ -13,19 +12,10 @@ export function daysInStatus(
   return ms < 0 ? 0 : Math.floor(ms / 86_400_000);
 }
 
-/** Short bilingual "N дн"/"N T." label for the days-in-status chip. */
 export function daysInStatusLabel(days: number, lang: string): string {
   return lang === "de" ? `${days} T.` : `${days} дн`;
 }
 
-/**
- * Calendar days (Europe/Berlin) until the unqualified-lead rule deletes the
- * lead (0 = today or overdue); null while the rule does not apply to it.
- * Counted between the dates, as the banner shows the date beside it: rounding
- * up the hours said "07.11.2026 (через 15 дн.)" on 24.10 for a lead created
- * a moment ago when the browser clock ran a few seconds behind the server,
- * and "через 1 дн." for a deletion later today (live QA 2026-10-24).
- */
 export function daysUntilRetentionDeadline(
   deadline?: string | null,
   now: Date = new Date(),
@@ -40,27 +30,15 @@ export function daysUntilRetentionDeadline(
   return Math.max(0, dayNumber(appDateKey(due)) - dayNumber(appDateKey(now)));
 }
 
-/** "Удаление через N дн" / "Löschung in N T." for the retention countdown. */
 export function retentionCountdownLabel(days: number, lang: string): string {
   if (days <= 0) return lang === "de" ? "Löschung heute" : "Удаление сегодня";
   return lang === "de" ? `Löschung in ${days} T.` : `Удаление через ${days} дн`;
 }
 
-/**
- * A label as the first sentence of a banner: one period at the end, also
- * after a label that ends with an abbreviation ("Löschung in 14 T.").
- */
 export function withFinalPeriod(label: string): string {
   return label.endsWith(".") ? label : `${label}.`;
 }
 
-/**
- * The countdown as a full sentence (owner decision 2026-10-23): the date and
- * the days left come from the server deadline (the same rule as the purge
- * job), and the sentence names what stops it - any signed document (owner
- * 2026-11-10: a lead that signed anything is never purged; before, only the
- * signed DSGVO package).
- */
 export function retentionDeadlineNotice(
   deadline: string,
   days: number,
@@ -75,7 +53,6 @@ export function retentionDeadlineNotice(
   return `Лид будет удалён ${date} (${when}), пока не подписан ни один документ`;
 }
 
-/** What the countdown means, for a tooltip or a banner. */
 export function retentionCountdownHint(lang: string): string {
   return lang === "de"
     ? "Ein nicht qualifizierter Lead, der kein Dokument unterschrieben hat, wird 14 Tage nach der Anlage mit allen Dokumenten automatisch gelöscht. Jedes unterschriebene Dokument stoppt die Löschung; die im Portal gesetzten Häkchen (auch die Einwilligung zur Bearbeitung der Anfrage) reichen dafür nicht."
@@ -123,7 +100,6 @@ export function failedOutcomeTone(status?: string | null): StatusTone {
   return "warning";
 }
 
-/** Visual category for the different channels through which a lead entered CRM. */
 export function leadSourceTone(source?: string | null): StatusTone {
   const normalized = source?.trim().toLowerCase().replace(/[-\s]+/g, "_") ?? "";
 

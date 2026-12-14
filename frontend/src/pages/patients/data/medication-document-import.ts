@@ -191,7 +191,6 @@ export function medicationReviewDecisionSummary(
     } else if (decision === "exclude" && !candidate.selected) {
       summary.excluded += 1;
     } else {
-      // Missing and inconsistent decision/selection pairs both fail closed.
       summary.unresolved += 1;
       summary.unresolvedCandidates.push(candidate);
     }

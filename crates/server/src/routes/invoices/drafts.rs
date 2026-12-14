@@ -1,26 +1,3 @@
-//! Changing and deleting a draft invoice (owner 2026-11-14: «черновик
-//! видалити треба, едіт треба»).
-//!
-//! A draft carries no number and is no issued document yet (§ 14 UStG, GoBD
-//! apply from the release), so billing may still change it:
-//!
-//! - `PUT /invoices/{id}/draft` sets the due date and the printed remark and,
-//!   where the draft was made from quote positions, rebuilds its lines from a
-//!   new selection of quote lines and quantities within what is still open
-//!   (the draft's own quantities count as open). The lines are built by the
-//!   same code as a new invoice (`build_selected_invoice_snapshot`), so the
-//!   VAT and pass-through rules do not change. A prepayment advance instead
-//!   takes a manual split of its amount over the quote's VAT groups (owner
-//!   decision 2026-11-14), within each group's open gross. The invoice date
-//!   is not set on a draft: it is the day of the release. The recipient is
-//!   changed through `/invoices/{id}/payer`.
-//! - `DELETE /invoices/{id}` deletes a draft: it is cancelled without number
-//!   and without a cancellation document, which frees everything it reserved
-//!   (quote quantities, package overages, concierge services, supplier
-//!   invoices: they count only for invoices that are not cancelled) and
-//!   leaves it out of the invoice list. The row and its audit history stay.
-//!   An issued invoice is never deleted; it is cancelled with a Storno.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -51,13 +28,9 @@ use crate::money::CommercialRounding;
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
 
-/// The draft's lines cannot be rebuilt here; the reason is in `reason`.
 pub(super) const DRAFT_LINES_LOCKED: &str = "invoice_draft_lines_locked";
-/// The invoice is released (or cancelled): it is no draft any more.
 pub(super) const NOT_A_DRAFT: &str = "invoice_not_a_draft";
 
-/// One VAT group of a prepayment advance: own services at a rate, or the
-/// pass-through costs, with the gross of the quote no invoice bills yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AdvanceGroup {
     pub(super) is_cost_passthrough: bool,
@@ -65,12 +38,6 @@ pub(super) struct AdvanceGroup {
     pub(super) open_gross: Decimal,
 }
 
-/// Default split of an advance amount (owner decision 2026-11-14): GMED's own
-/// service groups are covered first, in full with their VAT, in proportion
-/// to their open gross when the amount does not reach them all; only the rest
-/// goes to the pass-through cost groups, in proportion likewise. The last
-/// group of each kind takes the rounding cents, so the shares add up to the
-/// amount. `shares[i]` belongs to `groups[i]`.
 pub(super) fn own_services_first(amount: Decimal, groups: &[AdvanceGroup]) -> Vec<Decimal> {
     let amount = amount.round_cents().max(Decimal::ZERO);
     let mut shares = vec![Decimal::ZERO; groups.len()];
@@ -84,8 +51,6 @@ pub(super) fn own_services_first(amount: Decimal, groups: &[AdvanceGroup]) -> Ve
         .filter(|group| group.is_cost_passthrough)
         .map(|group| group.open_gross.max(Decimal::ZERO))
         .sum();
-    // Without pass-through groups the own groups take the whole amount (and
-    // the other way round), as the former proportional split did.
     let own_amount = if passthrough_open > Decimal::ZERO {
         amount.min(own_open)
     } else {
@@ -101,9 +66,6 @@ pub(super) fn own_services_first(amount: Decimal, groups: &[AdvanceGroup]) -> Ve
     shares
 }
 
-/// The editor's default split: own services first, but no group above what
-/// it has open (C-S3-3); a rest that fits nowhere stays unassigned, so the
-/// editor shows the shares do not add up instead of proposing an over-share.
 pub(super) fn capped_default_split(amount: Decimal, groups: &[AdvanceGroup]) -> Vec<Decimal> {
     own_services_first(amount, groups)
         .into_iter()
@@ -137,9 +99,6 @@ fn distribute(shares: &mut [Decimal], groups: &[AdvanceGroup], passthrough: bool
     }
 }
 
-/// A manual split of the advance amount: every named group must exist, take
-/// no more than its open gross and not less than zero, no group twice, and
-/// the shares must add up to the advance amount. Groups not named get none.
 pub(super) fn manual_split(
     amount: Decimal,
     groups: &[AdvanceGroup],
@@ -160,7 +119,6 @@ pub(super) fn manual_split(
             group.is_cost_passthrough == *is_cost_passthrough
                 && group.vat_rate.normalize() == vat_rate
         }) else {
-            // A group no longer open is shown with its old share; zero is fine.
             if gross.is_zero() {
                 continue;
             }
@@ -189,8 +147,6 @@ pub(super) fn manual_split(
     Ok(shares)
 }
 
-/// The quote quantities of the draft being rebuilt are open again for it:
-/// takes them off what quote lines are billed already.
 pub(super) async fn without_own_allocations(
     state: &AppState,
     ctx: &QuoteInvoiceContext,
@@ -351,16 +307,11 @@ fn not_a_draft() -> axum::response::Response {
     )
 }
 
-/// How the lines of a draft can be changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LinesMode {
-    /// Rebuilt from quote lines and quantities.
     QuotePositions,
-    /// A prepayment advance: its amount is split over the quote's VAT groups.
     AdvanceSplit,
-    /// Free-form lines on a counterparty draft (`invoice_scope = 'counterparty'`).
     FreeForm,
-    /// Fixed; the reason code says why.
     Locked(&'static str),
 }
 
@@ -386,11 +337,6 @@ fn line_source(line: &Value) -> Option<&str> {
     line.get("source").and_then(Value::as_str)
 }
 
-/// A draft made from quote positions (with the package overages that came
-/// along) is rebuilt from the quote; a prepayment advance is re-split. A
-/// counterparty draft edits its free-form lines directly. Lines of other
-/// sources (supplier invoices, concierge services, a termination settlement)
-/// come from their own dialogs: such a draft is deleted and made again.
 fn lines_mode(draft: &DraftRow) -> LinesMode {
     if draft.invoice_scope == "counterparty" {
         return LinesMode::FreeForm;
@@ -438,7 +384,6 @@ fn group_key(is_cost_passthrough: bool, vat_rate: Decimal) -> (bool, Decimal) {
     }
 }
 
-/// The current gross per VAT group of a prepayment advance draft.
 fn advance_line_shares(line_items: &Value) -> BTreeMap<(bool, Decimal), Decimal> {
     let mut shares = BTreeMap::new();
     for line in line_items.as_array().into_iter().flatten() {
@@ -476,9 +421,6 @@ async fn editing_context_on(
     Ok(ctx)
 }
 
-/// `GET /invoices/{id}/draft`: what the draft editor offers: the header, and
-/// either the quote lines with their open quantity (the draft's own included)
-/// or the VAT groups of a prepayment advance with their open gross.
 pub(super) async fn get_invoice_draft_editor(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -584,8 +526,6 @@ pub(super) async fn get_invoice_draft_editor(
                 if open <= Decimal::ZERO && current.is_none() && !final_draft {
                     continue;
                 }
-                // The editor's running total bills a part the way the server
-                // does (`money::line_part_amounts`).
                 let line_amounts = quote_line_amounts(item);
                 let billed = billed_amounts.get(&line_index).copied().unwrap_or_default();
                 quote_lines.push(json!({
@@ -647,8 +587,6 @@ pub(super) async fn get_invoice_draft_editor(
             match load_prepayment_advance_groups(&state, &ctx).await {
                 Ok((mut groups, _)) => {
                     let current = advance_line_shares(&draft.line_items);
-                    // A share of a group no longer open is shown too (open 0),
-                    // so the shown shares add up to the amount (C-S3-3).
                     for ((passthrough, rate), gross) in &current {
                         if *gross > Decimal::ZERO
                             && !groups.iter().any(|group| {
@@ -739,10 +677,6 @@ pub(super) struct AdvanceSplitInput {
     amount_gross: MoneyInput,
 }
 
-/// The whole header is sent: `due_date` and `notes` replace the stored
-/// values (null clears them). `line_items` (quote positions),
-/// `advance_split` (prepayment advance), or `free_form_lines` (counterparty
-/// draft) rebuild the lines; without any of them the lines stay.
 #[derive(Deserialize)]
 pub(super) struct UpdateInvoiceDraftRequest {
     due_date: Option<String>,
@@ -751,21 +685,13 @@ pub(super) struct UpdateInvoiceDraftRequest {
     line_items: Option<Vec<CreateInvoiceLineSelection>>,
     advance_split: Option<Vec<AdvanceSplitInput>>,
     free_form_lines: Option<Vec<super::counterparty::CounterpartyLineItemInput>>,
-    /// Money received before the invoice (Billing/CEO); absent keeps it,
-    /// null removes it.
     #[serde(default, deserialize_with = "document_terms::explicit_nullable")]
     payment_received: Option<Option<document_terms::ReceivedPaymentInput>>,
-    /// The service period; absent keeps it, null returns to the one of the
-    /// lines and the order.
     #[serde(default, deserialize_with = "document_terms::explicit_nullable")]
     service_period: Option<Option<document_terms::ServicePeriodInput>>,
-    /// Final drafts: the delivered services outside the quote it bills;
-    /// absent keeps the draft's own (`final_delivery`).
     order_services: Option<Vec<super::final_delivery::OrderServiceSelection>>,
 }
 
-/// What the draft notes for its document and the period it states without
-/// one set by staff.
 async fn draft_terms_for_editor(
     state: &AppState,
     invoice_id: Uuid,
@@ -812,9 +738,6 @@ fn lines_locked(reason: &'static str) -> axum::response::Response {
     )
 }
 
-/// `PUT /invoices/{id}/draft`: changes a draft (see the module comment). The
-/// rights of creating an invoice; the draft row is locked, the quote too when
-/// lines are rebuilt, and the audit row commits with the change.
 pub(super) async fn update_invoice_draft(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -843,8 +766,6 @@ pub(super) async fn update_invoice_draft(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    // The invoice date of a draft is the day it is released, today at the
-    // earliest (`release::release_due_date` checks it again then).
     if due_date.is_some_and(|value| value < crate::app_time::today()) {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -885,7 +806,6 @@ pub(super) async fn update_invoice_draft(
 
     let mode = lines_mode(&draft);
     let mut rebuilt: Option<(InvoiceCreationSnapshot, &'static str)> = None;
-    // The quote lines the rebuilt allocations are checked against.
     let mut rebuilt_quote_lines = Value::Null;
     let mut extra_service_ids = Vec::new();
     if let Some(items) = body.free_form_lines.as_deref() {
@@ -986,8 +906,6 @@ pub(super) async fn update_invoice_draft(
         ));
     }
 
-    // Without an amount the money received is what is left to pay at the
-    // release (QA verify2 B-2).
     let requested_payment = match body.payment_received.as_ref() {
         None => None,
         Some(None) => Some(None),
@@ -1113,8 +1031,6 @@ pub(super) async fn update_invoice_draft(
             }
         }
         if *kind == "advance_split" {
-            // With the quote locked, each share is checked again against
-            // what its group has open now (money QA 2026-11-15, C-S3-2).
             let quote_id = locked.quote_id.unwrap_or_default();
             if let Err(error) = sqlx::query("SELECT 1 FROM quotes WHERE id = $1 FOR UPDATE")
                 .bind(quote_id)
@@ -1182,7 +1098,6 @@ pub(super) async fn update_invoice_draft(
             return response;
         }
     }
-    // Package overages the rebuilt draft bills are linked to it again.
     if let Some((snapshot, kind)) = &rebuilt
         && *kind == "quote_positions"
         && !snapshot.consumption_ids.is_empty()
@@ -1225,8 +1140,6 @@ pub(super) async fn update_invoice_draft(
     if let Some(period) = requested_period {
         terms_after.service_period = period;
     }
-    // Only the roles that record payments note one (owner 2026-11-17); a
-    // draft of another role keeps what they noted.
     if terms_after.received_payment != terms_before.received_payment
         && !auth.can(Capability::InvoicesFinance)
     {
@@ -1310,9 +1223,6 @@ pub(super) async fn update_invoice_draft(
     }
 }
 
-/// `DELETE /invoices/{id}`: deletes a draft (see the module comment) with the
-/// rights of creating an invoice. Refused for a released or cancelled
-/// invoice.
 pub(super) async fn discard_invoice_draft(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1358,12 +1268,6 @@ pub(super) async fn discard_invoice_draft(
         return not_a_draft();
     }
 
-    // Quote quantities, concierge services and supplier invoices count only
-    // for invoices that are not cancelled: the status frees them. Package
-    // overages carry the invoice id and are unlinked.
-    // A draft holds no advance allocation (the database refuses them on
-    // drafts); should an old one exist, it goes with the draft and frees
-    // the advance money (C-S3-7).
     for statement in [
         "DELETE FROM invoice_prepayment_allocations WHERE target_invoice_id = $1",
         "UPDATE invoices SET status = 'cancelled', updated_at = now() WHERE id = $1 AND status = 'draft' AND released_at IS NULL",
@@ -1448,8 +1352,6 @@ mod tests {
 
     #[test]
     fn the_advance_covers_own_services_first_then_pass_through_costs() {
-        // 550 at 0 %, 119 at 19 %, 300 pass-through: 700 covers 669 own in
-        // full, 31 goes to the pass-through costs.
         let groups = [
             group(false, "0", "550"),
             group(false, "19", "119"),
@@ -1459,12 +1361,10 @@ mod tests {
             own_services_first(dec("700"), &groups),
             vec![dec("550"), dec("119"), dec("31")]
         );
-        // 500 does not reach all own services: split over them, none to costs.
         let shares = own_services_first(dec("500"), &groups);
         assert_eq!(shares[2], Decimal::ZERO);
         assert_eq!(shares[0] + shares[1], dec("500"));
         assert_eq!(shares[0], dec("411.06"));
-        // The whole quote: every group in full.
         assert_eq!(
             own_services_first(dec("969"), &groups),
             vec![dec("550"), dec("119"), dec("300")]
@@ -1476,7 +1376,6 @@ mod tests {
         let groups = [group(false, "0", "550"), group(false, "19", "226.1")];
         let shares = own_services_first(dec("300"), &groups);
         assert_eq!(shares, vec![dec("212.60"), dec("87.40")]);
-        // Only pass-through costs: they take the amount.
         let costs = [group(true, "0", "300")];
         assert_eq!(own_services_first(dec("100"), &costs), vec![dec("100")]);
     }

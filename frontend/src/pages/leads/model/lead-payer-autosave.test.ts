@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_PAYER_DECLARATION_FORM, payerDeclarationPayload, type PayerDeclarationForm } from "./lead-payer";
 import { createPayerAutosave, createPayerAutosaveRegistry, type PayerAutosaveState } from "./lead-payer-autosave";
 
-// Staff edit the patient's own record of the funds (one source per person, 2026-10-23).
 const initial: PayerDeclarationForm = { ...EMPTY_PAYER_DECLARATION_FORM, kind: "self", actsOnOwnAccount: true, selfFundsTouched: true };
 const draft = (patch: Partial<PayerDeclarationForm> = {}) => ({ ...initial, ...patch });
 
@@ -204,7 +203,6 @@ describe("payer declaration autosave", () => {
     const unregister = registry.register("lead-1", () => queue.flush());
     queue.setEnabled(true);
     queue.schedule(draft({ selfFundsDescription: "Before the next step" }), save);
-    // The parent must flush BEFORE busy disables the child, not in its cleanup.
     const transition = (async () => {
       if (!(await registry.flush("lead-1"))) return;
       setParentBusy();

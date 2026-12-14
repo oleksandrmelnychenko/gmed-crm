@@ -20,7 +20,6 @@ const BEN_RELATION_ID = "44444444-4444-4444-8444-444444444444";
 const SIGNED = { signed_at: "2026-10-05T10:01:00Z", test_mode: false };
 const CONFIRMED = { confirmed_at: "2026-10-06T08:00:00Z", confirmed_by_name: "Olek", note: null };
 
-/** The full example of the contract: minor Mia, the parent Anna pays and is the default payer. */
 function minorExample(): PatientPayerSummary {
   return normalizePatientPayerSummary({
     patient_id: PATIENT_ID,
@@ -81,7 +80,6 @@ function minorExample(): PatientPayerSummary {
   })!;
 }
 
-/** The same minor, paid by the grandmother: a third party, not one of the parents. */
 function grandmotherPays(): PatientPayerSummary {
   const summary = minorExample();
   return {
@@ -111,7 +109,6 @@ function render(
   );
 }
 
-/** The markup of one block of the card, found by its test id. */
 function block(html: string, id: string, closing = "</div>"): string {
   const start = html.indexOf(`data-testid="patient-payer-summary-${id}"`);
   if (start < 0) return "";
@@ -164,7 +161,6 @@ describe("PatientPayerSummaryCardView", () => {
     expect(block(html, "contact")).toContain("olga.muster@example.com · +49 30 000000");
     expect(block(html, "contact-consent")).toContain("дано 05.10.2026");
     expect(block(html, "informed")).toContain("да, 05.10.2026");
-    // The names are joined in the language of the card, not with the server's German "und".
     expect(block(html, "contracting-party", "</span></span></div>")).toContain("Законные представители: Anna Muster и Ben Muster");
     const recipient = block(html, "recipient", "</span></div>");
     expect(recipient).toContain("Anna Muster");
@@ -172,12 +168,10 @@ describe("PatientPayerSummaryCardView", () => {
     expect(recipient).toContain("Плательщик по умолчанию");
     expect(html).not.toContain('data-testid="patient-payer-summary-identification"');
     expect(html).not.toContain("Идентификация");
-    // The order of the line groups.
     const order = ["who-pays", "name", "relationship", "address", "contact", "contact-consent", "informed", "contracting-party", "recipient", "footer"]
       .map((id) => html.indexOf(`data-testid="patient-payer-summary-${id}"`));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The footer dates the conversion, without the link; the payer of orders and invoices is changed there.
     expect(block(html, "footer", "</div>")).toContain("Зафиксировано при конвертации обращения 06.10.2026");
     expect(html).not.toContain('data-testid="patient-payer-summary-open-lead"');
     expect(html).not.toContain("Открыть обращение");
@@ -186,8 +180,6 @@ describe("PatientPayerSummaryCardView", () => {
 
   it("minor with two representatives: each on a sub-line with the address, the paying parent badged, both identified", () => {
     const html = render({ status: "loaded", summary: minorExample() });
-    // Anna stands in the declaration as a third party of before: she is the
-    // paying parent and the contracting party, no third party's consents.
     expect(block(html, "who-pays")).toContain("Родитель / законный представитель");
     expect(block(html, "name")).toContain("Anna Muster");
     expect(html).not.toContain('data-testid="patient-payer-summary-contact-consent"');
@@ -198,7 +190,6 @@ describe("PatientPayerSummaryCardView", () => {
     expect(party).toContain("Musterweg 1, 10115 Berlin, DE");
     expect(party.match(/data-testid="patient-payer-summary-default-payer"/g)).toHaveLength(1);
     expect(party).toContain("плательщик по умолчанию");
-    // The badge sits on Anna's sub-line, not on Ben's.
     const subLine = 'data-testid="patient-payer-summary-representative"';
     const anna = party.indexOf(subLine);
     const ben = party.indexOf(subLine, anna + 1);
@@ -219,12 +210,10 @@ describe("PatientPayerSummaryCardView", () => {
     const benLine = block(html, `identification-${representativeSubject(BEN_CONTACT_ID)}`, "</li>");
     expect(benLine).toContain("Квалифицированной подписи ещё нет");
     expect(benLine).toContain('data-tone="neutral"');
-    // Anna pays; Ben only signs.
     expect(benLine).toContain("Платёж с собственного счёта не ожидается");
     expect(benLine).toContain("нет e-mail — подпись не засчитается");
     expect(annaLine).toContain("родитель · плательщик");
     expect(html).not.toContain("identification-payer");
-    // With leads.view the request can be opened from the footer.
     expect(block(html, "footer", "</div></div>")).toContain('data-testid="patient-payer-summary-open-lead"');
     expect(html).toContain("Открыть обращение");
   });
@@ -342,12 +331,10 @@ describe("PatientPayerSummaryCardView", () => {
     const recipient = block(html, "recipient", "</span></div>");
     expect(recipient).toContain("Beispiel GmbH");
     expect(recipient).toContain("Адрес для счетов по декларации");
-    // Right after "who pays".
     const order = ["who-pays", "invoice-to", "invoice-tax", "contracting-party", "recipient"]
       .map((id) => html.indexOf(`data-testid="patient-payer-summary-${id}"`));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The party at another address is no Kostenübernehmer: no such wording anywhere.
     expect(html).not.toMatch(/Kostenübernehm|плательщик по умолчанию|cost_bearer/);
 
     const german = render({ status: "loaded", summary }, { lang: "de" });
@@ -384,7 +371,6 @@ describe("PatientPayerSummaryCardView", () => {
     expect(info).toContain("Открыто новое обращение — плательщик уточняется в нём");
     expect(info).toContain('data-testid="patient-payer-summary-open-lead"');
     expect(html.match(/data-testid="patient-payer-summary-open-lead"/g)).toHaveLength(2);
-    // Billing sees the note without the link.
     const billing = render({ status: "loaded", summary: { ...summary, identification: null } }, { canOpenLead: false });
     expect(billing).toContain("Открыто новое обращение — плательщик уточняется в нём");
     expect(billing).not.toContain('data-testid="patient-payer-summary-open-lead"');

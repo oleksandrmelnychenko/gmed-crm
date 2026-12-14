@@ -12,7 +12,6 @@ import { AccountSectionHeading } from "@/components/account-section-heading";
 import { AppearanceControlColors } from "@/components/appearance-control-colors";
 import { CONTRAST_LEVEL_TEXT } from "@/components/appearance-menu";
 import { Button } from "@/components/ui/button";
-// The lead cabinet's own language, EN and UA included (QA 2026-11-12, B S3-1).
 import { useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
 import {
   addAppearanceTheme, BUILTIN_THEMES, CONTRAST_LEVELS, DEFAULT_THEME, withControls, MAX_THEME_JSON_LENGTH,
@@ -58,9 +57,10 @@ const TEXT = {
 
 function portableTheme(theme: AppearanceTheme, existingIds: readonly string[] = []) {
   const base = `${theme.id.slice(0, 38)}-custom`;
+  const existing = new Set(existingIds);
   let id = base;
   let counter = 2;
-  while (existingIds.includes(id)) id = `${base}-${counter++}`;
+  while (existing.has(id)) id = `${base}-${counter++}`;
   return JSON.stringify({ ...theme, id, name: `${theme.name.slice(0, 57)} Custom` }, null, 2);
 }
 
@@ -76,7 +76,6 @@ export function AppearanceSettings() {
   const text = TEXT[lang as keyof typeof TEXT] ?? TEXT.en;
   const contrastText = CONTRAST_LEVEL_TEXT[lang as keyof typeof CONTRAST_LEVEL_TEXT] ?? CONTRAST_LEVEL_TEXT.en;
   const { theme: selectedTheme, themes, contrast, controls, save } = useAppearanceTheme();
-  // Export and the JSON template carry the person's own control colours (owner 2026-11-03).
   const theme = useMemo(() => withControls(selectedTheme, controls), [selectedTheme, controls]);
   const [draft, setDraft] = useState(() => portableTheme(theme, themes.map((item) => item.id)));
   const [notice, setNotice] = useState<{ error: boolean; message: string } | null>(null);
@@ -131,9 +130,6 @@ export function AppearanceSettings() {
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={exportTheme}><Download />{text.export}</Button>
           <Button size="sm" variant="ghost" onClick={async () => {
-            // The GMED look again: the built-in palette without the person's
-            // own colours, which win over every theme (QA 2026-11-10: the
-            // page kept the own background after "Restore GMED").
             try { await save(p => ({ ...p, selectedId: DEFAULT_THEME.id, controls: undefined })); setNotice({ error: false, message: text.saved }); }
             catch (cause) { fail(cause); }
           }}>{text.reset}</Button>

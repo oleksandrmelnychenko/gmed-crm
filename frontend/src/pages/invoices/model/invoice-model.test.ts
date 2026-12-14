@@ -61,14 +61,11 @@ import {
 import type { InvoiceItem, InvoiceLineItem, QuoteOption } from "./types";
 
 it("offers the interim type for a new invoice again", () => {
-  // Owner 2026-11-18: «Промежуточный» is back in «Новый счёт».
   expect(NEW_INVOICE_TYPES).toEqual(["advance", "interim", "final"]);
-  // Lists and filters still know interim invoices.
   expect(INVOICE_TYPES).toContain("interim");
 });
 
 it("calls an invoice covered by prepayment only when the credited advance settled it", () => {
-  // 1,000 final invoice, 300 advance credited, 700 still open: not covered.
   expect(isCoveredByPrepaymentOnly({ paid_amount: "0", prepayment_applied_amount: "300", balance_due: "700" })).toBe(false);
   expect(isCoveredByPrepaymentOnly({ paid_amount: "0", prepayment_applied_amount: "1000", balance_due: "0" })).toBe(true);
   expect(isCoveredByPrepaymentOnly({ paid_amount: "0", prepayment_applied_amount: "0", balance_due: "0" })).toBe(false);
@@ -85,9 +82,7 @@ it("formats both date-only values and timestamps as a date", () => {
 it("formats dates and timestamps as DD.MM.YYYY on their Berlin day in every language", () => {
   expect(formatDate("2026-09-27", "de-DE")).toBe("27.09.2026");
   expect(formatDate("2026-09-27", "ru-RU")).toBe("27.09.2026");
-  // 23:30 in Berlin, already 28 Sep in Kyiv.
   expect(formatDate("2026-09-27T21:30:00Z", "de-DE")).toBe("27.09.2026");
-  // 00:30 in Berlin, still 27 Sep in UTC.
   expect(formatDate("2026-09-27T22:30:00Z", "ru-RU")).toBe("28.09.2026");
   expect(formatDateTime("2026-09-27T21:30:00Z", "de-DE")).toBe("27.09.2026 23:30");
   expect(formatDateTime("2026-09-27T21:30:00Z", "ru-RU")).toBe("27.09.2026 23:30");
@@ -130,20 +125,17 @@ describe("invoice release and numbering", () => {
     );
     expect(invoiceStatusFormProblem(draft, { status: "sent", dueDate: "2026-09-27" }, today)).toBeNull();
     expect(invoiceStatusFormProblem(draft, { status: "sent", dueDate: "" }, today)).toBeNull();
-    // Only the release checks the date; a draft may keep an old one until then.
     expect(invoiceStatusFormProblem(draft, { status: "draft", dueDate: "2026-09-01" }, today)).toBeNull();
     expect(defaultReleaseDueDate(today)).toBe("2026-10-11");
   });
 
   it("takes the invoice date from the Berlin calendar", () => {
     const draft = { status: "draft", released_at: null, due_date: null };
-    // 00:30 on 28 Sep in Berlin while UTC still shows 27 Sep.
     const afterBerlinMidnight = new Date("2026-09-27T22:30:00Z");
     expect(
       invoiceStatusFormProblem(draft, { status: "sent", dueDate: "2026-09-27" }, afterBerlinMidnight),
     ).toBe("due_date_before_invoice_date");
     expect(defaultReleaseDueDate(afterBerlinMidnight)).toBe("2026-10-12");
-    // 23:30 on 27 Sep in Berlin while Kyiv already shows 28 Sep.
     const beforeBerlinMidnight = new Date("2026-09-27T21:30:00Z");
     expect(
       invoiceStatusFormProblem(draft, { status: "sent", dueDate: "2026-09-27" }, beforeBerlinMidnight),
@@ -187,7 +179,6 @@ describe("invoice release and numbering", () => {
     expect(invoiceStatusFormProblem(released, { ...cancel, reason: "" }, today)).toBe("reason_required");
     expect(invoiceStatusFormProblem(released, { ...cancel, reason: " ab " }, today)).toBe("reason_required");
     expect(invoiceStatusFormProblem(released, { ...cancel, reason: "Doppelt" }, today)).toBeNull();
-    // A draft is deleted or cancelled without a Storno document and reason.
     const draft = { status: "draft", released_at: null, due_date: null };
     expect(invoiceStatusFormProblem(draft, { status: "cancelled", dueDate: "", reason: "" }, today)).toBeNull();
   });
@@ -282,7 +273,6 @@ describe("invoice payer and recipient", () => {
     expect(payerFormToPayload({ ...form, isOrganisation: false })).toMatchObject({
       payer_contact_is_organisation: false,
     });
-    // No contact: no answer.
     const empty = invoiceToPayerForm({ payer: null } as unknown as InvoiceItem);
     expect(empty.isOrganisation).toBe(false);
     expect(empty.organisationTouched).toBe(false);
@@ -327,7 +317,6 @@ describe("invoice payer and recipient", () => {
       payer_patient_pid: "P-20260101-0001",
       payer_role: "contracting_party",
     });
-    // Without a payer the patient receives the invoice; a stale role is dropped.
     expect(payerFormToPayload({ ...base, payerRole: "cost_bearer" })).toMatchObject({
       payer_role: null,
     });
@@ -362,12 +351,10 @@ describe("invoice payer and recipient", () => {
     );
     expect(payerRoleLabel("cost_bearer", labels, "nicht gesetzt")).toBe(labels.cost_bearer);
     expect(payerRoleLabel(null, labels, "nicht gesetzt")).toBe("nicht gesetzt");
-    // QA 2026-11-01, V3: a parent who only receives is no payer on the sheet.
     expect(invoicePaidByOtherThanRecipient({ relation_patient_name: "Anke Muster", order_contact_name: "Rolf Muster" })).toBe("Rolf Muster");
     expect(invoicePaidByOtherThanRecipient({ relation_patient_name: "Anke Muster", order_contact_name: " anke muster " })).toBeNull();
     expect(invoicePaidByOtherThanRecipient({ relation_patient_name: "Anke Muster" })).toBeNull();
     expect(invoicePaidByOtherThanRecipient({ order_contact_name: "Rolf Muster" })).toBeNull();
-    // QA 2026-11-01, U-4: the stored label of the lead's payer, a relation type, free text.
     const relationLabel = (value?: string | null) => `type:${value}`;
     expect(invoicePayerRelationshipLabel("Ehepartner/in", null, relationLabel, "ru")).toBe("Супруг / супруга");
     expect(invoicePayerRelationshipLabel("Ehepartner/in", null, relationLabel, "de")).toBe("Ehepartner/in");
@@ -375,7 +362,6 @@ describe("invoice payer and recipient", () => {
     expect(invoicePayerRelationshipLabel("Patenonkel", "parent", relationLabel, "ru")).toBe("Patenonkel");
     expect(invoicePayerRelationshipLabel(" ", "parent", relationLabel, "ru")).toBe("type:parent");
     expect(invoicePayerRelationshipLabel(null, null, relationLabel, "ru")).toBe("");
-    // A role this client does not know reads as unset and is not sent back.
     expect(knownPayerRole("guarantor")).toBe("");
     expect(
       invoiceToPayerForm({ payer: { role: "guarantor" } } as unknown as InvoiceItem).payerRole,
@@ -457,7 +443,6 @@ describe("ticking a position in «Новый счёт» (QA T1-24, T4-08)", () =
       lineQuantities: { "2": "2" },
     });
     expect(toggleInvoiceLineSelection({ ...form, lineQuantities: { "2": "0" } }, open, 2, true).lineQuantities).toEqual({ "2": "2" });
-    // An advance bills the quoted quantity no invoice bills yet.
     expect(toggleInvoiceLineSelection({ ...form, invoiceType: "advance" }, open, 2, true).lineQuantities).toEqual({ "2": "3" });
   });
 
@@ -484,7 +469,6 @@ describe("quotes available for invoicing", () => {
     expect(isClosingFinalPossible(billed, { invoiceType: "final" })).toBe(true);
     expect(isQuoteAvailableForInvoice(billed, "final")).toBe(true);
     expect(isQuoteAvailableForInvoice(billed, "interim")).toBe(false);
-    // Not without interims, beside a final, or with a delivered service outside the estimate.
     expect(isClosingFinalPossible({ ...billed, active_invoice_types: [] }, { invoiceType: "final" })).toBe(false);
     expect(isClosingFinalPossible({ ...billed, active_invoice_types: ["interim", "final"] }, { invoiceType: "final" })).toBe(false);
     expect(isClosingFinalPossible({ ...billed, delivered_services_outside_quote: [{ order_leistung_id: "s" } as never] }, { invoiceType: "final" })).toBe(false);
@@ -498,7 +482,6 @@ describe("quotes available for invoicing", () => {
     const held = { ...billed, draft_invoices: [draft], line_items: [line({ remaining_quantity: "0", invoiced_quantity: "2", final_quantity: "0" })], delivered_services_outside_quote: [extra] };
     expect(isQuoteAvailableForInvoice(held, "interim")).toBe(true);
     expect(quoteUnavailableReason(held, "interim", "ru")).toBeNull();
-    // Not for an advance, and not beside an issued final invoice.
     expect(isQuoteAvailableForInvoice({ ...billed, delivered_services_outside_quote: [extra] }, "advance")).toBe(false);
     expect(isQuoteAvailableForInvoice({ ...billed, active_invoice_types: ["final"], delivered_services_outside_quote: [extra] }, "interim")).toBe(false);
   });
@@ -510,7 +493,6 @@ describe("quotes available for invoicing", () => {
     expect(isInterimServiceQuantityValid(hours, 5)).toBe(true);
     expect(isInterimServiceQuantityValid(hours, 5.5)).toBe(false);
     expect(isInterimServiceQuantityValid(hours, -1)).toBe(false);
-    // A Kostenübernahme is billed at its amount, never in parts.
     expect(isInterimServiceQuantityValid(outlay, 0.5)).toBe(false);
     expect(isInterimServiceQuantityValid(outlay, 1)).toBe(true);
     expect(interimServiceRest(hours, 2)).toBe(3);
@@ -521,13 +503,11 @@ describe("quotes available for invoicing", () => {
     expect(interimServiceSplits(form, [hours, outlay])).toEqual([{ orderLeistungId: "hours", quantity: "2", remainder: "open" }]);
     expect(interimServiceSplits({ ...form, orderServiceRemainders: { hours: "not_billable" } }, [hours, outlay]))
       .toEqual([{ orderLeistungId: "hours", quantity: "2", remainder: "not_billable" }]);
-    // A final invoice splits nothing.
     expect(interimServiceSplits({ ...form, invoiceType: "final" }, [hours, outlay])).toEqual([]);
   });
 
   it("names the unreleased draft that reserves the positions (owner 2026-11-28)", () => {
     const draft = { id: "draft-1", invoice_type: "interim", line_indexes: [0] };
-    // DEV A-20261124-0008: the only line waits in an interim draft.
     const held = { ...quote, active_invoice_types: ["interim"], draft_invoices: [draft], line_items: [line({ remaining_quantity: "0", invoiced_quantity: "2", final_quantity: "0" })] };
     for (const type of ["advance", "interim", "final"] as const) {
       expect(isQuoteAvailableForInvoice(held, type)).toBe(false);
@@ -535,16 +515,13 @@ describe("quotes available for invoicing", () => {
       expect(quoteUnavailableReason(held, type, "ru")).toBe("черновик счёта не выставлен");
     }
     expect(quoteUnavailableReason(held, "interim", "de")).toContain("Rechnungsentwurf");
-    // A draft interim is no ground for a closing final at 0,00 €.
     expect(isClosingFinalPossible(held, { invoiceType: "final" })).toBe(false);
     expect(isQuoteLineInDraft(held, 0)).toBe(true);
     expect(isQuoteLineInDraft(held, 1)).toBe(false);
-    // The lines an interim never bills do not hide the draft as the reason.
     const withOutlays = { ...held, line_items: [...held.line_items, line({ remaining_quantity: "1", interim_blocked: "estimated_outlays" })] };
     expect(quoteHeldByDraft(withOutlays, "interim")).toEqual(draft);
     expect(isQuoteAvailableForInvoice(withOutlays, "final")).toBe(true);
     expect(quoteHeldByDraft(withOutlays, "final")).toBeNull();
-    // An open line keeps the quote billable; fully issued quotes have no draft to name.
     const partly = { ...held, line_items: [...held.line_items, line({ remaining_quantity: "1" })] };
     expect(quoteHeldByDraft(partly, "interim")).toBeNull();
     expect(quoteUnavailableReason({ ...held, draft_invoices: [] }, "interim", "ru")).toBeNull();
@@ -572,7 +549,6 @@ describe("quotes available for invoicing", () => {
     expect(isQuoteAvailableForInvoice(billed, "advance")).toBe(false);
     expect(isOverageOnlyInvoice(billed, { invoiceType: "interim" })).toBe(true);
     expect(isOverageOnlyInvoice(billed, { invoiceType: "final" })).toBe(false);
-    // Open lines take the overage with them.
     expect(isOverageOnlyInvoice({ ...billed, line_items: [line({ remaining_quantity: "1" })] }, { invoiceType: "interim" })).toBe(false);
   });
 
@@ -594,8 +570,6 @@ describe("quotes available for invoicing", () => {
   });
 
   it("excludes a quote superseded by a newer quote of the order for every invoice type", () => {
-    // Even with remaining quantity and only an advance issued, nothing more is
-    // invoiced from it; the advance is credited on the newer quote's invoice.
     const superseded = { ...quote, status: "superseded", active_invoice_types: ["advance"] };
     for (const type of ["advance", "interim", "final"] as const) {
       expect(isQuoteAvailableForInvoice(superseded, type)).toBe(false);
@@ -684,7 +658,6 @@ describe("invoice creation totals", () => {
     expect(invoiceLineQuantityAvailable(quoteLine, "advance")).toBe(3);
     expect(invoiceLineQuantityAvailable(quoteLine, "interim")).toBe(1);
     expect(invoiceLineQuantityAvailable(quoteLine, "final")).toBe(1);
-    // A line an interim invoice bills is not offered again (QA 2026-11-01, Y2 B1).
     expect(invoiceLineQuantityAvailable(line({ quantity: "3", invoiced_quantity: "2", remaining_quantity: "1" }), "advance")).toBe(1);
     expect(invoiceLineQuantityAvailable(line({ quantity: "1", invoiced_quantity: "1", remaining_quantity: "0" }), "advance")).toBe(0);
   });
@@ -694,7 +667,6 @@ describe("invoice creation selection", () => {
   const lines = [line({ quantity: "3", remaining_quantity: "1" }), line({ remaining_quantity: "0" })];
 
   it("initializes final invoices with the delivered quantities and advances with the quoted scope", () => {
-    // Without a proposal from the server the remaining quantity is proposed.
     expect(createInvoiceLineSelection(lines, "final")).toEqual({
       selectedLineIndexes: [0, 1], lineQuantities: { "0": "1", "1": "" }, orderServiceQuantities: {},
     });
@@ -714,7 +686,6 @@ describe("invoice creation selection", () => {
     const form = { ...blankCreateForm("quote"), selectedLineIndexes: [0], lineQuantities: { "0": "0.5" } };
     expect(isInvoiceSelectionValid(lines, { ...form, invoiceType: "interim" })).toBe(true);
     expect(isInvoiceSelectionValid(lines, { ...form, invoiceType: "interim", lineQuantities: { "0": "2" } })).toBe(false);
-    // Owner 2026-11-17: below or above the quote, 0 leaves a line out.
     expect(isInvoiceSelectionValid(lines, form)).toBe(true);
     expect(isInvoiceSelectionValid(lines, { ...form, lineQuantities: { "0": "5" } })).toBe(true);
     expect(isInvoiceSelectionValid(lines, { ...form, lineQuantities: { "0": "0", "1": "0" } })).toBe(false);
@@ -801,7 +772,6 @@ describe("prepayment advance invoices", () => {
     expect(split.gross).toBe(500);
     expect(split.exceedsQuote).toBe(false);
     expect(prepaymentAdvanceSplit(quote("500").line_items, 1000).exceedsQuote).toBe(true);
-    // Of a part-billed quote only the unbilled gross counts (QA 2026-11-01, Y2 B1).
     const partBilled = [
       line({ quantity: "1", invoiced_quantity: "1", line_gross: "500", vat_rate: "19" }),
       line({ quantity: "2", invoiced_quantity: "1", line_gross: "476", vat_rate: "19" }),
@@ -889,7 +859,6 @@ describe("canStornoInvoice", () => {
     expect(canStornoInvoice({ ...base, status: "draft", released_at: null, invoice_type: "final" })).toBe(false);
   });
 
-  // verify2-A S2-3: the advance rest the release set off goes back with the Storno.
   it("offers it when the only money on the final is the advance rest its release set off", () => {
     const final = { ...base, status: "partially_paid", invoice_type: "final", prepayment_applied_amount: "912.23" };
     expect(canStornoInvoice({ ...final, paid_amount: "87.77", release_advance_rest_gross: "87.77" })).toBe(true);
@@ -899,7 +868,6 @@ describe("canStornoInvoice", () => {
 });
 
 describe("display status of an invoice covered by an advance", () => {
-  // QA 2026-11-19, S2-3: an interim read «Оплачен» with 0,00 paid.
   it("reads paid only once the advance is set off on it", () => {
     const interim = { status: "sent", display_status: null, amount_to_pay: "0", prepayment_applied_amount: "0", advance_credit_available: "548" };
     expect(invoiceDisplayStatus(interim)).toBe("advance_covered");
@@ -907,8 +875,6 @@ describe("display status of an invoice covered by an advance", () => {
     expect(invoiceDisplayStatus({ ...interim, amount_to_pay: "10" })).toBe("sent");
   });
 
-  // QA 2026-12-08, T4-01: 600 of the advance set off on a 1.000 interim, the
-  // other 400 still open and only covered by the advance not set off yet.
   it("does not read paid while part of it waits for advance money", () => {
     const interim = {
       status: "partially_paid",
@@ -924,7 +890,6 @@ describe("display status of an invoice covered by an advance", () => {
 });
 
 describe("status form changes", () => {
-  // QA 2026-11-19, S2-2: a reason alone changed nothing and answered 200.
   it("sends only a status, due date or (before the release) remark change", () => {
     const sent = { status: "sent", due_date: "2026-12-01", notes: "Bemerkung", released_at: "2026-11-19T10:00:00Z" } as unknown as InvoiceItem;
     const form = { status: "sent", dueDate: "2026-12-01", notes: "Bemerkung", reason: "" } as const;
@@ -935,7 +900,6 @@ describe("status form changes", () => {
     expect(statusFormChanges({ ...form, status: "draft", notes: "neu" }, draft)).toBe(true);
   });
 
-  // QA T4-13, T5-30: «Выставить» presets the status; a refused release left nothing typed.
   it("counts only input since the dialog opened as unsaved", () => {
     const opened = { status: "sent", dueDate: "2026-12-01", notes: "", reason: "" } as const;
     expect(statusFormEdited({ ...opened }, opened)).toBe(false);
@@ -965,7 +929,6 @@ describe("invoiceBillsEstimate (QA T3-18)", () => {
         line_items: [{ description: "MRT", quote_line_index: 0 }] as unknown as InvoiceItem["line_items"],
       }),
     ).toBe(true);
-    // Explicit null estimate keys do not count as billing the estimate.
     expect(
       invoiceBillsEstimate({
         invoice_type: "interim",

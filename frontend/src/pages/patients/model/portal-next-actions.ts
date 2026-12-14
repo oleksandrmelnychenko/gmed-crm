@@ -1,10 +1,6 @@
 import { formatUnknownValue, type Translations } from "@/lib/i18n";
 import type { PortalNextActionItem } from "@/pages/patients/model/portal-shared";
 
-/**
- * Kinds `GET /me/next-actions` returns (see `patient_next_actions.rs`). The
- * server sends English fallback labels and hints; the portal shows its own.
- */
 const NEXT_ACTION_KIND_LABEL_KEYS = {
   upcoming_appointment: "portal_dashboard_next_action_upcoming_appointment",
   recommendation: "portal_dashboard_next_action_recommendation_decision",
@@ -26,7 +22,6 @@ const NEXT_ACTION_BUTTON_LABEL_KEYS = {
   package_approval: "portal_dashboard_contact_care_team",
 } satisfies Partial<Record<string, keyof Translations>>;
 
-/** Kinds whose server description is a fixed English hint, not patient data. */
 const NEXT_ACTION_HINT_KEYS = {
   invoice_payment: "portal_dashboard_next_action_invoice_payment_hint",
   document_confirmation: "portal_dashboard_next_action_document_confirmation_hint",

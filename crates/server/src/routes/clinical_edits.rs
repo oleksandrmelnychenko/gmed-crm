@@ -30,8 +30,6 @@ fn database_error(_: sqlx::Error) -> Response {
     )
 }
 
-/// Patient lock, optimistic revision, and replay record share the clinical transaction.
-/// Returning false acknowledges a committed replay without repeating any mutation.
 pub(crate) async fn guard_clinical_edit<T: serde::Serialize>(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     query: &PatientClinicalSaveQuery,
@@ -97,7 +95,6 @@ pub(crate) async fn guard_clinical_edit<T: serde::Serialize>(
     Ok(true)
 }
 
-/// Explicit removals are covered by the caller's before/after version history.
 pub(crate) async fn remove_clinical_entries(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     query: &PatientClinicalSaveQuery,

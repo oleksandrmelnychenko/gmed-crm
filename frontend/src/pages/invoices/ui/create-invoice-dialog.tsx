@@ -84,9 +84,7 @@ type Props = {
   onFormChange: (value: SetStateAction<CreateForm>) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onRetry: () => void;
-  /** Opens an invoice instead of the dialog: the draft that reserves a quote. */
   onOpenInvoice?: (invoiceId: string) => void;
-  /** Enables the unified «По смете / заказу» ↔ «Контрагенту / клинике» mode switch. */
   counterparty?: {
     enabled: boolean;
     quoteEnabled?: boolean;
@@ -104,7 +102,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const showModeSwitch = quoteEnabled && counterpartyEnabled;
   const [mode, setMode] = useState<OutgoingInvoiceMode>(quoteEnabled ? "quote" : "counterparty");
   const [counterpartyBusy, setCounterpartyBusy] = useState(false);
-  // Unsaved entries of the counterparty form guard the dialog's close (QA T5-26).
   const [counterpartyDirty, setCounterpartyDirty] = useState(false);
 
   useEffect(() => {
@@ -127,9 +124,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
     return () => window.removeEventListener("focus", refresh);
   }, [open, onRetry]);
 
-  // The quote the type just dropped because an unreleased draft reserves its
-  // positions: said in the footer with the way to that draft, instead of an
-  // empty field without a reason (owner 2026-11-28).
   const [heldQuote, setHeldQuote] = useState<{ quoteNumber: string; draftId: string; invoiceType: InvoiceType } | null>(null);
   useEffect(() => {
     if (!open || optionsBusy || optionsError || !selectedQuote || isQuoteAvailableForInvoice(selectedQuote, form.invoiceType)) return;
@@ -152,8 +146,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const advanceBasis = effectiveAdvanceBasis(form, selectedQuote);
   const prepaymentBasis = advanceBasis === "prepayment";
   const prepaymentBlocked = prepaymentExceedsUnbilledQuote(selectedQuote);
-  // The split comes from the server, built by the code that creates the
-  // advance (money QA 2026-11-15, S2-1): what is shown is what is created.
   const prepaymentMode = prepaymentBasis && requiredPrepayment != null;
   const previewQuoteId = prepaymentMode ? selectedQuote?.id ?? "" : "";
   const [preview, setPreview] = useState<{ quoteId: string; data?: PrepaymentAdvancePreview; error?: string } | null>(null);
@@ -190,9 +182,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
     : null;
   const previewError = prepaymentMode ? currentPreview?.error ?? null : null;
   const final = form.invoiceType === "final";
-  // Delivered services of the order outside the quote: a final invoice proposes them (owner 2026-11-17).
   const extras = selectedQuote?.delivered_services_outside_quote ?? [];
-  // An interim may bill delivered services outside the estimate too (QA3 C S3-13).
   const interimExtras = form.invoiceType === "interim" ? extras : [];
   const interimExtrasTotals = interimExtras.reduce((sum, extra) => {
     const amounts = finalServiceAmounts(extra, finalServiceQuantity(form, extra.order_leistung_id) || 0);
@@ -207,7 +197,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
         vat: roundCents(lineSelectionTotals.vat + interimExtrasTotals.vat),
         gross: roundCents(lineSelectionTotals.gross + interimExtrasTotals.gross),
       };
-  // A line whose terms changed after the estimate: a new KV/EA version comes first (QA3 D S2-2).
   const termsOutdated = form.invoiceType !== "advance" && lines.some((line) => line.terms_outdated);
   const packageOverage = prepaymentMode
     ? { net: 0, vat: 0, gross: 0 }
@@ -228,21 +217,14 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const selectionValid = prepaymentMode
     ? quoteAvailable && Boolean(prepaymentSplit && prepaymentSplit.gross > 0)
     : quoteAvailable && (overageOnly || closingFinal || isInvoiceSelectionValid(lines, form, extras)) && (totals.gross > 0 || final) && !overOpenAdvance && !(final && termsOutdated);
-  // Money received before the invoice (Billing/CEO) and the service period
-  // (owner 2026-11-17); the release records the payment with its day.
   const canRecordPayment = hasCapability(user, "invoices.finance");
   const [receivedDateRefused, setReceivedDateRefused] = useState(false);
-  // Not prefilled (owner 2026-11-18): empty fields, the programme dates of
-  // the order offered as pills under them; left empty, the server prints the
-  // period of the lines or the order as before.
   const emptyPeriod: ServicePeriodForm = { from: "", to: "" };
   const period = form.servicePeriod ?? emptyPeriod;
   const fromSuggestions = periodSuggestions(selectedQuote, "from");
   const toSuggestions = periodSuggestions(selectedQuote, "to");
   const periodProblem = servicePeriodProblem(period);
   const received = form.receivedPayment;
-  // Left empty, the amount is what the invoice leaves to pay at its release:
-  // «К оплате» after the advance set-off on a final (QA verify2 B-2).
   const [finalDue, setFinalDue] = useState<number | null>(null);
   const receivedDefault = final ? finalDue : totals.gross;
   const receivedProblem = receivedPaymentProblem(received, receivedDefault ?? totals.gross, appDateKey());
@@ -270,8 +252,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
         : `${heldNotice.quoteNumber}: позиции в черновике счёта. Выставьте или удалите черновик.`)
     : null);
   const footerError = Boolean(error || optionsError || previewError);
-  // Transit lines billed while receipts of the order are already re-billed:
-  // the same cost may be billed twice (owner 2026-11-12, C-2). Warning only.
   const selectedTransitLines = prepaymentMode
     ? []
     : form.selectedLineIndexes.map((index) => lines[index]).filter((line) => line?.is_cost_passthrough);
@@ -299,20 +279,12 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
     return Number.isFinite(quantity) && quantity > 0;
   }).length;
   const selectableQuotes = quotes.filter((quote) => isQuoteAvailableForInvoice(quote, form.invoiceType));
-  // An open quote this type cannot bill is listed disabled with the reason
-  // (QA2 D S2-4: a second positions advance silently vanished).
   const blockedQuotes = quotes
     .map((quote) => ({ quote, reason: quoteUnavailableReason(quote, form.invoiceType, de ? "de" : "ru") }))
     .filter((item): item is { quote: QuoteOption; reason: string } => item.reason != null);
-  // The select offers the quotes this type can bill; no list of the hidden
-  // ones under the field (owner 2026-11-19). Under «Промежуточный» a quote
-  // only an interim invoice can bill is marked in its option.
   const interimOnlyLabel = de ? "nur Zwischenrechnung" : "только промежуточный";
   const interimOnly = (quote: QuoteOption) => form.invoiceType === "interim"
     && !isQuoteAvailableForInvoice(quote, "final") && !isQuoteAvailableForInvoice(quote, "advance");
-  // A further delivery day of an estimate line is listed under that line,
-  // without «добавлено в ходе заказа», as in the final dialog (owner
-  // 2026-12-09, QA T4-10).
   const interimGroups = groupDeliveredServicesByLine(lines.length, interimExtras);
   const interimExtraRow = (extra: DeliveredOrderService, nested: boolean) => {
     const raw = form.orderServiceQuantities?.[extra.order_leistung_id] ?? "";
@@ -362,6 +334,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   };
 
   const anyDirty = (quoteEnabled && dirty) || (counterpartyEnabled && counterpartyDirty);
+  const selectedLineIndexSet = new Set(form.selectedLineIndexes);
 
   return (
     <Dialog dirty={anyDirty} open={open} onOpenChange={(nextOpen) => { if (!activeBusy) onOpenChange(nextOpen); }}>
@@ -461,14 +434,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                       onFormChange((current) => ({
                         ...current, quoteId: quote?.id ?? "",
                         ...createInvoiceLineSelection(quote?.line_items ?? [], current.invoiceType, quote?.delivered_services_outside_quote),
-                        // Remarks belong to the positions of the previous quote.
                         lineComments: {},
                       }));
                     }}
                     className={cn(selectClass, "w-full min-w-0")}
                   >
-                    {/* The empty and loading states stay inside the field: a line appearing
-                        under it moved «Тип счёта» under the first click (QA3). */}
                     <option value="__empty__">{optionsBusy
                       ? t.common_loading
                       : !optionsError && !selectableQuotes.length && !blockedQuotes.length
@@ -609,7 +579,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
 
                 {form.invoiceType === "advance" && selectedQuote && requiredPrepayment != null ? (
                   <fieldset aria-label={de ? "Grundlage der Vorauszahlungsrechnung" : "Основание счёта на предоплату"} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-                    {/* One title: the sr-only legend repeated it (QA3). */}
                     <div className="border-b border-border px-3 py-2.5">
                       <h3 className={cn(tokens.text.sectionTitle, "flex items-center gap-2")}><SectionHeading icon={BookMarked}>{de ? "Grundlage der Vorauszahlungsrechnung" : "Основание счёта на предоплату"}</SectionHeading></h3>
                     </div>
@@ -691,15 +660,12 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                   ) : (
                     <div className="divide-y divide-border">
                       {lines.map((line, index) => {
-                        const selected = form.selectedLineIndexes.includes(index);
+                        const selected = selectedLineIndexSet.has(index);
                         const available = invoiceLineQuantityAvailable(line, form.invoiceType);
                         const quantity = Number(form.lineQuantities[String(index)]);
                         const invalid = selected && (!Number.isFinite(quantity) || quantity <= 0 || quantity > available);
-                        // One spelling for the limit: decimal comma, as in the catalogue and on the invoice.
                         const availableText = available.toLocaleString("de-DE", { maximumFractionDigits: 4 });
                         const name = agencyServiceNameLabel(undefined, line.description, t);
-                        // No «Описание услуги» over a description without any text
-                        // (markup or separators only, QA 2026-11-16 B-2).
                         const notes = line.notes?.trim();
                         const hasNotes = /[\p{L}\p{N}]/u.test(notes?.replace(/<[^>]*>/g, "") ?? "");
                         const amounts = selected ? invoiceSelectionLineAmounts(line, quantity) : null;
@@ -765,13 +731,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                   <textarea rows={2} className={cn(textareaClass, "min-h-20")} value={form.notes}
                     onChange={(event) => onFormChange((current) => ({ ...current, notes: event.target.value }))}
                     placeholder={t.invoices_workspace_billing_note_placeholder} />
-                  {/* Printed on the issued, immutable invoice (QA D-62). */}
                 </FormField>
                 <FormField label={t.finance_internal_note}>
                   <textarea rows={2} className={cn(textareaClass, "min-h-20")} value={form.internalNote}
                     maxLength={INTERNAL_NOTE_MAX_LENGTH}
                     onChange={(event) => onFormChange((current) => ({ ...current, internalNote: event.target.value }))} />
-                  {/* Staff only: never printed, never in the portal (owner 2026-10-12). */}
                 </FormField>
                 </section>
               </fieldset>
@@ -801,7 +765,6 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
             </div>
           </div>
           <div className="shrink-0 border-t border-border bg-card" data-testid="invoice-create-footer">
-            {/* The message row keeps its height when empty, so the form above does not jump (QA2 S3). */}
             {footerMessage ? <div role={footerError ? "alert" : "status"} className={cn("flex min-h-11 max-h-[min(24dvh,9rem)] items-start gap-2 overflow-y-auto border-b px-4 py-2.5 text-xs leading-5 sm:px-5", footerError ? "border-destructive/20 bg-destructive/5 text-destructive" : "border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-950/20 dark:text-amber-300")}>
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
               <div className="min-w-0 flex-1 break-words">{footerMessage}

@@ -5,11 +5,6 @@ import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useAppToday } from "@/lib/patient-birthdays";
 
-/**
- * «День рождения» in the header opens `?birthday=today`: today's birthdays
- * of active patients (owner 2026-12-10). The list reloads when the Berlin day
- * turns over, so the filter and the row chips follow the new day.
- */
 export function usePatientsBirthdayFilter(onDayChange: () => void) {
   const [searchParams, setSearchParams] = useSearchParams();
   const birthdayToday = searchParams.get("birthday") === "today";

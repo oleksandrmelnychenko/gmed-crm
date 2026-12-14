@@ -378,7 +378,6 @@ async fn updating_lead_gates_allows_qualification_but_conversion_requires_onboar
     let pm_id = seed_user(&pool, &tag, "patient_manager").await;
     let pm_bearer = auth_header_for(pm_id, "patient_manager");
     let lead_id = create_lead(&app, &pm_bearer, &tag).await;
-    // Stands for the DSGVO signature flow: staff cannot set `signed` by hand.
     sqlx::query("UPDATE leads SET compliance_status = 'signed' WHERE id::text = $1")
         .bind(lead_id.to_string())
         .execute(&pool)
@@ -491,8 +490,6 @@ async fn overdue_debt_remains_visible_without_blocking_execution() {
         .await
         .unwrap();
 
-    // No billing release is needed (owner decision 2026-10-05); a request with
-    // only the former fields changes nothing.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -569,8 +566,6 @@ async fn overdue_debt_remains_visible_without_blocking_execution() {
     assert_eq!(detail["process_gates"]["overdue_invoice_count"], 1);
 }
 
-/// QA 2026-11-01, X3 NEW-2: the queue took the gross of an overdue invoice a
-/// paid advance covers, beside reminders that ask for nothing.
 #[tokio::test]
 async fn debt_management_queue_leaves_out_an_invoice_the_held_money_covers() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -622,7 +617,6 @@ async fn debt_management_queue_leaves_out_an_invoice_the_held_money_covers() {
     assert_eq!(item["overdue_balance"], "100", "{item}");
     assert_eq!(item["outstanding_balance"], "100", "{item}");
 
-    // A paid advance not credited yet holds 60: the rest is the debt.
     let insert_paid_advance = |amount: i32| {
         sqlx::query(
             r#"INSERT INTO invoices (
@@ -643,7 +637,6 @@ async fn debt_management_queue_leaves_out_an_invoice_the_held_money_covers() {
     assert_eq!(item["overdue_balance"], "40", "{item}");
     assert_eq!(item["outstanding_balance"], "40", "{item}");
 
-    // Covered in full: no debt, no row.
     insert_paid_advance(40).await.unwrap();
     assert!(queue_item().await.is_none());
 }
@@ -954,9 +947,6 @@ async fn planning_preparation_blocks_execution_until_plan_slots_and_handoffs_are
     assert_eq!(status, StatusCode::OK);
 }
 
-/// QA 2026-11-11 L1: a concierge service booked on the Services page is
-/// linked to the order and its confirmed booking clears the «non-medical
-/// services» blocker; no non-medical appointment is needed for it.
 #[tokio::test]
 async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -980,7 +970,6 @@ async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
     assert_eq!(status, StatusCode::OK, "{planning}");
     assert_eq!(planning["non_medical_bookings_ready"], false);
 
-    // Created on the Services page with the order.
     let (status, service) = json_request(
         &app,
         "POST",
@@ -1014,7 +1003,6 @@ async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
         false
     );
 
-    // The link can be removed and set again.
     let link_path = format!("/api/v1/concierge-services/{service_id}/order");
     let (status, unlinked) = json_request(
         &app,
@@ -1036,7 +1024,6 @@ async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
     .await;
     assert_eq!(status, StatusCode::OK, "{relinked}");
 
-    // Another patient's order is refused.
     let other_patient = create_patient(&app, &pm_bearer, &format!("{tag}-other")).await;
     let other_order = create_order(&app, &pm_bearer, other_patient).await;
     let (status, refused) = json_request(
@@ -1050,7 +1037,6 @@ async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "concierge_service_order_other_patient");
 
-    // A confirmed booking linked to the order clears the gate.
     sqlx::query(
         r#"INSERT INTO concierge_services (patient_id, order_id, service_kind, title, status, created_by)
            VALUES ($1, $2, 'chauffeur', $3, 'confirmed', $4)"#,
@@ -1078,8 +1064,6 @@ async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
     );
 }
 
-/// QA T2-34 (owner 2026-12-08): a paused order takes no new concierge
-/// service, neither created with the order nor linked to it afterwards.
 #[tokio::test]
 async fn a_paused_order_takes_no_new_concierge_service() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -1124,7 +1108,6 @@ async fn a_paused_order_takes_no_new_concierge_service() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "order_paused");
 
-    // A service for a visit of the paused order is refused as well.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -1296,9 +1279,6 @@ async fn create_order_is_blocked_until_existing_customer_recheck_passes() {
     assert_eq!(body["message"], "Existing customer re-check is incomplete");
     assert_eq!(body["recheck"]["can_create_order"], false);
 
-    // DSGVO consent and the confidentiality release follow signed documents
-    // only (owner decision 2026-10-12): the consent is signed on paper here,
-    // the release is still missing.
     support::seed_signed_consent_document(&pool, patient_id, "dsgvo", pm_id).await;
     let (status, _) = json_request(
         &app,
@@ -1374,7 +1354,6 @@ async fn create_order_is_blocked_until_existing_customer_recheck_passes() {
         "Existing customer re-check is incomplete"
     );
 
-    // Ticking the release by hand is refused; the signed scan sets it.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -1475,7 +1454,6 @@ async fn failed_lead_resolution_requires_controlled_flow_and_records_history() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["qualification_status"], "archived");
-    // Sales sees the reason as a code, not staff's words (2026-10-23).
     assert_eq!(detail["failed_outcome"]["reason"], "other");
     assert!(
         detail["lifecycle"]["history"]
@@ -1740,9 +1718,6 @@ async fn order_status_machine_blocks_phase_changes_and_terminal_reopen() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-/// QA 2026-11-30 D-7: «Отменить заказ» cancels the order's open concierge
-/// services too; a partner booking is not cancelled automatically but
-/// flagged for its concierge's decision. A completed one stays.
 #[tokio::test]
 async fn cancelling_an_order_cancels_its_open_concierge_services() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -1774,7 +1749,6 @@ async fn cancelling_an_order_cancels_its_open_concierge_services() {
     let planned = seed(format!("Flughafentransfer {tag}"), "planned").await;
     let booked = seed(format!("Gebuchter Transfer {tag}"), "confirmed").await;
     let done = seed(format!("Erledigter Transfer {tag}"), "completed").await;
-    // Its time has come but nobody marked it: kept for a decision.
     let past = seed(format!("Gestriger Transfer {tag}"), "planned").await;
     sqlx::query("UPDATE concierge_services SET starts_at = now() - interval '1 day' WHERE id = $1")
         .bind(past)
@@ -1997,9 +1971,6 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Operational closure and follow-up are decoupled from billing: open
-    // approved services or draft invoices do not block leaving closure, while
-    // the order's `followup_flow` still reports `billing_closed: false` for visibility.
     let approved_line: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (order_id, patient_id, description, quantity, unit_price, currency, vat_rate, status, delivered_at)
            VALUES ($1, $2, 'Organisation der Behandlung', 1, 200, 'EUR', 0, 'approved', now())
@@ -2040,7 +2011,6 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
         order_detail["followup_flow"]["billing_closed"], false,
         "{order_detail}"
     );
-    // The completion dialog names what keeps billing open (QA T2-01).
     let billing_reasons: Vec<&str> = order_detail["followup_flow"]["billing_closure_reasons"]
         .as_array()
         .unwrap_or_else(|| panic!("billing reasons missing: {order_detail}"))
@@ -2235,9 +2205,6 @@ async fn execution_flow_blocks_closure_until_arrival_scope_and_checklists_are_cl
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    // A completed visit is the evidence of arrival (b07d9010a, evidence-based
-    // execution gates): arrival no longer blocks, the open services and the
-    // execution checklist still do.
     let reasons = body["blocking_reasons"].as_array().unwrap();
     assert!(
         !reasons
@@ -2247,8 +2214,6 @@ async fn execution_flow_blocks_closure_until_arrival_scope_and_checklists_are_cl
     );
     assert!(!reasons.is_empty(), "{body}");
 
-    // Planning required both services, so the untouched execution row must not
-    // read as "not_required" while the gate still waits for them.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -2486,9 +2451,6 @@ async fn followup_flow_requires_explicit_milestones_before_order_enters_followup
     assert_eq!(status, StatusCode::OK);
 }
 
-/// A milestone marked "scheduled" with a date in the order's follow-up
-/// section satisfies the follow-up gate without a separate visit or reminder;
-/// "scheduled" without a date still blocks.
 #[tokio::test]
 async fn followup_flow_accepts_milestones_planned_with_a_date() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -2558,7 +2520,6 @@ async fn followup_flow_accepts_milestones_planned_with_a_date() {
     assert_eq!(flow["followup_ready"], true, "{flow}");
     assert_eq!(flow["blocking_reasons"], json!([]));
 
-    // Clearing a date blocks the milestone again; a bad date is rejected.
     let (status, flow) = json_request(
         &app,
         "POST",
@@ -2672,10 +2633,6 @@ async fn order_completion_reasons(app: &axum::Router, bearer: &str, order_id: Uu
         .collect()
 }
 
-/// QA D-19: a follow-up milestone is completed through its visits. While a
-/// visit of the milestone is still planned (or, without a visit, before its
-/// planned date) "completed" is refused, and a visit kept for a milestone
-/// marked not required keeps the order open until it is held or cancelled.
 #[tokio::test]
 async fn followup_milestone_completion_follows_its_visits() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -2696,8 +2653,6 @@ async fn followup_milestone_completion_follows_its_visits() {
     let today = gmed_server::app_time::today();
     let week_date = today + Duration::days(22);
     let half_year_date = today + Duration::days(181);
-    // An older visit recognised by its title only, and a visit typed by
-    // `followup_milestone` whose title says nothing about the milestone.
     let week_visit: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                 patient_id, order_id, appointment_type, title, date, status,
@@ -2746,7 +2701,6 @@ async fn followup_milestone_completion_follows_its_visits() {
     let week_label = week_date.format("%d.%m.%Y").to_string();
     let half_year_label = half_year_date.format("%d.%m.%Y").to_string();
 
-    // The 1-week visit on its date is still ahead: the milestone is not done.
     let (status, body) = followup(json!({ "followup_1w_status": "completed" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
@@ -2756,8 +2710,6 @@ async fn followup_milestone_completion_follows_its_visits() {
     assert_eq!(body["details"]["code"], "followup_visit_open");
     assert_eq!(body["details"]["appointment_id"], json!(week_visit));
 
-    // A contact without a visit is not completed before its planned date,
-    // also not by clearing the date; recording the day it took place does.
     let (status, body) = followup(json!({
         "followup_1m_status": "completed",
         "followup_1m_date": (today + Duration::days(30)).to_string(),
@@ -2797,8 +2749,6 @@ async fn followup_milestone_completion_follows_its_visits() {
     assert_eq!(flow["followup_1w_open_visit_date"], week_date.to_string());
     assert_eq!(flow["followup_6m_open_visits"], 1);
 
-    // Marking the 6-month contact not required leaves its visit in place,
-    // and that visit keeps the order open.
     let (status, flow) = followup(json!({
         "doctor_followup_status": "not_required",
         "followup_6m_status": "not_required",
@@ -2815,7 +2765,6 @@ async fn followup_milestone_completion_follows_its_visits() {
         "{reasons:?}"
     );
 
-    // Cancelling visits needs the milestone marked not required.
     let (status, body) = followup(json!({ "cancel_open_visits_for": ["post_1w"] })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     let (status, body) = followup(json!({ "cancel_open_visits_for": ["post_2w"] })).await;
@@ -2839,8 +2788,6 @@ async fn followup_milestone_completion_follows_its_visits() {
     let reasons = order_completion_reasons(&app, &pm, order_id).await;
     assert!(!reasons.contains(&half_year_reason), "{reasons:?}");
 
-    // A milestone already stored as completed (before this rule) still does
-    // not count while its visit is open.
     sqlx::query(
         "UPDATE order_followup_flows SET followup_1w_status = 'completed' WHERE order_id = $1",
     )
@@ -2856,7 +2803,6 @@ async fn followup_milestone_completion_follows_its_visits() {
         "{reasons:?}"
     );
 
-    // Once the visit took place the milestone counts as completed.
     sqlx::query("UPDATE appointments SET date = $2, status = 'completed' WHERE id = $1")
         .bind(week_visit)
         .bind(today - Duration::days(1))
@@ -2892,7 +2838,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
 
     let patient_id = create_patient(&app, &pm, &tag).await;
     let order_id = insert_existing_order(&pool, patient_id, pm_id, &tag).await;
-    // The order total is the gross of its services: one 1000 EUR line (0 %).
     sqlx::query(
         r#"INSERT INTO order_leistungen (order_id, patient_id, description, quantity, unit_price, currency, vat_rate, status)
            VALUES ($1, $2, 'Organisation der Behandlung', 1, 1000, 'EUR', 0, 'planned')"#,
@@ -2908,7 +2853,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
         .await
         .unwrap();
 
-    // How the amount is taxed must be recorded with the proposal.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2922,7 +2866,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // A reduction is not an amendment (the line is changed or the invoice credited).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2937,7 +2880,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Propose +300 gross at the standard VAT rate.
     let (status, amendment) = json_request(
         &app,
         "POST",
@@ -2957,7 +2899,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     assert_eq!(amendment["order_leistung_id"], Value::Null);
     let amendment_id = amendment["id"].as_str().unwrap().to_string();
 
-    // The requester may not approve their own amendment.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -2968,8 +2909,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A different approver approves -> a billable service line is added and
-    // the order total goes 1000 -> 1300.
     let (status, decided) = json_request(
         &app,
         "POST",
@@ -3017,7 +2956,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     );
     assert_eq!(line.get::<Option<Uuid>, _>("approved_by"), Some(billing_id));
 
-    // Header, list and finance card all read the same order total.
     let (status, order) = json_request(
         &app,
         "GET",
@@ -3044,7 +2982,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     assert_eq!(status, StatusCode::OK, "{economics}");
     assert_eq!(economics["planned"]["revenue_gross"], "1300");
 
-    // The next quote bills the amendment.
     let (status, quote) = json_request(
         &app,
         "POST",
@@ -3067,7 +3004,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
         "{quote}"
     );
 
-    // Re-deciding a settled amendment conflicts.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3078,8 +3014,6 @@ async fn order_amendment_requires_separate_approval_and_updates_total() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // An amendment approved before approvals created service lines is billed
-    // explicitly, with the VAT treatment chosen then.
     let legacy_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_amendments (
                 order_id, delta_amount, currency, agreed_note, status, requested_by,
@@ -3166,7 +3100,6 @@ async fn ceo_assistant_reads_the_orders_it_lists_but_cannot_change_them() {
     .await
     .unwrap();
 
-    // The order the assistant can list opens read-only with its workspace data.
     let (status, list) = json_request(
         &app,
         "GET",
@@ -3200,11 +3133,8 @@ async fn ceo_assistant_reads_the_orders_it_lists_but_cannot_change_them() {
         None,
     )
     .await;
-    // The assistant reads the order's money in full, margin included (owner
-    // decision 2026-10-12, QA D2-07).
     assert_eq!(economics["margin_visible"], true);
 
-    // Writes stay closed for the read-only role.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3224,8 +3154,6 @@ async fn ceo_assistant_reads_the_orders_it_lists_but_cannot_change_them() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Every assistant reads every order, also without an assignment to the
-    // patient (QA D2-07), and still changes nothing.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -3317,7 +3245,6 @@ async fn head_order_groups_subs_rolls_up_and_ungroups() {
         .await
         .unwrap();
 
-    // An order cannot be grouped under itself.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3328,7 +3255,6 @@ async fn head_order_groups_subs_rolls_up_and_ungroups() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Group the child's order under the father's -> father becomes MAIN, rollup 1300.
     let (status, group) = json_request(
         &app,
         "POST",
@@ -3345,7 +3271,6 @@ async fn head_order_groups_subs_rolls_up_and_ungroups() {
     assert!(covered.iter().any(|v| v == &json!(father.to_string())));
     assert!(covered.iter().any(|v| v == &json!(child.to_string())));
 
-    // Reading the group from the sub resolves to the head.
     let (status, from_sub) = json_request(
         &app,
         "GET",
@@ -3357,7 +3282,6 @@ async fn head_order_groups_subs_rolls_up_and_ungroups() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(from_sub["head"]["id"], json!(head.to_string()));
 
-    // Designate the payer (the father).
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3368,8 +3292,6 @@ async fn head_order_groups_subs_rolls_up_and_ungroups() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A cancelled sub (e.g. stopped by a contract termination) stays listed
-    // but no longer counts toward the group total.
     sqlx::query("UPDATE orders SET status = 'cancelled', cancelled_at = now() WHERE id = $1")
         .bind(sub)
         .execute(&pool)
@@ -3388,7 +3310,6 @@ async fn head_order_groups_subs_rolls_up_and_ungroups() {
     assert_eq!(with_cancelled_sub["subs"][0]["status"], "cancelled");
     assert_eq!(with_cancelled_sub["rollup_total_estimated"], "1000");
 
-    // Ungroup -> the head reverts to standalone and the rollup drops to 1000.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3440,7 +3361,6 @@ async fn merge_orders_folds_groups_flattens_and_is_reversible() {
         .unwrap();
     }
 
-    // Build a real group C: c_sub under c_main (c_main becomes MAIN).
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3451,7 +3371,6 @@ async fn merge_orders_folds_groups_flattens_and_is_reversible() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Empty source list is rejected.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3462,8 +3381,6 @@ async fn merge_orders_folds_groups_flattens_and_is_reversible() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Merge the standalone B and the whole group C into the target. Group C is
-    // flattened: c_sub re-parents up to the target too (one level only).
     let (status, group) = json_request(
         &app,
         "POST",
@@ -3485,7 +3402,6 @@ async fn merge_orders_folds_groups_flattens_and_is_reversible() {
         );
     }
 
-    // The flattened grandchild now resolves to the target as its head.
     let (status, from_sub) = json_request(
         &app,
         "GET",
@@ -3497,7 +3413,6 @@ async fn merge_orders_folds_groups_flattens_and_is_reversible() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(from_sub["head"]["id"], json!(target.to_string()));
 
-    // A sub-order cannot be a merge target (one level only).
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3508,8 +3423,6 @@ async fn merge_orders_folds_groups_flattens_and_is_reversible() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Reversible: ungroup c_main -> it reverts to standalone and drops out of the
-    // rollup, while its former grandchild c_sub stays under the target.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3683,8 +3596,6 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // Past and unfinished, but an interpreter is booked: it stays open for
-    // the interpreter's report.
     let interpreter_id = seed_user(&pool, &format!("{tag}-int"), "interpreter").await;
     let past_booked: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
@@ -3733,7 +3644,6 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
     .await
     .unwrap();
 
-    // A reason is required.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -3744,7 +3654,6 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The preview shows what would change, and changes nothing.
     let (status, preview) = json_request(
         &app,
         "GET",
@@ -3891,7 +3800,6 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
             .unwrap();
     assert_eq!(amendment_status, "rejected");
 
-    // The order shows what stays as the basis for final billing or a refund.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -3912,7 +3820,6 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
         "200"
     );
 
-    // Repeating the request changes nothing; the order cannot be reopened.
     let (status, _) = json_request(
         &app,
         "POST",

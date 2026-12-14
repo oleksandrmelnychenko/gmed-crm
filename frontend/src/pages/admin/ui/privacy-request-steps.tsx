@@ -19,7 +19,6 @@ type Props = {
   status: string;
   facts: PrivacyRequestStepFacts;
   t: Translations;
-  /** Shows the recorded steps only, no form to record one (CEO Assistant, QA B3-11). */
   readOnly?: boolean;
   onRecorded: () => void | Promise<void>;
 };
@@ -32,15 +31,9 @@ function day(value?: string) {
   return value ? formatAppDate(value) || value : "";
 }
 
-/**
- * Art. 12 DSGVO bookkeeping around a request: identity check, the single
- * two-month extension, and telling the data subject the outcome.
- */
 export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = false, onRecorded }: Props) {
   const { lang } = useLang();
   const [local, setLocal] = useState<PrivacyRequestStepFacts>({});
-  // Recorded steps are evidence: the method and the channel are chosen, never
-  // pre-selected (QA B-23 e).
   const [identityMethod, setIdentityMethod] = useState<string>("");
   const [notifyChannel, setNotifyChannel] = useState<string>("");
   const [recipientsChannel, setRecipientsChannel] = useState<string>("");
@@ -51,7 +44,6 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
 
   const merged = { ...facts, ...local };
   const isOpen = status !== "completed" && status !== "rejected";
-  // Recorded steps show the same labels as the pickers, never the raw key.
   const methodLabel = (method?: string) =>
     method && (IDENTITY_METHODS as readonly string[]).includes(method)
       ? t[`compliance_steps_method_${method as (typeof IDENTITY_METHODS)[number]}`]

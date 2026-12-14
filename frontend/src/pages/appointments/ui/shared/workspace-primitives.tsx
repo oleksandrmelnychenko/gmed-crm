@@ -274,8 +274,6 @@ export function AppointmentSectionHeading({
 }: {
   icon?: LucideIcon;
   title: ReactNode;
-  // Descriptive sub-texts were dropped app-wide; the prop stays so call
-  // sites don't need to change.
   description?: ReactNode;
 }) {
   return (

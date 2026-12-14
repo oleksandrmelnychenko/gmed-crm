@@ -1,9 +1,3 @@
-/**
- * The lead's own GwG statements from the cabinet, as staff read them in the
- * wizard before signing the identification sheet (place of birth, identity
- * document, own economic interest, PEP and sanctions questions). Read-only:
- * staff keep their own AML assessment elsewhere in the wizard.
- */
 import { countryNameForDisplay } from "@/components/ui/country-select";
 import { appDateKeyOf, formatAppDateTime } from "@/lib/app-time-zone";
 import { formatMoneyLabel } from "@/lib/money";
@@ -32,10 +26,6 @@ import {
   type PayerRelationshipKind,
 } from "./lead-payer";
 
-/**
- * The marks of the client's form (`portal_field_updates`) behind each group of
- * «Данные от пациента»: the form keeps one mark per part, not per field.
- */
 const UNSENT_KEYS_BY_SECTION: Partial<Record<ClientFormSection, readonly string[]>> = {
   person: ["identification", "statements"],
   birth: ["identification", "statements"],
@@ -49,36 +39,27 @@ const UNSENT_KEYS_BY_SECTION: Partial<Record<ClientFormSection, readonly string[
   payer_organisation: ["payer"],
 };
 
-/**
- * Whether the client saved part of this group after the last send and never
- * sent it (`unsent_changes` of the portal intake): once the follow-up is
- * closed that answer stands and is printed, so staff see it marked (owner
- * 2026-11-30, A-17).
- */
 export function unsentClientChange(
   unsent: readonly string[] | undefined,
   section: ClientFormSection,
   fields?: Readonly<Record<string, readonly string[]>>,
 ): boolean {
-  // A part whose changed fields are known is marked at each field instead.
+  if (!unsent?.length) return false;
+  const unsentSet = new Set(unsent);
   return (UNSENT_KEYS_BY_SECTION[section] ?? []).some(
-    (key) => unsent?.includes(key) === true && !(fields?.[key]?.length),
+    (key) => unsentSet.has(key) && !(fields?.[key]?.length),
   );
 }
 
-/**
- * Whether the client changed one of `keys` (field keys of the server's
- * markers) after the last send and never sent it (`unsent_fields`, A-17
- * field level): the mark goes next to that field.
- */
 export function unsentClientField(
   fields: Readonly<Record<string, readonly string[]>> | undefined,
   keys: readonly string[],
 ): boolean {
-  return Object.values(fields ?? {}).some((changed) => changed.some((field) => keys.includes(field)));
+  if (!fields || keys.length === 0) return false;
+  const keySet = new Set(keys);
+  return Object.values(fields).some((changed) => changed.some((field) => keySet.has(field)));
 }
 
-/** A recipient's relationship to the patient: the kind, in words for "other". */
 function recipientRelationshipLabel(kind: string | null, words: string | null, tx: Tx): string {
   if (kind && kind !== "other" && (PAYER_RELATIONSHIP_KINDS as readonly string[]).includes(kind)) {
     return payerRelationshipKindLabel(kind as PayerRelationshipKind, tx);
@@ -88,10 +69,8 @@ function recipientRelationshipLabel(kind: string | null, words: string | null, t
 
 export type Tx = (ru: string, de: string) => string;
 
-/** Shown for a statement the lead left empty. */
 export const EMPTY_STATEMENT = "—";
 
-/** Cabinet organisation data stays read-only; it never enters the staff save payload. */
 export function payerOrganisationStatements(
   mask: { legal_form: string | null; register_number: string | null; contact_name: string | null },
   tx: Tx,
@@ -103,7 +82,6 @@ export function payerOrganisationStatements(
   ];
 }
 
-/** Read the cabinet choice directly, including before its derived declaration is saved. */
 export function portalInvoiceTo(billing: LeadPortalBilling): InvoiceTo | null {
   if (billing.invoice_recipient === "self") return "self";
   if (billing.invoice_recipient === "third_party") {
@@ -119,11 +97,6 @@ type GwgIntake = Pick<LeadPortalIntake, "identification" | "identification_updat
     Pick<LeadPortalIntake, "representation" | "representation_updated_at" | "billing" | "billing_updated_at" | "enhanced_details">
   >;
 
-/**
- * Whether the lead answered anything of the extra step "Zusätzliche Angaben":
- * a source of funds, words, what the patient knows of the payer's funds,
- * profession, sector, or a proof file.
- */
 export function hasEnhancedDetailsStatements(details: LeadPortalEnhancedDetails | null | undefined): boolean {
   if (!details) return false;
   const answers = details.answers;
@@ -139,37 +112,21 @@ export function hasEnhancedDetailsStatements(details: LeadPortalEnhancedDetails 
   );
 }
 
-/**
- * Whether the group "Дополнительные сведения" is shown: while the cabinet asks
- * the extra step, and while answers or files of it are on record (also after
- * the step is no longer asked).
- */
 export function enhancedDetailsShown(
   details: LeadPortalEnhancedDetails | null | undefined,
 ): details is LeadPortalEnhancedDetails {
   return Boolean(details && (details.required || hasEnhancedDetailsStatements(details)));
 }
 
-/**
- * The extra step asks the self-payer's proof of funds (the enhanced check is
- * required) and none is on file: staff see an amber line.
- */
 export function enhancedFundsProofMissing(details: LeadPortalEnhancedDetails | null | undefined): boolean {
   return Boolean(details?.asks.funds_proof && details.funds_proof_documents.length === 0);
 }
 
-/**
- * The patient pays himself (the step asks the own funds, or the lead stated
- * them) and no proof of funds is on file — whether it is required is the
- * caller's to say (the enhanced-check panel of the wizard decides with the
- * black-list countries it shows).
- */
 export function enhancedFundsProofOutstanding(details: LeadPortalEnhancedDetails | null | undefined): boolean {
   if (!details || details.funds_proof_documents.length > 0) return false;
   return details.asks.funds_proof || details.asks.funds || details.answers.funds_sources.length > 0;
 }
 
-/** The keys of sections 7–8 the lead answers in the cabinet (not the staff fields, not the derived flags). */
 const BILLING_ANSWER_KEYS = [
   "invoice_to",
   "invoice_name",
@@ -189,17 +146,12 @@ const BILLING_ANSWER_KEYS = [
   "via_third_party_details",
 ] as const satisfies readonly (keyof LeadPortalBilling)[];
 
-/**
- * Whether the lead answered anything of sections 7–8 in the cabinet. The
- * staff fields (USt-IdNr., Steuernummer) are not the lead's statements.
- */
 export function hasBillingStatements(
   intake: Partial<Pick<LeadPortalIntake, "billing" | "billing_updated_at">> | null | undefined,
 ): boolean {
   const billing = intake?.billing;
   if (!billing) return false;
   if (intake?.billing_updated_at) return true;
-  // The invoice recipient of step 3 (2026-10-11) is an answer of its own.
   if (billing.invoice_recipient) return true;
   return BILLING_ANSWER_KEYS.some((key) => {
     const value = billing[key];
@@ -207,12 +159,6 @@ export function hasBillingStatements(
   });
 }
 
-/**
- * Whether anything about the representation was entered in the cabinet: an
- * adult's answer, the data or a file of a representative. A custody stated by
- * staff and a parent who is only a trusted contact are not the lead's
- * statements.
- */
 export function hasRepresentationStatements(
   intake: Partial<Pick<LeadPortalIntake, "representation" | "representation_updated_at">> | null | undefined,
 ): boolean {
@@ -227,10 +173,6 @@ export function hasRepresentationStatements(
   );
 }
 
-/**
- * Whether the lead entered any GwG statement, uploaded an identity document,
- * stated who acts for him, or answered where the invoice goes and how he pays.
- */
 export function hasGwgStatements(intake: GwgIntake | null | undefined): boolean {
   if (!intake) return false;
   if (intake.identification_updated_at || intake.identity_documents.length > 0) return true;
@@ -241,19 +183,11 @@ export function hasGwgStatements(intake: GwgIntake | null | undefined): boolean 
   );
 }
 
-/** The label of a known value; an unknown value is shown as it is, an empty one as "". */
 function enumLabel(labels: Record<string, string>, value: string | null | undefined): string {
   if (!value) return "";
   return Object.hasOwn(labels, value) ? labels[value] : value;
 }
 
-/**
- * The details of blocks H and J that belong to the current answers (owner
- * 2026-10-24), as the Patientenformular prints them
- * (`risk::cabinet::declared_details`): the office while the lead or a
- * relative is a PEP, the relationship while a relative is, the sanctioned
- * link while there is one. The stored data stay; only a "yes" shows them.
- */
 export function declaredFollowUpDetails<T extends Pick<LeadGwgIdentification, "pep_self" | "pep_related" | "sanctions_links"> & LeadGwgFollowUpAnswers>(
   identification: T,
 ): T {
@@ -295,7 +229,6 @@ export function idDocumentTypeLabel(value: string | null | undefined, tx: Tx): s
   );
 }
 
-/** "E-mail, телефон": the channels the lead allowed, in the order of the form. */
 export function contactChannelsLabel(values: readonly string[] | null | undefined, tx: Tx): string {
   const labels: Record<string, string> = {
     email: tx("E-mail", "E-Mail"),
@@ -310,7 +243,6 @@ export function contactChannelsLabel(values: readonly string[] | null | undefine
     .join(", ");
 }
 
-/** A yes/no answer of the lead; null and undefined mean "not answered yet". */
 export function answerLabel(value: boolean | null | undefined, tx: Tx): string {
   if (value === true) return tx("Да", "Ja");
   if (value === false) return tx("Нет", "Nein");
@@ -319,11 +251,6 @@ export function answerLabel(value: boolean | null | undefined, tx: Tx): string {
 
 export type IdDocumentValidity = "valid" | "expired" | "missing";
 
-/**
- * Whether the identity document is still valid on `today` ("YYYY-MM-DD", the
- * Berlin date). The last day of validity still counts; a missing or unreadable
- * date is "missing".
- */
 export function idDocumentValidity(validUntil: string | null | undefined, today: string): IdDocumentValidity {
   const key = appDateKeyOf(validUntil);
   if (!key) return "missing";
@@ -336,11 +263,9 @@ export type GwgLegalAnswer = {
   key: GwgLegalAnswerKey;
   question: string;
   answer: boolean | null;
-  /** What the lead added to a "yes"; "" otherwise. */
   details: string;
 };
 
-/** The keys of the four legal questions and their details: the lead's, or a payer's. */
 export type GwgLegalAnswerSource = Pick<
   LeadGwgIdentification,
   | "pep_self"
@@ -353,7 +278,6 @@ export type GwgLegalAnswerSource = Pick<
   | "sanctions_links_details"
 >;
 
-/** The four legal questions of the cabinet with the answers of the lead (or of the payer). */
 export function gwgLegalAnswers(identification: GwgLegalAnswerSource, tx: Tx, lang: string): GwgLegalAnswer[] {
   const details = (answer: boolean | null, text: string | null | undefined) => (answer === true ? (text ?? "").trim() : "");
   const rows: GwgLegalAnswer[] = [
@@ -396,39 +320,22 @@ export function gwgLegalAnswers(identification: GwgLegalAnswerSource, tx: Tx, la
       answer: identification.sanctions_links,
       details: details(identification.sanctions_links, identification.sanctions_links_details),
     },
-    // The cabinet no longer asks the high-risk country (QA 2026-10-10): only an old answer shows.
   ];
   return rows.filter((row) => row.key !== "high_risk_country" || (row.answer !== null && row.answer !== undefined));
 }
 
-/**
- * The part of the payer declaration ("who pays") that belongs to the GwG
- * statements. The staff declaration names the beneficial owner in two fields,
- * the cabinet in one.
- */
 export type GwgPayerStatement = {
-  /** The parent who pays, when a representative does. */
   payer_representative_id?: string | null;
   payer_kind?: "self" | "third_party" | "representative" | null;
   relationship_kind?: string | null;
   relationship?: string | null;
   acts_on_own_account?: boolean | null;
-  /**
-   * False while nobody answered the question: `acts_on_own_account` is then
-   * only the stored default. Absent on a server that does not track it.
-   */
   own_account_answered?: boolean | null;
   beneficial_owner?: string | null;
   beneficial_owner_name?: string | null;
   beneficial_owner_note?: string | null;
 };
 
-/**
- * The heading of the GwG statements block by who entered the values (QA
- * 2026-10-25, F7): «Данные от пациента» for the cabinet's answers,
- * «Внесено сотрудником» when only staff entered data (the identity document
- * read from the scan) and both when both did.
- */
 export function gwgStatementsTitle(
   intake: {
     identification: ({ declared_correct_at?: string | null; id_data_entered_at?: string | null; id_data_entered_by_name?: string | null }) | null;
@@ -438,7 +345,6 @@ export function gwgStatementsTitle(
   tx: (ru: string, de: string) => string,
 ): string {
   const identification = intake.identification;
-  // Staff who filled the client's form wrote these answers (QA 2026-10-31).
   const byPatient = intake.marker_kinds?.identification !== "staff"
     && Boolean(intake.identification_updated_at || identification?.declared_correct_at);
   const byStaff = Boolean(identification?.id_data_entered_at || identification?.id_data_entered_by_name);
@@ -447,11 +353,6 @@ export function gwgStatementsTitle(
   return tx("Данные от пациента", "Angaben des Patienten");
 }
 
-/**
- * Own economic interest: the answer (null = not answered, also without a
- * payer declaration) and, for a "no", the person in whose interest the
- * patient acts.
- */
 export function ownAccountStatement(payer: GwgPayerStatement | null | undefined): {
   answer: boolean | null;
   beneficialOwner: string;
@@ -470,7 +371,6 @@ export function ownAccountStatement(payer: GwgPayerStatement | null | undefined)
   return { answer, beneficialOwner };
 }
 
-/** "Anna Muster"; "" while neither part of the name is known. */
 export function representativeName(person: Pick<LeadRepresentative, "first_name" | "last_name">): string {
   return [person.first_name, person.last_name]
     .map((part) => part?.trim())
@@ -478,7 +378,6 @@ export function representativeName(person: Pick<LeadRepresentative, "first_name"
     .join(" ");
 }
 
-/** Who represents a minor, as the cabinet words the three answers. */
 export function custodyLabel(custody: LeadCustody | null | undefined, tx: Tx): string {
   return enumLabel(
     {
@@ -490,7 +389,6 @@ export function custodyLabel(custody: LeadCustody | null | undefined, tx: Tx): s
   );
 }
 
-/** The custody of a minor; while nobody stated it, both parents represent the child. */
 export function custodyStatement(
   representation: Pick<LeadRepresentation, "custody" | "custody_stated">,
   tx: Tx,
@@ -500,7 +398,6 @@ export function custodyStatement(
     : tx("не указано — оба родителя", "nicht angegeben – beide Eltern");
 }
 
-/** In which capacity a person acts for the lead. */
 export function representativeRoleLabel(person: Pick<LeadRepresentative, "role" | "relation">, tx: Tx): string {
   if (person.role === "authorised_representative") {
     return tx("Уполномоченный представитель", "Bevollmächtigte Person");
@@ -513,7 +410,6 @@ export function representativeRoleLabel(person: Pick<LeadRepresentative, "role" 
   return tx("Законный представитель", "Gesetzliche/r Vertreter/in");
 }
 
-/** "Internat St. Gallen, Musterweg 1, 10115 Berlin, Германия": the parts that are known. */
 export function representativeAddress(
   person: Pick<LeadRepresentative, "address_supplement" | "street" | "zip" | "city" | "country">,
   lang: string,
@@ -529,11 +425,6 @@ export function representativeAddress(
     .join(", ");
 }
 
-/**
- * What staff must look at before they rely on the representation of a minor:
- * nobody is on file, one parent states to act alone while several people are
- * on file, or both parents act and one of them is missing.
- */
 export type RepresentationWarning = "no_representative" | "single_custody_several" | "joint_custody_incomplete";
 
 export function representationWarnings(
@@ -543,7 +434,6 @@ export function representationWarnings(
   if (!representation || !minor) return [];
   const count = representation.representatives.length;
   if (count === 0) return ["no_representative"];
-  // Without an answer both parents represent the child.
   const joint = (representation.custody ?? "joint") === "joint";
   if (joint) return count < 2 ? ["joint_custody_incomplete"] : [];
   return count > 1 ? ["single_custody_several"] : [];
@@ -569,12 +459,6 @@ export function representationWarningText(warning: RepresentationWarning, tx: Tx
   }
 }
 
-/**
- * Who acts for the lead, as the block "Данные от пациента" shows it: for a
- * minor the custody, the legal representatives and the warnings; for an adult
- * the two answers and the persons named by a "yes". `null` when the server
- * keeps it from the caller's role or does not know it.
- */
 export type RepresentationStatements =
   | {
       kind: "minor";
@@ -611,7 +495,6 @@ export function representationStatements(
   };
 }
 
-/** How the lead will pay, as the cabinet words the five answers. */
 export function paymentMethodLabel(value: PaymentMethod | string | null | undefined, tx: Tx): string {
   return enumLabel(
     {
@@ -625,7 +508,6 @@ export function paymentMethodLabel(value: PaymentMethod | string | null | undefi
   );
 }
 
-/** What a compliance flag of the server stands for, in the words of the amber line. */
 export function complianceFlagLabel(flag: LeadComplianceFlag | string, tx: Tx): string {
   return enumLabel(
     {
@@ -638,14 +520,12 @@ export function complianceFlagLabel(flag: LeadComplianceFlag | string, tx: Tx): 
   );
 }
 
-/** "Требуется проверка комплаенса: наличные, платёж через третье лицо"; "" without a flag. */
 export function complianceFlagsLine(flags: readonly string[], tx: Tx): string {
   if (flags.length === 0) return "";
   return tx("Требуется проверка комплаенса: ", "Compliance-Prüfung erforderlich: ")
     + flags.map((flag) => complianceFlagLabel(flag, tx)).join(", ");
 }
 
-/** The methods that call for a compliance check on their own (D7). */
 const FLAGGED_METHODS: readonly string[] = ["cash", "crypto", "other"];
 
 export type BillingStatementKey =
@@ -673,26 +553,15 @@ export type BillingStatementKey =
 export type BillingStatement = {
   key: BillingStatementKey;
   label: string;
-  /** "" when the lead left it empty (shown as a dash). */
   value: string;
-  /** What the lead added to "other" or to a "yes"; "" otherwise. */
   details: string;
-  /** Staff must look at it: cash, crypto, another method, a payment through a third party. */
   warning: boolean;
 };
 
-/**
- * Sections 7–8 as the group "Счёт и оплата" shows them: the rows of the
- * invoice recipient, the rows of the payment route — or none while the payer
- * answers section 8 himself through an own link (`byPayer`) — and the
- * compliance flags of the server as labels.
- */
 export type BillingStatements = {
   invoice: BillingStatement[];
   payment: BillingStatement[];
-  /** Section 8 is the third-party payer's answer: the cabinet asked nothing. */
   byPayer: boolean;
-  /** The compliance line; "" without a flag. */
   complianceLine: string;
 };
 
@@ -700,40 +569,11 @@ export function billingStatements(
   billing: LeadPortalBilling,
   tx: Tx,
   lang: string,
-  /**
-   * The payer sent the answers through the own link: section 8 is the
-   * payer's answer then and is shown as such (phase 3a).
-   */
   payerAnswered = false,
-  /**
-   * The patient is a minor: "the patient himself" as recipient is the parent
-   * who answered in the cabinet (owner decision: "Ich" is the logged-in
-   * parent), never the child.
-   */
   minor = false,
-  /**
-   * Why the organisation pays as given in the GwG form ("Почему платит
-   * третье лицо"): the reason of an organisation that is the recipient and
-   * the payer (DEV QA 2026-10-30: «Почему через организацию: —» although it
-   * was filled).
-   */
   paymentBackground: string | null = null,
-  /**
-   * Staff saved the recipient in the client's form (marker `invoice_recipient`
-   * of kind `staff`): a minor's parent was named by staff, not by a parent
-   * filling in the cabinet (owner 2026-10-30).
-   */
   recipientByStaff = false,
-  /**
-   * The payer's legal form (the payer's own link stores it on the payer): the
-   * organisation that receives the invoice and pays has one legal form, the
-   * recipient block read «—» beside GmbH (QA 2026-11-01).
-   */
   payerLegalForm: string | null = null,
-  /**
-   * The stored payer's relation: the recipient who pays is that payer, and a
-   * replaced payer's relation goes with him (QA 2026-11-01). Null when unknown.
-   */
   payerRelation: {
     relationship_kind?: string | null;
     relationship?: string | null;
@@ -758,14 +598,9 @@ export function billingStatements(
   const invoiceTo = portalInvoiceTo(billing);
   const party = billing.invoice_recipient === "third_party" ? billing.recipient ?? null : null;
   const recipientAddress = party ? representativeAddress(party, lang) : "";
-  // Step 3 of the cabinet (owner spec 2026-10-11): who receives the invoice and
-  // whether that recipient pays, as the lead said it, with its saved data
-  // also when it is the payer (the organisation mask stays read-only).
   if (billing.invoice_recipient !== undefined) {
     const third = billing.invoice_recipient === "third_party";
     const organisation = party?.type === "organisation";
-    // A parent named by name: after a change of the payer the recipient is
-    // not the parent who filled the cabinet (QA 2026-11-01, V4).
     const parent = billing.invoice_recipient === "self" && minor ? billing.recipient ?? null : null;
     const parentName = parent?.name?.trim();
     const who =
@@ -794,9 +629,6 @@ export function billingStatements(
       statement(
         "invoice_recipient_is_payer",
         tx("Получатель счёта — плательщик", "Rechnungsempfänger ist Zahler"),
-        // The stored answer stays «no» when staff name the receiving parent as
-        // the payer: «Нет» beside the parent who pays and receives (V4). The
-        // answer is kept, a change back restores "this parent only receives".
         answerLabel(
           parent?.representative_id && parent.representative_id === payerRelation?.payer_representative_id
             ? true
@@ -840,7 +672,6 @@ export function billingStatements(
   invoice.push(statement("invoice_to", tx("Счёт направляется", "Rechnung geht an"), invoiceToLabel(invoiceTo, tx, minor)));
   if (invoiceTo === "other") {
     invoice.push(
-      // The recipient's name stands in "Получатель счёта" already.
       ...(party ? [] : [statement("invoice_name", tx("Имя на счёте", "Name auf der Rechnung"), billing.invoice_name)]),
       statement(
         "invoice_address",
@@ -866,13 +697,6 @@ export function billingStatements(
         warning: method !== null && FLAGGED_METHODS.includes(method),
       }),
     );
-    // The base cabinet asks the method only; the account and the payment
-    // through a third party are questions of the follow-up block C. A row the
-    // lead was never asked is left out instead of "not answered" (QA
-    // 2026-10-10): the account once the lead gave its country or bank (or
-    // answered the third-party question of the same block), the third-party
-    // row once answered. For cash, crypto or another method the server clears
-    // the account.
     const blockAnswered = billing.via_third_party !== null || Boolean(billing.account_country) || Boolean(billing.bank_name);
     if ((method === null || method === "bank_transfer" || method === "card") && blockAnswered) {
       payment.push(
@@ -905,8 +729,6 @@ export function billingStatements(
       }
     }
   }
-  // Block C's expected total is no longer asked (owner 2026-10-12, 2026-10-23):
-  // an answer given before stays readable for staff, marked as an old answer.
   const expectedTotal = expectedTotalLabel(billing.expected_total_eur);
   if (expectedTotal) {
     payment.push(statement("expected_total", tx("Ожидаемая общая сумма (старый ответ)", "Voraussichtlicher Gesamtbetrag (alte Angabe)"), expectedTotal));
@@ -915,14 +737,12 @@ export function billingStatements(
   return { invoice, payment, byPayer, complianceLine: complianceFlagsLine(billing.compliance_flags, tx) };
 }
 
-/** "6.000,00 €" in every UI language (owner money format); "" without an amount. */
 export function expectedTotalLabel(value: string | null | undefined): string {
   const amount = Number(value?.trim() || Number.NaN);
   if (!Number.isFinite(amount)) return "";
   return formatMoneyLabel(amount);
 }
 
-/** The note that stands in for section 8 while the third-party payer answers it himself. */
 export function paymentRouteByPayerNote(tx: Tx): string {
   return tx(
     "Способ оплаты укажет плательщик по своей ссылке",
@@ -930,17 +750,11 @@ export function paymentRouteByPayerNote(tx: Tx): string {
   );
 }
 
-/**
- * The line of section 8 for a third-party payer (phase 3a): the payer states
- * the payment route through the own link, or stated it on a day. A server
- * without the payer link keeps the note of before.
- */
 export function paymentRouteByPayerLine(
   payerLink: Pick<LeadPortalPayerLink, "submitted_at" | "entered_by_staff" | "payment_route_by_staff"> | null | undefined,
   tx: Tx,
 ): string {
   if (!payerLink) return paymentRouteByPayerNote(tx);
-  // Staff saved the route (the paper path, DEV QA 2026-10-30): it is there, not awaited.
   if (payerLink.payment_route_by_staff || payerLink.entered_by_staff) {
     return tx("Способ оплаты: внёс сотрудник (раздел «Кто платит»)", "Zahlungsweg: von GMED erfasst (Abschnitt „Wer zahlt“)");
   }

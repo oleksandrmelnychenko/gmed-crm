@@ -57,19 +57,16 @@ describe("portal appointment visibility", () => {
   });
 
   it("drops a visit of today once it is over (global QA 2026-11-10)", () => {
-    // 09:00–10:00: ahead in the morning, over in the afternoon.
     expect(isUpcomingPortalAppointment(appointment, "2026-07-17T08:30:00")).toBe(true);
     expect(isUpcomingPortalAppointment(appointment, "2026-07-17T09:30:00")).toBe(true);
     expect(isUpcomingPortalAppointment(appointment, "2026-07-17T10:00:00")).toBe(false);
     expect(isUpcomingPortalAppointment(appointment, "2026-07-17T16:15:00")).toBe(false);
-    // Without an end the start decides; without any time the day counts.
     expect(
       isUpcomingPortalAppointment({ ...appointment, time_end: null }, "2026-07-17T09:01:00"),
     ).toBe(false);
     expect(
       isUpcomingPortalAppointment({ ...appointment, time_start: null, time_end: null }, "2026-07-17T23:00:00"),
     ).toBe(true);
-    // A running visit stays; other days follow the date alone.
     expect(
       isUpcomingPortalAppointment({ ...appointment, status: "in_progress" }, "2026-07-17T16:15:00"),
     ).toBe(true);
@@ -111,14 +108,12 @@ describe("portal visit list order (QA 2026-11-12 S3-16)", () => {
 });
 
 describe("a portal visit that ends on a later day", () => {
-  // 17.07 20:00 → 18.07 10:00.
   const overnight = {
     ...appointment,
     end_date: "2026-07-18",
     time_start: "20:00",
     time_end: "10:00",
   };
-  // 17.07 → 19.07 without times.
   const stay = { ...appointment, end_date: "2026-07-19", time_start: null, time_end: null };
 
   it("stays ahead until its end on the last day has passed", () => {
@@ -148,7 +143,6 @@ describe("a portal visit that ends on a later day", () => {
       firstPastIndex: 1,
       items: [{ id: "overnight" }, { id: "morning" }],
     });
-    // Over at 10:00 of its last day: today's finished visits, newest first.
     const later = orderPortalVisits(visits, "2026-07-18T11:00:00");
     expect(later.firstPastIndex).toBe(0);
     expect(later.items.map((item) => item.id)).toEqual(["overnight", "morning"]);

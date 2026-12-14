@@ -36,7 +36,6 @@ describe("visibility choices are read from the author's point of view (QA E3-02)
   });
 
   it("keeps the role a note was shared with", () => {
-    // The author moved to billing; the note stays shared with sales until changed.
     expect(
       noteVisibilityChoices(
         { ...salesNote, created_by_role: "billing", visibility: "role", visible_role: "sales" },
@@ -104,7 +103,6 @@ describe("internal note visibility (owner decision 2026-10-12)", () => {
         roleName,
       ),
     ).toBe("Роль: Менеджер пациентов");
-    // Notes of an older server were visible to all staff.
     expect(noteVisibilityLabel({ created_by: "u-1" }, "u-2", NOTES_COPY.de, roleName)).toBe("Alle Mitarbeitenden");
   });
 

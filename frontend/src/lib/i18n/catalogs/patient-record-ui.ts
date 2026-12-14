@@ -1,11 +1,4 @@
-/**
- * Texts of the patient record (QA round 2, group B, 2026-10-12): the codes the
- * patient timeline receives from the server (`get_patient_timeline` in
- * crates/server/src/routes/patients.rs) and the load errors of the card's
- * sections. Merged into `uiText`; every key exists in German and Russian.
- */
 export const patientRecordUiDe = {
-  // Statuses of timeline rows the general status labels do not name.
   "timeline_status_recorded": "Erfasst",
   "timeline_status_logged": "Erfasst",
   "timeline_status_inactive": "Inaktiv",
@@ -49,7 +42,6 @@ export const patientRecordUiDe = {
   "timeline_status_severity_mild": "Leicht",
   "timeline_status_severity_moderate": "Mittel",
   "timeline_status_severity_severe": "Schwer",
-  // Titles the server writes in German or English.
   "timeline_title_clinical_diagnoses_updated": "Diagnosen aktualisiert",
   "timeline_title_clinical_medications_updated": "Medikation aktualisiert",
   "timeline_title_clinical_examinations_updated": "Befunde aktualisiert",
@@ -71,7 +63,6 @@ export const patientRecordUiDe = {
   "timeline_title_interpreter": "Dolmetscher",
   "timeline_title_drug_match": "Präparatezuordnung",
   "timeline_title_dunning_collections": "Inkasso",
-  // Categories.
   "timeline_category_service": "Leistung",
   "timeline_category_framework_contract": "Rahmenvertrag",
   "timeline_category_relation": "Beziehung",
@@ -90,7 +81,6 @@ export const patientRecordUiDe = {
   "timeline_category_recommendation_document": "Dokument",
   "timeline_category_recommendation_medication_review": "Medikationsprüfung",
   "timeline_category_other": "Sonstiges",
-  // Sources: relation types, privacy requests, priorities, roles.
   "timeline_source_relation_spouse": "Ehepartner/in",
   "timeline_source_relation_child": "Kind",
   "timeline_source_relation_sibling": "Geschwister",
@@ -119,10 +109,8 @@ export const patientRecordUiDe = {
   "timeline_source_role_sales": "Vertrieb",
   "timeline_source_role_it_admin": "IT-Admin",
   "timeline_source_cave": "CAVE",
-  // A section of the patient card that could not be loaded.
   "patient_section_load_forbidden": "Für Ihre Rolle ist dieser Bereich nicht freigegeben.",
   "patient_section_load_failed": "Der Bereich konnte nicht geladen werden. Bitte später erneut versuchen.",
-  // DSGVO register: reasons in the patient's language, holds for open business.
   "timeline_title_privacy_request_open_business_hold": "Datenschutzantrag wartet auf Abschluss offener Aufträge",
   "privacy_status_open_business_hold": "Wartet auf Abschluss offener Aufträge und Rechnungen",
   "privacy_reason_patient_language": "Text in der Sprache des Patienten: {language}",
@@ -130,12 +118,9 @@ export const patientRecordUiDe = {
   "privacy_open_business_restrict": "Während der Wartezeit zusätzlich die Verarbeitung einschränken (Art. 18 DSGVO). Neue Aufträge, Termine und Freigaben sind dann gesperrt.",
   "portal_privacy_status_open_business_hold": "Wartet auf Abschluss laufender Aufträge",
   "portal_privacy_open_business_hint": "Ihr Antrag wird nach Abschluss laufender Aufträge ausgeführt.",
-  // «Страны» tab: who carries the blocked country.
   "sanctions_country_subject_paying_patient": "Zahlender Patient (zahlt Aufträge oder Rechnungen)",
   "sanctions_country_subject_organisation": "Organisation",
-  // Origin of a generated document (a participle, not the button label).
   "documents_origin_generated_from_template": "Aus Vorlage erstellt",
-  // Consent register: a revocation asks for its channel and reason.
   "consents_status_ended": "bis zum Widerruf gültig",
   "consents_revoke_title": "Einwilligung widerrufen",
   "consents_revoke_hint": "Der Widerruf kann nicht rückgängig gemacht werden.",
@@ -151,27 +136,20 @@ export const patientRecordUiDe = {
   "consents_revoke_reason_hint": "Mindestens 10 Zeichen, z. B. „E-Mail vom 12.10.2026, im Postfach abgelegt“.",
   "consents_revoke_cancel": "Abbrechen",
   "consents_revoke_confirm": "Widerruf erfassen",
-  // Patient portal: consents and contracts get their own document chip.
   "portal_documents_category_consents": "Einwilligungen & Verträge",
-  // Patient portal: a missing consent is signed, not uploaded.
   "portal_documents_consent_sent_by_gmed": "Einwilligungen schickt Ihnen GMED zur Unterschrift – hochladen müssen Sie sie hier nicht.",
-  // Legal status: "Compliance completed" switched off by a revocation.
   "patient_legal_compliance_reopened": "Zurückgesetzt: {items} am {date} widerrufen",
   "patient_legal_compliance_blocked": "Erst nach einer neu unterschriebenen Einwilligung möglich: {items} am {date} widerrufen",
   "patient_legal_compliance_item_dsgvo": "DSGVO-Einwilligung",
   "patient_legal_compliance_item_confidentiality": "Schweigepflichtentbindung",
   "api_compliance_requires_active_consents": "„Compliance abgeschlossen“ lässt sich erst setzen, wenn die widerrufene Einwilligung neu unterschrieben vorliegt.",
-  // DSGVO page: the patient is loaded before anything acts on it (QA 2026-10-12 B3-02).
   "compliance_load_patient": "Patient laden",
   "compliance_patient_not_loaded": "Der Patient wird geladen – Anträge und Widerrufe sind erst danach möglich.",
-  // Lifting a country block names the patient or lead and who triggers it (B3-13).
   "sanctions_country_lift_patient_label": "Patient",
   "sanctions_country_lift_lead_label": "Lead",
   "sanctions_country_lift_subjects_label": "Die Sperre geht aus von",
-  // A new patient with the name and birth date of one on file (QA T6-03).
   "patient_create_possible_duplicate": "Ein Patient mit diesem Namen und Geburtsdatum ist bereits erfasst: {patients}.",
   "patient_create_anyway": "Trotzdem anlegen",
-  // The scan of a signed framework contract (QA T6-05).
   "patient_contract_scan_type": "Der Scan muss eine PDF-, JPG-, PNG- oder WEBP-Datei sein.",
   "patient_contract_scan_refused": "Der Scan wurde nicht gespeichert: Das Dateiformat wird nicht angenommen oder der Inhalt passt nicht zur Dateiendung.",
 };

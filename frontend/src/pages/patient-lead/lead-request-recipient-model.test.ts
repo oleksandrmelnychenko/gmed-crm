@@ -111,7 +111,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
       recipient_first_name: "Viktor",
       recipient_last_name: "Zahler",
     });
-    // A refused value is not sent again until it changes.
     expect(recipientPatch(saved, typed, { first_name: "Viktor" })).not.toHaveProperty("recipient_first_name");
     expect(recipientKey("is_payer")).toBe("invoice_recipient_is_payer");
     expect(recipientFieldOf("recipient_country")).toBe("country");
@@ -124,11 +123,9 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
     const own = withRecipientAnswer(saved, "self");
     expect(own.is_payer).toBe("yes");
     expect(recipientPatch(saved, own)).toEqual({ invoice_recipient: "self", invoice_recipient_is_payer: true });
-    // An answer given before stays with another recipient; no recipient, no answer.
     const unticked = { ...own, is_payer: "no" };
     expect(withRecipientAnswer(unticked, "third_party").is_payer).toBe("no");
     expect(withRecipientAnswer(unticked, "").is_payer).toBe("");
-    // Who pays instead: the patient side or another person or organisation.
     expect(payerPartyOf(null, false)).toBe("");
     expect(payerPartyOf({ ...viktor, payer_kind: "self" }, false)).toBe("patient");
     expect(payerPartyOf(viktor, false)).toBe("other");
@@ -139,19 +136,15 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
 
   it("never names the recipient as payer by itself while a third party is on file (release QA 2026-11-11, F2)", () => {
     const saved = draftFromRecipient(billing());
-    // The default "I pay myself" only while no third party is named as payer.
     const own = withRecipientAnswer(saved, "self", true);
     expect(own.is_payer).toBe("no");
     expect(recipientPatch(saved, own)).toEqual({ invoice_recipient: "self", invoice_recipient_is_payer: false });
-    // A third-party recipient keeps the default: its own block asks before it replaces the payer.
     expect(withRecipientAnswer(saved, "third_party", true).is_payer).toBe("yes");
     expect(withRecipientAnswer(saved, "", true).is_payer).toBe("");
-    // The payer on file: a third party, not the paying parent of the minor.
     expect(thirdPartyPayerOnFile(viktor, false)).toBe(viktor);
     expect(thirdPartyPayerOnFile(viktor, true)).toBeNull();
     expect(thirdPartyPayerOnFile({ ...viktor, payer_kind: "self" }, false)).toBeNull();
     expect(thirdPartyPayerOnFile(null, false)).toBeNull();
-    // A third-party row that is one of the minor's parents is that parent (the server's `payer_same_person`).
     const parent = { slot: "rep1" as const, email: "VIKTOR@example.com", first_name: "Viktor", last_name: "Zahler", date_of_birth: "1960-02-03" };
     expect(thirdPartyPayerOnFile({ ...viktor, email: "viktor@example.com" }, false, [parent])).toBeNull();
     expect(thirdPartyPayerOnFile({ ...viktor, email: null }, false, [{ ...parent, email: null }])).toBeNull();
@@ -159,7 +152,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
     expect(payerOnFileName(viktor)).toBe("Viktor Zahler");
     expect(payerOnFileName({ ...viktor, payer_type: "organisation", organisation_name: "Muster GmbH" })).toBe("Muster GmbH");
     expect(payerOnFileName(null)).toBe("");
-    // The patient or a parent in its place is asked first; another third party where it is named.
     expect(replacesThirdPartyPayer(viktor, { payer_kind: "self" })).toBe(true);
     expect(replacesThirdPartyPayer(viktor, { payer_kind: "representative" })).toBe(true);
     expect(replacesThirdPartyPayer(viktor, { payer_kind: "third_party" })).toBe(false);
@@ -177,7 +169,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
     const person = withRecipientType(organisation, "person");
     expect(person.organisation_name).toBe("");
     expect(person.payment_reason).toBe("");
-    // The patient side as recipient: nothing of the third party stays.
     const own = withRecipientAnswer(organisation, "self");
     expect(own).toMatchObject({ recipient: "self", type: "", organisation_name: "", email: "" });
     expect(withRecipientRelationship({ ...person, relationship: "Onkel" }, "friend").relationship).toBe("");
@@ -194,7 +185,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
       "person",
       "organisation",
     ]);
-    // Insurance is no answer of the cabinet.
     expect(payerChoices({ recipient: "self", isPayer: "no" }, parent, template)).not.toContain("insurance");
   });
 
@@ -205,7 +195,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
     expect(payerFitsFlow({ recipient: "self", isPayer: "no" }, own, recipient, false)).toBe(false);
     expect(payerFitsFlow({ recipient: "self", isPayer: "no" }, viktor, recipient, false)).toBe(true);
     expect(payerFitsFlow({ recipient: "third_party", isPayer: "yes" }, viktor, recipient, false)).toBe(false);
-    // The recipient who does not pay is not the payer named.
     const named = { ...recipient, recipient: "third_party", type: "person", first_name: "viktor", last_name: "zahler" };
     expect(payerFitsFlow({ recipient: "third_party", isPayer: "no" }, viktor, named, false)).toBe(false);
     expect(payerFitsFlow({ recipient: "third_party", isPayer: "yes" }, viktor, named, false)).toBe(true);
@@ -214,7 +203,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
     expect(payerFitsFlow({ recipient: "self", isPayer: "no" }, viktor, named, true)).toBe(false);
     expect(payerFitsFlow({ recipient: "third_party", isPayer: "no" }, own, named, false)).toBe(true);
     expect(payerFitsFlow({ recipient: "", isPayer: "" }, viktor, recipient, false)).toBe(false);
-    // Unanswered: the own economic interest stays, nobody is named.
     expect(unansweredPayerDraft({ ...viktor, acts_on_own_account: false, beneficial_owner: "Mia Muster" })).toMatchObject({
       payer_kind: "",
       first_name: "",
@@ -229,7 +217,6 @@ describe("step 3: the invoice recipient first (owner spec 2026-10-11)", () => {
     const organisation = withPayerChoice(empty, "organisation");
     expect(organisation).toMatchObject({ payer_kind: "third_party", payer_type: "organisation" });
     expect(payerChoiceOf(organisation)).toBe("organisation");
-    // A company stored before is an organisation and keeps its type.
     const company = draftFromPayer({ ...viktor, payer_type: "company", organisation_name: "Beispiel GmbH", first_name: null });
     expect(payerChoiceOf(company)).toBe("organisation");
     expect(withPayerChoice(company, "organisation")).toBe(company);
@@ -310,7 +297,6 @@ describe("recipientExpected", () => {
     expect(recipientPayerOpenKeys(paying)).toEqual(["recipient_legal_form", "recipient_contact_name"]);
     expect(recipientPayerOpenKeys({ ...paying, legal_form: " GmbH " })).toEqual(["recipient_contact_name"]);
     expect(recipientPayerOpenKeys({ ...paying, legal_form: "GmbH", contact_name: "Ben Muster" })).toEqual([]);
-    // Without the star the two are optional: an organisation that only receives the invoice, a person, nobody.
     expect(recipientPayerOpenKeys({ ...paying, is_payer: "no" })).toEqual([]);
     expect(recipientPayerOpenKeys({ ...paying, type: "person" })).toEqual([]);
     expect(recipientPayerOpenKeys({ ...paying, recipient: "self" })).toEqual([]);

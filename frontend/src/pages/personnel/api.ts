@@ -1,15 +1,8 @@
-/**
- * Personnel files (Personalakte, § 8 BVV): wire types and calls of
- * `crates/server/src/routes/personnel/`. See
- * docs/personnel-files-plan-2026-09-30_ua.md.
- */
-
 import { apiFetch, apiFetchFile, downloadApiFile } from "@/lib/api";
 
 import { fileNameQuery, type ArchiveTarget } from "./model";
 
 export type PersonnelSalutation = "frau" | "herr" | "none";
-/** `generated`: a sheet GMED made itself (the GwG instruction, /sops). */
 export type PersonnelDocumentSource = "upload" | "scan" | "import" | "generated";
 
 export type PersonnelCategory = {
@@ -56,7 +49,6 @@ export type PersonnelEmployee = {
 export type PersonnelEmployeeRow = PersonnelEmployee & {
   document_count: number;
   last_archived_at: string | null;
-  /** Category codes of expected monthly documents missing for `previous_month`. */
   missing_previous_month: string[];
 };
 
@@ -116,7 +108,6 @@ export type PersonnelEvent = {
   created_at: string;
 };
 
-/** A document on the linked account's interpreter profile that can be copied into the file. */
 export type PersonnelProfileDocument = {
   document_id: string;
   document_kind: string;
@@ -229,7 +220,6 @@ export type PersonnelExportInput = {
 const fresh = { forceFresh: true } as const;
 const jsonPost = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
 const jsonPatch = (body: unknown) => ({ method: "PATCH", body: JSON.stringify(body) });
-// Uploads of up to 25 MB and the export ZIP need more than the default timeout.
 const LONG_TIMEOUT_MS = 180_000;
 
 export const personnelApi = {

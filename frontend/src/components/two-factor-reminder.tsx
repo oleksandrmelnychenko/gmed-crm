@@ -6,13 +6,6 @@ import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { fetchTotpStatus } from "@/lib/totp-api";
 
-/**
- * Shown on every staff page until a role that must use a second factor has
- * enrolled one. CEO, IT Admin and Patient Manager never see it: their session
- * is confined to the setup page (`/account/two-factor-required`) until they
- * enrol; the banner remains for roles added through the settings while their
- * current session lasts.
- */
 export function TwoFactorReminder() {
   const { user } = useAuth();
   const { t } = useLang();

@@ -261,7 +261,6 @@ describe("a visit that ends on a later day", () => {
     expect(
       validateCreateAppointmentForm({ ...overnight, endDate: "" }, messages).error,
     ).toBe("End must be after start");
-    // Without times the visit takes all its days.
     expect(
       validateCreateAppointmentForm(
         { ...overnight, endDate: "2026-12-03", timeStart: "", timeEnd: "" },
@@ -286,7 +285,6 @@ describe("a visit that ends on a later day", () => {
     expect(
       validateCreateAppointmentForm({ ...overnight, repeatEnabled: true }, messages).error,
     ).toBe("A visit over several days cannot repeat");
-    // An end date on the visit's own day is no end date.
     expect(
       validateCreateAppointmentForm(
         { ...overnight, endDate: "2026-12-01", timeStart: "09:00", timeEnd: "10:00", repeatEnabled: true },

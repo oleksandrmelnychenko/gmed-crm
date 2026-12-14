@@ -200,7 +200,6 @@ fn find_subscription(items: &[Value], subscription_id: Uuid) -> &Value {
         .unwrap_or_else(|| panic!("subscription {subscription_id} missing from {items:?}"))
 }
 
-/// QA 2026-10-31: a package hidden from the portal asks the patient nothing.
 #[tokio::test]
 async fn next_actions_leave_out_a_package_hidden_from_the_portal() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -250,7 +249,6 @@ async fn next_actions_leave_out_a_package_hidden_from_the_portal() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(package_actions(&body), 1, "{body}");
 
-    // A second visible package keeps the portal open once this one is hidden.
     support::seed_active_portal_subscription(&pool, patient_id, admin_id).await;
     sqlx::query("UPDATE patient_service_packages SET portal_visible = false WHERE id = $1")
         .bind(subscription_id)
@@ -441,7 +439,6 @@ async fn portal_subscriptions_are_self_scoped_visible_and_client_safe() {
     assert_eq!(active["financial"]["amounts_visible"], true);
     assert_eq!(active["financial"]["balance_due"], "99");
     assert_eq!(active["services"][0]["included_quantity"], "5");
-    // A decline takes back the overage only: 2 + (4 - 1) of 5 were used.
     assert_eq!(active["services"][0]["used_quantity"], "5");
     assert_eq!(active["services"][0]["remaining_quantity"], "0");
     assert_eq!(active["services"][0]["overage_quantity"], "0");
@@ -472,8 +469,6 @@ async fn portal_subscriptions_are_self_scoped_visible_and_client_safe() {
 
     let other_bearer = auth_header_for(other_patient_user_id, "patient");
     let (status, other_body) = get_json(&app, "/api/v1/me/subscriptions", &other_bearer).await;
-    // The subscriptions page needs no tariff (owner decision 9, 2026-11-13);
-    // the other patient sees nothing of the first patient's subscriptions.
     assert_eq!(
         status,
         StatusCode::OK,
@@ -506,7 +501,6 @@ async fn post_order_status(
         .header("Authorization", bearer)
         .header("Content-Type", "application/json")
         .body(Body::from(
-            // A pause needs its reason (QA T2-34).
             serde_json::to_vec(&json!({ "status": status, "note": "Synthetic status change" }))
                 .unwrap(),
         ))
@@ -519,8 +513,6 @@ async fn post_order_status(
     (code, serde_json::from_slice(&bytes).unwrap_or(json!(null)))
 }
 
-/// QA C-02 (2026-11-12): pausing an order pauses its tariff, resuming the
-/// order resumes it, and both steps are in the activity log.
 #[tokio::test]
 async fn pausing_an_order_pauses_its_subscription_and_resuming_resumes_it() {
     let Some((app, pool, admin_id)) = test_context().await else {

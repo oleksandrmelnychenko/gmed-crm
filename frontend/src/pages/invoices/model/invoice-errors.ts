@@ -1,16 +1,8 @@
-/**
- * Invoice actions answer with English server messages. Billing staff work in
- * Russian or German, so the messages they meet in daily work are translated;
- * anything unknown is shown as sent, which still names the reason.
- */
-
 import { formatMoneyAmount } from "@/lib/money";
 
 type Pair = [de: string, ru: string];
 
 const EXACT: Record<string, Pair> = {
-  // A supplier invoice saved from «Проверка входящего инвойса» (QA 2026-12-08, T5-05).
-  // An incoming invoice due before its own date (QA 2026-12-08, T5-36).
   "due date cannot be before the invoice date": [
     "Das Fälligkeitsdatum darf nicht vor dem Rechnungsdatum liegen.",
     "Срок оплаты не может быть раньше даты инвойса.",
@@ -195,7 +187,6 @@ const EXACT: Record<string, Pair> = {
     "Keine Berechtigung für diese Aktion.",
     "Недостаточно прав для этого действия.",
   ],
-  // Payments, refunds, corrections (QA 2026-10-11: no raw English 409/422).
   "payment exceeds invoice balance": [
     "Der Betrag übersteigt den offenen Betrag der Rechnung. Den Überschuss als Guthaben bestätigen.",
     "Сумма больше остатка по счёту. Подтвердите излишек как переплату пациента.",
@@ -332,7 +323,6 @@ const EXACT: Record<string, Pair> = {
     "Das umgebuchte Guthaben ist auf der Zielrechnung nicht mehr vorhanden.",
     "Перенесённой переплаты на целевом счёте уже нет.",
   ],
-  // Credit notes.
   "credit note exceeds invoice total": [
     "Die Gutschrift übersteigt den Rechnungsbetrag.",
     "Кредит-нота больше суммы счёта.",
@@ -374,7 +364,6 @@ const EXACT: Record<string, Pair> = {
     "Diese Gutschrift wurde bereits mit anderen Angaben gesendet. Seite neu laden.",
     "Эта кредит-нота уже отправлена с другими данными. Обновите страницу.",
   ],
-  // Prepayments.
   "prepayments can only be applied between released invoices": [
     "Vorauszahlungen nur zwischen ausgestellten Rechnungen anrechnen.",
     "Зачитывать предоплату можно только между выпущенными счетами.",
@@ -388,7 +377,6 @@ const EXACT: Record<string, Pair> = {
     "Сумма должна быть больше нуля.",
   ],
   "invalid prepayment amount": ["Ungültiger Betrag.", "Некорректная сумма."],
-  // Dunning and status.
   "dunning is already blocked": ["Die Mahnsperre ist bereits aktiv.", "Блокировка напоминаний уже установлена."],
   "dunning is not blocked": ["Es gibt keine aktive Mahnsperre.", "Активной блокировки напоминаний нет."],
   "dunning is blocked for this invoice; clear the dunning block first": [
@@ -425,14 +413,11 @@ const EXACT: Record<string, Pair> = {
   ],
 };
 
-/** Machine-readable error codes of the payer and release checks. */
 const CODES: Record<string, Pair> = {
-  // Owner 2026-11-29: hours paid ahead and fewer worked, nothing else to bill.
   invoice_total_negative: [
     "Die Positionen ergeben einen negativen Betrag: Es wurde mehr abgerechnet als erbracht. Die Differenz per Gutschrift zur früheren Rechnung erstatten.",
     "Сумма позиций отрицательная: выставлено больше, чем оказано. Верните разницу кредит-нотой к ранее выставленному счёту.",
   ],
-  // QA 2026-11-19 (S1-1, S2-2, D S2-3).
   invoice_passthrough_line_with_vat: [
     "Eine Durchlaufkostenposition ist mit Mehrwertsteuer berechnet. Entwurf stornieren und eine neue Rechnung erstellen.",
     "Транзитная позиция посчитана с НДС. Отмените черновик и создайте новый счёт.",
@@ -441,7 +426,6 @@ const CODES: Record<string, Pair> = {
     "Die Rechnung hat diesen Status bereits; es wurde nichts geändert.",
     "У счёта уже этот статус — ничего не изменено.",
   ],
-  // QA T4-14: the Storno document prints why the invoice is cancelled.
   storno_reason_required: [
     "Bitte den Stornogrund angeben (3 bis 1000 Zeichen); er steht auf dem Stornobeleg.",
     "Укажите причину сторно (от 3 до 1000 символов) — она печатается в документе сторно.",
@@ -450,7 +434,6 @@ const CODES: Record<string, Pair> = {
     "Die Angebotsposition enthält Stunden, die eine eigene Position dieser Rechnung bereits abrechnet. Menge der Angebotsposition auf die eigene Leistung senken.",
     "Позиция сметы включает часы, которые уже выставлены отдельной строкой этого счёта. Уменьшите количество в позиции сметы до её собственной услуги.",
   ],
-  // Draft editor and «Удалить черновик» (owner 2026-11-14).
   invoice_not_a_draft: [
     "Nur ein Entwurf kann geändert oder gelöscht werden. Eine ausgestellte Rechnung wird storniert.",
     "Изменить или удалить можно только черновик. Выпущенный счёт отменяется документом сторно.",
@@ -459,11 +442,7 @@ const CODES: Record<string, Pair> = {
     "Die Positionen dieses Entwurfs lassen sich hier nicht ändern. Entwurf löschen und eine neue Rechnung erstellen.",
     "Позиции этого черновика здесь не меняются. Удалите черновик и создайте новый счёт.",
   ],
-  // § 14 Abs. 4 Nr. 2 UStG: GMED's Steuernummer or USt-IdNr. must be on the invoice.
-  // Also for credit notes, their reversals and cancellation documents (QA D2-09).
   issuer_tax_registration_missing: [
-    // Billing has no settings menu: the hint names who fills them, like the
-    // banner of the page (QA 2026-11-10, D-09).
     "Die Rechnung oder Rechnungskorrektur kann nicht ausgestellt werden: Steuernummer und USt-IdNr. der GMED fehlen. Eintragen kann sie nur der CEO (Systemeinstellungen → „Agenturprofil für Dokumente“); Entwürfe bleiben erhalten, es wurde nichts gebucht.",
     "Счёт или документ корректировки нельзя выпустить: не указаны Steuernummer и USt-IdNr. GMED. Заполнить их может только CEO («Системные настройки» → «Профиль агентства для документов»); черновики сохранены, ничего не проведено.",
   ],
@@ -491,12 +470,10 @@ const CODES: Record<string, Pair> = {
     "Anzahlungsrechnungen dieses Auftrags gingen an einen anderen Rechnungsempfänger. Mit der Bestätigung rechnet diese Schlussrechnung genau diese Anzahlungen ab: Gezahltes wird abgezogen, der offene Rest mit einer Gutschrift geschlossen. Spätere Anzahlungen anderer Empfänger bleiben unberührt.",
     "Авансовые счета по этому заказу выставлены другому получателю. При подтверждении этот финальный счёт закрывает именно эти авансы: оплаченное зачитывается, неоплаченный остаток закрывается кредит-нотой. Последующие авансы других получателей не затрагиваются.",
   ],
-  // Owner decision 2026-11-12 (QA L12): no confirmation any more.
   credit_transfer_other_person: [
     "Guthaben gehört dem, der es gezahlt hat: Es kann nur auf eine Rechnung desselben Patienten und desselben Rechnungsempfängers umgebucht werden, auch aus einem stornierten Auftrag. Für eine andere Person das Guthaben erstatten.",
     "Переплата принадлежит тому, кто её внёс: её можно перенести только на счёт того же пациента и того же получателя счёта, в том числе из отменённого заказа. Другому лицу переплату нужно вернуть (возврат).",
   ],
-  // Owner decision 2026-11-12: no confirmation any more, as for credit transfers.
   prepayment_other_person: [
     "Die Anzahlung gehört dem, der sie gezahlt hat: Sie wird nur auf eine Rechnung desselben Patienten und desselben Rechnungsempfängers angerechnet. Für eine andere Person die Anzahlung erstatten.",
     "Аванс принадлежит тому, кто его внёс: его можно зачесть только в счёт того же пациента и того же получателя счёта. Другому лицу аванс нужно вернуть (возврат).",
@@ -521,7 +498,6 @@ const CODES: Record<string, Pair> = {
     "Die Gutschrift kann nicht storniert werden: Die freigegebene Eingangsrechnung wurde bereits auf einer anderen Patientenrechnung erneut weiterberechnet.",
     "Кредит-ноту нельзя сторнировать: освобождённый входящий счёт уже повторно перевыставлен в другом счёте пациента.",
   ],
-  // Money QA 2026-11-15.
   prepayment_locked_by_issued_final: [
     "Die Vorauszahlung ist in der ausgestellten Schlussrechnung angerechnet. Zuerst die Schlussrechnung stornieren.",
     "Предоплата зачтена в выставленном финальном счёте. Сначала сторнируйте финальный счёт.",
@@ -577,23 +553,17 @@ const CODES: Record<string, Pair> = {
   ],
 };
 
-/**
- * Counterparty invoices (clinic, doctor, contact) have no patient card: the
- * address is completed in the invoice's own recipient block (QA T5-07).
- */
 const COUNTERPARTY_CODES: Record<string, Pair> = {
   recipient_address_incomplete: [
     "Für die Ausstellung fehlen Name oder vollständige Anschrift des Rechnungsempfängers (Straße, PLZ, Ort, Land). Ergänzen Sie sie unter „Rechnungsempfänger“.",
     "Для выпуска счёта нужны имя и полный адрес получателя счёта: улица, индекс, город и страна. Дополните их в блоке «Получатель счёта».",
   ],
-  // QA 2026-12-08 T5-27: a 0,00 invoice took a number and read «Оплачен».
   counterparty_invoice_zero_total: [
     "Eine Rechnung über 0,00 kann nicht ausgestellt werden. Eine Position mit Betrag ergänzen oder den Entwurf löschen.",
     "Счёт на 0,00 выпустить нельзя. Добавьте позицию с суммой или удалите черновик.",
   ],
 };
 
-/** Address parts named in `recipient_address_incomplete.missing`. */
 const ADDRESS_PARTS: Record<string, Pair> = {
   name: ["Name", "имя"],
   street: ["Straße", "улица"],
@@ -604,7 +574,6 @@ const ADDRESS_PARTS: Record<string, Pair> = {
 
 const RELOAD_HINT = /reload( the [a-z ]+)? and try again\.?$/i;
 
-/** `payer_not_identified` of an invoice that belongs to an order. */
 const PAYER_NOT_IDENTIFIED_FOR_ORDER: Pair = [
   "Ein Dritter zahlt: Vor der Ausstellung braucht es die unterschriebene Kostenübernahmeerklärung zum Auftrag und den Ausweis des Zahlers (bei einer Organisation den Registerauszug) in den Dokumenten des Patienten.",
   "Платит третье лицо: для выпуска счёта нужны подписанная Kostenübernahmeerklärung к заказу и удостоверение личности плательщика (для организации — выписка из реестра) в документах пациента.",
@@ -627,7 +596,6 @@ function errorCode(error: unknown) {
   return typeof code === "string" ? code : "";
 }
 
-/** Text of a release check shown on a draft (`release_checks.warnings`). */
 export function invoiceReleaseWarningText(
   warning: {
     code: string;
@@ -662,11 +630,6 @@ export function invoiceReleaseWarningText(
   );
 }
 
-/**
- * Why an "invoice address" is refused like a third-party payer (owner
- * 2026-11-10, QA D-02): the role means the contracting party at another
- * address, and the recipient carries another name.
- */
 function invoiceAddressNotPartyText(body: Record<string, unknown> | null, lang: string) {
   if (body?.invoice_address_not_party !== true) return "";
   const party =
@@ -677,10 +640,6 @@ function invoiceAddressNotPartyText(body: Record<string, unknown> | null, lang: 
   return ` «Адрес для счёта (без принятия расходов)» — это сама сторона договора${party ? ` (${party})` : ""} по другому адресу. Другое имя считается третьим лицом: исправьте имя или приложите документы, как для стороннего плательщика.`;
 }
 
-/**
- * What the invoice will print about services billed ahead of their delivery
- * (the same condition as the document, QA 2026-11-10, D-01).
- */
 function servicesNotDeliveredText(body: Record<string, unknown> | null, lang: string) {
   if (body?.scope === "some") {
     return lang === "de"
@@ -695,17 +654,12 @@ function servicesNotDeliveredText(body: Record<string, unknown> | null, lang: st
   return "";
 }
 
-/** `DD.MM.YYYY` of an ISO date (`YYYY-MM-DD`), else the value. */
 function germanDate(value: unknown) {
   if (typeof value !== "string") return "–";
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
 }
 
-/**
- * The next dunning level waits for the deadline of the previous letter
- * (QA D2-06): when it ends and who may send it earlier.
- */
 function dunningDeadlineText(body: Record<string, unknown> | null, lang: string) {
   const deadline = germanDate(body?.payment_due_date);
   const level = body?.previous_level === "second"
@@ -725,11 +679,6 @@ function optionalCurrency(...candidates: unknown[]): string {
   return "EUR";
 }
 
-/**
- * The advances of another recipient a final invoice will settle, named with
- * recipient and amounts so billing sees what it confirms (QA D2-03). From
- * the release warning (`advances`) or the 409 (`details.advances`).
- */
 function mismatchedAdvancesText(
   body: Record<string, unknown> | null,
   lang: string,
@@ -760,10 +709,6 @@ function mismatchedAdvancesText(
     : ` Затронутые авансы: ${listed.join("; ")}.`;
 }
 
-/**
- * The flag a warning answer asks to be confirmed with (e.g.
- * `confirm_minor_recipient`), or null for errors that cannot be confirmed.
- */
 export function invoiceConfirmationField(error: unknown): string | null {
   const field = errorBody(error)?.confirm_field;
   return typeof field === "string" && /^confirm_[a-z_]+$/.test(field) ? field : null;
@@ -778,10 +723,6 @@ function errorMessage(error: unknown) {
   return "";
 }
 
-/**
- * A refused save in Russian or German: the server's reason when it has a
- * translation, else `fallback`; an untranslated English message is not shown.
- */
 export function translatedInvoiceRefusal(error: unknown, lang: string, fallback: string): string {
   const message = errorMessage(error);
   const text = localizeInvoiceError(error, lang, fallback);
@@ -795,8 +736,6 @@ export function localizeInvoiceError(
   currency?: string | null,
   options: { counterparty?: boolean; orderBound?: boolean } = {},
 ) {
-  // A refund, payment reversal or lower corrected receipt booked on a cash
-  // default account (Kasse) never takes it below zero (2026-10-12).
   if (errorCode(error) === "cash_account_insufficient_balance") {
     const body = errorBody(error);
     const raw = body?.available_balance;
@@ -809,9 +748,6 @@ export function localizeInvoiceError(
       ? `Die Kasse (Standardkonto für Zahlungen) kann nicht ins Minus gehen. Verfügbar: ${available}.`
       : `Касса (счёт по умолчанию для оплат) не может уйти в минус. Доступно: ${available}.`;
   }
-  // The credit note of a service storno goes only with the service: the
-  // server sends `error: "Conflict"` with this `code` (QA 2026-12-11; the
-  // English message showed in the RU UI).
   if (errorBody(error)?.code === "credit_note_of_cancelled_order_service") {
     return lang === "de"
       ? "Diese Gutschrift gehört zur Stornierung einer Auftragsleistung und wird nicht allein storniert: Die Leistung bleibt storniert."
@@ -820,8 +756,6 @@ export function localizeInvoiceError(
   if (errorCode(error) === "dunning_previous_deadline_running") {
     return dunningDeadlineText(errorBody(error), lang);
   }
-  // The release check wants the declaration of the invoice's own order; an
-  // invoice without an order names none (QA T4-13).
   if (errorCode(error) === "payer_not_identified" && options.orderBound) {
     const text = lang === "de" ? PAYER_NOT_IDENTIFIED_FOR_ORDER[0] : PAYER_NOT_IDENTIFIED_FOR_ORDER[1];
     return `${text}${invoiceAddressNotPartyText(errorBody(error), lang)}`;

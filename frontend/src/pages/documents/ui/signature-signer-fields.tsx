@@ -8,7 +8,6 @@ import { isValidEmailAddress } from "@/lib/contact-validation";
 import { useLang } from "@/lib/i18n";
 import type { Signer, SignerPolicy, SignerRole } from "../data/document-signature-api";
 
-/** Roles a signer can take for the package's signer policy. */
 export function rolesForPolicy(policy: SignerPolicy = "flexible"): SignerRole[] {
   if (policy === "agency_only") return ["agency"];
   if (policy === "client_only") return ["client", "minor"];
@@ -31,8 +30,6 @@ export function SignatureSignerFields({ signer, index, disabled, agencyOnly, emb
     other: tx("Другая сторона", "Weitere Partei"),
   };
   const roles = rolesForPolicy(policy);
-  // Sending stays disabled while an address is invalid (validSigners); this
-  // says why once the field has been left.
   const [emailTouched, setEmailTouched] = useState(false);
   const emailInvalid = emailTouched && Boolean(signer.email.trim()) && !isValidEmailAddress(signer.email);
   return <fieldset disabled={disabled} className={embedded ? "grid min-w-0 gap-3" : "grid min-w-0 gap-3 rounded-lg border border-border/70 bg-muted/10 p-3"}>

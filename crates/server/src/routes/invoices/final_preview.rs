@@ -1,18 +1,3 @@
-//! `POST /quotes/{quote_id}/final-preview`: what a final invoice with the
-//! given lines would bill and how the order's advances would be set off at
-//! its release (owner 2026-11-17), before anything is created.
-//!
-//! The lines are built by the code that creates the invoice
-//! (`build_selected_invoice_snapshot` and the services outside the quote).
-//! The set-off follows `advance_application::apply_available_advances_tx`:
-//! the issued advances of the order the final invoice settles, oldest first,
-//! each per VAT category within what its payments hold
-//! (`advance_rows::advance_available_rows`) and what the final invoice still
-//! bills in the category (`advance_rows::plan_allocation_rows`). An unpaid
-//! advance deducts nothing. Interim invoices of the quote are listed: their
-//! quantities are not billed again. The recipient check of the release
-//! (another recipient needs a confirmation by number) is not previewed.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -179,8 +164,6 @@ pub(super) async fn preview_final_invoice(
             rest_allowed: true,
         });
     }
-    // The release's own plan: deductions per VAT category, then the paid
-    // rests no category takes set off as payments (owner 2026-11-17).
     let plans = advance_rows::plan_final_set_off(
         &advance_vat_rows(&snapshot.line_items, &[]),
         snapshot.total_gross,
@@ -215,8 +198,6 @@ pub(super) async fn preview_final_invoice(
         }));
     }
 
-    // The Leistungszeitraum the issued invoice prints for these lines (the
-    // dialog proposes exactly this; verify2-A S2-4).
     let service_period = match super::document_terms::default_service_period(
         &mut conn,
         "final",
@@ -271,10 +252,6 @@ pub(super) async fn preview_final_invoice(
     .into_response()
 }
 
-/// The advance deductions a draft final invoice will get at its release, by
-/// the plan of the release (`advance_rows::plan_final_set_off`), for the
-/// draft's preview PDF: the preview states what the issued document will
-/// state (QA3 D S3-3). Empty for any other invoice.
 pub(super) async fn planned_draft_deductions(
     conn: &mut sqlx::PgConnection,
     invoice_id: Uuid,

@@ -1,9 +1,3 @@
-//! A visit that ends on a later day than it starts (owner 2026-11-28: an
-//! operation with an overnight stay, a hospital stay of several days): the
-//! patient, the doctor and the interpreter are taken for the whole span, the
-//! lists show it on its later days, and a same-day visit behaves as before.
-//! Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -123,9 +117,7 @@ struct Fixture {
     admin_id: Uuid,
     pm_id: Uuid,
     pm: String,
-    /// The patient of the visit over several days.
     patient: Uuid,
-    /// Another patient of the same manager.
     other_patient: Uuid,
     order_id: Uuid,
     provider_id: Uuid,
@@ -172,7 +164,6 @@ async fn fixture() -> Option<Fixture> {
     })
 }
 
-/// Days far enough ahead that no other suite books them.
 fn day(offset: i64) -> NaiveDate {
     gmed_server::app_time::today() + Duration::days(40 + offset)
 }
@@ -203,8 +194,6 @@ async fn create(fx: &Fixture, body: Value) -> (StatusCode, Value) {
     json_request(&fx.app, "POST", "/api/v1/appointments", &fx.pm, Some(body)).await
 }
 
-/// The overnight operation: `day(0)` 20:00 until `day(1)` 10:00 with doctor A
-/// and the interpreter.
 async fn create_overnight(fx: &Fixture) -> Uuid {
     let mut body = visit_body(
         fx,
@@ -248,7 +237,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
         )
     );
 
-    // The doctor operates until 10:00 of the next day.
     let (status, body) = create(
         &fx,
         visit_body(
@@ -270,7 +258,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
         json!(day(1).to_string())
     );
 
-    // The interpreter is with that patient the whole night.
     let mut with_interpreter = visit_body(
         &fx,
         fx.other_patient,
@@ -286,7 +273,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
     assert_eq!(body["conflicts"]["interpreter_conflict_count"], 1);
     assert_eq!(body["conflicts"]["doctor_conflict_count"], 0);
 
-    // The patient cannot see another doctor at 07:00 of the next day.
     let (status, body) = create(
         &fx,
         visit_body(&fx, fx.patient, fx.doctor_b, day(1), None, "07:00", "08:00"),
@@ -295,7 +281,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["conflicts"]["patient_conflict_count"], 1);
 
-    // The check before saving says the same.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -312,7 +297,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["doctor_conflict_count"], 1);
 
-    // From the minute it ends, and before it starts, the doctor is free.
     for (date, start, end) in [(day(1), "10:00", "11:00"), (day(0), "18:00", "20:00")] {
         let (status, body) = create(
             &fx,
@@ -322,8 +306,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
         assert_eq!(status, StatusCode::CREATED, "{start}: {body}");
     }
 
-    // The other way round: a visit already stands in the morning the new
-    // overnight visit would run into.
     let (status, body) = create(
         &fx,
         visit_body(
@@ -353,7 +335,6 @@ async fn an_overnight_visit_takes_patient_doctor_and_interpreter_until_it_ends()
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["conflicts"]["doctor_conflict_count"], 1);
-    // Ending when that visit starts is fine.
     let (status, body) = create(
         &fx,
         visit_body(
@@ -424,7 +405,6 @@ async fn the_database_itself_refuses_an_overlap_across_midnight() {
     .await
     .expect("overnight row");
 
-    // Each of the three is taken on the second day.
     assert_eq!(
         constraint(
             insert(
@@ -470,12 +450,10 @@ async fn the_database_itself_refuses_an_overlap_across_midnight() {
         ),
         "appointments_patient_schedule_excl"
     );
-    // A visit without times on the second day meets it too.
     assert_eq!(
         constraint(insert(fx.patient, None, None, day(11), None, None, None).await),
         "appointments_patient_schedule_excl"
     );
-    // From 10:00 the doctor is free again.
     assert_eq!(
         constraint(
             insert(
@@ -492,7 +470,6 @@ async fn the_database_itself_refuses_an_overlap_across_midnight() {
         "accepted"
     );
 
-    // A stay without times takes every day until its last one.
     insert(
         fx.other_patient,
         Some(fx.doctor_b),
@@ -535,8 +512,6 @@ async fn the_database_itself_refuses_an_overlap_across_midnight() {
         "accepted"
     );
 
-    // The stored form: an end date is a later day; on one day the end comes
-    // after the start, exactly as before.
     assert_eq!(
         constraint(
             insert(
@@ -621,7 +596,6 @@ async fn lists_and_the_planning_grid_show_the_visit_on_its_later_days() {
     };
     let overnight = create_overnight(&fx).await;
 
-    // A window that covers only the second day still returns the visit.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -643,7 +617,6 @@ async fn lists_and_the_planning_grid_show_the_visit_on_its_later_days() {
     assert_eq!(items[0]["end_date"], json!(day(1).to_string()));
     assert_eq!(items[0]["time_end"], "10:00");
 
-    // The day after it ended is empty.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -660,7 +633,6 @@ async fn lists_and_the_planning_grid_show_the_visit_on_its_later_days() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body.as_array().map(Vec::len), Some(0), "{body}");
 
-    // The visit itself.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -672,7 +644,6 @@ async fn lists_and_the_planning_grid_show_the_visit_on_its_later_days() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["end_date"], json!(day(1).to_string()));
 
-    // The grid of the order asks for the second day only.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -728,8 +699,6 @@ async fn an_update_keeps_shortens_or_removes_the_later_end() {
         })
     };
 
-    // A move that does not name the end (a drag in the calendar) keeps the
-    // visit's length: a week later it still ends on the next day.
     let (status, body) = update(base(day(7), "20:00", "10:00")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -742,24 +711,20 @@ async fn an_update_keeps_shortens_or_removes_the_later_end() {
         )
     );
 
-    // The form names the end: two nights.
     let mut longer = base(day(7), "20:00", "10:00");
     longer["end_date"] = json!(day(9).to_string());
     let (status, body) = update(longer).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(stored_span(&fx.pool, overnight).await.1, Some(day(9)));
 
-    // An end before the start is refused and changes nothing.
     let mut backwards = base(day(7), "20:00", "10:00");
     backwards["end_date"] = json!(day(6).to_string());
     let (status, body) = update(backwards).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    // An explicit "same day" needs times in order again.
     let mut same_day = base(day(7), "20:00", "10:00");
     same_day["end_date"] = Value::Null;
     let (status, body) = update(same_day).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    // A stable code the UI translates (QA T6-09).
     assert_eq!(body["error"], "appointment_time_inverted", "{body}");
     assert_eq!(stored_span(&fx.pool, overnight).await.1, Some(day(9)));
 
@@ -772,15 +737,12 @@ async fn an_update_keeps_shortens_or_removes_the_later_end() {
         (day(7), None, "20:00".to_string(), "22:00".to_string())
     );
 
-    // The visit's own day as the end is the same-day visit, stored without
-    // an end date.
     let mut own_day = base(day(7), "20:00", "22:00");
     own_day["end_date"] = json!(day(7).to_string());
     let (status, body) = update(own_day).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(stored_span(&fx.pool, overnight).await.1, None);
 
-    // A same-day visit moved without an end stays a same-day visit.
     let (status, body) = update(base(day(12), "09:00", "10:00")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -789,9 +751,6 @@ async fn an_update_keeps_shortens_or_removes_the_later_end() {
     );
 }
 
-/// QA 2026-11-30 D-6: «Подтверждён» means the clinic confirmed this slot. A
-/// confirmed visit moved to another day or time is planned again; an edit
-/// that keeps the slot keeps the confirmation.
 #[tokio::test]
 async fn a_moved_confirmed_visit_is_planned_again() {
     let Some(fx) = fixture().await else {
@@ -863,7 +822,6 @@ async fn a_moved_confirmed_visit_is_planned_again() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(stored_status().await, "planned");
 
-    // The concierge moving a confirmed non-medical visit: the same rule.
     let concierge = seed_user(&fx.pool, "span-concierge", "concierge").await;
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
@@ -939,7 +897,6 @@ async fn a_visit_over_several_days_does_not_recur() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "appointment_multi_day_recurrence");
 
-    // A weekly series of same-day visits is created as before …
     let mut series = visit_body(&fx, fx.patient, fx.doctor_a, day(0), None, "09:00", "10:00");
     series["recurrence_frequency"] = json!("weekly");
     series["recurrence_interval"] = json!(1);
@@ -955,7 +912,6 @@ async fn a_visit_over_several_days_does_not_recur() {
             .unwrap();
     assert_eq!(count, 3);
 
-    // … and none of its visits can be stretched over midnight.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -983,7 +939,6 @@ async fn a_visit_is_completed_from_its_last_day_on() {
         return;
     };
     let today = gmed_server::app_time::today();
-    // Started yesterday, ends tomorrow: still running.
     let running: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (patient_id, provider_id, doctor_id, appointment_type, title,
                 date, end_date, time_start, time_end, status, created_by)
@@ -1022,7 +977,6 @@ async fn a_visit_is_completed_from_its_last_day_on() {
         json!((today + Duration::days(1)).to_string())
     );
 
-    // It is not a past visit that somebody forgot to close either.
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -1040,7 +994,6 @@ async fn a_visit_is_completed_from_its_last_day_on() {
         "a running visit is not overdue: {body}"
     );
 
-    // On its last day it can be completed.
     sqlx::query("UPDATE appointments SET end_date = $2 WHERE id = $1")
         .bind(running)
         .bind(today)
@@ -1084,7 +1037,6 @@ async fn the_grid_plans_a_visit_over_midnight_and_keeps_it_as_a_draft() {
         }
     };
 
-    // Inside one batch the operation and a visit of the next morning overlap.
     let overnight = item(fx.doctor_a, day(0), Some(day(1)), "20:00", "10:00");
     let (status, body) = batch(
         true,
@@ -1098,7 +1050,6 @@ async fn the_grid_plans_a_visit_over_midnight_and_keeps_it_as_a_draft() {
     assert_eq!(body["ok"], false, "{body}");
     assert_eq!(body["failures"][0]["code"], "batch_overlap");
 
-    // Without the end date the same times are no valid visit.
     let (status, body) = batch(
         true,
         vec![item(fx.doctor_a, day(0), None, "20:00", "10:00")],
@@ -1124,7 +1075,6 @@ async fn the_grid_plans_a_visit_over_midnight_and_keeps_it_as_a_draft() {
         )
     );
 
-    // A draft of a lead's order carries the same span.
     let drafts_path = format!("/api/v1/orders/{}/visit-drafts", fx.order_id);
     let (status, body) = json_request(
         &fx.app,
@@ -1191,17 +1141,10 @@ async fn an_interpreter_on_the_overnight_visit_is_suggested_as_busy_until_it_end
         }
     };
 
-    // At 09:00 of the second day the interpreter is still with the operation.
     assert_eq!(busy_for("09:00", "09:30").await, Some(true));
-    // From 10:00, when it ends, the interpreter is free.
     assert_eq!(busy_for("10:00", "10:30").await, Some(false));
 }
 
-/// Client list 2026-12-10: «All Day Termine eintragen (z.B. Stationärer
-/// Aufenthalt vom 10.12.26 bis 12.12.26. Mit Provider. Ohne Arzt)». An
-/// all-day visit has no times, needs no doctor and is the frame of the
-/// patient's other visits of those days; a visit without times and without
-/// the mark still takes its day.
 #[tokio::test]
 async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visits() {
     let Some(fx) = fixture().await else {
@@ -1245,7 +1188,6 @@ async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visit
     .unwrap();
     assert_eq!((stored_date, stored_end), (day(60), Some(day(62))));
 
-    // An examination during the stay.
     let (status, body) = create(
         &fx,
         visit_body(
@@ -1261,7 +1203,6 @@ async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visit
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // A visit without times and without the mark still takes its whole day.
     let (status, body) = create(
         &fx,
         json!({
@@ -1275,7 +1216,6 @@ async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visit
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // The other way round: a stay laid over a visit that is already there.
     let (status, body) = create(
         &fx,
         visit_body(
@@ -1293,7 +1233,6 @@ async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visit
     let (status, body) = create(&fx, stay_body(day(69), day(71))).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // An all-day visit has no times and does not repeat.
     let mut timed = stay_body(day(80), day(81));
     timed["time_start"] = json!("08:00");
     timed["time_end"] = json!("09:00");
@@ -1309,7 +1248,6 @@ async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visit
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "appointment_all_day_recurrence", "{body}");
 
-    // A stay dragged into the time grid gets times and loses the mark.
     let (status, single) = create(&fx, stay_body(day(90), day(91))).await;
     assert_eq!(status, StatusCode::CREATED, "{single}");
     let single_id = Uuid::parse_str(single["id"].as_str().unwrap()).unwrap();
@@ -1330,7 +1268,6 @@ async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visit
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!all_day_of(single_id).await);
 
-    // The detail answers the mark.
     let (status, detail) = json_request(
         &fx.app,
         "GET",

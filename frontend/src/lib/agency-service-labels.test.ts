@@ -26,7 +26,6 @@ import {
 } from "./agency-service-labels";
 import { t } from "./i18n";
 
-// QA 2026-10-11 C-07/C-09/D-12: raw English/German catalogue names in the RU UI.
 describe("catalogue names in the UI language", () => {
   it("localizes a line that still carries a catalogue name, in any language it was stored", () => {
     for (const stored of ["Interpreter support", "Dolmetscherbetreuung", "Услуги переводчика"]) {
@@ -102,7 +101,6 @@ describe("agencyServiceStoredName", () => {
     const de = agencyServiceStoredName("treatment_organization", "Organisation der Behandlung", t("de"));
     expect(ru).toBe("Organisation der Behandlung");
     expect(de).toBe("Organisation der Behandlung");
-    // The display label is still localized.
     expect(agencyServiceNameLabel("treatment_organization", "Organisation der Behandlung", t("ru"))).not.toBe(ru);
   });
 

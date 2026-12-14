@@ -15,7 +15,6 @@ export function roleDisplay(role: string, translations: Translations) {
   return labels[`role_${role}`] ?? formatUnknownValue(role, translations);
 }
 
-/** "HH:mm" for a message sent today, else "DD.MM.YYYY HH:mm" (Berlin time). */
 export function timeAgo(iso: string, _lang: "de" | "ru" = "de", now = new Date()) {
   void _lang;
   const date = new Date(iso);
@@ -25,8 +24,6 @@ export function timeAgo(iso: string, _lang: "de" | "ru" = "de", now = new Date()
     : formatAppDateTime(date);
 }
 
-// The API uses descending (created_at, id) cursors. Match that order even when
-// socket events and delivery receipts arrive before their HTTP refresh.
 export function sortChatMessages(messages: Message[]) {
   return [...messages].sort((a, b) =>
     Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id),
@@ -44,16 +41,12 @@ export function mergeChatMessages(current: Message[], incoming: Message[]) {
 }
 
 export function canMarkLoadedMessagesRead(messages: Message[], myId: string) {
-  // Opening the visible conversation acknowledges the displayed rows, including
-  // an unavailable-message notice. Missing device keys must not trap its badge.
   return messages.some((message) => message.to_user === myId && !message.is_read);
 }
 
 export function reconcileChatMessages(current: Message[], incoming: Message[], pageSize = 100) {
   const ordered = sortChatMessages(incoming);
   const oldest = ordered.at(-1);
-  // A complete latest page is authoritative: missing rows were deleted or
-  // expired. Preserve older loaded pages and local sends awaiting a receipt.
   const retained = current.filter((message) => message.delivery_state || (
     incoming.length >= pageSize && oldest && (
       Date.parse(message.created_at) < Date.parse(oldest.created_at) ||
@@ -78,12 +71,6 @@ export type ChatTextPart = { kind: "text"; text: string } | { kind: "link"; text
 const CHAT_LINK_PATTERN = /https?:\/\/[^\s<>"'`]+/gi;
 const CHAT_LINK_TRAILING = /[.,;:!?)\]}»"']+$/;
 
-/**
- * Splits a message into plain text and web links. Only http(s) addresses
- * become links; everything stays text (rendered by React, never as HTML).
- * Trailing punctuation of a sentence is not part of the link, a closing
- * bracket only when the link has no opening one (QA 2026-11-12 system-A S3-2).
- */
 export function splitChatTextLinks(text: string): ChatTextPart[] {
   const parts: ChatTextPart[] = [];
   let last = 0;
@@ -93,7 +80,6 @@ export function splitChatTextLinks(text: string): ChatTextPart[] {
     const trailing = CHAT_LINK_TRAILING.exec(candidate)?.[0] ?? "";
     if (trailing) {
       let keep = 0;
-      // A ")" closes a bracket of the link itself (Wikipedia style).
       const opens = (candidate.match(/\(/g) ?? []).length;
       const closes = (candidate.slice(0, candidate.length - trailing.length).match(/\)/g) ?? []).length;
       if (trailing.startsWith(")") && opens > closes) keep = 1;
@@ -117,7 +103,6 @@ export function splitChatTextLinks(text: string): ChatTextPart[] {
 
 export const CHAT_MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000;
 
-/** The German calendar day a message belongs to. */
 export function chatMessageDateKey(iso: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
@@ -151,7 +136,6 @@ export function canAccessChat(role?: string) {
     role === "patient" ||
     role === "ceo" ||
     role === "ceo_assistant" ||
-    // The server and the menu have opened the chat to Sales all along.
     role === "sales" ||
     role === "patient_manager" ||
     role === "teamlead_interpreter" ||

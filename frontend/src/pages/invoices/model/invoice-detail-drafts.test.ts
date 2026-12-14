@@ -41,9 +41,7 @@ describe("newPaymentDraft", () => {
 
 describe("isoToday", () => {
   it("is the Berlin calendar date", () => {
-    // 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(isoToday(new Date("2026-09-27T21:30:00Z"))).toBe("2026-09-27");
-    // 00:30 in Berlin, still 27 Sep in UTC.
     expect(isoToday(new Date("2026-09-27T22:30:00Z"))).toBe("2026-09-28");
   });
 });

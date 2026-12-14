@@ -28,9 +28,6 @@ async fn test_app() -> Option<TestContext> {
     test_context().await
 }
 
-/// Returns `(router, it_admin_user_id)`. Tests that exercise routes which
-/// audit-log the actor (e.g. settings updates) need a real user row so the
-/// `users(id)` foreign keys resolve.
 async fn test_context() -> Option<TestContext> {
     let ctx = support::suite_context(TEST_SECRET).await?;
     let it_admin_id = seed_user(&ctx.pool, "admin_mfa_api", "it_admin").await;
@@ -134,7 +131,6 @@ async fn settings_list_ok_for_it_admin() {
         arr.iter()
             .any(|s| s["key"] == "clinical_case_retention_years")
     );
-    // The IT admin changes only the technical settings (QA E-31).
     let editable = |key: &str| {
         arr.iter()
             .find(|s| s["key"] == key)
@@ -169,9 +165,6 @@ async fn settings_list_ok_for_it_admin() {
     );
 }
 
-/// QA E-31 (2026-10-11): the agency bank account printed on invoices, tax
-/// data, retention and access periods are the CEO's; the IT admin keeps the
-/// technical settings.
 #[tokio::test]
 async fn it_admin_cannot_change_business_or_legal_settings() {
     let Some(app) = test_context().await else {
@@ -222,7 +215,6 @@ async fn it_admin_cannot_change_business_or_legal_settings() {
         assert_eq!(before, after, "{key}");
     }
 
-    // A technical setting stays with the IT admin.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -277,9 +269,6 @@ async fn agency_bank_account_is_validated() {
     assert_eq!(stored, "DE89 3704 0044 0532 0130 00");
 }
 
-/// QA 2026-11-10 (D-06, E F-3): the agency's USt-IdNr. and Steuernummer are
-/// printed on every invoice; any text was stored. A change is validated, the
-/// value already stored may be saved again as it is.
 #[tokio::test]
 async fn agency_tax_registration_is_validated_on_change() {
     let Some(app) = test_context().await else {
@@ -331,9 +320,6 @@ async fn agency_tax_registration_is_validated_on_change() {
     assert_eq!(stored("agency_vat_id").await, before_vat);
     assert_eq!(stored("agency_tax_number").await, before_tax);
 
-    // The suite's synthetic Steuernummer in its usual form is accepted. The
-    // other tests of this file read both settings, so nothing else is
-    // written here; the formats are covered by the unit tests of `settings`.
     let (status, body) = save("agency_tax_number", "143/999/00001").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(stored("agency_tax_number").await, "143/999/00001");
@@ -424,7 +410,6 @@ async fn settings_update_accepts_agency_profile_values() {
     let Some(app) = test_context().await else {
         return;
     };
-    // Business settings belong to the CEO (QA E-31).
     let admin = auth_header_for("ceo", app.suite.admin_id);
 
     let (status, body) = json_request(
@@ -569,7 +554,6 @@ async fn sessions_list_ok_for_it_admin() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // One page with the total (final-D S3-4).
     assert!(body["items"].is_array(), "{body}");
     assert!(body["total"].as_i64().is_some(), "{body}");
     assert_eq!(body["offset"], 0);

@@ -1,7 +1,3 @@
-/**
- * Personnel files (Personalakte): pages under /personnel and /my-personnel-file.
- * See docs/personnel-files-plan-2026-09-30_ua.md.
- */
 export interface PersonnelTranslations {
   nav_personnel: string;
   nav_my_personnel_file: string;

@@ -21,8 +21,6 @@ function AppointmentLinksSection({
   const { appointmentText } = useAppointmentLabels();
   const { t } = useLang();
   const { user } = useAuth();
-  // The order link only helps people who may open orders (an interpreter
-  // would land on the dashboard).
   const canOpenOrder = hasCapability(user, "orders.view");
   const patientLabel = appointmentText("appointments_patient");
   const orderLabel = appointmentText("appointments_order");
@@ -35,8 +33,6 @@ function AppointmentLinksSection({
       title={t.compliance_col_linked_records}
     >
       <div className="flex flex-wrap gap-2">
-        {/* The team lead sees team visits of patients it is not assigned to:
-            their card would answer "раздел не открыт" (release QA D R-07). */}
         {detail.can_open_patient !== false ? (
           <LinkedRecordChip
             icon={UserRound}
@@ -79,7 +75,6 @@ function LinkedRecordChip({
 }: {
   icon: LucideIcon;
   title: string;
-  /** The record's number or name, when the appointment carries it. */
   detail?: string | null;
   onClick: () => void;
 }) {

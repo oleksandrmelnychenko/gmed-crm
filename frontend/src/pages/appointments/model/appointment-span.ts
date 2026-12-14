@@ -1,11 +1,5 @@
 import { addDaysToDateKey, daysBetweenDateKeys, parseDateKey } from "@/lib/app-time-zone";
 
-/**
- * A visit may end on a later day than it starts (an operation with an
- * overnight stay, a hospital stay). The API keeps the first day in `date` and
- * the last one in `end_date`, which is null for a visit that ends on its
- * first day. Everything that places a visit on days goes through here.
- */
 export type AppointmentSpanSource = {
   date: string;
   end_date?: string | null;
@@ -15,7 +9,6 @@ export type AppointmentSpanSource = {
 
 const MINUTES_PER_DAY = 24 * 60;
 
-/** The longest span the server accepts, in days after the first day. */
 export const APPOINTMENT_MAX_EXTRA_DAYS = 60;
 
 function minutesOf(value: string | null | undefined): number | null {
@@ -24,7 +17,6 @@ function minutesOf(value: string | null | undefined): number | null {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
-/** The day the visit ends: its end date, else the day it starts. */
 export function appointmentLastDay(item: AppointmentSpanSource): string {
   return item.end_date && item.end_date > item.date ? item.end_date : item.date;
 }
@@ -33,7 +25,6 @@ export function isMultiDayAppointment(item: AppointmentSpanSource): boolean {
   return appointmentLastDay(item) !== item.date;
 }
 
-/** Every day the visit touches, first to last ("YYYY-MM-DD"). */
 export function appointmentDays(item: AppointmentSpanSource): string[] {
   const last = appointmentLastDay(item);
   if (last === item.date || !parseDateKey(item.date) || !parseDateKey(last)) {
@@ -47,7 +38,6 @@ export function appointmentCoversDay(item: AppointmentSpanSource, day: string): 
   return item.date <= day && day <= appointmentLastDay(item);
 }
 
-/** Whether the visit touches any day of an inclusive window of days. */
 export function appointmentTouchesRange(
   item: AppointmentSpanSource,
   dateFrom: string,
@@ -56,12 +46,6 @@ export function appointmentTouchesRange(
   return item.date <= dateTo && appointmentLastDay(item) >= dateFrom;
 }
 
-/**
- * The part of the visit that lies on one day, in minutes of that day
- * (`[start, end)`, end up to 1440): from its start on the first day, the
- * whole day in between, up to its end on the last day. A visit without times
- * takes each of its days in full. Null when the visit does not touch the day.
- */
 export function appointmentDaySegment(
   item: AppointmentSpanSource,
   day: string,
@@ -80,10 +64,6 @@ export function appointmentDaySegment(
   return { start, end, startsHere, endsHere };
 }
 
-/**
- * The visit's length in minutes from its start to its end across days; null
- * for a visit without times.
- */
 export function appointmentDurationMinutes(item: AppointmentSpanSource): number | null {
   const start = minutesOf(item.time_start);
   const end = minutesOf(item.time_end);
@@ -92,14 +72,12 @@ export function appointmentDurationMinutes(item: AppointmentSpanSource): number 
   return extraDays * MINUTES_PER_DAY + end - start;
 }
 
-/** The end day and time of a visit that starts at `start` minutes of `date` and lasts `duration`. */
 export function appointmentEndFromDuration(
   date: string,
   start: number,
   duration: number,
 ): { endDate: string | null; timeEnd: string } {
   const total = start + duration;
-  // An end at midnight sharp belongs to the next day's 00:00.
   const extraDays = Math.floor(total / MINUTES_PER_DAY);
   const rest = total % MINUTES_PER_DAY;
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -109,10 +87,6 @@ export function appointmentEndFromDuration(
   };
 }
 
-/**
- * The end date as the API stores it: null unless it is a later day than the
- * visit's first day (an end date equal to the start is the same-day visit).
- */
 export function normalizeAppointmentEndDate(
   date: string | null | undefined,
   endDate: string | null | undefined,
@@ -123,7 +97,6 @@ export function normalizeAppointmentEndDate(
 
 export type AppointmentSpanProblem = "end_before_start" | "span_too_long" | null;
 
-/** What is wrong with an entered end date (before the start, or too far away). */
 export function appointmentEndDateProblem(
   date: string | null | undefined,
   endDate: string | null | undefined,
@@ -134,10 +107,6 @@ export function appointmentEndDateProblem(
   return null;
 }
 
-/**
- * Whether start and end make a valid pair: both or none; on one day the end
- * comes after the start, on a later day any end time is fine.
- */
 export function hasValidAppointmentSpanTimes(
   date: string | null | undefined,
   endDate: string | null | undefined,
@@ -150,7 +119,6 @@ export function hasValidAppointmentSpanTimes(
   return timeEnd > timeStart;
 }
 
-/** Whether two visits overlap in time, across days (`[start, end)` ranges). */
 export function appointmentSpansOverlap(
   left: AppointmentSpanSource,
   right: AppointmentSpanSource,
@@ -174,12 +142,6 @@ function clockOf(value: string | null | undefined): string {
   return (value ?? "").slice(0, 5);
 }
 
-/**
- * How a visit over several days reads: «01.12.2026 · 20:00 – 02.12.2026
- * 10:00», without times «01.12.2026 – 03.12.2026». `formatDay` prints one
- * day. Only for a visit that ends on a later day; a visit of one day keeps
- * the wording of the place that shows it.
- */
 export function multiDayAppointmentLabel(
   item: AppointmentSpanSource,
   formatDay: (day: string) => string,
@@ -192,10 +154,6 @@ export function multiDayAppointmentLabel(
   return `${first} · ${start} – ${last}${end ? ` ${end}` : ""}`;
 }
 
-/**
- * The end of a visit over several days as shown on one of its later days:
- * «до 02.12.2026 10:00». `untilWord` is the word «до» / «bis».
- */
 export function appointmentContinuationLabel(
   item: AppointmentSpanSource,
   formatDay: (day: string) => string,
@@ -205,11 +163,6 @@ export function appointmentContinuationLabel(
   return `${untilWord} ${formatDay(appointmentLastDay(item))}${end ? ` ${end}` : ""}`;
 }
 
-/**
- * The days a day-by-day list shows the visit under: each day it takes time
- * on (a visit that ends at 00:00 does not count for that last day), inside
- * an optional inclusive window of days.
- */
 export function appointmentListDays(
   item: AppointmentSpanSource,
   range?: { dateFrom?: string | null; dateTo?: string | null },
@@ -223,12 +176,6 @@ export function appointmentListDays(
   );
 }
 
-/**
- * When the visit is over: its last day and the time on that day ("HH:mm",
- * "" when the day counts in full). A visit of one day without an end counts
- * from its start; a visit over several days without an end time takes its
- * last day in full.
- */
 export function appointmentEndPoint(item: AppointmentSpanSource): { day: string; time: string } {
   const day = appointmentLastDay(item);
   const end = clockOf(item.time_end);
@@ -236,7 +183,6 @@ export function appointmentEndPoint(item: AppointmentSpanSource): { day: string;
   return { day, time: day === item.date ? clockOf(item.time_start) : "" };
 }
 
-/** The days an end date may be picked from, for the date field of a form. */
 export function appointmentEndDateBounds(
   date: string | null | undefined,
 ): { min?: string; max?: string } {
@@ -244,10 +190,6 @@ export function appointmentEndDateBounds(
   return { min: date, max: addDaysToDateKey(date, APPOINTMENT_MAX_EXTRA_DAYS) };
 }
 
-/**
- * The form's day and end date after the day was changed: an end date the
- * day reached or passed is dropped (the visit ends on its new day).
- */
 export function moveAppointmentFormDate<T extends { date: string; endDate: string }>(
   form: T,
   date: string,

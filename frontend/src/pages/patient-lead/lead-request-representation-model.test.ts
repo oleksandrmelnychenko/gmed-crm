@@ -95,16 +95,12 @@ describe("who the form asks for", () => {
     expect(answers).toEqual({ has_representative: "", under_guardianship: "", custody: "" });
     expect(shownSlots(false, answers)).toEqual([]);
     expect(shownSlots(false, { ...answers, has_representative: "no" })).toEqual([]);
-    // "Yes" asks the court-appointed question first (owner 2026-10-11) …
     expect(asksGuardianshipQuestion({ ...answers, has_representative: "yes" })).toBe(true);
     expect(asksGuardianshipQuestion({ ...answers, has_representative: "no" })).toBe(false);
     expect(shownSlots(false, { ...answers, has_representative: "yes" })).toEqual([]);
-    // … which decides whose details are asked.
     expect(shownSlots(false, { ...answers, has_representative: "yes", under_guardianship: "no" })).toEqual(["agent"]);
     expect(shownSlots(false, { ...answers, has_representative: "yes", under_guardianship: "yes" })).toEqual(["guardian"]);
-    // A legal guardianship stated before the question was nested keeps its guardian.
     expect(shownSlots(false, { ...answers, has_representative: "no", under_guardianship: "yes" })).toEqual(["guardian"]);
-    // "No" takes the court-appointed answer back.
     expect(withRepresentativeAnswer({ ...answers, has_representative: "yes", under_guardianship: "yes" }, "no")).toEqual({
       ...answers,
       has_representative: "no",
@@ -116,18 +112,15 @@ describe("who the form asks for", () => {
   });
 
   it("asks for both parents of a minor unless one person has custody alone", () => {
-    // Not stated counts as joint custody.
     const answers = draftFromRepresentation(representation({ custody: "joint" }));
     expect(shownSlots(true, answers)).toEqual(["rep1", "rep2"]);
     expect(shownSlots(true, { ...answers, custody: "sole_parent" })).toEqual(["rep1"]);
     expect(shownSlots(true, { ...answers, custody: "guardian" })).toEqual(["rep1"]);
-    // The answers of an adult play no part for a minor, and the other way round.
     expect(shownSlots(true, { ...answers, has_representative: "yes" })).toEqual(["rep1", "rep2"]);
     expect(shownSlots(false, { ...answers, custody: "joint" })).toEqual([]);
   });
 
   it("captions each person, and says who the parent at the form and the other parent are", () => {
-    // "You" and "Other parent", no place numbers (labels audit 2026-10-26, B5).
     expect(de.representativeCaptions).toEqual({
       rep1: "Vertreter/in",
       rep2: "Anderer Elternteil",
@@ -151,7 +144,6 @@ describe("who the form asks for", () => {
   it("names a guardian of a child as such, and the further person on file by custody", () => {
     expect(representativeHeading(de, "rep1", true, "guardian")).toBe("Vormund / Pfleger/in – Sie");
     expect(representativeHeading(de, "rep1", false, "guardian")).toBe("Vormund / Pfleger/in");
-    // Parents keep their captions.
     expect(representativeHeading(de, "rep1", true, "joint")).toBe("Sie");
     expect(representativeHeading(de, "rep1", true, "sole_parent")).toBe("Sie");
     expect(representativeHeading(leadRequestText("en"), "rep1", true, "guardian")).toBe("Guardian / custodian – you");
@@ -194,7 +186,6 @@ describe("what a change of the answers removes", () => {
     const stored = representation({ custody: "joint", representatives: [person(), ben] });
     expect(removedByAnswers(stored, true, { ...draftFromRepresentation(stored), custody: "sole_parent" })).toEqual([ben]);
     expect(removedByAnswers(stored, true, { ...draftFromRepresentation(stored), custody: "guardian" })).toEqual([ben]);
-    // Nothing changes, nothing goes.
     expect(removedByAnswers(stored, true, draftFromRepresentation(stored))).toEqual([]);
   });
 
@@ -216,9 +207,7 @@ describe("what a change of the answers removes", () => {
     const answers = draftFromRepresentation(byAgent);
     expect(removedByAnswers(byAgent, false, answers)).toEqual([]);
     expect(removedByAnswers(byAgent, false, withRepresentativeAnswer(answers, "no"))).toEqual([agent]);
-    // The court-appointed representative replaces the authorised one the cabinet entered (owner 2026-10-11) …
     expect(removedByAnswers(byAgent, false, { ...answers, under_guardianship: "yes" })).toEqual([agent]);
-    // … not one staff entered, which stays on file beside the guardian.
     const staffAgent = { ...agent, can_remove: false };
     const both = representation({ has_representative: true, under_guardianship: true, representatives: [staffAgent, guardian] });
     expect(removedByAnswers({ ...byAgent, representatives: [staffAgent] }, false, { ...answers, under_guardianship: "yes" })).toEqual([]);
@@ -226,7 +215,6 @@ describe("what a change of the answers removes", () => {
     expect(removedByAnswers(both, false, draftFromRepresentation(both))).toEqual([]);
     const byGuardian = representation({ has_representative: true, under_guardianship: true, representatives: [guardian] });
     const guardianAnswers = draftFromRepresentation(byGuardian);
-    // Taking an answer back removes the person as well.
     expect(removedByAnswers(byGuardian, false, { ...guardianAnswers, under_guardianship: "" })).toEqual([]);
     expect(removedByAnswers(byGuardian, false, withRepresentativeAnswer(guardianAnswers, "no"))).toEqual([]);
   });
@@ -240,10 +228,8 @@ describe("the body of a save", () => {
     expect(
       representationPatch(saved, { ...saved, has_representative: "no", under_guardianship: "no" }, false),
     ).toEqual({ has_representative: false, under_guardianship: false });
-    // An answer taken back is sent as null.
     const answered = draftFromRepresentation(representation({ has_representative: true }));
     expect(representationPatch(answered, { ...answered, has_representative: "" }, false)).toEqual({ has_representative: null });
-    // The custody is a minor's; the two questions are an adult's.
     expect(representationPatch(saved, { ...saved, custody: "guardian" }, false)).toEqual({});
     expect(representationPatch(saved, { ...saved, custody: "guardian" }, true)).toEqual({ custody: "guardian" });
     expect(representationPatch(saved, { ...saved, has_representative: "yes" }, true)).toEqual({});
@@ -254,7 +240,6 @@ describe("the body of a save", () => {
     expect(hasRepresentativeEntries(empty)).toBe(false);
     const typed = { ...empty, first_name: " Ben ", date_of_birth: "1984-07-09" };
     expect(hasRepresentativeEntries(typed)).toBe(true);
-    // No last name, no person.
     expect(representativePatch(empty, typed, { create: "legal_representative" })).toBeNull();
     expect(
       representativePatch(empty, { ...typed, last_name: "Muster", citizenships: ["DE"] }, { create: "legal_representative" }),
@@ -265,7 +250,6 @@ describe("the body of a save", () => {
       date_of_birth: "1984-07-09",
       citizenships: ["DE"],
     });
-    // A refused last name is no last name.
     expect(
       representativePatch(empty, { ...typed, last_name: "Muster" }, { create: "legal_guardian", rejected: { last_name: "Muster" } }),
     ).toBeNull();
@@ -278,9 +262,7 @@ describe("the body of a save", () => {
       street: "Musterstraße 1",
       zip: "10115",
     });
-    // The identity document's data are staff's (trigger flow): the form has no such field.
     expect(Object.keys(saved).some((key) => key.startsWith("id_"))).toBe(false);
-    // A cleared text is sent as an empty string; a person keeps the last name.
     expect(representativePatch(saved, { ...saved, first_name: "", last_name: " " })).toEqual({ first_name: "" });
     expect(representativePatch(saved, { ...saved, citizenships: ["UA", "DE"] })).toEqual({ citizenships: ["UA", "DE"] });
   });
@@ -294,7 +276,6 @@ describe("the body of a save", () => {
     const rejected = withRejectedRepresentative({}, "email", draft);
     expect(rejected).toEqual({ email: "other@example.com" });
     expect(representativePatch(saved, draft, { rejected })).toEqual({ phone: "+49 30 1234567" });
-    // Changed, the value may be sent again; the refusal of the old value is over.
     const changed = { ...draft, email: "ben.muster@example.com" };
     expect(stillRejectedRepresentative(rejected, draft)).toEqual(rejected);
     expect(stillRejectedRepresentative(rejected, changed)).toEqual({});
@@ -305,13 +286,10 @@ describe("the body of a save", () => {
 
   it("puts a refusal of the server at its field", () => {
     expect(refusedRepresentativeField("invalid_field", "date_of_birth")).toBe("date_of_birth");
-    // Staff's identity document data are no field of the form.
     expect(refusedRepresentativeField("staff_only", "id_valid_until")).toBeNull();
-    // The refusals of an e-mail need no field.
     expect(refusedRepresentativeField("representative_email_duplicate", undefined)).toBe("email");
     expect(refusedRepresentativeField("representative_email_is_login", undefined)).toBe("email");
     expect(refusedRepresentativeField("invalid_field", "rep2_zip")).toBe("zip");
-    // What concerns the person as a whole has no field.
     expect(refusedRepresentativeField("representative_limit", undefined)).toBeNull();
     expect(refusedRepresentativeField("invalid_field", "role")).toBeNull();
     expect(refusedRepresentativeField("invalid_field", "rep1_id_upload")).toBeNull();
@@ -346,8 +324,6 @@ describe("what is needed about a person", () => {
     expect(asksRepresentativeField("agent", "birth_country")).toBe(false);
     expect(asksRepresentativeField("guardian", "birth_place")).toBe(false);
     expect(asksRepresentativeField("rep1", "birth_country")).toBe(false);
-    // Birth details belong to sanctions follow-up; citizenship and contact
-    // remain required for parents in the ordinary form.
     for (const field of ["citizenships", "email", "phone"] as const) {
       expect(requiresRepresentativeField("agent", field), field).toBe(false);
       expect(requiresRepresentativeField("rep2", field), field).toBe(true);
@@ -357,7 +333,6 @@ describe("what is needed about a person", () => {
       expect(requiresRepresentativeField(slot, "birth_place")).toBe(false);
       expect(requiresRepresentativeField(slot, "birth_country")).toBe(false);
     }
-    // Parents can provide their own address in the short first-step form.
     expect(BASE_REPRESENTATIVE_FIELDS).toEqual(["first_name", "last_name", "email", "phone", "country", "citizenships", "address_supplement", "street", "zip", "city"]);
   });
 
@@ -366,7 +341,6 @@ describe("what is needed about a person", () => {
     expect(authorityProofOf("guardian", null)).toEqual({ proof: "guardianship_certificate", required: true });
     expect(authorityProofOf("rep1", "guardian")).toEqual({ proof: "appointment_certificate", required: true });
     expect(authorityProofOf("rep1", "sole_parent")).toEqual({ proof: "sole_custody", required: false });
-    // Parents with joint custody show no proof.
     expect(authorityProofOf("rep1", "joint")).toBeNull();
     expect(authorityProofOf("rep2", "joint")).toBeNull();
     expect(representativeUploadLabel(de, "agent", "authority")).toBe("Nachweis der Vertretungsmacht (z. B. Vollmacht)");
@@ -415,7 +389,6 @@ describe("what is missing about the representation", () => {
       "rep1_authority_upload",
       ...parent.map((part) => `rep2_${part}`),
     ]);
-    // In the first step, as in the form: after the person, the address and the contact, before the identity document.
     const first = SUBMIT_FIELDS.indexOf("has_representative");
     expect(SUBMIT_FIELDS[first - 1]).toBe("contact_channels");
     expect(SUBMIT_FIELDS[first + REPRESENTATION_SUBMIT_FIELDS.length]).toBe("id_document_upload");
@@ -424,7 +397,6 @@ describe("what is missing about the representation", () => {
 
   it("reads a key as a person and a field or upload", () => {
     expect(representativeSubmitPart("rep1_first_name")).toEqual({ slot: "rep1", part: "first_name" });
-    // Staff's identity document data are no part of a person in the form.
     expect(representativeSubmitPart("guardian_id_valid_until")).toBeNull();
     expect(representativeSubmitPart("agent_authority_upload")).toEqual({ slot: "agent", part: "authority_upload" });
     expect(representativeSubmitPart("rep2_id_upload")).toEqual({ slot: "rep2", part: "id_upload" });
@@ -441,7 +413,6 @@ describe("what is missing about the representation", () => {
       progress: {
         filled: 0,
         total: 0,
-        // As the server may send them: in any order, among the other keys.
         missing_for_submit: [
           "rep2_id_upload",
           "payer_kind",

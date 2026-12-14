@@ -34,10 +34,6 @@ async fn get_json(
     )
 }
 
-/// Release QA 2026-11-30: the order page showed the catalogue text of a line
-/// with «[Fachrichtung 1] …» because the order carried no specialties to fill
-/// it with. The order detail names its lead's specialties in German (medical
-/// readers only), in the lead's order.
 #[tokio::test]
 async fn order_detail_names_the_requested_specialties_for_medical_readers() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {

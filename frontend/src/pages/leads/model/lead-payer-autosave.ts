@@ -14,7 +14,6 @@ type Snapshot = { form: PayerDeclarationForm; signature: string; save: Save };
 const signatureOf = (form: PayerDeclarationForm) =>
   JSON.stringify([form.kind, payerDeclarationPayload(form)]);
 
-/** One write at a time; a newer draft waits behind it instead of being discarded. */
 export function createPayerAutosave(
   initialForm: PayerDeclarationForm,
   onState: (state: PayerAutosaveState) => void,
@@ -29,7 +28,6 @@ export function createPayerAutosave(
   let failed = false;
   let closed = false;
   let finishPending = false;
-  // Reads edits made by schedule() while the awaited request was in flight.
   const currentPending = (): Snapshot | null => pending;
 
   const emit = (status: PayerAutosaveState["status"], dirty: boolean, error: unknown = null) => {
@@ -57,8 +55,6 @@ export function createPayerAutosave(
         }
         emit(pending ? "dirty" : "saved", Boolean(pending));
       } catch (error) {
-        // The lead is gone for the server (404): no draft can ever be saved, so drop it and let
-        // the wizard close instead of staying stuck on a failed payer write (staff report 2026-10-14).
         if (error instanceof ApiRequestError && error.status === 404) {
           pending = null;
           failed = false;
@@ -66,7 +62,6 @@ export function createPayerAutosave(
           clearTimer();
           emit("error", false, error);
         } else {
-          // Keep the latest draft, but pause until a new edit or an explicit retry.
           pending ??= snapshot;
           failed = true;
           ready = false;
@@ -122,8 +117,6 @@ export function createPayerAutosave(
     async flush(): Promise<boolean> {
       clearTimer();
       ready = true;
-      // Await before a parent disables fields or unmounts this section.
-      // A failed draft needs the visible retry/edit, never an automatic retry.
       while (running || currentPending()) {
         if (closed || !enabled || failed || (!running && !currentPending()?.form.kind)) return false;
         await run();
@@ -146,8 +139,6 @@ export function createPayerAutosave(
         pending = null;
         return running ?? Promise.resolve();
       }
-      // A step change flushes with the snapshot's captured callback/lead.
-      // UI notifications stop; a failed write is never retried in the background.
       ready = true;
       return run();
     },
@@ -156,7 +147,6 @@ export function createPayerAutosave(
 
 export type PayerAutosave = ReturnType<typeof createPayerAutosave>;
 
-/** A registration belongs to one lead; stale cleanup cannot remove a newer queue. */
 export function createPayerAutosaveRegistry() {
   let current: { leadId: string | null | undefined; flush: () => Promise<boolean> } | null = null;
   return {

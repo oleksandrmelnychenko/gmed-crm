@@ -51,14 +51,8 @@ type OrderInterpretersByDayProps = {
   patientId: string | null;
   lang: string;
   reloadNonce: number;
-  /** Order still locked (lead order etc.): the table is shown, nothing is assigned. */
   locked?: boolean;
-  /** Called after a batch was saved, so the planning readiness reloads. */
   onChanged?: () => void;
-  /**
-   * Whether the block hides itself because the order has no appointment yet;
-   * the page then keeps its older interpreter hint in its place.
-   */
   onEmptyChange?: (empty: boolean) => void;
 };
 
@@ -69,11 +63,6 @@ type DaySheet = {
   interpreterId: string;
 };
 
-/**
- * «Переводчики по дням»: the order's appointments by day with the booked
- * interpreter, and one step to book an interpreter for a whole day (planning
- * stage 5). Only for users who may assign interpreters today.
- */
 export function OrderInterpretersByDay({
   orderId,
   patientId,
@@ -96,12 +85,9 @@ export function OrderInterpretersByDay({
   const [sheet, setSheet] = useState<DaySheet | null>(null);
   const { conflictItemTitle, formatScheduleConflictError } = useScheduleWarnings();
   const [busy, setBusy] = useState(false);
-  // Set synchronously, so a double click cannot send the batch twice before
-  // the disabled button renders.
   const savingRef = useRef(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // The CEO answers a booking in the interpreter's place (owner 2026-11-28).
   const canAnswerForInterpreter = user?.role === "ceo";
   const [answerBusy, setAnswerBusy] = useState("");
   const [answerError, setAnswerError] = useState<string | null>(null);
@@ -159,7 +145,6 @@ export function OrderInterpretersByDay({
         if (!cancelled) setInterpreters(rows);
       })
       .catch(() => {
-        // The suggestions below still offer interpreters.
       });
     return () => {
       cancelled = true;
@@ -176,17 +161,16 @@ export function OrderInterpretersByDay({
     onEmptyChange?.(noDays);
   }, [noDays, onEmptyChange]);
   const sheetDay = sheet ? days.find((day) => day.key === sheet.key) ?? null : null;
+  const selectedAppointmentIds = useMemo(() => new Set(sheet?.selected ?? []), [sheet]);
   const selectedDayAppointments = useMemo(
     () =>
       sheetDay && sheet
-        ? sheetDay.appointments.filter((appointment) => sheet.selected.includes(appointment.id))
+        ? sheetDay.appointments.filter((appointment) => selectedAppointmentIds.has(appointment.id))
         : [],
-    [sheet, sheetDay],
+    [selectedAppointmentIds, sheet, sheetDay],
   );
   const suggestionKey = selectedDayAppointments.map((appointment) => appointment.id).join(",");
 
-  // Ranked interpreters (language, history with the patient) across ALL
-  // selected visits of the day so busy status reflects any overlap on the day.
   useEffect(() => {
     if (selectedDayAppointments.length === 0) return;
     let cancelled = false;
@@ -198,7 +182,6 @@ export function OrderInterpretersByDay({
         if (cancelled) return;
         const primary = lists[0] ?? [];
         const busyIds = new Set<string>();
-        // Who declined any selected visit of the day comes last (QA T2-05).
         const declinedIds = new Set<string>();
         for (const list of lists) {
           for (const item of list) {
@@ -235,7 +218,6 @@ export function OrderInterpretersByDay({
     };
   }, [selectedDayAppointments, suggestionKey]);
 
-  // Overlaps of the chosen interpreter, shown beside each row of the day.
   const conflictTargets = useMemo(() => {
     if (!sheet?.interpreterId || !patientId) return [];
     return selectedDayAppointments;
@@ -262,7 +244,6 @@ export function OrderInterpretersByDay({
             appointment.time_end ?? "",
             interpreterId,
             "",
-            // A visit that ends on a later day is checked over all its days.
             appointment.end_date ?? "",
           ),
         )
@@ -281,7 +262,6 @@ export function OrderInterpretersByDay({
     };
   }, [conflictItemTitle, conflictKey, conflictTargets, patientId, sheet?.interpreterId]);
 
-  // Nothing to staff yet: the appointment list above already says so.
   if (!enabled || noDays) return null;
 
   const openDay = (day: InterpreterDay) => {
@@ -303,8 +283,6 @@ export function OrderInterpretersByDay({
     });
   };
 
-  // A refusal belongs to the interpreter and rows it was sent with: changing
-  // either clears it, so an old conflict is not shown for a new choice.
   const clearRefusal = () => {
     setFailures({});
     setSaveError(null);
@@ -375,7 +353,6 @@ export function OrderInterpretersByDay({
     if (sheet?.interpreterId) void save(sheet.interpreterId);
   };
 
-  // Hints of a previously chosen interpreter or selection are not shown for another one.
   const conflicts =
     conflictKey && conflictState?.key === conflictKey
       ? conflictState.hints
@@ -494,7 +471,7 @@ export function OrderInterpretersByDay({
                       className="mt-1"
                       aria-label={appointment.title}
                       disabled={!open || busy}
-                      checked={sheet.selected.includes(appointment.id)}
+                      checked={selectedAppointmentIds.has(appointment.id)}
                       onChange={() => toggle(appointment.id)}
                     />
                     <div className="min-w-0 flex-1">
@@ -574,16 +551,10 @@ type InterpreterDaysTableProps = {
   lang: string;
   locked: boolean;
   onAssignDay: (day: InterpreterDay) => void;
-  /**
-   * The CEO answers in the interpreter's place (owner 2026-11-28); absent for
-   * everybody else.
-   */
   onAnswer?: (appointmentId: string, response: "accepted" | "declined") => void;
-  /** `<appointment id>:<response>` while an answer is being saved. */
   answerBusy?: string;
 };
 
-/** The day table itself, without data loading (rendered by tests as is). */
 export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer, answerBusy = "" }: InterpreterDaysTableProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -653,8 +624,6 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                       <span className="text-xs text-muted-foreground">{appointment.doctor_name}</span>
                     ) : null}
                   </div>
-                  {/* Who and the answer in one line, the CEO's buttons under it,
-                      then the interpreter's words (owner 2026-11-28). */}
                   <div className="flex min-w-0 max-w-full flex-col gap-1.5 text-xs">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     {appointment.interpreter_name ? (
@@ -713,7 +682,6 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                         </Button>
                       </div>
                     ) : null}
-                    {/* The interpreter's question or reason, in full (owner 2026-11-28). */}
                     {appointment.interpreter_name && appointment.interpreter_response_comment ? (
                       <InterpreterComment testId="order-interpreter-comment" className="basis-full">
                         {appointment.interpreter_response_comment}

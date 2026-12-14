@@ -1,28 +1,3 @@
-//! E-invoice (ZUGFeRD / Factur-X, EN 16931) of correction documents: the
-//! Rechnungskorrektur (credit note), its reversal and the Stornorechnung
-//! (owner decision 2026-11-17).
-//!
-//! The XML states what the printed correction states, from the same context:
-//!
-//! * credit note and Stornorechnung: type 381 (credit note) with positive
-//!   amounts — the type carries the direction, the PDF prints them negative;
-//!   the reversal of a credit note owes the amount again: 380 (invoice);
-//! * the credited lines with their VAT category and rate as on the corrected
-//!   invoice, net and VAT per line as stored;
-//! * BG-3: the corrected invoice (the reversed credit note for a reversal),
-//!   then every advance invoice whose deduction the document releases;
-//! * released advances (credit note or Storno of a final): their gross in
-//!   BT-113 and BT-115 = what the PDF prints as «Verbleibender Betrag»
-//!   (without its sign), net and VAT per rate in a note;
-//! * BT-20 (payment terms) = the statement the PDF closes with: a correction
-//!   has no due date.
-//!
-//! A correction is embedded only when every line carries a VAT rate the
-//! document can state (a whole percentage that gives the line's VAT): legacy
-//! pro-rata credit notes without lines, and the summary line of a Storno of an
-//! old invoice whose lines did not add up, carry a blended rate and stay
-//! PDF-only.
-
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 
@@ -31,7 +6,6 @@ use super::credit_notes::CreditNoteLine;
 use super::zugferd::{self, EInvoice, EInvoiceLine, EInvoiceParty, EInvoiceReference};
 use crate::money::{round_cents, vat_amount};
 
-/// Missing-requirement key: a line without a VAT rate the XML can state.
 pub(super) const MISSING_LINE_VAT_RATE: &str = "line_vat_rate";
 
 fn is_reversal(context: &CreditNotePdfContext) -> bool {
@@ -48,9 +22,6 @@ fn document_kind(context: &CreditNotePdfContext) -> &'static str {
     }
 }
 
-/// A rate the XML can state for the line: a whole percentage whose VAT is
-/// the line's VAT (per-line rounding, a cent of tolerance for partial
-/// credits). A blended rate derived from totals is not one.
 fn states_its_rate(line: &CreditNoteLine) -> bool {
     let rate = line.vat_rate.normalize();
     rate >= Decimal::ZERO
@@ -58,7 +29,6 @@ fn states_its_rate(line: &CreditNoteLine) -> bool {
         && (vat_amount(line.net, rate) - round_cents(line.vat)).abs() <= Decimal::new(2, 2)
 }
 
-/// The advances the document releases (none for a reversal).
 fn released_advances(context: &CreditNotePdfContext) -> &[super::document::DeductedAdvance] {
     if is_reversal(context) {
         &[]
@@ -77,9 +47,6 @@ fn released_totals(context: &CreditNotePdfContext) -> (Decimal, Decimal, Decimal
         )
 }
 
-/// The released advances as the PDF lists them, in German like the other
-/// texts of the XML: each advance with net, VAT and gross per rate, then the
-/// «Verbleibender Betrag» row exactly as printed (negative).
 fn released_advances_note(context: &CreditNotePdfContext) -> Option<String> {
     let advances = released_advances(context);
     if advances.is_empty() {
@@ -146,10 +113,6 @@ fn line(
     terms: Option<&super::line_terms::InvoiceLineTerms>,
 ) -> EInvoiceLine {
     let net = round_cents(line.net);
-    // Quantity × unit price where they give the credited net (a whole line);
-    // a partial credit is one unit of its amount.
-    // A whole discounted line keeps its list price and states the discount
-    // as the line allowance, like the invoice (QA2 S3).
     let discount = line
         .discount_amount()
         .map(round_cents)
@@ -159,9 +122,6 @@ fn line(
             amount,
         });
     let allowance = discount.map_or(Decimal::ZERO, |discount| discount.amount);
-    // EN 16931 BR-27 forbids negative item net prices (BT-146 >= 0): negative
-    // lines (e.g. Storno of a final_not_delivered_credit line) carry a negative
-    // quantity with a non-negative unit price.
     let (quantity, unit_net, discount) = match (line.quantity, line.unit_price) {
         (Some(quantity), Some(price))
             if quantity > Decimal::ZERO
@@ -178,7 +138,6 @@ fn line(
         _ if net < Decimal::ZERO => (-Decimal::ONE, net.abs(), None),
         _ => (Decimal::ONE, net, None),
     };
-    // The whole line is credited with its own quantity and price.
     let whole_line = line.quantity == Some(quantity) && line.unit_price == Some(unit_net);
     EInvoiceLine {
         name: line.description.trim().to_string(),
@@ -191,24 +150,18 @@ fn line(
         line_vat: Some(round_cents(line.vat)),
         vat_rate: line.vat_rate.normalize(),
         is_cost_passthrough: line.is_cost_passthrough,
-        // A credited part is one piece; a whole line keeps the unit of the
-        // invoice line it corrects (QA3).
         unit_code: if whole_line {
             super::zugferd::unit_code(terms.and_then(|terms| terms.unit.as_deref()))
         } else {
             "C62"
         },
-        // A credited part is one unit of its (already discounted) amount.
         discount,
-        // The reason of the corrected line's tax profile.
         exemption: terms
             .and_then(|terms| terms.exemption.clone())
             .filter(|_| line.vat_rate <= Decimal::ZERO),
     }
 }
 
-/// The correction as an EN 16931 document. Check
-/// [`missing_requirements`] before building the XML.
 pub(super) fn correction_einvoice(context: &CreditNotePdfContext) -> EInvoice {
     let third_party_payer = context
         .recipient
@@ -286,8 +239,6 @@ pub(super) fn correction_einvoice(context: &CreditNotePdfContext) -> EInvoice {
             .recipient
             .as_ref()
             .and_then(|recipient| recipient.buyer_reference.clone()),
-        // Staff write the reason in their own words, it may name the
-        // treatment: a third party who pays does not read it (as on the PDF).
         note: (!third_party_payer && !context.reason.trim().is_empty()).then(|| {
             format!(
                 "{}: {}",
@@ -331,7 +282,6 @@ pub(super) fn correction_einvoice(context: &CreditNotePdfContext) -> EInvoice {
     }
 }
 
-/// Why no valid EN 16931 document can be built for this correction.
 pub(super) fn missing_requirements(
     context: &CreditNotePdfContext,
     invoice: &EInvoice,
@@ -347,8 +297,6 @@ pub(super) fn missing_requirements(
     missing
 }
 
-/// Time stamp of the embedded file: noon UTC of the issue day, so the same
-/// document always embeds the same way.
 fn issued_at(context: &CreditNotePdfContext) -> DateTime<Utc> {
     context
         .issued_on
@@ -357,8 +305,6 @@ fn issued_at(context: &CreditNotePdfContext) -> DateTime<Utc> {
         .and_utc()
 }
 
-/// The printed correction, as a ZUGFeRD hybrid (PDF/A-3 with `factur-x.xml`)
-/// when the e-invoice can be built; otherwise the PDF alone.
 pub(super) fn render_correction_pdf(
     context: &CreditNotePdfContext,
 ) -> Result<Vec<u8>, &'static str> {
@@ -424,8 +370,6 @@ mod tests {
         }
     }
 
-    /// Rechnungskorrektur of a patient invoice: one interpreter line in full
-    /// at 19 %, part of a hotel cost passed through.
     fn credit_note() -> CreditNotePdfContext {
         let lines = vec![
             credit_line(
@@ -505,9 +449,6 @@ mod tests {
         }
     }
 
-    /// Rechnungskorrektur of a Schlussrechnung that credits the organisation
-    /// fee, more than the final still asked: the advance deduction is
-    /// released (fix-83).
     fn credit_note_releasing_advances() -> CreditNotePdfContext {
         let mut context = credit_note();
         context.document_number = "CN-20261117-0102".to_string();
@@ -527,9 +468,6 @@ mod tests {
         context
     }
 
-    /// Defensive case: a release larger than the credit (the final asks more
-    /// than before). The PDF prints «Verbleibender Betrag» +500,00; BT-115
-    /// turns negative.
     fn credit_note_releasing_more_than_it_credits() -> CreditNotePdfContext {
         let mut context = credit_note_releasing_advances();
         context.document_number = "CN-20261117-0104".to_string();
@@ -545,7 +483,6 @@ mod tests {
         context
     }
 
-    /// Stornorechnung of a Schlussrechnung with a deducted advance.
     fn storno_of_final() -> CreditNotePdfContext {
         let mut context = credit_note();
         context.transaction_type = STORNO_DOCUMENT.to_string();
@@ -576,8 +513,6 @@ mod tests {
         context
     }
 
-    /// QA2 S3: the Storno of a discounted line keeps quantity, list price
-    /// and the discount (3 h × 95,00 − 10 % = 256,50 net).
     fn storno_of_discounted_final() -> CreditNotePdfContext {
         let mut context = storno_of_final();
         context.document_number = "STORNO-20261119-0018".to_string();
@@ -612,7 +547,6 @@ mod tests {
         assert!(!text.contains("— —"), "{text}");
     }
 
-    /// Storno der Rechnungskorrektur: the credited amount is owed again.
     fn reversal() -> CreditNotePdfContext {
         let mut context = credit_note();
         context.transaction_type = "reversal".to_string();
@@ -624,8 +558,6 @@ mod tests {
         context
     }
 
-    /// A credit note to a third party who pays (a company abroad with a
-    /// USt-IdNr.): no reason, as on the PDF.
     fn credit_note_to_payer() -> CreditNotePdfContext {
         let mut context = credit_note();
         context.document_number = "CN-20261117-0103".to_string();
@@ -662,20 +594,15 @@ mod tests {
         assert!(xml.contains(r#"<ram:TaxTotalAmount currencyID="EUR">22.80</ram:TaxTotalAmount>"#));
         assert!(xml.contains("<ram:GrandTotalAmount>303.30</ram:GrandTotalAmount><ram:TotalPrepaidAmount>0.00</ram:TotalPrepaidAmount><ram:DuePayableAmount>303.30</ram:DuePayableAmount>"));
         assert!(!xml.contains(">-"), "no negative amounts: {xml}");
-        // VAT categories as on the invoice: 19 % standard, pass-through exempt.
         assert!(xml.contains("<ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>19</ram:RateApplicablePercent>"));
         assert!(xml.contains("Durchlaufender Posten gemäß § 10 Abs. 1 Satz 5 UStG"));
-        // A whole line keeps quantity × price, a partial credit is one unit.
         assert!(xml.contains(r#"<ram:BilledQuantity unitCode="C62">2</ram:BilledQuantity>"#));
         assert!(xml.contains("<ram:ChargeAmount>160.5</ram:ChargeAmount>"));
-        // BG-3: the corrected invoice with its date.
         assert!(xml.contains(concat!(
             "<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>INV-20261101-0042</ram:IssuerAssignedID>",
             r#"<ram:FormattedIssueDateTime><qdt:DateTimeString format="102">20261101</qdt:DateTimeString></ram:FormattedIssueDateTime>"#,
             "</ram:InvoiceReferencedDocument>"
         )));
-        // Nothing is paid to GMED: no account, no remittance reference; the
-        // PDF's statement is the payment terms (BR-CO-25), no due date.
         assert!(!xml.contains("IBANID"));
         assert!(!xml.contains("PaymentReference"));
         assert!(xml.contains(
@@ -691,8 +618,6 @@ mod tests {
         let context = credit_note_releasing_advances();
         let xml = xml(&context);
         assert!(xml.contains("<ram:TypeCode>381</ram:TypeCode>"));
-        // 2,050 credited, 1,000 of it the released advance: the final no
-        // longer asks 1,050 (the PDF prints «Verbleibender Betrag -1.050,00»).
         assert!(xml.contains("<ram:GrandTotalAmount>2050.00</ram:GrandTotalAmount><ram:TotalPrepaidAmount>1000.00</ram:TotalPrepaidAmount><ram:DuePayableAmount>1050.00</ram:DuePayableAmount>"));
         assert_eq!(xml.matches("<ram:InvoiceReferencedDocument>").count(), 2);
         assert!(xml.contains("<ram:IssuerAssignedID>INV-20261020-0031</ram:IssuerAssignedID>"));
@@ -703,8 +628,6 @@ mod tests {
         let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
         assert!(text.contains("-1.050,00"), "{text}");
 
-        // A release beyond the credit: the remaining row is positive on the
-        // PDF and BT-115 negative, still EN 16931 arithmetic (BR-CO-16).
         let more = credit_note_releasing_more_than_it_credits();
         let more_xml = super::super::zugferd::build_cii_xml(&correction_einvoice(&more));
         assert!(more_xml.contains("<ram:GrandTotalAmount>500.00</ram:GrandTotalAmount><ram:TotalPrepaidAmount>1000.00</ram:TotalPrepaidAmount><ram:DuePayableAmount>-500.00</ram:DuePayableAmount>"), "{more_xml}");
@@ -722,7 +645,6 @@ mod tests {
         lines[1].vat.set_sign_negative(true);
         assert!(lines[1].vat.is_sign_negative() && lines[1].vat.is_zero());
         let xml = xml(&context);
-        // The exempt breakdown states 0.00, never -0.00 (BR-E-09).
         assert!(!xml.contains(">-0"), "{xml}");
         assert!(xml.contains("<ram:CalculatedAmount>0.00</ram:CalculatedAmount>"));
         assert!(xml.contains("<ram:TypeCode>381</ram:TypeCode>"));
@@ -735,9 +657,6 @@ mod tests {
         assert!(xml.contains("Zuzüglich verrechneter Anzahlungen"));
     }
 
-    /// QA3 A S3-3: a whole credited line keeps the unit of the invoice line
-    /// it corrects (the Storno XML wrote C62 where the invoice had HUR); a
-    /// partial credit stays one piece.
     #[test]
     fn a_whole_credited_line_keeps_the_unit_of_the_invoice_line() {
         let mut context = credit_note();
@@ -747,7 +666,6 @@ mod tests {
         }];
         let invoice = correction_einvoice(&context);
         assert_eq!(invoice.lines[0].unit_code, "HUR");
-        // The hotel line is a partial credit of another invoice line.
         assert_eq!(invoice.lines[1].unit_code, "C62");
         assert!(xml(&context).contains(r#"unitCode="HUR""#));
     }
@@ -780,8 +698,6 @@ mod tests {
         legacy.lines = None;
         let invoice = correction_einvoice(&legacy);
         assert!(missing_requirements(&legacy, &invoice).contains(&MISSING_LINE_VAT_RATE));
-        // Storno of an old invoice whose lines did not add up: one summary
-        // line at the rate implied by the totals.
         let mut summary = storno_of_final();
         summary.lines = Some(vec![credit_line(
             "Storno der Rechnung INV-1",
@@ -797,7 +713,6 @@ mod tests {
         );
         let pdf = render_correction_pdf(&summary).unwrap();
         assert_eq!(zugferd::extract_xml_from_pdf(&pdf), None);
-        // Without GMED's country the seller cannot be stated either.
         let mut no_country = credit_note();
         no_country.agency_country_code = None;
         let invoice = correction_einvoice(&no_country);
@@ -819,8 +734,6 @@ mod tests {
         assert!(text.contains("RECHNUNGSKORREKTUR"), "{text}");
     }
 
-    /// CI validates these files with Mustang (EN 16931 Schematron, and
-    /// PDF/A-3 for the hybrids rendered by the correction layout).
     #[test]
     fn correction_samples_can_be_exported_for_external_validation() {
         let Ok(dir) = std::env::var("EINVOICE_SAMPLE_DIR") else {

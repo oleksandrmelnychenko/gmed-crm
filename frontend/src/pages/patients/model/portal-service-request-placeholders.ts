@@ -114,12 +114,6 @@ const PLACEHOLDERS: Record<Lang, Record<PlaceholderKey, ServiceRequestPlaceholde
   },
 };
 
-/**
- * Placeholders of the portal request form that fit what is requested: the
- * kind with own fields (restaurant, tickets, a ride) first, then the service
- * type. A transfer request no longer shows the hotel example (release QA
- * 2026-11-13, A7).
- */
 export function serviceRequestPlaceholders(
   serviceKind: string,
   detailsKind: string | null | undefined,

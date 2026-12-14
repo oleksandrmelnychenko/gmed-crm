@@ -195,7 +195,6 @@ describe("order basket", () => {
     expect(line.quantity).toBe("3.00");
     expect(invoiceDraftLineProblem(line, partly)).toBeNull();
     expect(invoiceDraftLineProblem({ quantity: "4" }, partly)).toBe("above_delivered");
-    // Less than the rest leaves it on the estimate line: no split.
     expect(invoiceDraftRest({ quantity: "1" }, partly)).toBe(0);
   });
 
@@ -251,7 +250,6 @@ describe("order basket", () => {
       expect(basketUnitRequiresWholeNumber(whole), `expected whole-number for ${whole}`).toBe(true);
     }
 
-    // Per backend order_document_texts.rs (T2-36), unit/package/Paket/Pauschale/Sitzung stay divisible.
     for (const decimal of [
       "unit",
       "Einheit",
@@ -287,7 +285,6 @@ describe("order basket", () => {
     expect(parseBasketQuantity("1.")).toBeNull();
     expect(parseBasketQuantity("1,")).toBeNull();
 
-    // Stück/Fahrt/Termin units reject fractional quantities and trailing decimal separators.
     expect(basketQuantityProblem("1", "item")).toBeNull();
     expect(basketQuantityProblem("2.00", "Stück")).toBeNull();
     expect(basketQuantityProblem("2,00", "Termin")).toBeNull();
@@ -298,7 +295,6 @@ describe("order basket", () => {
     expect(basketQuantityProblem("0", "item")).toBe("invalid");
     expect(basketQuantityProblem("-2", "item")).toBe("invalid");
 
-    // Hourly, day, package, unit, and Sitzung units allow fractional quantities.
     expect(basketQuantityProblem("1,5", "hour")).toBeNull();
     expect(basketQuantityProblem("0.25", "Std.")).toBeNull();
     expect(basketQuantityProblem("1.5", "day")).toBeNull();
@@ -307,7 +303,6 @@ describe("order basket", () => {
     expect(basketQuantityProblem("0.5", "Sitzung")).toBeNull();
     expect(basketQuantityProblem("0", "hour")).toBe("invalid");
 
-    // Localized RU/DE messages.
     expect(basketQuantityProblemMessage("whole_number_required", false, "item")).toContain("целое число");
     expect(basketQuantityProblemMessage("whole_number_required", true, "item")).toContain("ganze Zahl");
     expect(basketQuantityProblemMessage("invalid", false, "item")).toContain("целое число больше нуля");
@@ -327,7 +322,6 @@ describe("order basket", () => {
     expect(invoiceDraftLineProblem({ quantity: "0.5" }, pieceItem)).toBe("whole_number_required");
     expect(invoiceDraftLineProblem({ quantity: "4" }, pieceItem)).toBe("above_delivered");
 
-    // Hourly and package items still support fractional splits.
     const hourItem = item({ id: "hrs", unit_label: "hour", quantity: "5.00" });
     expect(invoiceDraftLineProblem({ quantity: "2,5" }, hourItem)).toBeNull();
     expect(invoiceDraftRest({ quantity: "2,5" }, hourItem)).toBe(2.5);

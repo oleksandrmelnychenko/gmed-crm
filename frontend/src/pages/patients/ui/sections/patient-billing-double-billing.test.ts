@@ -75,7 +75,6 @@ describe("patient billing double billing (owner 2026-11-12, QA C-1/C-2)", () => 
     const expenses = [
       receipt({ allocated_receivable_gross: "101.75" }),
       receipt({ id: "expense-2", allocated_receivable_gross: "0.00" }),
-      // The cost of the transit line itself is never re-billed.
       receipt({ id: "expense-3", allocated_receivable_gross: "50.00", order_service_billed: true }),
       receipt({ id: "expense-4", proposed_order_id: "order-2", allocated_receivable_gross: "20.00" }),
     ];

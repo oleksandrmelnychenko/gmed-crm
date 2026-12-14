@@ -24,7 +24,6 @@ export type ConciergeKeyAction = (typeof CONCIERGE_KEY_ACTIONS)[number];
 
 export type ConciergeService = {
   id: string;
-  /** The title is a placeholder hiding a medical appointment or provider. */
   title_redacted?: boolean;
   patient_id: string;
   patient_name: string;
@@ -33,15 +32,10 @@ export type ConciergeService = {
   appointment_title: string | null;
   task_eligible?: boolean;
   linked_task_id?: string | null;
-  /** Status of the service's task, the single source of truth of the service. */
   linked_task_status?: string | null;
-  /** Service statuses the current user may pick now (task rules). */
   allowed_statuses?: string[];
-  /** Billing statuses the current user may pick now. */
   allowed_billing_statuses?: string[];
-  /** Amounts are locked once the service is billed. */
   financial_locked?: boolean;
-  /** Set while a partner booking waits for a decision after its appointment was cancelled. */
   booking_decision_required_at?: string | null;
   provider_id: string | null;
   provider_name: string | null;
@@ -150,7 +144,6 @@ export type ConciergeTask = {
   id: string;
   parent_task_id?: string | null;
   child_count?: number;
-  /** Direct children that are completed / still open (not cancelled). */
   child_completed_count?: number;
   child_open_count?: number;
   kind: "task" | "event";
@@ -158,23 +151,12 @@ export type ConciergeTask = {
   note: string | null;
   assigned_to: string;
   assigned_to_name: string;
-  /** false when the assignee's account was deactivated (not reassigned automatically). */
   assigned_to_active?: boolean;
   assigned_by: string;
   assigned_by_name: string;
   assigned_by_role?: string | null;
-  /**
-   * Whether the caller may edit, close, archive or delete the task (its
-   * creator, or a higher role whose reach covers the task: a patient manager
-   * only for the patients of its pool). Sent by the work center; the role
-   * hierarchy below is the fallback for payloads without it.
-   */
   can_manage?: boolean;
   concierge_service_id: string | null;
-  /**
-   * The task's concierge service is billed or settled: it stays completed
-   * until a billing reversal or credit note (the server refuses a reopen).
-   */
   service_billing_locked?: boolean;
   due_at: string | null;
   starts_at: string | null;
@@ -204,17 +186,13 @@ export type ConciergeTask = {
   provider_email: string | null;
   project_id: string | null;
   project_name: string | null;
-  /** Order the task belongs to, e.g. a generated order checklist task. */
   order_id?: string | null;
   order_number?: string | null;
-  /** Lead the task belongs to before (or across) conversion to a patient. */
   lead_id?: string | null;
   lead_name?: string | null;
-  /** Order or patient checklist item this task carries out. */
   workflow_checklist_item_id?: string | null;
   workflow_checklist_scope_type?: "order" | "patient" | null;
   workflow_checklist_scope_id?: string | null;
-  /** Its checklist item belongs to a cancelled or completed order: the closed task is not reopened. */
   order_checklist_closed?: boolean;
   external_assignee_type: string | null;
   external_assignee_name: string | null;
@@ -230,15 +208,10 @@ export type ConciergeAssignee = {
   is_active: boolean;
 };
 
-/**
- * The name a staff member is shown under; an account without a name falls
- * back to its e-mail so it can still be told apart (QA 2026-11-12 B-11).
- */
 export function staffDisplayName(user: { name?: string | null; email?: string | null }) {
   return user.name?.trim() || user.email?.trim() || "—";
 }
 
-/** Roles holding `tasks.use` (the registry mirror); the hierarchy below stays role-based. */
 export const TASK_MANAGER_ROLES = [
   "ceo",
   "ceo_assistant",
@@ -254,13 +227,7 @@ function participatesInTaskManager(role: string | null | undefined) {
   return hasCapability(role, "tasks.use");
 }
 
-/** Roles that assign tasks to the concierge. */
 const MANAGEMENT_ROLES = new Set(["ceo_assistant", "billing", "patient_manager", "sales"]);
-/**
- * Roles that change concierge tasks by rank (within their reach, which only
- * the server knows: see `can_manage`). The CEO assistant reads every task but
- * changes only its own.
- */
 const CONCIERGE_SUPERVISOR_ROLES = new Set(["billing", "patient_manager", "sales"]);
 
 function canManageConciergeTaskCreatorRole(
@@ -274,11 +241,9 @@ function canManageConciergeTaskCreatorRole(
   return false;
 }
 
-/** Task manager assignees include every active role participating in the task hierarchy. */
 export function filterConciergeTaskAssignees(users: ConciergeAssignee[]) {
   return users
     .filter((user) => user.is_active && participatesInTaskManager(user.role))
-    // A nameless account is listed under its e-mail, never as a blank row (QA 2026-11-12 B-11).
     .map((user) => (user.name?.trim() ? user : { ...user, name: staffDisplayName(user) }))
     .sort((left, right) => left.name.localeCompare(right.name));
 }
@@ -304,10 +269,6 @@ export function assignableConciergeTaskUsers(
   );
 }
 
-/**
- * Server-side visibility is authoritative: executors see assigned/created
- * tasks, managers also see the tasks of roles they supervise, and CEO sees all.
- */
 export function conciergeOperationalItemsListPath(
   actorId: string | null | undefined,
   actorRole: string | null | undefined,
@@ -319,14 +280,6 @@ export function conciergeOperationalItemsListPath(
   return `/concierge-operational-items?${params.toString()}`;
 }
 
-/**
- * Keep personal task workspaces defensive even when an older backend returns
- * a broader management queue. Managers still rely on the server-side scope,
- * while executors see tasks they own or created and the tasks of projects the
- * server shares with them (it lists a project task to an executor only through
- * project membership — the rule the project page uses; QA 2026-11-12
- * system-D F5).
- */
 export function conciergeTasksVisibleToActor(
   tasks: ConciergeTask[],
   actorId: string | null | undefined,
@@ -342,7 +295,6 @@ export function conciergeTasksVisibleToActor(
   );
 }
 
-/** Tasks shown in the compact personal queue are strictly assigned to the actor. */
 export function conciergeTasksAssignedToActor(
   tasks: ConciergeTask[],
   actorId: string | null | undefined,
@@ -363,10 +315,6 @@ export function canModifyConciergeTask(
   return canManageConciergeTaskCreatorRole(actorRole, task.assigned_by_role);
 }
 
-/**
- * Attaching files: the creator or a higher role, and the assignee of the task
- * (who documents its own work). The assignee removes only its own uploads.
- */
 export function canAttachToConciergeTask(
   task: Pick<ConciergeTask, "assigned_to" | "assigned_by" | "assigned_by_role" | "can_manage">,
   actorId: string | null | undefined,
@@ -395,10 +343,7 @@ export function availableConciergeTaskStatuses(
   actorRole: string | null | undefined,
 ): ConciergeTaskStatus[] {
   if (!canChangeConciergeTaskStatus(task, actorId, actorRole)) return [task.status];
-  // A billed concierge service is not taken back to work (concierge QA B S2-2).
   if (task.status === "completed" && task.service_billing_locked) return [task.status];
-  // A closed task of a cancelled or completed order's checklist stays closed
-  // (server: order_checklist_closed, QA F05).
   if ((task.status === "completed" || task.status === "cancelled") && task.order_checklist_closed) {
     return [task.status];
   }
@@ -431,9 +376,7 @@ export function canDeleteConciergeTask(
   if (!canModifyConciergeTask(task, actorId, actorRole)
     || task.archived_at
     || (task.child_count ?? 0) > 0
-    // A checklist task is closed as "not required" instead of deleted.
     || task.workflow_checklist_item_id) return false;
-  // Concierge ownership comes from the creator, never from the assignee.
   if (actorRole === "concierge" && task.assigned_by === actorId) return true;
   return task.status === "open"
     && task.comment_count === 0
@@ -451,17 +394,9 @@ const TASK_DELETE_ERROR = "Only an untouched open task can be deleted; cancel or
 const TASK_ACCESS_ERROR = "Only the task assignee, creator, or a higher role can access this task";
 const TASK_SERVICE_ERROR = "concierge_service_id must reference an assigned non-medical service";
 const TASK_SERVICE_CONVERTED_ERROR = "Concierge service request already converted to a task";
-/** The access refusal of comments, checklist and files (server since the project scope). */
 const TASK_PROJECT_ACCESS_ERROR = "Only the task assignee, creator, project member, or a higher role can access this task";
 const TASK_ATTACHMENT_PERMISSION_ERROR = "Only the task assignee, creator, or a higher role can change attachments";
 
-/**
- * A checklist task that is still open can be closed as "not required": the
- * checklist item and the task are closed together and can be reopened on the
- * order page. Deleting it would leave the item open behind a dead task.
- * The order checklist is the order pipeline, which the concierge does not
- * open (403): it closes order work through the task itself.
- */
 export function canMarkConciergeTaskNotRequired(
   task: Pick<ConciergeTask, "status" | "archived_at" | "assigned_by" | "assigned_by_role" | "can_manage" | "workflow_checklist_item_id" | "workflow_checklist_scope_type" | "workflow_checklist_scope_id">,
   actorId: string | null | undefined,
@@ -492,11 +427,6 @@ export function conciergeTaskNotRequiredPath(
 const CHECKLIST_STEP_AUTHOR_ONLY_ERROR =
   "Only the step's author, the task creator or a higher role can edit or delete this checklist step";
 
-/**
- * Whether the actor may rename or delete a checklist step (owner decision
- * 2026-11-12): its own steps always, the steps of others only as the task's
- * creator or a higher role. Every collaborator may tick a step.
- */
 export function canEditConciergeChecklistItem(
   task: Pick<ConciergeTask, "assigned_by" | "assigned_by_role" | "can_manage">,
   item: Pick<ConciergeTaskChecklistItem, "created_by">,
@@ -533,13 +463,11 @@ export function conciergeTaskErrorMessage(
       ? "Сервис этой задачи уже выставлен в счёт. Отменить его можно только со сторнированием счёта."
       : "Der Service dieser Aufgabe ist bereits abgerechnet. Er kann nur mit einer Rechnungsstornierung storniert werden.";
   }
-  // Accounting approved a receipt of the task's service (QA 2026-12-08 T7-04).
   if (code === "concierge_service_receipt_posted") {
     return lang === "ru"
       ? "Бухгалтерия уже подтвердила чек этого сервиса: менять его стоимость и отменять сервис нельзя. Обратитесь в бухгалтерию, чтобы она сторнировала чек."
       : "Die Buchhaltung hat einen Beleg dieses Service bereits bestätigt: Die Kosten können nicht mehr geändert und der Service nicht storniert werden. Wenden Sie sich an die Buchhaltung, damit sie den Beleg storniert.";
   }
-  // The task of a service that starts on a later day is not completed yet (QA C-3).
   if (code === "concierge_service_completion_before_start") {
     return lang === "ru"
       ? "Сервис этой задачи начинается позже: выполнить задачу можно не раньше дня начала сервиса."
@@ -656,8 +584,6 @@ export function conciergeTaskErrorMessage(
       : "Die Dateien der Aufgabe dürfen der Zuständige, der Ersteller oder eine Person mit einer höheren Rolle ändern.";
   }
 
-  // Any other refusal of the server is shown in the user's language, never
-  // as the server's English text (QA 2026-11-12, B-01).
   const status =
     error && typeof error === "object" && "status" in error
       ? (error as { status?: unknown }).status
@@ -806,12 +732,6 @@ export type ConciergeWorkspaceStats = {
 
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 
-/**
- * The service statuses the current user may pick. The server derives them
- * from the rules of the service's task (the task is the single source of
- * truth: the assignee starts, the author or a higher role completes, cancels
- * and reopens); without that list the service lifecycle is the fallback.
- */
 export function availableConciergeServiceStatuses(
   service: Pick<ConciergeService, "status"> & Partial<Pick<ConciergeService, "allowed_statuses">>,
   canReopen = false,
@@ -833,12 +753,6 @@ export function availableConciergeServiceStatuses(
   return transitions[service.status];
 }
 
-/**
- * The status options of a service edit form: the current status plus the
- * moves the server accepts (booked and confirmed only through the provider
- * booking, reopening only for CEO and patient manager). An unknown status is
- * offered alone.
- */
 export function conciergeServiceStatusOptions(
   current: string,
   canReopen: boolean,
@@ -853,11 +767,6 @@ export function conciergeServiceStatusOptions(
 
 export const CONCIERGE_BILLING_STATUSES = ["draft", "ready", "billed", "settled", "waived"] as const;
 
-/**
- * The billing options of a service form: the current status plus the moves
- * the server accepts (draft -> ready -> billed -> settled, waived only from
- * draft or ready; readiness follows the task).
- */
 export function conciergeBillingStatusOptions(
   current: string,
   allowed?: readonly string[] | null,
@@ -866,7 +775,6 @@ export function conciergeBillingStatusOptions(
   return allowed.includes(current) ? [...allowed] : [current, ...allowed];
 }
 
-/** Longest service texts, as the server takes them (concierge_services.rs, QA T7-16). */
 export const SERVICE_TEXT_MAX_LENGTH = {
   bookingReference: 160,
   vendor: 255,
@@ -875,14 +783,12 @@ export const SERVICE_TEXT_MAX_LENGTH = {
   billingNotes: 4_000,
 } as const;
 
-/** The amounts of a billed or settled service are locked. */
 export function isConciergeServiceFinancialLocked(
   service: Pick<ConciergeService, "billing_status"> & Partial<Pick<ConciergeService, "financial_locked">>,
 ): boolean {
   return service.financial_locked ?? (service.billing_status === "billed" || service.billing_status === "settled");
 }
 
-/** The appointment of a partner booking was cancelled; someone must keep or cancel it. */
 export function conciergeServiceNeedsBookingDecision(
   service: Partial<Pick<ConciergeService, "booking_decision_required_at">>,
 ): boolean {
@@ -932,7 +838,6 @@ export function isConciergeServiceOverdue(service: ConciergeService, now: Date):
   return Boolean(startsAt && startsAt < now && !TERMINAL_STATUSES.has(service.status));
 }
 
-/** Whether two instants fall on the same Berlin calendar day. */
 function isSameAppDay(left: Date, right: Date): boolean {
   return appDateKey(left) === appDateKey(right);
 }
@@ -961,11 +866,6 @@ export function conciergeTaskDisplayTitle(task: ConciergeTask, lang: "de" | "ru"
   return localizeTaskTitle(task.title, lang);
 }
 
-/**
- * Short human code of a task. The first 8 characters alone are not unique:
- * seeded and imported ids share their prefix (all demo tasks read
- * TASK-12900000), so the code keeps the start and the end of the id.
- */
 export function conciergeTaskCode(task: Pick<ConciergeTask, "id">): string {
   const compactId = task.id.replace(/[^a-z0-9]/gi, "").toUpperCase();
   if (compactId.length <= 12) return `TASK-${compactId}`;
@@ -1041,8 +941,6 @@ export function conciergeServiceDisplayTitle(
   service: ConciergeService,
   lang: "de" | "ru",
 ): string {
-  // The server replaces the title of a service tied to a medical appointment
-  // or provider with an English placeholder for roles that may not see it.
   if (service.appointment_id || service.title_redacted) {
     return conciergeServiceTaxonomyLabel(service, lang) ||
       (lang === "ru" ? "Сервисный запрос" : "Serviceanfrage");
@@ -1074,7 +972,6 @@ export function filterConciergeServices(
   );
 }
 
-/** Services without a task yet; the calendar and map show the converted ones as their tasks. */
 export function unconvertedConciergeServices(services: ConciergeService[]): ConciergeService[] {
   return services.filter((service) => !service.linked_task_id);
 }
@@ -1107,7 +1004,6 @@ export function conciergeTaskScheduledAt(task: ConciergeTask): Date | null {
   return validDate(task.kind === "event" ? task.starts_at : task.due_at);
 }
 
-/** Planned dates, not creation/completion timestamps. Tasks keep due_at as their deadline. */
 export function conciergeTaskInterval(task: Pick<ConciergeTask, "kind" | "starts_at" | "ends_at" | "due_at">) {
   return { start: validDate(task.starts_at), end: validDate(task.kind === "event" ? task.ends_at : task.due_at) };
 }
@@ -1132,8 +1028,6 @@ export function filterConciergeTasks(
   return tasks.filter((task) => {
     if (filters.archive === "active" && task.archived_at) return false;
     if (filters.archive === "archived" && !task.archived_at) return false;
-    // Hide old completions only in the everyday view. Explicit history/status
-    // filters and search keep them discoverable without changing the record.
     if (filters.archive === "active" && filters.status === "all" && !query
       && isConciergeTaskPastCompletedVisibility(task, now)) return false;
     if (filters.assignee !== "all" && task.assigned_to !== filters.assignee) return false;
@@ -1194,7 +1088,6 @@ export function conciergeTaskWorkload(
   });
 }
 
-/** The partner's postal address as one line, postal code before the city (QA T7-15). */
 export function conciergeProviderAddress(provider: ConciergeProvider | null | undefined): string {
   if (!provider) return "";
   const city = [provider.address_zip, provider.address_city]

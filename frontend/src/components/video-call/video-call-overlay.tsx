@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import {
   LoaderCircle,
   Mic,
@@ -33,8 +33,13 @@ import {
 } from "@/lib/video-call/view-model";
 
 import { TrackView } from "./track-view";
-import { VideoCallAddParticipant } from "./video-call-add-participant";
-import { useCallClock, useCallScreen } from "./video-call-provider";
+import { useCallClock, useCallScreen } from "./use-call-screen";
+
+const VideoCallAddParticipant = lazy(() =>
+  import("./video-call-add-participant").then((module) => ({
+    default: module.VideoCallAddParticipant,
+  })),
+);
 
 /**
  * The expanded call: every picture with name and role, and all controls.
@@ -217,16 +222,18 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           />
         </div>
 
-        {staffTexts ? (
-          <VideoCallAddParticipant
-            open={addOpen && mayAdd}
-            onClose={() => setAddOpen(false)}
-            call={call}
-            actions={actions}
-            texts={texts}
-            staffTexts={staffTexts}
-            lang={screen.lang === "ru" ? "ru" : "de"}
-          />
+        {staffTexts && addOpen && mayAdd ? (
+          <Suspense fallback={null}>
+            <VideoCallAddParticipant
+              open
+              onClose={() => setAddOpen(false)}
+              call={call}
+              actions={actions}
+              texts={texts}
+              staffTexts={staffTexts}
+              lang={screen.lang === "ru" ? "ru" : "de"}
+            />
+          </Suspense>
         ) : null}
       </DialogContent>
     </Dialog>

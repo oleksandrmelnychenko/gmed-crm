@@ -4,8 +4,6 @@ import { isOwnOrderInvoice, orderInvoiceDrafts, orderInvoiceStripFigures } from 
 
 describe("orderInvoiceStripFigures (QA 2026-12-08, T2-03)", () => {
   it("shows the economics' «Выставлено пациенту», not the sum of the listed invoices", () => {
-    // An advance of 500 applied to a final invoice of 1200: the list sums
-    // 1700, the patient was billed 1200.
     expect(
       orderInvoiceStripFigures({
         billed_to_patient_gross: "1200.00",
@@ -34,7 +32,6 @@ describe("order invoices listed for the strip", () => {
   const invoices = [
     { order_id: orderId, status: "draft", released_at: null, total_gross: "100.00" },
     { order_id: orderId, status: "sent", released_at: "2026-12-01T10:00:00Z", total_gross: "200.00" },
-    // A patient invoice without an order billing lines of this order.
     { order_id: null, status: "draft", released_at: null, total_gross: "50.00" },
   ];
 

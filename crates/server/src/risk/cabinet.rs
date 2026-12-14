@@ -1,17 +1,3 @@
-//! What the lead cabinet sees of the risk assessment (P2): neutral follow-up
-//! blocks (`follow_up`), the neutral `review_notice`, and nothing else — no
-//! points, level, trigger, reason or decision.
-//!
-//! Also here: the base form's keys after the trigger flow (contract 3.1:
-//! staff's identity data and the answers of the follow-up blocks leave
-//! `missing_for_submit`; the organisation mask and the lead's reason of the
-//! request join it), the step of each key (`progress.missing_by_step`), the
-//! new statements of the blocks F, B, H, J and the reason of the request
-//! (13.1) on `lead_gwg_declarations`, the organisation mask of "who pays",
-//! block C's expected total and route, and the cabinet endpoints
-//! `POST /me/lead-requests/{id}/follow-up/submit` and
-//! `…/relationship-proof`.
-
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Multipart, Path, State},
@@ -34,14 +20,11 @@ use crate::routes::lead_portal_intake::{
 };
 use crate::state::AppState;
 
-/// A reason of a staff decision must say something.
 pub const MIN_REASON_CHARS: usize = 10;
 pub const MAX_REASON_CHARS: usize = 2000;
 
-/// The blocks the cabinet answers (D and E belong to the payer's link).
 pub const CABINET_BLOCKS: [&str; 11] = ["A", "B", "C", "F", "G", "H", "I", "J", "K", "L", "R"];
 
-/// Longest reason of the request (13.1).
 pub const REQUEST_REASON_MAX: usize = 4000;
 
 pub fn router() -> Router<AppState> {
@@ -61,11 +44,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-// ----------------------------------------------------------------------------
-// The base form's keys
-// ----------------------------------------------------------------------------
-
-/// Staff's identity document data (patient and representatives).
 pub const ID_DATA_KEYS: [&str; 6] = [
     "id_document_type",
     "id_document_number",
@@ -75,35 +53,22 @@ pub const ID_DATA_KEYS: [&str; 6] = [
     "id_valid_until",
 ];
 
-/// A key of staff's identity data, also of a representative's slot
-/// (`rep1_id_document_number`).
 pub fn is_id_data_key(key: &str) -> bool {
     ID_DATA_KEYS
         .iter()
         .any(|data| key == *data || key.ends_with(&format!("_{data}")))
 }
 
-/// A key of an adult's representative or legal guardian (block G). Since
-/// 2026-10-07 (owner) the base form asks them too: whoever acts for the lead
-/// is identified before sending (§ 10 (1) Nr. 1 GwG); block G stays for what
-/// is missing later or what staff request.
 pub fn is_adult_representative_key(key: &str) -> bool {
     key.starts_with("agent_") || key.starts_with("guardian_")
 }
 
-/// Keys the base form no longer asks (contract 3.1): they belong to the
-/// follow-up blocks or to staff.
 const DROPPED_KEYS: [&str; 23] = [
-    // The own economic interest: block L, only with the enhanced check (owner 2026-10-09).
     "payer_own_account",
     "payer_beneficial_owner",
-    // Block L (owner 2026-10-09): the legal questions only with the enhanced check.
     "pep_self",
     "pep_related",
     "sanctions_links",
-    // The legal-guardianship question (`under_guardianship`) is asked again
-    // since 2026-10-10 (owner): it was switched off on 2026-10-09.
-    // Block K (owner 2026-10-09): asked only with the enhanced check.
     "birth_place",
     "birth_country",
     "pep_self_details",
@@ -113,8 +78,6 @@ const DROPPED_KEYS: [&str; 23] = [
     "high_risk_country_code",
     "payment_background",
     "habitual_residence_country",
-    // The bare payment method stays in the base form (owner 2026-10-10: cash or
-    // crypto fires T9 at once); its details and the account are block C.
     "payment_method_details",
     "account_country",
     "account_holder",
@@ -130,20 +93,12 @@ fn dropped(key: &str) -> bool {
     DROPPED_KEYS.contains(&key) || is_id_data_key(key) || key.starts_with("enhanced_")
 }
 
-/// What the base form needs besides the stored keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BaseExtra {
-    /// An organisation pays: its phone is optional; its e-mail stays required
-    /// — it answers on its own link, which goes to that address (QA
-    /// 2026-10-11 A-35: "e-mail or phone" led to `payer_email_missing`).
     pub organisation: bool,
-    /// The organisation mask's keys still open.
     pub organisation_missing: Vec<&'static str>,
 }
 
-/// The base form's `missing_for_submit` after the trigger flow: the dropped
-/// keys go, the organisation mask joins. The reason of the request is
-/// optional since 2026-10-19 (owner) and never blocks the submit.
 pub fn reshape_missing(missing: Vec<String>, extra: &BaseExtra) -> Vec<String> {
     let mut reshaped: Vec<String> = missing
         .into_iter()
@@ -166,15 +121,10 @@ pub fn reshape_missing(missing: Vec<String>, extra: &BaseExtra) -> Vec<String> {
     reshaped
 }
 
-/// The step of the cabinet a key of `missing_for_submit` belongs to. Since
-/// 2026-10-11 (owner) "who pays" is part of step 3 "Versicherung &
-/// Rechnung": the invoice recipient comes first and absorbs the payer.
 pub fn step_of(key: &str) -> &'static str {
     match key {
         "address_supplement" | "street_address" | "zip_code" | "city" | "country" | "phone"
         | "primary_language" | "email" | "contact_channels" => "contact",
-        // A minor's parents upload their identity copies on step "Document"
-        // (QA 2026-10-22): the badge and the list of that step count them.
         "id_document_upload" | "rep1_id_upload" | "rep2_id_upload" => "identity",
         "pep_self" | "pep_related" | "sanctions_links" => "declarations",
         "request_reason" => "documents",
@@ -191,8 +141,6 @@ pub fn step_of(key: &str) -> &'static str {
     }
 }
 
-/// `progress.missing_by_step`: every key of `missing_for_submit` under its
-/// step, in order (the one source for the step badges).
 pub fn missing_by_step(missing: &[String]) -> Value {
     let mut steps = Map::new();
     for step in [
@@ -213,7 +161,6 @@ pub fn missing_by_step(missing: &[String]) -> Value {
     Value::Object(steps)
 }
 
-/// The base form's extra state of a lead (organisation mask).
 pub async fn base_extra(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -221,43 +168,22 @@ pub async fn base_extra(
 ) -> Result<BaseExtra, sqlx::Error> {
     let _ = (conn, lead_id);
     let organisation = payer.is_some_and(Declaration::is_organisation);
-    // The organisation's e-mail is the generic `payer_email` (its own link
-    // goes there), the phone is optional. Its legal form and the person who
-    // acts for it the organisation states on its own link: the lead is no
-    // longer asked them before sending (owner 2026-10-24); the fields stay
-    // in the cabinet, optional.
     Ok(BaseExtra {
         organisation,
         organisation_missing: Vec::new(),
     })
 }
 
-// ----------------------------------------------------------------------------
-// The follow-up blocks
-// ----------------------------------------------------------------------------
-
-/// `follow_up` of the request object: the cabinet blocks to answer, in
-/// letter order, what each still misses and when the lead last sent them.
-/// Before the first submission, a listed patient country previews neutral
-/// questions from live answers without starting or persisting an assessment.
-/// After submission the stored trigger ratchet applies. Nothing after staff
-/// released or rejected the lead (the answers stay).
 pub async fn follow_up_json(
     conn: &mut PgConnection,
     lead_id: Uuid,
     caller: Uuid,
 ) -> Result<Value, sqlx::Error> {
     let assessment = store::load(conn, lead_id).await?;
-    // `answered_at` is cleared by a "request more" of a cabinet block after
-    // the answer (QA 2026-10-24, C-8): null means "waiting for your send",
-    // filled or not; `requested_at` dates that request for the cabinet.
     let answered_at = assessment
         .as_ref()
         .and_then(|assessment| assessment.follow_up_answered_at);
     let requested_at = store::follow_up_requested_at(conn, lead_id).await?;
-    // Staff's answers in the client's form wait for the send as well while
-    // the follow-up asks (owner 2026-11-30, `risk::inputs`): their change
-    // must be sendable, so it counts here too.
     let changed_since_answer: bool = if let Some(answered_at) = answered_at {
         sqlx::query_scalar(r#"SELECT EXISTS (
             SELECT 1 FROM leads l, jsonb_each(CASE WHEN jsonb_typeof(l.portal_field_updates) = 'object' THEN l.portal_field_updates ELSE '{}'::jsonb END) f
@@ -308,26 +234,12 @@ pub async fn follow_up_json(
         if preview.is_empty() {
             return Ok(empty);
         }
-        // Only the country-related questions and details of an explicit PEP /
-        // sanctions-links answer are previewed. No duplicate identity step,
-        // staff-only request, payer trigger, stored score or automated
-        // declaration. The preview's level is scored as the stored one is
-        // (one level per lead, owner 2026-10-24: the patient's and the
-        // representatives' country and legal triggers together); level 2 — a
-        // black-list country — opens A, K and L and asks the source of funds.
         let level = super::score(&preview, &config).level;
         (preview, level, Vec::new(), true)
     } else {
         let Some(assessment) = assessment.filter(store::Assessment::started) else {
             return Ok(empty);
         };
-        // An answer the person has not sent yet scores nothing (owner
-        // decision 2026-10-25 «Рахувати лише відправлене»), but the cabinet
-        // asks what it brings at once — a «Ja» to the PEP or sanctions
-        // question shows block H / J, a listed citizenship F (and A, K, L at
-        // level 2) before the send, so one send of the follow-up carries the
-        // change and its answers. Shown to the person only: staff, the gate
-        // and the stored level see the change once it is sent.
         let mut triggers = assessment.triggers;
         let pending: Vec<super::Fired> = super::evaluate(&inputs, &config)
             .into_iter()
@@ -349,7 +261,6 @@ pub async fn follow_up_json(
         (triggers, level, assessment.requested_blocks, false)
     };
     let states = store::block_states(&triggers, level, &requested, &config, &answers);
-    // Neutral: whether block A asks the source of funds (never why).
     let funds_asked = store::funds_asked(level, &requested);
     let mut blocks = Vec::new();
     let mut missing = Map::new();
@@ -359,8 +270,6 @@ pub async fn follow_up_json(
             && state.party == PARTY_CABINET
         {
             blocks.push(block);
-            // The send itself is not a field of the block: the cabinet shows
-            // the block as waiting through `answered_at` (QA 2026-10-24, C-8).
             missing.insert(
                 block.to_string(),
                 json!(
@@ -376,9 +285,6 @@ pub async fn follow_up_json(
             );
         }
     }
-    // Block I is answered by a copy uploaded after staff entered the identity
-    // data (`identity_uploaded_since_entry`): the cabinet lists only those
-    // (QA 2026-10-10, an expired passport's old scan looked like the answer).
     let identity_since = blocks
         .contains(&"I")
         .then_some(answers.identity_entered_at)
@@ -397,18 +303,6 @@ pub async fn follow_up_json(
     }))
 }
 
-/// The parts of the client's form (keys of `leads.portal_field_updates`)
-/// the client — the lead or a parent — saved after the last send and never
-/// sent (owner 2026-11-30, A-17): once the follow-up is closed such an
-/// answer stands as the request and is printed, so staff see it marked. The
-/// last send is the request's or the follow-up's, also one a later "request
-/// more" cleared. Staff's own entries, a paying parent's route sent with its
-/// save, the trusted persons and a value staff changed since (`current`:
-/// whether the marker's `hash` still matches the value) are none.
-///
-/// With them, per part, the fields changed after the last send where the
-/// marker keeps their times (`fields`, since 2026-11-30): staff see the mark
-/// next to each such field.
 pub async fn unsent_client_changes(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -466,7 +360,6 @@ pub async fn unsent_client_changes(
     ))
 }
 
-/// The cabinet blocks that still miss something (for `follow-up/submit`).
 async fn follow_up_missing(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -485,11 +378,6 @@ async fn follow_up_missing(
         .unwrap_or_default())
 }
 
-/// "Send to the manager" while follow-up blocks are open and already complete
-/// (QA 2026-10-10, C2-c: the lead filled the extra step before sending): the
-/// send counts as the follow-up's answer too, so the lead is not asked to send
-/// twice. Records it like `follow-up/submit`; `true` when it did. Nothing while
-/// no block is open, a block still misses something or the answer is recorded.
 pub async fn answer_complete_follow_up(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -511,10 +399,6 @@ pub async fn answer_complete_follow_up(
     Ok(true)
 }
 
-/// Reassesses after a cabinet write (in its own transaction, right after the
-/// write's commit) — every load of the request object does this, so every
-/// write, the submit and the follow-up are scored (P3). Nothing is stored
-/// before the assessment started.
 pub async fn reassess_for_cabinet(
     db: &gmed_db::DbPool,
     lead_id: Uuid,
@@ -525,11 +409,8 @@ pub async fn reassess_for_cabinet(
     tx.commit().await
 }
 
-/// The audit action of the follow-up's own send.
 pub const FOLLOW_UP_SUBMIT_ACTION: &str = "lead_portal_follow_up_submit";
 
-/// The body of the follow-up's send: none from the client; staff say how the
-/// client confirmed the answers (owner 2026-10-30, like the request's send).
 #[derive(Default, serde::Deserialize)]
 struct FollowUpSubmitRequest {
     #[serde(default)]
@@ -538,12 +419,6 @@ struct FollowUpSubmitRequest {
     recorded_note: Option<String>,
 }
 
-/// `POST /me/lead-requests/{lead_id}/follow-up/submit`: the lead sends the
-/// answers of the follow-up blocks. 422 `follow_up_incomplete` with
-/// `missing` while a block misses something; otherwise records the time,
-/// reassesses, tells the lead's staff and returns the request object. Staff
-/// send for the client only saying how the client confirmed the answers
-/// (422 `consent_recorded_how_required`); the audit keeps it.
 async fn submit_follow_up(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -648,8 +523,6 @@ async fn submit_follow_up(
         Ok(_) => {}
         Err(error) => return intake::internal(error, "record follow-up"),
     }
-    // Who sent the answers, and for staff how the client confirmed them (the
-    // patient form names it, owner 2026-10-30).
     if let Err(error) = audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(
@@ -667,7 +540,6 @@ async fn submit_follow_up(
     if let Err(error) = tx.commit().await {
         return intake::internal(error, "commit follow-up");
     }
-    // Staff who fill the form in for the client need no notice of their own answers.
     if kind != intake::AccessKind::Staff {
         intake::notify_lead_staff(
             &state,
@@ -692,11 +564,6 @@ async fn submit_follow_up(
     }
 }
 
-/// `POST /me/lead-requests/{lead_id}/relationship-proof` (multipart
-/// `file`): the proof of the relationship to the paying person (block B;
-/// PDF, JPG or PNG), under the consent to process the request data; only
-/// while a third party pays (409 `payer_not_third_party`). Withdrawn through
-/// the cabinet's DELETE like the other uploads.
 async fn upload_relationship_proof(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -714,11 +581,6 @@ async fn upload_relationship_proof(
     .await
 }
 
-// ----------------------------------------------------------------------------
-// New statements on `lead_gwg_declarations` (F, B, H, J, reason)
-// ----------------------------------------------------------------------------
-
-/// The keys `…/identification` takes besides the base statements.
 pub const STATEMENT_KEYS: [&str; 15] = [
     "residence_since",
     "other_residences",
@@ -737,12 +599,9 @@ pub const STATEMENT_KEYS: [&str; 15] = [
     "request_reason",
 ];
 
-/// Block F: why the lead lives in the country of residence; `citizenship_or_birth` for a
-/// citizen of that country or a person born there (QA 2026-10-10).
 const STAY_REASONS: [&str; 5] = ["citizenship_or_birth", "work", "study", "family", "other"];
 const SANCTIONS_LINK_KINDS: [&str; 4] = ["family", "business", "ownership", "other"];
 
-/// The new statements of a lead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Statements {
     pub residence_since: Option<String>,
@@ -790,8 +649,6 @@ impl Statements {
         }
     }
 
-    /// The statements without the reason of the request (for every reader of
-    /// the GwG statements).
     pub fn gwg_json(&self) -> Map<String, Value> {
         let value = json!({
             "residence_since": self.residence_since,
@@ -816,7 +673,6 @@ impl Statements {
     }
 }
 
-/// The new statements of a lead (nothing entered while there is no row).
 pub async fn load_statements(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -864,8 +720,6 @@ fn iso_code(value: &str, field: &'static str) -> Result<Option<String>, FieldErr
     Ok(Some(code))
 }
 
-/// Applies the new statements of a body to `current` (only the sent keys;
-/// `null` or `""` clears).
 pub fn apply_statements(
     current: &Statements,
     body: &Map<String, Value>,
@@ -981,11 +835,6 @@ pub fn apply_statements(
     Ok(next)
 }
 
-/// The lead's statements as stored: the words on the reason of the stay
-/// belong to the reason "other" (as for a parent's answers, see
-/// `lead_representatives`); with another reason they go, so the staff view
-/// and the Patientenformular no longer print "Arbeit – <old words>". Not part
-/// of [`apply_statements`], which also checks a parent's single answers.
 pub fn without_stale_details(mut statements: Statements) -> Statements {
     if statements.stay_reason.as_deref() != Some("other") {
         statements.stay_reason_details = None;
@@ -993,11 +842,6 @@ pub fn without_stale_details(mut statements: Statements) -> Statements {
     statements
 }
 
-/// The details of blocks H and J that belong to the current answers, for
-/// what is printed and shown (owner 2026-10-24): the office of a PEP while
-/// the lead or a relative is one, the relationship while a relative is, the
-/// sanctioned link while there is one. The stored data stay (triggers are
-/// sticky); only a "yes" shows them.
 pub fn declared_details(
     mut statements: Statements,
     pep_self: Option<bool>,
@@ -1021,7 +865,6 @@ pub fn declared_details(
     statements
 }
 
-/// The keys whose value differs.
 pub fn changed_statements(before: &Statements, after: &Statements) -> Vec<&'static str> {
     let (mut left, mut right) = (before.gwg_json(), after.gwg_json());
     left.insert("request_reason".into(), json!(before.request_reason));
@@ -1033,10 +876,6 @@ pub fn changed_statements(before: &Statements, after: &Statements) -> Vec<&'stat
         .collect()
 }
 
-/// Splits the body of `…/identification`: a representative's identity data
-/// → 422 `staff_only` (the lead's own document data are part of the base
-/// patch since 2026-11-10); the new statements are returned apart; the rest
-/// is the base patch.
 pub fn split_identification_body(body: Value) -> Result<(Value, Map<String, Value>), Response> {
     let Value::Object(mut object) = body else {
         return Ok((body, Map::new()));
@@ -1056,7 +895,6 @@ pub fn split_identification_body(body: Value) -> Result<(Value, Map<String, Valu
     Ok((Value::Object(object), statements))
 }
 
-/// 422 `staff_only`: staff enter this field.
 pub fn staff_only(field: &str) -> Response {
     coded(
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -1066,8 +904,6 @@ pub fn staff_only(field: &str) -> Response {
     )
 }
 
-/// Stores the new statements in the caller's transaction (the base
-/// statements' row is created if needed; `updated_by` names the lead).
 pub async fn store_statements(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1127,8 +963,6 @@ pub async fn store_statements(
     .map(|_| ())
 }
 
-/// Applies and stores the new statements of an `…/identification` body;
-/// the changed keys.
 pub async fn save_statements(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1157,9 +991,6 @@ pub async fn save_statements(
     Ok(Ok(changed))
 }
 
-/// The cabinet's `identification` object after the trigger flow: with the
-/// data of the lead's own identity document (owner 2026-11-10), the new
-/// statements and the reason of the request (the lead's own text).
 pub fn cabinet_identification(mut base: Value, statements: &Statements) -> Value {
     if let Some(object) = base.as_object_mut() {
         for (key, value) in statements.gwg_json() {
@@ -1174,10 +1005,6 @@ pub fn cabinet_identification(mut base: Value, statements: &Statements) -> Value
     base
 }
 
-/// The staff view of the lead's statements (`GET /leads/{id}/portal-intake`):
-/// the base statements with the follow-up blocks' answers, staff's identity
-/// data with who entered them; and the lead's own reason of the request
-/// (13.1, medical: only with `medical`, never for Sales).
 pub async fn staff_statements(
     db: &gmed_db::DbPool,
     lead_id: Uuid,
@@ -1245,21 +1072,14 @@ pub async fn staff_statements(
     Ok((base, reason))
 }
 
-// ----------------------------------------------------------------------------
-// "Who pays": the organisation mask; block C
-// ----------------------------------------------------------------------------
-
 pub const ORGANISATION_KEYS: [&str; 3] = [
     "organisation_legal_form",
     "organisation_register_number",
     "organisation_contact_name",
 ];
 
-/// Taken out of a billing save: `expected_total_eur` is still accepted from
-/// an older client and dropped (no longer asked, owner 2026-10-12).
 pub const BLOCK_C_KEYS: [&str; 2] = ["expected_total_eur", "via_third_party_kind"];
 
-/// Removes `keys` from an object body and returns them.
 pub fn take_keys(body: &mut Value, keys: &[&str]) -> Map<String, Value> {
     let mut taken = Map::new();
     if let Some(object) = body.as_object_mut() {
@@ -1272,9 +1092,6 @@ pub fn take_keys(body: &mut Value, keys: &[&str]) -> Map<String, Value> {
     taken
 }
 
-/// Stores the organisation mask after a save of "who pays": the sent keys
-/// for an organisation; a person or a self-payer clears the mask. The
-/// changed keys.
 pub async fn save_organisation_mask(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1344,8 +1161,6 @@ pub async fn save_organisation_mask(
     Ok(Ok(changed))
 }
 
-/// Block C's key after a billing save: through whom another person pays
-/// (`person` / `psp`, only while `via_third_party`). The changed keys.
 pub async fn save_block_c(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1368,9 +1183,6 @@ pub async fn save_block_c(
         .unwrap_or(false);
     let current_kind: Option<String> = row.try_get("via_third_party_kind").ok().flatten();
     let mut kind = current_kind.clone();
-    // The expected total is no longer asked (owner 2026-10-12, 2026-10-23):
-    // a sent `expected_total_eur` is dropped; the stored value stays as
-    // history for staff.
     if let Some(value) = keys.get("via_third_party_kind") {
         kind = match one_of_text(value, "via_third_party_kind", &["person", "psp"]) {
             Ok(kind) => kind,
@@ -1398,8 +1210,6 @@ pub async fn save_block_c(
     Ok(Ok(changed))
 }
 
-/// The organisation mask and block C's values for the cabinet (`payer` and
-/// `billing` of the request object get them).
 pub async fn payer_extras(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -1433,7 +1243,6 @@ pub async fn payer_extras(
     ))
 }
 
-/// Merges `extra` into the object `target` (when both are objects).
 pub fn merge_into(target: &mut Value, extra: Value) {
     if let (Some(target), Value::Object(extra)) = (target.as_object_mut(), extra) {
         for (key, value) in extra {
@@ -1442,7 +1251,6 @@ pub fn merge_into(target: &mut Value, extra: Value) {
     }
 }
 
-/// Writes the audit event of a write of new keys (names only).
 pub async fn audit_keys(
     conn: &mut PgConnection,
     action: &str,
@@ -1510,12 +1318,9 @@ mod tests {
                 "agent_first_name",
                 "guardian_id_upload",
                 "has_representative",
-                // Asked again since 2026-10-10 (owner).
                 "under_guardianship",
                 "invoice_to",
                 "payment_method",
-                // The reason of the request is optional since 2026-10-19
-                // (owner) and never joins the list.
             ])
         );
     }
@@ -1538,8 +1343,6 @@ mod tests {
                     organisation_missing: vec!["payer_legal_form", "payer_contact_name"],
                 }
             ),
-            // The e-mail stays required (its own link goes there, QA
-            // 2026-10-11 A-35); the phone is optional.
             keys(&[
                 "payer_organisation_name",
                 "payer_country",
@@ -1572,7 +1375,6 @@ mod tests {
             "pep_related",
             "request_reason",
         ]));
-        // "Who pays" is part of step 3 since 2026-10-11 (owner).
         assert_eq!(
             by_step,
             json!({
@@ -1603,8 +1405,6 @@ mod tests {
         .unwrap();
         assert_eq!(base, json!({ "birth_place": "Kyiv" }));
         assert_eq!(statements.len(), 2);
-        // The lead's own document data pass (owner 2026-11-10); a
-        // representative's stay with staff.
         for key in ["id_document_number", "id_valid_until", "id_issued_on"] {
             assert!(
                 split_identification_body(json!({ key: "x" })).is_ok(),
@@ -1663,14 +1463,12 @@ mod tests {
         );
         let cleared = apply_statements(&next, &body(json!({ "stay_reason": null }))).unwrap();
         assert_eq!(cleared.stay_reason, None);
-        // A citizen of the country or a person born there has an answer of its own (QA 2026-10-10).
         let citizen = apply_statements(
             &next,
             &body(json!({ "stay_reason": "citizenship_or_birth" })),
         )
         .unwrap();
         assert_eq!(citizen.stay_reason.as_deref(), Some("citizenship_or_birth"));
-        // The words on the reason go with a reason other than "other".
         let other = without_stale_details(
             apply_statements(
                 &next,
@@ -1683,7 +1481,6 @@ mod tests {
             apply_statements(&other, &body(json!({ "stay_reason": "work" }))).unwrap(),
         );
         assert_eq!(work.stay_reason_details, None);
-        // A parent's single answer is checked alone: the words stay there.
         let words = apply_statements(
             &Statements::default(),
             &body(json!({ "stay_reason_details": "Lehrerin" })),
@@ -1723,7 +1520,6 @@ mod tests {
         assert_eq!(none.pep_period, None);
         assert_eq!(none.pep_wealth_origin, None);
         assert_eq!(none.sanctions_link_since_extent, None);
-        // Other statements are untouched.
         assert_eq!(none.stay_reason.as_deref(), Some("work"));
     }
 

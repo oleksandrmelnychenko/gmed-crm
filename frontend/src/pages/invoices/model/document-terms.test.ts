@@ -55,7 +55,6 @@ describe("service period", () => {
     expect(defaults).toEqual({ from: "2026-11-20", to: "2026-11-25" });
     expect(servicePeriodPayload(defaults, defaults)).toBeNull();
     expect(servicePeriodPayload({ from: "2026-11-21", to: "2026-11-25" }, defaults)).toEqual({ from: "2026-11-21", to: "2026-11-25" });
-    // Only the end known: «bis MM.YYYY».
     expect(servicePeriodPayload({ from: "", to: "2026-12-31" }, defaults)).toEqual({ from: null, to: "2026-12-31" });
   });
 
@@ -75,7 +74,6 @@ describe("service period", () => {
     });
     expect(createDocumentTermsPayload({ ...form, servicePeriod: { from: "2026-11-20", to: "2026-11-26" } }).service_period)
       .toEqual({ from: "2026-11-20", to: "2026-11-26" });
-    // A period taken from the pills is staff's choice too (QA 2026-11-19 S2).
     expect(createDocumentTermsPayload({ ...form, servicePeriod: defaults }).service_period)
       .toEqual({ from: "2026-11-20", to: "2026-11-25" });
   });
@@ -91,7 +89,6 @@ describe("service period", () => {
       { kind: "programme", edge: "from", date: "2026-11-23" },
       { kind: "visits", edge: "from", date: "2026-11-19" },
     ]);
-    // The same day is offered once, as the programme's.
     expect(periodSuggestions(quote, "to")).toEqual([{ kind: "programme", edge: "to", date: "2026-12-04" }]);
     expect(periodSuggestions(null, "from")).toEqual([]);
     expect(periodSuggestionLabel({ kind: "programme", edge: "from", date: "" }, false)).toBe("Начало программы");
@@ -139,7 +136,6 @@ describe("draft editor", () => {
   it("unticking removes the noted payment", () => {
     const stored = { ...payload, payment_received: { received_on: "2026-11-15", amount_gross: "2000.00", payment_method: "bank_transfer" } };
     const form = draftFormFrom(stored);
-    // German money format in the editor (QA verify2 B-5).
     expect(form.receivedPayment.amount).toBe("2.000,00");
     expect(draftFormDirty(stored, form)).toBe(false);
     form.receivedPayment = { ...form.receivedPayment, enabled: false };

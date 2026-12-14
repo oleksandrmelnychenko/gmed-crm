@@ -2,9 +2,7 @@ export type PatientBalanceSide = "debit" | "credit" | "settled" | "reconciliatio
 
 type PatientBalanceSummary = {
   closing_balance: string | null;
-  /** The calculated balance while a reconciliation is open (staff only, QA 2026-10-31). */
   provisional_balance?: string | null;
-  /** Patient-own settlement balance excluding third-party invoices, advances, and credits. */
   patient_own_balance?: string | null;
   patient_own_provisional_balance?: string | null;
   balance_side: "debit" | "credit" | "settled" | "reconciliation_required";
@@ -49,12 +47,6 @@ function ownSignedBalance(summary: CreditSummary): number | null {
   return Math.round((ledgerAmount - thirdPartyDue) * 100) / 100;
 }
 
-/**
- * A paid advance is on the credit side until a final invoice bills the
- * services: it is no overpayment next to «still to pay» (QA 2026-11-01, R4-5).
- * Compare against the patient's own signed balance (excluding third-party debt)
- * so third-party open dues never misclassify overpayment as prepayment.
- */
 function creditIsPaidAdvance(summary: CreditSummary) {
   const advance = ownAvailablePrepayment(summary);
   const signedAmount = ownSignedBalance(summary);
@@ -62,7 +54,6 @@ function creditIsPaidAdvance(summary: CreditSummary) {
   return advance >= Math.abs(signedAmount);
 }
 
-/** The word beside a credit balance in the portal. */
 export function portalCreditSideLabel(summary: CreditSummary, lang: string) {
   if (creditIsPaidAdvance(summary)) {
     return lang === "de" ? "Vorauszahlung" : "предоплата";
@@ -70,7 +61,6 @@ export function portalCreditSideLabel(summary: CreditSummary, lang: string) {
   return lang === "de" ? "Guthaben" : "переплата";
 }
 
-/** The same word in the staff card's header (QA 2026-11-01, X2 bug 6). */
 export function staffCreditSideLabel(
   summary: CreditSummary | null | undefined,
   lang: string,
@@ -85,13 +75,6 @@ export function staffCreditSideLabel(
   return lang === "de" ? "Guthaben" : "Переплата";
 }
 
-/**
- * The staff header shows a paid advance not yet set off on its own
- * («Предоплата (не зачтена)»), so a credit above it counts as «Переплата»
- * only with the advance taken out: 1.027,33 credit with a 1.000,00 advance is
- * 27,33 overpaid (QA 2026-11-15, A-3). A credit the advance covers in full
- * stays as it was (labelled «Предоплата»).
- */
 export function staffBalanceWithoutUnappliedAdvance(
   balance: PatientBalancePresentation | null,
   summary: CreditSummary | null | undefined,
@@ -106,11 +89,6 @@ export function staffBalanceWithoutUnappliedAdvance(
   };
 }
 
-/**
- * The patients list balance from the card header's statement summary (QA
- * verify2 B-3): the same figure and the same credit word as the header.
- * `null` when the row carries no summary (no invoices: the plain list value).
- */
 export function patientListBalance(
   summary: (CreditSummary & { balance_side?: string }) | null | undefined,
   lang: string,
@@ -131,13 +109,10 @@ export function patientListBalance(
 
 export type PatientBalancePresentation = {
   amount: number | null;
-  /** With the reconciliation still open: the calculated balance with its sign. */
   signedAmount?: number | null;
   side: PatientBalanceSide;
   needsReconciliation: boolean;
-  /** Open on invoices a third party pays: shown beside, not in, the balance. */
   thirdPartyDue?: number;
-  /** Explicit classification after stripping unapplied advance from credit. */
   creditKind?: "overpayment";
 };
 
@@ -191,8 +166,6 @@ export function resolvePatientBalancePresentation(
     if (rawBalance.trim() === "") return null;
     const ledgerAmount = Number(rawBalance);
     if (!Number.isFinite(ledgerAmount)) return null;
-    // A third party's open invoice is not the patient's own debt (owner
-    // 2026-11-12 #7, QA 2026-11-13 F-x6): the header leaves it out and names it.
     signedAmount = Math.round((ledgerAmount - thirdPartyDue) * 100) / 100;
   }
 

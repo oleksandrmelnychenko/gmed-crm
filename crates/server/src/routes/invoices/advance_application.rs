@@ -1,15 +1,3 @@
-//! Paid advances applied to the final invoice of an order.
-//!
-//! An advance invoice is a request for prepayment; its cash settles the
-//! order's final (settlement) invoice. When the final invoice is released —
-//! or when an advance is paid after the final invoice was released — the
-//! order's paid advances that are not applied yet are credited against the
-//! final invoice automatically, oldest advance first and up to what the final
-//! invoice still asks for. Each credit is an ordinary prepayment allocation
-//! (the same rows, idempotency record and audit event as the manual
-//! "apply prepayment" action, marked automatic), so it can be released and
-//! re-applied by hand. Interim invoices keep the manual action.
-
 use rust_decimal::Decimal;
 use serde_json::json;
 use sqlx::{Postgres, Row, Transaction};
@@ -19,7 +7,6 @@ use super::decimal_to_string;
 use crate::audit;
 use crate::state::AppState;
 
-/// One advance credited against a settlement invoice.
 #[derive(Debug, Clone)]
 pub(crate) struct AppliedAdvance {
     pub allocation_id: Uuid,
@@ -32,8 +19,6 @@ pub(crate) struct AppliedAdvance {
 }
 
 #[cfg(test)]
-/// Amounts to take from each advance (oldest first) to cover `open` of the
-/// target invoice: `(advance index, amount)` pairs.
 pub(crate) fn plan_advance_application(
     open: Decimal,
     available: &[Decimal],
@@ -53,17 +38,11 @@ pub(crate) fn plan_advance_application(
     plan
 }
 
-/// Credits the order's paid, unapplied advances against a released final
-/// invoice inside the caller's transaction. Returns nothing for other invoice
-/// types, drafts, cancelled or settled invoices and orders without advances.
-/// The caller recomputes the invoice status afterwards.
 pub(crate) async fn apply_available_advances_tx(
     transaction: &mut Transaction<'_, Postgres>,
     target_invoice_id: Uuid,
     actor_id: Uuid,
 ) -> Result<Vec<AppliedAdvance>, sqlx::Error> {
-    // The order's advance lock first, then the invoice rows (C-S2-2): the
-    // callers took it already; taking it again is a no-op.
     let order_id =
         sqlx::query_scalar::<_, Option<Uuid>>("SELECT order_id FROM invoices WHERE id = $1")
             .bind(target_invoice_id)
@@ -104,12 +83,6 @@ pub(crate) async fn apply_available_advances_tx(
         return Ok(Vec::new());
     }
 
-    // Only the advances this final invoice settles (the rule of the advance
-    // settlement, `FINAL_SETTLES_ADVANCE`): same order and patient, released
-    // before it, billed to the same recipient or confirmed by number at its
-    // release (§ 14 Abs. 5 Satz 2 UStG, QA D-57), and of the same quote
-    // unless the final settles the whole order. The payment of an advance
-    // never lands on an earlier final invoice of another quote (QA D2-02).
     let advances_sql = format!(
         r#"SELECT advance.id, advance.invoice_number,
                   GREATEST(
@@ -149,9 +122,6 @@ pub(crate) async fn apply_available_advances_tx(
             continue;
         }
         let advance_invoice_id = advance.try_get::<Uuid, _>("id")?;
-        // Per VAT category: never more than the final invoice bills in a
-        // category (money QA 2026-11-15, S1-1); the rest stays advance
-        // credit for the credit-note / refund path.
         let rows = super::advance_rows::plan_allocation(
             transaction,
             advance_invoice_id,
@@ -190,12 +160,6 @@ pub(crate) async fn apply_available_advances_tx(
     Ok(applied)
 }
 
-/// Released final invoices that settle an advance invoice and still ask for
-/// money, in release order: where a newly paid advance is credited. The rule
-/// is the one of the release (`FINAL_SETTLES_ADVANCE`): a final invoice
-/// released before the advance, of another quote or of another recipient
-/// (unless it confirmed this advance by number) never takes its money
-/// (QA D2-02).
 pub(crate) async fn open_final_invoices_for_advance_tx(
     transaction: &mut Transaction<'_, Postgres>,
     advance_invoice_id: Uuid,
@@ -217,10 +181,6 @@ pub(crate) async fn open_final_invoices_for_advance_tx(
         .await
 }
 
-/// Unapplied paid advance cash each of `invoice_ids` would receive, allocated
-/// oldest first across the open settlement invoices of each order and
-/// invoice recipient (the rule of [`net_open_balances`] and of the automatic
-/// application: money of one debtor never nets another debtor's invoice).
 pub(crate) async fn advance_credit_shares(
     pool: &sqlx::PgPool,
     invoice_ids: &[Uuid],
@@ -287,8 +247,6 @@ pub(crate) async fn advance_credit_shares(
     Ok(shares)
 }
 
-/// After commit: audit and realtime events of automatically applied advances,
-/// and the reimbursed-document follow-up of invoices they settled.
 pub(crate) async fn follow_up_applied_advances(
     state: &AppState,
     auth: &crate::auth::middleware::AuthUser,
@@ -362,8 +320,6 @@ fn applied_advance_payload(advance: &AppliedAdvance, trigger: &str) -> serde_jso
     })
 }
 
-/// Audit rows of automatically applied advances, written in the transaction
-/// that applied them.
 pub(crate) async fn audit_applied_advances_tx(
     conn: &mut sqlx::PgConnection,
     actor_id: Uuid,
@@ -386,8 +342,6 @@ pub(crate) async fn audit_applied_advances_tx(
     Ok(())
 }
 
-/// Realtime events of automatically applied advances, after commit (their
-/// audit rows are written by [`audit_applied_advances_tx`]).
 pub(crate) async fn publish_applied_advances(
     state: &AppState,
     actor_id: Uuid,
@@ -407,39 +361,23 @@ pub(crate) async fn publish_applied_advances(
     }
 }
 
-/// One invoice as seen by a "still to pay" figure.
 #[derive(Debug, Clone)]
 pub(crate) struct OpenInvoice {
     pub order_id: Option<Uuid>,
-    /// `invoice_recipient_identity` of the invoice: unapplied advances settle
-    /// only invoices of the same recipient (the automatic application's rule).
     pub recipient: Option<String>,
     pub is_advance: bool,
-    /// What the invoice itself still asks for.
     pub due: Decimal,
-    /// Paid advance cash of an advance invoice not applied to any invoice yet.
     pub advance_available: Decimal,
-    /// Oldest first: issue time, then id.
     pub issued_at: chrono::DateTime<chrono::Utc>,
     pub id: Uuid,
 }
 
-/// What an invoice still asks for once the patient's money already held is
-/// counted: `advance_credit` from unapplied paid advances of the same order,
-/// `to_pay` what remains.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct NetDue {
     pub advance_credit: Decimal,
     pub to_pay: Decimal,
 }
 
-/// Nets open invoice balances against paid advances not yet applied: they
-/// settle the same order's settlement invoices of the same recipient (oldest
-/// first, as the automatic application would). A credit balance (an
-/// overpayment, also of another order) is never netted here: it is only
-/// named as available and applied by Billing's explicit credit transfer
-/// (owner decision 2026-11-12). One rule for the order card, the invoice
-/// list, the account statement, reminders and the portal.
 pub(crate) fn net_open_balances(invoices: &[OpenInvoice]) -> Vec<NetDue> {
     let mut order = (0..invoices.len()).collect::<Vec<_>>();
     order.sort_by(|left, right| {
@@ -474,14 +412,6 @@ pub(crate) fn net_open_balances(invoices: &[OpenInvoice]) -> Vec<NetDue> {
     result
 }
 
-/// What an issued invoice still asks for: its own open amount, less a paid
-/// advance of the same order and recipient not applied yet
-/// ([`net_open_balances`] over the patient's issued invoices of its
-/// currency). The "to pay" of the account statement and the portal, and
-/// therefore what a payment reminder demands (QA 2026-10-31). A credit
-/// balance on another invoice is not counted (owner decision 2026-11-12):
-/// see [`recipient_credit_available`]. `None` for a draft or cancelled
-/// invoice.
 pub(crate) async fn invoice_amount_to_pay(
     pool: &sqlx::PgPool,
     invoice_id: Uuid,
@@ -489,8 +419,6 @@ pub(crate) async fn invoice_amount_to_pay(
     invoice_amount_to_pay_on(pool, invoice_id).await
 }
 
-/// Same as [`invoice_amount_to_pay`], on any executor (including a release
-/// transaction).
 pub(crate) async fn invoice_amount_to_pay_on<'e, E>(
     executor: E,
     invoice_id: Uuid,
@@ -503,9 +431,6 @@ where
         .remove(&invoice_id))
 }
 
-/// [`invoice_amount_to_pay`] of several invoices, each netted against its own
-/// patient's invoices of its currency; drafts and cancelled invoices have no
-/// entry.
 pub(crate) async fn invoice_amounts_to_pay(
     pool: &sqlx::PgPool,
     invoice_ids: &[Uuid],
@@ -587,10 +512,6 @@ where
     Ok(amounts)
 }
 
-/// SQL of the credit balances (cash beyond what each invoice asks for) on the
-/// other issued invoices of `$1`'s patient, currency and invoice recipient:
-/// money Billing may move to `$1` with a credit transfer. Named on reminders
-/// and in the invoice detail, never netted (owner decision 2026-11-12).
 pub(crate) const RECIPIENT_CREDIT_AVAILABLE_SQL: &str = r#"SELECT COALESCE(SUM(GREATEST(
            other.paid_amount + other.prepayment_applied_amount
                - (other.total_gross - other.credited_amount),
@@ -612,7 +533,6 @@ pub(crate) const RECIPIENT_CREDIT_AVAILABLE_SQL: &str = r#"SELECT COALESCE(SUM(G
         )
        WHERE target.id = $1"#;
 
-/// See [`RECIPIENT_CREDIT_AVAILABLE_SQL`].
 pub(crate) async fn recipient_credit_available(
     pool: &sqlx::PgPool,
     invoice_id: Uuid,
@@ -649,18 +569,11 @@ mod tests {
         }
     }
 
-    /// Owner decision 2026-11-12: an unapplied advance still nets its own
-    /// order, but an overpayment (here 50 on order 2) is no longer taken off
-    /// another invoice: each invoice asks for its own open amount until
-    /// Billing moves the credit explicitly. Before, the 300 read as 250.
     #[test]
     fn unapplied_advances_net_their_own_order_and_credit_is_never_netted() {
         let invoices = [
-            // Paid advance of 700 on order 1, final invoice of 1152.20 still open.
             open(Some(1), true, 0, 700, 1),
             open(Some(1), false, 1152, 0, 3),
-            // Order 2: an open interim invoice; an overpaid invoice of the same
-            // order asks for nothing (its 50 credit is not netted).
             open(Some(2), false, 300, 0, 2),
             open(Some(2), false, 0, 0, 4),
         ];

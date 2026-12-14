@@ -1,26 +1,14 @@
-/**
- * Pure helpers of the personnel files pages (months, version groups,
- * completeness cells, filters, upload checks). No React, no API calls.
- */
-
 import { STATUS_TONE, type StatusTone } from "@/components/record-workspace/primitives/status-tones";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 
-/** Where a new document goes: a fresh document or a correction of `supersedesId`. */
 export type ArchiveTarget = {
   category: string;
-  /** "YYYY-MM" for monthly categories. */
   period?: string;
-  /** "YYYY-MM-DD" for the other categories. */
   documentDate?: string;
   title?: string;
   supersedesId?: string;
   correctionReason?: string;
 };
-
-// ---------------------------------------------------------------------------
-// Months
-// ---------------------------------------------------------------------------
 
 const MONTH_KEY = /^(\d{4})-(\d{2})$/;
 
@@ -29,12 +17,10 @@ export function isMonthKey(value: string | null | undefined): value is string {
   return Boolean(match && Number(match[2]) >= 1 && Number(match[2]) <= 12);
 }
 
-/** "YYYY-MM" of the Berlin calendar month containing `date`. */
 export function monthKeyOf(date: Date | number = new Date()): string {
   return appDateKey(date).slice(0, 7);
 }
 
-/** `month` shifted by `delta` months ("2026-01", -1 → "2025-12"). */
 export function addMonths(month: string, delta: number): string {
   const match = MONTH_KEY.exec(month);
   if (!match) return month;
@@ -44,17 +30,12 @@ export function addMonths(month: string, delta: number): string {
   return `${String(year).padStart(4, "0")}-${String(monthNumber).padStart(2, "0")}`;
 }
 
-/** "2026-05" → "05.2026"; other values unchanged. */
 export function formatMonth(month: string | null | undefined): string {
   if (!month) return "";
   const match = MONTH_KEY.exec(month);
   return match ? `${match[2]}.${match[1]}` : month;
 }
 
-/**
- * The months from `from` to `to` inclusive, oldest first; empty when the
- * range is reversed or invalid. Capped at `limit` months (newest kept).
- */
 export function monthRange(from: string, to: string, limit = 60): string[] {
   if (!isMonthKey(from) || !isMonthKey(to) || from > to) return [];
   const months: string[] = [];
@@ -64,21 +45,15 @@ export function monthRange(from: string, to: string, limit = 60): string[] {
   return months.reverse();
 }
 
-/** Choices for a month select, newest first: `forward` months ahead to `back` months ago. */
 export function monthOptions(anchor: string, back: number, forward = 0): string[] {
   return monthRange(addMonths(anchor, -back), addMonths(anchor, forward), back + forward + 1)
     .reverse();
 }
 
-/** Default range of the completeness matrix: the last six months including the current one. */
 export function defaultMonthRange(now: Date | number = new Date()): { from: string; to: string } {
   const to = monthKeyOf(now);
   return { from: addMonths(to, -5), to };
 }
-
-// ---------------------------------------------------------------------------
-// Documents
-// ---------------------------------------------------------------------------
 
 type VersionedDocument = {
   id: string;
@@ -90,22 +65,16 @@ type VersionedDocument = {
   archived_at: string;
 };
 
-/** The newest version of one document and its older versions (newest first). */
 export type DocumentVersionGroup<T extends VersionedDocument> = {
   rootId: string;
   current: T;
   history: T[];
 };
 
-/** "YYYY-MM" or "YYYY-MM-DD": the key documents are ordered by (newest first). */
 export function documentSortKey(document: Pick<VersionedDocument, "period" | "document_date">) {
   return document.period ?? document.document_date ?? "";
 }
 
-/**
- * Groups versions by `version_root_id`. Groups are ordered by period or date
- * of the document (newest first), then by archive time of the newest version.
- */
 export function groupDocumentVersions<T extends VersionedDocument>(
   documents: readonly T[],
 ): DocumentVersionGroup<T>[] {
@@ -125,10 +94,6 @@ export function groupDocumentVersions<T extends VersionedDocument>(
   });
 }
 
-/**
- * Version groups by category in the order of `categoryOrder` (the API order);
- * categories without documents are left out, unknown ones come last.
- */
 export function groupByCategory<T extends VersionedDocument>(
   groups: readonly DocumentVersionGroup<T>[],
   categoryOrder: readonly string[],
@@ -147,19 +112,13 @@ export function groupByCategory<T extends VersionedDocument>(
     .map(([category, entries]) => ({ category, groups: entries }));
 }
 
-/** One line of a documents table: the newest version, or an older one under it. */
 export type DocumentTableRow<T extends VersionedDocument> = {
   document: T;
   isCurrent: boolean;
-  /** Older versions shown indented under their newest version. */
   isChild: boolean;
   historyCount: number;
 };
 
-/**
- * Table rows of a documents list: one row per document (its newest version)
- * and, per root id, its older versions newest first for `expandRow`.
- */
 export function documentTableRows<T extends VersionedDocument>(
   documents: readonly T[],
 ): { rows: DocumentTableRow<T>[]; history: Map<string, DocumentTableRow<T>[]> } {
@@ -177,7 +136,6 @@ export function documentTableRows<T extends VersionedDocument>(
   return { rows, history };
 }
 
-/** "05.2026" for a monthly document, "DD.MM.YYYY" otherwise. */
 export function formatDocumentPeriod(
   document: Pick<VersionedDocument, "period" | "document_date">,
 ): string {
@@ -185,7 +143,6 @@ export function formatDocumentPeriod(
   return document.document_date ? formatAppDate(document.document_date) : "";
 }
 
-/** Whether the retention period of a document has ended on `today` ("YYYY-MM-DD"). */
 export function isRetentionOver(
   document: { retention_until: string | null },
   today: string = appDateKey(),
@@ -193,7 +150,6 @@ export function isRetentionOver(
   return Boolean(document.retention_until && document.retention_until < today);
 }
 
-/** Delete is offered only past retention, without legal hold, with the right and the switch on. */
 export function canOfferDeletion(
   document: { retention_until: string | null; legal_hold: boolean; deleted_at: string | null },
   options: { canRetention: boolean; deletionEnabled: boolean; today?: string },
@@ -207,7 +163,6 @@ export function canOfferDeletion(
   );
 }
 
-/** Query string of `GET /personnel/employees/{id}/file-name`. */
 export function fileNameQuery(target: ArchiveTarget, mimeType?: string): string {
   const params = new URLSearchParams();
   if (target.supersedesId) {
@@ -221,16 +176,11 @@ export function fileNameQuery(target: ArchiveTarget, mimeType?: string): string 
   return params.toString();
 }
 
-/** Whether the target has everything the server needs (category with month or date, or a reasoned correction). */
 export function isArchiveTargetComplete(target: ArchiveTarget, monthly: boolean | undefined): boolean {
   if (target.supersedesId) return Boolean(target.correctionReason?.trim());
   if (!target.category) return false;
   return monthly ? isMonthKey(target.period) : Boolean(target.documentDate);
 }
-
-// ---------------------------------------------------------------------------
-// Files
-// ---------------------------------------------------------------------------
 
 export const PERSONNEL_MAX_FILE_BYTES = 25 * 1024 * 1024;
 
@@ -244,13 +194,11 @@ const EXTENSION_MIME: Record<string, string> = {
   tiff: "image/tiff",
 };
 
-/** `accept` of the file inputs (§ 8 BVV formats only). */
 export const PERSONNEL_FILE_ACCEPT = [
   ...Object.keys(EXTENSION_MIME).map((extension) => `.${extension}`),
   ...new Set(Object.values(EXTENSION_MIME)),
 ].join(",");
 
-/** The archive MIME type of a chosen file, by extension first; null when not accepted. */
 export function personnelMimeType(file: { name: string; type?: string }): string | null {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   const byExtension = EXTENSION_MIME[extension];
@@ -267,7 +215,6 @@ export function validatePersonnelFile(
   return null;
 }
 
-/** Whether browsers can show the file inline (they cannot render TIFF). */
 export function canPreviewInline(mimeType: string): boolean {
   return ["application/pdf", "image/jpeg", "image/png", "image/bmp"].includes(mimeType);
 }
@@ -278,10 +225,6 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-
-// ---------------------------------------------------------------------------
-// Employees
-// ---------------------------------------------------------------------------
 
 export type EmployeeStatusFilter = "active" | "former" | "all";
 
@@ -310,7 +253,6 @@ export function filterEmployees<T extends FilterableEmployee>(
   });
 }
 
-/** "DD.MM.YYYY – DD.MM.YYYY", "since DD.MM.YYYY" (via `sinceLabel`) or "". */
 export function formatEmploymentPeriod(
   start: string | null,
   end: string | null,
@@ -366,10 +308,6 @@ export function employeeFormOf(employee: {
   };
 }
 
-/**
- * The request body for a create (`original` absent: every filled field) or an
- * update (only changed fields; an emptied optional field is sent as "" to clear it).
- */
 export function employeeRequestBody(
   form: EmployeeForm,
   original?: EmployeeForm,
@@ -387,14 +325,9 @@ export function employeeRequestBody(
   return body as Partial<EmployeeForm>;
 }
 
-/** The employment end may not precede its start. */
 export function employmentRangeValid(form: Pick<EmployeeForm, "employment_start" | "employment_end">) {
   return !form.employment_start || !form.employment_end || form.employment_start <= form.employment_end;
 }
-
-// ---------------------------------------------------------------------------
-// Completeness and journal
-// ---------------------------------------------------------------------------
 
 export type CompletenessCode = "not_employed" | "open" | "present" | "late" | "missing";
 
@@ -414,17 +347,14 @@ const COMPLETENESS_CELL_TONE: Record<CompletenessCode, StatusTone> = {
   not_employed: "neutral",
 };
 
-/** Shared status tone of a completeness cell; unknown codes look like "not employed". */
 export function completenessCellTone(code: string | null | undefined): StatusTone {
   return COMPLETENESS_CELL_TONE[(code ?? "") as CompletenessCode] ?? "neutral";
 }
 
-/** Cell colour of a completeness status (the app's `STATUS_TONE` classes). */
 export function completenessCellClass(code: string | null | undefined): string {
   return STATUS_TONE[completenessCellTone(code)];
 }
 
-/** Short cell symbol, readable without colour. */
 export function completenessCellSymbol(code: string | null | undefined): string {
   switch (code) {
     case "present":
@@ -440,7 +370,6 @@ export function completenessCellSymbol(code: string | null | undefined): string 
   }
 }
 
-/** Counts of missing and late cells, for the matrix summary. */
 export function countCompleteness(
   employees: readonly { cells: Record<string, Record<string, string>> }[],
 ): Record<CompletenessCode, number> {
@@ -480,7 +409,6 @@ export const PERSONNEL_EVENT_ACTIONS = [
   "settings_updated",
 ] as const;
 
-/** i18n key of a journal action; unknown actions fall back to the raw code. */
 export function eventActionKey(action: string): string | null {
   return (PERSONNEL_EVENT_ACTIONS as readonly string[]).includes(action)
     ? `personnel_event_${action}`
@@ -498,7 +426,6 @@ export const PERSONNEL_TABS = [
 
 export type PersonnelTab = (typeof PERSONNEL_TABS)[number];
 
-/** The tab named in `?tab=` when the user may see it, else the first allowed one. */
 export function resolvePersonnelTab(
   requested: string | null,
   allowed: readonly PersonnelTab[],
@@ -507,11 +434,6 @@ export function resolvePersonnelTab(
   return match ?? allowed[0] ?? "employees";
 }
 
-/**
- * The "GMED account" picker's line for a staff account: name, e-mail and the
- * role name. An account without a name shows its e-mail first instead of a
- * line that starts with " · " (QA 2026-11-12 D-9).
- */
 export function linkableUserLabel(
   user: { name: string; email: string; role: string },
   roleName: string | undefined,

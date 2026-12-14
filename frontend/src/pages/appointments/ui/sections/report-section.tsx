@@ -66,11 +66,6 @@ function withEllipsis(value: string) {
   return value.endsWith("...") || value.endsWith("…") ? value : `${value}…`;
 }
 
-/**
- * Interpreters see the appointments page read-only (no `appointments.edit`),
- * but submitting the visit report is the assigned interpreter's own action,
- * so the report sheet's hours field and submit button stay enabled for them.
- */
 function ReportSubmissionScope({
   writable,
   children,
@@ -111,7 +106,6 @@ type ReportSectionPatch =
   | Partial<ReportSectionState>
   | ((current: ReportSectionState) => Partial<ReportSectionState>);
 
-/** A pending or returned report opens prefilled only for its own interpreter so a newly assigned interpreter never inherits a previous interpreter's draft. */
 function createReportSectionState(
   detailReport: ReportSummary | null,
   assignedInterpreterId?: string | null,
@@ -248,8 +242,6 @@ function useAppointmentReportSectionContent({
 
     dispatchReportState({ busyAction: "report-approve", formError: "" });
     try {
-      // Save unsaved edits to the own pending report before approving it so the
-      // approved hours and text always match what is shown in the sheet.
       if (pendingEdited && editedHours !== null) {
         await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
           method: "POST",
@@ -259,10 +251,7 @@ function useAppointmentReportSectionContent({
           }),
         });
       }
-      // The hours on the screen go along: the interpreter may change a pending
-      // report, and an approval of other hours is refused instead of billed.
       const shownHours = editedHours ?? Number(detailReport?.hours);
-      // The review note belongs to the decision either way: an approval keeps it too.
       await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/approve`, {
         method: "POST",
         body: JSON.stringify({
@@ -277,7 +266,6 @@ function useAppointmentReportSectionContent({
         error instanceof ApiRequestError &&
         (error.body as { code?: unknown } | null)?.code === INTERPRETER_REPORT_CHANGED_CODE
       ) {
-        // Show the changed report next to the message.
         onRefresh();
       }
       dispatchReportState({
@@ -292,8 +280,6 @@ function useAppointmentReportSectionContent({
   }
 
   async function handleRejectReport() {
-    // The interpreter has to know what to change (QA 2026-11-10, D-18); the
-    // server refuses a return without a reason as well.
     if (!rejectReason.trim()) {
       dispatchReportState({
         formError: appointmentText("appointments_report_rejection_reason_required"),
@@ -332,10 +318,6 @@ function useAppointmentReportSectionContent({
         : "warning";
 
   const canOpenReportEditor = canSubmitInterpreterReport || showReportReviewActions;
-  // Approval bills the reported hours, so submitting and approving a report
-  // open on the appointment date (Europe/Berlin); returning it stays possible.
-  // Reports also wait for the coordinator to confirm the appointment; the
-  // interpreter cannot change the status, so say who has to act.
   const reportStatusClosed = !isInterpreterReportStatusOpen(detail.status);
   const reportTooEarly =
     isInterpreterReportTooEarly(appointmentLastDay(detail)) || reportStatusClosed;
@@ -480,7 +462,6 @@ function useAppointmentReportSectionContent({
                     t,
                   )}
                 </p>
-                {/* The catalogue service by name and whether the order line exists – no keys or ids. */}
                 <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs opacity-80">
                   {detailReport.billing_service_key ? (
                     <span>
@@ -607,8 +588,6 @@ function useAppointmentReportSectionContent({
                   </Button>
                 ) : null}
                 {canSubmitInterpreterReport ? (
-                  // Invalid hours keep the button live: the submit handler says
-                  // why, a disabled button said nothing (QA 2026-11-01, U-1).
                   <Button
                     type="submit"
                     size="sm"
@@ -638,7 +617,6 @@ function useAppointmentReportSectionContent({
             {canResubmitRejectedReport ? (
               <Banner tone="warning" withIcon>
                 {appointmentText("appointments_the_latest_report_was_returned_update_the_hours_or_text")}
-                {/* The reviewer's reason is what the revision has to address. */}
                 {detailReport?.notes ? (
                   <span className="mt-1 block" data-testid="appointment-report-revision-note">
                     <span className="font-medium">
@@ -653,10 +631,6 @@ function useAppointmentReportSectionContent({
             {canSubmitInterpreterReport ? (
               <div className="grid gap-4 md:grid-cols-[180px_minmax(0,1fr)]">
                 <Field label={appointmentText("appointments_report_hours")}>
-                  {/* Quarter-hour arrow step, the rule of the report (QA
-                      T2-29), with form noValidate: the browser never silently
-                      blocks a value such as 120 (QA 2026-11-01, W2 N4); the
-                      submit handler validates and explains any error. */}
                   <Input
                     type="number"
                     step="0.25"

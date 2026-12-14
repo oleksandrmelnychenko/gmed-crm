@@ -1,15 +1,3 @@
-//! Remarks on single invoice positions.
-//!
-//! A line of `invoices.line_items` may carry a `comment`: one short line that
-//! says what the position covers, e.g. which supplier invoice a passed-on
-//! amount belongs to, or the quarters two units of a recurring service are
-//! billed for. It is printed under the position on the PDF and goes into the
-//! e-invoice as the invoice line note (BT-127).
-//!
-//! The comment is given with the position when the invoice is created, or
-//! set on the draft afterwards. Like every other part of the lines it is
-//! fixed once the invoice is released (§ 14 UStG, GoBD).
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -27,15 +15,11 @@ use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
 
-/// Longest comment a position can carry; about three lines of the PDF column.
 pub(crate) const MAX_LINE_COMMENT_CHARS: usize = 300;
 
 const LINE_COMMENT_KEY: &str = "comment";
 pub(crate) const LINE_COMMENT_TOO_LONG: &str = "Invoice line comment is too long";
 
-/// A comment as it is stored: a single line without control characters,
-/// `None` when nothing is left. `Err` when it is longer than
-/// [`MAX_LINE_COMMENT_CHARS`].
 pub(crate) fn normalize_line_comment(value: Option<&str>) -> Result<Option<String>, &'static str> {
     let normalized = value
         .unwrap_or_default()
@@ -52,7 +36,6 @@ pub(crate) fn normalize_line_comment(value: Option<&str>) -> Result<Option<Strin
     Ok(Some(normalized))
 }
 
-/// The comment of one stored invoice line.
 pub(crate) fn line_comment(item: &Value) -> Option<String> {
     item.get(LINE_COMMENT_KEY)
         .and_then(Value::as_str)
@@ -61,7 +44,6 @@ pub(crate) fn line_comment(item: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Sets or clears the comment of one line.
 pub(crate) fn set_line_comment(item: &mut Value, comment: Option<String>) {
     let Some(map) = item.as_object_mut() else {
         return;
@@ -87,10 +69,6 @@ pub(crate) struct UpdateLineCommentsRequest {
     comments: Vec<LineCommentInput>,
 }
 
-/// `POST /invoices/{id}/line-comments`: sets or clears the comments of the
-/// named positions of a draft invoice. The row is locked, so a concurrent
-/// release either sees the new comments or makes this request fail; the audit
-/// row (old and new comment per changed position) commits with the change.
 pub(crate) async fn update_invoice_line_comments(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -168,7 +146,6 @@ pub(crate) async fn update_invoice_line_comments(
             "Invoice changed; reload and try again",
         );
     }
-    // The positions are part of the issued document (§ 14 UStG, GoBD).
     if locked.try_get::<bool, _>("released").unwrap_or(false)
         || locked.try_get::<String, _>("status").ok().as_deref() != Some("draft")
     {

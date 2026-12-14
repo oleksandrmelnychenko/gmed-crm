@@ -1,4 +1,3 @@
-//! The optional programme/service questionnaire, shared with the staff wizard.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -63,7 +62,6 @@ fn selection(row: &PgRow) -> Vec<String> {
     result
 }
 
-/// Only questionnaire fields are exposed, never the rest of wizard_state.
 pub(super) fn payload(row: &PgRow) -> Value {
     let wizard = row
         .try_get::<Value, _>("wizard_state")
@@ -147,9 +145,6 @@ pub(super) async fn update(
     {
         return refusal;
     }
-    // The step after "documents" waits for the health consent of the login (owner
-    // 2026-11-14): never given or withdrawn, nothing is stored. Staff filling in the
-    // client's form go through the steps with what they have (owner 2026-10-29).
     if let Some(refusal) = super::health_consent_refusal(&mut tx, lead_id, &auth, kind).await {
         return refusal;
     }
@@ -172,7 +167,6 @@ pub(super) async fn update(
         {
             return field_error("services", "Invalid service selection").into_response();
         }
-        // Preserve older staff-only service codes; none/undecided deliberately clears the selection.
         selected.retain(|v| !OPTIONS.contains(&v.as_str()) && !values.iter().any(|v| exclusive(v)));
         for value in values {
             if !selected.contains(value) {
@@ -216,9 +210,6 @@ pub(super) async fn update(
             Ok(value) => value,
             Err(error) => return error.into_response(),
         };
-        // The wished start lies ahead (owner 2026-10-29); a stored past date
-        // stays until it is changed. Staff may enter a past one, as in the
-        // wizard (owner rule, QA 2026-10-31 A S3-2).
         if kind != AccessKind::Staff
             && next != from
             && !next.is_empty()
@@ -255,7 +246,6 @@ pub(super) async fn update(
     }
     wizard["service_comments"] = json!(comments);
     wizard["program_date_from"] = json!(from);
-    // The cabinet asks for the start only; preserve any end date set by staff.
     let now = match portal_update_time(&mut tx).await {
         Ok(now) => now,
         Err(error) => return internal(error, "service questionnaire time"),

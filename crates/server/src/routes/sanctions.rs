@@ -1,12 +1,3 @@
-//! HTTP surface of the sanctions screening (`crate::sanctions`).
-//!
-//! * `POST /sanctions/check` — live check of a name for wizard step 1; answers
-//!   only clear / possible match and the list date, never list details.
-//! * `GET /sanctions/leads/{id}/status`, `GET /sanctions/leads/flags` — banner
-//!   and list badge for staff who see leads.
-//! * Everything else is the CEO's (`sanctions.review`): hits and decisions,
-//!   list versions, manual upload, refresh, blocked countries, country lifts.
-
 use std::io::{Cursor, Read};
 
 use axum::{
@@ -34,7 +25,6 @@ use crate::sanctions::{
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
 
-/// Upload limit for the manual list file (XML or a ZIP with one XML).
 const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 
 pub fn router() -> Router<AppState> {
@@ -83,8 +73,6 @@ fn db_err(error: sqlx::Error, context: &str) -> Response {
     )
 }
 
-// ── Live check ─────────────────────────────────────────────
-
 #[derive(Deserialize)]
 struct LiveCheckRequest {
     first_name: String,
@@ -93,8 +81,6 @@ struct LiveCheckRequest {
     date_of_birth: Option<String>,
     #[serde(default)]
     citizenships: Vec<String>,
-    /// The lead being edited: screened (from its stored data) right away so
-    /// that a possible match reaches the CEO without waiting for the queue.
     lead_id: Option<Uuid>,
 }
 
@@ -151,8 +137,6 @@ async fn live_check(
     }
     Json(result).into_response()
 }
-
-// ── Lead banner and list badge ─────────────────────────────
 
 async fn screen_if_queued(state: &AppState, lead_id: Uuid) -> Result<(), sqlx::Error> {
     let queued: Option<Uuid> = sqlx::query_scalar(
@@ -214,8 +198,6 @@ async fn lead_flags(
     }
 }
 
-// ── Country block lifts (CEO) ──────────────────────────────
-
 #[derive(Deserialize)]
 struct ReasonRequest {
     reason: String,
@@ -276,8 +258,6 @@ async fn lift_country_block(
     let found = async {
         let scope = scope.expand(&state.db).await?;
         let blocked = policy::blocked_countries(&state.db).await?;
-        // The countries the gate checks: the leads' subjects and the
-        // patients' with their paying relations and payer contacts.
         let countries = gate::scope_countries(&state.db, &scope).await?;
         Ok::<_, sqlx::Error>(policy::evaluate_countries(&countries, &blocked, &[]).found)
     }
@@ -320,7 +300,6 @@ async fn revoke_country_lift(
     }
 }
 
-/// Leads and patients a blocked country currently affects (CEO).
 async fn country_blocks(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -329,8 +308,6 @@ async fn country_blocks(
         return response;
     }
     let result = async {
-        // Every lead a blocked country concerns, also one with a sanctions
-        // hit (QA 2026-10-11 A-38a: it was missing while the hit was open).
         let flags = gate::country_flags(&state).await?;
         let mut leads = Vec::new();
         for flag in &flags {
@@ -340,8 +317,6 @@ async fn country_blocks(
                     .bind(flag.lead_id)
                     .fetch_optional(&state.db)
                     .await?;
-            // Who carries the blocked country: the lead's patient, guardian,
-            // payer or invoice recipient (QA 2026-10-12 B2-11).
             let subjects: Vec<gate::CountrySubject> =
                 screening::load_leads_subjects(&state.db, &[flag.lead_id])
                     .await?
@@ -361,10 +336,6 @@ async fn country_blocks(
                 "subjects": subjects,
             }));
         }
-        // Every patient (2026-10-12): its own countries, those of the
-        // relations that pay or receive its invoices and of the payer
-        // contacts of its orders and invoices. The lift is the CEO's per
-        // patient, as for a lead.
         let patient_flags = gate::patient_country_flags(&state).await?;
         let patient_ids: Vec<Uuid> = patient_flags.iter().map(|flag| flag.patient_id).collect();
         let names: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
@@ -401,8 +372,6 @@ async fn country_blocks(
     }
 }
 
-// ── Hits (CEO) ─────────────────────────────────────────────
-
 #[derive(Deserialize)]
 struct HitsQuery {
     status: Option<String>,
@@ -429,7 +398,6 @@ async fn hit_json(state: &AppState, row: &sqlx::postgres::PgRow) -> Result<Value
     let patient_id: Option<Uuid> = row.try_get("patient_id")?;
     let subject_kind: String = row.try_get("subject_kind")?;
     let subject_ref: String = row.try_get("subject_ref")?;
-    // The person as recorded now, next to the snapshot taken at the match.
     let current = match (lead_id, patient_id) {
         (Some(lead_id), _) => screening::load_lead_subjects(&state.db, lead_id)
             .await?
@@ -438,8 +406,6 @@ async fn hit_json(state: &AppState, row: &sqlx::postgres::PgRow) -> Result<Value
                     subject.kind.as_str() == subject_kind && subject.subject_ref == subject_ref
                 })
             }),
-        // The patient, one of its relations that pay or receive invoices or
-        // a payer contact of its orders and invoices.
         (None, Some(patient_id)) => screening::load_patient_subjects(&state.db, patient_id)
             .await?
             .into_iter()
@@ -451,11 +417,6 @@ async fn hit_json(state: &AppState, row: &sqlx::postgres::PgRow) -> Result<Value
     Ok(json!({
         "id": row.try_get::<Uuid, _>("id")?,
         "subject_kind": subject_kind,
-        // Whose subject among several of a kind: a guardian's contact id, a
-        // payer reference, `patient-bank` / `payer-bank` for a bank,
-        // `invoice-recipient` for the invoice recipient, the relation id for
-        // a patient's relation, `contact-…` (a hash of the name) for a payer
-        // contact.
         "subject_ref": subject_ref,
         "lead_id": lead_id,
         "patient_id": patient_id,
@@ -658,9 +619,6 @@ async fn decide_hit(
             ),
         )
         .await?;
-        // The risk assessment of the leads concerned: a confirmation fires
-        // T16 (only a confirmed hit does), a false positive that leaves no
-        // confirmed hit withdraws it.
         let affected: Vec<Uuid> = sqlx::query_scalar(
             r#"SELECT id FROM leads
                WHERE id = $1
@@ -707,8 +665,6 @@ async fn decide_hit(
     }
 }
 
-// ── List versions, upload, refresh, settings (CEO) ─────────
-
 async fn list_status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -754,7 +710,6 @@ async fn refresh_list(
     (StatusCode::ACCEPTED, Json(json!({ "ok": true }))).into_response()
 }
 
-/// The XML of an upload: the file itself or the one XML inside a ZIP.
 fn uploaded_xml(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     if !bytes.starts_with(b"PK\x03\x04") {
         return Ok(bytes.to_vec());
@@ -935,8 +890,7 @@ mod tests {
             .enumerate()
             .filter_map(|(offset, value)| (value == filename.as_bytes()).then_some(offset))
             .collect();
-        assert_eq!(offsets.len(), 2); // Local and central directory filenames.
-        // The crate decodes non-UTF-8 names as CP437; the XML remains readable.
+        assert_eq!(offsets.len(), 2);
         for offset in offsets {
             bytes[offset] = 0xff;
         }

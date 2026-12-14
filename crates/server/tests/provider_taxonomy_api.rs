@@ -432,9 +432,6 @@ async fn providers_list_filters_by_taxonomy_internal_rating_and_linked_patient()
     );
 }
 
-/// QA 2026-12-08 T2-28: the visit picker of an order asks both provider
-/// lists without pharmacies and medical supply stores; a medical provider
-/// without a taxonomy stays, and without the parameter nothing changes.
 #[tokio::test]
 async fn provider_lists_leave_out_pharmacies_for_the_visit_picker() {
     let Some((app, pool, _admin_id, bearer)) = test_context().await else {
@@ -468,8 +465,6 @@ async fn provider_lists_leave_out_pharmacies_for_the_visit_picker() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    // Secondary link: the API-created providers already have their
-    // fachbereich as the one primary specialization.
     for provider_id in [clinic_id, pharmacy_id, untyped_id] {
         sqlx::query(
             r#"INSERT INTO provider_specializations (provider_id, specialization_id, is_primary)
@@ -853,8 +848,6 @@ async fn provider_taxonomy_filter_ids_include_ancestors_of_all_assignments() {
     let clinic_leaf = taxonomy_leaf_id(&app, &bearer, CLINIC_LEAF_CODE).await;
     let pharmacy_leaf = taxonomy_leaf_id(&app, &bearer, PHARMACY_LEAF_CODE).await;
 
-    // Provider assigned to two leaves under DIFFERENT parents; clinic is primary,
-    // pharmacy is a non-primary assignment.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -874,9 +867,6 @@ async fn provider_taxonomy_filter_ids_include_ancestors_of_all_assignments() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let provider_id = body["id"].as_str().unwrap().to_string();
 
-    // Parent (category) of the NON-primary pharmacy leaf. Before the fix, taxonomy
-    // ancestors were emitted for the PRIMARY assignment only, so this id was missing
-    // and filtering by the pharmacy category dropped the provider from the list.
     let pharmacy_parent: Uuid =
         sqlx::query_scalar("SELECT parent_id FROM provider_taxonomy_nodes WHERE id = $1")
             .bind(Uuid::parse_str(&pharmacy_leaf).unwrap())
@@ -914,9 +904,6 @@ async fn provider_taxonomy_filter_ids_include_ancestors_of_all_assignments() {
         "ancestor {pharmacy_parent} of the NON-primary pharmacy assignment must be in taxonomy_filter_ids: {filter_ids:?}"
     );
 
-    // Invariant: the directly-assigned set (used for create/update round-trips) must
-    // stay exactly the two leaves — ancestors live only in taxonomy_filter_ids, so the
-    // provider edit form cannot accidentally persist ancestor categories as assignments.
     let assigned_ids: Vec<String> = detail["taxonomy_node_ids"]
         .as_array()
         .expect("taxonomy_node_ids array")

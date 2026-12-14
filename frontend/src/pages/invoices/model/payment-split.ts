@@ -1,9 +1,3 @@
-/**
- * Owner 2026-11-15: a payment that pays an advance only in part is split pro
- * rata over its VAT categories; staff may set the split by hand. The server
- * validates the same rules (sum = payment, no negative part, no part above
- * what its category has open).
- */
 import { formatMoneyLabel, moneyInputText, parseMoneyInput, roundCents, toCents } from "@/lib/money";
 
 import type { AdvanceCategory } from "./types";
@@ -21,22 +15,16 @@ export function categoryLabel(category: Pick<AdvanceCategory, "kind" | "vat_rate
   return de ? `GMED-Leistungen ${Number(category.vat_rate)} % USt.` : `Услуги GMED, НДС ${Number(category.vat_rate)} %`;
 }
 
-/** The categories with something still open. */
 export function openCategories(categories: AdvanceCategory[] | undefined) {
   return (categories ?? []).filter((category) => toCents(Number(category.open_gross)) > 0);
 }
 
-/**
- * Whether a payment of `amount` is a part payment that can be split: more
- * than one open category and less than what is open in total.
- */
 export function paymentSplitOffered(categories: AdvanceCategory[] | undefined, amount: number) {
   const open = openCategories(categories);
   const openTotal = open.reduce((sum, category) => sum + toCents(Number(category.open_gross)), 0);
   return open.length > 1 && toCents(amount) > 0 && toCents(amount) < openTotal;
 }
 
-/** Pro rata over the open amounts in integer cents (largest-remainder), strictly within [0, open_gross]. */
 export function proRataSplit(categories: AdvanceCategory[] | undefined, amount: number): PaymentSplitValues {
   const open = openCategories(categories);
   const values: PaymentSplitValues = {};
@@ -85,7 +73,6 @@ export function proRataSplit(categories: AdvanceCategory[] | undefined, amount: 
   return values;
 }
 
-/** The first problem of a split, as one short sentence; null when valid. */
 export function paymentSplitProblem(
   categories: AdvanceCategory[] | undefined,
   amount: number,
@@ -111,7 +98,6 @@ export function paymentSplitProblem(
   return null;
 }
 
-/** The request field `category_split`. */
 export function paymentSplitPayload(categories: AdvanceCategory[] | undefined, values: PaymentSplitValues) {
   return openCategories(categories).map((category) => ({
     kind: category.kind,
@@ -120,14 +106,8 @@ export function paymentSplitPayload(categories: AdvanceCategory[] | undefined, v
   }));
 }
 
-/** A VAT split staff set by hand on a recorded payment, as the server lists it. */
 export type PaymentCategorySplitPart = { kind: string; vat_rate: string; amount_gross: string };
 
-/**
- * Per-category open capacity when correcting one payment of an advance:
- * only the edited payment is reversed, so other active payments still keep
- * their category allocations (matching `checked_payment_category_split` on the server).
- */
 export function categoriesForPaymentCorrection(
   categories: readonly AdvanceCategory[],
   editedPayment: {
@@ -143,7 +123,6 @@ export function categoriesForPaymentCorrection(
     category_split?: readonly PaymentCategorySplitPart[] | null;
   }>,
 ): AdvanceCategory[] {
-  // When the edited payment carries an explicit split, add only its own parts back to open_gross.
   if (editedPayment.category_split?.length) {
     const editedByKey = new Map<string, number>();
     for (const part of editedPayment.category_split) {
@@ -166,8 +145,6 @@ export function categoriesForPaymentCorrection(
     });
   }
 
-  // Otherwise the edited payment was split pro rata: subtract every OTHER active payment
-  // (manual splits first, then pro-rata over the remaining pool) from category.gross.
   const otherPayments = (allPayments ?? []).filter(
     (item) => item.id !== editedPayment.id && item.transaction_type === "payment" && !item.is_reversed,
   );
@@ -224,7 +201,6 @@ export function categoriesForPaymentCorrection(
   });
 }
 
-/** The split of a recorded payment in one short line: «19 % 50,00 € · 0 % 150,00 €». */
 export function paymentSplitSummary(
   split: PaymentCategorySplitPart[] | null | undefined,
   lang: string,

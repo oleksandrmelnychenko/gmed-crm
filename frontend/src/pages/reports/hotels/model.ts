@@ -82,7 +82,6 @@ export function stayNights(stay: HotelStay): number | null {
 export function stayCost(stay: HotelStay) {
   const actual = moneyCents(stay.actual_cost);
   if (actual !== null) return { cents: actual, estimated: false };
-  // Cancellation costs require a recorded actual; a cancelled quote is not spend.
   const estimate = stay.status === "cancelled" ? null : moneyCents(stay.cost_estimate);
   return estimate === null ? null : { cents: estimate, estimated: true };
 }
@@ -146,7 +145,6 @@ export function summarizeBreakfast(rows: HotelStay[]) {
     if (mode !== "hotel_extra" && mode !== "self") continue;
     const amount = moneyCents(row.breakfast_total ?? null);
     if (amount === null) continue;
-    // Keep the original currency if a booking is subsequently changed to another currency.
     if (row.breakfast_currency !== row.currency) { otherCurrency++; continue; }
     if (mode === "hotel_extra") { hotelCost += amount; hotelPriced++; }
     else { selfCost += amount; selfPriced++; }
@@ -187,10 +185,6 @@ const MONTH_AXIS_NAMES = {
   de: ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"],
 } as const;
 
-/**
- * The month of a chart axis ("2026-02"): "фев 2026" / "Feb 2026". The
- * browser's short form read "февр. 26 г." (QA C2-16).
- */
 export function monthAxisLabel(month: string, lang: "de" | "ru") {
   const [year, monthNumber] = month.split("-");
   const name = MONTH_AXIS_NAMES[lang][Number(monthNumber) - 1];
@@ -206,7 +200,6 @@ export function rankingAxisTickLabel(name: string, compact: boolean) {
   return name.length > maxLength ? `${name.slice(0, maxLength - 1)}…` : name;
 }
 
-/** An amount in German notation for the CSV ("9.999.999,99"), as the screens show it (QA C-06). */
 export function csvAmount(value: bigint | string | null | undefined) {
   const cents = typeof value === "bigint" ? value : moneyCents(value ?? null);
   if (cents === null) return "";
@@ -216,7 +209,6 @@ export function csvAmount(value: bigint | string | null | undefined) {
   return `${negative ? "-" : ""}${whole},${String(abs % 100n).padStart(2, "0")}`;
 }
 
-/** A date of the CSV as DD.MM.YYYY; anything else stays as it came. */
 export function csvDate(value: string | null | undefined) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value ?? "";

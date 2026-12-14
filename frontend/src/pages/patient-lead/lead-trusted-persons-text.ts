@@ -153,7 +153,6 @@ export function trustedPersonsText(lang: string) {
   return texts[asLeadCabinetLang(lang) ?? "ru"];
 }
 
-/** Whose data the disclosure consent is about (mirrors `DisclosureSubject` on the server). */
 export type DisclosureSubject = "own" | "child" | "represented";
 
 export function disclosureSubject(request: { access_kind?: string | null; minor?: boolean | null }): DisclosureSubject {
@@ -168,13 +167,6 @@ type ChildCabinet = {
   representation?: { custody?: string | null; has_representative?: boolean | null } | null;
 };
 
-/**
- * "No" and the introduction of the disclosure by whose data it is and who decides (QA 2026-10-24/25):
- * a child's data go only to the parents ("wir als Eltern"), the parent with sole custody ("ich als allein
- * sorgeberechtigter Elternteil") or the guardian ("ich als Vormund") — never "only me myself"; a represented
- * adult's data go to that person and the representative, also when the adult answers in the own login
- * while somebody acts for them (Betreuer, power of attorney).
- */
 export function disclosureWording(text: TrustedPersonsText, request: ChildCabinet): { no: string; introduction: string } {
   const subject = disclosureSubject(request);
   if (subject === "represented") return { no: text.noRepresented, introduction: text.introductionRepresented };
@@ -189,7 +181,6 @@ export function disclosureWording(text: TrustedPersonsText, request: ChildCabine
     : { no: text.noParents, introduction: text.introductionParents };
 }
 
-// The phrase of the own text and its replacements; the server stores the same wording.
 const subjectPhrases = {
   de: {
     own: "über meine personenbezogenen Daten, einschließlich meiner Gesundheitsdaten,",
@@ -213,7 +204,6 @@ const subjectPhrases = {
   },
 } as const;
 
-/** The disclosure consent for whose data it is: a parent consents for the child's data, never "my data". */
 export function disclosureConsentText(lang: string, company: string, subject: DisclosureSubject): string {
   const key = asLeadCabinetLang(lang) ?? "ru";
   const own = texts[key].consent(company);

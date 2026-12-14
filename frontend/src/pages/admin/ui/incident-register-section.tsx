@@ -25,19 +25,13 @@ const STATUSES = ["open", "contained", "resolved", "closed"] as const;
 const RISKS = ["pending", "no_risk", "risk", "high_risk"] as const;
 
 function dateTime(value: string | null) {
-  // Stored as UTC instants; the register reads in German time, DD.MM.YYYY HH:mm.
   return value ? formatAppDateTime(value) || value : "—";
 }
 
-/** Catalog values are lower case for inline use; chips and options start upper case. */
 function sentence(text: string) {
   return text ? text.charAt(0).toLocaleUpperCase() + text.slice(1) : text;
 }
 
-/**
- * The server refusals of the register in the UI language (screens QA
- * 2026-11-12, E F14: closing without a reason showed English text).
- */
 export function incidentErrorText(cause: unknown, t: Translations): string {
   const message = cause instanceof Error ? cause.message : String(cause);
   if (message.startsWith("Record the authority notification")) return t.incident_error_authority_required;
@@ -52,16 +46,11 @@ function hoursLeft(deadline: string) {
   return Math.round((new Date(deadline).getTime() - Date.now()) / 3_600_000);
 }
 
-/**
- * Art. 33 DSGVO register. Staff report here; CEO and IT admin assess the risk
- * and record either the report to the authority or why none was needed.
- */
 export function IncidentRegisterSection({
   canManage,
   canView = false,
 }: {
   canManage: boolean;
-  /** Reads the register without deciding (CEO Assistant, QA 2026-10-12 B3-11). */
   canView?: boolean;
 }) {
   const showsRegister = canManage || canView;
@@ -120,8 +109,6 @@ export function IncidentRegisterSection({
         category: form.category,
         severity: form.severity,
         affected_subjects_count: form.affected === "" ? undefined : Number(form.affected),
-        // The 72-hour clock runs from when staff became aware (Art. 33 DSGVO),
-        // which can be earlier than the report; empty means "now".
         became_aware_at: berlinLocalInputToIso(form.awareAt) ?? undefined,
       });
       setNotice(`${l("incidents_reported")}: ${created.reference}`);
@@ -158,7 +145,6 @@ export function IncidentRegisterSection({
         no_notification_reason: decision.noNotificationReason,
         subjects_no_notification_reason: decision.subjectsReason,
         measures_taken: decision.measures,
-        // Only sent when a closed case is moved back to an open status.
         reopen_reason:
           incident.status === "closed" && decision.status !== "closed"
             ? decision.reopenReason.trim()
@@ -307,7 +293,6 @@ export function IncidentRegisterSection({
                         : ""}
                     </p>
                     {!canManage ? (
-                      // Read-only: the recorded decision, no form (QA B3-11).
                       <p className="text-xs text-muted-foreground" data-testid="incident-read-only-decision">
                         {l("incidents_field_risk")}: {sentence(l(`incidents_risk_${incident.risk_assessment}`))}
                         {incident.authority_reference

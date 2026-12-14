@@ -1,6 +1,5 @@
 import type { ClinicalNarrative } from "@/pages/patients/data/patient-clinical";
 
-/** Editing a previous episode's anamnesis must create a version for this episode. */
 export function narrativeForIntakeSave(narrative: ClinicalNarrative, caseId: string): ClinicalNarrative {
   if (narrative.case_id === caseId) return narrative;
   return {

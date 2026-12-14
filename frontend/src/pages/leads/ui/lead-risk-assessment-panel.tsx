@@ -169,7 +169,6 @@ function BlockRow({ block, requested, beforeSubmit = false, tx, representatives 
         <StatusChip className="border-violet-200 bg-violet-50 font-mono text-violet-700 dark:border-violet-900 dark:bg-violet-950/30 dark:text-violet-200">{block.key}</StatusChip>
         <span className="text-sm font-semibold text-foreground">{riskBlockLabel(block.key, tx)}</span>
         <StatusChip>{riskPartyLabel(block.party, tx)}</StatusChip>
-        {/* "запрошено · ждём ответ" or "ответ получен", never both. */}
         {requested && !block.answered ? <StatusChip tone="info">{tx("запрошено", "angefordert")}</StatusChip> : null}
         <StatusChip tone={block.answered ? "success" : "warning"}>
           {block.answered ? <Check /> : <Info />}{beforeSubmit
@@ -221,16 +220,6 @@ function DecisionLine({ decision, tx }: { decision: RiskDecision; tx: Tx }) {
   );
 }
 
-/**
- * "Оценка риска / Risikobewertung" in the documents step of the lead wizard:
- * level (1 green, 2 amber, 3 red, K.o.), points per subject, the triggers,
- * the follow-up blocks with who answers them, status, decisions and history.
- * Reviewers decide with a mandatory reason; every decision is effective at
- * once, level 3 included (four-eyes removed by the owner on 2026-10-25). A
- * proposal recorded before that can still be confirmed or withdrawn by any
- * reviewer. Before the assessment starts the live preview is shown. Read-only
- * for everybody else. Staff only: the lead and the payer never see any of this.
- */
 export function UncountedParentRow({
   parent,
   lang,
@@ -282,8 +271,6 @@ export function UncountedParentRow({
           {tx("Принято к сведению", "Zur Kenntnis genommen")}
         </Button>
       ) : (
-        // The patient is not created before it (server readiness, QA 2026-11-10, C-F4):
-        // who cannot confirm reads who does, and where.
         <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
           {tx(
             "Ждёт подтверждения CEO или Sales: до него пациента создать нельзя. CEO подтверждает здесь, Sales — в карточке лида («Обзор»).",
@@ -307,7 +294,6 @@ export function LeadRiskAssessmentPanel({
   controller: LeadRiskController;
   tx: Tx;
   disabled?: boolean;
-  /** When true, low-risk released assessments fold the detailed T1–T16 trigger table into a clean disclosure. */
   compactByDefault?: boolean;
 }) {
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -384,7 +370,6 @@ export function LeadRiskAssessmentPanel({
         "Die Freigabe hebt das Zurückhalten von Unterschriften, Qualifizierung und Konvertierung auf. Ein neuer Auslöser oder mehr Punkte heben sie wieder auf.",
       );
     }
-    // With a confirmed sanctions hit no permission can follow (QA 2026-10-12, round 3).
     return (assessment.sanctions_confirmed
       ? tx(
           "Отклонение ничего не отправляет пациенту. При подтверждённом совпадении с санкционным списком разрешение невозможно.",
@@ -509,9 +494,6 @@ export function LeadRiskAssessmentPanel({
         ) : null}
 
         {assessment.uncounted_parents.length > 0 ? (
-          // A parent who neither pays nor receives the invoices adds no
-          // trigger (owner 2026-11-02); the CEO or Sales confirms being aware
-          // of the listed country (owner decision 2026-11-10).
           <div className="space-y-2" data-testid="lead-risk-uncounted-parents">
             {assessment.uncounted_parents.map((parent) => (
               <UncountedParentRow

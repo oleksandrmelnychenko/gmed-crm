@@ -1,26 +1,9 @@
-//! Loads the [`Inputs`] of one lead in the caller's connection or transaction.
-//!
-//! The patient's and the third-party payer's countries come from
-//! [`lead_enhanced_check::load_subjects`] (the same values the enhanced check
-//! reads); the rest — answers, payer, orders, identity document, sanctions
-//! hits — from one query here.
-
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::Inputs;
 use crate::routes::lead_enhanced_check;
 
-/// Who a representative is for the release fingerprint
-/// ([`super::RepresentativeInputs`]): the name, the date of birth, the
-/// relation and a linked patient record of the trusted contact — another
-/// person in the slot is reviewed again. Nothing staff or the parent enter
-/// later counts: the ID-document data (`id_*`), the contract details of the
-/// `lead_representatives` row (created by that entry), birth place, e-mail,
-/// phone and address raise no trigger, so they must not void the release
-/// (QA 2026-10-25, R-4; owner rule: only a new or a higher trigger re-opens
-/// the review). Countries, an expired or unreadable document, a PEP or a
-/// sanctions answer fire their own triggers.
 pub(crate) fn risk_identity_material(contact: &serde_json::Value) -> serde_json::Value {
     const CONTACT: [&str; 5] = [
         "name",
@@ -42,7 +25,6 @@ pub(crate) fn risk_identity_material(contact: &serde_json::Value) -> serde_json:
     )
 }
 
-/// Payer identity of an order: who it names (not the patient).
 const ORDER_PAYER_SQL: &str = r#"COALESCE(
     'patient:' || o.payer_patient_id::text,
     'relation:' || o.payer_patient_relation_id::text,
@@ -50,12 +32,6 @@ const ORDER_PAYER_SQL: &str = r#"COALESCE(
     'name:' || lower(NULLIF(btrim(o.payer_contact_name), ''))
 )"#;
 
-/// A hit on a minor's parent who pays now: the parameter (`$n`, a `uuid[]`)
-/// holds the paying parents of [`current_roles`]. Never the role noted in the
-/// hit's snapshot: a decided hit keeps the snapshot it was screened with, and
-/// a parent who stopped paying no longer counts (QA 2026-11-03, B-1).
-///
-/// [`current_roles`]: crate::routes::lead_parent_billing_role::current_roles
 macro_rules! guardian_pays_sql {
     ($param:literal) => {
         concat!(
@@ -67,8 +43,6 @@ macro_rules! guardian_pays_sql {
 }
 pub(crate) use guardian_pays_sql;
 
-/// A hit on a minor's parent who receives the invoices now (owner
-/// 2026-11-02); the parameter holds the receiving parents.
 macro_rules! guardian_receives_sql {
     ($param:literal) => {
         concat!(
@@ -80,30 +54,6 @@ macro_rules! guardian_receives_sql {
 }
 pub(crate) use guardian_receives_sql;
 
-/// A sanctions hit (`h`) on the payer's side: the third-party payer and the
-/// people behind it, the bank the payer pays through, the third-party
-/// invoice recipient who does not pay (owner decisions 2026-10-11: the
-/// recipient is a third party on the money side) and a free-text payer
-/// contact staff named on one of the lead's orders (`payer_contact`,
-/// 2026-10-12), and a minor's parent who pays, screened once as the guardian
-/// with the payer role noted (2026-10-19,
-/// [`crate::sanctions::screening::PAYING_REPRESENTATIVE_NOTE`]) or receives
-/// the invoices ([`GUARDIAN_RECEIVES_SQL`], owner 2026-11-02). The patient,
-/// an adult's representative or Betreuer and the bank the patient pays
-/// through are the patient's side (T16); a minor's parent with neither role is
-/// screened only and raises no trigger ([`MINOR_GUARDIAN_SQL`], owner
-/// 2026-11-02: «скрінити як мінімум на санкції»).
-///
-/// Only a CONFIRMED hit counts (owner decision 2026-10-07, QA 2026-10-11
-/// A-15/A-21/A-33): "under sanctions" means a match the CEO confirmed —
-/// except a minor's parent who pays or receives the invoices, whose open hit
-/// counts at once (owner 2026-11-04: the full check starts, the CEO decides
-/// after it). Any other open, undecided hit is the internal hold `sanctions_review_pending` of
-/// [`crate::sanctions::gate`] only — it never raises the risk level, so it
-/// never opens a follow-up block, the enhanced check or the payer's proof of
-/// funds, and nothing the lead, the payer or the recipient sees changes.
-///
-/// Binds the paying parents as `$2` and the receiving ones as `$3`.
 const PAYER_SIDE_HIT_SQL: &str = concat!(
     "(h.subject_kind IN ('lead_payer', 'lead_recipient', 'payer_contact') \
      OR (h.subject_kind = 'lead_bank' AND h.subject_ref = 'payer-bank') OR ",
@@ -116,22 +66,14 @@ const PAYER_SIDE_HIT_SQL: &str = concat!(
 const GUARDIAN_PAYS_SQL: &str = guardian_pays_sql!("$2");
 const GUARDIAN_RECEIVES_SQL: &str = guardian_receives_sql!("$3");
 
-/// A hit on a minor's parent or guardian (not an adult's representative or
-/// Betreuer, whose `relation` is the cabinet role).
 pub(crate) const MINOR_GUARDIAN_SQL: &str = "(h.subject_kind = 'lead_guardian' \
      AND COALESCE(h.subject_snapshot->>'relation', '') \
          NOT IN ('authorised_representative', 'legal_guardian'))";
 
-/// The inputs of a lead for the stored assessment; `None` when the lead does
-/// not exist. The payer's statement counts only once sent (owner decision
-/// 2026-10-25 «Рахувати лише відправлене»): an unsent draft is pending
-/// ([`Inputs::pending_unsent`]).
 pub async fn load(conn: &mut PgConnection, lead_id: Uuid) -> Result<Option<Inputs>, sqlx::Error> {
     load_inner(conn, lead_id, false).await
 }
 
-/// A minor's parent on file who neither pays nor receives the invoices, so
-/// [`load`] leaves the parent out of the risk triggers (owner 2026-11-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UncountedParent {
     pub id: Uuid,
@@ -140,8 +82,6 @@ pub struct UncountedParent {
     pub residences: Vec<String>,
 }
 
-/// The parents [`load`] does not count (a child's representative in a slot
-/// without a billing role). Empty without parents' billing roles (an adult).
 pub async fn uncounted_parents(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -177,9 +117,6 @@ pub async fn uncounted_parents(
         .collect())
 }
 
-/// [`load`] with the payer's unsent draft as if it were sent: the payer
-/// form's own preview ([`super::store::payer_form_preview`]), never stored.
-/// The cabinet's unsent answers stay pending.
 pub async fn load_with_payer_draft(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -200,11 +137,6 @@ async fn load_inner(
     let Some(subjects) = subjects else {
         return Ok(None);
     };
-    // A minor's parent or guardian counts for the risk triggers (countries,
-    // PEP and sanctions answers, block R, a confirmed sanctions hit) only
-    // while it receives the invoices or pays (owner 2026-11-02); every one
-    // stays screened against the sanctions lists. An adult's representative
-    // and Betreuer count as before (`None`).
     let roles = crate::routes::lead_parent_billing_role::current_roles(conn, lead_id).await?;
     let (paying, receiving) = roles
         .as_ref()
@@ -328,9 +260,6 @@ async fn load_inner(
         .await?
         .unwrap_or_default();
     let canonical = crate::services::lead_guardian_identity::load(conn, lead_id).await?;
-    // The parent who pays answers PEP and sanctions in the payer questionnaire:
-    // once sent, those answers are that parent's, like block R (one level for
-    // the lead, parents count; QA 2026-10-30).
     let paying_parent = if flag("statement_draft") {
         None
     } else {
@@ -342,11 +271,6 @@ async fn load_inner(
                 .filter(|payer| payer.is_representative()),
         )
     };
-    // A minor's parent counts by its role and only while it represents the
-    // child: after a switch to sole custody the other parent is on file
-    // without a place in the form and no longer the paying representative
-    // (`payer_same_person`), nor its countries the payer's (the enhanced
-    // check reads the same roles, QA 2026-11-03, R-F1).
     let representatives = active.representation.representatives.iter()
         .filter(|person| person.slot.is_some())
         .filter(|person| roles.as_ref().is_none_or(|roles| roles.holds_a_role(person.id)))
@@ -379,8 +303,6 @@ async fn load_inner(
                 legacy_identity_fingerprint: hex::encode(Sha256::digest(legacy.to_string().as_bytes())),
             }
         }).collect();
-    // The payer link's statement counts once sent (submit), also its PEP and
-    // sanctions answers; the preview of the payer form counts the draft.
     let statement_draft = third_party && flag("statement_draft");
     let statement_counts = payer_draft || !statement_draft;
     let mut inputs = Inputs {
@@ -419,28 +341,14 @@ async fn load_inner(
         patient_sanctions_links: flag("sanctions_links"),
         payer_sanctions_links: third_party && statement_counts && flag("statement_sanctions_links"),
         patient_hit: flag("patient_hit"),
-        // A hit of the invoice recipient is the payer's side even while the
-        // patient pays: the recipient is a third party on the money side.
-        // A paying parent or a payer changed since: a confirmed hit counts all the same.
         payer_hit: flag("payer_hit") || flag("recipient_hit"),
         recipient_hit_only: flag("recipient_hit") && !flag("payer_hit"),
-        // A confirmation is final: its T16 stays even when the subject no
-        // longer fires (e.g. the patient took over the payment).
         confirmed_hit_patient: flag("patient_hit"),
         confirmed_hit_payer: flag("payer_hit_confirmed") || flag("recipient_hit_confirmed"),
         today: Some(today),
         pending_unsent: Vec::new(),
     };
     inputs.pending_unsent = pending_cabinet(conn, lead_id, &row, &active, &inputs).await?;
-    // The payer triggers the link's unsent draft answers (owner decision
-    // 2026-10-25 «Рахувати лише відправлене»): T6 (the payer's citizenship,
-    // residence or seat), T14 (PEP), T15 (sanctions links) and — extended
-    // 2026-10-26 — the payment route's T8 / T9 wait for the submit like the cabinet's unsent sections — the stored state stays as
-    // after the last submit: a draft "yes" fires nothing, a draft "no"
-    // withdraws nothing, and a "yes" corrected before the submit leaves no
-    // trace. Only what the draft answers waits (a statement emptied for a new
-    // payer holds nothing back). The payer form asks by the draft
-    // ([`load_with_payer_draft`]).
     if !statement_counts {
         let answered = |column: &str| {
             row.try_get::<Option<bool>, _>(column)
@@ -455,8 +363,6 @@ async fn load_inner(
         if answered("statement_sanctions_links") {
             pending.push("T15");
         }
-        // T6 also reads the declaration staff keep: only while that alone
-        // does not fire it does the draft's country wait for the submit.
         if flag("statement_countries") {
             let config = super::store::load_config(conn).await?;
             if !super::evaluate(&inputs, &config)
@@ -466,12 +372,6 @@ async fn load_inner(
                 pending.push("T6");
             }
         }
-        // The payment route of section 8 (extended 2026-10-26): kept on the
-        // declaration as the payer types it, it waits too while the stored
-        // route is still the one the link wrote — a route staff changed
-        // afterwards is staff's and counts at once. T9 reads the route alone;
-        // T8 also reads the orders' payers staff keep, so it waits only while
-        // those alone do not fire it.
         if let Some(marker) = text("statement_route_marker")
             && let Some(declaration) =
                 crate::routes::lead_payer::load_declaration(conn, lead_id).await?
@@ -495,35 +395,6 @@ use super::{
     SUBJECT_PATIENT as PATIENT, SUBJECT_PAYER as PAYER, SUBJECT_REPRESENTATIVE as REPRESENTATIVE,
 };
 
-/// The triggers whose cabinet answers wait for the person's send (owner
-/// decision 2026-10-25 «Рахувати лише відправлене», [`Inputs::pending_unsent`]).
-///
-/// A cabinet write leaves a marker in `leads.portal_field_updates` (when,
-/// and for most sections a digest of the value). A section is unsent while
-/// its marker is later than the last send — the request's submit or the
-/// follow-up's (the cabinet shows the follow-up blocks a change brings at
-/// once, so their send carries the change too, `cabinet::follow_up_json`).
-/// Where the marker carries the value's digest, a later change by staff
-/// makes the value staff's own and counts at once; the statements (PEP,
-/// sanctions links, former citizenships, habitual residence) are written by
-/// the cabinet only. The representatives' answers count at once again once
-/// staff saved a representative after them.
-///
-/// The sources and what they feed:
-/// * statements / extra step → T14, T15, T2, T3 of the patient;
-/// * citizenships → T1, T3; residence (`country`) → T2 of the patient;
-/// * who pays → T4–T7 and T8, T9; payment route (block C) → T8, T9;
-/// * representation and a representative's questions (block R) → T1, T2,
-///   T14, T15 of the representative.
-///
-/// T12, T13 and T16 are never pending: T12 and T13 are withdrawn as soon as
-/// they no longer fire, T16 is a confirmed hit. The payer link's unsent
-/// draft is added by [`load`] itself (the statement's `submitted_at`).
-///
-/// Staff filling in the client's form wait for «Отправить за клиента» like
-/// the client (owner 2026-11-30, QA C-1) while that send can still come
-/// ([`staff_answers_wait`]); otherwise their entries count at once (owner
-/// 2026-10-29).
 async fn pending_cabinet(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -542,11 +413,6 @@ async fn pending_cabinet(
     let after = |at: Option<DateTime<Utc>>, sent_at: Option<DateTime<Utc>>| {
         at.is_some_and(|at| sent_at.is_none_or(|sent_at| at > sent_at))
     };
-    // A paying parent's payment route saved after the send goes to GMED with
-    // its save (owner 2026-10-26): never pending.
-    // Staff's own entries in the client's form count at once (owner
-    // 2026-10-29) unless a send for the client can still come (owner
-    // 2026-11-30): then they wait like the client's changes.
     let staff_marker = |marker: &serde_json::Value| {
         marker.get("kind").and_then(serde_json::Value::as_str) == Some("staff")
     };
@@ -619,7 +485,6 @@ async fn pending_cabinet(
     let staff_saved_representative: Option<DateTime<Utc>> =
         row.try_get("representatives_staff_at").ok().flatten();
     let questions_at = marker_time(markers.get("representative_questions"));
-    // Staff's save of the row in the client's form is that same write.
     let questions_by_waiting_staff = staff_waits
         && markers
             .get("representative_questions")
@@ -642,14 +507,6 @@ async fn pending_cabinet(
     Ok(pending)
 }
 
-/// Whether staff's answers in the client's form wait for a send for the
-/// client (owner 2026-11-30, QA C-1): before the request is sent while the
-/// client fills it in (`step1_fill_mode = patient`: the send precedes the
-/// Patientenformular), and after it while the cabinet's follow-up asks — a
-/// running assessment, not decided, with a cabinet block open. Otherwise no
-/// send can come (staff fill in the form themselves and the form is made
-/// without one, or nothing is asked any more), so staff's entry counts at
-/// once as in the wizard.
 async fn staff_answers_wait(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -699,9 +556,6 @@ mod tests {
     use super::risk_identity_material;
     use serde_json::json;
 
-    /// QA 2026-10-25, R-4: the parent's passport, contact and address
-    /// entered after the CEO release change nothing the release fingerprint
-    /// reads; another person in the slot does.
     #[test]
     fn only_who_the_representative_is_counts_for_the_release() {
         let contact = json!({
@@ -715,7 +569,6 @@ mod tests {
         reached["email"] = json!("olga.k@example.test");
         reached["phone"] = json!("+49 30 2");
         reached["address"] = json!("Nebenstr. 2");
-        // A country fires its own trigger (T1 / T2).
         reached["citizenships"] = json!(["IR", "SY"]);
         assert_eq!(risk_identity_material(&reached), before);
         let mut other_person = contact.clone();

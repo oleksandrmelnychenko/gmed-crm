@@ -1,28 +1,17 @@
 import { apiFetch } from "@/lib/api";
 
-/**
- * The payer's own link (contract phase 3a): a one-time link without an
- * account that GMED sends to a third-party payer, and the payer's answers
- * (the questionnaire). Staff read the state and the answers, send, resend and
- * revoke the link and enter the expected total amount.
- */
-
-/** Languages of the invitation e-mail and of the payer page (no Ukrainian: owner 2026-12-09, QA T9-15). */
 export const PAYER_LINK_LANGUAGES = ["de", "en", "ru"] as const;
 
 export type PayerLinkLanguage = (typeof PAYER_LINK_LANGUAGES)[number];
 
-/** `link` for a third party; `cabinet` for a paying parent with a cabinet login (asked there). */
 export type PayerLinkMode = "link" | "cabinet";
 
-/** Why the link cannot be sent now (contract D3). */
 export const PAYER_LINK_BLOCKED_REASONS = [
   "request_not_submitted",
   "no_third_party",
   "contact_consent_missing",
   "payer_email_missing",
   "payer_has_cabinet_login",
-  // A minor's parent pays as the contracting party: never a payer's link (2026-10-19).
   "payer_is_representative",
   "lead_converted",
 ] as const;
@@ -33,7 +22,6 @@ export const PAYER_LINK_STATUSES = ["prepared", "sent", "opened", "verified", "s
 
 export type PayerLinkStatus = (typeof PAYER_LINK_STATUSES)[number];
 
-/** Why a link was revoked: resent, by staff, another payer or e-mail, the lead converted, the e-mail failed. */
 export const PAYER_LINK_REVOKE_REASONS = [
   "resent",
   "staff_revoked",
@@ -43,7 +31,6 @@ export const PAYER_LINK_REVOKE_REASONS = [
   "email_failed",
 ] as const;
 
-/** The newest link of the lead, revoked or not. */
 export type PayerLinkInfo = {
   id?: string | null;
   created_at?: string | null;
@@ -57,24 +44,18 @@ export type PayerLinkInfo = {
   verified_at: string | null;
   revoked_at: string | null;
   revoked_reason: string | null;
-  /** How the last e-mail of the link went out (invitation or code). */
   last_email_status: "sent" | "failed" | null;
-  /** The newest invitation and code e-mail with their delivery (2026-10-24). */
   emails: PayerLinkEmail[];
-  /** Codes the CEO issued by hand, newest first (2026-11-16); never the code itself. */
   manual_codes?: PayerLinkManualCode[];
-  /** The server's answer to "may this login issue a code by hand now" (CEO, active link). */
   can_issue_manual_code?: boolean;
 };
 
-/** One code the CEO issued by hand: who and when, never the code. */
 export type PayerLinkManualCode = {
   issued_at: string;
   expires_at: string | null;
   issued_by_name: string | null;
 };
 
-/** The code just issued by hand: shown once, kept only in component memory. */
 export type PayerLinkIssuedCode = {
   code: string;
   expires_at: string;
@@ -94,7 +75,6 @@ export const PAYER_LINK_DELIVERY_STATUSES = [
 ] as const;
 export type PayerLinkDeliveryStatus = (typeof PAYER_LINK_DELIVERY_STATUSES)[number];
 
-/** One e-mail of the link: whether the mail provider took it and what it reported later. */
 export type PayerLinkEmail = {
   kind: "invitation" | "code";
   status: "sent" | "failed";
@@ -103,13 +83,11 @@ export type PayerLinkEmail = {
   delivery_updated_at: string | null;
 };
 
-/** A beneficial owner of a company payer (share in percent as a decimal string). */
 export type PayerBeneficialOwner = {
   first_name: string | null;
   last_name: string | null;
   date_of_birth: string | null;
   birth_place: string | null;
-  /** ISO codes (client decision 2026-11-02: several may be entered). */
   citizenships?: string[];
   address_supplement?: string | null;
   street: string | null;
@@ -119,7 +97,6 @@ export type PayerBeneficialOwner = {
   share_percent: string | null;
 };
 
-/** The payer's answers (contract 2.3): effective values, the keys of the other payer type null. */
 export type PayerQuestionnaireAnswers = {
   salutation: string | null;
   first_name: string | null;
@@ -152,7 +129,6 @@ export type PayerQuestionnaireAnswers = {
   representative_first_name: string | null;
   representative_last_name: string | null;
   representative_role: string | null;
-  /** ISO codes of the signing representative (client decision 2026-11-02). */
   representative_citizenships?: string[];
   beneficial_owners: PayerBeneficialOwner[];
   beneficial_owners_none: boolean | null;
@@ -172,7 +148,6 @@ export type PayerQuestionnaireAnswers = {
   sanctions_links_details: string | null;
 };
 
-/** An upload of the payer (identity document or proof of the source of funds). */
 export type PayerQuestionnaireDocument = {
   id: string;
   file_name: string;
@@ -181,11 +156,9 @@ export type PayerQuestionnaireDocument = {
   uploaded_at: string | null;
   reviewed: boolean;
   can_delete: boolean;
-  /** An organisation's register extract, no scan of an ID (absent on an older server). */
   register_extract?: boolean;
 };
 
-/** Section 8 of the form as the payer answers it. */
 export type PayerPaymentRoute = {
   payment_method: string | null;
   payment_method_details: string | null;
@@ -194,20 +167,14 @@ export type PayerPaymentRoute = {
   bank_name: string | null;
   via_third_party: boolean | null;
   via_third_party_details: string | null;
-  /** False in the cabinet variant: phase 2 asks the paying parent there. */
   asked: boolean;
 };
 
-/** The questionnaire as staff read it (contract 3.5 plus the staff keys of 4.2). */
 export type StaffPayerQuestionnaire = {
   patient_name: string | null;
-  /** `link` (answered through the link) or `cabinet` (the paying parent). */
   source: string | null;
-  /** `person`, `company`, `organisation` or `insurance`. */
   payer_type: string;
-  /** `draft` or `submitted`. */
   state: string | null;
-  /** Staff entered the answers from the signed paper form (owner 2026-10-30). */
   entered_by_staff?: boolean;
   email: string | null;
   email_confirmed_at: string | null;
@@ -222,14 +189,11 @@ export type StaffPayerQuestionnaire = {
   identity_documents: PayerQuestionnaireDocument[];
   funds_proof_documents: PayerQuestionnaireDocument[];
   funds_proof_required: boolean;
-  /** An organisation's register extract is on file: it stands for the representative's ID (owner 2026-10-30). */
   register_extract_on_file?: boolean;
   missing_for_submit: string[];
   declared_correct_at: string | null;
   submitted_at: string | null;
-  /** 1 or 2 (2: the enhanced check is required); null on a server that does not send it. */
   check_level: number | null;
-  /** The keys of the enhanced check (owner rule 2026-10-07), see `enhancedCheckReasonLabel`. */
   check_reasons: string[];
   updated_at: string | null;
   adopted_at: string | null;
@@ -237,22 +201,12 @@ export type StaffPayerQuestionnaire = {
 
 export type PayerLinkRiskHold = "review" | "rejected";
 
-/** Why a previous payer's statement was superseded: another payer, or the same payer at another e-mail address. */
 export type PayerPreviousQuestionnaireReason = "payer_changed" | "email_changed";
 
-/**
- * The sent questionnaire of a previous payer (QA 2026-10-25, map item 95):
- * archived when staff changed the payer or its address, named here with dates
- * only — its answers stay in the archive. `document_id` is the archived copy
- * of that payer's identity document ("Früherer Zahler – …"), if one was
- * uploaded.
- */
 export type PayerPreviousQuestionnaire = {
   statement_id: string;
   payer_name: string | null;
-  /** `third_party` or `representative`: the declaration's payer kind. */
   payer_kind: string | null;
-  /** `person`, `company`, `organisation` or `insurance`. */
   payer_type: string | null;
   submitted_at: string | null;
   archived_at: string | null;
@@ -260,49 +214,36 @@ export type PayerPreviousQuestionnaire = {
   document_id: string | null;
 };
 
-/** `GET /leads/{id}/payer-link`. */
 export type LeadPayerLinkState = {
   mode: PayerLinkMode | null;
   can_send: boolean;
   can_prepare?: boolean;
   blocked_reason: string | null;
-  /**
-   * The risk assessment holds the link: `review` at level 3 until a decision
-   * or a request of block D, `rejected` after a reject; null (or absent on an
-   * older server) while it may go out.
-   */
   risk_hold?: PayerLinkRiskHold | null;
-  /** E-mail sending (eusend) is set up. */
   mail_available: boolean;
   link: PayerLinkInfo | null;
   questionnaire: StaffPayerQuestionnaire | null;
-  /** The sent statements of previous payers, newest first; empty on an older server. */
   previous_questionnaires: PayerPreviousQuestionnaire[];
 };
 
-/** The body of "send" and "resend": the language of the e-mail and the page, and whether a submitted questionnaire is reopened. */
 export type PayerLinkSendInput = { language: PayerLinkLanguage; reopen: boolean; token?: string };
 
 const base = (leadId: string) => `/leads/${encodeURIComponent(leadId)}/payer-link`;
 
-/** The state of the payer link; null when the answer is not one (an older backend behind a catch-all). */
 export async function fetchLeadPayerLink(leadId: string): Promise<LeadPayerLinkState | null> {
   return normalizeLeadPayerLinkState(await apiFetch<unknown>(base(leadId), { forceFresh: true }));
 }
 
-/** Sends the link, or a new one in place of the active link. */
 export async function sendLeadPayerLink(leadId: string, input: PayerLinkSendInput): Promise<LeadPayerLinkState | null> {
   return normalizeLeadPayerLinkState(
     await apiFetch<unknown>(base(leadId), { method: "POST", body: JSON.stringify(input) }),
   );
 }
 
-/** Revokes the active link; the answers stay. */
 export async function revokeLeadPayerLink(leadId: string): Promise<LeadPayerLinkState | null> {
   return normalizeLeadPayerLinkState(await apiFetch<unknown>(`${base(leadId)}/revoke`, { method: "POST" }));
 }
 
-/** The CEO issues the link's code by hand (2026-11-16); the answer carries it once. */
 export async function issueLeadPayerLinkManualCode(leadId: string): Promise<PayerLinkIssuedCode> {
   const raw = asRecord(await apiFetch<unknown>(`${base(leadId)}/manual-code`, { method: "POST" }));
   const code = typeof raw?.code === "string" && /^\d{6}$/.test(raw.code) ? raw.code : null;
@@ -320,7 +261,6 @@ const answerOrNull = (value: unknown) => (typeof value === "boolean" ? value : n
 const stringList = (value: unknown) =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "") : [];
 
-/** A decimal as the server sends it: a string, or a number from an older or other serializer. */
 function decimalOrNull(value: unknown): string | null {
   if (typeof value === "number" && Number.isFinite(value)) return value.toFixed(2);
   return textOrNull(value);
@@ -438,7 +378,6 @@ const TEXT_ANSWER_KEYS = [
   "sanctions_links_details",
 ] as const satisfies readonly (keyof PayerQuestionnaireAnswers)[];
 
-/** The answers with every key present; an absent object reads as "nothing answered". */
 export function normalizePayerAnswers(value: unknown): PayerQuestionnaireAnswers {
   const raw = asRecord(value) ?? {};
   const text = Object.fromEntries(TEXT_ANSWER_KEYS.map((key) => [key, textOrNull(raw[key])])) as Pick<
@@ -499,7 +438,6 @@ function normalizePaymentRoute(value: unknown): PayerPaymentRoute | null {
   };
 }
 
-/** The staff view of the questionnaire; null when the server sent none. */
 export function normalizeStaffPayerQuestionnaire(value: unknown): StaffPayerQuestionnaire | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -535,10 +473,6 @@ export function normalizeStaffPayerQuestionnaire(value: unknown): StaffPayerQues
   };
 }
 
-/**
- * The state with every key present; null for anything that is not one (an
- * older backend, or a proxy reply), so the panel stays away.
- */
 export function normalizeLeadPayerLinkState(value: unknown): LeadPayerLinkState | null {
   const raw = asRecord(value);
   if (!raw || typeof raw.can_send !== "boolean") return null;
@@ -555,7 +489,6 @@ export function normalizeLeadPayerLinkState(value: unknown): LeadPayerLinkState 
   };
 }
 
-/** The previous payers' statements as the server lists them (newest first); none on an older server. */
 export function normalizePreviousQuestionnaires(value: unknown): PayerPreviousQuestionnaire[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -578,7 +511,6 @@ export function normalizePreviousQuestionnaires(value: unknown): PayerPreviousQu
   });
 }
 
-/** Kept only in component memory; never stored in query caches or browser storage. */
 export type PayerLinkShare = {
   id: string;
   token: string;

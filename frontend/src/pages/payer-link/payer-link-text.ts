@@ -1,6 +1,6 @@
 import { CITIZENSHIP_FIELD_LABELS } from "@/lib/citizenship-field-label";
 import type { PaymentMethod } from "@/pages/patient-lead/lead-request-api";
-import { asLeadCabinetLang, type LeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
+import { asLeadCabinetLang, type LeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 
 import type { PayerType } from "./payer-link-api";
 import {
@@ -20,14 +20,8 @@ import {
   type Salutation,
 } from "./payer-link-model";
 
-/**
- * Texts of the payer's own link in DE, EN, UA and RU (contract phase 3a,
- * 5.1): formal address, the terms of the lead cabinet, nothing medical.
- */
-
 export type PayerLabelField = PayerField | "email";
 
-/** Fields that ask about persons: an organisation reads them about its representatives and beneficial owners. */
 export type OrganisationQuestionField =
   | "pep_self"
   | "pep_self_details"
@@ -35,7 +29,6 @@ export type OrganisationQuestionField =
   | "sanctions_links"
   | "payment_method";
 
-/** Keys of `missing_for_submit` that are no form field, or that read differently in the list. */
 type MissingLabelKey =
   | "privacy_ack"
   | "id_document_upload"
@@ -69,7 +62,6 @@ export type PayerLinkText = {
   sessionExpired: string;
   privacyFirst: string;
   alreadySubmitted: string;
-  /** `organisation`: a company, organisation or insurer pays — "your organisation", as the invitation (QA 2026-10-11 A-36a). */
   namedYou: (patient: string, organisation?: boolean) => string;
   codeWillBeSent: (email: string) => string;
   codeSentTo: (email: string) => string;
@@ -81,18 +73,15 @@ export type PayerLinkText = {
   confirmCode: string;
   confirming: string;
   resendCode: string;
-  /** Shows the code field at once (a code given by phone, fix-86); the server decides whether it is valid. */
   haveCode: string;
   resendIn: (seconds: number) => string;
   codeFormat: string;
   codeInvalid: (attemptsLeft: number | null) => string;
   codeExpired: string;
-  /** The code was used up by wrong entries (422 `code_expired` with `reason: "too_many_attempts"`). */
   codeTooManyAttempts: string;
   codeRateLimited: (seconds: number | null) => string;
   stepOf: (index: number, total: number) => string;
   steps: Record<PayerStep, string>;
-  /** Step "funds" while the source of funds is not asked (only by a trigger, 2026-10-19): relationship and occupation. */
   fundsStepWithoutFunds: string;
   organisationSteps: { details: string; identity: string };
   next: string;
@@ -102,12 +91,9 @@ export type PayerLinkText = {
   notSaved: string;
   choose: string;
   invalidField: string;
-  /** A phone with fewer than six digits or other characters than + ( ) - / and spaces. */
   invalidPhone: string;
-  /** A hint, never a refusal (owner 2026-10-22): the typed VAT id does not look like one. */
   vatIdHint: string;
   idDocumentExpired: string;
-  /** Refusals of the identity document rules, by the server's code (owner 2026-10-22). */
   idDocumentRules: Record<string, string>;
   privacyNotice: (patient: string, organisation?: boolean) => readonly string[];
   privacyLink: string;
@@ -120,29 +106,22 @@ export type PayerLinkText = {
   representative: string;
   seatLabel: (label: string) => string;
   representativeLabel: (label: string) => string;
-  /** The short field name in the summary, where the input hint «if several, list all» does not belong (QA round 14). */
   citizenshipsShort: string;
   citizenshipsPlaceholder: string;
   salutations: Record<Salutation, string>;
   organisationName: Record<OrganisationType, string>;
   fields: Record<PayerLabelField, string>;
-  /**
-   * The same questions for a company, organisation or insurer: they are about
-   * the persons who represent it or own it, not about the one who types.
-   */
   organisationFields: Record<OrganisationQuestionField, string>;
   missing: Record<MissingLabelKey, string>;
   legalTopics: Record<LegalQuestion, string>;
   identityExtractOnFile: string;
   identityExtractLabel: string;
   identityExtractOnFileShort: string;
-  /** An organisation may upload its register extract instead of the representative's ID (owner 2026-11-10). */
   identityExtractUpload: string;
   identityExtractUploadButton: string;
   idDocumentTypes: Record<IdDocumentType, string>;
   identityFiles: string;
   identityUploadButton: string;
-  /** «Read the data from the scan»: the proposal of the machine readable zone. */
   recognition: {
     run: string;
     again: string;
@@ -163,7 +142,6 @@ export type PayerLinkText = {
   removeDocument: string;
   documentReviewed: string;
   fileTooLarge: (name: string) => string;
-  /** A file of 0 bytes: refused on the page, before any upload (QA 2026-11-10). */
   fileEmpty: (name: string) => string;
   tooManyDocuments: string;
   duplicateDocument: (name: string) => string;
@@ -180,13 +158,11 @@ export type PayerLinkText = {
   removeOwner: string;
   ownerIncomplete: string;
   ownerShare: string;
-  /** A share of 25 % or less: only persons above 25 % are named (owner 2026-11-10). */
   ownerShareLow: string;
   ownersTotal: string;
   noOwners: string;
   ownersLimit: string;
   relationshipKinds: Record<RelationshipKind, string>;
-  /** The list of a company, organisation or insurer (QA 2026-10-11 A-36c). */
   organisationRelationshipKinds: Record<"employer" | "business_partner" | "other", string>;
   fundsSources: Record<FundsSource, string>;
   fundsProof: string;
@@ -194,7 +170,6 @@ export type PayerLinkText = {
   fundsProofHint: string;
   fundsProofButton: string;
   paymentMethods: Record<PaymentMethod, string>;
-  /** Whom an organisation's declarations concern; a private person gets no intro (QA 2026-10-10). */
   declarationsIntroOrganisation: string;
   yesNo: { yes: string; no: string };
   missingTitle: string;
@@ -210,11 +185,6 @@ export type PayerLinkText = {
   thanksBody: string;
   submittedAt: (dateTime: string) => string;
   viewSubmitted: string;
-  /**
-   * The documents for the payer's signature (phase 3b, 6.3): sent through
-   * Skribble, or signed and back at GMED. `date` is "DD.MM.YYYY", or "" when
-   * the server does not say when.
-   */
   signatureSent: (date: string) => string;
   signatureSigned: (date: string) => string;
   summaryTitle: string;
@@ -308,13 +278,10 @@ const de: PayerLinkText = {
     id_valid_until_before_issue: "„Gültig bis“ muss nach dem Ausstellungsdatum liegen.",
   },
   privacyNotice: (patient, organisation) => [
-    // Art. 14: where the data come from. "Named you as the payer" stands in the header already (labels audit 2026-10-26, B14).
     organisation
       ? `Name und Kontaktdaten Ihrer Organisation haben wir von ${patient} erhalten.`
       : `Ihren Namen und Ihre Kontaktdaten haben wir von ${patient} erhalten.`,
-    // lawyer review pending (2026-10-22)
     "Verantwortlich für die Verarbeitung Ihrer Daten ist GMED. Wir verarbeiten Ihre Angaben, um die Kostenübernahme zu klären, um Rechnungen zu stellen und um Ihre Identität und die Herkunft der Zahlung zu prüfen; diese Prüfung nimmt GMED freiwillig nach ihren eigenen Compliance-Regeln vor. Rechtsgrundlage ist Art. 6 Abs. 1 lit. b und f DSGVO.",
-    // lawyer review pending (2026-10-22)
     "Wir speichern die Angaben nach den Regeln von GMED fünf Jahre nach dem Ende der Geschäftsbeziehung. Sie haben das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung und Widerspruch sowie das Recht, sich bei einer Datenschutz-Aufsichtsbehörde zu beschweren.",
   ],
   privacyLink: "Vollständige Datenschutzhinweise",
@@ -527,7 +494,6 @@ const de: PayerLinkText = {
   complete: "Alle erforderlichen Angaben sind vorhanden.",
   goToStep: "Ergänzen",
   edit: "Ändern",
-  // lawyer review pending (2026-10-22)
   confirmLabel: "Ich versichere, dass ich die vorstehenden Angaben nach bestem Wissen und Gewissen gemacht habe und dass sie richtig und vollständig sind. Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden.",
   submit: "Absenden",
   submitting: "Wird gesendet…",
@@ -634,9 +600,7 @@ const en: PayerLinkText = {
     organisation
       ? `We received your organisation's name and contact details from ${patient}.`
       : `We received your name and contact details from ${patient}.`,
-    // lawyer review pending (2026-10-22)
     "GMED is responsible for processing your data. We process your details to arrange the covering of the costs, to issue invoices and to check your identity and the origin of the payment; GMED carries out this check voluntarily under its own compliance rules. The legal basis is Art. 6(1)(b) and (f) GDPR.",
-    // lawyer review pending (2026-10-22)
     "Under GMED's rules we keep the details for five years after the end of the business relationship. You have the right of access, rectification, erasure, restriction of processing and objection, and the right to lodge a complaint with a data protection supervisory authority.",
   ],
   privacyLink: "Full privacy information",
@@ -849,7 +813,6 @@ const en: PayerLinkText = {
   complete: "All required details are there.",
   goToStep: "Complete",
   edit: "Edit",
-  // lawyer review pending (2026-10-22)
   confirmLabel: "I declare that I have given the above information to the best of my knowledge and belief and that it is correct and complete. I confirm that the funds used for payment are of lawful origin. I am aware that GMED – Agentur für Patientenbetreuung is entitled to refuse or end the cooperation if the information is not provided or is provided only insufficiently.",
   submit: "Send",
   submitting: "Sending…",
@@ -954,9 +917,7 @@ const uk: PayerLinkText = {
     organisation
       ? `Назву та контакти вашої організації ми отримали від ${patient}.`
       : `Ваше ім’я та контакти ми отримали від ${patient}.`,
-    // lawyer review pending (2026-10-22)
     "Відповідальним за обробку ваших даних є GMED. Ми обробляємо ваші дані, щоб узгодити оплату витрат, виставляти рахунки та перевірити вашу особу й походження оплати; цю перевірку GMED проводить добровільно за власними правилами комплаєнсу. Правова підстава — ст. 6 абз. 1 літ. b і f DSGVO (GDPR).",
-    // lawyer review pending (2026-10-22)
     "За правилами GMED ми зберігаємо дані п’ять років після завершення ділових відносин. Ви маєте право на доступ до даних, їх виправлення, видалення, обмеження обробки та заперечення, а також право подати скаргу до наглядового органу із захисту даних.",
   ],
   privacyLink: "Повна інформація про захист даних",
@@ -1173,7 +1134,6 @@ const uk: PayerLinkText = {
   complete: "Усі обов’язкові дані вказано.",
   goToStep: "Доповнити",
   edit: "Змінити",
-  // lawyer review pending (2026-10-22)
   confirmLabel: "Я запевняю, що вказав(-ла) наведені вище відомості сумлінно та наскільки мені відомо і що вони правильні й повні. Я підтверджую, що кошти для оплати мають законне походження. Мені відомо, що GMED – Agentur für Patientenbetreuung має право відмовити у співпраці або припинити її, якщо відомості не надано або надано не в повному обсязі.",
   submit: "Надіслати",
   submitting: "Надсилається…",
@@ -1278,9 +1238,7 @@ const ru: PayerLinkText = {
     organisation
       ? `Название и контакты вашей организации мы получили от ${patient}.`
       : `Ваше имя и контакты мы получили от ${patient}.`,
-    // lawyer review pending (2026-10-22)
     "Ответственным за обработку ваших данных является GMED. Мы обрабатываем ваши данные, чтобы согласовать оплату расходов, выставлять счета и проверить вашу личность и происхождение оплаты; эту проверку GMED проводит добровольно по собственным правилам комплаенса. Правовое основание — ст. 6 абз. 1 лит. b и f DSGVO (GDPR).",
-    // lawyer review pending (2026-10-22)
     "По правилам GMED мы храним данные пять лет после окончания деловых отношений. Вы имеете право на доступ к данным, их исправление, удаление, ограничение обработки и возражение, а также право подать жалобу в надзорный орган по защите данных.",
   ],
   privacyLink: "Полная информация о защите данных",
@@ -1497,7 +1455,6 @@ const ru: PayerLinkText = {
   complete: "Все обязательные данные указаны.",
   goToStep: "Дополнить",
   edit: "Изменить",
-  // lawyer review pending (2026-10-22)
   confirmLabel: "Я заверяю, что указал(а) приведённые выше сведения добросовестно и в меру своих знаний и что они верны и полны. Я подтверждаю, что средства для оплаты имеют законное происхождение. Мне известно, что GMED – Agentur für Patientenbetreuung вправе отказать в сотрудничестве или прекратить его, если сведения не предоставлены или предоставлены не в полном объёме.",
   submit: "Отправить",
   submitting: "Отправляется…",
@@ -1517,28 +1474,18 @@ const ru: PayerLinkText = {
 
 const TEXTS: Record<LeadCabinetLang, PayerLinkText> = { de, en, uk, ru };
 
-/** The texts of a language; anything that is not DE, EN, UA or RU reads German. */
 export function payerLinkText(lang: string | null | undefined): PayerLinkText {
   return TEXTS[asLeadCabinetLang(lang) ?? "de"];
 }
 
-/** All four, for the tests. */
 export const PAYER_LINK_TEXTS: Readonly<Record<LeadCabinetLang, PayerLinkText>> = TEXTS;
 
-/**
- * The title of a step; details and identity read differently for an
- * organisation, and step "funds" names no source of funds it does not ask.
- */
 export function stepTitle(text: PayerLinkText, step: PayerStep, payerType: PayerType, fundsAsked = true): string {
   if (isOrganisation(payerType) && (step === "details" || step === "identity")) return text.organisationSteps[step];
   if (step === "funds" && !fundsAsked) return text.fundsStepWithoutFunds;
   return text.steps[step];
 }
 
-/**
- * The label of a form field for this payer type. An organisation answers the
- * questions about persons for its representatives and beneficial owners.
- */
 export function fieldLabel(text: PayerLinkText, field: PayerLabelField, payerType: PayerType): string {
   if (isOrganisation(payerType)) {
     if (field === "organisation_name") return text.organisationName[payerType];
@@ -1555,7 +1502,6 @@ const REPRESENTATIVE_FIELDS: ReadonlySet<string> = new Set([
   "representative_citizenships",
 ]);
 
-/** How a key of `missing_for_submit` reads in the list "please add". */
 export function missingLabel(text: PayerLinkText, key: string, payerType: PayerType): string {
   if (key in text.missing && key !== "other") return text.missing[key as MissingLabelKey];
   if ((LEGAL_QUESTIONS as readonly string[]).includes(key)) return text.legalTopics[key as LegalQuestion];
@@ -1566,7 +1512,6 @@ export function missingLabel(text: PayerLinkText, key: string, payerType: PayerT
   return label;
 }
 
-/** The labels of the missing keys in the order of the form, each once. */
 export function missingLabels(text: PayerLinkText, missing: readonly string[], payerType: PayerType): string[] {
   return Array.from(new Set(sortMissing(missing, payerType).map((key) => missingLabel(text, key, payerType))));
 }

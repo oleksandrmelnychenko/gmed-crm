@@ -1,3 +1,5 @@
+use rust_decimal::prelude::FromPrimitive;
+
 use super::*;
 
 fn line_net(line: &Value) -> Decimal {
@@ -8,15 +10,10 @@ fn line_net(line: &Value) -> Decimal {
             .unwrap_or_default()
     };
     let (quantity, price) = (number("quantity"), number("unit_price"));
-    // The line's discount (owner 2026-11-18) lowers its net like the order.
     money::line_list_net(quantity, price)
         - money::line_discount_amount(quantity, price, money::json_discount_percent(line))
 }
 
-/// The VAT rate a document counts for a line. A pass-through cost carries no
-/// VAT whatever rate its line holds, so the document total is the order's
-/// (`order_service_total_gross`, QA 2026-10-31). Only the repeat-order context
-/// flags such lines.
 fn line_vat_rate(line: &Value) -> &str {
     if crate::money::json_line_pass_through(line) {
         "0"
@@ -46,9 +43,6 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-/// The price column of a German document line, "550,00 € / Stück": the
-/// catalogue stores technical or UI-language units ("item", "hour"), the
-/// document prints German ones (QA 2026-10-11).
 fn unit_fee(line: &Value, unit: &str) -> String {
     let price = line["unit_price"]
         .as_str()
@@ -79,9 +73,6 @@ fn decimal(value: &Value) -> f64 {
         .unwrap_or_default()
 }
 
-/// Agency services feed the order and its Kostenvoranschlag only (with the
-/// payer's copy of it, phase 3b). The VKS (`cost_estimate`) lists the
-/// selected medical work types, see `estimate_selection`.
 pub(super) fn apply(bindings: &mut DocumentBindingOverrides, data: &Value, template: &str) {
     if !matches!(
         template,
@@ -150,8 +141,6 @@ pub(super) fn apply(bindings: &mut DocumentBindingOverrides, data: &Value, templ
                 }),
                 line_total: Some(format_eur_decimal(line_net(line))),
                 vat_rate: Some(text(line, "vat_rate").to_string()),
-                // Intake lines carry no pass-through flag; the estimated
-                // outlays line is recognised by its description.
                 is_cost_passthrough: None,
                 note,
             }
@@ -175,8 +164,6 @@ pub(super) fn estimate_selection(context: &Value) -> Option<GeneratedCostEstimat
         .map(|item| {
             let min = decimal(&item["min_price_eur"]);
             let max = decimal(&item["max_price_eur"]);
-            // A catalog price is the price of the whole service, as in the main lead
-            // wizard; its duration is informational and never multiplies the price.
             let duration = item["duration_hours"].as_i64().unwrap_or(1);
             minimum += min;
             maximum += max;
@@ -221,7 +208,6 @@ pub(super) fn estimate_selection(context: &Value) -> Option<GeneratedCostEstimat
     })
 }
 
-/// Repeat-order PDFs are rendered from persisted facts, including service snapshots.
 pub(super) fn repeat_bindings(context: &Value, template: &str) -> DocumentBindingOverrides {
     let parse_date = |key| text(context, key).parse::<NaiveDate>().ok();
     let specialty_names = context["specialty_names"]
@@ -304,8 +290,6 @@ pub(super) fn repeat_bindings(context: &Value, template: &str) -> DocumentBindin
                 fee: Some(unit_fee(line, unit)),
                 line_total: Some(format_eur_decimal(line_net(line))),
                 vat_rate: Some(line_vat_rate(line).to_owned()),
-                // The context flags pass-through costs; the estimated outlays
-                // line is also recognised by its description.
                 is_cost_passthrough: line["is_cost_passthrough"]
                     .as_bool()
                     .map(|flag| flag || crate::money::json_line_pass_through(line)),
@@ -320,8 +304,6 @@ mod tests {
     use super::*;
     #[test]
     fn a_discounted_line_prints_its_tariff_and_the_discounted_amount() {
-        // 2 × 180,00 at 10 %: «180,00 € / Einheit, Rabatt 10 % = 162,00 € /
-        // Einheit», 324,00 € net, 385,56 € gross (owner 2026-11-18).
         let data = json!({
             "lines":[{"agency_service_id":"service","description":"Beratungsleistungen","quantity":"2",
                 "unit_price":"180","vat_rate":"19","discount_percent":"10"}],
@@ -337,7 +319,6 @@ mod tests {
             Some("324,00 €")
         );
         assert_eq!(bindings.estimate_total.as_deref(), Some("385,56 €"));
-        // A quote line with a discount: the same price text, the discounted net.
         let quote = super::super::parse_quote_line_items(&json!([{
             "description": "Beratungsleistungen", "quantity": "2", "unit_price": "180",
             "vat_rate": "19", "discount_percent": "10", "discount_amount": "36",
@@ -364,7 +345,6 @@ mod tests {
             bindings.service_lines[0].line_total.as_deref(),
             Some("1.140,00 €")
         );
-        // German price per unit, never the raw catalogue unit (QA 2026-10-11).
         assert_eq!(
             bindings.service_lines[0].fee.as_deref(),
             Some("60,00 € / Std.")
@@ -403,7 +383,6 @@ mod tests {
         apply(&mut bindings, &data, "cost_estimate");
         assert!(bindings.service_lines.is_empty());
         assert_eq!(bindings.estimate_total, None);
-        // No medical work types chosen: the intake has no estimate to render.
         assert!(estimate_selection(&json!({ "data": data })).is_none());
 
         apply(&mut bindings, &data, "order_cost_estimate");

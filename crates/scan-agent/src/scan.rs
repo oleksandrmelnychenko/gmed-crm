@@ -1,6 +1,3 @@
-//! One scan run: pages from the scanner, PDFs within GMED's upload limit and
-//! a note for the reviewer.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +9,6 @@ use crate::escl::{ScanRequest, Scanner, Source};
 use crate::pdf::{self, PdfPart};
 
 pub struct ScannedDocument {
-    /// One PDF, or several when the scan is above GMED's upload limit.
     pub parts: Vec<PdfPart>,
     pub pages: usize,
     pub model: Option<String>,
@@ -43,7 +39,6 @@ pub fn scan_file_name(now: DateTime<Local>) -> String {
     format!("Scan_{}.pdf", now.format("%Y-%m-%d_%H-%M-%S"))
 }
 
-/// `Scan_….pdf` for a single PDF, `Scan_…_part-2-of-3.pdf` for a split scan.
 pub fn part_file_name(file_name: &str, index: usize, count: usize) -> String {
     if count <= 1 {
         return file_name.to_string();
@@ -52,8 +47,6 @@ pub fn part_file_name(file_name: &str, index: usize, count: usize) -> String {
     format!("{stem}_part-{}-of-{count}.pdf", index + 1)
 }
 
-/// Technical provenance for the reviewer, stored in the document notes.
-/// Carries no patient data.
 pub fn scan_note(
     document: &ScannedDocument,
     part: usize,
@@ -89,8 +82,6 @@ pub fn scan_note(
     note
 }
 
-/// Write `bytes` into `dir` under `file_name`, adding ` (n)` instead of
-/// overwriting an existing file.
 pub fn save_unique(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let path = unique_path(dir, file_name);
@@ -98,8 +89,6 @@ pub fn save_unique(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf>
     Ok(path)
 }
 
-/// Save every part of a scan into `dir`, in page order. Nothing is uploaded
-/// before all of them are on disk.
 pub fn save_parts(dir: &Path, file_name: &str, document: &ScannedDocument) -> Result<Vec<PathBuf>> {
     let count = document.parts.len();
     document
@@ -151,8 +140,6 @@ mod tests {
             "/eSCL/ScannerStatus" => MockReply::xml(
                 "<scan:ScannerStatus xmlns:scan=\"s\" xmlns:pwg=\"p\"><pwg:State>Idle</pwg:State></scan:ScannerStatus>",
             ),
-            // A host name this computer cannot resolve: the job must stay
-            // on the address that answered.
             "/eSCL/ScanJobs" => MockReply::status(201).header(
                 "Location",
                 "http://EPSON-unresolvable.local:80/eSCL/ScanJobs/7",

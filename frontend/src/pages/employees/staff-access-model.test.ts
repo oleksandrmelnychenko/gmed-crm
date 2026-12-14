@@ -12,8 +12,6 @@ import {
   staffAccessErrorMessage,
 } from "./staff-access-model";
 
-// QA 2026-11-13 F-x2: the CEO can grant a concierge the non-medical upload;
-// «all» for view/download/edit stays locked and is explained.
 describe("all-documents rules for roles without medical access", () => {
   it("offers only the upload, as non-medical only", () => {
     expect(isAllDocumentsRuleLocked("document", "upload", false)).toBe(false);

@@ -35,7 +35,6 @@ describe("advances of another recipient (owner decision 2026-11-12)", () => {
   });
 });
 
-// Owner decision 2026-11-12 (QA L12): credit never moves to another person.
 describe("credit transfer to another recipient", () => {
   it("offers only invoices of the same recipient person", () => {
     const own = { invoice_id: "2", invoice_number: "INV-8", invoice_type: "final", order_number: null, balance_due: "10", recipient_name: "Ben Muster", same_recipient: true };

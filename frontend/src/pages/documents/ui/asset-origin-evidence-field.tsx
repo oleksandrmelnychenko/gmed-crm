@@ -15,19 +15,12 @@ import {
 
 type Props = {
   value: AssetOriginEvidence[];
-  /** The patient or lead the proofs are filed under; without one nothing can be uploaded. */
   subject: AssetOriginEvidenceSubject;
   lang: "de" | "ru";
   disabled?: boolean;
   onChange: (next: AssetOriginEvidence[]) => void;
 };
 
-/**
- * Upload of the proofs of where the assets come from (§ 15 Abs. 4 Nr. 2 GwG),
- * below the "Herkunft der eingesetzten Vermögenswerte" text. Every file is
- * stored at once as a document of the patient or lead; the due-diligence form
- * keeps the references and lists the files by name.
- */
 export function AssetOriginEvidenceField({ value, subject, lang, disabled = false, onChange }: Props) {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const inputId = useId();
@@ -57,7 +50,6 @@ export function AssetOriginEvidenceField({ value, subject, lang, disabled = fals
         const form = assetOriginEvidenceUploadForm(file, subject);
         if (!form) break;
         const uploaded = await uploadDocument(form);
-        // Reported after every file, so an error half-way keeps what was stored.
         next = [...next, { documentId: uploaded.id, filename: file.name }];
         onChange(next);
       }

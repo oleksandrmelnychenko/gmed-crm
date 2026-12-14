@@ -83,11 +83,9 @@ function renderDocumentStep(representatives: LeadRequestRepresentative[], docume
 const father: LeadRequestRepresentative = { ...mother, id: "rep-2", slot: "rep2", mine: false, email_locked: false, first_name: "Ben" };
 
 describe("a minor's parent in the cabinet", () => {
-  // The parents' identity copies are uploaded on step "Document", where its missing list points (QA 2026-10-22).
   it("uploads no identity copy in the person's form of step 1", () => {
     const html = render(false);
     expect(html).not.toContain("lead-request-rep1-identity-upload");
-    // The rest of the document stage stays where it was: no date of birth yet.
     expect(html).not.toContain("lead-request-rep1_date_of_birth");
   });
 
@@ -104,7 +102,6 @@ describe("a minor's parent in the cabinet", () => {
     expect(html).toContain("Документ второго родителя (Ben Muster)");
   });
 
-  // Owner 2026-11-21 (reverses 2026-11-10): a parent uploads the copy only; staff enter its data.
   it("asks each parent's document as a copy only, without its data or the reading of the scan", () => {
     const copy = { id: "doc-1", file_name: "pass.jpg", mime_type: "image/jpeg", size_bytes: 1024, uploaded_at: "2026-11-10T08:00:00Z", uploaded_by_me: true, reviewed: false, can_delete: true };
     const html = renderDocumentStep([{ ...mother, identity_documents: [copy] }, father]);
@@ -123,8 +120,6 @@ describe("a minor's parent in the cabinet", () => {
     expect(html).not.toContain("lead-request-rep1_id_document_number");
   });
 
-  // Owner 2026-11-13: OCR wherever ID data are typed — staff in the client's form keep editing
-  // staff's entry, so they have the copy read too, also one taken over from an earlier request.
   it("reads the copy for staff in the client's form, also after staff entered the data", () => {
     const earlier = { id: "doc-earlier", file_name: "pass.pdf", mime_type: "application/pdf", size_bytes: 1024, uploaded_at: "2026-10-01T08:00:00Z", uploaded_by_me: false, reviewed: true, can_delete: false, from_earlier_request: true };
     const parents = [{ ...mother, id_document_number: "L898902C3", id_data_by_staff: true, identity_documents: [earlier] }, father];
@@ -172,13 +167,11 @@ describe("the other parent's address (owner 2026-10-23)", () => {
 
   it("shows the address GMED entered read-only, said once for the section", () => {
     const html = renderWith([mother, { ...father, email: "ben@example.com", email_locked: true, email_locked_reason: "staff" }]);
-    // One line above the parents instead of a note per field (labels audit 2026-10-26, B6/A9).
     expect(html).not.toContain("lead-request-rep2-email-staff");
     expect(html).toContain('data-testid="lead-request-representation-locked"');
     expect(html).toContain("Серые поля меняет GMED");
     expect(html).toMatch(/<input[^>]*id="lead-request-rep2_email"[^>]*readOnly/i);
     expect(html).not.toContain("lead-request-rep2-invite-hint");
-    // The Latin-name hint once for the section, not once per parent (B5).
     expect(html.match(/латинскими буквами/g)).toHaveLength(1);
   });
 

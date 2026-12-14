@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -45,21 +45,15 @@ const PROBLEM_KEYS = {
 type CreditBalancePanelProps = {
   invoiceId: string;
   currency: string;
-  /** Cash beyond what the invoice asks for (overpayment or unrefunded credit note). */
   creditBalance: unknown;
   transfers: InvoiceCreditTransfer[] | undefined;
   targets: InvoiceCreditTransferTarget[] | undefined;
   canManage: boolean;
   released: boolean;
-  /** Counterparty invoice: the credit belongs to the invoice recipient, not a patient. */
   counterparty?: boolean;
   onChanged: () => void;
 };
 
-/**
- * The recipient's credit balance on an invoice and its moves to other open
- * invoices of the recipient. Refunds of the credit stay in the refund section.
- */
 export function CreditBalancePanel({
   invoiceId,
   currency,
@@ -75,23 +69,19 @@ export function CreditBalancePanel({
   const locale = lang === "de" ? "de-DE" : "ru-RU";
   const money = (value: unknown) => formatMoneyAmount(value, currency);
   const credit = Number(creditBalance ?? 0);
-  // Only invoices of the same recipient person (owner decision 2026-11-12).
   const openTargets = useMemo(() => creditTransferTargets(targets), [targets]);
   const [targetId, setTargetId] = useState("");
   const [amountGross, setAmountGross] = useState("");
   const [transferredOn, setTransferredOn] = useState(() => appDateKey());
   const [dateRefused, setDateRefused] = useState(false);
   const [note, setNote] = useState("");
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const requestIdRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reversingId, setReversingId] = useState("");
   const [reversalReason, setReversalReason] = useState("");
 
   const target = openTargets.find((item) => item.invoice_id === targetId);
-  // Proposes the first target again only when the credit or the targets
-  // change: every realtime reload brought a new array and wiped the typed
-  // transfer (QA 2026-12-08, T5-08).
   const defaultsKey = creditTransferDefaultsKey(creditBalance, openTargets);
   const [defaultsFor, setDefaultsFor] = useState<string | null>(null);
   if (defaultsFor !== defaultsKey) {
@@ -109,13 +99,9 @@ export function CreditBalancePanel({
     setBusy(true);
     setError(null);
     try {
-      // Another person's invoice is refused with a 422 that the error banner
-      // words (`credit_transfer_other_person`, owner decision 2026-11-12).
       await createCreditTransfer(invoiceId, payload);
-      setRequestId(crypto.randomUUID());
+      requestIdRef.current = null;
       setNote("");
-      // The reload derives the amount for the new credit; nothing of the
-      // booked move stays in the form (QA 2026-11-11, N2).
       setAmountGross("");
       setTransferredOn(appDateKey());
       onChanged();
@@ -128,6 +114,8 @@ export function CreditBalancePanel({
 
   async function submit() {
     if (problem || !target || dateRefused) return;
+    const requestId = requestIdRef.current ?? crypto.randomUUID();
+    requestIdRef.current = requestId;
     await send({
       request_id: requestId,
       target_invoice_id: target.invoice_id,
@@ -211,7 +199,6 @@ export function CreditBalancePanel({
             </Field>
             <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-3">
               <span className="text-sm text-rose-700" aria-live="polite">
-                {/* The field names an unreadable or zero amount itself. */}
                 {problem && amountGross && !(problem === "invalid_amount" && moneyInputProblem(amountGross))
                   ? counterparty && problem === "exceeds_credit"
                     ? t.finance_credit_transfer_error_exceeds_credit_recipient

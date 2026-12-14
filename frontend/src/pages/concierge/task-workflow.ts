@@ -1,18 +1,13 @@
 import { conciergeTaskInterval, type ConciergeTask } from "./model";
 
 export type TaskWorkflowCount = {
-  /** Every nested sub-task and event. */
   total: number;
   paused: number;
-  /** Completed ones, for done/active progress. */
   done: number;
-  /** Not cancelled: the work the progress is measured against. */
   active: number;
-  /** Still to do: neither completed nor cancelled. */
   open: number;
 };
 
-/** Counts include nested tasks/events, and do not change with board filters. */
 export function taskWorkflowCounts(tasks: ConciergeTask[]) {
   const byId = new Map(tasks.map(task => [task.id, task]));
   const counts = new Map<string, TaskWorkflowCount>();
@@ -34,7 +29,6 @@ export function taskWorkflowCounts(tasks: ConciergeTask[]) {
   return counts;
 }
 
-/** Done/total of sub-tasks and events; cancelled ones are not counted. */
 export function subtaskProgress(tasks: Pick<ConciergeTask, "status">[]) {
   const active = tasks.filter(task => task.status !== "cancelled");
   return {
@@ -43,11 +37,6 @@ export function subtaskProgress(tasks: Pick<ConciergeTask, "status">[]) {
   };
 }
 
-/**
- * Open (neither completed nor cancelled) sub-tasks and events below a task.
- * Uses the loaded branch and falls back to the server's count of open direct
- * children when the list does not hold them (e.g. a task opened elsewhere).
- */
 export function openSubtaskCount(
   task: Pick<ConciergeTask, "id" | "child_open_count">,
   tasks: ConciergeTask[],
@@ -56,7 +45,6 @@ export function openSubtaskCount(
   return Math.max(loaded, task.child_open_count ?? 0);
 }
 
-/** Build only this task's visible branch, independently of board filters. */
 export function taskWorkflowRows(tasks: ConciergeTask[], rootId: string) {
   const root = tasks.find(task => task.id === rootId);
   if (!root) return [];

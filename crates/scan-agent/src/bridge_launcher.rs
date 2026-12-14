@@ -1,23 +1,9 @@
-//! `gmed-scan-bridge`: windowless autostart entry for the local scan bridge
-//! on Windows (the MSI starts it at every logon through the `Run` key).
-//!
-//! `gmed-scan.exe` is a console program, and starting it at logon would open
-//! a console window. This launcher is a GUI-subsystem program without a
-//! window that runs `gmed-scan.exe serve` next to it with `CREATE_NO_WINDOW`.
-//! The real work, including Bonjour discovery, stays in `gmed-scan.exe`, so
-//! the existing firewall rule for that program keeps covering it.
-//!
-//! The bridge gets a pipe as standard input and stops when it closes, so it
-//! ends together with the launcher (logoff, uninstall, upgrade). A bridge
-//! that stops is started again after a pause; when the port is taken (an
-//! instance is already running) the launcher gives up after a few tries.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// `gmed_scan::bridge::PORT_IN_USE_EXIT_CODE`.
 const PORT_IN_USE: i32 = 3;
 const PORT_IN_USE_TRIES: u32 = 5;
 
@@ -52,7 +38,6 @@ fn main() {
         }
         let code = match command.spawn() {
             Ok(mut child) => {
-                // Keep the write end open while the bridge runs.
                 let _stdin = child.stdin.take();
                 child.wait().ok().and_then(|status| status.code())
             }

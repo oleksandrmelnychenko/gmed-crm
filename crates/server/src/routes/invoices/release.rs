@@ -1,11 +1,3 @@
-//! Releasing a draft invoice: it gets its number, its invoice date and a due
-//! date on or after that date.
-//!
-//! Numbers come from `invoice_number_counter`, a single row locked by the
-//! releasing transaction: a release that fails rolls its number back, so the
-//! issued numbers have no gaps. Drafts carry no number (drafts numbered before
-//! this rule keep theirs).
-
 use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -16,21 +8,12 @@ use uuid::Uuid;
 use super::{BilledQuoteLine, gen_invoice_number, load_billed_quote_lines, unbilled_line_gross};
 use crate::money::CommercialRounding;
 
-/// Payment term when neither the request nor the draft names a due date.
 pub(super) const DEFAULT_INVOICE_PAYMENT_TERM_DAYS: u64 = 14;
 
-/// Error code of a release refused because GMED's own tax registration is
-/// missing; the UI points to the system settings with it.
 pub(super) const ISSUER_TAX_REGISTRATION_MISSING: &str = "issuer_tax_registration_missing";
 
-/// Error code of a release refused because a service the draft bills was
-/// cancelled after the draft was made.
 pub(super) const BILLS_CANCELLED_SERVICE: &str = "invoice_bills_cancelled_service";
 
-/// The cancelled services a draft bills. A draft only reserves its services,
-/// so a contract termination can cancel one under it; the release must not
-/// bill it (QA 2026-10-31). The rows are locked to wait for a cancellation
-/// running right now.
 pub(super) async fn cancelled_services_on_draft(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -62,10 +45,8 @@ pub(super) async fn cancelled_services_on_draft(
         .collect())
 }
 
-/// Error code of an advance draft refused because its order is already cancelled or completed.
 pub(super) const ADVANCE_ON_CLOSED_ORDER: &str = "advance_on_closed_order";
 
-/// Whether the order linked to an advance draft is already cancelled or completed.
 pub(super) async fn advance_on_closed_order(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -84,11 +65,8 @@ pub(super) async fn advance_on_closed_order(
     .await
 }
 
-/// Error code of an advance draft refused because a final invoice bills its quote.
 pub(super) const ADVANCE_BESIDE_FINAL: &str = "advance_beside_final_invoice";
 
-/// Whether the quote of an advance draft has an active final invoice; one
-/// credited in full no longer bills anything (doc 3.3).
 pub(super) async fn active_final_invoice_on_quote(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -110,15 +88,8 @@ pub(super) async fn active_final_invoice_on_quote(
     .await
 }
 
-/// Error code of an advance refused because it bills more than the quote has
-/// left: interim invoices already bill the rest (QA 2026-11-01, Y2 B1).
 pub(super) const ADVANCE_OVER_BILLED: &str = "advance_over_billed_quote";
 
-/// Whether a draft advance exceeds what the quote has left to bill, when
-/// invoices already bill part of it or other advances of the order still ask
-/// for it. The advances of a replaced estimate version count too: the new
-/// version carries the same services, and two versions together must not
-/// ask for more than the order holds (QA 2026-12-08, T1-01).
 pub(super) async fn advance_exceeds_unbilled_quote(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -187,7 +158,6 @@ async fn billed_quote_lines(
     load_billed_quote_lines(conn, quote_id, None).await
 }
 
-/// The gross of the quote no invoice bills, cancelled services left out.
 fn unbilled_quote_gross(
     lines: &Value,
     billed: &BTreeMap<usize, BilledQuoteLine>,
@@ -212,16 +182,8 @@ fn unbilled_quote_gross(
         .unwrap_or(Decimal::ZERO)
 }
 
-/// Error code of an interim invoice refused because it bills what an unpaid
-/// advance already asks for (QA 2026-11-01, Z1 N1).
 pub(super) const INTERIM_OVER_OPEN_ADVANCE: &str = "interim_over_open_advance";
 
-/// Whether an interim invoice, whose allocations are stored, leaves less of the
-/// quote unbilled than released advances still ask for: the reverse of
-/// [`advance_exceeds_unbilled_quote`]. Without this the patient owes both at
-/// once. A paid advance asks for nothing: its money is credited into the
-/// interim invoice by hand (doc 9.2). Overage on the invoice is outside the
-/// quote and is not counted.
 pub(super) async fn interim_exceeds_open_advance(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -256,14 +218,8 @@ pub(super) async fn interim_exceeds_open_advance(
     Ok(open_rest.round_cents() > unbilled_quote_gross(&lines, &billed, &cancelled))
 }
 
-/// Error code of a release refused because the draft bills more of a service
-/// than the order now holds.
 pub(super) const BILLS_ABOVE_ACTUALS: &str = "invoice_bills_above_actual_services";
 
-/// The services a draft would bill above their current quantity: an approved
-/// report replaced the planned hours, or a completed appointment took a unit
-/// of the block, after the draft was made (QA 2026-10-31, R3-1). A credited
-/// invoice no longer bills its line (doc 3.3).
 pub(super) async fn services_billed_above_actuals(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -315,13 +271,8 @@ pub(super) async fn services_billed_above_actuals(
     .await
 }
 
-/// Error code of a release refused because a pass-through line carries VAT.
 pub(super) const PASSTHROUGH_WITH_VAT: &str = "invoice_passthrough_line_with_vat";
 
-/// Descriptions of the draft's pass-through lines billed with VAT. A
-/// durchlaufender Posten is billed at 0 %; the VAT of its purchase is not the
-/// patient's (QA 2026-11-19, S1-1). A draft made before the fix is refused
-/// instead of being numbered with 19 %.
 pub(super) async fn passthrough_lines_with_vat(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -347,10 +298,6 @@ pub(super) async fn passthrough_lines_with_vat(
     .await
 }
 
-/// Whether GMED's Steuernummer or USt-IdNr. is set (`system_settings`
-/// `agency_tax_number` / `agency_vat_id`). An invoice must name one of them
-/// (§ 14 Abs. 4 Nr. 2 UStG) and the e-invoice cannot be built without it, so
-/// a draft is not released while both are empty. Drafts stay possible.
 pub(crate) async fn issuer_tax_registration_configured(
     conn: &mut PgConnection,
 ) -> Result<bool, sqlx::Error> {
@@ -366,9 +313,6 @@ pub(crate) async fn issuer_tax_registration_configured(
     .await
 }
 
-/// Refuses to issue a document while GMED's tax registration is missing:
-/// the release check of invoices, also for credit notes, their reversals and
-/// cancellation documents (QA D2-09), which print the issuer the same way.
 pub(super) async fn ensure_issuer_tax_registration(
     conn: &mut PgConnection,
 ) -> Result<(), axum::response::Response> {
@@ -390,11 +334,6 @@ pub(super) async fn ensure_issuer_tax_registration(
     }
 }
 
-/// SQL for GMED's USt-IdNr. (`key` `vat_id`) or Steuernummer (`tax_number`)
-/// as an issued document prints it: the snapshot taken when the document
-/// (alias `document`, column `issuer_tax_snapshot`) was issued, whatever the
-/// settings say later (QA D2-09); documents issued before snapshots existed
-/// (2026-10-12) read the current setting.
 pub(crate) fn issued_tax_registration_sql(document: &str, key: &str) -> String {
     let setting = match key {
         "vat_id" => "agency_vat_id",
@@ -407,12 +346,6 @@ pub(crate) fn issued_tax_registration_sql(document: &str, key: &str) -> String {
     )
 }
 
-/// A draft prepared from order or quote lines that still carry the former
-/// English demo texts of the seeded catalogue ("Interpreter support") is
-/// refreshed to the German catalogue texts right before it is released, so
-/// the issued invoice, its archived PDF and its e-invoice print German. Only
-/// an unreleased draft is touched; issued invoices keep what they printed.
-/// Returns whether the draft changed.
 pub(super) async fn refresh_draft_catalog_texts(
     conn: &mut PgConnection,
     invoice_id: uuid::Uuid,
@@ -441,7 +374,6 @@ pub(super) async fn refresh_draft_catalog_texts(
     Ok(true)
 }
 
-/// `system_settings.invoice_payment_term_days`, else the default.
 pub(super) async fn load_invoice_payment_term_days(
     conn: &mut PgConnection,
 ) -> Result<u64, sqlx::Error> {
@@ -453,20 +385,15 @@ pub(super) async fn load_invoice_payment_term_days(
     ))
 }
 
-/// The stored payment term as text (a subquery, usable in a select list).
 pub(crate) const PAYMENT_TERM_DAYS_SQL: &str =
     "SELECT value #>> '{}' FROM system_settings WHERE key = 'invoice_payment_term_days'";
 
-/// The payment term a stored setting gives: 1 to 365 days, else the default.
 pub(crate) fn payment_term_days_from(raw: Option<&str>) -> u64 {
     raw.and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|days| (1..=365).contains(days))
         .unwrap_or(DEFAULT_INVOICE_PAYMENT_TERM_DAYS)
 }
 
-/// The due date a released invoice carries: the requested one, else the one
-/// prepared on the draft, else the invoice date plus the payment term. It may
-/// not lie before the invoice date.
 pub(super) fn release_due_date(
     invoice_date: NaiveDate,
     requested: Option<NaiveDate>,
@@ -484,7 +411,6 @@ pub(super) fn release_due_date(
     Ok(due_date)
 }
 
-/// Takes the next invoice number inside the releasing transaction.
 pub(super) async fn next_invoice_number(
     conn: &mut PgConnection,
     invoice_date: NaiveDate,
@@ -500,14 +426,9 @@ pub(super) async fn next_invoice_number(
     Ok(gen_invoice_number(invoice_date, value))
 }
 
-/// Number range of credit notes and their reversals (`CN-…`, `CNR-…`).
 pub(super) const SERIES_CREDIT_NOTE: &str = "credit_note";
-/// Number range of cancellation documents (`STORNO-…`).
 pub(super) const SERIES_INVOICE_STORNO: &str = "invoice_storno";
 
-/// Takes the next number of a correction document range inside the issuing
-/// transaction. The counter row stays locked until the transaction ends, so a
-/// failed issue rolls its number back and the range has no gaps (GoBD).
 pub(super) async fn next_correction_number(
     conn: &mut PgConnection,
     series: &str,
@@ -523,13 +444,10 @@ pub(super) async fn next_correction_number(
     .await
 }
 
-/// `CN-2026-000042`, `CNR-2026-000043`: credit notes and their reversals
-/// share one range.
 pub(super) fn credit_note_number(prefix: &str, issued_on: NaiveDate, value: i64) -> String {
     format!("{prefix}-{}-{value:06}", issued_on.format("%Y"))
 }
 
-/// `STORNO-20260928-0001`, dated like the invoice numbers.
 pub(super) fn storno_number(issued_on: NaiveDate, value: i64) -> String {
     format!("STORNO-{}-{value:04}", issued_on.format("%Y%m%d"))
 }
@@ -593,7 +511,6 @@ mod tests {
     #[test]
     fn due_date_before_the_invoice_date_is_refused() {
         assert!(release_due_date(day("2026-09-27"), Some(day("2026-09-26")), None, 14).is_err());
-        // A draft prepared with a date that has passed by release needs a new one.
         assert!(release_due_date(day("2026-09-27"), None, Some(day("2026-09-20")), 14).is_err());
     }
 }

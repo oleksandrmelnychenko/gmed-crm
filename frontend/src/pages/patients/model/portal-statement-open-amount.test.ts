@@ -13,8 +13,6 @@ import {
   type PortalAccountStatementItem,
 } from "./portal-shared";
 
-// Owner decision 2026-11-12 (QA L18/F15): Lukas pays Carla's INV-0020 as a
-// third party; it is not Carla's own debt in the portal.
 describe("third-party invoices in the patient's portal balance", () => {
   const own = { currency: "EUR", status: "sent", balance_due: "633.05", third_party_payer: false };
   const lukas = { currency: "EUR", status: "sent", balance_due: "663.05", third_party_payer: true };
@@ -36,8 +34,6 @@ describe("third-party invoices in the patient's portal balance", () => {
     ).toBe(0);
   });
 
-  // QA 2026-11-13 F-x6: no payment proof asked for the payer's invoice;
-  // «zahlt» while open, «bezahlt von» only once paid.
   it("asks no payment proof for a third party's invoice and names who pays", () => {
     expect(portalInvoiceNeedsPaymentProof({ ...own, last_payment_proof_at: null })).toBe(true);
     expect(portalInvoiceNeedsPaymentProof({ ...lukas, last_payment_proof_at: null })).toBe(false);
@@ -64,7 +60,6 @@ describe("third-party invoices in the patient's portal balance", () => {
     expect(portalStatementSplit([row({ id: "a" })]).thirdParty).toEqual([]);
   });
 
-  // Owner decision 2026-11-13: the other parent pays the contracting parent's invoice.
   it("keeps the other parent's invoice apart from a Kostenübernehmer's, without an amount due", () => {
     const jonas = { ...lukas, third_party_payer_name: "Jonas Vater", payer_is_representative: true };
     expect(portalInvoicePaidByRepresentative(jonas)).toBe(true);
@@ -121,10 +116,6 @@ describe("portal statement open amount", () => {
     });
   });
 
-  // QA 2026-11-11 L4: the 30,00 € credit of another order was shown as
-  // «nach Abzug von Guthaben 30,00 €: 270,00 € zu zahlen» before Billing
-  // applied it. The row keeps the invoice's own open amount and says nothing
-  // about credit that is not applied.
   it("never takes credit off an invoice before Billing applies it", () => {
     expect(
       portalStatementOpenAmount(
@@ -155,7 +146,6 @@ describe("portal statement open amount", () => {
 
 describe("portal statement booked to an invoice (QA 2026-11-11 L4)", () => {
   it("never shows more paid than the invoice asks for; the rest is overpayment", () => {
-    // INV-0018: 1.461,70 €, advance 500 € applied, 1.000 € paid, 8,30 € refunded.
     expect(
       portalStatementSettled(
         row({

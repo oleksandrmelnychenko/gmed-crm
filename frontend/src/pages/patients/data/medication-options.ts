@@ -1,9 +1,3 @@
-// Official German option lists for the "Aktuelle Medikation" form (Phase 3),
-// from Olek's reference ("аркуш 5"). Edit/extend here as the master list changes.
-//
-// Einnahmeform stores the Applikationsform name; Darreichungsform stores the
-// official short code (AMP, FTBL, …) and shows the German name.
-
 export type MedicationOption = { value: string; label: string };
 
 function optionLabel(options: readonly MedicationOption[], value: string | null | undefined) {
@@ -45,7 +39,6 @@ function prioritizeOptions(
   ];
 }
 
-/** Route of administration (Einnahmeform / Applikationsform) — REQUIRED dropdown. */
 export const EINNAHMEFORM_OPTIONS: readonly MedicationOption[] = [
   { value: "Aural", label: "Aural" },
   { value: "Bukkal", label: "Bukkal" },
@@ -84,7 +77,6 @@ export const EINNAHMEFORM_OPTIONS: readonly MedicationOption[] = [
   { value: "Vaginal", label: "Vaginal" },
 ];
 
-/** Dosage form (Darreichungsform) — REQUIRED dropdown; value = official short code. */
 const DARREICHUNGSFORM_REFERENCE_OPTIONS: readonly MedicationOption[] = [
   { value: "AMP", label: "Ampullen" },
   { value: "AMPD", label: "Depotampullen" },
@@ -167,11 +159,6 @@ export const DARREICHUNGSFORM_OPTIONS: readonly MedicationOption[] = prioritizeO
   DARREICHUNGSFORM_PRIORITY_VALUES,
 );
 
-/**
- * Russian names of the dosage forms, as the server prints them in the Russian
- * PDFs (`services/medication_labels.rs`). The pickers and lines of the Russian
- * UI show them; the stored value stays the official code (QA 2026-10-12 B3-03).
- */
 const DARREICHUNGSFORM_RU: Readonly<Record<string, string>> = {
   AMP: "Ампулы",
   AMPD: "Депо-ампулы",
@@ -249,7 +236,6 @@ const DARREICHUNGSFORM_RU: Readonly<Record<string, string>> = {
   VASP: "Вагинальные суппозитории",
 };
 
-/** Russian names of the routes (the stored value is the German name). */
 const EINNAHMEFORM_RU: Readonly<Record<string, string>> = {
   Aural: "В ухо",
   Bukkal: "Буккально",
@@ -290,7 +276,6 @@ const EINNAHMEFORM_RU: Readonly<Record<string, string>> = {
 
 export type MedicationOptionLang = "ru" | "de";
 
-/** The dosage form picker in the UI language; the value stays the code. */
 export function darreichungsformOptions(lang: MedicationOptionLang): readonly MedicationOption[] {
   if (lang !== "ru") return DARREICHUNGSFORM_OPTIONS;
   return DARREICHUNGSFORM_OPTIONS.map((option) => ({
@@ -299,10 +284,6 @@ export function darreichungsformOptions(lang: MedicationOptionLang): readonly Me
   }));
 }
 
-/**
- * The route picker in the UI language; the value stays the German name. The
- * Russian label keeps the abbreviation of the German one ("Перорально (p.o.)").
- */
 export function einnahmeformOptions(lang: MedicationOptionLang): readonly MedicationOption[] {
   if (lang !== "ru") return EINNAHMEFORM_OPTIONS;
   return EINNAHMEFORM_OPTIONS.map((option) => {
@@ -313,7 +294,6 @@ export function einnahmeformOptions(lang: MedicationOptionLang): readonly Medica
   });
 }
 
-/** The dosage form's name ("Tabletten" / "Таблетки") for a stored code; free text as entered. */
 export function darreichungsformLabel(
   value: string | null | undefined,
   lang: MedicationOptionLang = "de",
@@ -326,7 +306,6 @@ export function darreichungsformLabel(
   return optionLabel(DARREICHUNGSFORM_OPTIONS, value);
 }
 
-/** The route in the UI language ("Oral" / "Перорально"); null when it is no known route. */
 export function einnahmeformLabel(
   value: string | null | undefined,
   lang: MedicationOptionLang = "de",

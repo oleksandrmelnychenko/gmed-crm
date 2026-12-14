@@ -69,7 +69,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/** Keyed by directory code so language changes do not change the symbol. */
 export const specializationIcons: ReadonlyMap<string, LucideIcon> = new Map([
   ["allgemeinchirurgie", ScissorsLineDashed],
   ["allgemeinmedizin", Cross],
@@ -136,7 +135,6 @@ export const specializationIcons: ReadonlyMap<string, LucideIcon> = new Map([
   ["transfusionsmedizin", Droplets],
   ["urologie", GlassWater],
   ["viszeralchirurgie", SquareScissors],
-  // Earlier records keep the English directory codes, including two retired specialties.
   ["allergology", TreeDeciduous],
   ["anesthesiology", Syringe],
   ["cardiology", Heart],

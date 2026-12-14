@@ -10,12 +10,6 @@ import { taxProfileLabel, taxProfilesForLine } from "./order-catalog-services-ta
 
 export type OrderLineTermsPayload = { discount_percent: number; tax_profile_id: string | null };
 
-/**
- * Discount and tax profile of a position not billed yet (owner 2026-11-19):
- * a service added during the order is priced afterwards in the order
- * positions; the next interim or final invoice bills the new terms. A billed
- * position is not offered here (the server refuses it with 409).
- */
 export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPassthrough, profiles, lang, onSave }: {
   discountPercent: unknown;
   taxProfileId: string | null | undefined;
@@ -25,7 +19,6 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
   onSave: (payload: OrderLineTermsPayload) => Promise<void>;
 }) {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
-  // «12,5», not «12.5» (QA3); both are read.
   const initialDiscount = Number(discountPercent ?? 0) > 0 ? String(Number(discountPercent)).replace(".", ",") : "";
   const [discount, setDiscount] = useState(initialDiscount);
   const [profileId, setProfileId] = useState(taxProfileId ?? "");
@@ -75,7 +68,6 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
           {choices.map((profile) => <option key={profile.id} value={profile.id}>{taxProfileLabel(profile, lang)}</option>)}
         </NativeComboboxSelect>
       </label>
-      {/* «Сохранить» appears only once something changed (owner 2026-11-30). */}
       {changed || busy ? (
         <Button type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0" disabled={busy || parsed === null} onClick={() => void save()}>
           {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}

@@ -19,7 +19,6 @@ import { cn } from "@/lib/utils";
 import { fetchDocumentCategories, updateDocument } from "@/pages/documents/data/document-api";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 
-/** A document to classify: its id and what names it in a failure. */
 export type BulkClassifyDocument = {
   id: string;
   auto_name?: string | null;
@@ -29,7 +28,6 @@ export type BulkClassifyDocument = {
 
 type Failure = { id: string; name: string; message: string };
 
-/** Requests at a time: a few in parallel, without flooding the server with one per photo. */
 const CONCURRENCY = 3;
 
 function documentName(document: BulkClassifyDocument) {
@@ -44,13 +42,6 @@ function applyLabel(count: number, lang: "de" | "ru") {
   return `Применить к ${count} ${singular ? "документу" : "документам"}`;
 }
 
-/**
- * One type (and, when filled, a document date and the issuing clinic) for
- * several documents at once (owner 2026-11-30): the existing update endpoint
- * once per document; an empty optional field keeps each document's value.
- * `onApplied` gets the ids that failed (empty when all were changed), after
- * which the list is refreshed; failures stay listed in the dialog.
- */
 export function BulkClassifyDialog({
   open,
   documents,
@@ -81,7 +72,6 @@ export function BulkClassifyDialog({
     setFailures([]);
     setProgress(0);
     let cancelled = false;
-    // The standard types are offered without the lookups too.
     void fetchDocumentCategories()
       .then((lookups) => {
         if (!cancelled) setArts(lookups.arts);
@@ -232,7 +222,6 @@ export function BulkClassifyDialog({
   );
 }
 
-/** «Выбрано: N · Классифицировать» above a list with selected documents. */
 export function BulkClassifyBar({
   count,
   disabled = false,

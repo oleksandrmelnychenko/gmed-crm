@@ -3,13 +3,6 @@ import type { Lang } from "@/lib/i18n";
 
 import type { ConciergeTaskChecklistItem, ConciergeTaskHistoryEvent } from "./model";
 
-/**
- * What a history entry of a task changed, in one line: old → new status,
- * moved dates (DD.MM.YYYY HH:mm, Berlin), the checklist step or file it
- * names (concierge QA 2026-11-12 A F1 / B S3-2). Null when the entry has
- * nothing to add to its title.
- */
-
 const STATUS_LABELS: Record<Lang, Record<string, string>> = {
   de: {
     open: "Offen",
@@ -81,7 +74,6 @@ function when(value: string | null) {
   return value ? formatAppDateTime(value) || value : "—";
 }
 
-/** "Срок: 12.11.2026 10:00 → 11.11.2026 09:00" when the date moved. */
 function dateMove(payload: Record<string, unknown>, key: string, label: string): string | null {
   const previousKey = `previous_${key}`;
   if (!has(payload, previousKey)) return null;
@@ -104,7 +96,6 @@ function checklistLabel(
 ): string | null {
   const stored = text(payload.label) ?? text(payload.previous_label);
   if (stored) return stored;
-  // Entries written before the label was stored: the step may still exist.
   const id = text(payload.checklist_id);
   return id ? checklist.find((item) => item.id === id)?.label ?? null : null;
 }

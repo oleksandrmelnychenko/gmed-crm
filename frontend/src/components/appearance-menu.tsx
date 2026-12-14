@@ -2,7 +2,6 @@ import { Menu } from "@base-ui/react/menu";
 import { Check, Palette, Settings2 } from "lucide-react";
 
 import { toast } from "@/components/ui/toast";
-// The lead cabinet's own language, EN and UA included (QA 2026-11-12, B S3-1).
 import { useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { CONTRAST_LEVELS, type ContrastLevel } from "@/lib/appearance-theme";
 import { useAppearanceTheme } from "@/lib/use-appearance-theme";
@@ -16,7 +15,6 @@ export const APPEARANCE_MENU_TEXT = {
   uk: { title: "Теми", settings: "Налаштування оформлення", error: "Не вдалося зберегти тему." },
 } as const;
 
-/** Contrast levels are picked apart from the theme (owner 2026-11-03). */
 export const CONTRAST_LEVEL_TEXT = {
   ru: { title: "Контраст", levels: { standard: "Стандартный", soft: "Мягкий", softer: "Очень мягкий" } },
   de: { title: "Kontrast", levels: { standard: "Standard", soft: "Weich", softer: "Sehr weich" } },

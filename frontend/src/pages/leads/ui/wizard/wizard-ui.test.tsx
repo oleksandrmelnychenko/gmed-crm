@@ -175,7 +175,6 @@ describe("Lead Wizard 5-step shell components", () => {
     const row = (documents: DocumentItem[]) => ({ state: "current" as const, documents });
     const empty = documentPackRowExpansion(null, { state: "missing", documents: [] });
     expect(empty.expanded).toBe(false);
-    // Release QA 2026-11-30: the row created its first document but stayed closed.
     const created = documentPackRowExpansion(empty, row([document("vks-1", "2026-11-30T10:00:00Z")]));
     expect(created).toEqual({ expanded: true, latestId: "vks-1" });
     const collapsed = { ...created, expanded: false };
@@ -313,7 +312,6 @@ describe("Lead Wizard 5-step shell components", () => {
     expect(parentPos).toBeGreaterThan(-1);
     expect(childDisclosurePos).toBeGreaterThan(parentPos);
     expect(html).not.toContain('data-testid="lead-minor-child-id-disclosure" open');
-    // The cabinet sends the request only with the child's scan (QA T9-14).
     expect(html).not.toContain("необязательно");
     expect(html).toContain('data-testid="lead-minor-child-id-required"');
     expect(html).toContain("Обязательно");

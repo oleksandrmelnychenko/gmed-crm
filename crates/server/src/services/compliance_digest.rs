@@ -1,20 +1,3 @@
-//! Daily compliance deadline digest for CEO and IT admin.
-//!
-//! Once per German calendar day (from 07:00 Europe/Berlin) one user
-//! notification lists what is due:
-//! - data subject requests awaiting a decision or execution whose one-month
-//!   deadline (Art. 12 Abs. 3 DSGVO) has passed or ends within
-//!   [`PRIVACY_DUE_SOON_DAYS`] days (`requested`, `approved`; a retention
-//!   hold is a decision already taken);
-//! - personal data breaches without a documented authority decision, inside
-//!   or past the 72-hour deadline (Art. 33 Abs. 1 DSGVO);
-//! - consents that expire within [`CONSENT_EXPIRY_DAYS`] days.
-//!
-//! The facts are stored as JSON in the notification body; the web client words
-//! them in Russian or German. `compliance_digest_runs` claims the day, so
-//! restarts and several server instances send it once. A day with nothing due
-//! is recorded without a notification.
-
 use chrono::{DateTime, Duration, NaiveDate, Timelike, Utc};
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -26,26 +9,20 @@ pub const DIGEST_KIND: &str = "compliance_deadline_digest";
 pub const PRIVACY_DUE_SOON_DAYS: i64 = 7;
 pub const CONSENT_EXPIRY_DAYS: i64 = 30;
 const AUTHORITY_DEADLINE_HOURS: i64 = 72;
-/// German wall-clock hour from which the day's digest goes out.
 const SEND_FROM_HOUR: u32 = 7;
 const CHECK_INTERVAL_SECS: u64 = 15 * 60;
-/// Items listed per section; the counts cover everything.
 const LIST_LIMIT: i64 = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DigestOutcome {
-    /// Before the send hour of the German day.
     NotYet,
-    /// The digest of this German day was already evaluated.
     AlreadySent,
-    /// Evaluated now; `recipients` is 0 when nothing was due.
     Sent {
         digest_date: NaiveDate,
         recipients: u64,
     },
 }
 
-/// Evaluates and, once per German day, sends the digest as of `now`.
 pub async fn run_compliance_digest_at(
     state: &AppState,
     now: DateTime<Utc>,

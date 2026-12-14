@@ -1,13 +1,3 @@
-/**
- * The points-based risk assessment of a lead (trigger flow, owner spec
- * "Trigger-Ablauf im Detail" of 2026-10-07): the server scores triggers T1–T16
- * into points and a level, names the follow-up blocks A–L and keeps the
- * history; staff decide (release / request more / reject, a reason each, two
- * different reviewers at level 3). The engine never decides by itself.
- * Server: `crates/server/src/routes/lead_risk.rs`, `crates/server/src/risk/*`.
- *
- * Staff only: nothing of this reaches the lead's cabinet or the payer link.
- */
 import { ApiRequestError } from "@/lib/api";
 import type { RepresentativeCountryQuestions } from "@/pages/patient-lead/lead-request-api";
 import { REPRESENTATIVE_COUNTRY_FIELDS } from "@/pages/patient-lead/lead-request-representative-questions-model";
@@ -42,13 +32,10 @@ export const RISK_TRIGGER_KEYS = [
 
 export type RiskTriggerKey = (typeof RISK_TRIGGER_KEYS)[number];
 
-/** Triggers that put the lead on level 3 at once (K.o.), whatever the points. */
 export const RISK_KNOCKOUT_TRIGGERS: readonly string[] = ["T14", "T15", "T16"];
 
-/** Triggers whose points depend on the country list (list 1 / list 2). */
 export const RISK_LIST_TRIGGERS: readonly string[] = ["T1", "T2", "T6"];
 
-/** The follow-up blocks staff may request (A–L). */
 export const RISK_BLOCK_KEYS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "R"] as const;
 
 export type RiskBlockKey = (typeof RISK_BLOCK_KEYS)[number];
@@ -69,42 +56,24 @@ export const RISK_DECISIONS = ["release", "request_more", "reject"] as const;
 
 export type RiskDecisionKind = (typeof RISK_DECISIONS)[number];
 
-/** The minimum length of a decision's reason (server: `length(trim(reason)) >= 10`). */
 export const RISK_REASON_MIN_CHARS = 10;
 
 export type RiskLevel = 1 | 2 | 3;
 
 export type RiskTrigger = {
   key: string;
-  /** `patient` or `payer`: whose score the points add to. */
   subject: string;
-  /**
-   * `list_1` / `list_2` for the country triggers; `recipient` for T16 of the payer's side when only
-   * the third-party invoice recipient has a confirmed hit (QA 2026-10-12, round 3); else null.
-   */
   variant: "list_1" | "list_2" | "recipient" | null;
-  /**
-   * Of a `representative` trigger: the trusted-contact id of the representative it fired on and
-   * that person's name (QA 2026-10-24, B-6); null for the other subjects and for a trigger a server
-   * stored before the id existed.
-   */
   representative_id: string | null;
   representative_name: string | null;
   points: number;
-  /** Still true in the latest live evaluation| "list_2" | "recipient" | null;
-  points: number;
-  /** Still true in the latest live evaluation; a fired trigger stays (sticky) either way. */
   active: boolean;
   first_fired_at: string | null;
-  /** When it stopped firing (the data changed, e.g. a PEP "yes" corrected to "no"); null while active or unknown. */
   inactive_since: string | null;
-  /** The follow-up blocks this trigger asks for. */
   blocks: string[];
-  /** K.o. (T14–T16): level 3 whatever the points. */
   knockout: boolean;
 };
 
-/** One scoring: points per subject, the higher one counts, level 1–3. */
 export type RiskScore = {
   level: RiskLevel;
   points: number;
@@ -117,7 +86,6 @@ export type RiskScore = {
 export type RiskBlockState = {
   key: string;
   open: boolean;
-  /** Who answers it: the lead's cabinet or the payer's own link. */
   party: "cabinet" | "payer_link";
   answered: boolean;
   missing: string[];
@@ -134,25 +102,19 @@ export type RiskDecision = {
   decided_at: string | null;
   confirms_decision_id: string | null;
   withdraws_decision_id: string | null;
-  /** `decision`, `proposal`, `confirmation` or `withdrawal`; null on a server that does not say. */
   kind: string | null;
-  /** Of a proposal: `pending`, `confirmed` or `withdrawn`. */
   proposal_state: string | null;
 };
 
 export type RiskHistoryEvent = {
   id: string;
   at: string | null;
-  /** `started`, `raised`, `follow_up_answered`, `trigger_withdrawn`, `status`. */
   kind: string;
   level: number | null;
   points: number | null;
-  /** `cabinet`, `staff`, `payer_link`, `screening`, `hit_decision`, `gate`, `read`, `config`. */
   cause: string | null;
   actor_name: string | null;
-  /** A staff member acted (a send for the client goes through the cabinet's route). */
   actor_staff?: boolean;
-  /** The status after a `status` event, when the server sends it. */
   status: string | null;
 };
 
@@ -166,8 +128,6 @@ export type RiskProposal = {
   decided_at: string | null;
 };
 
-/** `GET /leads/{id}/risk-assessment`. */
-/** A minor's parent who neither pays nor receives the invoices, with a listed country: no trigger, CEO or Sales confirms being aware (owner 2026-11-10). */
 export type UncountedParentNotice = {
   representative_id: string;
   name: string;
@@ -180,41 +140,26 @@ export type UncountedParentNotice = {
 export type LeadRiskAssessment = RiskScore & {
   uncounted_parents: UncountedParentNotice[];
   representatives?: RepresentativeCountryQuestions[];
-  /** Null while the assessment has not started (no cabinet submit, no gated action yet). */
   started_at: string | null;
   status: RiskStatus | null;
   blocks: RiskBlockState[];
   requested_blocks: string[];
   follow_up_answered_at: string | null;
-  /** Staff sent the last follow-up for the client («Отправить за клиента»). */
   follow_up_answered_by_staff?: boolean;
-  /** When staff last requested cabinet blocks the lead has not sent again; null on an older server. */
   follow_up_requested_at: string | null;
   review_notice: boolean;
-  /** The live scoring before the start; never stored. */
   preview: RiskScore | null;
-  /** Country-triggered cabinet questions shown before submission; not a started assessment. */
   before_submit: boolean;
   decisions: RiskDecision[];
   history: RiskHistoryEvent[];
   pending_proposal: RiskProposal | null;
   config_version: number | null;
-  /** The caller is a reviewer (CEO or a named deputy). */
   can_decide: boolean;
-  /**
-   * The caller may confirm the pending proposal. Proposals exist only from
-   * before 2026-10-25 (four-eyes at level 3 was removed then); any reviewer
-   * may confirm one, its author too.
-   */
   can_confirm: boolean;
-  /** The caller may withdraw the pending (old) proposal — any reviewer; null when the server does not say. */
   can_withdraw: boolean | null;
-  /** The caller may start a grandfathered or not-started assessment; null when the server does not say. */
   can_restart: boolean | null;
-  /** Always false since 2026-10-25 (owner decision): every decision is effective at once. Kept as the server sends it. */
   four_eyes_required: boolean;
   reviewers_available: number;
-  /** The lead has a confirmed (final) sanctions match: no release is offered. */
   sanctions_confirmed: boolean;
 };
 
@@ -268,7 +213,6 @@ function normalizeTrigger(value: unknown): RiskTrigger | null {
   };
 }
 
-/** A scoring (the stored one or the preview); null when the value is not one. */
 export function normalizeRiskScore(value: unknown): RiskScore | null {
   const raw = record(value);
   if (!raw) return null;
@@ -361,10 +305,6 @@ function normalizeProposal(value: unknown): RiskProposal | null {
   };
 }
 
-/**
- * The server's answer with every key present; null for anything that is not
- * one (an older server without the route, a proxy page, a test mock).
- */
 function normalizeUncountedParents(value: unknown): UncountedParentNotice[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -391,7 +331,6 @@ export function normalizeLeadRiskAssessment(value: unknown): LeadRiskAssessment 
       : null;
   const startedAt = text(raw.started_at);
   const preview = normalizeRiskScore(raw.preview);
-  // Neither a status nor a preview: not an assessment.
   if (!status && !preview && !startedAt) return null;
   const score = normalizeRiskScore(raw) ?? {
     level: 1 as RiskLevel,
@@ -453,49 +392,32 @@ function normalizeRepresentativeQuestions(value: unknown): RepresentativeCountry
   });
 }
 
-/**
- * Whether the assessment runs (stored scoring that staff decide on). Not yet
- * started, or grandfathered (a lead already qualified before the trigger
- * flow): only the live preview is shown.
- */
 export function riskAssessmentStarted(assessment: LeadRiskAssessment): boolean {
   return assessment.status !== "grandfathered" && Boolean(assessment.started_at);
 }
 
-/** Whether the panel shows the live preview instead of the stored scoring. */
 export function riskShowsPreview(assessment: LeadRiskAssessment): boolean {
   return !riskAssessmentStarted(assessment) && assessment.preview !== null;
 }
 
-/** The scoring to show: the stored one once started, else the live preview. */
 export function riskDisplayedScore(assessment: LeadRiskAssessment): RiskScore {
   return riskShowsPreview(assessment) && assessment.preview ? assessment.preview : assessment;
 }
 
-/** Whether a reviewer may start it (a grandfathered or not-started assessment). */
 export function riskCanRestart(assessment: LeadRiskAssessment): boolean {
   if (riskAssessmentStarted(assessment)) return false;
-  // The server says it (a reviewer gets `can_decide` only once the assessment runs).
   return assessment.can_restart ?? assessment.can_decide;
 }
 
-/**
- * Whether the caller may withdraw the pending proposal (one recorded before
- * the four-eyes rule was removed on 2026-10-25): the server's answer, else any
- * reviewer.
- */
 export function riskCanWithdraw(assessment: LeadRiskAssessment): boolean {
   if (!assessment.pending_proposal) return false;
   return assessment.can_withdraw ?? assessment.can_decide;
 }
 
-/** The decisions a reviewer may take now (none while a proposal waits). */
 export function riskAvailableDecisions(assessment: LeadRiskAssessment): RiskDecisionKind[] {
   if (!assessment.can_decide || assessment.pending_proposal || !riskAssessmentStarted(assessment)) return [];
   return RISK_DECISIONS.filter((decision) => {
-    // Level 1 needs no release, unless staff rejected it before (a release may follow a reject).
     if (decision === "release") {
-      // A confirmed sanctions match blocks for good: a release would decide nothing (QA 2026-10-11 N-09).
       if (assessment.sanctions_confirmed) return false;
       return (assessment.level > 1 || assessment.status === "rejected") && assessment.status !== "released";
     }
@@ -508,7 +430,6 @@ export function riskReasonValid(reason: string): boolean {
   return reason.trim().length >= RISK_REASON_MIN_CHARS;
 }
 
-/** Visual tone of a level: 1 green, 2 amber, 3 red. */
 export function riskLevelTone(value: number): "success" | "warning" | "error" {
   return value >= 3 ? "error" : value === 2 ? "warning" : "success";
 }
@@ -540,7 +461,6 @@ export function riskTriggerLabel(key: string, tx: Tx, subject = "patient"): stri
     case "T9":
       return tx("Оплата наличными (или криптовалютой — прежний ответ)", "Barzahlung (oder Kryptowährung – frühere Angabe)");
     case "T10":
-      // Retired 2026-10-12 (owner): kept for the history of older assessments.
       return tx("Сумма обращения выше порога 1 (отменён)", "Wert der Anfrage über Schwelle 1 (entfallen)");
     case "T11":
       return tx("Сумма плательщика за 12 месяцев выше порога 2 (отменён)", "12-Monats-Summe desselben Zahlers über Schwelle 2 (entfallen)");
@@ -551,7 +471,6 @@ export function riskTriggerLabel(key: string, tx: Tx, subject = "patient"): stri
       );
     case "T13":
       return tx(
-        // Owner 2026-11-02: a minor represented by the parents alone does not fire T13.
         "Представлен не родителями или под опекой",
         "Vertreten durch andere als die Eltern oder unter Betreuung",
       );
@@ -560,21 +479,14 @@ export function riskTriggerLabel(key: string, tx: Tx, subject = "patient"): stri
     case "T15":
       return tx("Связи с санкционными лицами: ответ «да»", "Verbindung zu sanktionierten Personen: „ja“");
     case "T16":
-      // Only a confirmed match (owner 2026-10-07); an open one holds through the sanctions gate only.
       return tx("Подтверждённое совпадение с санкционным списком", "Bestätigter Sanktionstreffer");
     default:
       return key;
   }
 }
 
-/** The answer triggers: a "yes" of the patient or the payer (PEP, links to sanctioned persons). */
 const ANSWER_TRIGGERS: readonly string[] = ["T14", "T15"];
 
-/**
- * The state of a trigger in the panel. A sticky trigger whose condition no
- * longer holds says since when; for an answer trigger (T14/T15) that the
- * answer was changed to "no" (owner 2026-10-11: T14 stays, QA A-51).
- */
 export function riskTriggerStateLabel(
   trigger: Pick<RiskTrigger, "key" | "active" | "inactive_since"> & Partial<Pick<RiskTrigger, "subject">>,
   tx: Tx,
@@ -582,8 +494,6 @@ export function riskTriggerStateLabel(
 ): string {
   if (trigger.active) return tx("действует", "aktiv");
   const date = trigger.inactive_since ? formatDate(trigger.inactive_since) : "";
-  // A representative’s answer also stops counting when the parent loses its billing role or is
-  // removed, not only after a “No” (QA 2026-11-03, R-F4).
   if (ANSWER_TRIGGERS.includes(trigger.key) && trigger.subject !== "representative") {
     const changed = tx("ответ изменён на «Нет»", "Antwort auf „Nein“ geändert");
     const kept = tx("триггер сохраняется", "Auslöser bleibt bestehen");
@@ -594,28 +504,11 @@ export function riskTriggerStateLabel(
   return ANSWER_TRIGGERS.includes(trigger.key) ? `${label} · ${tx("триггер сохраняется", "Auslöser bleibt bestehen")}` : label;
 }
 
-/**
- * Whom a trigger concerns. A confirmed hit of the third-party invoice recipient alone adds to the
- * payer's side but names the recipient (QA 2026-10-12, round 3: the T16 row said «плательщик»).
- */
 export function riskSubjectLabel(
   subject: string,
   tx: Tx,
   variant: RiskTrigger["variant"] = null,
-  /**
-   * The persons who act for the lead, as the assessment lists them (those with
-   * country questions): the representative a trigger names by id is looked up
-   * here; without an id a trigger of the one representative on file is named
-   * after that person (QA 2026-10-24, B-6), with several the row says
-   * "представитель" only.
-   */
   representatives: readonly Pick<RepresentativeCountryQuestions, "id" | "name">[] = [],
-  /**
-   * The representative the trigger names (`representative_id` /
-   * `representative_name` of the trigger; a server stored the id only since
-   * 2026-10-24). The name is the server's fallback for a representative the
-   * assessment does not list (e.g. a PEP "yes" without a listed country).
-   */
   person: Pick<RiskTrigger, "representative_id" | "representative_name"> | null = null,
 ): string {
   if (subject === "payer" && variant === "recipient") return tx("получатель счёта", "Rechnungsempfänger");
@@ -623,9 +516,6 @@ export function riskSubjectLabel(
   if (subject === "payer") return tx("плательщик", "Zahler/in");
   if (subject === "representative") {
     const label = tx("представитель", "Vertreter");
-    // With an id the row names that person or nobody: the one listed
-    // representative may be another person (a PEP "yes" of a parent without a
-    // listed country, say).
     const name = person?.representative_id
       ? representatives.find((candidate) => candidate.id === person.representative_id)?.name.trim()
         || person.representative_name?.trim()
@@ -666,7 +556,6 @@ export function riskBlockLabel(key: string, tx: Tx): string {
     case "K":
       return tx("Данные о рождении", "Geburtsangaben");
     case "L":
-      // GMED asks them by its own rule, not "by law" (owner 2026-10-22).
       return tx("Вопросы о PEP и санкциях", "Fragen zu PEP und Sanktionen");
     case "R":
       return tx("Дополнительные сведения представителей", "Ergänzende Angaben der Vertreter");
@@ -675,9 +564,7 @@ export function riskBlockLabel(key: string, tx: Tx): string {
   }
 }
 
-/** What a follow-up block still misses, in words; an unknown key stays as the server names it. */
 const RISK_MISSING_LABELS: Record<string, [ru: string, de: string]> = {
-  // A requested cabinet block lists this until the lead sends the follow-up again.
   follow_up_submit: ["пациент ещё не отправил ответ", "Patient hat noch nicht gesendet"],
   funds_source: ["источник средств", "Herkunft der Mittel"],
   funds_description: ["описание источника средств", "Beschreibung der Herkunft"],
@@ -709,8 +596,6 @@ const RISK_MISSING_LABELS: Record<string, [ru: string, de: string]> = {
   pep_period: ["период PEP", "Zeitraum (PEP)"],
   pep_relationship: ["связь с PEP", "Beziehung (PEP)"],
   pep_wealth_origin: ["происхождение состояния PEP", "Vermögensherkunft (PEP)"],
-  // Block I (T12): no identity document on file, an unreadable or an expired one. The lead
-  // uploads a current copy; for a lead without any document "second" was wrong (QA 2026-10-12).
   id_document_upload: ["актуальная копия документа личности (файл)", "aktuelle Kopie des Ausweisdokuments (Datei)"],
   sanctions_link_name: ["имя связанного лица", "Name der Person"],
   sanctions_link_kind: ["вид связи", "Art der Verbindung"],
@@ -747,7 +632,6 @@ export function riskStatusLabel(status: RiskStatus | null, tx: Tx): string {
     case "review_required":
       return tx("Нужно решение", "Entscheidung erforderlich");
     case "proposed":
-      // Only proposals recorded before 2026-10-25 (four-eyes removed) can still wait.
       return tx("Ждёт подтверждения (старое предложение)", "Wartet auf Bestätigung (alter Vorschlag)");
     case "released":
       return tx("Разрешено", "Freigegeben");
@@ -799,8 +683,6 @@ export function riskEventLabel(event: RiskHistoryEvent, tx: Tx): string {
         ? tx("Сотрудник отправил доп. сведения за клиента", "Ergänzende Angaben für den Kunden gesendet")
         : tx("Пациент отправил доп. сведения", "Ergänzende Angaben gesendet");
     case "trigger_withdrawn":
-      // T16 after a false-positive decision (or set by an open hit before 2026-10-11); T12 once a valid
-      // identity document is on file, T13 once nobody but the parents acts for the lead (owner 2026-10-10, 2026-11-02).
       return event.cause === "hit_decision"
         ? tx("Триггер снят (ложное совпадение)", "Auslöser zurückgenommen (falsch positiv)")
         : tx("Триггер снят (условие больше не выполняется)", "Auslöser zurückgenommen (Voraussetzung entfallen)");
@@ -816,7 +698,6 @@ export function riskEventLabel(event: RiskHistoryEvent, tx: Tx): string {
 export function riskCauseLabel(cause: string | null, tx: Tx, actorStaff = false): string {
   switch (cause) {
     case "cabinet":
-      // Staff's «Отправить за клиента» goes through the cabinet's route.
       return actorStaff
         ? tx("сотрудник за клиента", "Mitarbeiter für den Kunden")
         : tx("кабинет пациента", "Patientenportal");
@@ -839,26 +720,16 @@ export function riskCauseLabel(cause: string | null, tx: Tx, actorStaff = false)
   }
 }
 
-/** "5 (большее из: пациент 4 · плательщик 1)": the points that count and both subjects. */
 export function riskPointsLine(score: RiskScore, tx: Tx): string {
   const patientSide = score.triggers.some((trigger) => trigger.subject === "representative")
     ? tx("пациент и представители", "Patient und Vertreter") : tx("пациент", "Patient");
-  // The level follows the higher side, not the sum (`crate::risk`: max of
-  // both): "4 (пациент 4 · плательщик 3)" read like a wrong sum (QA 2026-10-22).
   return `${score.points} (${tx("большее из", "höherer Wert von")}: ${patientSide} ${score.patient_points} · ${tx("плательщик", "Zahler/in")} ${score.payer_points})`;
 }
 
-/** The open blocks in letter order. */
 export function riskOpenBlocks(assessment: LeadRiskAssessment): RiskBlockState[] {
   return assessment.blocks.filter((block) => block.open);
 }
 
-/**
- * The blocks pre-selected in the "request more" chooser: the blocks of the
- * triggers not yet requested and not answered yet, else none. An answered
- * block stays selectable, but asking it again re-opens it for the lead (QA
- * 2026-10-10: the dialog pre-ticked the answered A and B).
- */
 export function riskSuggestedBlocks(assessment: LeadRiskAssessment): string[] {
   const requested = new Set(assessment.requested_blocks);
   const answered = new Set(assessment.blocks.filter((block) => block.answered).map((block) => block.key));
@@ -869,7 +740,6 @@ export function riskSuggestedBlocks(assessment: LeadRiskAssessment): string[] {
   return RISK_BLOCK_KEYS.filter((key) => suggested.has(key));
 }
 
-/** A decision error of the server in the user's language; null for other errors. */
 export function riskDecisionErrorText(error: unknown, tx: Tx): string | null {
   if (!(error instanceof ApiRequestError)) return null;
   const code = error.body?.code ?? error.body?.error ?? error.code;
@@ -895,7 +765,6 @@ export function riskDecisionErrorText(error: unknown, tx: Tx): string | null {
     case "assessment_not_started":
       return tx("Оценка риска ещё не начата.", "Die Risikobewertung hat noch nicht begonnen.");
     case "sanctions_confirmed":
-      // A tab that still offered "release" after the CEO confirmed a match.
       return tx(
         "Подтверждено совпадение с санкционным списком: разрешение невозможно. Обновите страницу.",
         "Bestätigter Sanktionstreffer: keine Freigabe möglich. Bitte die Seite aktualisieren.",
@@ -912,7 +781,6 @@ export function riskDecisionErrorText(error: unknown, tx: Tx): string | null {
 }
 
 const REPRESENTATIVE_SLOT_LABELS: Record<string, [string, string]> = {
-  // The patient's own GwG sheet (owner 2026-10-22): the patient's document.
   patient: ["пациент", "Patient/in"],
   rep1: ["первый родитель / представитель", "erster Elternteil / Vertreter"],
   rep2: ["второй родитель", "zweiter Elternteil"],
@@ -946,7 +814,6 @@ const REPRESENTATIVE_FIELD_LABELS: Record<string, [string, string]> = {
   id_issuing_country_invalid: ["страна выдачи не из списка", "Ausstellungsland nicht aus der Liste"],
   id_dates_invalid: ["даты документа не сходятся", "Ausweisdaten passen nicht zusammen"],
   authority_upload: ["подтверждение полномочий", "Vollmachtsnachweis"],
-  // Every legal representative answers PEP and sanctions for themselves (owner 2026-11-03).
   pep_self: ["ответ: является ли PEP", "Angabe: selbst PEP"],
   pep_related: ["ответ: родственник / близкое лицо PEP", "Angabe: Angehörige/r einer PEP"],
   sanctions_links: ["ответ о связях с санкционными лицами", "Angabe zu Sanktionsverbindungen"],
@@ -960,11 +827,6 @@ const REPRESENTATIVE_FIELD_LABELS: Record<string, [string, string]> = {
   sanctions_link_since_extent: ["санкции: с какого времени и в каком объёме", "Sanktionen: seit wann und in welchem Umfang"],
 };
 
-/**
- * What the server listed as missing for a contract (`representative_details_incomplete`,
- * keys `<slot>_<field>`), grouped by person: "Не хватает: первый родитель — дата рождения, …".
- * Null when nothing usable was sent (staff report 2026-10-19: the message named no field).
- */
 export function representativeMissingText(missing: unknown, tx: Tx): string | null {
   if (!Array.isArray(missing)) return null;
   const groups = new Map<string, string[]>();
@@ -985,22 +847,11 @@ export function representativeMissingText(missing: unknown, tx: Tx): string | nu
   return `${tx("Не хватает:", "Es fehlt:")} ${parts.join("; ")}.`;
 }
 
-/**
- * Whether the missing keys name the identity document (data or scan) or the
- * proof of authority: staff enter those in the documents step, in the
- * person's card under the identity document — not under «Данные клиента»
- * (DEV 2026-10-22: the message sent staff to a step without these fields).
- */
 export function representativeDocumentFieldsMissing(missing: unknown): boolean {
   if (!Array.isArray(missing)) return false;
   return missing.some((key) => typeof key === "string" && /_(id_[a-z_]+|authority_upload)$/.test(key));
 }
 
-/**
- * What in the person's card a refusal points at (DEV 2026-10-27, owner:
- * «навігації передивись»): the identity document (scan or data) first, the
- * proof of authority when only that is missing; `null` for other refusals.
- */
 export function representativeDocumentFocus(error: unknown): "identity" | "authority" | null {
   if (!(error instanceof ApiRequestError)) return null;
   const code = error.body?.code ?? error.body?.error ?? error.code;
@@ -1013,11 +864,6 @@ export function representativeDocumentFocus(error: unknown): "identity" | "autho
   return null;
 }
 
-/**
- * The place (`rep1`, `rep2`, `agent`, `guardian`) of the first person whose
- * document data a refusal (`representative_details_incomplete`) names, so the
- * wizard can open that person's document form; `null` otherwise.
- */
 export function representativeDocumentSlot(error: unknown): string | null {
   if (!(error instanceof ApiRequestError)) return null;
   const code = error.body?.code ?? error.body?.error ?? error.code;
@@ -1032,12 +878,6 @@ export function representativeDocumentSlot(error: unknown): string | null {
   return null;
 }
 
-/**
- * What a just generated GwG sheet still lacks before its signature can be
- * confirmed (`signature_details` of `POST /documents/generate`; DEV audit
- * 2026-10-23: sheets were generated and only the confirmation was refused).
- * Null when nothing is missing.
- */
 export function gwgSheetSignatureNotice(details: unknown, tx: Tx): string | null {
   if (!details || typeof details !== "object") return null;
   const missing = (details as { missing?: unknown }).missing;
@@ -1046,8 +886,6 @@ export function gwgSheetSignatureNotice(details: unknown, tx: Tx): string | null
     "Лист создан, но подпись на нём пока нельзя будет подтвердить.",
     "Der Bogen wurde erstellt, die Unterschrift kann aber noch nicht bestätigt werden.",
   );
-  // A paying organisation's sheet: the same words as the refusal of its
-  // signature (`payer_details_incomplete`), not the representatives' labels.
   if ((details as { scope?: unknown }).scope === "payer") {
     const labels = gwgPayerSheetMissingLabels(missing, tx);
     return [
@@ -1056,7 +894,6 @@ export function gwgSheetSignatureNotice(details: unknown, tx: Tx): string | null
       gwgPayerSheetHint(tx),
     ].join(" ");
   }
-  // A person who pays: the document data staff enter from the copy (qa-fix-117).
   if ((details as { scope?: unknown }).scope === PAYER_PERSON_SCOPE) {
     const labels = gwgPersonPayerSheetMissingLabels(missing, tx);
     return [
@@ -1068,13 +905,6 @@ export function gwgSheetSignatureNotice(details: unknown, tx: Tx): string | null
   return [base, representativeMissingText(missing, tx)].filter(Boolean).join(" ");
 }
 
-/**
- * Where staff complete a person's missing data (walk-through 2026-10-24: the
- * refusal sent staff to «Данные клиента» without naming the parent's card): a
- * parent in the block «Родитель или законный представитель» of the client
- * step, an adult's representative or Betreuer in «Лица и учреждения»
- * of the documents step — the card's form «Адрес и данные для анкеты GwG».
- */
 export function representativeCardPlace(missing: unknown, tx: Tx): string {
   const keys = Array.isArray(missing) ? missing.filter((key): key is string => typeof key === "string") : [];
   if (keys.some((key) => key.startsWith("agent_") || key.startsWith("guardian_"))) {
@@ -1086,8 +916,6 @@ export function representativeCardPlace(missing: unknown, tx: Tx): string {
   if (keys.length > 0 && keys.every((key) => key.startsWith("patient_"))) {
     return tx("шаг «Данные клиента»", "Schritt „Personendaten“");
   }
-  // The representatives' PEP and sanctions answers live in the client's
-  // questionnaire, not in the parent's card (release QA C S3-1).
   const answers = tx(
     "шаг «Документы», блок «Законные представители» — кнопка «Изменить» (форма «Анкета клиента»)",
     "Schritt „Unterlagen“, Block „Gesetzliche Vertreter“ – Schaltfläche „Bearbeiten“ (Formular des Kunden)",
@@ -1101,12 +929,10 @@ export function representativeCardPlace(missing: unknown, tx: Tx): string {
   return keys.some(isAnswer) ? `${card}; ${tx("ответы о PEP и санкциях", "Angaben zu PEP und Sanktionen")}: ${answers}` : card;
 }
 
-/** 409 `risk_review_required` of the gated staff actions (qualify, convert, signatures …). */
 export function riskGateErrorText(error: unknown, tx: Tx): string | null {
   if (!(error instanceof ApiRequestError)) return null;
   const code = error.body?.code ?? error.body?.error ?? error.code;
   if (code === "representative_details_incomplete") {
-    // A per-person document (the GwG sheet of one parent) names only that person's data.
     const onlyDocument = Array.isArray(error.body?.missing)
       && (error.body.missing as unknown[]).length > 0
       && (error.body.missing as unknown[]).every((key) => representativeDocumentFieldsMissing([key]));
@@ -1114,8 +940,6 @@ export function riskGateErrorText(error: unknown, tx: Tx): string | null {
       "Подтвердить идентификацию нельзя: не хватает документов этого лица.",
       "Die Identifizierung kann nicht bestätigt werden: Unterlagen dieser Person fehlen.",
     ) : onlyDocument && error.body?.scope !== "person" ? tx(
-      // Only document data or scans: the hint below names the one place; the
-      // parent's card and the cabinet cannot take them (QA 2026-11-10, B F-3).
       "Перед договором и подписью не хватает документов родителей (законных представителей).",
       "Vor Vertrag und Unterschrift fehlen Unterlagen der Eltern bzw. gesetzlichen Vertreter.",
     ) : error.body?.scope === "person" ? tx(
@@ -1126,7 +950,6 @@ export function riskGateErrorText(error: unknown, tx: Tx): string | null {
       `Bitte vervollständigen Sie vor Vertrag und Unterschrift die Daten der Eltern bzw. gesetzlichen Vertreter in ihren Karten: ${representativeCardPlace(error.body?.missing, tx)}. Im Portal können Sie den Block „Vertretung“ anfordern.`,
     );
     const missing = representativeMissingText(error.body?.missing, tx);
-    // Where to act, by what is missing and whose it is (the button next to the text jumps there).
     const focus = representativeDocumentFocus(error);
     const slot = representativeDocumentSlot(error);
     const hint = !representativeDocumentFieldsMissing(error.body?.missing) ? ""
@@ -1157,11 +980,6 @@ export function riskGateErrorText(error: unknown, tx: Tx): string | null {
   );
 }
 
-/**
- * Who may be named a reviewer (deputy) besides the CEO: a staff role with
- * `leads.view`, except sales, the CEO assistant and the interpreters
- * (contract 4.2). The server checks it again.
- */
 const REVIEWER_EXCLUDED_ROLES = new Set(["sales", "ceo_assistant", "interpreter", "teamlead_interpreter", "patient"]);
 
 export function riskReviewerRoleEligible(role: string, roleCanViewLeads: boolean): boolean {

@@ -743,7 +743,6 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     assert_eq!(service["apt_type"], "non_medical");
     assert_eq!(service["provider_name"], format!("Clinic {tag}"));
     assert_eq!(service["is_blocked"], false);
-    // A medical appointment reaches the concierge only as a blocked slot, as in `/appointments`.
     let medical = find_resource(&body, medical_appointment_id);
     assert_eq!(medical["title"], "Blocked medical slot");
     assert_eq!(medical["apt_type"], "medical");
@@ -754,7 +753,6 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     assert_eq!(medical["is_blocked"], true);
     assert!(!body.to_string().contains(&medical_title), "{body}");
 
-    // Staff with clinical access still see the medical appointment in full.
     let manager_id = seed_staff_user(&pool, &tag, "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
     let (status, body) = json_request(
@@ -771,7 +769,6 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     assert_eq!(medical["provider_name"], format!("Clinic {tag}"));
     assert_eq!(medical["is_blocked"], false);
 
-    // Patient visibility still gates the list: no assignment, no appointments.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -782,7 +779,6 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // Orders and the timeline stay closed to the concierge.
     for path in [
         format!("/api/v1/patients/{patient_id}/orders"),
         format!("/api/v1/patients/{patient_id}/timeline"),
@@ -934,7 +930,6 @@ async fn billing_reads_no_appointments_or_medical_data_in_the_patient_card() {
     let billing_id = seed_staff_user(&pool, &tag, "billing").await;
     let billing = auth_header_for(billing_id, "billing");
 
-    // No `appointments.view`: the patient's calendar is closed, as `/appointments` is.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -946,8 +941,6 @@ async fn billing_reads_no_appointments_or_medical_data_in_the_patient_card() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(!body.to_string().contains(&medical_title), "{body}");
 
-    // The timeline keeps the financial history and drops every appointment,
-    // the anamnesis and the medical document, in the items and the summary.
     let timeline_path = format!("/api/v1/patients/{patient_id}/timeline");
     let (status, body) = json_request(&app, "GET", &timeline_path, &billing, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -987,7 +980,6 @@ async fn billing_reads_no_appointments_or_medical_data_in_the_patient_card() {
     ] {
         assert!(!text.contains(secret), "{secret} leaked: {body}");
     }
-    // Filters and search do not reach the hidden events either.
     for query in [
         "entity_type=appointment",
         "entity_type=case",
@@ -1008,7 +1000,6 @@ async fn billing_reads_no_appointments_or_medical_data_in_the_patient_card() {
         assert_eq!(body["total"], 0, "{query}: {body}");
     }
 
-    // The case list keeps the case, without its anamnesis.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1021,7 +1012,6 @@ async fn billing_reads_no_appointments_or_medical_data_in_the_patient_card() {
     assert_eq!(body[0]["case_id"], format!("C-{tag}"), "{body}");
     assert_eq!(body[0]["hauptanfragegrund"], Value::Null, "{body}");
 
-    // The invoice names only the non-medical supporting document.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1042,7 +1032,6 @@ async fn billing_reads_no_appointments_or_medical_data_in_the_patient_card() {
     );
     assert!(!supporting.contains(&medical_document_name), "{body}");
 
-    // The CEO and the patient manager keep the full history.
     let manager_id = seed_staff_user(&pool, &tag, "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
     for bearer in [
@@ -1168,8 +1157,6 @@ async fn interpreter_sees_only_its_own_appointments_of_an_assigned_patient() {
     let provider_id = seed_provider(&pool, &tag).await;
     let interpreter_id = seed_staff_user(&pool, &format!("{tag}-a"), "interpreter").await;
     let other_interpreter_id = seed_staff_user(&pool, &format!("{tag}-b"), "interpreter").await;
-    // Booking an interpreter links it to the patient; both interpreters hold
-    // that link, which must not open each other's visits.
     seed_patient_assignment(&pool, patient_id, interpreter_id, admin_id).await;
     seed_patient_assignment(&pool, patient_id, other_interpreter_id, admin_id).await;
 
@@ -1233,7 +1220,6 @@ async fn interpreter_sees_only_its_own_appointments_of_an_assigned_patient() {
         "{body}"
     );
 
-    // What the interpreter needs for its own visit stays available.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -1304,7 +1290,6 @@ async fn interpreter_sees_only_its_own_appointments_of_an_assigned_patient() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // A patient manager of the same patient still sees the whole calendar.
     let manager_id = seed_staff_user(&pool, &tag, "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
     let (status, body) = json_request(
@@ -1349,7 +1334,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     let provider_id = seed_provider(&pool, &tag).await;
     let interpreter_id = seed_staff_user(&pool, &format!("{tag}-i"), "interpreter").await;
     let teamlead_id = seed_staff_user(&pool, &format!("{tag}-t"), "teamlead_interpreter").await;
-    // Only the interpreter is linked to the patient; the team lead is not.
     seed_patient_assignment(&pool, patient_id, interpreter_id, admin_id).await;
 
     let approved_visit = seed_interpreter_appointment(
@@ -1399,7 +1383,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(response_contains_resource(&body, approved_visit), "{body}");
     assert!(response_contains_resource(&body, rejected_visit), "{body}");
-    // Team context covers interpreter appointments only.
     assert!(
         !response_contains_resource(&body, unrelated_visit),
         "{body}"
@@ -1463,9 +1446,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
         assert_eq!(status, expected, "{id}");
     }
 
-    // The team lead plans the team (owner decision 2026-11-10). An
-    // interpreter declines a team visit: the team lead is told like the
-    // patient manager ...
     let replan_visit = seed_interpreter_appointment(
         &pool,
         patient_id,
@@ -1497,7 +1477,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     .unwrap();
     assert_eq!(decline_notices, 1);
 
-    // ... and books another interpreter without a patient assignment.
     let replacement_id = seed_staff_user(&pool, &format!("{tag}-r"), "interpreter").await;
     let (status, detail) = json_request(
         &app,
@@ -1528,8 +1507,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     .unwrap();
     assert_eq!(booked, (Some(replacement_id), Some("pending".to_string())));
 
-    // Nothing else of the visit is the team lead's to change: the team
-    // context stays a read and review scope for the schedule and the status.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1562,7 +1539,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
         unchanged,
         (format!("Visit to re-plan {tag}"), "confirmed".to_string())
     );
-    // A visit outside the team's scope takes no interpreter from the team lead.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1573,10 +1549,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The team lead also makes the FIRST assignment (owner decision
-    // 2026-11-10): an open medical visit of an order whose planning says
-    // «interpreter required» and that has no interpreter yet is in the team
-    // context; a visit without that need (`unrelated_visit`) stays outside.
     let needing_order: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, created_by)
            VALUES ($1, $2, 'execution', 'active', $3)
@@ -1638,7 +1610,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["can_assign_interpreter"], true, "{detail}");
     assert_eq!(detail["can_edit"], false, "{detail}");
-    // Still read-only apart from the assignment.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1674,10 +1645,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
             .unwrap();
     assert_eq!(first_booking, Some(replacement_id));
 
-    // The VISIT's own mark «an interpreter is needed» decides before the
-    // order's planning (owner 2026-11-10): a marked visit WITHOUT an order
-    // reaches the team lead, who makes the first assignment; a visit without
-    // the mark and without an order stays invisible.
     let marked_title = format!("Marked visit without order {tag}");
     let marked_visit = seed_appointment(
         &pool,
@@ -1708,7 +1675,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // Staff who edit the visit set the mark in the appointment form.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1730,7 +1696,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
             .await
             .unwrap();
     assert_eq!(stored_mark, Some(true));
-    // Nobody marked the other visit: the column stays NULL.
     let untouched_mark: Option<bool> =
         sqlx::query_scalar("SELECT interpreter_needed FROM appointments WHERE id = $1")
             .bind(unmarked_visit)
@@ -1738,8 +1703,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
             .await
             .unwrap();
     assert_eq!(untouched_mark, None);
-    // A visit of the order that needs an interpreter, explicitly marked «no
-    // interpreter needed»: the visit's answer wins over the order's planning.
     let declined_need_visit = seed_appointment(
         &pool,
         patient_id,
@@ -1809,7 +1772,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     }
-    // The mark gives the team lead the assignment, nothing else.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1841,7 +1803,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
             .unwrap();
     assert_eq!(marked_booking, Some(replacement_id));
 
-    // A plain interpreter still cannot review reports.
     let other_visit = seed_interpreter_appointment(
         &pool,
         patient_id,
@@ -1865,12 +1826,6 @@ async fn interpreter_team_lead_reviews_team_reports_without_patient_assignment()
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// Owner decision 2026-10-11 (QA 2026-10-12 B2-06, E2-02): the CEO assistant
-/// reads every tab of a patient card without an assignment — appointments
-/// (a medical one in full), orders, the timeline with its clinical and
-/// financial events, curators, cases, the workflow checklist, the
-/// document alerts and re-check, symptoms, pain, card entries, medical orders,
-/// risk scores and the clinical import history — and writes none of them.
 #[tokio::test]
 async fn ceo_assistant_reads_every_patient_tab_read_only() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1923,8 +1878,6 @@ async fn ceo_assistant_reads_every_patient_tab_read_only() {
         "clinical-document-imports",
         "medication-import-history",
         "clinical",
-        // The interpreters who worked with the patient and the printed label
-        // (fixb2 follow-up 2026-10-12).
         "interpreter-history",
         "label",
     ] {
@@ -1984,7 +1937,6 @@ async fn ceo_assistant_reads_every_patient_tab_read_only() {
         "{curators}"
     );
 
-    // Read-only: every write stays closed.
     for (path, body) in [
         (
             format!("/api/v1/patients/{patient_id}/assign"),
@@ -2054,9 +2006,6 @@ async fn timeline_text(app: &axum::Router, patient_id: Uuid, bearer: &str) -> St
     body.to_string()
 }
 
-/// QA 2026-11-01 E1, E2, E3, E5: an assigned team lead gets the translators'
-/// documents, no clinical record, the order projection and a timeline without
-/// medical, consent or GwG names.
 #[tokio::test]
 async fn assigned_team_lead_reads_only_the_interpreter_part_of_a_patient() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2236,7 +2185,6 @@ async fn assigned_team_lead_reads_only_the_interpreter_part_of_a_patient() {
     assert!(timeline.contains(&format!("ORD-{tag}")), "{timeline}");
     assert!(timeline.contains(&format!("{tag}-upload")), "{timeline}");
 
-    // The patient manager keeps the whole picture.
     let manager_id = seed_staff_user(&pool, &format!("{tag}-m"), "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
     let manager = timeline_text(
@@ -2249,10 +2197,6 @@ async fn assigned_team_lead_reads_only_the_interpreter_part_of_a_patient() {
     assert!(manager.contains(&format!("{tag}-consent")), "{manager}");
 }
 
-/// QA 2026-12-08, T6-08: an interpreter reads of the patient's relations only
-/// whom to call (name, relation type, phone) — not the payer's address,
-/// e-mail, notes, date of birth or citizenships. The patient manager keeps
-/// the whole row.
 #[tokio::test]
 async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2349,8 +2293,6 @@ async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
     assert_eq!(body[0]["citizenships"], json!(["DE", "AT"]), "{body}");
 }
 
-/// QA 2026-11-01 E4: consent and GwG papers and events do not reach the
-/// billing timeline; the identity scan Billing may open stays listed.
 #[tokio::test]
 async fn billing_timeline_names_no_consent_or_gwg_document() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2409,9 +2351,6 @@ async fn billing_timeline_names_no_consent_or_gwg_document() {
     assert!(timeline.contains(&format!("{tag}-passport")), "{timeline}");
 }
 
-/// QA 2026-11-01 E6: Sales resends the Art. 9 consent unchanged with its form
-/// but cannot change it; a change by a medical role is audited as a consent
-/// change of its own.
 #[tokio::test]
 async fn sales_cannot_change_the_lead_healthcare_consent() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2479,8 +2418,6 @@ async fn sales_cannot_change_the_lead_healthcare_consent() {
     assert_eq!(audited, 1);
 }
 
-/// QA 2026-11-01 E7, T2-14: the CEO assistant opens what his lists show, the
-/// appointment and the order pipeline, and changes neither.
 #[tokio::test]
 async fn ceo_assistant_opens_appointment_detail_and_order_pipeline() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2526,7 +2463,6 @@ async fn ceo_assistant_opens_appointment_detail_and_order_pipeline() {
     for path in [
         format!("/api/v1/appointments/{appointment_id}/reminders"),
         format!("/api/v1/appointments/{appointment_id}/communications"),
-        // QA 2026-11-01 (round 7 BUG-3, BUG-4): the workflow tab's reads.
         format!("/api/v1/appointments/{appointment_id}/checklist"),
         format!("/api/v1/appointments/{appointment_id}/report"),
         format!("/api/v1/tasks?appointment_id={appointment_id}"),
@@ -2546,10 +2482,6 @@ async fn ceo_assistant_opens_appointment_detail_and_order_pipeline() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// QA T6-03: a new patient with the name and birth date of one on file is
-/// warned about first, naming the existing patient; staff may create anyway.
-/// Of a patient outside the manager's pool only the number and the name leave
-/// the server.
 #[tokio::test]
 async fn creating_a_patient_twice_warns_with_the_number_of_the_existing_one() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2593,7 +2525,6 @@ async fn creating_a_patient_twice_warns_with_the_number_of_the_existing_one() {
     keys.sort_unstable();
     assert_eq!(keys, ["name", "patient_id"], "{body}");
 
-    // Whoever may open the existing patient gets its id for a link.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2605,7 +2536,6 @@ async fn creating_a_patient_twice_warns_with_the_number_of_the_existing_one() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["duplicates"][0]["id"], existing.to_string(), "{body}");
 
-    // Another birth date is another person; confirmed, the patient is created.
     let (status, body) = json_request(
         &app,
         "POST",

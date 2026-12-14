@@ -1,19 +1,11 @@
-/**
- * Issued invoices to clinics and other counterparties that name the order
- * (owner 2026-12-07). They are not the patient's invoices: the amount is in
- * the order's margin and nowhere in the patient figures. Sent only to the
- * roles that see the margin.
- */
 export type OrderCounterpartyIncomeInvoice = {
   id: string;
   invoice_number: string | null;
   status: string;
   recipient_name: string | null;
   currency: string;
-  /** Same currency as the order: counted in the margin. */
   counted: boolean;
   revenue_net: string;
-  /** Pass-through lines in `revenue_net` (QA T5-41). */
   passthrough_revenue_net?: string;
   revenue_gross: string;
   outstanding_gross: string;
@@ -23,12 +15,7 @@ export type OrderCounterpartyIncome = {
   revenue_net: string;
   revenue_vat: string;
   revenue_gross: string;
-  /**
-   * Pass-through lines (Durchlaufende Posten) in `revenue_net`: billed on at
-   * cost, outside the margin (owner 2026-12-09, QA T5-41).
-   */
   passthrough_revenue_net?: string;
-  /** `revenue_net` without the pass-through lines: what the margin counts. */
   agency_revenue_net?: string;
   outstanding_gross: string;
   invoices: OrderCounterpartyIncomeInvoice[];
@@ -39,15 +26,12 @@ export type CounterpartyIncomeRow = {
   title: string;
   amount: string;
   outsideTotals: boolean;
-  /** The invoice on the invoices page. */
   href: string;
 };
 
 export type CounterpartyIncomeView = {
-  /** Net income counted in the margin. */
   revenueNet: number;
   total: string;
-  /** The pass-through part of `total`, outside the margin; `null` when none. */
   passthrough: string | null;
   rows: CounterpartyIncomeRow[];
 };
@@ -57,15 +41,10 @@ function amount(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Net income from counterparties counted in the order's margin. */
 export function counterpartyIncomeNet(income: OrderCounterpartyIncome | null | undefined): number {
   return amount(income?.agency_revenue_net ?? income?.revenue_net);
 }
 
-/**
- * The view of the order's income from counterparties, or `null` when no
- * issued counterparty invoice names the order (nothing to show).
- */
 export function counterpartyIncomeView(
   income: OrderCounterpartyIncome | null | undefined,
   formatMoney: (value: unknown, currency: string) => string,

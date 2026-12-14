@@ -33,7 +33,6 @@ function node(
   };
 }
 
-// Tree: m (root category) -> g1 (clinics), g2 (pharmacies); g1 -> t1 (a clinic type)
 const m = node("m", null, "category");
 const g1 = node("g1", "m", "group");
 const g2 = node("g2", "m", "group");
@@ -57,13 +56,11 @@ describe("selectAvailableTaxonomyNodes", () => {
     const docInClinics = provider("p1", "medical", ["t1", "g1", "m"]);
     const result = selectAvailableTaxonomyNodes(nodes, [docInClinics], "medical", "");
     expect(result.map((n) => n.id).sort()).toEqual(["g1", "m", "t1"]);
-    // pharmacies (g2) has no provider -> hidden
     expect(result.some((n) => n.id === "g2")).toBe(false);
   });
 
   it("hides a category whose providers don't match the type (pharmacy on a medical appt)", () => {
     const pharmacy = provider("p2", "non_medical", ["g2", "m"]);
-    // no medical provider anywhere -> nothing offered
     expect(selectAvailableTaxonomyNodes(nodes, [pharmacy], "medical", "")).toEqual([]);
   });
 
@@ -75,13 +72,12 @@ describe("selectAvailableTaxonomyNodes", () => {
 
   it("keeps the current selection (and its ancestors) navigable even when empty", () => {
     const docInClinics = provider("p1", "medical", ["t1", "g1", "m"]);
-    // g2 (pharmacies) is selected but has no medical provider
     const ids = selectAvailableTaxonomyNodes(nodes, [docInClinics], "medical", "g2")
       .map((n) => n.id)
       .sort();
-    expect(ids).toContain("g2"); // selection preserved
-    expect(ids).toContain("m"); // its ancestor stays
-    expect(ids).toContain("g1"); // the populated clinic branch is still there
+    expect(ids).toContain("g2");
+    expect(ids).toContain("m");
+    expect(ids).toContain("g1");
   });
 
   it("treats an empty type filter as 'all types'", () => {
@@ -107,7 +103,7 @@ describe("providerMatchesTaxonomy", () => {
   it("matches via the assigned node or an ancestor; true when no category is selected", () => {
     const p = provider("a", "medical", ["t1", "g1", "m"]);
     expect(providerMatchesTaxonomy(p, "")).toBe(true);
-    expect(providerMatchesTaxonomy(p, "g1")).toBe(true); // ancestor match
+    expect(providerMatchesTaxonomy(p, "g1")).toBe(true);
     expect(providerMatchesTaxonomy(p, "g2")).toBe(false);
   });
 });
@@ -126,7 +122,7 @@ describe("collectInsuranceOptions", () => {
       { id: "i1", name: "AOK" },
     ]);
     const b = insured("b", [
-      { id: "i1", name: "AOK" }, // duplicate id -> kept once
+      { id: "i1", name: "AOK" },
       { id: "i3", name: "TK" },
     ]);
     expect(collectInsuranceOptions([a, b])).toEqual([
@@ -138,8 +134,8 @@ describe("collectInsuranceOptions", () => {
 
   it("ignores entries without an id and falls back to id when name is blank", () => {
     const a = insured("a", [
-      { id: "", name: "Ghost" }, // no id -> skipped
-      { id: "i9", name: "  " }, // blank name -> labelled by id
+      { id: "", name: "Ghost" },
+      { id: "i9", name: "  " },
     ]);
     expect(collectInsuranceOptions([a])).toEqual([{ id: "i9", name: "i9" }]);
   });

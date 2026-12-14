@@ -1,10 +1,4 @@
-/**
- * Texts of the "Правовой статус" checklist items that follow signed documents
- * only — DSGVO consent and the confidentiality release (owner decision
- * 2026-10-12). Merged into `uiText`; every key exists in German and Russian.
- */
 export const legalStatusUiDe = {
-  // Server refusal (crates/server/src/routes/patients.rs, `legal_status_requires_signed_document`)
   "api_patients_legal_status_requires_signed_document": "DSGVO-Einwilligung und Schweigepflichtentbindung gelten nur mit unterschriebenem Dokument: Laden Sie den Scan des unterschriebenen Exemplars hoch („Auf Papier unterschrieben“) oder lassen Sie das Dokument elektronisch unterschreiben. Von Hand lassen sie sich nicht setzen oder entfernen.",
   "patient_legal_doc_signed_on": "Unterschrieben am {date}",
   "patient_legal_doc_source_paper_signature": "Papierunterschrift (Scan)",
@@ -21,11 +15,9 @@ export const legalStatusUiDe = {
   "patient_legal_doc_status_signed": "Unterschrieben",
   "patient_legal_doc_status_manual": "Ohne Dokument",
   "patient_legal_doc_status_missing": "Ausstehend",
-  // A consent the patient revoked in the consent register (Widerruf).
   "patient_legal_doc_status_revoked": "Widerrufen",
   "patient_legal_doc_revoked_on": "Einwilligung am {date} widerrufen",
   "patient_legal_doc_revoked_hint": "Neue Aufträge sind gesperrt, bis eine danach unterschriebene Einwilligung vorliegt.",
-  // Re-check reasons (patients.rs `consent_revocation_reason`).
   "orders_blocking_dsgvo_consent_revoked": "DSGVO-Einwilligung am {date} widerrufen – neue Aufträge erst mit einer danach unterschriebenen Einwilligung",
   "orders_blocking_confidentiality_release_revoked": "Schweigepflichtentbindung am {date} widerrufen – neue Aufträge erst mit einer danach unterschriebenen Entbindung",
 };

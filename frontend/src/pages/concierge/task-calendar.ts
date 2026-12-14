@@ -15,9 +15,6 @@ export { isoWeekNumber, startOfIsoWeek } from "@/lib/calendar-standards";
 
 export type TaskCalendarScale = "day" | "week" | "month";
 
-// Calendar days are Berlin days: each day is the instant of its Berlin
-// midnight, and "today" or "this month" is read on the Berlin wall clock.
-
 export function startOfTaskCalendarDay(date: Date) {
   return startOfCalendarDay(date);
 }
@@ -26,22 +23,18 @@ export function addTaskCalendarDays(date: Date, amount: number) {
   return addCalendarDays(date, amount);
 }
 
-/** The Berlin calendar date ("YYYY-MM-DD") of a calendar day or instant. */
 export function taskCalendarDayKey(date: Date) {
   return appDateKey(date);
 }
 
-/** Whether two instants fall on the same Berlin calendar day, e.g. a grid day and now. */
 export function isSameTaskCalendarDay(left: Date, right: Date) {
   return taskCalendarDayKey(left) === taskCalendarDayKey(right);
 }
 
-/** Whether two instants fall in the same Berlin calendar month. */
 export function isSameTaskCalendarMonth(left: Date, right: Date) {
   return taskCalendarDayKey(left).slice(0, 7) === taskCalendarDayKey(right).slice(0, 7);
 }
 
-/** Moves the calendar focus by whole months (day clamped to the target month) or by days/weeks. */
 export function shiftTaskCalendarFocus(focus: Date, scale: TaskCalendarScale, direction: number) {
   if (scale === "month") return appDayStart(addMonthsToDateKey(taskCalendarDayKey(focus), direction));
   return addTaskCalendarDays(focus, direction * (scale === "week" ? 7 : 1));
@@ -67,7 +60,6 @@ export function taskCalendarWeeks(days: Date[]) {
   return weeks;
 }
 
-/** End timestamps are exclusive: midnight does not spill into the next day. */
 export function taskOccursOnDay(task: ConciergeTask, day: Date) {
   const { start, end } = conciergeTaskInterval(task);
   const first = start ?? end;
@@ -100,17 +92,10 @@ export function orderedTaskHierarchy(tasks: ConciergeTask[]) {
 export type TaskTimelineSpan = {
   start: Date;
   end: Date;
-  /** The task has no planned start; the bar begins where the task was created. */
   impliedStart: boolean;
-  /** Open past its deadline (or without one): the bar keeps running until it is stopped. */
   running: boolean;
 };
 
-/**
- * The bar the timeline draws for a task: from the planned start (or creation)
- * until the deadline, the completion, or — while the task is still open —
- * today, so nothing "falls off" the week just because its date has passed.
- */
 export function taskTimelineSpan(
   task: Pick<ConciergeTask, "kind" | "starts_at" | "ends_at" | "due_at" | "status" | "completed_at" | "created_at">,
   now: Date,
@@ -136,7 +121,6 @@ export function taskTimelineSpan(
   return { start, end, impliedStart: plannedStart === null, running };
 }
 
-/** Grid columns (0-based, inclusive) a span covers within the visible days, or null when it lies outside. */
 export function taskTimelineColumns(span: TaskTimelineSpan, days: Date[]) {
   if (days.length === 0) return null;
   const first = startOfTaskCalendarDay(days[0]);

@@ -12,11 +12,8 @@ import { disclosureConsentText, disclosureSubject, trustedPersonsText } from "./
 
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "lead-1" } }) }));
 
-// Owner 2026-10-26: a person gives the phone they call from and the date of birth.
 const stored = { name: "Eva Muster", relation: "friend", contact: "", phone: "+49 30 5550100", birth_date: "1970-05-06", scope_codes: ["medical"] } satisfies ConsentRecipient;
-/** A person typed in the editor (not saved yet). */
 const friend = { name: "Eva Muster", relation: "friend", phone: "+49 30 5550100", birthDate: "1970-05-06", contact: "", scope: "", scopeCodes: ["medical"] } satisfies RecipientDraft;
-/** The same person as the editor shows it once saved. */
 const savedFriend = { ...friend, stored } satisfies RecipientDraft;
 const friendSent = { name: "Eva Muster", relation: "friend", contact: null, phone: "+49 30 5550100", birth_date: "1970-05-06", scope_codes: ["medical"] };
 const legacyStored = { name: "Eva Muster", relation: "friend", contact: "", scope: "medizin" } satisfies ConsentRecipient;
@@ -46,7 +43,6 @@ describe("explicit disclosure decision", () => {
     const draft = { ...disclosureDraft(request), allowDisclosure: true, consentGiven: true };
     expect(draft.persons).toEqual([legacyFriend]);
     expect(disclosureProblem(draft)).toBe("invalid");
-    // Choosing the scope edits the person: the phone and the date of birth are asked too.
     const scoped = { ...draft, persons: [{ ...legacyFriend, scopeCodes: toggleScopeCode([], "medical") }] };
     expect(disclosureProblem(scoped)).toBe("invalid");
     const chosen = { ...draft, persons: [{ ...scoped.persons[0], phone: "+49 30 5550100", birthDate: "1970-05-06" }] };
@@ -72,10 +68,8 @@ describe("explicit disclosure decision", () => {
     expect(disclosureChanged(shown, unanswered)).toBe(false);
     expect(disclosureChanged({ ...shown, answered: true }, unanswered)).toBe(true);
     expect(disclosureProblem({ ...shown, answered: true })).toBeNull();
-    // Once the decision is stored, the answered flag changes nothing by itself.
     const decided = { ...unanswered, disclosure: { allow_disclosure: false, consent_given: false, version: "2026-10-14", language: "de", chosen_at: "2026-10-25T08:00:00Z", chosen_by: "lead-1", access_kind: "self" as const, company_name: "GMED" } };
     expect(disclosureChanged({ ...disclosureDraft(decided), answered: true }, decided)).toBe(false);
-    // An answer that is still open is no decision to save.
     expect(disclosureProblem({ ...shown, allowDisclosure: null, answered: true })).toBe("decision");
   });
   it("does not preselect another guardian's consent and allows that guardian to confirm", () => {
@@ -169,7 +163,6 @@ describe("trusted persons independent of consent", () => {
     expect(html).toContain("trusted-person-add");
     const list = renderToStaticMarkup(<TrustedPersonsList persons={[{ ...stored, name: "<script>" }, legacyStored]} lang={lang} />);
     expect(list).toContain("&lt;script&gt;");
-    // Staff and the person read the date of birth and the phone the person calls from.
     expect(list).toContain("06.05.1970");
     expect(list).toContain("+49 30 5550100");
     expect(list).toContain(cabinetScopeSummary(["medical"], lang));
@@ -180,7 +173,6 @@ describe("trusted persons independent of consent", () => {
   it("limits adding to five and disables editing during a save", () => {
     const html = renderToStaticMarkup(<TrustedPersonsEditor persons={Array.from({ length: 5 }, () => friend)} lang="en" disabled onChange={() => undefined} />);
     expect(html).not.toContain("trusted-person-add");
-    // The missing button is explained.
     expect(html).toContain("You can name up to 5 people.");
     expect(html.match(/data-testid="trusted-person-editor"/g)).toHaveLength(5);
     expect(html).toContain('disabled=""');
@@ -208,7 +200,6 @@ describe("trusted persons independent of consent", () => {
     for (const relation of ["family_doctor", "clinic"] as const) {
       const institution = { ...friend, name: "Praxis Dr. Beispiel", relation, birthDate: "1990-01-01" };
       expect(recipientProblems({ ...institution, birthDate: "" }, today)).toEqual([]);
-      // The institution's date of birth is never sent.
       expect(recipientsToSend([institution])[0].birth_date).toBeNull();
       expect(recipientProblems({ ...institution, phone: "" }, today)).toEqual(["phone"]);
     }
@@ -219,19 +210,16 @@ describe("trusted persons independent of consent", () => {
     const [shown] = recipientDrafts([oma]);
     expect(unchangedStored(shown)).toBe(oma);
     expect(recipientProblems(shown)).toEqual([]);
-    // Unchanged: sent back exactly as stored, the old contact included.
     expect(recipientsToSend([shown])).toEqual([{ name: "Oma Lena", relation: "relative", contact: "oma@example.test", phone: null, birth_date: null, scope_codes: ["medical"] }]);
     const html = renderToStaticMarkup(<TrustedPersonsEditor persons={[shown]} lang="de" onChange={() => undefined} />);
     expect(html).toContain("trusted-person-legacy-contact");
     expect(html).toContain("oma@example.test");
-    // Edited: the phone and the date of birth are asked, the old contact goes.
     const edited = { ...shown, scopeCodes: ["all"] } satisfies RecipientDraft;
     expect(unchangedStored(edited)).toBeNull();
     expect(recipientProblems(edited)).toEqual(["phone", "birth_date"]);
     const completed = { ...edited, phone: "+49 30 5550101", birthDate: "1950-01-02" };
     expect(recipientsToSend([completed])).toEqual([{ name: "Oma Lena", relation: "relative", contact: null, phone: "+49 30 5550101", birth_date: "1950-01-02", scope_codes: ["all"] }]);
     expect(renderToStaticMarkup(<TrustedPersonsEditor persons={[edited]} lang="de" onChange={() => undefined} />)).not.toContain("trusted-person-legacy-contact");
-    // An old contact the server no longer accepts is not sent back: the person is asked again.
     const [invalid] = recipientDrafts([{ ...oma, contact: "über Tochter" }]);
     expect(recipientProblems(invalid)).toEqual(["phone", "birth_date"]);
   });
@@ -245,14 +233,11 @@ describe("trusted persons independent of consent", () => {
     expect(shown.citizenships).toEqual(["UA", "DE"]);
     expect(unchangedStored(shown)).toBe(olga);
     expect(recipientsToSend([shown])[0].citizenships).toEqual(["UA", "DE"]);
-    // Another citizenship is an edit; the list goes as unique upper-case codes.
     const edited = { ...shown, citizenships: ["UA", "DE", "pl", "UA"] };
     expect(unchangedStored(edited)).toBeNull();
     expect(recipientsToSend([edited])[0].citizenships).toEqual(["UA", "DE", "PL"]);
-    // None: the key is left out; an institution never sends any.
     expect(recipientsToSend([{ ...edited, citizenships: [] }])[0]).not.toHaveProperty("citizenships");
     expect(recipientsToSend([{ ...edited, relation: "clinic" }])[0]).not.toHaveProperty("citizenships");
-    // The editor asks with the client's label; the list shows the countries.
     const html = renderToStaticMarkup(<TrustedPersonsEditor persons={[shown]} lang="de" onChange={() => undefined} />);
     expect(html).toContain("Staatsangehörigkeit (bei mehreren alle angeben)");
     expect(renderToStaticMarkup(<TrustedPersonsList persons={[olga]} lang="de" />)).toContain("trusted-person-citizenships");
@@ -286,9 +271,7 @@ describe("trusted persons independent of consent", () => {
       expect(html).toContain('data-testid="trusted-person-scope-' + code + '"');
       expect(html).toContain(scopeOptionLabel(code, lang));
     }
-    // "All" ticks every option.
     expect(html.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(CONSENT_RECIPIENT_SCOPES.length);
-    // An institution has no date of birth.
     const clinic = renderToStaticMarkup(<TrustedPersonsEditor persons={[{ ...friend, relation: "clinic" }]} lang={lang} onChange={() => undefined} />);
     expect(clinic).not.toContain('data-testid="trusted-person-birth-date"');
     expect(clinic.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(1);
@@ -304,9 +287,7 @@ describe("trusted persons independent of consent", () => {
     expect(staff).not.toContain(scopeOptionLabel("medical", "ru"));
     expect(staff).toContain(cabinetScopeSummary(["medical"], "ru"));
     expect(staff).toContain('data-testid="trusted-person-scope-parts"');
-    // Same data: «all» still ticks every option.
     expect(staff.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(CONSENT_RECIPIENT_SCOPES.length);
-    // The cabinet keeps its wording.
     const cabinet = renderToStaticMarkup(<TrustedPersonsEditor persons={persons} lang="ru" onChange={() => undefined} />);
     expect(cabinet).toContain(trustedPersonsText("ru").phone);
     expect(cabinet).toContain(scopeOptionLabel("medical", "ru"));
@@ -331,7 +312,6 @@ describe("trusted persons independent of consent", () => {
     const text = trustedPersonsText("de");
     for (const message of [text.nameRequired, text.relationRequired, text.phoneRequired, text.birthDateRequired, text.scopeRequired]) expect(html).toContain(message);
     expect(html.match(/aria-invalid="true"/g)?.length).toBeGreaterThanOrEqual(3);
-    // An empty extra row beside a complete person is no person: nothing is marked there.
     const extra = renderToStaticMarkup(<TrustedPersonsEditor persons={[friend, blank]} lang="de" showErrors onChange={() => undefined} />);
     expect(extra).not.toContain(text.nameRequired);
   });
@@ -356,7 +336,6 @@ describe("disclosure consent wording", () => {
 describe("a save that ends while the person keeps typing", () => {
   const baseline: DisclosureDraft = { allowDisclosure: false, consentGiven: false, persons: [] };
   const sent: DisclosureDraft = { allowDisclosure: true, consentGiven: false, persons: [friend] };
-  // What the server stored: the person normalized, the consent of this login.
   const fresh: DisclosureDraft = { allowDisclosure: true, consentGiven: true, persons: [{ ...friend, name: "Eva Muster" }] };
 
   it("takes the server's state when nothing changed meanwhile", () => {
@@ -367,10 +346,8 @@ describe("a save that ends while the person keeps typing", () => {
     const typed: DisclosureDraft = { ...sent, persons: [friend, { ...friend, name: "Max Muster", relation: "spouse" }] };
     const merged = mergeDisclosureDraft(typed, sent, fresh, baseline);
     expect(merged.persons.map((person) => person.name)).toEqual(["Eva Muster", "Max Muster"]);
-    // The decision was not touched: the server's value.
     expect(merged.allowDisclosure).toBe(true);
     expect(merged.consentGiven).toBe(true);
-    // And the merged draft still differs from the server: another save follows.
     expect(disclosureChanged(merged, { disclosure: { allow_disclosure: true, consent_given: true, version: DISCLOSURE_VERSION, chosen_by: "u1", chosen_at: "", company_name: "GMED" } as never, trusted_persons: [stored] }, "u1")).toBe(true);
   });
 

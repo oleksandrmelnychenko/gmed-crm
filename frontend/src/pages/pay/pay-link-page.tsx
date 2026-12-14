@@ -40,12 +40,10 @@ const LOADING_TEXT = {
   uk: "Завантаження…",
 } as const;
 
-/** `/pay/:token`: the QR code on an invoice leads here (owner 2026-11-28). */
 export function PayLinkPage() {
   const { token = "" } = useParams();
   const [params] = useSearchParams();
   const returned = params.get("done") === "1";
-  // A switch like the payer page's, and <html lang> follows the text shown (QA 2026-12-08, T9-16).
   const [lang, setLang] = useState(() =>
     initialPayLang(browserLocalStorage(), typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]),
   );
@@ -63,7 +61,6 @@ export function PayLinkPage() {
   }, [lang]);
   const text = PAY_TEXT[lang];
   const [info, setInfo] = useState<PayLinkInfo | null>(null);
-  // What went wrong, said in the language shown at the time (it can change on the page).
   const [problem, setProblem] = useState<null | "notFound" | "failed" | { error: unknown }>(null);
   const [busy, setBusy] = useState(false);
   const [polling, setPolling] = useState(true);
@@ -98,10 +95,6 @@ export function PayLinkPage() {
             await new Promise((resolve) => window.setTimeout(resolve, 2000));
           }
         }
-        // Drop `?done=1` once the return check finished so reloading after an
-        // abandoned checkout shows the pay button again instead of sticking in
-        // `processing` (real `pending`/`authorized` payments still report
-        // `processing` without `?done=1`).
         if (!cancelled && returned && typeof window !== "undefined") {
           const next = new URLSearchParams(window.location.search);
           next.delete("done");
@@ -145,7 +138,6 @@ export function PayLinkPage() {
             setInfo(null);
             setProblem("notFound");
           }
-          // Keep the localized 409 message if refreshing fails otherwise.
         }
       }
     }
@@ -252,7 +244,6 @@ export function PayLinkPage() {
           ) : null}
           {info && info.state !== "payable" ? (
             <div className="flex flex-col gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
-              {/* The cabinet's invoices; without a session the login page comes first. */}
               <a href="/invoices" className={cn(buttonVariants({ variant: "default" }), "min-h-11 w-full gap-2 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11")} data-testid="pay-link-cabinet">
                 <ReceiptText aria-hidden="true" className="size-4" />
                 {text.toCabinet}

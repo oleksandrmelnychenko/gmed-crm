@@ -27,10 +27,6 @@ import {
   usePersonnelLabels,
 } from "./personnel-ui";
 
-/**
- * Header action of the intake tab: uploads one or more files into the scan
- * intake (several at once when a paper archive is digitised).
- */
 export function IntakeUploadButton({ onUploaded }: { onUploaded: () => void }) {
   const { errorMessage } = usePersonnelLabels();
   const { t } = useLang();
@@ -41,7 +37,6 @@ export function IntakeUploadButton({ onUploaded }: { onUploaded: () => void }) {
     if (files.length === 0) return;
     setUploading(true);
     let added = 0;
-    // One request per file, so a refused file does not stop the rest.
     for (const file of files) {
       const problem = validatePersonnelFile(file);
       if (problem) {
@@ -91,17 +86,11 @@ export function IntakeUploadButton({ onUploaded }: { onUploaded: () => void }) {
   );
 }
 
-/**
- * Scan intake of personnel documents: scans (`gmed-scan --personnel`) and
- * manual uploads wait here until they are filed into a personnel file under
- * a generated name, or discarded with a reason.
- */
 export function IntakeTab({
   categories,
   reloadKey,
 }: {
   categories: readonly PersonnelCategory[];
-  /** Changes after an upload from the page header. */
   reloadKey: number;
 }) {
   const { errorMessage } = usePersonnelLabels();
