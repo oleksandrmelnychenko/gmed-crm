@@ -404,13 +404,16 @@ pub enum LeaveOutcome {
 /// connection can arrive before the join of the new one.
 ///
 /// `None` (the person's own `POST /{id}/leave`) closes all of the person's
-/// connections. When this closed at least one open connection of the person
-/// and nobody in the call (direct or conference) is connected any more, the
-/// call is closed at once: as `missed` when no other participant was ever in
-/// it, otherwise as `completed`. A person without an open connection leaves
-/// the call open (the reconciler's rules decide), except the initiator of a
-/// call that never rang (no staff join), whose leave closes it at once as
-/// `missed`. A close writes `video_call_ended` with the
+/// connections. When the person was ever in the call (a presence row, open
+/// or already closed by LiveKit's report) and nobody in the call (direct or
+/// conference) is connected any more, LiveKit is asked who is in the room,
+/// without the call row's lock: only an answer listing nobody else closes
+/// the call, as `missed` when no other participant was ever in it, otherwise
+/// as `completed`. Anybody else listed is recorded as present and the call
+/// stays open, and so it does when LiveKit cannot be asked (the reconciler
+/// decides later). A person who was never in the call leaves it open,
+/// except the initiator of a call that never rang (no staff join), whose
+/// leave closes it at once as `missed` without asking LiveKit. A close writes `video_call_ended` with the
 /// leaving person as the actor and runs [`after_close`] after the commit, so
 /// a caller must not run it again.
 pub async fn record_leave(
@@ -481,17 +484,27 @@ pub async fn record_leave(
         return Ok(LeaveOutcome::Closed(EndReason::Missed));
     }
 
-    let (anyone_present, others_ever_present): (bool, bool) = sqlx::query_as(
-        r#"SELECT
-               EXISTS (SELECT 1 FROM video_call_presence
-                       WHERE call_id = $1 AND left_at IS NULL),
-               EXISTS (SELECT 1 FROM video_call_presence
-                       WHERE call_id = $1 AND user_id <> $2)"#,
-    )
-    .bind(call_id)
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    if presence_after_leave(&mut tx, call_id, user_id).await?.0 {
+        tx.commit().await?;
+        return Ok(LeaveOutcome::StillOpen);
+    }
+    // Nobody is connected as far as the database knows, but a join LiveKit
+    // has not reported yet would be lost by a close. The leaver's rows are
+    // committed and LiveKit is asked without the call row's lock; then the
+    // call is locked and checked again.
+    tx.commit().await?;
+    if !livekit_room_is_empty(state, &call, user_id, at).await {
+        return Ok(LeaveOutcome::StillOpen);
+    }
+    let mut tx = state.db.begin().await?;
+    if !lock_call(&mut tx, call_id)
+        .await?
+        .is_some_and(|call| call.is_open())
+    {
+        return Ok(LeaveOutcome::NotOpen);
+    }
+    let (anyone_present, others_ever_present) =
+        presence_after_leave(&mut tx, call_id, user_id).await?;
     if anyone_present {
         tx.commit().await?;
         return Ok(LeaveOutcome::StillOpen);
@@ -509,6 +522,74 @@ pub async fn record_leave(
     };
     after_close(state, &closed).await;
     Ok(LeaveOutcome::Closed(reason))
+}
+
+/// `(anybody connected, anybody but user_id ever connected)`.
+async fn presence_after_leave(
+    conn: &mut PgConnection,
+    call_id: Uuid,
+    user_id: Uuid,
+) -> Result<(bool, bool), sqlx::Error> {
+    sqlx::query_as(
+        r#"SELECT
+               EXISTS (SELECT 1 FROM video_call_presence
+                       WHERE call_id = $1 AND left_at IS NULL),
+               EXISTS (SELECT 1 FROM video_call_presence
+                       WHERE call_id = $1 AND user_id <> $2)"#,
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Whether LiveKit lists nobody but `leaver` in the call's room. Anybody else
+/// listed is recorded as present the way the reconciler does it (a new
+/// connection is joined, a closed row of a listed connection reopened) and
+/// the answer is `false`; a failed request is `false` too, so the reconciler
+/// decides later. Without LiveKit configured there is nobody to ask.
+async fn livekit_room_is_empty(
+    state: &AppState,
+    call: &CallRow,
+    leaver: Uuid,
+    at: DateTime<Utc>,
+) -> bool {
+    let call_id = call.id;
+    let Some(video) = state.video.as_ref() else {
+        return true;
+    };
+    let listed = match video.list_participants(&call.room_name).await {
+        Ok(listed) => listed,
+        Err(error) => {
+            tracing::warn!(%call_id, %error, "ask LiveKit who is in the room before a close");
+            return false;
+        }
+    };
+    let others: Vec<_> = listed
+        .into_iter()
+        .filter(|connection| connection.user_id != leaver)
+        .collect();
+    for connection in &others {
+        let recorded = match record_join(
+            state,
+            call_id,
+            connection.user_id,
+            &connection.session_id,
+            at,
+        )
+        .await
+        {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                reopen_presence(state, call_id, connection.user_id, &connection.session_id).await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = recorded {
+            tracing::warn!(%call_id, %error, "record a connection LiveKit lists before a close");
+        }
+    }
+    others.is_empty()
 }
 
 #[cfg(test)]

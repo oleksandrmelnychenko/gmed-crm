@@ -1786,6 +1786,116 @@ async fn the_last_person_leaving_closes_the_call_after_livekit_reported_the_leav
     );
 }
 
+/// Two people in the call; the CEO's leave was reported by LiveKit, the
+/// manager's join was not. Returns the call and its room.
+async fn last_one_in_the_database(
+    test: &VideoTest,
+    prefix: &str,
+) -> (Uuid, String, Uuid, Uuid, String) {
+    let (manager, manager_bearer) = colleague(test, prefix, "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(test, prefix, "ceo").await;
+    let (concierge, _) = colleague(test, prefix, "concierge").await;
+    let call_id = started_call(test, &manager_bearer, &[ceo, concierge]).await;
+    connect(test, call_id, &[ceo]).await;
+    let room = room_name(&test.pool, call_id).await;
+    (call_id, room, manager, ceo, ceo_bearer)
+}
+
+#[tokio::test]
+async fn the_last_leave_closes_at_once_when_livekit_lists_nobody_else() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (call_id, room, _, ceo, ceo_bearer) = last_one_in_the_database(&test, "leave-empty").await;
+    // LiveKit still lists the leaver (the browser is disconnecting): not somebody else.
+    test.livekit
+        .set_room(&room, &[(ceo, session_of(ceo).as_str())]);
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    let asked = test.livekit.calls("ListParticipants");
+    assert_eq!(asked, vec![json!({ "room": room })]);
+}
+
+#[tokio::test]
+async fn the_last_leave_keeps_the_call_open_while_livekit_lists_another_person() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (call_id, room, manager, ceo, ceo_bearer) =
+        last_one_in_the_database(&test, "leave-listed").await;
+    // The manager is connected, but LiveKit has not reported the join yet.
+    let manager_session = session_of(manager);
+    test.livekit.set_room(
+        &room,
+        &[
+            (ceo, session_of(ceo).as_str()),
+            (manager, manager_session.as_str()),
+        ],
+    );
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(!is_present(&test.pool, call_id, ceo).await);
+    // Recorded as the reconciler would.
+    assert!(is_present(&test.pool, call_id, manager).await);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_last_leave_keeps_the_call_open_when_livekit_cannot_be_asked() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (call_id, room, _, ceo, ceo_bearer) = last_one_in_the_database(&test, "leave-broken").await;
+    test.livekit.break_room(&room);
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(!is_present(&test.pool, call_id, ceo).await);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_call_that_never_rang_does_not_ask_livekit() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "cancel-no-list", "patient_manager").await;
+    let (ceo, _) = colleague(&test, "cancel-no-list", "ceo").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo], None).await;
+    assert!(status.is_success(), "{created}");
+    let call_id = call_id_of(&created);
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert!(test.livekit.calls("ListParticipants").is_empty());
+}
+
 #[tokio::test]
 async fn a_leave_by_someone_who_never_entered_does_not_close_with_a_wrong_reason() {
     let Some(test) = video_test().await else {
