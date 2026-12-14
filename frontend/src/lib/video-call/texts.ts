@@ -35,6 +35,7 @@ export interface VideoCallTexts {
   staff_left: string;
   reconnecting: string;
   device_denied: string;
+  camera_missing: string;
   connect_failed: string;
   call_full: string;
   /** `{caller}` */
@@ -72,6 +73,7 @@ const RU: VideoCallTexts = {
   staff_left: "Сотрудник GMED вышел из звонка",
   reconnecting: "Соединение восстанавливается",
   device_denied: "Браузер не дал доступ к камере или микрофону",
+  camera_missing: "Камера не найдена",
   connect_failed: "Не удалось подключиться к звонку",
   call_full: "В звонке уже 6 участников",
   notif_invite: "Приглашение на видеозвонок: {caller}",
@@ -107,6 +109,7 @@ const DE: VideoCallTexts = {
   staff_left: "GMED hat den Anruf verlassen",
   reconnecting: "Verbindung wird wiederhergestellt",
   device_denied: "Der Browser hat keinen Zugriff auf Kamera oder Mikrofon erlaubt",
+  camera_missing: "Keine Kamera gefunden",
   connect_failed: "Verbindung zum Anruf fehlgeschlagen",
   call_full: "Im Anruf sind bereits 6 Teilnehmer",
   notif_invite: "Einladung zum Videoanruf: {caller}",
@@ -142,6 +145,7 @@ const EN: VideoCallTexts = {
   staff_left: "GMED has left the call",
   reconnecting: "Reconnecting",
   device_denied: "The browser did not allow access to the camera or microphone",
+  camera_missing: "No camera found",
   connect_failed: "Could not connect to the call",
   call_full: "The call already has 6 participants",
   notif_invite: "Video call invitation: {caller}",
@@ -177,6 +181,7 @@ const ES: VideoCallTexts = {
   staff_left: "GMED ha salido de la llamada",
   reconnecting: "Restableciendo la conexión",
   device_denied: "El navegador no ha permitido el acceso a la cámara o al micrófono",
+  camera_missing: "No se ha encontrado ninguna cámara",
   connect_failed: "No se ha podido conectar a la llamada",
   call_full: "La llamada ya tiene 6 participantes",
   notif_invite: "Invitación a videollamada: {caller}",

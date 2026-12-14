@@ -50,6 +50,7 @@ export function VideoCallPrejoinView({
   screen,
   choice,
   previewDenied,
+  previewMissing = false,
   entering = false,
   previewRef,
   onChoiceChange,
@@ -61,6 +62,8 @@ export function VideoCallPrejoinView({
   screen: CallScreen;
   choice: PrejoinChoice;
   previewDenied: boolean;
+  /** No camera on this device: not a refusal, the call goes on with the microphone. */
+  previewMissing?: boolean;
   /** The enter request is out (before the store says «connecting»): devices are fixed. */
   entering?: boolean;
   previewRef: (element: HTMLVideoElement | null) => void;
@@ -79,7 +82,7 @@ export function VideoCallPrejoinView({
 
   const waiting = snapshot.waitingForStaff && !screen.isStaff;
   const cameraOff = choice.camera === OFF;
-  const showPreview = snapshot.phase === "prejoin" && !entering && !waiting && !cameraOff && !previewDenied;
+  const showPreview = snapshot.phase === "prejoin" && !entering && !waiting && !cameraOff && !previewDenied && !previewMissing;
   const name = otherPartyLabel(call, screen.meId);
   const denied = snapshot.error === "device_denied" || previewDenied;
   const errorText =
@@ -89,7 +92,9 @@ export function VideoCallPrejoinView({
         ? texts.connect_failed
         : denied
           ? texts.device_denied
-          : null;
+          : previewMissing && !cameraOff
+            ? texts.camera_missing
+            : null;
   const { cameras, microphones } = snapshot.devices;
 
   return (
@@ -192,6 +197,7 @@ export function VideoCallPrejoinView({
 /** The own camera picture while the pre-join is open; released on every way out. */
 function useCameraPreview(active: boolean, deviceId: string, attempt: number, onGranted: () => void) {
   const [denied, setDenied] = useState(false);
+  const [missing, setMissing] = useState(false);
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
   const previewRef = useRef<{ stop(): void } | null>(null);
   const grantedRef = useRef(onGranted);
@@ -217,10 +223,16 @@ function useCameraPreview(active: boolean, deviceId: string, attempt: number, on
         previewRef.current = preview;
         detach = preview.attach(element);
         setDenied(false);
+        setMissing(false);
         grantedRef.current();
       },
-      () => {
-        if (!cancelled) setDenied(true);
+      (error: unknown) => {
+        if (cancelled) return;
+        // A device without a camera is not a refusal.
+        const name = error instanceof Error ? error.name : "";
+        const noCamera = name === "NotFoundError" || name === "OverconstrainedError";
+        setMissing(noCamera);
+        setDenied(!noCamera);
       },
     );
     return () => {
@@ -230,7 +242,7 @@ function useCameraPreview(active: boolean, deviceId: string, attempt: number, on
     };
   }, [active, attempt, deviceId, element, stop]);
 
-  return { denied, setElement, stop, setDenied };
+  return { denied, missing, setElement, stop, setDenied };
 }
 
 export function VideoCallPrejoin() {
@@ -271,6 +283,7 @@ export function VideoCallPrejoin() {
       screen={screen}
       choice={choice}
       previewDenied={preview.denied}
+      previewMissing={preview.missing}
       entering={entering}
       previewRef={preview.setElement}
       onChoiceChange={setChoice}

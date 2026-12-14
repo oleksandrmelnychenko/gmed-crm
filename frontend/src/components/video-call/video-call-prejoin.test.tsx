@@ -18,7 +18,7 @@ const CHOICE: PrejoinChoice = { camera: "", microphone: "" };
 
 function prejoin(
   snapshot: Partial<VideoCallSnapshot>,
-  options: { isStaff?: boolean; portal?: boolean; lang?: "ru" | "de" | "en" | "es"; previewDenied?: boolean; choice?: PrejoinChoice; entering?: boolean } = {},
+  options: { isStaff?: boolean; portal?: boolean; lang?: "ru" | "de" | "en" | "es"; previewDenied?: boolean; previewMissing?: boolean; choice?: PrejoinChoice; entering?: boolean } = {},
 ) {
   const screen = makeScreen(
     { phase: "prejoin", tiles: [], connectedAt: null, micOn: false, camOn: false, ...snapshot },
@@ -29,6 +29,7 @@ function prejoin(
       screen={screen}
       choice={options.choice ?? CHOICE}
       previewDenied={options.previewDenied ?? false}
+      previewMissing={options.previewMissing}
       entering={options.entering}
       previewRef={() => undefined}
       onChoiceChange={() => undefined}
@@ -64,6 +65,13 @@ describe("VideoCallPrejoinView", () => {
     const ready = prejoin({ waitingForStaff: false }, { isStaff: false, portal: true, lang: "de" });
     expect(ready).not.toContain("Wir warten auf GMED");
     expect(isDisabled(ready, "Anruf beitreten")).toBe(false);
+  });
+
+  it("a_device_without_a_camera_is_not_called_a_refusal", () => {
+    const html = prejoin({}, { previewMissing: true });
+    expect(html).toContain("Камера не найдена");
+    expect(html).not.toContain("Браузер не дал доступ");
+    expect(isDisabled(html, "Войти в звонок")).toBe(false);
   });
 
   it("a_refused_device_shows_the_error_and_retry", () => {
