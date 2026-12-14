@@ -20,6 +20,7 @@ import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { canAccessStaffRoute, listStaffNavItems } from "@/lib/staff-route-access";
+import { isNativeRuntime } from "@/lib/mobile/runtime";
 import { cn } from "@/lib/utils";
 
 /** Fired by the top bar's search button; the palette opens on it. */
@@ -174,6 +175,7 @@ export function CommandPalette() {
     if (!user || user.role === "patient") return [];
     return listStaffNavItems(user.role, user.capabilities, {
       hasPersonnelFile: user.has_personnel_file,
+      videoCallsEnabled: Boolean(user.video_calls_enabled) && !isNativeRuntime(),
     }).map((item) => ({
       id: item.id,
       to: item.to,

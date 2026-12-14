@@ -518,6 +518,44 @@ describe("staff route access by capability", () => {
   });
 });
 
+describe("video calls page", () => {
+  const CHAT_ROLES = [
+    "ceo",
+    "ceo_assistant",
+    "patient_manager",
+    "teamlead_interpreter",
+    "interpreter",
+    "concierge",
+    "billing",
+    "it_admin",
+    "sales",
+  ] as const;
+
+  it("the_video_calls_route_follows_video_calls_use", () => {
+    for (const role of CHAT_ROLES) {
+      expect(canAccessStaffRoute(role, "/video-calls"), role).toBe(true);
+      expect(canAccessStaffRoute(role, "/video-calls", ["chat.use"]), role).toBe(false);
+      expect(canAccessStaffRoute(role, "/video-calls", ["video_calls.use"]), role).toBe(true);
+    }
+    expect(canAccessStaffRoute("patient", "/video-calls")).toBe(false);
+    expect(canAccessStaffRoute("patient", "/video-calls", ["video_calls.use"])).toBe(false);
+  });
+
+  it("the_video_calls_menu_item_needs_video_calls_enabled", () => {
+    for (const role of CHAT_ROLES) {
+      expect(nav(role), role).not.toContain("/video-calls");
+      const withVideo = listStaffNavItems(role, null, { videoCallsEnabled: true }).map((item) => item.to);
+      expect(withVideo, role).toContain("/video-calls");
+      // Sales lead with their own four entries (chat among them); the rest follow the rule order.
+      if (role === "sales") expect(withVideo.indexOf("/video-calls"), role).toBeGreaterThan(withVideo.indexOf("/chat"));
+      else expect(withVideo.indexOf("/video-calls"), role).toBe(withVideo.indexOf("/chat") + 1);
+      expect(withVideo.indexOf("/notes"), role).toBe(withVideo.indexOf("/video-calls") + 1);
+    }
+    const withoutCapability = listStaffNavItems("sales", ["chat.use"], { videoCallsEnabled: true }).map((item) => item.to);
+    expect(withoutCapability).not.toContain("/video-calls");
+  });
+});
+
 describe("video call link", () => {
   it("opens /call/:id to every signed-in role", () => {
     for (const role of ALL_STAFF_ROLES) {

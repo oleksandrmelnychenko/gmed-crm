@@ -42,6 +42,7 @@ import {
   UserCog,
   UserRoundPlus,
   UsersRound,
+  Video,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -52,6 +53,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   concierge: ConciergeBell,
   "task-manager": ClipboardList,
   chat: MessagesSquare,
+  "video-calls": Video,
   notes: NotebookPen,
   feedback: MessageCircleHeart,
   reports: ChartSpline,

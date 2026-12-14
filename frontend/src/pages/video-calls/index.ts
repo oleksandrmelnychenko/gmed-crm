@@ -1,0 +1,1 @@
+export { VideoCallsPage } from "./page";

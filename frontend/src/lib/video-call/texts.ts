@@ -219,8 +219,13 @@ export interface VideoCallStaffTexts {
   outcome_missed: string;
   outcome_unanswered: string;
   outcome_declined: string;
+  /** An answered call without a length. */
+  outcome_answered: string;
   add_participant: string;
   add: string;
+  too_many_people: string;
+  already_invited: string;
+  not_present: string;
 }
 
 const STAFF_RU: VideoCallStaffTexts = {
@@ -241,8 +246,12 @@ const STAFF_RU: VideoCallStaffTexts = {
   outcome_missed: "Пропущен",
   outcome_unanswered: "Без ответа",
   outcome_declined: "Отклонён",
+  outcome_answered: "Состоялся",
   add_participant: "Добавить участника",
   add: "Добавить",
+  too_many_people: "Не больше пяти человек",
+  already_invited: "Уже в звонке",
+  not_present: "Сначала войдите в звонок",
 };
 
 const STAFF_DE: VideoCallStaffTexts = {
@@ -263,8 +272,12 @@ const STAFF_DE: VideoCallStaffTexts = {
   outcome_missed: "Verpasst",
   outcome_unanswered: "Nicht angenommen",
   outcome_declined: "Abgelehnt",
+  outcome_answered: "Stattgefunden",
   add_participant: "Teilnehmer hinzufügen",
   add: "Hinzufügen",
+  too_many_people: "Höchstens fünf Personen",
+  already_invited: "Bereits im Anruf",
+  not_present: "Treten Sie zuerst dem Anruf bei",
 };
 
 export function videoCallStaffTexts(lang: "ru" | "de"): VideoCallStaffTexts {

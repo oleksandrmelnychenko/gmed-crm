@@ -45,6 +45,12 @@ const ChatPage = lazy(() =>
   })),
 );
 
+const VideoCallsPage = lazy(() =>
+  import("@/pages/video-calls").then((module) => ({
+    default: module.VideoCallsPage,
+  })),
+);
+
 const InternalNotesPage = lazy(() =>
   import("@/pages/notes").then((module) => ({
     default: module.InternalNotesPage,
@@ -541,6 +547,7 @@ const appRoutes = createRoutesFromElements(
       <Route path="request" element={<LeadRequestPage />} />
       <Route path="trusted-persons" element={<LeadTrustedPersonsPage />} />
       <Route path="chat" element={<ChatPage />} />
+      <Route path="video-calls" element={<VideoCallsPage />} />
       <Route path="call/:id" element={<CallLinkPage />} />
       <Route path="notes" element={<InternalNotesPage />} />
       <Route path="reports" element={<ReportsPage />} />
