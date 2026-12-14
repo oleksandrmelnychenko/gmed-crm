@@ -367,7 +367,7 @@ test("the client's form in the dialog: nothing of the step shows below its foote
   await wizard.getByTestId("lead-wizard-client-form").click();
   const dialog = page.getByTestId("lead-client-form-dialog");
   await expect(dialog.getByTestId("lead-request-staff-mode")).toBeVisible({ timeout: 30_000 });
-  await dialog.locator('[data-step="documents"]').dispatchEvent("click");
+  await dialog.locator('[data-step="documents"]').click();
   // Staff open the record fields of the health consent: the step is longer than the dialog.
   await dialog.getByTestId("lead-request-health-consent").getByRole("checkbox").click();
   await expect(dialog.getByTestId("lead-request-health-consent-record")).toBeVisible();
