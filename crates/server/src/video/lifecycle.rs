@@ -408,7 +408,9 @@ pub enum LeaveOutcome {
 /// and nobody in the call (direct or conference) is connected any more, the
 /// call is closed at once: as `missed` when no other participant was ever in
 /// it, otherwise as `completed`. A person without an open connection leaves
-/// the call open (the reconciler's rules decide). A close writes `video_call_ended` with the
+/// the call open (the reconciler's rules decide), except the initiator of a
+/// call that never rang (no staff join), whose leave closes it at once as
+/// `missed`. A close writes `video_call_ended` with the
 /// leaving person as the actor and runs [`after_close`] after the commit, so
 /// a caller must not run it again.
 pub async fn record_leave(
@@ -442,13 +444,27 @@ pub async fn record_leave(
     .await?
     .rows_affected();
 
-    // Only a person who was in the call ends it by leaving: a leave without
-    // an open presence row (an invitee cancelling, or a join whose presence
-    // LiveKit has not reported yet) leaves the call to the age and presence
-    // rules, so it cannot close a call the others may be entering.
-    if session_id.is_some() || closed_rows == 0 {
+    // The initiator cancelling a call that never rang: no staff member ever
+    // joined, so no token was issued and nobody can be in the room; it closes
+    // at once as `missed` (no missed notices: it never rang).
+    let initiator_cancels =
+        session_id.is_none() && call.created_by == Some(user_id) && call.staff_joined_at.is_none();
+    // Otherwise only a person who was in the call ends it by leaving: a leave
+    // without an open presence row (an invitee cancelling, or a join whose
+    // presence LiveKit has not reported yet) leaves the call to the age and
+    // presence rules, so it cannot close a call the others may be entering.
+    if !initiator_cancels && (session_id.is_some() || closed_rows == 0) {
         tx.commit().await?;
         return Ok(LeaveOutcome::StillOpen);
+    }
+    if initiator_cancels {
+        let closed = close_call_in_tx(&mut tx, call_id, EndReason::Missed, Some(user_id)).await?;
+        tx.commit().await?;
+        let Some(closed) = closed else {
+            return Ok(LeaveOutcome::NotOpen);
+        };
+        after_close(state, &closed).await;
+        return Ok(LeaveOutcome::Closed(EndReason::Missed));
     }
 
     let (anyone_present, others_ever_present): (bool, bool) = sqlx::query_as(

@@ -1630,3 +1630,44 @@ async fn adding_a_patient_next_to_unassigned_staff_with_patient_chat_is_refused(
     assert_eq!(call_patient(&test.pool, call_id).await, None);
     assert_eq!(participant_count(&test.pool, call_id).await, 2);
 }
+
+// --- Fix round 2 -------------------------------------------------------------
+
+#[tokio::test]
+async fn the_initiator_cancelling_before_anyone_joined_closes_the_call_at_once() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "cancel-early", "patient_manager").await;
+    let (ceo, _) = colleague(&test, "cancel-early", "ceo").await;
+    let (concierge, concierge_bearer) = colleague(&test, "cancel-early", "concierge").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo, concierge], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+
+    // An invitee of a call that never rang leaves: nothing changes.
+    assert_eq!(
+        post_action(&test.app, &concierge_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    // The initiator cancels before anybody joined: closed at once.
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        1
+    );
+    assert!(call_notices(&test.pool, call_id).await.is_empty());
+    assert_eq!(
+        event_count(&test.pool, call_id, "video_call.ended").await,
+        1
+    );
+}
