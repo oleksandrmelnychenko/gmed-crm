@@ -1029,6 +1029,55 @@ async fn the_view_names_who_invited_each_person() {
     assert_eq!(invited_by_of(&view, second), json!(first), "{view}");
 }
 
+fn invited_at_of(view: &Value, user_id: Uuid) -> chrono::DateTime<Utc> {
+    let participant = view["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|participant| participant["user_id"] == json!(user_id))
+        .unwrap_or_else(|| panic!("participant {user_id} in {view}"));
+    let raw = participant["invited_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("invited_at of {user_id} in {view}"));
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .unwrap_or_else(|error| panic!("{raw}: {error}"))
+        .with_timezone(&Utc)
+}
+
+#[tokio::test]
+async fn the_view_gives_each_persons_invitation_time() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "invited-at", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "invited-at", "ceo").await;
+    let (concierge, _) = colleague(&test, "invited-at", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo]).await;
+    connect(&test, call_id, &[manager]).await;
+    let created: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT created_at FROM video_calls WHERE id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    // The people of the create were invited with it.
+    sqlx::query("UPDATE video_call_participants SET invited_at = $2 WHERE call_id = $1")
+        .bind(call_id)
+        .bind(created)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    let (status, view) = add(&test.app, &manager_bearer, call_id, concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(invited_at_of(&view, manager), created, "{view}");
+    assert_eq!(invited_at_of(&view, ceo), created, "{view}");
+    assert!(invited_at_of(&view, concierge) > created, "{view}");
+    // Every reader gets the same times.
+    let view = view_of(&test.app, &ceo_bearer, call_id).await;
+    assert!(invited_at_of(&view, concierge) > created, "{view}");
+}
+
 #[tokio::test]
 async fn the_last_invitee_declining_closes_the_conference_as_declined() {
     let Some(test) = video_test().await else {

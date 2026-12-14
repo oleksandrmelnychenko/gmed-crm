@@ -29,8 +29,8 @@ function recent(overrides: Partial<RecentVideoCall>): RecentVideoCall {
 const OTHER_CALL = makeCall({
   id: "call-2",
   participants: [
-    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-9" },
-    { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: "u-9" },
+    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-9", invited_at: "2026-12-13T10:00:00Z" },
+    { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: "u-9", invited_at: "2026-12-13T10:00:00Z" },
   ],
 });
 
@@ -101,8 +101,8 @@ describe("VideoCallsPageView", () => {
     const elsewhere = makeCall({
       id: "call-3",
       participants: [
-        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
-        { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: ME },
+        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
+        { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
       ],
     });
     const html = render({ snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [elsewhere] }) });

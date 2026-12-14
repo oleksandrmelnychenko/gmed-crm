@@ -22,6 +22,8 @@ export interface VideoCallParticipant {
   state: VideoCallParticipantState;
   /** Who invited this person (the initiator's own row names the initiator). */
   invited_by: string | null;
+  /** When this person was last invited (create, add, «Позвонить ещё раз»), RFC 3339. */
+  invited_at: string;
 }
 
 export interface VideoCall {

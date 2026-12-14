@@ -10,9 +10,9 @@ const CALL = makeCall({
   kind: "group",
   patient_id: null,
   participants: [
-    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
-    { user_id: "u-int", name: "Dora Dolmetsch", role: "interpreter", is_staff: true, state: "present", invited_by: ME },
-    { user_id: "u-col", name: "Clara Kollegin", role: "billing", is_staff: true, state: "present", invited_by: ME },
+    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
+    { user_id: "u-int", name: "Dora Dolmetsch", role: "interpreter", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
+    { user_id: "u-col", name: "Clara Kollegin", role: "billing", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
   ],
 });
 

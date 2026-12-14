@@ -61,6 +61,10 @@ pub struct ParticipantView {
     /// Who invited this person: the initiator, or whoever added them to the
     /// running call (the initiator's own row names the initiator).
     pub invited_by: Option<Uuid>,
+    /// When this person was last invited: with the create, by «Добавить
+    /// участника» or by «Позвонить ещё раз». The browser's ring window and
+    /// «Вызов…» count from it (or from the first staff join, if later).
+    pub invited_at: DateTime<Utc>,
 }
 
 /// A call as the browser reads it.
@@ -206,7 +210,7 @@ where
     E: sqlx::PgExecutor<'e>,
 {
     let rows = sqlx::query(
-        r#"SELECT p.user_id, p.invited_by, u.name, u.role,
+        r#"SELECT p.user_id, p.invited_by, p.invited_at, u.name, u.role,
                   p.declined_at IS NOT NULL AS declined,
                   EXISTS (SELECT 1 FROM video_call_presence pr
                           WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
@@ -251,6 +255,7 @@ where
                     "invited"
                 },
                 invited_by: row.get("invited_by"),
+                invited_at: row.get("invited_at"),
             }
         })
         .collect();

@@ -1,7 +1,7 @@
 import { formatRoleLabel } from "@/lib/role-labels";
 
 import type { CallablePerson, VideoCall, VideoCallParticipant } from "./api";
-import { RING_START_LIMIT_MS, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
+import { RING_START_LIMIT_MS, ringStartedAt, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
 import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
 /**
@@ -55,28 +55,34 @@ export function callerOf(call: VideoCall, meId: string | null): VideoCallPartici
   return inviter ?? call.participants.find((p) => p.user_id === call.initiator_user_id) ?? call.participants[0];
 }
 
+export interface AbsentParticipant {
+  userId: string;
+  name: string;
+  state: "invited" | "declined";
+  /** When they were last invited (the server's `invited_at`). */
+  invitedAt: string;
+}
+
 /** The people of the call who are not in it: still rung or said no, in invitation order (never me). */
-export function absentParticipants(
-  call: VideoCall,
-  meId: string | null,
-): { userId: string; name: string; state: "invited" | "declined" }[] {
-  const absent: { userId: string; name: string; state: "invited" | "declined" }[] = [];
+export function absentParticipants(call: VideoCall, meId: string | null): AbsentParticipant[] {
+  const absent: AbsentParticipant[] = [];
   for (const p of call.participants) {
     if (p.user_id === meId) continue;
-    if (p.state === "invited" || p.state === "declined") absent.push({ userId: p.user_id, name: p.name, state: p.state });
+    if (p.state === "invited" || p.state === "declined") {
+      absent.push({ userId: p.user_id, name: p.name, state: p.state, invitedAt: p.invited_at });
+    }
   }
   return absent;
 }
 
 /**
- * Whether an invited person can still be ringing: two minutes from the first
- * staff join, or from when this tab saw them added (`addedAt`). Afterwards the
- * people line says «Без ответа».
+ * Whether an invited person can still be ringing: two minutes from when they
+ * were last invited (`invitedAt`) or from the first staff join, whichever is
+ * later. Afterwards the people line says «Без ответа».
  */
-export function stillRinging(call: VideoCall, now: number, addedAt: number | null = null): boolean {
-  if (call.staff_joined_at === null) return true;
-  const start = Math.max(Date.parse(call.staff_joined_at), addedAt ?? Number.NEGATIVE_INFINITY);
-  return !(now - start > RING_START_LIMIT_MS);
+export function stillRinging(call: VideoCall, invitedAt: string | null, now: number): boolean {
+  const start = ringStartedAt(call, invitedAt);
+  return start === null || !(now - start > RING_START_LIMIT_MS);
 }
 
 /** At most this many people in one call (`access::MAX_PEOPLE_PER_CALL` on the server). */
