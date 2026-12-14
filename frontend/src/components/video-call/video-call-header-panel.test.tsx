@@ -94,7 +94,7 @@ describe("VideoCallHeaderPanelView", () => {
       kind: "group",
       participants: [
         ...makeCall().participants,
-        { user_id: "u-3", name: "Dritte Person", role: "interpreter", is_staff: true, state: "present" },
+        { user_id: "u-3", name: "Dritte Person", role: "interpreter", is_staff: true, state: "present", invited_by: "u-staff-1" },
       ],
     });
     expect(panel(makeScreen({ call }))).toContain("Probe Patientin +1");

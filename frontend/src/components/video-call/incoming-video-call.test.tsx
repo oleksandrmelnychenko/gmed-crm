@@ -27,8 +27,8 @@ describe("IncomingVideoCallView", () => {
         call: null,
         tiles: [],
         incoming: [makeCall({ id: "call-8", state: "ringing", initiator_user_id: "u-x", participants: [
-          { user_id: "u-x", name: "Kolleg Beispiel", role: "billing", is_staff: true, state: "present" },
-          { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited" },
+          { user_id: "u-x", name: "Kolleg Beispiel", role: "billing", is_staff: true, state: "present", invited_by: "u-x" },
+          { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-x" },
         ] })],
       },
     );

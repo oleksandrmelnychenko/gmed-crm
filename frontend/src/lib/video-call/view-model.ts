@@ -43,9 +43,41 @@ export function otherPartyLabel(call: VideoCall, meId: string | null): string {
   return rest > 0 ? `${first.name} +${rest}` : first.name;
 }
 
-/** The person who started the call (the caller on an incoming card). */
-export function callerOf(call: VideoCall): VideoCallParticipant | undefined {
-  return call.participants.find((p) => p.user_id === call.initiator_user_id) ?? call.participants[0];
+/**
+ * The caller on an incoming card: the person who invited me (an added
+ * participant sees the adder), else the person who started the call.
+ */
+export function callerOf(call: VideoCall, meId: string | null): VideoCallParticipant | undefined {
+  const invitedBy = meId === null ? null : (participantOf(call, meId)?.invited_by ?? null);
+  const inviter = invitedBy !== null && invitedBy !== meId ? participantOf(call, invitedBy) : undefined;
+  return inviter ?? call.participants.find((p) => p.user_id === call.initiator_user_id) ?? call.participants[0];
+}
+
+/** The people of the call who are not in it: still rung or said no, in invitation order (never me). */
+export function absentParticipants(
+  call: VideoCall,
+  meId: string | null,
+): { userId: string; name: string; state: "invited" | "declined" }[] {
+  const absent: { userId: string; name: string; state: "invited" | "declined" }[] = [];
+  for (const p of call.participants) {
+    if (p.user_id === meId) continue;
+    if (p.state === "invited" || p.state === "declined") absent.push({ userId: p.user_id, name: p.name, state: p.state });
+  }
+  return absent;
+}
+
+/** At most this many people in one call (`access::MAX_PEOPLE_PER_CALL` on the server). */
+export const MAX_PEOPLE_PER_CALL = 6;
+
+/**
+ * «Добавить участника»: staff who are in the room, while fewer than six
+ * people have not declined. The server checks all of it again.
+ */
+export function canAddParticipant(snapshot: VideoCallSnapshot, meId: string | null, isStaff: boolean): boolean {
+  const call = snapshot.call;
+  if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
+  if (participantOf(call, meId)?.state !== "present") return false;
+  return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
 }
 
 export function participantOf(call: VideoCall | null, userId: string): VideoCallParticipant | undefined {

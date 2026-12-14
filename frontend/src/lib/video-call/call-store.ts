@@ -50,6 +50,8 @@ export interface VideoCallSnapshot {
   call: VideoCall | null;
   waitingForStaff: boolean;
   incoming: VideoCall[];
+  /** Open calls of mine that a staff member already entered (the «Сейчас идёт» list). */
+  open: VideoCall[];
   resumable: VideoCall | null;
   micOn: boolean;
   camOn: boolean;
@@ -66,7 +68,8 @@ export interface VideoCallSnapshot {
 export interface VideoCallApi {
   fetchActiveVideoCalls(): Promise<VideoCall[]>;
   fetchVideoCall(id: string): Promise<VideoCall>;
-  createVideoCall(input: { peerUserId: string; patientId?: string | null }): Promise<VideoCall>;
+  createVideoCall(input: { userIds: string[]; patientId?: string | null }): Promise<VideoCall>;
+  addVideoCallParticipant(callId: string, input: { userId: string; patientId?: string | null }): Promise<VideoCall>;
   joinVideoCall(id: string): Promise<{ token: string; call: VideoCall }>;
   leaveVideoCall(id: string): Promise<void>;
   declineVideoCall(id: string): Promise<void>;
@@ -103,7 +106,9 @@ export interface VideoCallStore {
   refresh(): Promise<void>;
   onRealtimeEvent(callId: string): void;
   /** Creates (or reuses) the call and opens the pre-join; API errors are rethrown. */
-  startCall(input: { peerUserId: string; patientId?: string | null }): Promise<void>;
+  startCall(input: { userIds: string[]; patientId?: string | null }): Promise<void>;
+  /** Adds one person to the call I am in; API errors (e.g. the 403 with `refused_user_ids`) are rethrown. */
+  addParticipant(input: { userId: string; patientId?: string | null }): Promise<void>;
   openPrejoin(callId: string): Promise<void>;
   enter(choice: EnterChoice): Promise<void>;
   decline(callId: string): Promise<void>;
@@ -119,7 +124,7 @@ export interface VideoCallStore {
   reset(): void;
 }
 
-type BaseState = Omit<VideoCallSnapshot, "incoming" | "resumable" | "tiles">;
+type BaseState = Omit<VideoCallSnapshot, "incoming" | "open" | "resumable" | "tiles">;
 
 /** The server's code of a failed request: the video routes put it in `body.code`, the chat's own checks (e.g. 422 `patient_context_required`) only in `body.error`, which `ApiRequestError.code` carries. */
 export function errorCode(error: unknown): string | null {
@@ -215,7 +220,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   };
 
   let base = initialBase();
-  let snapshot: VideoCallSnapshot = { ...base, incoming: [], resumable: null, tiles: [] };
+  let snapshot: VideoCallSnapshot = { ...base, incoming: [], open: [], resumable: null, tiles: [] };
   const listeners = new Set<() => void>();
 
   let active: VideoCall[] = [];
@@ -270,19 +275,31 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   // --- derived state ---------------------------------------------------------
   const myState = (call: VideoCall, meId: string) => call.participants.find((p) => p.user_id === meId)?.state;
 
+  /**
+   * Whether the call can ring for me: my own state is `invited` (in a
+   * conference the call is already `active` once two others answered, and a
+   * person added later is rung in a running call) and a staff member is in.
+   */
+  const mayRingFor = (call: VideoCall, meId: string) =>
+    call.state !== "ended" &&
+    // The server rings only once a staff member is in.
+    call.staff_joined_at !== null &&
+    call.initiator_user_id !== meId &&
+    myState(call, meId) === "invited";
+
   const ringingForMe = (meId: string, now: number) =>
     active.filter(
       (call) =>
-        call.state === "ringing" &&
-        // The server rings only once a staff member is in.
-        call.staff_joined_at !== null &&
-        call.initiator_user_id !== meId &&
+        mayRingFor(call, meId) &&
         call.id !== base.call?.id &&
         !handled.has(call.id) &&
         !claimedElsewhere.has(call.id) &&
-        myState(call, meId) === "invited" &&
         (firstSeen.get(call.id) ?? now) + RING_WINDOW_MS > now,
     );
+
+  /** A call nobody of staff entered yet is left out: joining it would be the first staff join that rings everybody. */
+  const computeOpen = (): VideoCall[] =>
+    active.filter((call) => call.state !== "ended" && call.staff_joined_at !== null);
 
   const computeIncoming = (): VideoCall[] => {
     const me = deps.me();
@@ -353,6 +370,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const next: VideoCallSnapshot = {
       ...base,
       incoming: computeIncoming(),
+      open: computeOpen(),
       resumable: computeResumable(),
       tiles: computeTiles(),
     };
@@ -506,9 +524,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const now = deps.now();
     active = calls;
     for (const id of [...firstSeen.keys()]) if (!calls.some((call) => call.id === id)) firstSeen.delete(id);
-    // The window starts when the call can ring here: once a staff member is in.
+    // The window starts when the call can ring here: the first time it shows
+    // me `invited` after a staff member is in.
+    const meId = deps.me()?.id ?? null;
     for (const call of calls) {
-      if (call.state === "ringing" && call.staff_joined_at !== null && !firstSeen.has(call.id)) {
+      if (meId !== null && mayRingFor(call, meId) && !firstSeen.has(call.id)) {
         firstSeen.set(call.id, now);
       }
     }
@@ -711,6 +731,18 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       handled.add(call.id);
       noResume.delete(call.id);
       publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
+    },
+
+    async addParticipant(input) {
+      const call = base.call;
+      if (!call) return;
+      // Rethrown as is: the dialog shows the refusal; the snapshot stays.
+      const answer = await deps.api.addVideoCallParticipant(call.id, input);
+      // Left (or moved on) while the add ran: the answer is not ours any more.
+      if (base.call?.id !== call.id) return;
+      // A read begun before the add must not bring the old list back.
+      refreshSeq += 1;
+      publish({ call: answer });
     },
 
     async openPrejoin(callId) {

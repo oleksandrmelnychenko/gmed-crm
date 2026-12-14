@@ -19,12 +19,39 @@ const STAFF_ME = { id: "staff-1", name: "Boris Test" };
 const PATIENT = { id: "patient-1", name: "Petra Test" };
 const STORAGE_KEY = "gmed_video_call_connected";
 
+const COLLEAGUE = { id: "staff-3", name: "Clara Test" };
+const INTERPRETER = { id: "staff-4", name: "Dora Test" };
+
 function person(
   who: { id: string; name: string },
   isStaff: boolean,
   state: VideoCallParticipant["state"],
+  invitedBy: string | null = null,
 ): VideoCallParticipant {
-  return { user_id: who.id, name: who.name, role: isStaff ? "patient_manager" : "patient", is_staff: isStaff, state };
+  return {
+    user_id: who.id,
+    name: who.name,
+    role: isStaff ? "patient_manager" : "patient",
+    is_staff: isStaff,
+    state,
+    invited_by: invitedBy,
+  };
+}
+
+/** Anna calls Clara, Dora and me; Clara and Dora are in, I am still rung. */
+function makeConference(overrides: Partial<VideoCall> = {}): VideoCall {
+  return makeCall({
+    id: "conf-1",
+    kind: "group",
+    state: "active",
+    participants: [
+      person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+      person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+      person(INTERPRETER, true, "present", STAFF_CALLER.id),
+      person(STAFF_ME, true, "invited", STAFF_CALLER.id),
+    ],
+    ...overrides,
+  });
 }
 
 /** Anna calls me (Boris); she is in, I am rung. */
@@ -179,6 +206,7 @@ function fakeServer(active: VideoCall[] = [], calls: VideoCall[] = []) {
       return found;
     }),
     createVideoCall: vi.fn<VideoCallApi["createVideoCall"]>(async () => makeCall()),
+    addVideoCallParticipant: vi.fn<VideoCallApi["addVideoCallParticipant"]>(async (id) => makeCall({ id })),
     joinVideoCall: vi.fn(async (id: string) => {
       server.tokens += 1;
       const found = server.calls.get(id) ?? server.active.find((call) => call.id === id) ?? makeCall({ id });
@@ -972,7 +1000,7 @@ describe("video call store", () => {
     });
     const context = setup({ active: [mine] });
     context.api.createVideoCall.mockResolvedValueOnce(mine);
-    await context.store.startCall({ peerUserId: PATIENT.id });
+    await context.store.startCall({ userIds: [PATIENT.id] });
     expect(context.store.getSnapshot().phase).toBe("prejoin");
 
     await context.store.leave();
@@ -984,6 +1012,184 @@ describe("video call store", () => {
     expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
     expect(context.api.endVideoCall).not.toHaveBeenCalled();
     expect(context.store.getSnapshot().phase).toBe("idle");
+  });
+
+  it("a_conference_invitee_rings_after_two_others_answered", async () => {
+    // The call already runs (`active`); my own state is still `invited`.
+    const context = setup({ active: [makeConference()] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+
+    context.clock.advance(44_999);
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+    context.clock.advance(1);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("an_added_participant_rings_in_a_running_call", async () => {
+    // Anna and Clara have talked for ten minutes; then Clara adds me.
+    const running = makeCall({
+      id: "conf-2",
+      kind: "direct",
+      state: "active",
+      participants: [person(STAFF_CALLER, true, "present", STAFF_CALLER.id), person(COLLEAGUE, true, "present", STAFF_CALLER.id)],
+    });
+    const context = setup({ active: [] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    context.clock.advance(10 * 60_000);
+    context.server.active = [
+      {
+        ...running,
+        kind: "group",
+        participants: [...running.participants, person(STAFF_ME, true, "invited", COLLEAGUE.id)],
+      },
+    ];
+    context.store.onRealtimeEvent("conf-2");
+    await flush();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-2"]);
+
+    // The 45 s count from when it first rang here, not from the call's start.
+    context.clock.advance(44_999);
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+    context.clock.advance(1);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("start_call_sends_every_invitee", async () => {
+    const context = setup();
+    context.api.createVideoCall.mockResolvedValueOnce(
+      makeConference({ initiator_user_id: STAFF_ME.id, staff_joined_at: null }),
+    );
+    await context.store.startCall({ userIds: [STAFF_CALLER.id, COLLEAGUE.id, PATIENT.id], patientId: "p-1" });
+
+    expect(context.api.createVideoCall).toHaveBeenCalledWith({
+      userIds: [STAFF_CALLER.id, COLLEAGUE.id, PATIENT.id],
+      patientId: "p-1",
+    });
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+    expect(context.store.getSnapshot().call?.id).toBe("conf-1");
+  });
+
+  it("the_chat_call_still_starts_with_one_invitee", async () => {
+    const mine = makeCall({
+      initiator_user_id: STAFF_ME.id,
+      staff_joined_at: null,
+      participants: [person(STAFF_ME, true, "invited", STAFF_ME.id), person(PATIENT, false, "invited", STAFF_ME.id)],
+    });
+    const context = setup();
+    context.api.createVideoCall.mockResolvedValueOnce(mine);
+    await context.store.startCall({ userIds: [PATIENT.id], patientId: null });
+
+    expect(context.api.createVideoCall).toHaveBeenCalledWith({ userIds: [PATIENT.id], patientId: null });
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("prejoin");
+    expect(snapshot.call?.kind).toBe("direct");
+  });
+
+  it("add_participant_rethrows_the_refusal", async () => {
+    const context = setup({ active: [makeCall()] });
+    await connected(context);
+    const before = context.store.getSnapshot();
+    const refusal = new ApiRequestError("You cannot call these people", {
+      status: 403,
+      code: "http_error",
+      body: {
+        error: "Forbidden",
+        code: "video_call_invitees_not_allowed",
+        message: "You cannot call these people",
+        refused_user_ids: [PATIENT.id],
+      },
+    });
+    context.api.addVideoCallParticipant.mockRejectedValueOnce(refusal);
+
+    await expect(context.store.addParticipant({ userId: PATIENT.id, patientId: "p-1" })).rejects.toBe(refusal);
+    expect(context.api.addVideoCallParticipant).toHaveBeenCalledWith("call-1", { userId: PATIENT.id, patientId: "p-1" });
+    expect(context.store.getSnapshot()).toBe(before);
+    expect(context.store.getSnapshot().phase).toBe("connected");
+  });
+
+  it("add_participant_shows_the_new_person_at_once", async () => {
+    const context = setup({ active: [makeCall()] });
+    await connected(context);
+    const answer = makeCall({
+      kind: "group",
+      state: "active",
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "present", STAFF_CALLER.id),
+        person(INTERPRETER, true, "invited", STAFF_ME.id),
+      ],
+    });
+    context.api.addVideoCallParticipant.mockResolvedValueOnce(answer);
+
+    await context.store.addParticipant({ userId: INTERPRETER.id });
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.call?.kind).toBe("group");
+    expect(snapshot.call?.participants.map((p) => p.user_id)).toEqual([STAFF_CALLER.id, STAFF_ME.id, INTERPRETER.id]);
+    expect(snapshot.phase).toBe("connected");
+  });
+
+  it("open_calls_are_in_the_snapshot", async () => {
+    const running = makeConference({
+      id: "conf-3",
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "left", STAFF_CALLER.id),
+      ],
+    });
+    const context = setup({ active: [running] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().open.map((call) => call.id)).toEqual(["conf-3"]);
+  });
+
+  it("a_call_no_staff_member_entered_is_not_in_open", async () => {
+    // Created by Anna, she is still in the pre-join: «Присоединиться» must not be the first staff join.
+    const notYet = makeConference({ id: "conf-4", state: "ringing", staff_joined_at: null });
+    const running = makeConference({ id: "conf-5" });
+    const context = setup({ active: [notYet, running] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().open.map((call) => call.id)).toEqual(["conf-5"]);
+  });
+
+  it("leaving_a_conference_that_goes_on_keeps_it_open_but_offers_nothing", async () => {
+    const conference = makeConference({
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "invited", STAFF_CALLER.id),
+      ],
+    });
+    const context = setup({ active: [conference] });
+    await connected(context, "conf-1");
+    // The others go on after my leave: the call still runs on the server.
+    context.api.leaveVideoCall.mockImplementationOnce(async () => {
+      context.server.active = [
+        {
+          ...conference,
+          participants: [
+            person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+            person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+            person(STAFF_ME, true, "left", STAFF_CALLER.id),
+          ],
+        },
+      ];
+    });
+    await context.store.leave();
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(context.api.leaveVideoCall).toHaveBeenCalledWith("conf-1");
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.notice).toBeNull();
+    expect(snapshot.incoming).toEqual([]);
+    expect(snapshot.resumable).toBeNull();
+    expect(snapshot.open.map((call) => call.id)).toEqual(["conf-1"]);
   });
 
   it("the snapshot keeps its identity until something changes", async () => {

@@ -102,7 +102,7 @@ function ChatVideoCallButton({
   const start = async () => {
     setStarting(true);
     try {
-      await actions.startCall({ peerUserId: peerId, patientId: patientId ?? null });
+      await actions.startCall({ userIds: [peerId], patientId: patientId ?? null });
     } catch (error) {
       // The chat's own check answers 422 `{ error: "patient_context_required" }` (no `code` in the body).
       if (errorCode(error) === "patient_context_required") onPatientRequired();
