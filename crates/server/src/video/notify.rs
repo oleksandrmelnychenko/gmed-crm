@@ -251,28 +251,36 @@ async fn deliver_ring(state: &AppState, call: &CallRow, invitees: &[PgRow]) {
     }
     let call_id = call.id;
     let patient_notices = cabinet_lists_notices(state, call.patient_id).await;
-    let written = match write_invitations(state, call, invitees, patient_notices).await {
-        Ok(Some((tx, written))) => {
-            let targets = invitees.iter().map(|row| row.get("user_id")).collect();
-            realtime::publish_event(state, call_event("video_call.ringing", call, targets)).await;
-            if let Err(error) = tx.commit().await {
-                tracing::warn!(%call_id, %error, "commit the video call invitation notices");
+    let (written, still_invited) =
+        match write_invitations(state, call, invitees, patient_notices).await {
+            Ok(Some((tx, written, still_invited))) => {
+                let targets: Vec<Uuid> = invitees
+                    .iter()
+                    .map(|row| row.get("user_id"))
+                    .filter(|user_id| still_invited.contains(user_id))
+                    .collect();
+                if !targets.is_empty() {
+                    realtime::publish_event(state, call_event("video_call.ringing", call, targets))
+                        .await;
+                }
+                if let Err(error) = tx.commit().await {
+                    tracing::warn!(%call_id, %error, "commit the video call invitation notices");
+                    return;
+                }
+                (written, still_invited)
+            }
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%call_id, %error, "write the video call invitation notices");
                 return;
             }
-            written
-        }
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(%call_id, %error, "write the video call invitation notices");
-            return;
-        }
-    };
+        };
     publish_notice_event(state, "notification.created", call_id, &written).await;
 
     for row in invitees {
         let user_id: Uuid = row.get("user_id");
         let is_patient = Role::parse(row.get::<&str, _>("role")) == Some(Role::Patient);
-        if is_patient {
+        if is_patient && still_invited.contains(&user_id) {
             let inviter_name: Option<String> = row.get("inviter_name");
             send_invite_email(
                 state,
@@ -314,16 +322,21 @@ pub async fn withdraw_invitation(state: &AppState, call_id: Uuid, user_id: Uuid)
     publish_notice_event(state, "notification.deleted", call_id, &removed).await;
 }
 
-/// The open transaction holding the call's share lock and the written
-/// `(notice id, user_id)` pairs.
+/// The open transaction holding the call's share lock, the written
+/// `(notice id, user_id)` pairs and the invitees who had not declined when
+/// the lock was taken.
 type PendingInvitations = (
     sqlx::Transaction<'static, sqlx::Postgres>,
     Vec<(Uuid, Uuid)>,
+    HashSet<Uuid>,
 );
 
 /// Locks the open call (`FOR SHARE`) and writes the invitation notices in a
 /// transaction the caller commits after the ring. `None` when the call is
-/// closed already. Each notice's `caller_name` is the row's `inviter_name`.
+/// closed already. Who declined is read again under the lock: a decline
+/// takes the call row `FOR UPDATE`, so it either committed before (and its
+/// person is skipped here) or waits for this transaction and then removes
+/// the notice itself. Each notice's `caller_name` is the row's `inviter_name`.
 /// A portal login gets no notice when its cabinet is closed
 /// (`patient_notices` false).
 async fn write_invitations(
@@ -342,9 +355,23 @@ async fn write_invitations(
     if open.is_none() {
         return Ok(None);
     }
+    let candidates: Vec<Uuid> = invitees.iter().map(|row| row.get("user_id")).collect();
+    let still_invited: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
+        "SELECT user_id FROM video_call_participants
+         WHERE call_id = $1 AND user_id = ANY($2) AND declined_at IS NULL",
+    )
+    .bind(call.id)
+    .bind(&candidates)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
     let mut written = Vec::new();
     for row in invitees {
         let user_id: Uuid = row.get("user_id");
+        if !still_invited.contains(&user_id) {
+            continue;
+        }
         let is_patient = Role::parse(row.get::<&str, _>("role")) == Some(Role::Patient);
         if is_patient && !patient_notices {
             continue;
@@ -357,7 +384,7 @@ async fn write_invitations(
             written.push((id, user_id));
         }
     }
-    Ok(Some((tx, written)))
+    Ok(Some((tx, written, still_invited)))
 }
 
 struct InviteRecipient {

@@ -1142,6 +1142,10 @@ async fn end_call(
         ));
     }
     ensure_role_may_take_part(&auth)?;
+    // Whoever lost the right to the call no longer reads it, nor ends it.
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
+    }
     lifecycle::close_call(&state, call.id, EndReason::EndedByStaff, Some(auth.user_id))
         .await
         .map_err(|error| failed(error, "end video call"))?;
