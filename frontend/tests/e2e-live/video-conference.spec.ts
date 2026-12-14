@@ -551,7 +551,7 @@ test("a cancelled start leaves nothing running; an ignored call does not ring ag
     // The recent list before the start (earlier tests' calls, or none).
     await expect(pm.getByText(RU_STAFF.no_calls).or(recentRows(pm).first())).toBeVisible({ timeout: 20_000 });
     const countBefore = await recentRows(pm).count();
-    const newestBefore = countBefore > 0 ? await recentRows(pm).first().innerText() : null;
+    const newestBefore = countBefore > 0 ? await recentRows(pm).first().textContent() : null;
     const prejoin = await ringFromMenu(pm, [TEAMLEAD.name]);
     await prejoin.press("Escape");
     await expect(prejoin).toHaveCount(0);
@@ -562,7 +562,7 @@ test("a cancelled start leaves nothing running; an ignored call does not ring ag
     await pm.reload();
     await expect(pm.getByText(RU_STAFF.no_calls).or(recentRows(pm).first())).toBeVisible({ timeout: 20_000 });
     await expect(recentRows(pm), "the cancelled start is not listed").toHaveCount(countBefore);
-    if (newestBefore !== null) await expect(recentRows(pm).first()).toHaveText(newestBefore);
+    if (newestBefore) await expect(recentRows(pm).first()).toHaveText(newestBefore);
     await expect(recentRows(pm).filter({ hasText: RU_STAFF.outcome_open })).toHaveCount(0);
     await shot(pm, "c4-cancelled-start.png");
     await expect(tl.getByTestId("incoming-video-call"), "the cancelled start rang nobody").toHaveCount(0);
