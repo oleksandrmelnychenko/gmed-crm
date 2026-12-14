@@ -27,24 +27,12 @@ export default defineConfig([
       'react-refresh/only-export-components': 'off',
       'react-hooks/exhaustive-deps': 'off',
       // React Compiler is enabled in vite.config.ts (babel-plugin-react-compiler).
-      // Enforce purity, preserve-manual-memoization, and refs globally; legacy
-      // ref-during-render debt (36 files) is ratcheted below, and
+      // Enforce purity, preserve-manual-memoization, and refs globally;
       // set-state-in-effect (285 legacy sites) is tracked separately.
       'react-hooks/preserve-manual-memoization': 'error',
       'react-hooks/purity': 'error',
       'react-hooks/refs': 'error',
       'react-hooks/set-state-in-effect': 'off',
-    },
-  },
-  {
-    // Legacy baseline for react-hooks/refs (reduced from 36 -> 2 WIP files).
-    // Do NOT add new files here; remove the last 2 entries once WIP commits.
-    files: [
-      'src/pages/patient-lead/lead-request-follow-up.tsx',
-      'src/pages/patient-lead/lead-request-page.tsx',
-    ],
-    rules: {
-      'react-hooks/refs': 'off',
     },
   },
   {

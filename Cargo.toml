@@ -9,6 +9,7 @@ members = [
     "crates/billing-core",
     "crates/medication-intel",
     "crates/doc-engine",
+    "crates/pdf-core",
     "crates/ops-core",
     "crates/db",
     "crates/server",

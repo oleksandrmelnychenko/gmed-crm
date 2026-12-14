@@ -1669,6 +1669,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmed-pdf-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "gmed-identity-ocr",
+ "gmed-shared",
+ "lopdf 0.47.0",
+ "pdf-extract",
+ "printpdf",
+ "serde_json",
+ "ttf-parser",
+ "uuid",
+]
+
+[[package]]
 name = "gmed-sanctions-core"
 version = "0.1.0"
 dependencies = [
@@ -1717,6 +1733,7 @@ dependencies = [
  "gmed-identity-ocr",
  "gmed-medication-intel",
  "gmed-ops-core",
+ "gmed-pdf-core",
  "gmed-sanctions-core",
  "gmed-shared",
  "hex",

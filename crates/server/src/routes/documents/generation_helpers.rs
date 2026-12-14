@@ -636,7 +636,7 @@ pub(super) async fn load_generated_appointment_scope(
         })
     };
     let labels_fut = async {
-        crate::services::specialization_labels::SpecializationLabels::load(&state.db)
+        crate::services::specialization_labels::load(&state.db)
             .await
             .map_err(|error| {
                 tracing::error!(error = %error, "load specialization labels for appointment scope");

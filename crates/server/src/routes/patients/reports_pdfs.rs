@@ -818,7 +818,7 @@ pub(super) async fn get_patient_clinical_pdf(
                 .map(patient_pdf_brand)
         },
         async {
-            crate::services::specialization_labels::SpecializationLabels::load(&state.db)
+            crate::services::specialization_labels::load(&state.db)
                 .await
                 .map_err(|error| {
                     tracing::error!(error = %error, "load specialization labels for clinical PDF");

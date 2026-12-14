@@ -90,6 +90,7 @@ gmed-einvoice = { path = "../einvoice" }
 gmed-billing-core = { path = "../billing-core" }
 gmed-medication-intel = { path = "../medication-intel" }
 gmed-doc-engine = { path = "../doc-engine" }
+gmed-pdf-core = { path = "../pdf-core" }
 gmed-ops-core = { path = "../ops-core" }
 gmed-db = { path = "../db" }
 hmac = "0.13"

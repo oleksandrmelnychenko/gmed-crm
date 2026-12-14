@@ -740,17 +740,17 @@ async fn render_treatment_plan_template(
 
     let weekday_second_language = treatment_plan_second_language(language, &patient_languages);
     let line_language = weekday_second_language.as_deref().unwrap_or(language);
-    let specialization_labels =
-        match crate::services::specialization_labels::SpecializationLabels::load(&state.db).await {
-            Ok(labels) => labels,
-            Err(e) => {
-                tracing::error!(error = %e, "load specialization labels for treatment plan");
-                return Err(err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to load appointment context",
-                ));
-            }
-        };
+    let specialization_labels = match crate::services::specialization_labels::load(&state.db).await
+    {
+        Ok(labels) => labels,
+        Err(e) => {
+            tracing::error!(error = %e, "load specialization labels for treatment plan");
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load appointment context",
+            ));
+        }
+    };
     let localized_specialization = |row: &sqlx::postgres::PgRow, prefix: &str| {
         let column = |suffix: &str| {
             row.try_get::<Option<String>, _>(format!("{prefix}_{suffix}").as_str())

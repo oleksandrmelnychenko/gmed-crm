@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -213,7 +213,9 @@ export function FollowUpStep({
   const flushers = useContext(AutosaveFlushContext);
   // The send waits for the last saves; a refusal amends what they stored, not the request the click saw.
   const latestRequest = useRef(request);
-  latestRequest.current = request;
+  useLayoutEffect(() => {
+    latestRequest.current = request;
+  }, [request]);
 
   // Staff send the answers for the client only saying how the client confirmed them, like the
   // request's own send (owner 2026-10-30).
