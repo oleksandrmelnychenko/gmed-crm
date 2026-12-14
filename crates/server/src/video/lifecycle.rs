@@ -404,9 +404,11 @@ pub enum LeaveOutcome {
 /// connection can arrive before the join of the new one.
 ///
 /// `None` (the person's own `POST /{id}/leave`) closes all of the person's
-/// connections. When nobody in the call (direct or conference) is connected
-/// any more, the call is closed at once: as `missed` when no other
-/// participant was ever in it, otherwise as `completed`. A close writes `video_call_ended` with the
+/// connections. When this closed at least one open connection of the person
+/// and nobody in the call (direct or conference) is connected any more, the
+/// call is closed at once: as `missed` when no other participant was ever in
+/// it, otherwise as `completed`. A person without an open connection leaves
+/// the call open (the reconciler's rules decide). A close writes `video_call_ended` with the
 /// leaving person as the actor and runs [`after_close`] after the commit, so
 /// a caller must not run it again.
 pub async fn record_leave(
@@ -424,7 +426,7 @@ pub async fn record_leave(
         return Ok(LeaveOutcome::NotOpen);
     }
 
-    sqlx::query(
+    let closed_rows = sqlx::query(
         r#"UPDATE video_call_presence
            SET left_at = GREATEST($4, joined_at)
            WHERE call_id = $1
@@ -437,9 +439,14 @@ pub async fn record_leave(
     .bind(session_id)
     .bind(at)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
 
-    if session_id.is_some() {
+    // Only a person who was in the call ends it by leaving: a leave without
+    // an open presence row (an invitee cancelling, or a join whose presence
+    // LiveKit has not reported yet) leaves the call to the age and presence
+    // rules, so it cannot close a call the others may be entering.
+    if session_id.is_some() || closed_rows == 0 {
         tx.commit().await?;
         return Ok(LeaveOutcome::StillOpen);
     }

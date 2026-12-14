@@ -1371,6 +1371,17 @@ async fn leaving_a_call_nobody_answered_closes_it_as_missed() {
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["state"], "active");
     assert_eq!(participant_state(&view, case.portal), "left");
+    // The manager reconnects (as LiveKit reports it) and then hangs up: an
+    // own leave closes the call only for a person who was in it.
+    lifecycle::record_join(
+        &test.state,
+        answered_id,
+        case.manager,
+        "PA_caller00003",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         lifecycle::record_leave(&test.state, answered_id, case.manager, None, Utc::now())
             .await
@@ -2527,6 +2538,16 @@ async fn an_unanswered_call_leaves_one_missed_notification_and_no_invitation() {
     let (status, quiet) = create(&test.app, &case.manager_bearer, case.portal, None).await;
     assert_eq!(status, StatusCode::CREATED, "{quiet}");
     let quiet_id = call_id_of(&quiet);
+    // The manager was in the room (as LiveKit reports it) and hangs up.
+    lifecycle::record_join(
+        &test.state,
+        quiet_id,
+        case.manager,
+        "PA_quietcall01",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
     let (status, _) = call_api(
         &test.app,
         "POST",
