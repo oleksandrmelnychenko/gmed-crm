@@ -3,20 +3,12 @@ use std::time::Duration;
 use axum::extract::ws::{Message, WebSocket};
 use axum::http::{HeaderMap, header};
 
-// Handlers send a ping during their 15-second authorization check. Bound both
-// silent peers and stalled writes so they cannot retain connection permits.
 pub(crate) const PONG_TIMEOUT: Duration = Duration::from_secs(45);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-// Bound WebSocket frame and message buffering well below tungstenite's 64 MiB
-// default: both transports accept only tiny auth JSON frames and ping/pong.
 pub(crate) const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_WS_FRAME_BYTES: usize = 16 * 1024;
 
-/// Verifies the browser `Origin` header on WebSocket upgrades against
-/// `CORS_ORIGIN` (and same-origin `Host`) to block Cross-Site WebSocket
-/// Hijacking (CSWSH). Non-browser clients that omit `Origin` remain allowed
-/// because authentication still requires a valid JWT in the first frame.
 pub(crate) fn is_allowed_ws_origin(headers: &HeaderMap, cors_origin: &str) -> bool {
     let Some(raw_origin) = headers.get(header::ORIGIN) else {
         return true;
@@ -29,7 +21,6 @@ pub(crate) fn is_allowed_ws_origin(headers: &HeaderMap, cors_origin: &str) -> bo
         return false;
     }
 
-    // Allow configured CORS origins (exact scheme + host + optional port match).
     for allowed in cors_origin
         .split(',')
         .map(|entry| entry.trim().trim_end_matches('/'))
@@ -43,8 +34,6 @@ pub(crate) fn is_allowed_ws_origin(headers: &HeaderMap, cors_origin: &str) -> bo
         }
     }
 
-    // Allow exact same-origin upgrades behind reverse proxies (e.g. Caddy/nginx
-    // where `Origin` matches the request's `Host` / `X-Forwarded-Host`).
     let origin_authority = origin
         .strip_prefix("https://")
         .or_else(|| origin.strip_prefix("http://"));

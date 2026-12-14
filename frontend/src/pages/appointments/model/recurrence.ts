@@ -149,11 +149,6 @@ export function currentRecurringLineageHistory(detail: AppointmentDetail) {
 
 export { recurrenceFrequencyLabel };
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useRecurrenceLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const RECURRENCE_LANGUAGE_HELPERS = {
   recurrenceCadenceLabel,
   recurringOccurrenceLabel,

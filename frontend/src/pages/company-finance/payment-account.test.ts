@@ -68,7 +68,6 @@ describe("localizeReceiptAccountError", () => {
   });
 });
 
-// QA 2026-12-08 T5-31: a payout from the cash box kept «Банковский перевод».
 describe("payoutMethodForAccount", () => {
   it("pays from a cash box in cash and from a card account by card", () => {
     expect(payoutMethodForAccount("cash", "bank_transfer")).toBe("cash");

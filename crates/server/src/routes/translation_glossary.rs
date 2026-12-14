@@ -1,11 +1,3 @@
-//! Admin-managed medical translation glossary overrides.
-//!
-//! Staff (CEO, Patient Manager, Teamlead Interpreter, IT Admin) maintain
-//! custom terms, abbreviations, headings, and source rewrites that take
-//! precedence over the bundled static MT rules (`rules/mt_glossary.json`).
-//! Any write invalidates the in-memory screen translation cache so updates
-//! apply immediately to new translations.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, Query, State},
@@ -249,10 +241,6 @@ fn serialize_row(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-/// Loads all active staff-managed glossary overrides, longest `source_text`
-/// first so multi-word phrases win over shorter substrings. Returns an empty
-/// vector on database errors so translation never breaks if the table is
-/// temporarily unavailable.
 pub(crate) async fn load_active_glossary_entries(pool: &PgPool) -> Vec<GlossaryOverrideEntry> {
     let rows = match sqlx::query(
         r#"SELECT entry_kind, source_language, target_language,
@@ -810,7 +798,6 @@ mod tests {
         assert_eq!(term.target_text, "prótesis total de rodilla");
         assert_eq!(term.notes.as_deref(), Some("Orthopädie"));
 
-        // Heading requires target_language != source_language.
         assert!(
             validate_glossary_entry(
                 "heading",
@@ -838,7 +825,6 @@ mod tests {
             .is_err()
         );
 
-        // Abbreviations and rewrites allow NULL/empty target_language (apply to all targets).
         let abbr = validate_glossary_entry(
             "abbreviation",
             None,
@@ -867,7 +853,6 @@ mod tests {
         assert_eq!(rewrite.entry_kind, "rewrite");
         assert_eq!(rewrite.target_language, None);
 
-        // Reject invalid kind, unsupported language, empty or oversized strings.
         assert!(
             validate_glossary_entry("regex", Some("de"), Some("ru"), "a", "b", false, true, None)
                 .is_err()

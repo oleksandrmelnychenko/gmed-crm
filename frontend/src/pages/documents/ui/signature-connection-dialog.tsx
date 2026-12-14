@@ -34,11 +34,6 @@ function ConnectionSection({ icon, title, action, children }: { icon: LucideIcon
   );
 }
 
-/**
- * Whether the typed API user name cannot belong to the chosen mode: a demo
- * account is named "api_demo…", a live one "api_prod…" (the server refuses
- * anything else). A name still being typed towards the prefix is no mismatch.
- */
 function signatureUsernameMismatch(username: string, mode: "demo" | "live"): boolean {
   const prefix = mode === "demo" ? "api_demo" : "api_prod";
   const typed = username.trim();
@@ -79,8 +74,6 @@ export function SignatureConnectionForm({ canConfigure, onChanged, onDirtyChange
   const [error, setError] = useState("");
   const busyRef = useRef(false);
   const dirty = canConfigure && !loading && (username !== (connection?.username ?? "") || mode !== (connection?.mode ?? "demo") || apiKey.length > 0);
-  // The server's rule (`document_signatures::provider`): a demo account is
-  // named "api_demo…", a live one "api_prod…".
   const usernamePrefix = mode === "demo" ? "api_demo" : "api_prod";
   const usernameRuleId = useId();
   const usernameMismatch = signatureUsernameMismatch(username, mode);
@@ -92,7 +85,6 @@ export function SignatureConnectionForm({ canConfigure, onChanged, onDirtyChange
       if (cancelled) return;
       setConnection(value); setUsername(value.username ?? ""); setMode(value.mode);
     }).catch(() => {
-      // Initial discovery is best-effort; show errors only for explicit user actions.
     })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -199,7 +191,6 @@ export function SignatureConnectionForm({ canConfigure, onChanged, onDirtyChange
                   <span>{tx("Имя API-пользователя", "API-Benutzername")}</span>
                   <Input className="h-9 bg-field font-normal" autoComplete="off" maxLength={200} value={username} required aria-invalid={usernameMismatch || undefined} aria-describedby={usernameRuleId} placeholder={mode === "demo" ? "api_demo_…" : "api_production_…"} onChange={e => setUsername(e.target.value)} />
                 </label>
-                {/* The rule in words: the placeholder alone did not say it (QA 2026-11-10, E F-13). */}
                 <p id={usernameRuleId} className="text-xs leading-5 text-muted-foreground sm:col-span-2">
                   {tx(
                     "В тестовом режиме имя API-пользователя начинается с «api_demo», в рабочем — с «api_prod». Имя и ключ другого режима не пройдут проверку.",

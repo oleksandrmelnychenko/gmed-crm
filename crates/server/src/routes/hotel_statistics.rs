@@ -45,17 +45,10 @@ fn allowed(auth: &AuthUser) -> Result<(), Response> {
     auth.require_capability(Capability::HotelsView)
 }
 
-/// Room and breakfast details are changed by the roles that save the hotel
-/// breakfast terms (`breakfast_terms::save`): CEO, PM and Concierge. Billing
-/// and the CEO assistant read the report only (docs/architecture/hotel-statistics.md).
 fn allowed_to_write(auth: &AuthUser) -> Result<(), Response> {
     auth.require_capability(Capability::HotelsEdit)
 }
 
-/// Whether an explicit rule denies the caller viewing or editing the patient
-/// of a hotel booking (security review F-036). The patient is resolved as in
-/// the report: the linked operational task of a concierge service decides.
-/// An unknown booking is not denied here; the write itself answers 404/409.
 async fn booking_patient_denied(
     state: &AppState,
     auth: &AuthUser,
@@ -230,8 +223,6 @@ async fn workspace(
         Ok(scope) => scope,
         Err(response) => return response,
     };
-    // Explicit patient deny rules (security review F-036) apply before the
-    // rows leave the database. Only typed ids are inlined.
     let patient_not_denied =
         match crate::routes::patients::patient_not_denied_sql(&state, &auth, "booking.patient_id")
             .await
@@ -369,7 +360,6 @@ async fn update_breakfast(
         }
         Err(response) => return response,
     }
-    // Only a fixed identifier is substituted; all request values are bound parameters.
     let key = if source == "service" {
         "concierge_service_id"
     } else {
@@ -473,7 +463,6 @@ async fn update_rooms(
         Ok(true) => return error(StatusCode::NOT_FOUND, "Hotel booking not found"),
         Err(response) => return response,
     }
-    // Scope and source identity are checked in the mutation itself, including task-only bookings.
     let result = sqlx::query_scalar::<_, Uuid>(
         r#"WITH booking AS (
             SELECT cs.id, CASE WHEN linked.service_kind IS NULL THEN cs.patient_id ELSE linked.patient_id END AS patient_id
@@ -497,7 +486,6 @@ async fn update_rooms(
         ON CONFLICT (concierge_service_id) DO UPDATE SET room_count = EXCLUDED.room_count, updated_by = EXCLUDED.updated_by, updated_at = now()
         RETURNING id"#,
     );
-    // Both source keys have independent unique constraints.
     let task_sql = r#"INSERT INTO hotel_stay_statistics_details (task_id, room_count, updated_by)
         SELECT task.id, $2, $3 FROM tasks task
         WHERE task.id = $1 AND task.service_kind = 'hotel' AND task.concierge_service_id IS NULL

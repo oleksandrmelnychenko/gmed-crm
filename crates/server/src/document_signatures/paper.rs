@@ -1,10 +1,3 @@
-//! A signature given on paper. Staff upload the scan of the signed copy; it
-//! becomes the next version of the document, and the document counts as signed
-//! with the same effects as after an electronic signature (signed framework
-//! contract, order signatures, consents, lead compliance).
-//!
-//! This is also the only way to record documents the law excludes from the
-//! electronic form (§ 766 S. 2 BGB and the like, see `legal.rs`).
 use axum::extract::{DefaultBodyLimit, Multipart};
 
 use super::effects::{SignatureSource, SignedDocument, apply_business_effects};
@@ -16,7 +9,6 @@ use crate::routes::documents::{
     record_document_signature_tx, remove_document_blob_checked, store_document_blob,
 };
 
-/// `documents.ursprung` of a signed scan.
 const ORIGIN: &str = "paper_signature";
 
 pub(super) fn router() -> Router<AppState> {
@@ -25,7 +17,6 @@ pub(super) fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_FILE_SIZE + 1024 * 1024))
 }
 
-/// Why a document cannot be signed on paper right now, if at all.
 fn refusal(row: &PgRow) -> Option<(StatusCode, &'static str)> {
     if row
         .get::<Option<DateTime<Utc>>, _>("file_deleted_at")
@@ -49,13 +40,10 @@ fn refusal(row: &PgRow) -> Option<(StatusCode, &'static str)> {
     None
 }
 
-/// Whether staff may record a paper signature for this document.
 pub(super) fn possible(row: &PgRow) -> bool {
     refusal(row).is_none()
 }
 
-/// The signing instant of a date given by staff: now for today, noon German
-/// time for an earlier day. A date in the future is refused.
 fn signed_instant(signed_on: Option<&str>) -> Result<DateTime<Utc>, Response> {
     let Some(value) = signed_on.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(Utc::now());
@@ -79,9 +67,6 @@ fn signed_instant(signed_on: Option<&str>) -> Result<DateTime<Utc>, Response> {
     ))
 }
 
-/// `POST /documents/{id}/paper-signature` (multipart: `file`, optional
-/// `signed_on` as `YYYY-MM-DD`): stores the scan as the signed next version of
-/// the document.
 async fn record(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -114,8 +99,6 @@ async fn record(
     {
         return Err(error(StatusCode::CONFLICT, "signature_already_pending"));
     }
-    // A paper-signed contract or order of a lead carries GMED's signature as
-    // well: only once the payer declaration is complete (lead_payer.rs).
     crate::routes::lead_payer::check_signature_request(
         &state.db,
         &[crate::routes::lead_payer::SigningDocument {
@@ -173,7 +156,6 @@ async fn record(
             "paper_signature_scan_too_large",
         ));
     }
-    // Like the one-click confirmation (QA 2026-10-31): no ID without its data.
     if let Some(kind) = source.get::<Option<String>, _>("compliance_kind") {
         let mut conn = state.db.acquire().await.map_err(db_error)?;
         crate::routes::lead_representatives::check_identity_confirmation(
@@ -216,9 +198,6 @@ async fn record(
     match store_signed_version(&state, &auth, id, &scan, signed_at, &mut committing).await {
         Ok(value) => Ok(Json(value)),
         Err(response) => {
-            // A failed COMMIT can have succeeded on PostgreSQL: the row may
-            // stand and hold this scan (QA 2026-10-31, as `archive` in mod.rs).
-            // Before it the row was not written; do not leave the scan behind.
             if !committing && let Err(error) = remove_document_blob_checked(&storage_key).await {
                 tracing::error!(%error, document_id = %id, "remove unused paper signature scan");
             }
@@ -227,9 +206,6 @@ async fn record(
     }
 }
 
-/// The file name of a signed version: the document's own file name (or, if it
-/// has none, its unified name) with the extension of the scan's type — a photo
-/// of the signed page is a `.jpg` or `.png` of the same document.
 fn signed_version_filename(
     document_filename: Option<&str>,
     auto_name: &str,
@@ -264,9 +240,6 @@ struct StoredScan<'a> {
     sha256: String,
 }
 
-/// One transaction: the scan as the next version of the document, the
-/// signature on it, and what the signature means for the contract, the order,
-/// the consents and the lead.
 async fn store_signed_version(
     state: &AppState,
     auth: &AuthUser,
@@ -306,7 +279,6 @@ async fn store_signed_version(
     .await
     .map_err(db_error)?
     .ok_or_else(|| error(StatusCode::NOT_FOUND, "document_unavailable"))?;
-    // Somebody may have signed, replaced or sent the document meanwhile.
     if refusal(&source).is_some() {
         return Err(error(StatusCode::CONFLICT, "document_changed"));
     }
@@ -316,11 +288,6 @@ async fn store_signed_version(
     {
         return Err(error(StatusCode::CONFLICT, "signature_already_pending"));
     }
-    // QA C3-01: an order document made before the last change of the order's
-    // services or period shows terms the order no longer has; the client
-    // signs a new version instead. One made in the same instant as the change
-    // is current: generation dates an order document no earlier than the
-    // change (see the document insert).
     if template_of(&source).as_deref() == Some("single_order")
         && let Some(order_id) = source.get::<Option<Uuid>, _>("order_id")
     {
@@ -336,11 +303,6 @@ async fn store_signed_version(
             return Err(error(StatusCode::CONFLICT, "order_document_outdated"));
         }
     }
-    // QA 2026-10-25: the same for the Kostenvoranschlag, whose terms also
-    // include the order's prepayment ("Eine Vorauszahlung … ist nicht
-    // vereinbart" while one is required now). `document_terms_current`
-    // compares the generated version's age with the last change of the
-    // services, the period and the prepayment terms, `>=`-safe like above.
     if template_of(&source).as_deref() == Some("order_cost_estimate")
         && let Some(order_id) = source.get::<Option<Uuid>, _>("order_id")
     {
@@ -352,10 +314,6 @@ async fn store_signed_version(
         if current == Some(false) {
             return Err(error(StatusCode::CONFLICT, "estimate_document_outdated"));
         }
-        // The signed estimate confirms the order's quote (owner decision
-        // 2026-11-11). A quote that no longer matches the order's services,
-        // or is closed, would stay unconfirmed under a signed document:
-        // staff recalculate the estimate first.
         if let Some(code) =
             crate::routes::contracts::signed_estimate_quote_blocker_tx(&mut tx, order_id, id)
                 .await
@@ -364,8 +322,6 @@ async fn store_signed_version(
             return Err(error(StatusCode::CONFLICT, code));
         }
     }
-    // QA 2026-11-01, W2 N1: a Rahmenvertrag naming a parent who no longer
-    // contracts; the contract is signed on a new version.
     if template_of(&source).as_deref() == Some("framework_contract") {
         let current: Option<bool> = sqlx::query_scalar("SELECT document_terms_current($1)")
             .bind(id)
@@ -378,9 +334,6 @@ async fn store_signed_version(
     }
 
     let signed_id = Uuid::new_v4();
-    // The signed scan is the same document: it keeps the document's unified
-    // name (and, by the insert trigger, its number with a version suffix);
-    // the scan's own file name only goes into the audit (QA 2026-10-11 B-07).
     let signed_filename = signed_version_filename(
         source
             .get::<Option<String>, _>("original_filename")
@@ -417,8 +370,6 @@ async fn store_signed_version(
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
-    // The signed version stays in the provider cards and under the record-level
-    // restrictions of the version it replaces, like an electronically signed one.
     sqlx::query("INSERT INTO provider_document_links(provider_id,document_id,linked_by) SELECT provider_id,$2,linked_by FROM provider_document_links WHERE document_id=$1 ON CONFLICT DO NOTHING")
         .bind(id).bind(signed_id).execute(&mut *tx).await.map_err(db_error)?;
     sqlx::query("INSERT INTO staff_user_access_rules(user_id,granted_for_role,resource_type,scope_type,resource_id,capability,effect,reason,granted_by,valid_from,valid_until) SELECT user_id,granted_for_role,resource_type,scope_type,$2,capability,effect,reason,granted_by,valid_from,valid_until FROM staff_user_access_rules WHERE resource_type='document' AND resource_id=$1 AND revoked_at IS NULL")
@@ -483,7 +434,6 @@ async fn store_signed_version(
         "scan_sha256": scan.sha256,
         "scan_filename": scan.original_filename,
     });
-    // A paper copy carries every signature the document needs.
     apply_business_effects(
         &mut tx,
         &SignedDocument {

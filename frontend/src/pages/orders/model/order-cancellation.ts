@@ -3,28 +3,18 @@ import { roundCents } from "@/lib/money";
 
 type Bilingual = (ru: string, de: string) => string;
 
-/** Server bounds for the reason of `POST /orders/{id}/status {status: "cancelled"}`. */
 export const ORDER_CANCEL_REASON_MIN = 3;
 export const ORDER_CANCEL_REASON_MAX = 1000;
 
-/** What stays on a cancelled order as the basis for final billing or a refund. */
 export type OrderCancellationSettlement = {
   currency: string;
-  /** Delivered, approved and invoiced services plus third-party costs. */
   accrued_gross: number;
-  /** Released non-advance invoices minus credit notes. */
   invoiced_gross: number;
-  /** Issued advance invoices minus credit notes: apart from `invoiced_gross`. */
   advance_invoiced_gross: number;
-  /** Cash received from the patient minus refunds. */
   paid_gross: number;
-  /** accrued − paid: positive is still owed by the patient, negative is a refund. */
   balance_gross: number;
-  /** accrued − invoiced: what still needs a (final) invoice. */
   uninvoiced_gross: number;
-  /** Package overage nobody decided yet: outside the figures above. */
   pending_overage_gross: number;
-  /** Released invoices billing services never delivered, not credited yet. */
   to_credit_gross: number;
   lines: Array<{ description: string; status: string; gross: number }>;
 };
@@ -32,20 +22,14 @@ export type OrderCancellationSettlement = {
 export type OrderCancellationSummary = {
   reason: string | null;
   cancelled_services: Array<{ id: string; description: string; quantity: string; gross: number }>;
-  /** Every appointment cancelled with the order, upcoming and past. */
   cancelled_appointment_ids: string[];
-  /** The past-dated unfinished ones among them. */
   cancelled_past_appointment_ids: string[];
-  /** Past-dated unfinished appointments left open: in progress, or an interpreter is booked or reported. */
   kept_past_appointment_ids: string[];
-  /** Open concierge services cancelled with the order. */
   cancelled_concierge_service_ids: string[];
-  /** Partner bookings and billed services kept for the concierge's decision. */
   kept_concierge_service_ids: string[];
   closed_quotes: Array<{ id: string; quote_number: string; previous_status: string }>;
   rejected_amendment_ids: string[];
   settlement: OrderCancellationSettlement | null;
-  /** Draft invoices that bill planned services: they are cancelled first (preview only). */
   draft_invoices: Array<{ id: string; total_gross: number; currency: string }>;
 };
 
@@ -137,10 +121,6 @@ export function normalizeOrderCancellationSummary(value: unknown): OrderCancella
   };
 }
 
-/**
- * The shown cancellation reason: staff text as typed, the reserved reasons of
- * a lead's order withdrawn by the failed-lead workflow in the staff language.
- */
 export function orderCancellationReasonLabel(reason: string, lang: string): string {
   const de = lang === "de";
   if (reason === "lead_archived") {
@@ -152,19 +132,11 @@ export function orderCancellationReasonLabel(reason: string, lang: string): stri
   return reason;
 }
 
-/** Counts characters like the server does: Unicode scalars of the trimmed text. */
 export function isValidOrderCancelReason(reason: string) {
   const length = Array.from(reason.trim()).length;
   return length >= ORDER_CANCEL_REASON_MIN && length <= ORDER_CANCEL_REASON_MAX;
 }
 
-/**
- * What the order's invoices (advance invoices included, credit notes taken
- * off) bill beyond what was rendered: Billing has to cancel it with a Storno
- * or credit note; invoices are never cancelled automatically. 0 when nothing
- * is over-invoiced (QA 2026-11-11, F7: «Расчёты закрыты» was shown while an
- * invoice for services never rendered stayed open).
- */
 export function orderCancellationOverInvoiced(
   settlement: Pick<
     OrderCancellationSettlement,
@@ -172,10 +144,6 @@ export function orderCancellationOverInvoiced(
   > | null,
 ): number {
   if (!settlement) return 0;
-  // The server's `to_credit`: released invoices billing services never
-  // delivered. An advance invoice has no service lines: what issued advances
-  // bill beyond the rendered amount has to be credited too, even when an
-  // interim invoice already covers part of the rendered services.
   const advanceBeyondRendered = Math.max(
     0,
     settlement.advance_invoiced_gross - settlement.accrued_gross,
@@ -189,10 +157,6 @@ export type OrderCancellationBalance =
   | { kind: "to_refund"; amount: number }
   | { kind: "settled"; amount: 0 };
 
-/**
- * The final step after a cancellation: the patient still owes (bill it),
- * paid more than accrued (refund) or nothing is open.
- */
 export function orderCancellationBalance(
   settlement: Pick<OrderCancellationSettlement, "balance_gross"> | null,
 ): OrderCancellationBalance {
@@ -202,7 +166,6 @@ export function orderCancellationBalance(
   return { kind: "settled", amount: 0 };
 }
 
-/** The server's cancellation errors in the staff language. */
 export function orderCancellationErrorMessage(error: unknown, tx: Bilingual): string {
   const message = error instanceof Error ? error.message : "";
   if (message === "A cancellation reason of 3 to 1000 characters is required") {

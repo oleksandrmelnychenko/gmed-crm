@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-// The chip links through the RBAC-aware StaffLink; outside the app shell a plain anchor.
 vi.mock("@/components/staff-link", () => ({
   StaffLink: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
     <a href={to} {...rest}>{children}</a>

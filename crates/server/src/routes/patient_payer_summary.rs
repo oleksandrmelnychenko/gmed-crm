@@ -1,35 +1,3 @@
-//! "Плательщик" on the patient card (owner request 2026-10-06): who pays for
-//! the patient, as declared in the lead cabinet or by staff, and whom an
-//! invoice would be addressed to today.
-//!
-//! One read endpoint keyed by the patient, `GET /patients/{id}/payer-summary`.
-//! Nothing is stored; the answer is computed from
-//! - the payer declaration of the most recently converted lead of the patient
-//!   ([`lead_payer::patient_declaration`]),
-//! - the contracting party of the patient ([`contracting_party::resolve`]),
-//! - the payer a new invoice would inherit today
-//!   ([`inherited_invoice_payer`], resolved by `invoice_recipient_resolve`
-//!   like a draft's recipient), and
-//! - for the roles that read a lead's payer declaration, the identification
-//!   status of that lead ([`lead_identification::load_identification_status`]).
-//!
-//! The lead-keyed endpoints are not for the card: Billing may not call them,
-//! a patient may have several converted leads, and the evidence of a
-//! converted lead lives among the patient's documents. The GwG answers (own
-//! account, beneficial owner, source of funds, citizenships, date and place of
-//! birth) are returned to nobody; they stay in the lead wizard. Of the
-//! lead's form the card shows section 7 — where the invoice goes, the other
-//! address, the e-mail for invoices, the USt-IdNr. and Steuernummer staff
-//! added (`Declaration::billing_json`) — to every viewer of the card; the
-//! payment route (section 8) is compliance evidence and never part of the
-//! answer. The recipient's `source` and `role` may read `invoice_address`:
-//! the party at the other address the lead named.
-//!
-//! Access: `invoices.view` and access to the patient's financials
-//! ([`patient_financials::ensure_patient_access`]); `identification` only for
-//! [`lead_payer::may_view`], `null` for Billing. See
-//! `docs/architecture/lead-payer-declaration_ua.md`.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -61,18 +29,11 @@ pub fn router() -> Router<AppState> {
     )
 }
 
-/// Whom an invoice of the patient would be addressed to today: the payer a
-/// new invoice inherits, resolved to a recipient.
 struct RecipientSummary {
     inherited: InheritedPayer,
     recipient: InvoiceRecipient,
-    /// The relation or the patient record the recipient was resolved from,
-    /// as `invoice_recipient_resolve` names them.
     payer_patient_relation_id: Option<Uuid>,
     payer_patient_id: Option<Uuid>,
-    /// Who entered the lead's answer the recipient comes from (`source`
-    /// `payer_declaration` or `invoice_address`): `self` / `guardian` in the
-    /// cabinet, `staff` in the client's form or the wizard (owner 2026-10-30).
     entered_by: Option<&'static str>,
 }
 
@@ -83,8 +44,6 @@ impl RecipientSummary {
             "role": self.inherited.record.payer_role,
             "kind": self.recipient.kind,
             "name": self.recipient.name,
-            // The Adresszusatz, as the invoice and the contract print it
-            // before the street (QA 2026-12-08, T6-06).
             "address_supplement": self.recipient.address_supplement,
             "street": self.recipient.street,
             "zip": self.recipient.zip,
@@ -98,7 +57,6 @@ impl RecipientSummary {
             "missing": missing_address_parts(&self.recipient),
             "minor_without_payer": self.inherited.minor_without_payer,
         });
-        // Only for a recipient that comes from the lead's answers.
         if let Some(entered_by) = self.entered_by {
             value["entered_by"] = json!(entered_by);
         }
@@ -106,14 +64,11 @@ impl RecipientSummary {
     }
 }
 
-/// An open lead of the patient (a repeat request, or the request the
-/// prospect was made for): the payer of that request is declared there.
 struct OpenRequest {
     lead_id: Uuid,
     has_declaration: bool,
 }
 
-/// Everything the card shows.
 struct PayerSummary {
     patient_id: Uuid,
     declared: Option<PatientDeclaration>,
@@ -152,9 +107,6 @@ impl PayerSummary {
     }
 }
 
-/// The payer a new invoice of the patient inherits today, resolved like a
-/// draft's recipient (name, address and e-mail of the relation, the patient
-/// record or the contact; the patient's own when nobody else pays).
 async fn load_recipient(
     conn: &mut PgConnection,
     patient_id: Uuid,
@@ -177,8 +129,6 @@ async fn load_recipient(
     .fetch_one(&mut *conn)
     .await?
     .unwrap_or(Value::Null);
-    // The e-mail for invoices and the tax numbers of section 7, as a draft
-    // of the patient would carry them.
     add_declared_recipient_details(conn, &mut resolved, patient_id, None).await?;
     let uuid = |key: &str| {
         resolved
@@ -195,10 +145,6 @@ async fn load_recipient(
     })
 }
 
-/// Who entered the part of the lead's form an inherited recipient comes from:
-/// the invoice recipient of step 3 for `invoice_address`, the payer for
-/// `payer_declaration`. The cabinet's marker names its writer; without one
-/// staff entered it in the wizard. `None` for the other sources.
 async fn recipient_entered_by(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -229,9 +175,6 @@ async fn recipient_entered_by(
     }))
 }
 
-/// The writer of a cabinet marker: staff without one (the wizard); a marker
-/// without a kind is older than staff filling in the client's form, so the
-/// client's own.
 fn entered_by_of_marker(has_marker: bool, kind: Option<&str>) -> &'static str {
     match (has_marker, kind) {
         (false, _) | (true, Some("staff")) => "staff",
@@ -240,7 +183,6 @@ fn entered_by_of_marker(has_marker: bool, kind: Option<&str>) -> &'static str {
     }
 }
 
-/// The newest open lead of the patient, if any.
 async fn load_open_request(
     conn: &mut PgConnection,
     patient_id: Uuid,
@@ -265,9 +207,6 @@ async fn load_open_request(
     }))
 }
 
-/// Loads the summary of a patient. `with_identification` adds the
-/// identification status of the declaration's lead (the readers of the
-/// lead's payer declaration only).
 async fn load_summary(
     conn: &mut PgConnection,
     patient_id: Uuid,
@@ -275,13 +214,9 @@ async fn load_summary(
 ) -> Result<PayerSummary, sqlx::Error> {
     let mut party =
         contracting_party::resolve(conn, patient_id, None, None, crate::app_time::today()).await?;
-    // The card names the party of the signed contract: the paying parent
-    // alone when the lead's cabinet named one (map 94, QA 2026-10-25 R-5).
     crate::routes::documents::narrow_patient_party_to_paying_parent(conn, patient_id, &mut party)
         .await?;
     let mut declared = lead_payer::patient_declaration(conn, patient_id).await?;
-    // A parent named as payer (owner decision 2026-10-19) is shown with the
-    // representative's data, as of the conversion day.
     if let Some(declared) = declared
         .as_mut()
         .filter(|declared| declared.declaration.is_representative())
@@ -330,9 +265,6 @@ fn database_error(error: sqlx::Error, context: &'static str) -> Response {
         .into_response()
 }
 
-/// `GET /patients/{id}/payer-summary`: the roles that see the patient's
-/// invoices (`invoices.view`) with access to the patient's financials; the
-/// identification labels only for the readers of the lead's declaration.
 async fn get_patient_payer_summary(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

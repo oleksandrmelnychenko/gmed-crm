@@ -34,7 +34,6 @@ const DATETIME_LOCAL_FORMAT = "DD.MM.YYYY HH:mm"
 const DATETIME_LOCAL_VALUE_FORMAT = "YYYY-MM-DDTHH:mm"
 const TIME_FORMAT = "HH:mm"
 const TIME_PICKER_REFERENCE_DATE = "2000-01-01T00:00:00"
-/** A pause this long in the last segment finishes a typed value (see `schedulePauseCommit`). */
 const PICKER_PAUSE_COMMIT_MS = 800
 
 function hasClassToken(className: string | undefined, token: string) {
@@ -64,9 +63,6 @@ export function parseTimeValue(value: string | number | readonly string[] | unde
   return getTimePickerReferenceDate().hour(hour).minute(minute)
 }
 
-// The desktop variant everywhere: typed segments stay editable and a click on
-// the field never swaps it for the modal calendar, also on touch devices and
-// in automation without a fine pointer (QA 2026-10-12 C2-02).
 const PICKER_DESKTOP_MODE = "@media all"
 const COMPACT_PICKER_QUERY = "(max-width: 639px)"
 
@@ -113,28 +109,19 @@ export function timePickerMinutesStep(step: React.ComponentProps<"input">["step"
   return Math.max(1, Math.round(seconds / 60))
 }
 
-/** The value format a picker hands to the form ("YYYY-MM-DD", "YYYY-MM-DDTHH:mm", "HH:mm"). */
 export function pickerValueFormat(type: React.ComponentProps<"input">["type"]) {
   if (type === "time") return TIME_FORMAT
   if (type === "datetime-local") return DATETIME_LOCAL_VALUE_FORMAT
   return DATE_VALUE_FORMAT
 }
 
-/** Reads a form value of a picker of this type. */
 export function parsePickerValue(type: React.ComponentProps<"input">["type"], value: string) {
   return type === "time" ? parseTimeValue(value) : parseDateValue(value)
 }
 
-/**
- * Picker texts in the UI language: the action bar ("Отмена"/"Ок" instead of
- * CANCEL/OK), screen-reader labels and the empty field placeholder
- * ("ДД.ММ.ГГГГ" / "TT.MM.JJJJ" instead of DD.MM.YYYY).
- */
 export const PICKER_LOCALE_TEXT = {
   de: deDE.components.MuiLocalizationProvider.defaultProps.localeText,
   ru: ruRU.components.MuiLocalizationProvider.defaultProps.localeText,
-  // The lead cabinet also speaks UA and EN.
-  // MUI ships Latin placeholders for Ukrainian; use ДД.ММ.РРРР.
   uk: {
     ...ukUA.components.MuiLocalizationProvider.defaultProps.localeText,
     fieldYearPlaceholder: (params: { digitAmount: number }) => "Р".repeat(params.digitAmount),
@@ -146,7 +133,6 @@ export const PICKER_LOCALE_TEXT = {
 
 export type PickerLang = keyof typeof PICKER_LOCALE_TEXT
 
-/** dayjs locale of a picker language: the month and weekday names of the calendar. */
 export const PICKER_ADAPTER_LOCALE = {
   de: "de",
   ru: "ru",
@@ -154,11 +140,6 @@ export const PICKER_ADAPTER_LOCALE = {
   en: "en-gb",
 } satisfies Record<PickerLang, string>
 
-/**
- * The visible label of a date field for its accessible name. Date fields sit
- * in a `<label>` (or are named by `<label for>`), but MUI renders the value
- * as spin buttons in a group that the label does not name.
- */
 export function pickerVisibleLabel(anchor: HTMLElement | null, id?: string): string | undefined {
   if (!anchor) return undefined
   const byFor = id
@@ -237,14 +218,11 @@ export default function DateTimeInput({
   const ariaLabelledBy =
     typeof props["aria-labelledby"] === "string" ? props["aria-labelledby"] : undefined
   const [visibleLabel, setVisibleLabel] = React.useState<string | undefined>()
-  // The field shows its own last published value; the form gets complete,
-  // allowed dates only (see picker-draft.ts).
   const [pickerDraft, setPickerDraft] = React.useState(() =>
     pickerDraftFromValue(pickerValue, (raw) => parsePickerValue(type, raw), pickerFormat),
   )
   const pickerDraftRef = React.useRef(pickerDraft)
   const pickerFocusedRef = React.useRef(false)
-  /** A key was pressed in the field since it got the focus: its changes are typing. */
   const pickerKeyTypedRef = React.useRef(false)
   const pickerPauseTimerRef = React.useRef<number | null>(null)
   const onChangeRef = React.useRef(onChange)

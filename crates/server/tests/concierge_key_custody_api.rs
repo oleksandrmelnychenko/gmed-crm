@@ -103,7 +103,6 @@ async fn general_task_keeps_task_native_key_custody_history() {
     let other_id = seed_user(&ctx.pool, "concierge", &format!("task-other-{tag}")).await;
     let manager_id = seed_user(&ctx.pool, "patient_manager", &format!("task-manager-{tag}")).await;
     let patient_id = seed_patient(&ctx.pool, ctx.admin_id, &format!("task-{tag}")).await;
-    // The pool rule: a patient manager reaches the task's sub-routes through the patient assignment.
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
     )

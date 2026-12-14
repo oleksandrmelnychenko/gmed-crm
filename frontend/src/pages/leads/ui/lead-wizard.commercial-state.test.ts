@@ -82,7 +82,6 @@ describe("lead wizard commercial source of truth", () => {
   it("keeps an authoritative empty order empty instead of restoring stale draft lines", () => {
     expect(preferPersistedCommercialLines([storedLine("150")], [])).toEqual([]);
     expect(preferPersistedCommercialLines([storedLine("150")], undefined)).toHaveLength(1);
-    // A draft saved before the order changed stays stale.
     expect(
       preferPersistedCommercialLines([storedLine("150")], [], "2026-10-11T10:00:00Z", "2026-10-11T11:00:00Z"),
     ).toEqual([]);
@@ -213,7 +212,6 @@ describe("commercialReadinessFeedback", () => {
     expect(afterSave.message).toContain("Данные сохранены. Для завершения:");
     expect(afterSave.message).not.toContain("дату рождения");
 
-    // The contract was signed afterwards: the same lead readiness no longer lists it.
     const afterSigning = commercialReadinessFeedback(
       { steps: steps(false), blocking_reasons: ["Order document is missing"] },
       tx,

@@ -37,7 +37,6 @@ export function appointmentStatusBadgeClassName(status: AppointmentStatus) {
   }
 }
 
-/** The interpreter's answer to a booking: declined and open questions stand out. */
 export function interpreterResponseBadgeClassName(response: string | null | undefined) {
   switch (response) {
     case "accepted":

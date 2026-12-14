@@ -69,7 +69,6 @@ export type AppointmentMobileDetailSheetContentProps = {
   providersError?: string;
   taxonomyNodes: ProviderTaxonomyNode[];
   staff: StaffOption[];
-  /** Active assignees of the appointment's patient (reminder recipients). */
   patientAssigneeIds: ReadonlySet<string>;
   interpreters: InterpreterOption[];
   permissions: AppointmentPermissions;

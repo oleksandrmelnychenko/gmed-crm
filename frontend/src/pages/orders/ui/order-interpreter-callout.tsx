@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { CalendarClock, CheckCircle2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -19,16 +19,10 @@ type OrderInterpreterCalloutProps = {
   lang: string;
   reloadNonce: number;
   planning: InterpreterAssignmentCounters;
-  /** Appointment calendar of the order, used while no interpreter is assigned. */
   appointmentsHref: string;
   onNavigate: (href: string) => void;
 };
 
-/**
- * Planning hint for the interpreter: asks to assign one, points to the
- * assignment that still waits for the interpreter's answer, and turns neutral
- * once every assignment is accepted.
- */
 export function OrderInterpreterCallout({
   orderId,
   patientId,
@@ -41,7 +35,7 @@ export function OrderInterpreterCallout({
   const de = lang === "de";
   const state = interpreterAssignmentState(planning);
   const needsAppointment = state === "awaiting_acceptance" || state === "accepted";
-  const [appointments, setAppointments] = useState<{
+  const appointmentsRef = useRef<{
     orderId: string;
     items: OrderPipelineAppointment[];
   } | null>(null);
@@ -51,10 +45,9 @@ export function OrderInterpreterCallout({
     let cancelled = false;
     apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`)
       .then((pipeline) => {
-        if (!cancelled) setAppointments({ orderId, items: pipeline.appointments });
+        if (!cancelled) appointmentsRef.current = { orderId, items: pipeline.appointments };
       })
       .catch(() => {
-        // The calendar link below stays available without the appointment list.
       });
     return () => {
       cancelled = true;
@@ -63,9 +56,6 @@ export function OrderInterpreterCallout({
 
   if (state === "not_required") return null;
 
-  const target =
-    appointments?.orderId === orderId ? interpreterAppointmentToReview(appointments.items) : null;
-  const href = target ? appointmentWorkflowHref(target.id, patientId) : appointmentsHref;
   const accepted = state === "accepted";
 
   const title =
@@ -120,7 +110,13 @@ export function OrderInterpreterCallout({
         size="sm"
         variant="default"
         className="h-8 shrink-0 rounded-lg"
-        onClick={() => onNavigate(href)}
+        onClick={() => {
+          const loaded = appointmentsRef.current;
+          const target =
+            loaded?.orderId === orderId ? interpreterAppointmentToReview(loaded.items) : null;
+          const href = target ? appointmentWorkflowHref(target.id, patientId) : appointmentsHref;
+          onNavigate(href);
+        }}
       >
         <CalendarClock className="size-3.5" />
         {actionLabel}

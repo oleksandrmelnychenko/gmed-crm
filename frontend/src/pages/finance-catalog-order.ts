@@ -1,6 +1,3 @@
-/** Manual order of the agency service catalog (owner 2026-11-18). */
-
-/** Moves `id` to the place of `targetId`; the items in between shift by one. */
 export function moveCatalogItemTo<T extends { id: string }>(
   items: readonly T[],
   id: string,
@@ -15,7 +12,6 @@ export function moveCatalogItemTo<T extends { id: string }>(
   return next;
 }
 
-/** Moves `id` by `delta` places, clamped to the list. */
 export function moveCatalogItemBy<T extends { id: string }>(
   items: readonly T[],
   id: string,
@@ -28,7 +24,6 @@ export function moveCatalogItemBy<T extends { id: string }>(
   return target ? moveCatalogItemTo(items, id, target.id) : items.slice();
 }
 
-/** The nearest scrolling ancestor of a drag handle (the table body). */
 export function findScrollParent(element: HTMLElement): HTMLElement | null {
   let scroller = element.parentElement;
   while (
@@ -43,7 +38,6 @@ export function findScrollParent(element: HTMLElement): HTMLElement | null {
   return scroller;
 }
 
-/** Scrolls the table under a dragged row when the pointer nears its top or bottom edge. */
 export function scrollTableWhileDragging(scroller: HTMLElement | null, clientY: number) {
   if (!scroller) return;
   const rect = scroller.getBoundingClientRect();

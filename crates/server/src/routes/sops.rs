@@ -344,10 +344,6 @@ async fn create_sop(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create SOP");
     }
 
-    // TODO(audit-migrate): transactional — coupled to create_sop rollback via
-    // `.execute(&mut *tx)`. AuditContext fires after the response outside the
-    // handler's transaction, so migrating here would drop rollback coupling
-    // and claim the SOP was created on an aborted transaction. Leave as-is.
     if let Err(e) = sqlx::query(
         r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
            VALUES ($1, 'create_sop', 'sop', $2, $3)"#,
@@ -529,8 +525,6 @@ async fn update_sop(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update SOP");
     }
 
-    // TODO(audit-migrate): transactional — `.execute(&mut *tx)` keeps this
-    // row rolled back with update_sop on failure. Do not migrate.
     if let Err(e) = sqlx::query(
         r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
            VALUES ($1, 'update_sop', 'sop', $2, $3)"#,
@@ -657,8 +651,6 @@ async fn review_sop(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to review SOP");
     }
 
-    // TODO(audit-migrate): transactional — `.execute(&mut *tx)` keeps this
-    // row rolled back with review_sop on failure. Do not migrate.
     if let Err(e) = sqlx::query(
         r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
            VALUES ($1, 'review_sop', 'sop', $2, $3)"#,
@@ -837,9 +829,6 @@ async fn request_acknowledgement(
         }
     }
 
-    // TODO(audit-migrate): transactional — `.execute(&mut *tx)` keeps this
-    // row rolled back with the acknowledgement request on failure. Do not
-    // migrate.
     if let Err(e) = sqlx::query(
         r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
            VALUES ($1, 'request_sop_acknowledgement', 'sop', $2, $3)"#,
@@ -1437,8 +1426,6 @@ async fn replace_assignments(
     Ok(())
 }
 
-/// `params` carries the facts the UI words the notice from in the viewer's
-/// language; `title`/`body` are the English fallback.
 #[allow(clippy::too_many_arguments)]
 async fn notify_role_users_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

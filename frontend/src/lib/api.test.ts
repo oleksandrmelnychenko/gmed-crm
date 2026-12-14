@@ -65,7 +65,6 @@ describe("ended session", () => {
     await expect(apiFetch("/me/documents")).rejects.toMatchObject({ status: 401, code: "session_ended" });
     await expect(apiFetch("/notifications/unread-count")).rejects.toMatchObject({ code: "session_ended" });
     expect(fetchMock).not.toHaveBeenCalled();
-    // Public and sign-in requests still go out.
     await apiFetch("/public/payer-link/abc");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     markApiSessionEnded(false);
@@ -212,7 +211,6 @@ describe("API validation errors", () => {
     expect(failure).toMatchObject({ status: 413, code: "upload_too_large" });
     expect(failure.message).not.toContain("File too large");
     expect(failure.message).toContain("25");
-    // The receipt upload (XMLHttpRequest) reads the same texts; an unknown or inherited code has none.
     expect(localizedApiErrorText({ error: "upload_blocked_type", message: "File type is not allowed for upload" }))
       .not.toContain("not allowed");
     expect(localizedApiErrorText({ error: "toString", message: "x" })).toBeUndefined();

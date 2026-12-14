@@ -127,13 +127,6 @@ export const CURRENT_CUSTOMER_RELEASE = resolveCustomerRelease({
   buildTimestamp: import.meta.env.VITE_BUILD_TIMESTAMP,
 });
 
-/*
- * Deployment overrides:
- * VITE_RELEASE_CHANNEL=dev | production
- * VITE_BUILD_NUMBER=release-sha-<source commit>
- * VITE_BUILD_TIMESTAMP=<UTC ISO build timestamp>
- */
-
 export function localizeReleaseText(text: LocalizedText, lang: Lang): string {
   return text[lang];
 }

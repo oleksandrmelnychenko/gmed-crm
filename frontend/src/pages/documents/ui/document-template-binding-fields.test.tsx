@@ -8,7 +8,6 @@ import { DocumentTemplateBindingFields } from "@/pages/documents/ui/document-tem
 
 describe("DocumentTemplateBindingFields", () => {
   it("offers staff no consent-option checkbox for the consent form, only recipients and signing place", () => {
-    // Only the person's own choice in the cabinet ticks the form's boxes (2026-10-12).
     const markup = renderToStaticMarkup(
       <LocalizationProvider dateAdapter={AdapterDayjs}>
         <DocumentTemplateBindingFields

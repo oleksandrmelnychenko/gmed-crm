@@ -1,15 +1,3 @@
-//! Dunning letters: the document a dunning event sends to the invoice
-//! recipient. Levels map to the usual German sequence:
-//!
-//! * `first`: Zahlungserinnerung (payment reminder),
-//! * `second`: 1. Mahnung,
-//! * `collections`: 2. Mahnung, the last request before the claim is handed
-//!   to collection.
-//!
-//! The letter names the invoice, the amount still open and a new payment
-//! deadline, in the patient's document language (German by default). It is
-//! rendered once and stored with the dunning event.
-
 use axum::http::StatusCode;
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use printpdf::{PdfDocument, PdfWarnMsg};
@@ -29,10 +17,8 @@ use super::{
 };
 use crate::pdf_text::{add_unicode_pdf_fonts, pdf_text_save_options};
 
-/// Payment deadline a dunning letter sets when no setting overrides it.
 pub(super) const DEFAULT_DUNNING_PAYMENT_TERM_DAYS: u64 = 14;
 
-/// `system_settings.dunning_payment_term_days`, else the default.
 pub(super) async fn load_dunning_payment_term_days(
     conn: &mut PgConnection,
 ) -> Result<u64, sqlx::Error> {
@@ -46,7 +32,6 @@ pub(super) async fn load_dunning_payment_term_days(
     .unwrap_or(DEFAULT_DUNNING_PAYMENT_TERM_DAYS))
 }
 
-/// The new deadline a letter sent on `letter_date` sets.
 pub(super) fn dunning_payment_due_date(letter_date: NaiveDate, term_days: u64) -> NaiveDate {
     letter_date
         .checked_add_days(Days::new(term_days))
@@ -62,11 +47,7 @@ pub(super) struct DunningLetterContext {
     pub invoice_due_date: Option<NaiveDate>,
     pub currency: String,
     pub total_gross: Decimal,
-    /// Open amount when the letter was sent (snapshot of the event): the
-    /// invoice's own open amount, credit on other invoices not netted.
     pub balance_due: Decimal,
-    /// Credit balances on the recipient's other invoices: named in the
-    /// letter, applied only by Billing (owner decision 2026-11-12).
     pub available_credit: Decimal,
     pub patient_name: String,
     pub patient_pid: String,
@@ -75,7 +56,6 @@ pub(super) struct DunningLetterContext {
     pub agency: InvoicePdfAgency,
 }
 
-/// Reads the letter of one dunning event through the caller's connection.
 pub(super) async fn load_dunning_letter_context(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -133,8 +113,6 @@ pub(super) async fn load_dunning_letter_context(
         .unwrap_or_default()
     {
         Some(date) => date,
-        // Events recorded before letters existed: the deadline counts from
-        // the day the event was sent.
         None => dunning_payment_due_date(letter_date, load_dunning_payment_term_days(conn).await?),
     };
     let agency = row
@@ -226,7 +204,6 @@ pub(super) async fn load_dunning_letter_context(
     }))
 }
 
-/// Title of the letter for a dunning level.
 pub(super) fn dunning_letter_title(language: &str, level: &str) -> &'static str {
     match (language, level) {
         ("uk", "first") => "Нагадування про оплату",
@@ -287,7 +264,6 @@ fn dunning_letter_label(language: &str, key: &str) -> &'static str {
     }
 }
 
-/// Body paragraphs of the letter.
 pub(super) fn dunning_letter_body(
     language: &str,
     level: &str,
@@ -344,9 +320,6 @@ pub(super) fn dunning_letter_body(
     vec![opening, already_paid.to_string()]
 }
 
-/// The sentence naming a credit on the recipient's other invoices: the
-/// letter demands the invoice's own open amount, the credit is applied only
-/// when Billing moves it (owner decision 2026-11-12).
 pub(super) fn dunning_letter_credit_note(language: &str, credit: &str) -> String {
     match language {
         "uk" => format!(
@@ -364,7 +337,6 @@ pub(super) fn dunning_letter_credit_note(language: &str, credit: &str) -> String
     }
 }
 
-/// File name of a stored letter, e.g. `1-MAHNUNG-INV-20260927-0042.pdf`.
 pub(super) fn dunning_letter_filename(level: &str, invoice_number: &str) -> String {
     let prefix = match level {
         "first" => "ZAHLUNGSERINNERUNG",
@@ -381,7 +353,6 @@ pub(super) fn dunning_letter_filename(level: &str, invoice_number: &str) -> Stri
     format!("{prefix}-{}.pdf", number.trim())
 }
 
-/// Closing and signature of a letter.
 const DUNNING_CLOSING_HEIGHT_MM: f32 = 25.0;
 
 pub(super) fn build_dunning_letter_pdf(
@@ -442,8 +413,6 @@ pub(super) fn build_dunning_letter_pdf(
             dunning_letter_label(language, "original_due_date"),
             format_invoice_pdf_date(context.invoice_due_date),
         ),
-        // The letter's own deadline, labelled like the invoice's due date
-        // (owner 2026-11-16).
         (
             invoice_pdf_label(language, "due_date"),
             format_invoice_pdf_date(Some(context.payment_due_date)),
@@ -524,9 +493,6 @@ pub(super) fn build_dunning_letter_pdf(
 
     let bank_cells = invoice_pdf_bank_cells(language, &context.agency);
     if !bank_cells.is_empty() {
-        // The payment details (plus the reference row) stay on one page, and
-        // with the closing: a page 2 with only the greeting looked stray
-        // (QA 2026-11-01).
         layout.ensure_space(
             invoice_pdf_heading_with_rows_height_mm(12.0, 6.0, bank_cells.len() + 1)
                 + DUNNING_CLOSING_HEIGHT_MM,
@@ -560,8 +526,6 @@ pub(super) fn build_dunning_letter_pdf(
         }
     }
 
-    // Closing and signature belong together; the signature alone on a
-    // second page looked like a stray page.
     layout.ensure_space(DUNNING_CLOSING_HEIGHT_MM);
     layout.text_block(
         dunning_letter_label(language, "closing"),
@@ -588,19 +552,12 @@ pub(super) fn build_dunning_letter_pdf(
         .save(&pdf_text_save_options(), &mut warnings))
 }
 
-/// A rendered letter and, when this call stored it, its not yet committed blob.
 pub(super) struct RenderedLetter {
     pub bytes: Vec<u8>,
     pub file_name: String,
     pub blob: Option<PendingBlob>,
 }
 
-/// Renders the letter of a dunning event and writes its blob and row through
-/// the caller's connection (the dunning transaction, or a pool connection when
-/// an event recorded before letters existed is downloaded the first time).
-/// `None` when the event does not exist; `blob: None` when another request
-/// stored the letter first. The caller discards the blob when it does not
-/// commit.
 pub(super) async fn store_dunning_letter(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -620,9 +577,20 @@ pub(super) async fn store_dunning_letter(
     else {
         return Ok(None);
     };
-    let bytes = build_dunning_letter_pdf(&context)
-        .map_err(|message| err(StatusCode::INTERNAL_SERVER_ERROR, message))?;
     let file_name = dunning_letter_filename(&context.level, &context.invoice_number);
+    let language = context.language.clone();
+    let bytes = match tokio::task::spawn_blocking(move || build_dunning_letter_pdf(&context)).await
+    {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(message)) => return Err(err(StatusCode::INTERNAL_SERVER_ERROR, message)),
+        Err(error) => {
+            tracing::error!(%error, %invoice_id, %dunning_event_id, "build dunning letter pdf task");
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to store the dunning letter",
+            ));
+        }
+    };
     let blob = stored_documents::write_blob(&bytes, &file_name).await?;
     let inserted = stored_documents::insert_row(
         conn,
@@ -633,7 +601,7 @@ pub(super) async fn store_dunning_letter(
             credit_note_transaction_id: None,
             storno_document_id: None,
             file_name: &file_name,
-            language: &context.language,
+            language: &language,
             trigger: TRIGGER_DUNNING,
             generated_by,
         },
@@ -647,7 +615,6 @@ pub(super) async fn store_dunning_letter(
             blob: Some(blob),
         })),
         Ok(None) => {
-            // Another request stored this letter first; keep that one.
             blob.discard().await;
             Ok(Some(RenderedLetter {
                 bytes,
@@ -662,8 +629,6 @@ pub(super) async fn store_dunning_letter(
     }
 }
 
-/// The stored letter of a dunning event; events recorded before letters
-/// existed get theirs now. `None` when the event does not exist.
 pub(super) async fn dunning_letter_pdf(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -770,8 +735,6 @@ mod tests {
         assert!(reminder.contains("1.190,00 €"));
         assert!(reminder.contains("-500,00 €"));
         assert!(reminder.contains("690,00 €"));
-        // Header: the letter date, the invoice date and the new deadline as
-        // «Zahlbar bis»; the sentence names the same deadline.
         assert!(reminder.contains("Datum\n20.10.2026"), "{reminder}");
         assert!(
             reminder.contains("Rechnungsdatum\n27.09.2026"),
@@ -782,7 +745,6 @@ mod tests {
             "{reminder}"
         );
         assert!(reminder.contains("Zahlbar bis\n03.11.2026"), "{reminder}");
-        // The sentence wraps in the PDF text.
         let flowing = reminder.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             flowing.contains("Bitte überweisen Sie den offenen Betrag bis zum 03.11.2026."),
@@ -807,8 +769,6 @@ mod tests {
         assert!(ukrainian.contains("Сплатити до\n03.11.2026"), "{ukrainian}");
     }
 
-    /// Owner decision 2026-11-12: a credit on another invoice is not taken
-    /// off the demanded amount; the letter only names it.
     #[test]
     fn a_credit_on_another_invoice_is_named_but_not_netted() {
         let plain = text(&context("first", "de"));
@@ -822,7 +782,6 @@ mod tests {
             "{reminder}"
         );
         assert!(reminder.contains("Buchhaltung verrechnet"), "{reminder}");
-        // The demanded amount stays the invoice's own open amount.
         assert!(reminder.contains("690,00 €"), "{reminder}");
         assert!(!reminder.contains("660,00 €"), "{reminder}");
 
@@ -833,8 +792,6 @@ mod tests {
 
     #[test]
     fn closing_and_signature_stay_together() {
-        // With full bank details the walkthrough letter put "Mit freundlichen
-        // Grüßen" on page 1 and the signature alone on page 2.
         let mut letter = context("first", "de");
         letter.agency.care_of = Some("Heorhii Hudiiev".to_string());
         letter.agency.bank_name = Some("Commerzbank München".to_string());
@@ -848,7 +805,6 @@ mod tests {
             .iter()
             .find(|page| page.contains("Mit freundlichen Grüßen"))
             .expect("closing");
-        // Body text precedes the page header ("Dokument-Nr.") in the extract.
         let after_closing = closing_page
             .split("Mit freundlichen Grüßen")
             .nth(1)

@@ -86,7 +86,6 @@ export interface RevenueTranslations {
   finance_catalog_approval_required: string;
   finance_catalog_save_package: string;
   finance_catalog_edit_package: string;
-  /** A catalog entry no longer offered for new use (QA round 14: «В архиве», not «Неактивен»). */
   finance_catalog_status_archived: string;
   finance_catalog_create_package: string;
   finance_catalog_loading_packages: string;
@@ -372,14 +371,11 @@ export interface RevenueTranslations {
   revenue_accounting_category_provider_expense: string;
 }
 
-/** "1 страна / 2 страны / 5 стран", "1 Lead-Land / 2 Lead-Länder" (QA E3-06). */
 const LEAD_COUNTRY_WORDS: PluralWords = {
   ru: ["страна", "страны", "стран"],
   de: ["Lead-Land", "Lead-Länder"],
 };
 
-// The counted phrases of the reports page follow their count (verification
-// 2026-11-10: «23 отслеживаемых счетов», «42 предложений», «4 клиник / 54 приёмов»).
 const TRACKED_INVOICE_WORDS: PluralWords = {
   ru: ["отслеживаемый счёт", "отслеживаемых счёта", "отслеживаемых счетов"],
   de: ["erfasste Rechnung", "erfasste Rechnungen"],

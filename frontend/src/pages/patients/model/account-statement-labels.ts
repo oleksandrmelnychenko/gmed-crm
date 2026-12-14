@@ -16,11 +16,6 @@ const STATEMENT_ITEM_KIND_LABELS: Record<PatientAccountStatementItem["kind"], Pa
   service: ["Leistung", "Услуга"],
 };
 
-/**
- * Label of a document/service row of the patient account statement. The
- * server adds kinds over time (credit notes); an unknown kind must never break
- * the patient page, so it falls back to the raw value.
- */
 export function accountStatementKindLabel(kind: string, lang: string) {
   return pick(STATEMENT_ITEM_KIND_LABELS[kind as PatientAccountStatementItem["kind"]], lang, kind);
 }
@@ -90,7 +85,6 @@ const MOVEMENT_KIND_LABELS: Record<PatientAccountMovement["kind"], Pair> = {
     "Kündigung: vorab berechnet, nicht erbracht (gutzuschreiben)",
     "Расторжение: выставлено авансом, не оказано (к сторнированию)",
   ],
-  // A credit transfer between two invoices moves credit, no money (QA D3-05).
   credit_transfer_out: ["Guthabenumbuchung auf andere Rechnung", "Зачёт переплаты в другой счёт"],
   credit_transfer_in: ["Guthabenumbuchung aus anderer Rechnung", "Зачёт переплаты из другого счёта"],
   credit_transfer_out_reversal: ["Storno der Guthabenumbuchung", "Сторно зачёта переплаты"],
@@ -102,10 +96,6 @@ const CREDIT_TRANSFER_IN = "Credit from invoice ";
 const CREDIT_TRANSFER_OUT_REVERSAL = "Reversal of credit applied to invoice ";
 const CREDIT_TRANSFER_IN_REVERSAL = "Reversal of credit from invoice ";
 
-/**
- * A credit transfer between two invoices of the patient is stored as a refund
- * on the source invoice and a payment on the target; neither is cash moving.
- */
 function isCreditTransfer(movement: Pick<PatientAccountMovement, "description">) {
   const description = movement.description ?? "";
   return description.startsWith(CREDIT_TRANSFER_OUT) || description.startsWith(CREDIT_TRANSFER_IN);
@@ -153,10 +143,6 @@ const FINANCIAL_DESCRIPTIONS: Record<string, Pair> = {
   ],
 };
 
-/**
- * German document texts the server stores as descriptions (credit-note and
- * reversal reasons it writes itself), worded in the RU UI (QA D2-05).
- */
 const GERMAN_DESCRIPTION_PATTERNS: Array<[RegExp, (match: RegExpExecArray) => Pair]> = [
   [
     /^Restbetrag der Anzahlungsrechnung (.+?) – abgerechnet mit der Schlussrechnung (.+)$/,
@@ -167,7 +153,6 @@ const GERMAN_DESCRIPTION_PATTERNS: Array<[RegExp, (match: RegExpExecArray) => Pa
     (match) => [match[0], `Остаток авансового счёта ${match[1]} — зачтён в финальный счёт ${match[2]}`],
   ],
   [
-    // An advance rest freed by a credit note on the final (QA 2026-12-08 T4-11).
     /^Restbetrag der Anzahlungsrechnung (.+?) – freigegeben durch die Gutschrift (.+?) zur Rechnung (.+)$/,
     (match) => [match[0], `Остаток авансового счёта ${match[1]} — освобождён кредит-нотой ${match[2]} к счёту ${match[3]}`],
   ],
@@ -186,22 +171,18 @@ const FINANCIAL_DESCRIPTION_PREFIXES: Array<[string, Pair]> = [
   [CREDIT_TRANSFER_IN_REVERSAL, ["Storno des Guthabens aus Rechnung ", "Сторно зачёта переплаты из счёта "]],
   [CREDIT_TRANSFER_OUT, ["Guthaben verrechnet mit Rechnung ", "Переплата зачтена в счёт "]],
   [CREDIT_TRANSFER_IN, ["Guthaben aus Rechnung ", "Переплата из счёта "]],
-  // Supplier payouts in the patient card's accounting ledger (QA D2-05 remark).
   ["Provider payment reversal ", ["Storno der Zahlung an Leistungserbringer ", "Сторно оплаты поставщику "]],
   ["Provider payment ", ["Zahlung an Leistungserbringer ", "Оплата поставщику "]],
   ["External invoice payment ", ["Zahlung der Eingangsrechnung ", "Оплата счёта поставщика "]],
-  // Accounting ledger entries are described as "<kind> <transaction> <invoice>".
   ["invoice_payment payment ", ["Zahlung zu Rechnung ", "Оплата по счёту "]],
   ["invoice_payment reversal ", ["Zahlungsstorno zu Rechnung ", "Сторно оплаты по счёту "]],
   ["invoice_refund refund ", ["Erstattung zu Rechnung ", "Возврат по счёту "]],
   ["invoice_refund reversal ", ["Erstattungsstorno zu Rechnung ", "Сторно возврата по счёту "]],
 ];
 
-/** Server descriptions of statement rows are English; show them in the UI language. */
 export function localizeFinancialDescription(value: string, lang: string): string {
   const direct = FINANCIAL_DESCRIPTIONS[value];
   if (direct) return pick(direct, lang, value);
-  // "<provider> -> <invoice>": a supplier cost allocated to a patient invoice.
   const arrow = value.indexOf(" -> ");
   if (arrow > 0) {
     return `${localizeFinancialDescription(value.slice(0, arrow), lang)} → ${value.slice(arrow + 4)}`;

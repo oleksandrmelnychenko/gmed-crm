@@ -86,7 +86,6 @@ describe("termination settlement model", () => {
 
   it("offers the final invoice for what is billable now, or its existing draft", () => {
     const base = { status: "open" as const, current: { ...figures, warnings: [] } };
-    // 29.30 uninvoiced service, 50 on another draft: the final invoice bills 29.30.
     const open = { ...base, current: { ...base.current, uninvoiced_gross: "79.3", billable_gross: "29.3" } };
     expect(canCreateFinalInvoice(open)).toBe(true);
     expect(finalInvoiceAmount(open)).toBe(29.3);
@@ -109,7 +108,6 @@ describe("termination settlement model", () => {
     expect(settlementLineStatusLabel(line({ status: "cancelled" }), "ru")).toBe("Отменено");
     expect(settlementLineStatusLabel(line({ status: "cancelled" }), "de")).toBe("Storniert");
     expect(settlementLineStatusLabel(line({ due_in_full: true }), "de")).toBe("Pauschale, voll fällig");
-    // A third-party cost carries its supplier invoice status, worded as on the invoices pages.
     expect(settlementLineStatusLabel(line({ source: "third_party_cost", status: "approved" }), "ru")).toBe("К оплате");
     expect(settlementLineStatusLabel(line({ source: "third_party_cost", status: "overdue" }), "de")).toBe("Überfällig");
     expect(settlementLineStatusLabel(line({ status: "approved" }), "ru")).toBe("Утверждено");

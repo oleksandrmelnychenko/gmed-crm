@@ -1,8 +1,3 @@
-//! Integration tests for the Leads API endpoints.
-//!
-//! These tests provision a temporary PostgreSQL database, run migrations,
-//! execute the suite, and drop the database on teardown.
-
 use crate::support;
 
 use axum::body::Body;
@@ -171,8 +166,6 @@ Content-Type: application/json\r\n\r\n\
     (status, value)
 }
 
-/// Stands for the DSGVO signature flow: only a document marked as signed DSGVO
-/// evidence sets a lead's compliance to `signed` (staff cannot set it by hand).
 async fn record_dsgvo_signature(pool: &PgPool, lead_id: &str) {
     sqlx::query("UPDATE leads SET compliance_status = 'signed' WHERE id = $1")
         .bind(Uuid::parse_str(lead_id).unwrap())
@@ -183,8 +176,6 @@ async fn record_dsgvo_signature(pool: &PgPool, lead_id: &str) {
 
 async fn make_lead_ready_for_qualification(app: &TestApp, bearer: &str, lead_id: &str) -> Value {
     record_dsgvo_signature(&app.suite.pool, lead_id).await;
-    // The consent is already on the lead: Sales may resend it but not change
-    // it (QA 2026-11-01 E6).
     let (status, _) = json_request(
         app,
         "POST",
@@ -214,7 +205,6 @@ async fn make_lead_ready_for_qualification(app: &TestApp, bearer: &str, lead_id:
     body
 }
 
-/// A synthetic medical work type chosen for the seeded VKS (readiness only checks the choice).
 const ONBOARDING_WORK_TYPE_ID: &str = "7a3c9e21-5b64-4f0d-9c2e-1d8b6a4f3e70";
 
 struct SeededOnboardingArtifacts {
@@ -249,7 +239,6 @@ async fn seed_complete_lead_onboarding(app: &TestApp, lead_id: Uuid) -> SeededOn
     .execute(pool)
     .await
     .unwrap();
-    // "Кто платит": the patient pays from their salary (synthetic).
     sqlx::query(
         r#"INSERT INTO lead_payer_declarations (lead_id, payer_kind, source_of_funds)
            VALUES ($1, 'self', 'employment')
@@ -340,8 +329,6 @@ async fn seed_complete_lead_onboarding(app: &TestApp, lead_id: Uuid) -> SeededOn
         .unwrap();
         document_ids.push(document_id);
     }
-    // A new patient's first onboarding needs the signed patient form (owner
-    // decision 2026-10-23); a repeat order may go without it.
     let self_disclosure_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -437,7 +424,6 @@ async fn seed_complete_lead_onboarding(app: &TestApp, lead_id: Uuid) -> SeededOn
         ("cost_estimate", "finance_cost_estimate"),
     ] {
         let document_id = Uuid::new_v4();
-        // A VKS records the medical work types it lists.
         let generated_bindings = (template_id == "cost_estimate")
             .then(|| json!({ "_cost_estimate_work_type_ids": [ONBOARDING_WORK_TYPE_ID] }));
         sqlx::query(
@@ -484,8 +470,6 @@ async fn seed_complete_lead_onboarding(app: &TestApp, lead_id: Uuid) -> SeededOn
 async fn public_lead_intake_stores_contact_form_submissions_as_leads() {
     let Some(app) = test_app().await else { return };
     let token = "test-lead-intake-token";
-    // The public intake route reads the shared token from process env.
-    // Integration tests in this crate do not otherwise mutate this key.
     unsafe {
         std::env::set_var("LEAD_INTAKE_TOKEN", token);
         std::env::set_var("GMED_LEAD_INTAKE_TOKEN", token);
@@ -578,9 +562,6 @@ async fn public_lead_intake_stores_contact_form_submissions_as_leads() {
     assert!(items.iter().any(|item| item["id"] == lead_id));
 }
 
-/// A returning patient or a parent's second child keeps the request, with the
-/// same answer as anyone else (no oracle for known addresses), and staff hear
-/// of it; a double submit answers like the first (QA 2026-10-30).
 #[tokio::test]
 async fn public_lead_intake_keeps_a_known_contact_and_answers_a_double_submit_once() {
     let Some(app) = test_app().await else { return };
@@ -704,8 +685,6 @@ async fn public_lead_intake_stores_wizard_submissions_as_questionnaire_leads() {
     assert_eq!(detail["intake_source"], "visitor_facade");
 }
 
-// ── Auth / RBAC tests ───────────────────────────────────────
-
 #[tokio::test]
 async fn leads_list_requires_auth() {
     let Some(app) = test_app().await else { return };
@@ -791,9 +770,6 @@ async fn leads_list_ok_for_ceo() {
     assert!(body.is_array());
 }
 
-/// QA final-C S3-C6 (2026-11-13): a role without the right to issue parent
-/// access is refused before its body is read; an allowed role still gets the
-/// body rejection.
 #[tokio::test]
 async fn guardian_access_checks_the_role_before_the_body() {
     let Some(app) = test_app().await else { return };
@@ -820,8 +796,6 @@ async fn guardian_access_checks_the_role_before_the_body() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 }
 
-// ── CRUD tests ──────────────────────────────────────────────
-
 #[tokio::test]
 async fn create_lead_requires_name() {
     let Some(app) = test_app().await else { return };
@@ -838,9 +812,6 @@ async fn create_lead_requires_name() {
     assert!(body["message"].as_str().unwrap().contains("Name"));
 }
 
-/// QA 2026-10-25: a lead source the app does not know is refused at the field
-/// (it was stored and shown as «Неизвестное значение»); every source the app
-/// names passes in any spelling the leads page reads, and none is fine.
 #[tokio::test]
 async fn create_lead_refuses_an_unknown_source() {
     let Some(app) = test_app().await else { return };
@@ -889,7 +860,6 @@ async fn create_lead_refuses_an_unknown_source() {
 async fn create_and_get_lead() {
     let Some(app) = test_app().await else { return };
 
-    // Create
     let (status, body) = json_request(
         &app,
         "POST",
@@ -908,7 +878,6 @@ async fn create_and_get_lead() {
     assert_eq!(status, StatusCode::CREATED);
     let lead_id = body["id"].as_str().expect("should have id");
 
-    // Get
     let (status, body) = json_request(
         &app,
         "GET",
@@ -923,7 +892,6 @@ async fn create_and_get_lead() {
     assert_eq!(body["email"], "test@example.com");
     assert_eq!(body["qualification_status"], "new");
     assert_eq!(body["lead_type"], "console");
-    // A first intake is not a repeat intake of an existing patient.
     assert!(body["repeat_patient_id"].is_null(), "{body}");
 
     let (status, list) = json_request(
@@ -939,10 +907,6 @@ async fn create_and_get_lead() {
     assert!(items.iter().any(|item| item["id"] == lead_id));
 }
 
-/// Owner decision 2026-10-11: Concierge and Billing never open a consent
-/// document, also not through the lead screens — the lead's document list,
-/// the document, its download, and the questionnaire upload it was imported
-/// from. The patient manager keeps them.
 #[tokio::test]
 async fn concierge_and_billing_never_open_a_leads_consent_documents() {
     let Some(app) = test_app().await else { return };
@@ -1040,7 +1004,6 @@ async fn concierge_and_billing_never_open_a_leads_consent_documents() {
         }
     }
 
-    // The patient manager keeps the consent in the lead screens.
     let pm = app.auth_header("patient_manager");
     let (status, body) = json_request(
         &app,
@@ -1134,7 +1097,6 @@ async fn sales_sees_leads_without_their_medical_content() {
     assert_eq!(detail["attachments"], json!([]));
     assert_eq!(detail["attachment_count"], 1);
     assert_eq!(detail["medical_fields_hidden"], true);
-    // Contact, source, status, country and language stay visible.
     assert_eq!(detail["email"], format!("medical-{tag}@example.com"));
     assert_eq!(detail["phone"], "+4915144444444");
     assert_eq!(detail["source"], "Website");
@@ -1142,7 +1104,6 @@ async fn sales_sees_leads_without_their_medical_content() {
     assert_eq!(detail["primary_language"], "uk");
     assert_eq!(detail["qualification_status"], "new");
 
-    // The list neither shows nor searches the medical content.
     let search_path = format!("/api/v1/leads?search={}", tag);
     let (status, list) = json_request(&app, "GET", &search_path, &sales, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
@@ -1161,7 +1122,6 @@ async fn sales_sees_leads_without_their_medical_content() {
         "sales must not find a lead by its medical text"
     );
 
-    // Sales cannot download questionnaire uploads or overwrite medical fields.
     let (status, _) = json_request(
         &app,
         "GET",
@@ -1200,7 +1160,6 @@ async fn sales_sees_leads_without_their_medical_content() {
         Some("Needs fertility documentation checklist")
     );
 
-    // Roles with medical access keep the full lead.
     for role in ["patient_manager", "ceo"] {
         let bearer = app.auth_header(role);
         let (status, detail) = json_request(&app, "GET", &detail_path, &bearer, None).await;
@@ -1230,7 +1189,6 @@ async fn sales_sees_leads_without_their_medical_content() {
 
 #[tokio::test]
 async fn staff_lead_personal_data_is_refused_at_the_field() {
-    // QA 2026-10-22: the wizard shows a refusal at its field, so a 422 names it.
     let Some(app) = test_app().await else { return };
     let sales = app.auth_header("sales");
     for (body, field, message) in [
@@ -1384,9 +1342,6 @@ async fn lead_contacts_are_unique_except_for_a_minor_and_linked_guardian() {
     );
 }
 
-/// Leads that already share a phone or email (e.g. imported before the
-/// uniqueness rule) stay editable: only a contact the request changes to a new
-/// value is checked against other people.
 #[tokio::test]
 async fn lead_update_checks_uniqueness_only_for_changed_contacts() {
     let Some(app) = test_app().await else { return };
@@ -1418,7 +1373,6 @@ async fn lead_update_checks_uniqueness_only_for_changed_contacts() {
     let lead_id = lead_ids[0];
     let path = format!("/api/v1/leads/{lead_id}/update");
 
-    // Editing only trusted contacts no longer trips over the stored duplicate.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1436,7 +1390,6 @@ async fn lead_update_checks_uniqueness_only_for_changed_contacts() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Re-sending the stored values (another format of the same number) is not a change.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1451,7 +1404,6 @@ async fn lead_update_checks_uniqueness_only_for_changed_contacts() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A change to another person's number is still rejected.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1496,7 +1448,6 @@ async fn qualify_lead_flow() {
     let Some(app) = test_app().await else { return };
     let sales = app.auth_header("sales");
 
-    // Create lead
     let (_, body) = json_request(
         &app,
         "POST",
@@ -1509,7 +1460,6 @@ async fn qualify_lead_flow() {
 
     make_lead_ready_for_qualification(&app, &sales, lead_id).await;
 
-    // Qualify
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1520,7 +1470,6 @@ async fn qualify_lead_flow() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Verify status changed
     let (_, body) = json_request(
         &app,
         "GET",
@@ -1539,8 +1488,6 @@ async fn not_qualified_keeps_the_reason_for_the_failed_lead_workflow() {
     let tag = Uuid::new_v4().simple().to_string();
     let lead_id = insert_status_lead(&app, &tag, "in_progress").await;
 
-    // QA 2026-10-11 (A-39a): "not suitable" asks for a reason; it is stored
-    // as the failure reason, also before the lead is archived.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1567,7 +1514,6 @@ async fn not_qualified_keeps_the_reason_for_the_failed_lead_workflow() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Archiving takes it over; a too long reason is refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1619,7 +1565,6 @@ async fn convert_lead_requires_qualified() {
     let Some(app) = test_app().await else { return };
     let pm = app.auth_header("patient_manager");
 
-    // Create lead (status = new)
     let (_, body) = json_request(
         &app,
         "POST",
@@ -1632,7 +1577,6 @@ async fn convert_lead_requires_qualified() {
 
     make_lead_ready_for_qualification(&app, &pm, lead_id).await;
 
-    // Try to convert without qualifying first
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1657,7 +1601,6 @@ async fn convert_lead_requires_qualified() {
 async fn convert_lead_requires_patient_manager() {
     let Some(app) = test_app().await else { return };
 
-    // Create and qualify as sales
     let (_, body) = json_request(
         &app,
         "POST",
@@ -1677,7 +1620,6 @@ async fn convert_lead_requires_patient_manager() {
     )
     .await;
 
-    // Sales should NOT be able to convert
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1694,7 +1636,6 @@ async fn full_lead_lifecycle() {
     let Some(app) = test_app().await else { return };
     let pm = app.auth_header("patient_manager");
 
-    // 1. Create
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1713,14 +1654,11 @@ async fn full_lead_lifecycle() {
     assert_eq!(status, StatusCode::CREATED);
     let lead_id = body["id"].as_str().unwrap().to_string();
 
-    // 2. Appears in list
     let (_, list) = json_request(&app, "GET", "/api/v1/leads", &pm, None).await;
     assert!(list.as_array().unwrap().iter().any(|l| l["id"] == lead_id));
 
-    // 2.5. Make the lead qualification-ready
     make_lead_ready_for_qualification(&app, &pm, &lead_id).await;
 
-    // 3. Qualify
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1746,7 +1684,6 @@ async fn full_lead_lifecycle() {
 
     seed_complete_lead_onboarding(&app, Uuid::parse_str(&lead_id).unwrap()).await;
 
-    // 4. Convert to patient
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1759,7 +1696,6 @@ async fn full_lead_lifecycle() {
     assert!(body["patient_id"].is_string());
     assert!(body["patient_pid"].as_str().unwrap().starts_with("P-"));
 
-    // 5. Cannot convert again
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1869,7 +1805,6 @@ async fn demo_conversion(repeat: bool) {
     let report_key = format!("dev-onboarding-report-{request}.pdf");
     sqlx::query("INSERT INTO documents(id,lead_id,auto_name,art,category,mime_type,storage_key,version_root_document_id,uploaded_by,ursprung) VALUES($1,$2,'TEST synthetic result','signature_evidence','signature','application/pdf',$4,$1,$3,'electronic_signature_package')")
         .bind(result).bind(lead).bind(app.patient_manager_id).bind(&result_key).execute(pool).await.unwrap();
-    // The immutable snapshot mirrors the context the provider verified.
     let context_sql = "jsonb_build_object('patient_id',d.patient_id,'lead_id',d.lead_id,'order_id',d.order_id,'appointment_id',d.appointment_id,'art',d.art,'template',d.generated_template_id,'bindings',d.generated_bindings,'storage_key',d.storage_key,'version_root',d.version_root_document_id,'version',d.version_number)";
     sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO document_signature_requests(id,source_document_id,requested_by,source_sha256,source_context,signers,provider_account,test_mode,status,result_document_id,report_storage_key,report_sha256,signed_sha256,is_package) SELECT $1,d.id,$3,$4,{context_sql},'[]','synthetic-demo',true,'pending',$5,$6,$4,$4,true FROM documents d WHERE d.id=$2")))
         .bind(request).bind(source_ids[0]).bind(app.patient_manager_id).bind(&hash).bind(result).bind(&report_key).execute(pool).await.unwrap();
@@ -1940,8 +1875,6 @@ async fn demo_conversion(repeat: bool) {
     assert_eq!(ready["readiness"]["conversion_ready"], true, "{ready}");
     assert_eq!(ready["readiness"]["demo_onboarding"]["applied"], true);
 
-    // Changing the terms or the source file invalidates the archived test proof.
-    // The hour keeps the change after the documents if the wall clock steps back.
     sqlx::query("UPDATE orders SET client_terms_changed_at=now()+interval '1 hour' WHERE id=$1")
         .bind(artifacts.order_id)
         .execute(pool)
@@ -2013,8 +1946,6 @@ async fn demo_conversion(repeat: bool) {
     .await
     .unwrap();
     assert!(!effects);
-    // The card retains every original and the complete DEMO bundle. The
-    // signatures keep their request IDs after the document owner changes.
     let (status, card) = json_request(
         &dev,
         "GET",
@@ -2115,8 +2046,6 @@ async fn demo_conversion(repeat: bool) {
     }
 }
 
-// ── Stats tests ─────────────────────────────────────────────
-
 #[tokio::test]
 async fn stats_leads_returns_data() {
     let Some(app) = test_app().await else { return };
@@ -2184,8 +2113,6 @@ async fn stats_forbidden_for_interpreter() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-// ── Get non-existent lead ───────────────────────────────────
-
 #[tokio::test]
 async fn get_nonexistent_lead_returns_404() {
     let Some(app) = test_app().await else { return };
@@ -2202,20 +2129,11 @@ async fn get_nonexistent_lead_returns_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-// ── conversion_ready exposed on list payload ───────────────────
-
 #[tokio::test]
 async fn list_leads_exposes_conversion_ready_field() {
-    // The leads card uses this field to disable its Convert button
-    // without waiting for a 422 round-trip. A regression that drops
-    // the field from the list serializer would silently re-enable
-    // the button on incomplete leads, so pin the contract here.
     let Some(app) = test_app().await else { return };
     let pm = app.auth_header("patient_manager");
 
-    // Create a bare-minimum lead — no DOB, no legal_sex, no consents.
-    // This lead can never pass the conversion_ready gate, so the list
-    // entry must carry `conversion_ready: false`.
     let tag = format!("{:x}", uuid::Uuid::new_v4().as_u128() & 0xffff_ffff);
     let (status, created) = json_request(
         &app,
@@ -2245,18 +2163,13 @@ async fn list_leads_exposes_conversion_ready_field() {
         .find(|l| l["id"] == lead_id)
         .expect("newly created lead appears in its own list");
 
-    // The field must be present …
     assert!(
         entry.get("conversion_ready").is_some(),
         "list payload must carry conversion_ready; entry was {entry}"
     );
-    // … and it must be a boolean, not some other JSON shape.
     let ready = entry["conversion_ready"]
         .as_bool()
         .expect("conversion_ready must serialize as a boolean");
-    // … and for a minimal lead, the full readiness gate cannot pass:
-    // DOB, legal_sex, consent_privacy_practices, consent_healthcare,
-    // and compliance_completed are all missing on a fresh row.
     assert!(
         !ready,
         "a lead created with only contact fields must not be conversion_ready; entry was {entry}"
@@ -2310,7 +2223,6 @@ async fn staff_cannot_mark_lead_compliance_signed_by_hand() {
     );
     assert_eq!(stored(app.suite.pool.clone()).await, "pending");
 
-    // Sending documents is still recorded by hand, audited with the change.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2333,7 +2245,6 @@ async fn staff_cannot_mark_lead_compliance_signed_by_hand() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Once the DSGVO signature set it, the form may send `signed` back.
     record_dsgvo_signature(&app.suite.pool, &lead_id).await;
     let (status, body) = json_request(
         &app,
@@ -2383,7 +2294,6 @@ async fn the_pep_status_check_is_audited_as_its_own_action() {
         .unwrap()
     };
 
-    // Ticked: one row of its own, with the user and without personal data.
     let (status, body) = json_request(&app, "POST", &path, &pm, Some(wizard(true))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = actions(app.suite.pool.clone()).await;
@@ -2395,7 +2305,6 @@ async fn the_pep_status_check_is_audited_as_its_own_action() {
         json!({ "lead_id": lead_id, "pep_status_checked": true })
     );
 
-    // Saved again unchanged, or another field: nothing new.
     let (status, body) = json_request(&app, "POST", &path, &pm, Some(wizard(true))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) =
@@ -2403,7 +2312,6 @@ async fn the_pep_status_check_is_audited_as_its_own_action() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(actions(app.suite.pool.clone()).await.len(), 1);
 
-    // Unticked: the second row.
     let (status, body) = json_request(&app, "POST", &path, &pm, Some(wizard(false))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = actions(app.suite.pool.clone()).await;
@@ -2415,8 +2323,6 @@ async fn the_pep_status_check_is_audited_as_its_own_action() {
 
 #[tokio::test]
 async fn the_pep_review_is_stamped_and_audited_per_person() {
-    // Owner decision 2026-10-23: staff review the PEP status per person; the
-    // day and the reviewer are the server's, never the client's.
     let Some(app) = test_app().await else { return };
     let pm = app.auth_header("patient_manager");
     let tag = Uuid::new_v4().simple().to_string();
@@ -2452,8 +2358,6 @@ async fn the_pep_review_is_stamped_and_audited_per_person() {
     let mut reviews = serde_json::Map::new();
     reviews.insert(
         parent.clone(),
-        // A changed decision comes without a day (the form clears it); a
-        // forged reviewer name is not taken over.
         json!({ "checked": true, "isPep": false, "checkedOn": null, "checkedBy": "Forged" }),
     );
     let (status, body) = json_request(
@@ -2475,7 +2379,6 @@ async fn the_pep_review_is_stamped_and_audited_per_person() {
     assert_eq!(reviews[parent.as_str()]["checked"], true);
     assert_eq!(reviews[parent.as_str()]["checkedOn"], today.as_str());
     assert_ne!(reviews[parent.as_str()]["checkedBy"], "Forged");
-    // The patient was not reviewed: no stamp of the patient.
     assert!(reviews.get("patient").is_none(), "{reviews}");
 
     let rows = sqlx::query_as::<_, (String, Value)>(
@@ -2491,8 +2394,6 @@ async fn the_pep_review_is_stamped_and_audited_per_person() {
     assert_eq!(rows[0].1["pep_status_checked"], true);
     assert_eq!(rows[0].1["is_pep"], false);
 
-    // Staff conclude the patient is a PEP: its own event, no personal data
-    // (owner 2026-10-23).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2518,7 +2419,6 @@ async fn the_pep_review_is_stamped_and_audited_per_person() {
     assert_eq!(rows[0].1["pep_status_checked"], true);
     assert_eq!(rows[0].1["is_pep"], true);
     assert!(rows[0].1.get("name").is_none(), "{:?}", rows[0].1);
-    // The parent's review left out stays and is not audited again.
     let parent_rows: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM audit_log
            WHERE entity_id = $1 AND action = 'lead_pep_review_changed'"#,
@@ -2611,8 +2511,6 @@ async fn converted_lead_is_absent_from_registry_but_detail_remains_auditable() {
             .any(|lead| lead["id"] == lead_id),
         "converted lead must leave the operational lead registry"
     );
-    // QA 2026-10-25: the converted lead is found again with its status, the
-    // archive switch or a search, labelled and linked to the patient.
     for query in [
         "status=converted",
         "include_archived=true",
@@ -2631,8 +2529,6 @@ async fn converted_lead_is_absent_from_registry_but_detail_remains_auditable() {
         assert_eq!(row["converted_patient_id"], patient_id, "{query}: {row}");
     }
 
-    // The lead is frozen with the conversion: a staff write answers 409
-    // `lead_converted` and changes nothing (the wizard autosaves).
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -2792,8 +2688,6 @@ async fn lead_can_convert_with_the_newest_accepted_quote_while_awaiting_prepayme
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{manual_payment}");
     support::seed_signed_order_estimate(&app.suite.pool, artifacts.order_id).await;
-    // The quote of a lead that is no patient yet is changed only by a role
-    // that edits leads (audit 2026-11-29): billing has no lead access.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -2856,7 +2750,6 @@ async fn lead_can_convert_with_the_newest_accepted_quote_while_awaiting_prepayme
         "prepayment_ready"
     ));
     assert_eq!(drifted_readiness["readiness"]["conversion_ready"], false);
-    // Restore the signed commercial scope, then actually convert with zero cash.
     sqlx::query("UPDATE order_leistungen SET unit_price=100 WHERE id=$1")
         .bind(artifacts.service_id)
         .execute(&app.suite.pool)
@@ -2864,8 +2757,6 @@ async fn lead_can_convert_with_the_newest_accepted_quote_while_awaiting_prepayme
         .unwrap();
     sqlx::query("UPDATE orders SET total_estimated=119,prepayment_due_at=now()+interval '3 days' WHERE id=$1")
         .bind(artifacts.order_id).execute(&app.suite.pool).await.unwrap();
-    // The wizard would print a fresh estimate after the terms changed; the
-    // terms were set by SQL here, so the staleness stamp is cleared instead.
     sqlx::query("UPDATE orders SET prepayment_terms_changed_at=NULL WHERE id=$1")
         .bind(artifacts.order_id)
         .execute(&app.suite.pool)
@@ -2888,11 +2779,6 @@ async fn lead_can_convert_with_the_newest_accepted_quote_while_awaiting_prepayme
     );
 }
 
-/// DEV QA 2026-10-25, F-F5: «Смета не соответствует текущему заказу» right
-/// after «Подтвердить смету». The estimate matched the order's services (one
-/// catalogue service, 19 % VAT, prepayment), but the check compared its total
-/// with `orders.total_estimated`, which a wizard save writes from its own
-/// state. The check now prices the services as the estimate does.
 #[tokio::test]
 async fn an_accepted_estimate_matches_the_services_whatever_total_a_save_wrote() {
     let Some(app) = test_app().await else { return };
@@ -2925,8 +2811,6 @@ async fn an_accepted_estimate_matches_the_services_whatever_total_a_save_wrote()
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{qualified}");
-    // One service of 100 € at 19 %, prepayment required, estimate KV accepted
-    // at 119 € (100 net + 19 VAT).
     let artifacts = seed_complete_lead_onboarding(&app, lead_id).await;
     let quote_accepted = |lead: &Value| {
         lead["readiness"]["checks"]
@@ -2940,7 +2824,6 @@ async fn an_accepted_estimate_matches_the_services_whatever_total_a_save_wrote()
     assert_eq!(status, StatusCode::OK, "{lead}");
     assert!(quote_accepted(&lead), "{lead}");
 
-    // A save that raced the confirmation stored another total.
     for stale in ["118.99", "100.00"] {
         sqlx::query("UPDATE orders SET total_estimated = $2::numeric WHERE id = $1")
             .bind(artifacts.order_id)
@@ -2953,7 +2836,6 @@ async fn an_accepted_estimate_matches_the_services_whatever_total_a_save_wrote()
         assert!(quote_accepted(&lead), "total {stale}: {lead}");
     }
 
-    // The services changed after the estimate: it no longer matches.
     sqlx::query("UPDATE order_leistungen SET unit_price = 110 WHERE id = $1")
         .bind(artifacts.service_id)
         .execute(&app.suite.pool)
@@ -3031,8 +2913,6 @@ async fn lead_readiness_normalizes_cost_passthrough_vat() {
         .execute(&app.suite.pool)
         .await
         .unwrap();
-    // Terms set by SQL, not through the wizard (which would print a fresh
-    // estimate): clear the staleness stamp so the estimate counts as current.
     sqlx::query("UPDATE orders SET prepayment_terms_changed_at = NULL WHERE id = $1")
         .bind(artifacts.order_id)
         .execute(&app.suite.pool)
@@ -3196,7 +3076,6 @@ async fn patient_first_conversion_activates_the_prospect_and_keeps_case_provenan
     .unwrap();
     assert!(assignment_count >= 1);
 
-    // The citizenships win over a stale legacy registration country.
     sqlx::query(
         r#"UPDATE leads
            SET wizard_state = wizard_state || '{"registration_country":"PL","passport_expiry":"2035-06-30"}'::jsonb,
@@ -3239,7 +3118,6 @@ async fn patient_first_conversion_activates_the_prospect_and_keeps_case_provenan
         activated.3.map(|value| value.to_string()).as_deref(),
         Some("2035-06-30")
     );
-    // Several citizenships and the payer declaration go to the patient.
     let (citizenships, payer_kind): (Vec<String>, Option<String>) = sqlx::query_as(
         "SELECT citizenships, legal_status #>> '{payer_declaration,payer_kind}' FROM patients WHERE id = $1",
     )
@@ -3442,7 +3320,6 @@ async fn wizard_adopts_a_lead_case_linked_only_through_lead_id() {
     };
     let pool = &app.suite.pool;
     let lead_id = insert_patient_first_wizard_lead(&app, "legacy-link").await;
-    // Cases opened on a lead before POST /cases recorded the provenance.
     let case_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO cases (case_id, lead_id, manager_id, hauptanfragegrund)
            VALUES ($1, $2, $3, 'Chronic knee pain')
@@ -3478,8 +3355,6 @@ async fn conversion_tolerates_a_legacy_duplicate_lead_case() {
     let pool = &app.suite.pool;
     let lead_id = insert_patient_first_wizard_lead(&app, "legacy-duplicate").await;
     let (patient_id, prospect_case_id) = wizard_prospect(&app, lead_id).await;
-    // Data left by the old prospect step: a second, lead_id-only case beside the
-    // prospect case that already holds the lead provenance.
     let duplicate_case_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO cases (case_id, lead_id, manager_id, hauptanfragegrund)
            VALUES ($1, $2, $3, 'Chronic knee pain')
@@ -3548,9 +3423,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
         .execute(pool)
         .await
         .unwrap();
-    // The existing patient's own primary e-mail and phone (QA 2026-10-25: a
-    // lead attached to it with other contact data could not be converted, the
-    // lead's contacts were inserted as a second primary).
     let phone_digits = format!("{:08}", Uuid::new_v4().as_u128() % 100_000_000);
     let existing_phone = format!("+49151{phone_digits}");
     sqlx::query(
@@ -3569,8 +3441,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
         .execute(pool)
         .await
         .unwrap();
-    // The lead repeats the patient's phone in another notation: it is the
-    // same number and is not added again.
     let existing_phone_other_notation = format!("0049 151 {phone_digits}");
     let lead_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (
@@ -3661,7 +3531,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
 
     let artifacts = seed_complete_lead_onboarding(&app, lead_id).await;
     assert_eq!(artifacts.case_id, case_id);
-    // Reuse previous patient confirmations and the signed framework for the whole new visit.
     sqlx::query("UPDATE patients SET legal_status = $2 WHERE id = $1")
         .bind(patient_id)
         .bind(json!({"identity_verified": true, "dsgvo_signed": true,
@@ -3674,8 +3543,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
     sqlx::query("UPDATE framework_contracts SET patient_id = $2, lead_id = NULL, valid_from = DATE '2030-01-01', valid_to = DATE '2030-12-31' WHERE id = $1")
         .bind(artifacts.contract_id).bind(patient_id).execute(pool).await.unwrap();
     let contract_path = format!("/api/v1/orders/{}/commercial-basis", artifacts.order_id);
-    // Moving the period of the signed order resets its signatures (QA C3-01);
-    // the client signs the new version again (what its scan leaves behind).
     let (status, response) = json_request(&app, "POST", &contract_path, &pm,
         Some(json!({"contract_id": artifacts.contract_id, "date_from": "2030-09-01", "date_to": "2030-09-15", "confirm_signature_reset": true}))).await;
     assert_eq!(status, StatusCode::OK, "{response}");
@@ -3684,9 +3551,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
         .bind(artifacts.order_id).execute(pool).await.unwrap();
     sqlx::query("UPDATE documents SET order_intake_context=repeat_order_document_context(order_id) WHERE order_id=$1")
         .bind(artifacts.order_id).execute(pool).await.unwrap();
-    // Nobody here has an address supplement, so the context names none: the
-    // contexts stored before the field existed are compared by equality and
-    // must stay current. A recorded supplement is part of it.
     let context: Value = sqlx::query_scalar("SELECT repeat_order_document_context($1)")
         .bind(artifacts.order_id)
         .fetch_one(pool)
@@ -3721,8 +3585,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
         .execute(pool)
         .await
         .unwrap();
-    // The scan of the new version stands for fresh documents here: the moved
-    // period would otherwise leave the estimate outdated (document_terms_current).
     sqlx::query("UPDATE orders SET client_terms_changed_at=NULL WHERE id=$1")
         .bind(artifacts.order_id)
         .execute(pool)
@@ -3741,8 +3603,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{response}");
-    // The contract has no validity period: legacy dates that do not cover the
-    // visit are ignored, and only a terminated contract blocks the repeat order.
     for (contract_status, passes) in [("signed", true), ("terminated", false)] {
         sqlx::query(
             "UPDATE framework_contracts SET status = $2, valid_to = DATE '2030-09-14' WHERE id = $1",
@@ -3804,9 +3664,6 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
     assert_eq!(preserved.2, None);
     assert_eq!(preserved.3, "active");
     assert!(preserved.4);
-    // The patient keeps its primary e-mail and phone; the lead's differing
-    // e-mail and phone are added as further contacts, the repeated number in
-    // another notation is not added twice.
     let contacts: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT contact_kind, value, is_primary FROM patient_contacts WHERE patient_id = $1",
     )
@@ -4017,7 +3874,6 @@ async fn deleted_lead_is_read_only_and_leaves_the_active_list() {
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["lifecycle"]["can_resolve_failed"], false, "{detail}");
 
-    // The erasure is not undone by an edit.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -4049,9 +3905,6 @@ async fn deleted_lead_is_read_only_and_leaves_the_active_list() {
     assert!(listed(&deleted), "the deleted filter finds it: {deleted}");
 }
 
-/// QA 2026-10-12: what staff typed as the reason («Другое») and the internal
-/// note do not survive deleting and anonymising the lead — neither on the row
-/// nor in its audit and history rows. Archiving keeps them.
 #[tokio::test]
 async fn deleting_a_lead_scrubs_the_typed_reason_and_note() {
     let Some(app) = test_app().await else {
@@ -4124,7 +3977,6 @@ async fn deleting_a_lead_scrubs_the_typed_reason_and_note() {
             .all(|row| !row.contains("Anna Muster") && !row.contains("Notiz")),
         "{history:?}"
     );
-    // A listed reason stays as it is.
     let listed = insert_status_lead(&app, &format!("{tag}l"), "new").await;
     let (status, body) = json_request(
         &app,
@@ -4144,12 +3996,6 @@ async fn deleting_a_lead_scrubs_the_typed_reason_and_note() {
     assert_eq!(reason.as_deref(), Some("duplicate"));
 }
 
-/// QA 2026-10-12, A3-02 (owner decision 2026-10-12): the text of «Не подходит»
-/// → «Другое» goes to the append-only audit as its code only; the lead history
-/// keeps it until the lead is deleted and anonymised, which scrubs the history
-/// and — through the narrow erasure exception of `audit_log` — the free text of
-/// audit rows written before the rule. Every other change of the audit log is
-/// still refused.
 #[tokio::test]
 async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() {
     let Some(app) = test_app().await else {
@@ -4172,7 +4018,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // (1) The audit keeps the code and that a text was typed, never the text.
     let audit: Value = sqlx::query_scalar(
         "SELECT context FROM audit_log WHERE action = 'qualify_lead' AND entity_id = $1",
     )
@@ -4182,13 +4027,11 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
     .unwrap();
     assert_eq!(audit["reason"], "other", "{audit}");
     assert_eq!(audit["reason_free_text"], true, "{audit}");
-    // The lead and its history keep the text while the lead lives.
     let (_, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(detail["failed_outcome"]["reason"], json!(typed), "{detail}");
     assert!(detail["lifecycle"].to_string().contains(&tag), "{detail}");
 
-    // Rows written before the rule carry the text: the scrub reaches them.
     let order_id = Uuid::new_v4();
     let legacy: Vec<i64> = {
         let mut ids = Vec::new();
@@ -4230,7 +4073,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
         }
         ids
     };
-    // An unrelated lead's row stays untouched.
     let other_lead = insert_status_lead(&app, &format!("{tag}o"), "new").await;
     let untouched: i64 = sqlx::query_scalar(
         r#"INSERT INTO audit_log (action, entity_type, entity_id, context)
@@ -4242,7 +4084,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
     .await
     .unwrap();
 
-    // The audit log stays append-only outside the erasure.
     for statement in [
         "UPDATE audit_log SET context = jsonb_set(context, '{reason}', '\"x\"') WHERE id = $1",
         "DELETE FROM audit_log WHERE id = $1",
@@ -4250,8 +4091,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
         let refused = sqlx::query(statement).bind(legacy[0]).execute(pool).await;
         assert!(refused.is_err(), "{statement} must be refused");
     }
-    // Inside it, only text values of `context` may change: no other column,
-    // no key, no flag, no delete.
     for statement in [
         "UPDATE audit_log SET action = 'other_action' WHERE id = $1",
         "UPDATE audit_log SET created_at = now() WHERE id = $1",
@@ -4286,7 +4125,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.to_string().contains(&tag), "{body}");
 
-    // (2) The lead history keeps the code only.
     let history: Vec<(String, Option<String>, Value)> = sqlx::query_as(
         r#"SELECT transition_kind, note, metadata FROM workflow_lifecycle_events
            WHERE entity_type = 'lead' AND entity_id = $1"#,
@@ -4309,8 +4147,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
         json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert!(!detail.to_string().contains(&tag), "{detail}");
 
-    // (3) No audit row of the lead holds the text any more; the rows, their
-    // actions, times and codes stay.
     let leaking: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM audit_log
            WHERE (entity_id = $1 OR context ->> 'source_lead_id' = $1::text)
@@ -4344,7 +4180,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
         .unwrap();
     assert_eq!(cancel["status"], "cancelled", "{cancel}");
     assert_eq!(cancel["cancelled_service_ids"], json!([]), "{cancel}");
-    // The deletion's own row says what it scrubbed.
     let resolution: Value = sqlx::query_scalar(
         r#"SELECT context FROM audit_log
            WHERE action = 'resolve_failed_lead' AND entity_id = $1
@@ -4369,14 +4204,12 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
             .is_some_and(|rows| rows >= 1),
         "{resolution}"
     );
-    // Another lead's row is not touched.
     let other: Value = sqlx::query_scalar("SELECT context FROM audit_log WHERE id = $1")
         .bind(untouched)
         .fetch_one(pool)
         .await
         .unwrap();
     assert_eq!(other["reason"], json!(typed), "{other}");
-    // The setting is off again after the scrub.
     let setting: Option<String> =
         sqlx::query_scalar("SELECT current_setting('gmed.dsgvo_erasure', true)")
             .fetch_one(pool)
@@ -4384,7 +4217,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
             .unwrap();
     assert_ne!(setting.as_deref(), Some("on"));
 
-    // The database's own rule for free text matches the server's.
     for (reason, free) in [
         ("costs", false),
         ("other", false),
@@ -4403,7 +4235,6 @@ async fn deleting_a_lead_scrubs_the_not_qualified_text_from_history_and_audit() 
     }
 }
 
-/// A document row with a stored file, as the upload would leave it.
 async fn insert_stored_document(
     app: &TestApp,
     lead_id: Option<Uuid>,
@@ -4461,8 +4292,6 @@ async fn insert_unqualified_lead(app: &TestApp, tag: &str, age_days: i32) -> Uui
     .unwrap()
 }
 
-/// The staff warning went out long enough ago: the sweep may delete these
-/// leads (since 2026-10-24 nothing is purged without a prior warning).
 async fn mark_retention_warned(app: &TestApp, leads: &[Uuid]) {
     sqlx::query(
         "UPDATE leads SET retention_warning_sent_at = now() - interval '4 days' WHERE id = ANY($1)",
@@ -4473,8 +4302,6 @@ async fn mark_retention_warned(app: &TestApp, leads: &[Uuid]) {
     .unwrap();
 }
 
-/// Owner decision 2026-11-10: a lead that signed any document stays; one
-/// that signed nothing goes. A verified identity scan is not a signature.
 #[tokio::test]
 async fn a_lead_that_signed_a_document_is_never_purged() {
     let Some(app) = test_app().await else {
@@ -4550,14 +4377,11 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     let pm = app.auth_header("patient_manager");
     let ceo = app.auth_header("ceo");
     let tag = Uuid::new_v4().simple().to_string();
-    // The rule started long ago, so only the age of a lead decides.
     let policy = gmed_server::routes::leads::UnqualifiedLeadRetention {
         days: 14,
         effective_at: chrono::Utc::now() - chrono::Duration::days(90),
     };
 
-    // Due: a patient-first lead with a prospect, a clinical record, an open
-    // preparation order and documents on the lead and on the prospect.
     let due = insert_unqualified_lead(&app, &format!("{tag}-due"), 15).await;
     let (status, prospect) = json_request(
         &app,
@@ -4599,8 +4423,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     let (prospect_document, prospect_file) =
         insert_stored_document(&app, None, Some(prospect_id), &format!("prospect-{tag}")).await;
 
-    // Not due: signed consent, a qualified lead, a young lead, and one whose
-    // deadline is close.
     let signed = insert_unqualified_lead(&app, &format!("{tag}-signed"), 15).await;
     let qualified = insert_unqualified_lead(&app, &format!("{tag}-qualified"), 15).await;
     let young = insert_unqualified_lead(&app, &format!("{tag}-young"), 2).await;
@@ -4616,7 +4438,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
         .await
         .unwrap();
 
-    // Due, but an order of the lead has an invoice: left for a manual decision.
     let invoiced = insert_unqualified_lead(&app, &format!("{tag}-invoiced"), 15).await;
     let invoiced_order: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, source_lead_id, needs_description, created_by)
@@ -4633,7 +4454,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     .unwrap();
     seed_supplier_invoice(&app, invoiced_order, &format!("ret-{tag}")).await;
 
-    // The API shows the deadline: creation plus the window.
     let (status, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{signed}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
@@ -4655,7 +4475,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
         "{report:?}"
     );
 
-    // The due lead is an anonymous tombstone.
     let (status, first_name, wizard_state, email): (String, String, Value, Option<String>) =
         sqlx::query_as(
             "SELECT qualification_status, first_name, wizard_state, email FROM leads WHERE id = $1",
@@ -4670,7 +4489,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     );
     assert_eq!(wizard_state, json!({}));
     assert_eq!(email, None);
-    // Its documents, their files, the prospect and the clinical record are gone.
     let documents_left: i64 =
         sqlx::query_scalar("SELECT count(*) FROM documents WHERE id = ANY($1)")
             .bind(vec![lead_document, prospect_document])
@@ -4690,7 +4508,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
             .await
             .unwrap();
     assert!(!prospect_left, "the prospect patient is deleted");
-    // The preparation order is cancelled and stays with the tombstone.
     let (order_status, reason, order_patient): (String, Option<String>, Option<Uuid>) =
         sqlx::query_as("SELECT status, cancellation_reason, patient_id FROM orders WHERE id = $1")
             .bind(order_id)
@@ -4700,7 +4517,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     assert_eq!(order_status, "cancelled");
     assert_eq!(reason.as_deref(), Some("lead_deleted"));
     assert_eq!(order_patient, None);
-    // Nothing names the lead any more, and the deletion is on record.
     let notifications: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM user_notifications WHERE entity_type = 'lead' AND entity_id = $1",
     )
@@ -4720,7 +4536,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     .unwrap();
     assert_eq!(audited, 1);
 
-    // The others are untouched.
     let statuses: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT id, qualification_status FROM leads WHERE id = ANY($1)")
             .bind(vec![signed, qualified, young, soon, invoiced])
@@ -4730,7 +4545,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     for (lead_id, status) in statuses {
         assert_ne!(status, "deleted", "lead {lead_id} must stay");
     }
-    // The close deadline was announced once, without the person's name.
     let warnings: Vec<(String, Option<String>)> = sqlx::query_as(
         r#"SELECT title, body FROM user_notifications
            WHERE kind = 'lead_retention_warning' AND entity_id = $1"#,
@@ -4761,7 +4575,6 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
         "the blocked lead is reported for a manual decision"
     );
 
-    // A second sweep neither warns nor reports again.
     let again = gmed_server::routes::leads::purge_unqualified_leads(
         &app.suite.state,
         policy,
@@ -4772,22 +4585,16 @@ async fn an_unqualified_lead_without_consent_is_purged_with_everything_it_owns()
     .unwrap();
     assert_eq!((again.purged, again.warned), (0, 0), "{again:?}");
 
-    // The young lead shows its deadline in the API.
     let (status, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{young}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert!(detail["retention_deadline_at"].is_string(), "{detail}");
-    // The invoiced lead is never deleted automatically, so it shows no
-    // deadline (owner decision 2026-10-23: the countdown follows the sweep).
     let (status, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{invoiced}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert!(detail["retention_deadline_at"].is_null(), "{detail}");
 }
 
-/// The one-time deletion warning of a lead whose creator was deactivated goes
-/// to the patient managers and the CEO, not to nobody; the date in it is the
-/// German calendar day of the deadline.
 #[tokio::test]
 async fn a_retention_warning_reaches_staff_when_the_creator_left() {
     let Some(app) = test_app().await else {
@@ -4845,8 +4652,6 @@ async fn a_retention_warning_reaches_staff_when_the_creator_left() {
             .fetch_one(pool)
             .await
             .unwrap();
-    // The notice names the day the sweep may delete: the deadline, or three
-    // days after a late warning (nothing is purged within three days of it).
     let delete_at = (created_at + chrono::Duration::days(14))
         .max(chrono::Utc::now() + chrono::Duration::days(3));
     let day = gmed_server::app_time::date_of(delete_at)
@@ -4860,9 +4665,6 @@ async fn a_retention_warning_reaches_staff_when_the_creator_left() {
     );
 }
 
-/// The warning marker and the notices are stored together: when a notice
-/// cannot be stored, the lead is not marked as warned and the next sweep
-/// warns it.
 #[tokio::test]
 async fn a_failed_retention_notice_leaves_the_lead_to_be_warned_again() {
     let Some(app) = test_app().await else {
@@ -4875,7 +4677,6 @@ async fn a_failed_retention_notice_leaves_the_lead_to_be_warned_again() {
         effective_at: chrono::Utc::now() - chrono::Duration::days(90),
     };
     let lead = insert_unqualified_lead(&app, &format!("{tag}-atomic"), 12).await;
-    // A notice for this one lead fails (scoped, so parallel tests go on).
     let function = format!("fail_notice_{tag}");
     sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -4941,11 +4742,6 @@ async fn a_failed_retention_notice_leaves_the_lead_to_be_warned_again() {
     assert!(notices > 0);
 }
 
-/// Owner request 2026-10-26: the retention sweep's signals arrive live. The
-/// staff warning comes with `lead.retention_warning` (open lists and wizards
-/// show the countdown); the deletion with `lead.purged` and a notice to the
-/// same staff that names nobody and points nowhere, and the cabinet logins of
-/// the request hear `lead.portal_access_ended`.
 #[tokio::test]
 async fn retention_warning_and_purge_are_signalled_live() {
     let Some(app) = test_app().await else {
@@ -4999,7 +4795,6 @@ async fn retention_warning_and_purge_are_signalled_live() {
         .unwrap()
     };
 
-    // Three days ahead: the warning, live.
     let report = gmed_server::routes::leads::purge_unqualified_leads(
         &app.suite.state,
         policy,
@@ -5032,7 +4827,6 @@ async fn retention_warning_and_purge_are_signalled_live() {
             .is_empty()
     );
 
-    // The deadline passed: the deletion, live.
     sqlx::query(
         "UPDATE leads SET created_at = now() - interval '15 days',
                           retention_warning_sent_at = now() - interval '4 days'
@@ -5068,7 +4862,6 @@ async fn retention_warning_and_purge_are_signalled_live() {
     assert!(ended[0].1.is_empty(), "no staff role: {ended:?}");
     assert_eq!(ended[0].2, json!({ "reason": "lead_purged" }));
 
-    // The same staff are told, without the person and without a link.
     let notices: Vec<(String, Option<String>, bool)> = sqlx::query_as(
         "SELECT title, body, entity_type IS NULL AND entity_id IS NULL FROM user_notifications
          WHERE kind = $1 AND user_id = $2",
@@ -5089,7 +4882,6 @@ async fn retention_warning_and_purge_are_signalled_live() {
         notified_live("payload->>'kind' = 'lead_purged_by_retention' AND $2 IS NOT NULL").await,
         1
     );
-    // Nothing that points to the lead is left in the bell.
     let pointing: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM user_notifications WHERE entity_type = 'lead' AND entity_id = $1",
     )
@@ -5099,7 +4891,6 @@ async fn retention_warning_and_purge_are_signalled_live() {
     .unwrap();
     assert_eq!(pointing, 0);
 
-    // A second sweep signals nothing again.
     gmed_server::routes::leads::purge_unqualified_leads(
         &app.suite.state,
         policy,
@@ -5122,10 +4913,6 @@ async fn retention_warning_and_purge_are_signalled_live() {
     );
 }
 
-/// QA B-18 a (decision 2026-10-11): a repeat intake of an existing patient
-/// with a valid signed DSGVO consent is not purged after 14 days and shows no
-/// deadline; without such a consent (never signed, or withdrawn) the rule
-/// applies as to any lead. The patient record itself is never touched.
 #[tokio::test]
 async fn a_repeat_intake_of_a_consented_patient_is_kept_past_the_unqualified_window() {
     let Some(app) = test_app().await else {
@@ -5162,8 +4949,6 @@ async fn a_repeat_intake_of_a_consented_patient_is_kept_past_the_unqualified_win
     let consented = insert_patient("consented", json!({ "dsgvo_signed": true })).await;
     let withdrawn = insert_patient("withdrawn", json!({ "dsgvo_signed": true })).await;
     let unconsented = insert_patient("unconsented", json!({})).await;
-    // The consent of one patient is on record and in force, the other's was
-    // withdrawn after it was given.
     sqlx::query(
         r#"INSERT INTO consent_records (
                 patient_id, user_id, consent_type, granted, granted_at, expires_at, context
@@ -5211,7 +4996,6 @@ async fn a_repeat_intake_of_a_consented_patient_is_kept_past_the_unqualified_win
     let withdrawn_lead = repeat_intake(withdrawn, "withdrawn").await;
     let unconsented_lead = repeat_intake(unconsented, "unconsented").await;
 
-    // No deadline and no badge for the consented patient's repeat intake.
     let (status, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{kept}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
@@ -5248,7 +5032,6 @@ async fn a_repeat_intake_of_a_consented_patient_is_kept_past_the_unqualified_win
     );
     assert_eq!(first_name(withdrawn_lead).await, "Deleted");
     assert_eq!(first_name(unconsented_lead).await, "Deleted");
-    // The existing patients keep their records.
     let patients_intact: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM patients
            WHERE id = ANY($1) AND first_name = 'Anna' AND lifecycle_status = 'active'"#,
@@ -5301,9 +5084,7 @@ async fn retention_sweep_counts_from_the_last_status_change() {
     };
     let pool = &app.suite.pool;
     let tag = Uuid::new_v4().simple().to_string();
-    // Archived 200 days ago, reopened and rejected today.
     let reopened = insert_status_lead(&app, &format!("{tag}-r"), "not_qualified").await;
-    // Archived 200 days ago and never touched again.
     let stale = insert_status_lead(&app, &format!("{tag}-s"), "archived").await;
     sqlx::query(
         r#"UPDATE leads
@@ -5320,7 +5101,6 @@ async fn retention_sweep_counts_from_the_last_status_change() {
     .await
     .unwrap();
 
-    // The first sweep only warns: no lead goes without a warning.
     gmed_server::routes::leads::auto_purge_stale_archived(&app.suite.state)
         .await
         .unwrap();
@@ -5339,7 +5119,6 @@ async fn retention_sweep_counts_from_the_last_status_change() {
             .await
             .unwrap();
     assert_eq!(still, "archived");
-    // The warning's lead time has passed.
     sqlx::query(
         "UPDATE lead_archived_retention_warnings SET warned_at = now() - interval '4 days'
          WHERE lead_id = $1",
@@ -5417,7 +5196,6 @@ async fn archiving_a_failed_lead_withdraws_its_order_and_restoring_reopens_it() 
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The lead's order is cancelled with it, like any order cancellation.
     let (order_status, reason, cancelled_by): (String, Option<String>, Option<Uuid>) =
         sqlx::query_as(
             "SELECT status, cancellation_reason, cancelled_by FROM orders WHERE id = $1",
@@ -5477,8 +5255,6 @@ async fn archiving_a_failed_lead_withdraws_its_order_and_restoring_reopens_it() 
         .clone();
     assert_eq!(listed["status"], "cancelled", "{listed}");
 
-    // Returning the lead to work reopens the order with its planned service;
-    // the closed quote stays closed until the intake confirms a quote again.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -5524,7 +5300,6 @@ async fn archiving_a_failed_lead_withdraws_its_order_and_restoring_reopens_it() 
     .unwrap();
     assert_eq!(reopen_audits, 1);
 
-    // The reserved reasons mark only the failed-lead withdrawal.
     for reserved in ["lead_archived", "lead_deleted"] {
         let (status, body) = json_request(
             &app,
@@ -5582,7 +5357,6 @@ async fn deleting_a_failed_lead_cancels_its_order_for_good() {
     assert_eq!(order_status, "cancelled");
 }
 
-/// The repair of the migration, re-run on synthetic leads.
 const FAILED_LEAD_ORDERS_REPAIR: &str =
     include_str!("../../../migrations/20260928172437_withdraw_orders_of_failed_leads.sql");
 
@@ -5593,7 +5367,6 @@ async fn failed_lead_orders_repair_withdraws_active_orders_without_invoices() {
     let pm = app.auth_header("patient_manager");
     let tag = Uuid::new_v4().simple().to_string();
 
-    // Leads that failed before the fix, their orders still active.
     let archived_lead = insert_first_intake_lead(&app, &format!("{tag}-a")).await;
     let archived = seed_complete_lead_onboarding(&app, archived_lead).await;
     let deleted_lead = insert_first_intake_lead(&app, &format!("{tag}-d")).await;
@@ -5697,7 +5470,6 @@ async fn failed_lead_orders_repair_withdraws_active_orders_without_invoices() {
     .unwrap();
     assert_eq!(audits, 4, "two orders and their two quotes");
 
-    // A repaired archived lead returns to work like a current one.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -5717,9 +5489,6 @@ async fn failed_lead_orders_repair_withdraws_active_orders_without_invoices() {
     assert_eq!(service_status, "planned");
 }
 
-/// An expected supplier invoice booked on a lead's order. A patient invoice
-/// cannot reference an order without a patient (validate_patient_invoice_context),
-/// so a supplier invoice is the invoice a lead's order can already carry.
 async fn seed_supplier_invoice(app: &TestApp, order_id: Uuid, tag: &str) {
     let patient = seed_repeat_patient(app, true).await;
     sqlx::query(
@@ -5793,9 +5562,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     };
     let pool = &app.suite.pool;
     let email = format!("atomic-{}@example.com", Uuid::new_v4().simple());
-    // Historical wizard snapshots can still contain the removed clinical_draft
-    // shape. Conversion preserves the snapshot but must not recreate clinical
-    // rows; clinical data now belongs to the prospect patient before conversion.
     let clinical_provider_id = Uuid::new_v4();
     let clinical_doctor_id = Uuid::new_v4();
     let lead_id: Uuid = sqlx::query_scalar(
@@ -5971,8 +5737,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     .await
     .unwrap();
     let artifacts = seed_complete_lead_onboarding(&app, lead_id).await;
-    // The identity document staff recorded on the GwG statement reaches the
-    // patient card whole (QA 2026-10-25: only the validity did).
     sqlx::query(
         r#"INSERT INTO lead_gwg_declarations (
                lead_id, id_document_type, id_document_number, id_issuing_authority,
@@ -5990,8 +5754,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     .execute(pool)
     .await
     .unwrap();
-    // The lead's own portal login: after the conversion the cabinet lists the
-    // released documents (QA 2026-10-25: nothing was shared with the login).
     let portal_user = seed_user(
         pool,
         &format!("atomic-portal-{}", lead_id.simple()),
@@ -6004,8 +5766,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
         .execute(pool)
         .await
         .unwrap();
-    // QA 2026-11-30: the cabinet's sign-in e-mail made the conversion fail
-    // (500, `portal_login_emails_one_subject`). It stays on the lead.
     sqlx::query(
         r#"INSERT INTO portal_login_emails
                (lead_id, user_id, recipient, language, status, provider_message_id, sent_by)
@@ -6017,7 +5777,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     .execute(pool)
     .await
     .unwrap();
-    // The signed DSGVO consent is released to the patient; the ID scan stays internal.
     sqlx::query(
         "UPDATE documents SET visibility = 'patient_visible' WHERE lead_id = $1 AND compliance_kind = 'dsgvo'",
     )
@@ -6025,8 +5784,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     .execute(pool)
     .await
     .unwrap();
-    // A previous payer's archived ID copy stays in the lead's archive; it is
-    // not the patient's (owner 2026-10-24).
     let previous_payer_copy = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -6241,8 +5998,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
         contact.0 == "phone" && contact.1 == "work" && contact.2 == "+49 30 4444"
     }));
 
-    // Trusted contacts become relations, but not emergency contacts by
-    // themselves (owner decision 2026-10-19).
     let trusted_contacts: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         r#"SELECT related_name, relation_type, phone, notes
                FROM patient_relations
@@ -6412,7 +6167,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
             .unwrap();
     assert_eq!(converted_patient_id, Some(patient_id));
 
-    // The GwG statement's identity document is the patient's (QA 2026-10-25).
     let identity: String = sqlx::query_scalar(
         r#"SELECT concat_ws('|', passport_number, passport_expiry::text, id_document_type,
                             id_issuing_authority, id_issuing_country, id_issued_on::text)
@@ -6433,8 +6187,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     assert_eq!(patient_detail["id_issued_on"], "2024-06-01");
     assert_eq!(patient.13["passport_number"], "FX1234567");
 
-    // The patient's login lists what was released: the signed consent and
-    // the contract, not the internal ID scan (QA 2026-10-25).
     let portal = format!(
         "Bearer {}",
         jwt::issue_access_token(TEST_SECRET, portal_user, "patient", Uuid::new_v4()).unwrap()
@@ -6471,7 +6223,6 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
         assert_eq!(document["channel"], "patient_portal", "{document}");
         assert_eq!(document["requires_confirmation"], false, "{document}");
     }
-    // Sharing is idempotent per login and document.
     let shares: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM document_shares ds
            JOIN documents d ON d.id = ds.document_id
@@ -6649,8 +6400,6 @@ async fn lead_order_draft_is_idempotent_before_patient_conversion() {
         "Updated specialist consultation"
     );
     assert_eq!(matching_lines[0]["quantity"], "2");
-    // Catalog-backed lines retain their resolved price/VAT on retry. Editable
-    // description, quantity and notes update without accepting a client price override.
     assert_eq!(matching_lines[0]["unit_price"], "100");
     assert_eq!(matching_lines[0]["vat_rate"], "19");
     assert_eq!(matching_lines[0]["notes"], "Latest wizard values");
@@ -6693,7 +6442,6 @@ async fn wizard_convert_requires_identity_basics() {
     };
     let pool = &app.suite.pool;
 
-    // Missing date_of_birth and legal_sex.
     let lead_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, email, qualification_status, compliance_status, intake_source)
            VALUES ('No','Dob','nodob@example.com','new','pending','staff_wizard') RETURNING id"#,
@@ -6734,7 +6482,6 @@ async fn wizard_lead_fields_round_trip_through_update() {
     let primary_trusted_contact_id = Uuid::new_v4();
     let secondary_trusted_contact_id = Uuid::new_v4();
 
-    // Edit wizard fields (Steps 1-3 + resume state).
     let (status, _) = json_request(
         &app,
         "POST",
@@ -6781,7 +6528,6 @@ async fn wizard_lead_fields_round_trip_through_update() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Read them back through get_lead.
     let (status, lead) =
         json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -6841,12 +6587,9 @@ async fn wizard_lead_fields_round_trip_through_update() {
     assert!(cleared_lead["trusted_contact_name"].is_null());
     assert!(cleared_lead["trusted_contact_birth_date"].is_null());
     assert_eq!(cleared_lead["trusted_contacts"], json!([]));
-    // Left out, "Есть страховка" and the type stay (owner decision 2026-10-23).
     assert_eq!(cleared_lead["has_insurance"], true);
     assert_eq!(cleared_lead["insurance_type"], "private");
 
-    // Sent as cleared, the wizard's answers clear: `null` for the yes/no
-    // answer, `null` or "" for the type.
     for cleared_type in [json!(null), json!("")] {
         let (status, _) = json_request(
             &app,
@@ -6877,7 +6620,6 @@ async fn wizard_lead_fields_round_trip_through_update() {
             insurance_cleared["insurance_type"].is_null(),
             "{insurance_cleared}"
         );
-        // The insurer's name is no answer of these two fields: it stays.
         assert_eq!(insurance_cleared["insurance_provider"], "Test Versicherung");
     }
 
@@ -6891,7 +6633,6 @@ async fn wizard_lead_fields_round_trip_through_update() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A non-array requested_specialties is rejected.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -6920,10 +6661,6 @@ async fn seed_repeat_patient(app: &TestApp, assigned: bool) -> Uuid {
     patient
 }
 
-/// Owner rule (2026-10-25): consents are never copied or pre-set for a
-/// repeat request. A patient whose card records a signed DSGVO consent still
-/// gets a repeat intake without any consent, also when the create body
-/// carries consent flags; staff tick them for this request (QA 2026-11-11 L3).
 #[tokio::test]
 async fn repeat_intake_starts_without_consents_even_for_a_consented_patient() {
     let Some(app) = test_app().await else { return };
@@ -7126,12 +6863,6 @@ async fn repeat_intake_creation_is_atomic_replayable_visible_and_archivable() {
     );
 }
 
-/// QA 2026-11-30 (route crawler): «Нова заявка для цієї особи» for a
-/// converted patient whose own login is still held by the converted request
-/// answered 500 — the repeat insert copied the login into the unique
-/// `leads.portal_user_id`. The new request takes the login over from the
-/// closed requests of the patient, and the person reaches it in the cabinet;
-/// an archived repeat draft hands it on to the next request again.
 #[tokio::test]
 async fn repeat_intake_takes_the_login_over_from_the_converted_request() {
     let Some(app) = test_app().await else { return };
@@ -7228,7 +6959,6 @@ async fn repeat_intake_takes_the_login_over_from_the_converted_request() {
         .collect();
     assert_eq!(listed, vec![repeat.to_string().as_str()], "{mine}");
 
-    // An archived repeat draft hands the login on to the next request.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -7331,9 +7061,6 @@ fn readiness_check_passed(lead: &Value, key: &str) -> bool {
         == true
 }
 
-/// The repeat draft inherits the patient's latest signed framework contract on
-/// the server. The contract is open-ended, so no new contract or PDF is needed;
-/// terminated, unsigned and superseded contracts are never picked.
 #[tokio::test]
 async fn repeat_intake_inherits_the_latest_signed_framework_contract() {
     let Some(app) = test_app().await else { return };
@@ -7382,7 +7109,6 @@ async fn repeat_intake_inherits_the_latest_signed_framework_contract() {
         "an inherited signed contract needs no new PDF: {detail}"
     );
 
-    // Only a terminated contract: the draft starts without one and needs a new contract.
     let terminated_only = seed_repeat_patient(&app, true).await;
     insert_patient_framework_contract(&app, terminated_only, "terminated", Some(5)).await;
     let (status, created) = json_request(
@@ -7416,10 +7142,6 @@ async fn repeat_intake_inherits_the_latest_signed_framework_contract() {
     );
 }
 
-/// Walk-through 2026-10-24: a repeat request's GwG sheet asked for the
-/// patient's identity document again. The card's passport and the earlier
-/// request's data of the same document come back; another number on the card
-/// is another document.
 #[tokio::test]
 async fn repeat_intake_takes_the_identity_document_from_the_patient_card() {
     let Some(app) = test_app().await else { return };
@@ -7485,7 +7207,6 @@ async fn repeat_intake_takes_the_identity_document_from_the_patient_card() {
         .unwrap();
     };
 
-    // The card's passport, completed by the earlier request of that document.
     let patient = seed_repeat_patient(&app, true).await;
     sqlx::query("UPDATE patients SET passport_number = 'L01X 00T47', passport_expiry = DATE '2031-04-30' WHERE id = $1")
         .bind(patient)
@@ -7505,7 +7226,6 @@ async fn repeat_intake_takes_the_identity_document_from_the_patient_card() {
         ))
     );
 
-    // Another document on the card: only what the card holds.
     let renewed = seed_repeat_patient(&app, true).await;
     sqlx::query("UPDATE patients SET passport_number = 'C55NEW123', passport_expiry = DATE '2035-01-31' WHERE id = $1")
         .bind(renewed)
@@ -7525,8 +7245,6 @@ async fn repeat_intake_takes_the_identity_document_from_the_patient_card() {
         ))
     );
 
-    // An expired document is not taken over: the request asks for the new
-    // one (owner decision 2026-11-13).
     let expired = seed_repeat_patient(&app, true).await;
     sqlx::query("UPDATE patients SET passport_number = 'L01X00T47', passport_expiry = DATE '2020-04-30' WHERE id = $1")
         .bind(expired)
@@ -7535,7 +7253,6 @@ async fn repeat_intake_takes_the_identity_document_from_the_patient_card() {
         .unwrap();
     assert_eq!(repeat(expired).await, None);
 
-    // Nothing known: no row is made up.
     let unknown = seed_repeat_patient(&app, true).await;
     assert_eq!(repeat(unknown).await, None);
 }
@@ -7643,9 +7360,6 @@ async fn repeat_clinical_retry_conflict_and_explicit_removal_preserve_integrity(
     assert_eq!(count, 1);
 }
 
-/// QA 2026-10-31: a regenerated repeat-order document printed cancelled
-/// services, a plain cancellation returned the old PDF as reused, and VAT on a
-/// pass-through cost made its total differ from the order's.
 #[tokio::test]
 async fn repeat_order_documents_leave_out_cancelled_services_and_total_like_the_order() {
     let Some(app) = test_app().await else { return };
@@ -7723,8 +7437,6 @@ async fn repeat_order_documents_leave_out_cancelled_services_and_total_like_the_
     assert_eq!(services.as_array().unwrap().len(), 2, "{services}");
 }
 
-/// QA 2026-10-31: a trigger reset the signatures of a repeat draft without a
-/// confirmation or an audit row, also for a stored total no document shows.
 #[tokio::test]
 async fn repeat_draft_signature_resets_ask_first_and_are_audited() {
     let Some(app) = test_app().await else { return };
@@ -7746,8 +7458,6 @@ async fn repeat_draft_signature_resets_ask_first_and_are_audited() {
         .unwrap()
     };
 
-    // The total of an order with services comes from them: a stored estimate
-    // that differs is no change of the terms.
     let (s, b) = json_request(
         &app,
         "POST",
@@ -7760,7 +7470,6 @@ async fn repeat_draft_signature_resets_ask_first_and_are_audited() {
     assert_eq!(b["signature_reset"], false);
     assert!(signed().await);
 
-    // The purpose is printed on the signed document: it asks first.
     let change = json!({"needs_description":"Neue Abklärung"});
     let (s, b) = json_request(&app, "POST", &path, &pm, Some(change)).await;
     assert_eq!(s, StatusCode::CONFLICT, "{b}");
@@ -7802,7 +7511,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
     let seeded = seed_complete_lead_onboarding(&app, lead).await;
     let order = seeded.order_id;
     let path = format!("/api/v1/orders/{order}/commercial-basis");
-    // QA C3-01: moving the period of the signed draft needs the confirmed reset.
     let (s,b)=json_request(&app,"POST",&path,&pm,Some(json!({"contract_id":seeded.contract_id,"date_from":"2030-09-01","date_to":"2030-09-15"}))).await;
     assert_eq!(s, StatusCode::CONFLICT, "{b}");
     assert_eq!(b["error"], "order_signed_terms_change");
@@ -7881,9 +7589,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
         assert!(s.is_success(), "{replayed}");
         assert_eq!(generated["id"], replayed["id"]);
     }
-    // Owner decision 2026-10-12 (QA C2-14): the client's signature is recorded
-    // only by the signed order document — here the scan of the paper copy,
-    // which carries both signatures — never by the flag.
     let (s, b) = json_request(
         &app,
         "POST",
@@ -7903,7 +7608,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
             .await
             .unwrap();
     assert_eq!(flags, (true, true));
-    // The signed scan stays the current document of the same order facts.
     let (_, checked) = json_request(&app, "GET", &format!("/api/v1/leads/{lead}"), &pm, None).await;
     let order_document_check = checked["readiness"]["checks"]
         .as_array()
@@ -7931,7 +7635,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
         signed,
         "Saving unchanged service facts must preserve signatures"
     );
-    // A service edit with the same price also invalidates old confirmations.
     sqlx::query(
         "UPDATE order_leistungen SET description='Updated synthetic coordination' WHERE id=$1",
     )
@@ -7954,8 +7657,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
             estimate_document = b["id"].as_str().unwrap().to_string();
         }
     }
-    // The estimate made after the change prints the order's current quote: the
-    // changed order got a new quote first (QA 2026-11-19 S1).
     let printed_now: Option<String> = sqlx::query_scalar(
         "SELECT generated_bindings->>'_quote_number' FROM documents WHERE id = $1::uuid",
     )
@@ -7972,7 +7673,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
     .await
     .unwrap();
     assert_eq!(printed_now, current_quote);
-    // The order changes again after the estimate: its next quote is another.
     sqlx::query(
         "UPDATE order_leistungen SET description='Updated synthetic coordination again' WHERE id=$1",
     )
@@ -7980,7 +7680,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
     .execute(pool)
     .await
     .unwrap();
-    // Concurrent retries of the same prepared estimate produce one current quote.
     let quote_path = format!("/api/v1/orders/{order}/quotes");
     let (first, retry) = tokio::join!(
         json_request(&app, "POST", &quote_path, &pm, Some(json!({}))),
@@ -7990,8 +7689,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
     assert!(retry.0.is_success(), "{:?}", retry);
     assert_eq!(first.1["id"], retry.1["id"]);
     let quote_id = first.1["id"].as_str().unwrap();
-    // Owner decision 2026-11-11: the estimate is confirmed by the client's
-    // signature on it, not by a click. Unsigned, the quote stays open …
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -8002,9 +7699,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "estimate_signature_required", "{refused}");
-    // The estimate generated before this quote prints the number of the one it
-    // replaced: its scan accepts nothing and is refused before it is stored
-    // (release QA 2026-11-11, F1).
     let older_printed: Option<String> = sqlx::query_scalar(
         "SELECT generated_bindings->>'_quote_number' FROM documents WHERE id = $1::uuid",
     )
@@ -8029,9 +7723,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
             .await
             .unwrap();
     assert_eq!(scans, 0, "a refused scan is not stored");
-    // … and the scan of the signed copy accepts it, with a version and an
-    // audit row that name the signed document. The estimate signed is the
-    // one generated for this quote (it prints the quote's number).
     let (s, b) = json_request(
         &app,
         "POST",
@@ -8099,7 +7790,6 @@ async fn repeat_order_document_changes_require_current_documents_before_confirma
         signed_estimate.to_string(),
         "{audit_context}"
     );
-    // The Einzelauftrag made before the second change gets its new version too.
     let (s, b) = json_request(
         &app,
         "POST",
@@ -8175,7 +7865,6 @@ async fn repeat_intake_shows_overdue_debt_and_is_marked_in_the_list() {
     assert!(status.is_success(), "{created}");
     let lead = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
 
-    // Phase 1 classification: the list tells an existing customer from a new lead.
     let (status, list) = json_request(&app, "GET", "/api/v1/leads", &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let listed = list["items"]
@@ -8188,8 +7877,6 @@ async fn repeat_intake_shows_overdue_debt_and_is_marked_in_the_list() {
         .clone();
     assert_eq!(listed["repeat_patient_id"], patient.to_string());
 
-    // The detail carries the same marker, so the wizard opened from the leads
-    // list runs in repeat mode just like the one opened from the patient.
     let patient_pid: String = sqlx::query_scalar("SELECT patient_id FROM patients WHERE id = $1")
         .bind(patient)
         .fetch_one(&app.suite.pool)
@@ -8201,7 +7888,6 @@ async fn repeat_intake_shows_overdue_debt_and_is_marked_in_the_list() {
     assert_eq!(detail["repeat_patient_id"], patient.to_string());
     assert_eq!(detail["repeat_patient_pid"], patient_pid);
 
-    // An overdue invoice on an earlier order puts the patient into debt management.
     let earlier_order: Uuid = sqlx::query_scalar(
         "INSERT INTO orders(order_number,patient_id,phase,status,created_by) VALUES($1,$2,'closure','active',$3) RETURNING id",
     )
@@ -8240,7 +7926,6 @@ async fn repeat_intake_shows_overdue_debt_and_is_marked_in_the_list() {
     let (status, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{lead}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
-    // Debt is surfaced for attention; since 2026-09 it never blocks by itself.
     let reasons = detail["readiness"]["blocking_reasons"]
         .as_array()
         .expect("blocking reasons");
@@ -8286,7 +7971,6 @@ async fn returning_patient_is_found_by_email_when_the_lead_has_another_spelling(
         .execute(pool)
         .await
         .unwrap();
-    // Married name and a mistyped birth date: only the e-mail still matches.
     let lead_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (
                 first_name, last_name, email, country, primary_language,
@@ -8327,8 +8011,6 @@ async fn returning_patient_is_found_by_email_when_the_lead_has_another_spelling(
     assert_eq!(candidate["email"], email, "{response}");
     assert_eq!(candidate["birth_date"], "1979-11-20", "{response}");
 
-    // Outside the manager's pool the match names number and name only
-    // (QA 2026-12-08, follow-up of T6-01).
     sqlx::query("DELETE FROM patient_assignments WHERE patient_id = $1")
         .bind(patient_id)
         .execute(pool)
@@ -8368,7 +8050,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
     let pm = app.auth_header("patient_manager");
     let concierge = app.auth_header("concierge");
 
-    // A lead carrying medical, financial and wizard data.
     let (status, created) = json_request(
         &app,
         "POST",
@@ -8381,7 +8062,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
             "phone": "+49 151 7654321",
             "source": "Website",
             "country": "DE",
-            // Staff's remark of the creation dialog: the staff-only comment.
             "internal_note": "staff remark about the case"
         })),
     )
@@ -8394,7 +8074,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
         &format!("/api/v1/leads/{lead_id}/update"),
         &pm,
         Some(json!({
-            // The comment of the services step the client reads in the cabinet.
             "notes": "internal note about the case",
             "primary_concern_text": "Oncology second opinion",
             "additional_concerns": "Diabetes",
@@ -8452,7 +8131,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
         assert_eq!(lead["readiness"]["checks"], json!([]), "{context}");
     };
 
-    // The full payload still reaches an editor.
     let (status, full) =
         json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -8482,7 +8160,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
         .expect("concierge grid lists the lead");
     assert_projected(&row, "list");
 
-    // Searching medical notes must not work for the grid either.
     let (status, hits) = json_request(
         &app,
         "GET",
@@ -8498,7 +8175,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
         "notes text must not be searchable from the service grid"
     );
 
-    // Read-only: every mutation is refused before it is validated.
     for (method, path, body) in [
         (
             "POST",
@@ -8535,7 +8211,6 @@ async fn concierge_sees_only_the_service_grid_and_cannot_mutate_leads() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
     }
 
-    // Nothing changed under the concierge's requests.
     let (_, after) =
         json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(after["notes"], "internal note about the case");
@@ -8672,9 +8347,6 @@ async fn previous_requests_list_only_completed_requests_of_the_patient() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// TASK-A164: the patient's signed data-protection consent counts for a repeat
-/// request, also when the patient was not created through the wizard and so
-/// never got the `compliance_completed` flag.
 #[tokio::test]
 async fn repeat_intake_counts_the_patients_signed_consent_as_compliance() {
     let Some(app) = test_app().await else { return };
@@ -8706,7 +8378,6 @@ async fn repeat_intake_counts_the_patients_signed_consent_as_compliance() {
         }
     };
 
-    // No consent on file: compliance is still open.
     let without = seed_repeat_patient(&app, true).await;
     let detail = create(without).await;
     assert!(
@@ -8714,7 +8385,6 @@ async fn repeat_intake_counts_the_patients_signed_consent_as_compliance() {
         "{detail}"
     );
 
-    // The consent was signed on the patient card; the wizard flag was never set.
     let with_consent = seed_repeat_patient(&app, true).await;
     sqlx::query(
         r#"UPDATE patients
@@ -8732,9 +8402,6 @@ async fn repeat_intake_counts_the_patients_signed_consent_as_compliance() {
     );
 }
 
-/// Every manual lead gets a patient login in the same transaction; only the
-/// CEO and patient managers see the one-time password (owner decision
-/// 2026-10-03).
 #[tokio::test]
 async fn manual_lead_gets_a_patient_login() {
     let Some(app) = test_app().await else { return };
@@ -8784,7 +8451,6 @@ async fn manual_lead_gets_a_patient_login() {
     .unwrap();
     assert_eq!(
         (role.as_str(), name.as_str(), is_active, reset_required),
-        // No forced password change: the lead keeps the issued password.
         ("patient", "Anna Portal", true, false)
     );
     let audited: bool = sqlx::query_scalar(
@@ -8796,7 +8462,6 @@ async fn manual_lead_gets_a_patient_login() {
     .unwrap();
     assert!(audited);
 
-    // The list row carries the login state for the expandable row.
     let (status, list) = json_request(&app, "GET", "/api/v1/leads", &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let row = list
@@ -8808,15 +8473,12 @@ async fn manual_lead_gets_a_patient_login() {
     assert_eq!(row["portal_account"]["is_active"], true, "{row}");
     assert_eq!(row["portal_account"]["password_change_pending"], false);
     assert!(row["portal_account"]["last_login_at"].is_null());
-    // The lead itself carries the same state: the wizard's access dialog read
-    // it from there and showed «Нет доступа» for a used login (QA 2026-11-30, A-1).
     let (status, detail) =
         json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["portal_account"], row["portal_account"], "{detail}");
     assert!(detail["portal_account"]["user_id"].is_string(), "{detail}");
 
-    // Sales creates leads too, but does not get the password.
     let (status, by_sales) = json_request(
         &app,
         "POST",
@@ -8863,7 +8525,6 @@ async fn manual_lead_gets_a_patient_login() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A patient manager hands over a fresh one-time password.
     let (status, issued) = json_request(
         &app,
         "POST",
@@ -8886,8 +8547,6 @@ async fn manual_lead_gets_a_patient_login() {
     assert!(!forced, "a new password is not forced to change either");
 }
 
-/// Login addresses are unique: a lead may not take the address of any
-/// account, and the error names the owner.
 #[tokio::test]
 async fn lead_email_of_an_existing_account_is_rejected_with_its_owner() {
     let Some(app) = test_app().await else { return };
@@ -8914,8 +8573,6 @@ async fn lead_email_of_an_existing_account_is_rejected_with_its_owner() {
     assert_eq!(leads, 0, "nothing is created on a conflict");
 }
 
-/// A corrected lead e-mail moves the login with it; an address of another
-/// account is refused.
 #[tokio::test]
 async fn lead_email_change_moves_the_patient_login() {
     let Some(app) = test_app().await else { return };
@@ -8968,8 +8625,6 @@ async fn lead_email_change_moves_the_patient_login() {
     assert_eq!(email, "clara.portal@example.com");
 }
 
-/// The login lives as long as the lead: deleting the lead deactivates and
-/// anonymises it and revokes its sessions.
 #[tokio::test]
 async fn deleting_a_lead_disables_its_patient_login() {
     let Some(app) = test_app().await else { return };
@@ -9034,7 +8689,6 @@ async fn deleting_a_lead_disables_its_patient_login() {
         .unwrap();
     assert!(linked.is_none());
 
-    // The address is free again for a new lead.
     let (status, again) = json_request(
         &app,
         "POST",
@@ -9050,8 +8704,6 @@ async fn deleting_a_lead_disables_its_patient_login() {
     assert_eq!(status, StatusCode::CREATED, "{again}");
 }
 
-/// A minor gets no login of their own: the address may be a parent's address
-/// that already has an account (owner decision 2026-10-03).
 #[tokio::test]
 async fn a_minor_lead_gets_no_patient_login() {
     let Some(app) = test_app().await else { return };
@@ -9083,9 +8735,6 @@ async fn a_minor_lead_gets_no_patient_login() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The child's own address is optional then: the parents get their own
-    // logins (QA 2026-10-06, B1-a). One that is given must be valid; an adult
-    // still needs one.
     for email in [None, Some(""), Some("  ")] {
         let mut lead = json!({
             "first_name": "Kid",
@@ -9129,9 +8778,6 @@ async fn a_minor_lead_gets_no_patient_login() {
     }
 }
 
-/// The wizard saves the whole list of trusted contacts. A list it loaded
-/// before the parent entered the second parent in the cabinet must not drop
-/// that person.
 #[tokio::test]
 async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_the_cabinet() {
     let Some(app) = test_app().await else {
@@ -9176,7 +8822,6 @@ async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_
             .collect::<Vec<_>>()
     };
 
-    // The mother gets the login and names the father in the cabinet.
     let (status, issued) = json_request(
         &app,
         "POST",
@@ -9207,8 +8852,6 @@ async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_
     .await;
     assert_eq!(status, StatusCode::CREATED, "{request}");
 
-    // The wizard still has the list with the mother alone and saves it — also
-    // together with other fields, and also as an empty list.
     for stale in [json!([mother_contact.clone()]), json!([])] {
         let (status, body) = json_request(
             &app,
@@ -9227,9 +8870,6 @@ async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_
             contacts.contains(&(father.to_string(), "Ben Muster".to_string())),
             "the father entered in the cabinet is still a trusted contact: {lead}"
         );
-        // The mother has no row but an open access: she stays too, so her
-        // access never outlives her contact (the explicit trusted-contact
-        // DELETE removes both).
         assert!(
             contacts.iter().any(|(id, _)| *id == mother.to_string()),
             "{lead}"
@@ -9245,8 +8885,6 @@ async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_
     .unwrap();
     assert_eq!(rows, 1);
 
-    // Only staff who work the lead remove what the cabinet entered; then the
-    // wizard removes the contact as usual.
     let remove = format!("/api/v1/leads/{lead_id}/representatives/{father}");
     let (status, _) =
         json_request(&app, "DELETE", &remove, &app.auth_header("concierge"), None).await;
@@ -9259,7 +8897,6 @@ async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_
     );
     let (status, gone) = json_request(&app, "DELETE", &remove, &pm, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
-    // The mother's contact and access go together.
     let (status, removed) = json_request(
         &app,
         "DELETE",
@@ -9282,11 +8919,6 @@ async fn a_wizard_save_with_an_older_contact_list_keeps_the_representative_from_
     assert_eq!(lead["trusted_contacts"], json!([]), "{lead}");
 }
 
-/// A minor lead (Mia Muster) whose parents Anna and Ben are trusted contacts
-/// with the given ids; the mother has a structured address from the cabinet.
-/// Qualified and compliant like a lead right before conversion; with
-/// `prospect_patient_id` a repeat request of that patient (which, like the
-/// repeat intake, carries the patient's e-mail).
 async fn seed_minor_lead_with_parents(
     app: &TestApp,
     email: &str,
@@ -9334,9 +8966,6 @@ async fn seed_minor_lead_with_parents(
     lead_id
 }
 
-/// Successful conversion fixtures need complete identity for both parents,
-/// including their own upload. These are synthetic metadata-only files, like
-/// seed_complete_lead_onboarding; no identity or signature gate is bypassed.
 async fn seed_minor_contract_identity(app: &TestApp, lead_id: Uuid) {
     let pool = &app.suite.pool;
     sqlx::query("INSERT INTO lead_gwg_declarations(lead_id,custody) VALUES($1,'joint') ON CONFLICT(lead_id) DO UPDATE SET custody='joint'")
@@ -9386,9 +9015,6 @@ async fn seed_minor_contract_identity(app: &TestApp, lead_id: Uuid) {
     }
 }
 
-/// The mother declares herself as the payer (as the cabinet does); the
-/// mother is recorded as the paying representative, so no
-/// Kostenübernahmeerklärung is made (owner decision 2026-10-19).
 async fn declare_mother_as_payer_and_sign(app: &TestApp, lead_id: Uuid, order_id: Uuid) {
     seed_minor_contract_identity(app, lead_id).await;
     let pm = app.auth_header("patient_manager");
@@ -9418,9 +9044,6 @@ async fn declare_mother_as_payer_and_sign(app: &TestApp, lead_id: Uuid, order_id
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // The mother is the paying representative — the contracting party, not
-    // a third party (owner decision 2026-10-19): no Kostenübernahmeerklärung
-    // is asked or made for her.
     assert_eq!(
         saved["declaration"]["payer_kind"], "representative",
         "{saved}"
@@ -9445,7 +9068,6 @@ async fn declare_mother_as_payer_and_sign(app: &TestApp, lead_id: Uuid, order_id
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "payer_is_representative", "{refused}");
-    // The fixture signed the order before she was named: as if signed after.
     sqlx::query(
         "UPDATE orders SET payer_terms_changed_at = NULL, contracting_party_changed_at = NULL,
              signed_patient = true, signed_agency = true, signed_patient_at = now(), signed_agency_at = now(),
@@ -9509,10 +9131,6 @@ async fn parent_relations(pool: &PgPool, patient_id: Uuid) -> Vec<RelationRow> {
     .unwrap()
 }
 
-/// Conversion of a minor whose mother pays: the relation carries her e-mail
-/// and the structured address from the cabinet, she is the patient's default
-/// payer (audited), and a second conversion into the same patient changes
-/// none of it.
 #[tokio::test]
 async fn converting_a_minor_makes_the_paying_parent_the_default_payer_with_her_address() {
     let Some(app) = test_app().await else { return };
@@ -9536,8 +9154,6 @@ async fn converting_a_minor_makes_the_paying_parent_the_default_payer_with_her_a
     assert_eq!(city.as_deref(), Some("Berlin"));
     assert_eq!(country.as_deref(), Some("DE"));
     assert!(default_payer, "the paying parent is the default payer");
-    // Her date of birth stays with the relation: the contracting parents'
-    // documents name it after the conversion as before (owner 2026-10-19).
     let anna_birth: Option<chrono::NaiveDate> =
         sqlx::query_scalar("SELECT birth_date FROM patient_relations WHERE id = $1")
             .bind(anna_relation)
@@ -9585,8 +9201,6 @@ async fn converting_a_minor_makes_the_paying_parent_the_default_payer_with_her_a
     assert_eq!(audits.len(), 1, "{audits:?}");
     assert_eq!(audits[0]["lead_id"], lead_id.to_string());
     assert_eq!(audits[0]["relation_id"], anna_relation.to_string());
-    // The lead-stage order keeps the free-text payer the declaration wrote:
-    // the mother as contracting party, never as Kostenübernehmer.
     let order_payer: (Option<String>, Option<String>) =
         sqlx::query_as("SELECT payer_contact_name, payer_role FROM orders WHERE id = $1")
             .bind(artifacts.order_id)
@@ -9598,9 +9212,6 @@ async fn converting_a_minor_makes_the_paying_parent_the_default_payer_with_her_a
         (Some("Anna Muster".into()), Some("contracting_party".into()))
     );
 
-    // The patient card: the invoice goes to the mother as contracting party
-    // through the default-payer rule; the identification of the converted
-    // lead names her on the payer line.
     let (status, summary) = json_request(
         &app,
         "GET",
@@ -9633,8 +9244,6 @@ async fn converting_a_minor_makes_the_paying_parent_the_default_payer_with_her_a
         "{summary}"
     );
 
-    // A second request of the same patient (repeat intake), converted into
-    // the same record: no second default payer, no error, the mark as it was.
     let second_lead =
         seed_minor_lead_with_parents(&app, &lead_email, anna, ben, Some(patient_id)).await;
     let artifacts = seed_complete_lead_onboarding(&app, second_lead).await;
@@ -9673,11 +9282,6 @@ async fn converting_a_minor_makes_the_paying_parent_the_default_payer_with_her_a
     assert_eq!(summary["invoice_recipient"]["source"], "default_payer");
 }
 
-/// The conversion reads the invoice recipient from `lead_invoice_recipients`
-/// (the one source since 2026-10-23): the father chosen in step 3 as the
-/// parent who receives the invoice becomes the default payer, although the
-/// mother pays; the history columns of section 7 on the declaration count
-/// for nothing.
 #[tokio::test]
 async fn the_conversion_makes_the_parent_named_as_invoice_recipient_the_default_payer() {
     let Some(app) = test_app().await else { return };
@@ -9697,7 +9301,6 @@ async fn the_conversion_makes_the_parent_named_as_invoice_recipient_the_default_
     .execute(pool)
     .await
     .unwrap();
-    // A stale section 7 on the declaration ("another address") is history.
     sqlx::query(
         r#"UPDATE lead_payer_declarations
            SET invoice_to = 'other', invoice_name = 'Beispiel GmbH'
@@ -9735,8 +9338,6 @@ async fn the_conversion_makes_the_parent_named_as_invoice_recipient_the_default_
         assert_eq!(status, StatusCode::OK, "{body}");
         body
     };
-    // The card shows section 7 as derived from the recipient: Ben at his
-    // address, not the stale "Beispiel GmbH".
     assert_eq!(summary["declaration"]["invoice_to"], "other", "{summary}");
     assert_eq!(
         summary["declaration"]["invoice_name"], "Ben Muster",
@@ -9749,11 +9350,6 @@ async fn the_conversion_makes_the_parent_named_as_invoice_recipient_the_default_
     );
 }
 
-/// A repeat intake of a converted minor starts with the parents the patient
-/// record knows (contracting parents first), their birth dates, the address
-/// of a parent without a record of their own and the custody stated at the
-/// conversion; without them the new request had no legal representatives
-/// and its documents were refused.
 #[tokio::test]
 async fn a_minor_patients_repeat_intake_starts_with_the_parents_on_record() {
     let Some(app) = test_app().await else { return };
@@ -9773,8 +9369,6 @@ async fn a_minor_patients_repeat_intake_starts_with_the_parents_on_record() {
             .unwrap();
     let relations = parent_relations(pool, patient_id).await;
     let anna_relation = relations[0].0;
-    // The conversion keeps the parents' citizenships on their relations
-    // (owner decision 2026-10-23).
     let relation_citizenships: Vec<Vec<String>> = sqlx::query_scalar(
         "SELECT citizenships FROM patient_relations WHERE patient_id=$1 AND relation_type IN ('mother','father','parent') ORDER BY related_name",
     )
@@ -9839,7 +9433,6 @@ async fn a_minor_patients_repeat_intake_starts_with_the_parents_on_record() {
             Some("Musterweg 1".into())
         )
     );
-    // The repeat request does not ask the parents' citizenships again.
     let repeat_citizenships: Vec<String> = sqlx::query_scalar(
         "SELECT citizenships FROM lead_representatives WHERE lead_id=$1 AND contact_id=$2",
     )
@@ -9859,10 +9452,6 @@ async fn a_minor_patients_repeat_intake_starts_with_the_parents_on_record() {
     assert_eq!(repeat_custody, custody);
 }
 
-/// QA 2026-11-13 D-01: a minor's repeat request names the parents by the ids
-/// of their relations (as the repeat intake prefills them). Converting it
-/// keeps the two relations instead of adding both parents again, and the
-/// default-payer mark stays where it was while the payer is the same.
 #[tokio::test]
 async fn converting_a_minors_repeat_request_keeps_the_parents_relations() {
     let Some(app) = test_app().await else { return };
@@ -9878,7 +9467,6 @@ async fn converting_a_minors_repeat_request_keeps_the_parents_relations() {
     let (anna_relation, ben_relation) = (before[0].0, before[1].0);
     assert!(before[0].8, "the paying mother is the default payer");
 
-    // The repeat request: its entries carry the relations' own ids.
     let repeat = seed_minor_lead_with_parents(
         &app,
         &lead_email,
@@ -9935,10 +9523,6 @@ async fn converting_a_minors_repeat_request_keeps_the_parents_relations() {
     assert_eq!(payer_audits, 1, "the payer did not change");
 }
 
-/// Owner decision 2026-11-13 (QA D-06): a minor's repeat request takes over
-/// the parents' identity documents of the earlier request — the data and the
-/// checked copy, referenced and never uploaded again — while the document is
-/// valid. A document that has expired since is asked again, and only that one.
 #[tokio::test]
 async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents() {
     let Some(app) = test_app().await else { return };
@@ -9950,8 +9534,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
     let artifacts = seed_complete_lead_onboarding(&app, lead_id).await;
     declare_mother_as_payer_and_sign(&app, lead_id, artifacts.order_id).await;
     let patient_id = convert_ready_lead(&app, lead_id).await;
-    // Staff checked both parents' copies on the first request; the father's
-    // document has expired since.
     sqlx::query(
         "UPDATE lead_portal_uploads SET reviewed_at = now(), reviewed_by = $2
          WHERE lead_id = $1 AND kind = 'representative_identity'",
@@ -9999,8 +9581,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
     assert!(status.is_success(), "{created}");
     let repeat = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
 
-    // The data: the mother's valid document comes along, the father's
-    // expired one does not.
     let documents: Vec<(Uuid, Option<String>, Option<chrono::NaiveDate>)> = sqlx::query_as(
         "SELECT contact_id, id_document_number, id_valid_until FROM lead_representatives
          WHERE lead_id = $1 ORDER BY contact_id = $2 DESC",
@@ -10021,7 +9601,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
             (ben_relation, None, None),
         ]
     );
-    // No file was copied or registered again for the repeat request.
     let registered: i64 =
         sqlx::query_scalar("SELECT count(*) FROM lead_portal_uploads WHERE lead_id = $1")
             .bind(repeat)
@@ -10030,7 +9609,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
             .unwrap();
     assert_eq!(registered, 0);
 
-    // The wizard shows the mother's checked copy as taken over.
     let (status, intake) = json_request(
         &app,
         "GET",
@@ -10057,8 +9635,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
     assert_eq!(copies[0]["reviewed"], true);
     assert_eq!(father["identity_documents"], json!([]), "{father}");
 
-    // With mother as the single contracting parent, her valid document is not
-    // asked again and the father's expired document does not block contracts.
     let (status, lead) =
         json_request(&app, "GET", &format!("/api/v1/leads/{repeat}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{lead}");
@@ -10090,8 +9666,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
         "the non-contracting parent's expired document does not block contracts: {missing:?}"
     );
 
-    // When the father is the paying/contracting parent, his expired document
-    // IS asked again while the mother's valid document stays taken over.
     sqlx::query(
         "INSERT INTO lead_payer_declarations (lead_id, payer_kind, payer_representative_id)
          VALUES ($1, 'representative', $2)
@@ -10122,11 +9696,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
     }
 }
 
-/// QA final-B F-B1 / F-B3 (2026-11-13, owner decision 4): the copies the
-/// parents uploaded themselves in the cabinet of the converted first request
-/// — never accepted one by one, data typed by the parents — are taken over
-/// like staff uploads, and the custody of that request comes along when the
-/// patient file has none.
 #[tokio::test]
 async fn a_minors_repeat_request_takes_over_the_parents_cabinet_copies_and_the_custody() {
     let Some(app) = test_app().await else { return };
@@ -10138,8 +9707,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_cabinet_copies_and_the_c
     let artifacts = seed_complete_lead_onboarding(&app, lead_id).await;
     declare_mother_as_payer_and_sign(&app, lead_id, artifacts.order_id).await;
     let patient_id = convert_ready_lead(&app, lead_id).await;
-    // As the parents left them in the cabinet: uploads not accepted one by
-    // one, ID data typed by the parents (no staff entry), no signature.
     sqlx::query(
         "UPDATE lead_portal_uploads SET reviewed_at = NULL, reviewed_by = NULL
          WHERE lead_id = $1 AND kind = 'representative_identity'",
@@ -10165,7 +9732,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_cabinet_copies_and_the_c
     .execute(pool)
     .await
     .unwrap();
-    // The patient file holds no custody; the first request said «both parents».
     sqlx::query("UPDATE patients SET custody = NULL WHERE id = $1")
         .bind(patient_id)
         .execute(pool)
@@ -10207,9 +9773,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_cabinet_copies_and_the_c
             .unwrap();
     assert_eq!(custody.as_deref(), Some("joint"));
 
-    // QA final-A F3: who pays and the payment route come along; the paying
-    // mother is named by her relation. The invoice recipient too, when the
-    // first request recorded one.
     let earlier: (String, Option<String>) = sqlx::query_as(
         "SELECT payer_kind, payment_method FROM lead_payer_declarations WHERE lead_id = $1",
     )
@@ -10269,7 +9832,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_cabinet_copies_and_the_c
         assert_eq!(copies.len(), 1, "{person}");
         assert_eq!(copies[0]["from_earlier_request"], true, "{person}");
     }
-    // Nothing of the parents' copies is asked again.
     let (status, lead) =
         json_request(&app, "GET", &format!("/api/v1/leads/{repeat}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{lead}");
@@ -10286,15 +9848,6 @@ async fn a_minors_repeat_request_takes_over_the_parents_cabinet_copies_and_the_c
     );
 }
 
-/// Owner decision 2026-10-19: the parent(s) with custody are the minor's
-/// contracting party. Conversion stores the custody and their relations on
-/// the patient, so a parent without custody is no Auftraggeber; without a
-/// marked emergency contact the first contracting parent becomes it, on the
-/// relation and on the card (owner decision 2026-11-13); the paying parent is
-/// the default payer also when linked to a patient record of her own. The
-/// father, who never had a login on the child's request, is linked to the
-/// child when his own request is converted (same e-mail, his patronymic on
-/// one side only, the same birth date).
 #[tokio::test]
 async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() {
     let Some(app) = test_app().await else { return };
@@ -10304,7 +9857,6 @@ async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() 
     let lead_id = seed_minor_lead_with_parents(&app, &lead_email, anna, ben, None).await;
     let artifacts = seed_complete_lead_onboarding(&app, lead_id).await;
     declare_mother_as_payer_and_sign(&app, lead_id, artifacts.order_id).await;
-    // The mother is a patient herself; the contact points to her record.
     let anna_patient: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients(patient_id,first_name,last_name,birth_date,gender,email,created_by)
            VALUES($1,'Anna','Muster',DATE '1985-03-02','female','anna.muster@example.com',$2)
@@ -10326,7 +9878,6 @@ async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() 
     .execute(pool)
     .await
     .unwrap();
-    // The mother alone has custody: the father stays a relation only.
     sqlx::query("UPDATE lead_gwg_declarations SET custody='sole_parent' WHERE lead_id=$1")
         .bind(lead_id)
         .execute(pool)
@@ -10366,7 +9917,6 @@ async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() 
     .await
     .unwrap();
     assert_eq!(audits, 1);
-    // The card names her too (QA 2026-11-13, D-04: «Не указано»), audited.
     let (emergency_name, emergency_relation): (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT emergency_contact_name, emergency_contact_relation FROM patients WHERE id=$1",
     )
@@ -10419,7 +9969,6 @@ async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() 
         vec![anna_relation],
         "the father without custody is no contracting party"
     );
-    // An explicit choice on an order or contract still names whom it names.
     let named = gmed_server::services::contracting_party::load_representatives(
         &mut conn,
         child,
@@ -10432,8 +9981,6 @@ async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() 
     assert_eq!(named[0].relation_id, ben_relation);
     drop(conn);
 
-    // The father's own request, converted later: his record is linked to
-    // the child's relation by itself.
     let father_lead: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (
                 first_name, last_name, email, phone, country, primary_language,
@@ -10484,7 +10031,6 @@ async fn converting_a_minor_stores_the_custodial_parents_as_contracting_party() 
     .await
     .unwrap();
     assert_eq!(audits, 1);
-    // The mother's relation, linked before, is untouched.
     let anna_linked: Option<Uuid> =
         sqlx::query_scalar("SELECT related_patient_id FROM patient_relations WHERE id=$1")
             .bind(anna_relation)
@@ -10561,7 +10107,6 @@ async fn minor_conversion_explicitly_links_both_guardians_and_never_the_child_lo
             .await
             .unwrap();
     assert_eq!(child_links, 0);
-    // A matching email must not implicitly grant access to a historical child login.
     sqlx::query("UPDATE patients SET email=(SELECT email FROM users WHERE id=$2) WHERE id=$1")
         .bind(patient)
         .bind(child)
@@ -10868,18 +10413,11 @@ async fn guardian_candidates_include_adult_leads_without_creating_patients_or_ac
     assert_eq!(links, 0, "Looking up a parent must never grant access");
 }
 
-/// DEV 2026-10-26 (father P-20261025-0019 picked for a new child's lead):
-/// the dialog filled the name and contacts, but the GwG block stayed empty.
-/// A candidate carries the person-level data the system holds — address
-/// parts with an ISO country, citizenships, birth data from the patient's
-/// own lead declaration and the card's identity document — and a role
-/// without `patients.view` gets none of it.
 #[tokio::test]
 async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
     let Some(app) = test_app().await else { return };
     let pool = &app.suite.pool;
     let tag = Uuid::new_v4().simple().to_string();
-    // The father's own lead, converted: its GwG statements hold the birth data.
     let source: Uuid = sqlx::query_scalar("INSERT INTO leads(first_name,last_name,email,date_of_birth,qualification_status,created_by) VALUES('Adolf',$1,$2,'1980-01-01','new',$3) RETURNING id")
         .bind(&tag).bind(format!("adolf-{tag}@example.test")).bind(app.patient_manager_id)
         .fetch_one(pool).await.unwrap();
@@ -10899,7 +10437,6 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
     .execute(pool)
     .await
     .unwrap();
-    // An adult who is still a lead, with her own statements.
     let mother: Uuid = sqlx::query_scalar("INSERT INTO leads(first_name,last_name,email,date_of_birth,qualification_status,street_address,zip_code,city,country,citizenships,created_by) VALUES('Olena',$1,$2,'1985-05-01','new','Testweg 1','10115','Berlin','DE','{UA,DE}',$3) RETURNING id")
         .bind(&tag).bind(format!("olena-{tag}@example.test")).bind(app.patient_manager_id)
         .fetch_one(pool).await.unwrap();
@@ -10907,9 +10444,6 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
         .bind(mother).execute(pool).await.unwrap();
 
     let path = format!("/api/v1/leads/guardian-candidates?search={tag}");
-    // QA 2026-12-08 (T6-01): a manager who may not open the patient gets the
-    // name and number only, like Sales, and does not find the patient by
-    // e-mail; the CEO reads and finds everything.
     let by_mail = format!("/api/v1/leads/guardian-candidates?search=adolf-{tag}");
     let (status, foreign) = json_request(
         &app,
@@ -10941,7 +10475,6 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
             "{key}: {hidden}"
         );
     }
-    // The referring-patient picker follows the same rule.
     let referrers = format!("/api/v1/leads/referrer-patients?search={tag}");
     let referrer = |rows: &Value| {
         rows.as_array()
@@ -11023,7 +10556,6 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
     assert_eq!(father["street"], "Testova 13");
     assert_eq!(father["zip"], "29000");
     assert_eq!(father["city"], "Lwiw");
-    // The card's free-text "Ukraine" becomes the code the country select takes.
     assert_eq!(father["country"], "UA");
     assert_eq!(father["citizenships"], json!(["UA"]));
     assert_eq!(father["birth_place"], "Lwiw");
@@ -11042,10 +10574,8 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
     assert_eq!(lead["citizenships"], json!(["UA", "DE"]));
     assert_eq!(lead["birth_place"], "Kyiv");
     assert_eq!(lead["birth_country"], "UA");
-    // No link carries a lead's document to the child's request.
     assert!(lead["id_document_number"].is_null(), "{lead}");
 
-    // Sales: the patient's name and number only.
     let (status, masked) = json_request(&app, "GET", &path, &app.auth_header("sales"), None).await;
     assert_eq!(status, StatusCode::OK, "{masked}");
     let father = masked
@@ -11074,10 +10604,6 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
     assert_eq!(father["citizenships"], json!([]));
 }
 
-/// Owner decision 2026-10-19: minors converted before the conversion stored
-/// the contracting party get it from the backfill — custody and rep1/rep2
-/// relations from the converted lead, audited; a second run changes nothing
-/// and nothing stored is ever overwritten.
 #[tokio::test]
 async fn backfill_stores_the_contracting_party_of_an_old_converted_minor_once() {
     let Some(app) = test_app().await else { return };
@@ -11095,7 +10621,6 @@ async fn backfill_stores_the_contracting_party_of_an_old_converted_minor_once() 
             .await
             .unwrap();
     assert_eq!(expected.len(), 2, "joint custody: both parents");
-    // As converted before 2026-10-19: nothing stored on the patient.
     sqlx::query("UPDATE patients SET contracting_relation_ids='{}', custody=NULL WHERE id=$1")
         .bind(child)
         .execute(pool)
@@ -11126,7 +10651,6 @@ async fn backfill_stores_the_contracting_party_of_an_old_converted_minor_once() 
     assert_eq!(audit[0]["lead_id"], lead_id.to_string());
     assert_eq!(audit[0]["custody"], "joint");
 
-    // A second run changes nothing.
     let again = gmed_server::services::contracting_party_backfill::run(pool)
         .await
         .unwrap();
@@ -11147,8 +10671,6 @@ async fn backfill_stores_the_contracting_party_of_an_old_converted_minor_once() 
     .unwrap();
     assert_eq!(audits, 1);
 
-    // An ambiguous mapping (two relations named like the father) is skipped
-    // and keeps the fallback.
     sqlx::query("UPDATE patients SET contracting_relation_ids='{}', custody=NULL WHERE id=$1")
         .bind(child)
         .execute(pool)
@@ -11174,11 +10696,6 @@ async fn backfill_stores_the_contracting_party_of_an_old_converted_minor_once() 
     assert_eq!((custody, stored), (None, Vec::new()));
 }
 
-/// Owner 2026-11-13 («OCR everywhere»): the cabinet has a parent's copy read
-/// also when a repeat request takes it over from the earlier request
-/// (referenced, not uploaded again). Only the copies the request references
-/// are reachable: the father's expired copy, which the repeat request does
-/// not take over, and any copy through another request stay 404.
 #[tokio::test]
 async fn the_cabinet_reads_a_parents_identity_copy_taken_over_by_a_repeat_request() {
     let Some(app) = test_app().await else { return };
@@ -11210,8 +10727,6 @@ async fn the_cabinet_reads_a_parents_identity_copy_taken_over_by_a_repeat_reques
     .unwrap();
     let anna_document = representative_identity_copy(pool, lead_id, anna).await;
     let ben_document = representative_identity_copy(pool, lead_id, ben).await;
-    // The conversion fixture's copies are metadata only; the recognition
-    // reads the stored file, so both get one (a 404 then means «not listed»).
     store_synthetic_file(pool, anna_document).await;
     store_synthetic_file(pool, ben_document).await;
 
@@ -11231,8 +10746,6 @@ async fn the_cabinet_reads_a_parents_identity_copy_taken_over_by_a_repeat_reques
     assert!(status.is_success(), "{created}");
     let repeat = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
 
-    // Staff filling in the client's form have the mother's taken-over copy
-    // read. The test file has no zone, and a host may lack the OCR tools.
     let before = audit_count_of(pool, "identity_document_recognized", anna_document).await;
     let (status, body) = cabinet_recognition(&app, &pm, repeat, anna_document).await;
     let read_nothing = status == StatusCode::OK && body == json!({ "status": "not_found" });
@@ -11249,13 +10762,10 @@ async fn the_cabinet_reads_a_parents_identity_copy_taken_over_by_a_repeat_reques
         before + i64::from(read_nothing)
     );
 
-    // The father's expired copy is not taken over: not reachable.
     let (status, body) = cabinet_recognition(&app, &pm, repeat, ben_document).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    // The converted earlier request is no cabinet request any more.
     let (status, body) = cabinet_recognition(&app, &pm, lead_id, anna_document).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    // Another open request does not reach the copy.
     let other_email = format!("ocr-other-{}@example.com", Uuid::new_v4().simple());
     let other =
         seed_minor_lead_with_parents(&app, &other_email, Uuid::new_v4(), Uuid::new_v4(), None)
@@ -11286,7 +10796,6 @@ async fn representative_identity_copy(pool: &PgPool, lead_id: Uuid, person: Uuid
     .unwrap()
 }
 
-/// Gives a metadata-only document row a stored synthetic file.
 async fn store_synthetic_file(pool: &PgPool, document_id: Uuid) {
     let storage_key = format!("{document_id}_synthetic-parent.pdf");
     std::fs::create_dir_all("uploads/documents").unwrap();
@@ -11312,8 +10821,6 @@ async fn audit_count_of(pool: &PgPool, action: &str, entity_id: Uuid) -> i64 {
         .unwrap()
 }
 
-/// Sales sees why a lead failed as a code only: staff's own words (the
-/// failure note, a free-text reason) may name a diagnosis.
 #[tokio::test]
 async fn sales_sees_the_failure_reason_code_not_staff_words() {
     let Some(app) = test_app().await else { return };
@@ -11361,7 +10868,6 @@ async fn sales_sees_the_failure_reason_code_not_staff_words() {
     let (status, list) = json_request(&app, "GET", "/api/v1/leads", &sales, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert!(!list.to_string().contains("Diabetes"), "{list}");
-    // Medical access reads staff's words.
     let (_, lead) = json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(
         lead["failed_outcome"]["reason"], "Diabetes, Behandlung zu teuer",
@@ -11369,8 +10875,6 @@ async fn sales_sees_the_failure_reason_code_not_staff_words() {
     );
 }
 
-/// The CEO Assistant reads the lead fully (RBAC matrix: CEO, CEO Assistant
-/// and PM), not the concierge's service grid.
 #[tokio::test]
 async fn ceo_assistant_reads_the_full_lead_not_the_service_grid() {
     let Some(app) = test_app().await else { return };
@@ -11420,9 +10924,6 @@ async fn ceo_assistant_reads_the_full_lead_not_the_service_grid() {
     assert!(grid["date_of_birth"].is_null(), "{grid}");
 }
 
-/// The audit row and the realtime event of a staff lead update name the
-/// changed identity fields; the values stay out of the append-only log and out
-/// of the event the concierge receives.
 #[tokio::test]
 async fn lead_update_audit_names_identity_fields_without_values() {
     let Some(app) = test_app().await else { return };
@@ -11491,9 +10992,6 @@ async fn lead_update_audit_names_identity_fields_without_values() {
     }
 }
 
-/// QA 2026-10-25: the patient card said "Медицинское согласие: Нет" although
-/// the consent was given in the cabinet. The conversion writes the consent
-/// as the readiness counts it: the wizard's record or the cabinet's.
 #[tokio::test]
 async fn cabinet_consents_reach_the_patient_card_at_conversion() {
     let Some(app) = test_app().await else { return };
@@ -11536,7 +11034,6 @@ async fn cabinet_consents_reach_the_patient_card_at_conversion() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{updated}");
-    // The consents were given in the cabinet, not ticked by staff.
     let portal_user = seed_user(pool, &format!("cabinet-consent-{tag}"), "patient").await;
     sqlx::query("UPDATE leads SET portal_user_id = $2 WHERE id = $1")
         .bind(lead_id)
@@ -11544,8 +11041,6 @@ async fn cabinet_consents_reach_the_patient_card_at_conversion() {
         .execute(pool)
         .await
         .unwrap();
-    // The inquiry consent staff recorded in the client's form, given in
-    // person (owner 2026-10-30): the card names that way, not «на бумаге».
     for (consent_type, context) in [
         (
             "lead_inquiry_processing",
@@ -11579,7 +11074,6 @@ async fn cabinet_consents_reach_the_patient_card_at_conversion() {
     .await;
     assert_eq!(status, StatusCode::OK, "{qualified}");
     seed_complete_lead_onboarding(&app, lead_id).await;
-    // The seed ticks the staff toggles; this card has the cabinet's consents only.
     sqlx::query(
         "UPDATE leads SET consent_healthcare = false, consent_privacy_practices = false WHERE id = $1",
     )
@@ -11639,7 +11133,6 @@ async fn cabinet_consents_reach_the_patient_card_at_conversion() {
         json!({"via": "cabinet"}),
         "{intake_profile}"
     );
-    // The patient card reads the same profile.
     let (status, patient) = json_request(
         &app,
         "GET",
@@ -11659,9 +11152,6 @@ async fn cabinet_consents_reach_the_patient_card_at_conversion() {
     );
 }
 
-/// QA 2026-10-25: a parent renamed by staff kept the old name on the
-/// parent's login; and a parent's name with digits ("Kindermann-H1") was
-/// saved although the cabinet refuses it, so the mother could not edit it.
 #[tokio::test]
 async fn renaming_a_parent_in_the_wizard_renames_the_parents_login_and_follows_the_passport_rule() {
     let Some(app) = test_app().await else { return };
@@ -11670,8 +11160,6 @@ async fn renaming_a_parent_in_the_wizard_renames_the_parents_login_and_follows_t
     let (anna, ben) = (Uuid::new_v4(), Uuid::new_v4());
     let lead_email = format!("mia-rename-{}@example.com", Uuid::new_v4().simple());
     let lead_id = seed_minor_lead_with_parents(&app, &lead_email, anna, ben, None).await;
-    // Anna's login was issued for her contact; Ben's login carries a name of
-    // its own (a patient account of his), so it is not renamed.
     let mut logins = Vec::new();
     for (contact, email, name) in [
         (anna, "anna.rename@example.com", "Anna Muster"),
@@ -11699,7 +11187,6 @@ async fn renaming_a_parent_in_the_wizard_renames_the_parents_login_and_follows_t
         ])
     };
 
-    // A parent's name is spelled as in the passport (the cabinet's rule).
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -11721,7 +11208,6 @@ async fn renaming_a_parent_in_the_wizard_renames_the_parents_login_and_follows_t
         .unwrap();
     assert_eq!(stored[0]["name"], "Anna Muster", "{stored}");
 
-    // A rename reaches the login issued for the contact; the other login stays.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -11740,8 +11226,6 @@ async fn renaming_a_parent_in_the_wizard_renames_the_parents_login_and_follows_t
     .unwrap();
     assert_eq!(names, vec!["Anna Mustermann", "Benjamin Muster"]);
 
-    // The representative details route takes the name parts too, as the
-    // identity scan gives them (owner 2026-11-10): the login follows.
     let (status, details) = json_request(
         &app,
         "PUT",
@@ -11762,10 +11246,6 @@ async fn renaming_a_parent_in_the_wizard_renames_the_parents_login_and_follows_t
     assert_eq!(anna_login, "Anna Musterfrau");
 }
 
-/// Owner 2026-11-04 (QA D-5): the guardian of two siblings is picked on the
-/// second child's lead from the first child's lead, with the person data and
-/// the identity document that lead holds; a child on such a lead is not a
-/// candidate, and the same person on two leads comes once.
 #[tokio::test]
 async fn guardian_candidates_include_representatives_of_other_leads() {
     let Some(app) = test_app().await else { return };
@@ -11813,7 +11293,6 @@ async fn guardian_candidates_include_representatives_of_other_leads() {
     assert_eq!(karin["citizenships"], json!(["DE"]), "{karin}");
     assert_eq!(karin["id_document_number"], "L01X00T47", "{karin}");
     assert_eq!(karin["id_issued_on"], "2021-03-04", "{karin}");
-    // The lead the dialog is open on does not offer its own guardian.
     let (_, own) = json_request(
         &app,
         "GET",
@@ -11834,11 +11313,6 @@ async fn guardian_candidates_include_representatives_of_other_leads() {
     assert_eq!(others, 1, "the other lead's guardian stays: {own}");
 }
 
-/// Owner 2026-11-18, main-session check of qa-fix-108: the lead wizard sends
-/// the positions of a first-time lead as `bindings.service_lines`. A line with
-/// a discount prints the tariff with the discount and the discounted amount,
-/// computed by the server from the price, quantity and discount it sends, not
-/// from the client's money strings. Einzelauftrag and Kostenvoranschlag alike.
 #[tokio::test]
 async fn wizard_service_lines_print_the_discount_on_the_order_documents() {
     let Some(app) = test_app().await else { return };
@@ -11849,8 +11323,6 @@ async fn wizard_service_lines_print_the_discount_on_the_order_documents() {
         json!({
             "description": "Beratungsleistungen",
             "quantity": "2",
-            // What the wizard prints without a discount; the server replaces
-            // both for a discounted line.
             "fee": "180,00 € / Einheit",
             "line_total": "360,00 €",
             "unit_price": 180,
@@ -11860,7 +11332,6 @@ async fn wizard_service_lines_print_the_discount_on_the_order_documents() {
             "is_cost_passthrough": false,
         })
     };
-    // A discount the server cannot price is refused.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -11905,11 +11376,9 @@ async fn wizard_service_lines_print_the_discount_on_the_order_documents() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        // 2 × 180,00 less 10 %: 162,00 € per unit, 324,00 € net, 61,56 € VAT.
         assert!(text.contains("Rabatt 10 %"), "{template}: {text}");
         assert!(text.contains("162,00"), "{template}: {text}");
         assert!(!text.contains("360,00"), "{template}: {text}");
-        // The Einzelauftrag lists the fee only; the estimate the amounts.
         if template == "order_cost_estimate" {
             assert!(text.contains("324,00"), "{template}: {text}");
             assert!(text.contains("61,56"), "{template}: {text}");

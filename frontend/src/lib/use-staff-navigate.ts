@@ -8,11 +8,6 @@ import {
   staffHrefIfAllowed,
 } from "@/lib/staff-route-access";
 
-/**
- * App-shell-safe in-app navigation:
- * staff uses {@link canAccessStaffRoute}, patient uses the shared portal whitelist;
- * denied → `/`.
- */
 export function useStaffNavigate() {
   const navigate = useNavigate();
   const { user } = useAuth();

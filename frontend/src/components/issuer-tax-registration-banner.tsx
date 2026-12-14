@@ -1,10 +1,3 @@
-/**
- * Warns while GMED's own Steuernummer / USt-IdNr. is missing: invoices are
- * not released without it (§ 14 Abs. 4 Nr. 2 UStG, server code
- * `issuer_tax_registration_missing`). Shown on the billing pages and in the
- * system settings; renders nothing once a tax registration is set.
- */
-
 import { useEffect, useState } from "react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -38,7 +31,6 @@ export function issuerTaxRegistrationText(lang: string) {
   return lang === "de" ? copy.de : copy.ru;
 }
 
-/** `true`/`false` once loaded; `null` while loading or when it cannot be read. */
 export function useIssuerTaxRegistration(refreshKey: unknown = null): boolean | null {
   const [configured, setConfigured] = useState<boolean | null>(null);
   useEffect(() => {
@@ -46,7 +38,6 @@ export function useIssuerTaxRegistration(refreshKey: unknown = null): boolean | 
     apiFetch<{ configured?: unknown } | null>(ISSUER_TAX_REGISTRATION_PATH, { forceFresh: true })
       .then((result) => {
         if (!active) return;
-        // Anything but a clear answer shows no warning.
         setConfigured(typeof result?.configured === "boolean" ? result.configured : null);
       })
       .catch(() => {
@@ -63,7 +54,6 @@ export function IssuerTaxRegistrationBanner({
   onSettingsPage = false,
   refreshKey = null,
 }: {
-  /** On the settings page itself: point to the fields instead of linking. */
   onSettingsPage?: boolean;
   refreshKey?: unknown;
 }) {

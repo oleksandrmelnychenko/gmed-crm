@@ -1,16 +1,3 @@
-/**
- * App-styled file picker instead of the bare native control.
- *
- * A visible `<input type="file">` shows the browser's own button and status texts in the browser's
- * language ("Вибрати файл", "Keine ausgewählt"), not in the app's. This picker keeps the real file
- * input in the DOM — visually hidden but focusable, so the label of the surrounding field still
- * names it, keyboard users reach it with Tab and open it with Enter or Space, and tests keep calling
- * `setInputFiles` on it — and draws an app button (a `<label>` for the input, so a click opens the
- * file chooser natively) and the chosen file's name in the app language.
- *
- * Inside a read-only scope it renders disabled like `Input`.
- */
-
 import { Upload } from "lucide-react";
 import * as React from "react";
 
@@ -23,11 +10,9 @@ export type FilePickerTexts = {
   choose: string;
   chooseMultiple: string;
   none: string;
-  /** With `{count}`. */
   count: string;
 };
 
-/** What the picker says next to its button: the chosen file's name, a count, or "none". */
 export function filePickerSummary(files: readonly File[], texts: FilePickerTexts): string {
   if (files.length === 0) return texts.none;
   if (files.length === 1) return files[0].name;
@@ -47,20 +32,11 @@ export type FilePickerProps = Omit<
 > &
   ReadOnlyExemptProps & {
     ref?: React.Ref<HTMLInputElement>;
-    /**
-     * The files to show as chosen when the page keeps them in its state (and resets them after an
-     * upload). Without it the picker shows what was chosen last.
-     */
     selected?: readonly File[] | File | null;
-    /** `false` for pickers that upload at once and reset: only the button is shown. */
     showSelection?: boolean;
-    /** Text of the button; default "Datei auswählen" / "Выбрать файл" (plural with `multiple`). */
     buttonLabel?: string;
-    /** Text while nothing is chosen; default "Keine Datei ausgewählt" / "Файл не выбран". */
     emptyLabel?: string;
-    /** Classes of the wrapper. */
     className?: string;
-    /** Classes of the button. */
     buttonClassName?: string;
   };
 

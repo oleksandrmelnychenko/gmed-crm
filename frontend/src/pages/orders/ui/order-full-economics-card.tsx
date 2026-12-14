@@ -127,8 +127,6 @@ export function OrderFullEconomicsCard({
             </dl>
 
             {(() => {
-              // Billed basket items beside planned services are not in the
-              // order total (QA 2026-12-08, T1-27).
               const notYetBilled = orderNotYetBilledGross(
                 orderDetail.total_estimated,
                 orderEconomics.actual.billed_to_patient_gross,

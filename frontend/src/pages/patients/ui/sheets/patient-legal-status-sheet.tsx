@@ -29,8 +29,6 @@ import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
 const legalNotesTextareaClassName = cn(textareaClass, "min-h-[80px]");
 
-// DSGVO consent and the confidentiality release are not toggled here: they
-// follow signed documents only (owner decision 2026-10-12).
 type ChecklistKey =
   | "identityVerified"
   | "documentPackComplete"
@@ -56,9 +54,7 @@ export function PatientLegalStatusSheet({
 }: {
   patientId: string;
   initial: PatientLegalStatus;
-  /** The signed documents behind DSGVO consent and the confidentiality release. */
   evidence?: PatientLegalStatusEvidence;
-  /** Why "compliance completed" is off after a revocation (`complianceRevocationNote`). */
   complianceNote?: ComplianceRevocationNote | null;
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -218,8 +214,6 @@ function PatientLegalStatusSheetContent({
           })}
           {checklist.map((item) => {
             const active = form[item.key];
-            // "Compliance completed" waits for a consent signed after the
-            // revocation (QA 2026-10-12 B2-13); the server refuses it too.
             const note = item.key === "complianceCompleted" ? complianceNote : null;
             const blocked = note?.state === "blocked" && !active;
             return (

@@ -1,6 +1,3 @@
-//! Self-service account endpoints for every authenticated user (staff and
-//! patients): own password, own profile. Sessions stay on `/auth/sessions`.
-
 use axum::{
     Json, Router,
     extract::{Extension, State},
@@ -161,7 +158,6 @@ async fn save_appearance(
             "Invalid appearance preferences",
         );
     }
-    // When importing a browser's legacy preferences, preserve any existing server choice.
     match sqlx::query_scalar::<_, serde_json::Value>(
         "UPDATE users SET appearance_preferences = CASE WHEN $3 THEN COALESCE(appearance_preferences, $2) ELSE $2 END
          WHERE id = $1 AND is_active RETURNING appearance_preferences",
@@ -173,9 +169,6 @@ async fn save_appearance(
 
 pub const PROFILE_NAME_MAX: usize = 200;
 pub const PROFILE_PHONE_MAX: usize = 40;
-/// The staff console speaks RU and DE; the patient/lead portals and e-mails
-/// also support EN and ES. Ukrainian is no choice any more (owner 2026-12-09,
-/// QA T9-15); a `uk` stored before stays and reads as no language.
 pub const SUPPORTED_LANGUAGES: &[&str] = &["ru", "de", "en", "es"];
 
 #[derive(Deserialize)]
@@ -191,7 +184,6 @@ struct UpdateProfileRequest {
     preferred_language: Option<String>,
 }
 
-/// Normalised profile input, ready to store.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ProfileInput {
     pub name: Option<String>,
@@ -199,8 +191,6 @@ pub struct ProfileInput {
     pub preferred_language: Option<Option<String>>,
 }
 
-/// Validate the profile body. `None` fields are left untouched; an empty phone
-/// or language clears the column.
 pub fn validate_profile(
     name: Option<&str>,
     phone: Option<&str>,
@@ -303,7 +293,6 @@ async fn change_own_password(
             .await
             .unwrap_or(false)
     } else {
-        // Legacy pgcrypto hashes from before the Argon2 migration.
         sqlx::query_scalar::<_, bool>("SELECT ($1::text = crypt($2::text, $1::text))")
             .bind(&stored_hash)
             .bind(&body.current_password)
@@ -492,7 +481,6 @@ async fn update_own_profile(
         Err(()) => return internal(),
     };
 
-    // `$n_set` flags distinguish "leave as is" from "clear".
     let result = sqlx::query(
         r#"UPDATE users
            SET name = CASE WHEN $2 THEN $3 ELSE name END,
@@ -650,7 +638,6 @@ mod tests {
                 Some(Some(code.trim().to_ascii_lowercase()))
             );
         }
-        // Owner 2026-12-09, QA T9-15: no Ukrainian anywhere.
         for code in ["uk", " UK ", "ua"] {
             assert!(validate_profile(None, None, Some(code)).is_err(), "{code}");
         }

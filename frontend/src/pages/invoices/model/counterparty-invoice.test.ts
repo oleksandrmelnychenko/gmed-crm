@@ -106,7 +106,6 @@ describe("counterparty outgoing invoices model", () => {
       payer_buyer_reference: "04011000-12345-67",
     });
 
-    // Clearing B2B fields sends explicit nulls when includeCounterpartyFields is true.
     expect(
       payerFormToPayload(
         { ...form, vatId: "", taxNumber: "", buyerReference: "" },
@@ -216,7 +215,6 @@ describe("counterparty outgoing invoices model", () => {
       ],
     };
     expect(counterpartyInvoiceFormProblem(form, "de")).toBeNull();
-    // QA 2026-12-08 T5-27: a 0,00 invoice is no invoice; a free position beside a priced one is.
     const zero = { ...form, lines: [{ ...form.lines[0], unitPriceNet: "0" }] };
     expect(counterpartyInvoiceFormProblem(zero, "ru")).toBe("Сумма счёта должна быть больше нуля.");
     expect(counterpartyInvoiceFormProblem({ ...form, lines: [...form.lines, { ...zero.lines[0], key: "l1" }] }, "de")).toBeNull();
@@ -229,7 +227,6 @@ describe("counterparty outgoing invoices model", () => {
       payer_patient_id: null,
       entity_type: "provider",
       entity_id: "prov-123",
-      // The explicit address replaces the record's one, supplement included.
       payer_address_supplement: "Campus Mitte, Verwaltung",
       payer_address_street: "Charitéplatz 1",
       payer_vat_id: "DE111222333",
@@ -299,7 +296,6 @@ describe("counterparty outgoing invoices model", () => {
       country: "DE",
       vatId: "",
       taxNumber: "",
-      // What was typed for the invoice itself stays.
       buyerReference: "PO-2026-001",
       notes: "Kooperation",
     });
@@ -325,7 +321,6 @@ describe("counterparty outgoing invoices model", () => {
     expect(counterpartyRecipientSummary(form, "ru").address).toBe("Haus 2 · Neuer Wall 1 · 20095 Hamburg · Германия");
   });
 
-  // QA 2026-12-08 T5-14: a clinic stored with "Germany" filled the ISO field with the name.
   it("takes the country of a record as its ISO code", () => {
     expect(applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), { ...clinicRecord, address_country: "Germany" }).country).toBe("DE");
     expect(applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), { ...clinicRecord, address_country: "Schweiz" }).country).toBe("CH");
@@ -340,7 +335,6 @@ describe("counterparty outgoing invoices model", () => {
       address_street: null,
     });
     expect(counterpartyRecipientAddressIncomplete(noStreet)).toBe(true);
-    // A record without a country leaves it empty instead of assuming one.
     const noCountry = applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), {
       ...clinicRecord,
       address_country: null,
@@ -348,11 +342,9 @@ describe("counterparty outgoing invoices model", () => {
     expect(counterpartyRecipientAddressIncomplete(noCountry)).toBe(true);
   });
 
-  // QA 2026-12-08 T5-26: «Отмена» closed a filled dialog without asking.
   it("asks before closing once something was chosen or typed", () => {
     const blank = blankCounterpartyInvoiceForm();
     expect(counterpartyFormDirty(blank)).toBe(false);
-    // The standard VAT profile set on open is no entry of its own.
     expect(counterpartyFormDirty({ ...blank, lines: [{ ...blank.lines[0], taxProfileId: "tp-19" }] })).toBe(false);
     expect(counterpartyFormDirty(applyDirectoryRecordToForm(blank, clinicRecord))).toBe(true);
     expect(counterpartyFormDirty({ ...blank, contactName: "Partner GmbH" })).toBe(true);

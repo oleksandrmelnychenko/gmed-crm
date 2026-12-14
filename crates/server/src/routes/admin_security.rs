@@ -68,8 +68,6 @@ async fn add_ip(
         return e;
     }
 
-    // Only an IP address or a network is stored: any other text broke the
-    // login check once the allow-list was on (QA 2026-11-12 E-4).
     let cidr = body.cidr.trim();
     if parse_ip_network(cidr).is_none() {
         return (
@@ -436,7 +434,6 @@ async fn system_health(
             .await
             .unwrap_or(0);
 
-    // One definition with the settings tab and the IT admin dashboard.
     let active_sessions = super::admin_settings::count_active_sessions(
         &state.db,
         super::users::can_see_portal_accounts(&auth),
@@ -517,16 +514,10 @@ async fn system_health(
     .into_response()
 }
 
-/// A parser lease (`PARSER_LEASE_SECONDS`, 1200 s in the release stack):
-/// processing longer than this means the worker stopped without a result.
 const CLINICAL_IMPORT_STALE_PROCESSING_SECONDS: i64 = 1200;
-/// The apply stage is a few browser requests; an hour means it stopped.
 const CLINICAL_IMPORT_STALE_APPLYING_SECONDS: i64 = 3600;
-/// Queued this long without a claim: the parser service is not running.
 const CLINICAL_IMPORT_QUEUE_ATTENTION_SECONDS: i64 = 300;
 
-/// Queue health of the clinical document parser (owner decision 2026-09-28,
-/// Q10): stuck and failed counts and the age of the oldest queued job.
 async fn load_clinical_import_health(state: &AppState) -> serde_json::Value {
     let row = sqlx::query(
         r#"SELECT
@@ -750,8 +741,6 @@ async fn login_geo_history(
         return e;
     }
 
-    // Sign-ins of patient and lead portal logins are patient data: only a
-    // role that sees patients lists them (QA E-05).
     match sqlx::query(
         r#"SELECT tf.id, tf.user_id, u.name AS user_name, u.email AS user_email,
                   tf.ip_address, tf.user_agent, tf.geo_data,
@@ -848,9 +837,6 @@ async fn audit_analytics(
         }
     };
 
-    // Without full access (the IT admin) the lists below follow the activity
-    // log: patient and lead logins stay anonymous and business payloads stay
-    // redacted (QA E-45, E2-01).
     let full_access = auth.role.has_full_access();
     let recent_events = match sqlx::query(
         r#"SELECT al.id, al.user_id, al.action, al.entity_type, al.entity_id, al.context,
@@ -886,8 +872,6 @@ async fn audit_analytics(
                     .try_get::<Option<String>, _>("user_role")
                     .unwrap_or_default();
                 let target_is_portal = row.try_get::<bool, _>("target_is_portal").unwrap_or(false);
-                // Patient and lead logins stay anonymous and non-technical
-                // contexts stay redacted without full access (QA E-45).
                 let actor_hidden = !full_access && user_role.as_deref() == Some("patient");
                 let raw_context = row
                     .try_get::<Option<serde_json::Value>, _>("context")
@@ -908,12 +892,6 @@ async fn audit_analytics(
                     Some(raw_context),
                 )
                 .unwrap_or_else(|| serde_json::json!({}));
-                // The record a portal login touched is its own account or
-                // file: hidden together with the actor.
-                // A business record (patient, document, conversation) is
-                // named by no id either: the IT admin has no patient access,
-                // and the redacted context already hides it (QA final-C S3-C4
-                // 2026-11-13).
                 let business_record = !super::admin_settings::TECHNICAL_AUDIT_ENTITY_TYPES
                     .contains(&entity_type.as_str());
                 let entity_id = if actor_hidden
@@ -923,8 +901,6 @@ async fn audit_analytics(
                 } else {
                     row.try_get::<Option<Uuid>, _>("entity_id").unwrap_or_default()
                 };
-                // `reason_code` is what the UI translates; `reason` stays the
-                // English fallback for older clients.
                 let (reason_code, reason) = if action == "refresh_token_theft" {
                     ("token_theft", "Refresh token theft detected")
                 } else if action == "login_blocked" {
@@ -976,8 +952,6 @@ async fn audit_analytics(
         }
     };
 
-    // Patient and lead logins reading their own files are one anonymous row
-    // for a reader without full access: no name, no account id (QA E2-01).
     let top_sensitive_readers = match sqlx::query(
         r#"SELECT CASE WHEN $1::bool OR u.role <> 'patient' THEN al.user_id END AS user_id,
                   CASE WHEN $1::bool OR u.role <> 'patient' THEN u.name END AS user_name,
@@ -1032,10 +1006,6 @@ async fn audit_analytics(
     .into_response()
 }
 
-/// The request behind a suspicious event: the matched route the audit
-/// middleware recorded, or — for sign-in events, which are written before a
-/// session exists and carry no route — the sign-in endpoint they come from
-/// (QA E2-06).
 fn suspicious_event_route(
     action: &str,
     context: &serde_json::Value,
@@ -1066,10 +1036,6 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
     (status, Json(serde_json::json!({ "error": status.canonical_reason().unwrap_or("error"), "message": message }))).into_response()
 }
 
-/// An IP allow-list entry as address and prefix length: "203.0.113.7"
-/// (a single address), "203.0.113.0/24" or "2001:db8::/32". `None` for any
-/// other text. Host bits under the prefix are allowed, as Postgres `inet`
-/// allows them.
 pub(crate) fn parse_ip_network(raw: &str) -> Option<(std::net::IpAddr, u8)> {
     let raw = raw.trim();
     let (address, prefix) = match raw.split_once('/') {
@@ -1094,8 +1060,6 @@ pub(crate) fn parse_ip_network(raw: &str) -> Option<(std::net::IpAddr, u8)> {
     Some((address, prefix))
 }
 
-/// Whether `ip` lies in the network (same address family only, as the
-/// Postgres `<<=` operator).
 pub(crate) fn ip_in_network(ip: std::net::IpAddr, network: (std::net::IpAddr, u8)) -> bool {
     use std::net::IpAddr;
     let (net, prefix) = network;

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { orderLineFormula } from "./order-line-formula";
 
-// Intl puts a no-break space before the euro sign.
 const plain = (value: { formula: string; total: string }) => ({
   formula: value.formula.replace(/\s/g, " "),
   total: value.total.replace(/\s/g, " "),
@@ -10,7 +9,6 @@ const plain = (value: { formula: string; total: string }) => ({
 
 describe("orderLineFormula (QA T1-10, T2-20)", () => {
   it("shows the discount, the net amount and the VAT before the gross amount", () => {
-    // Before: «3 × 95,00 € = 305,24 €».
     const line = {
       quantity: "3",
       unit_price: "95.00",

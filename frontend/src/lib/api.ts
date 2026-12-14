@@ -18,11 +18,7 @@ const CLIENT_API_ORIGIN =
 const API_PREFIX = "/api/v1";
 const AUTH_REFRESH_LOCK_NAME = "gmed-auth-refresh";
 export const AUTH_SESSION_EXPIRED_EVENT = "gmed:auth-session-expired";
-// Raised when the API answers 403 `password_change_required`: the session is
-// valid but confined to the password-change endpoints (see auth middleware).
 export const AUTH_PASSWORD_CHANGE_REQUIRED_EVENT = "gmed:auth-password-change-required";
-// Raised when the API answers 403 `totp_enrolment_required`: the role must use
-// a second factor and the session reaches only the two-factor setup.
 export const AUTH_TOTP_ENROLMENT_REQUIRED_EVENT = "gmed:auth-totp-enrolment-required";
 export const DEFAULT_API_TIMEOUT_MS = 20_000;
 
@@ -78,27 +74,15 @@ export function getAccessToken() {
   return getStoredAccessToken();
 }
 
-/**
- * Reads that only a signed-in session makes (the portal's and the topbar's
- * polling: `/me/*`, notices, messages, announcements). After the session
- * ended in this tab they are refused here instead of answering 401 one by
- * one (QA 2026-11-16 verify-D F3: 13 × 401 after «Выход»).
- */
 const SESSION_ONLY_PATH = /^\/(?:me|notifications|messages|announcements)(?:[/?]|$)/;
 let apiSessionEnded = false;
 
 let apiSessionUserId: string | null = null;
 
-/** The session ended (sign-out) or started again (sign-in, refreshed tokens). */
 export function markApiSessionEnded(ended: boolean) {
   apiSessionEnded = ended;
 }
 
-/**
- * The signed-in user the app shows (null when signed out): a new user (a
- * stored session, a sign-in in another tab) lifts the stop; the same user
- * re-rendering while the sign-out runs does not.
- */
 export function noteApiSessionUser(userId: string | null) {
   if (userId && userId !== apiSessionUserId) apiSessionEnded = false;
   apiSessionUserId = userId;
@@ -139,7 +123,6 @@ function parseJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
-/** The account (`sub`) an access token belongs to, without verifying it. */
 export function getAccessTokenSubject(token = getAccessToken()): string | null {
   if (!token) return null;
   const sub = parseJwtPayload(token)?.sub;
@@ -227,7 +210,6 @@ async function tryRefreshAccessToken(timeoutMs = DEFAULT_API_TIMEOUT_MS): Promis
           jsonCache.clear();
           return null;
         }
-        // Another tab finished refreshing while we waited for the exclusive Web Lock.
         if (currentAccessToken && currentAccessToken !== initialAccessToken) {
           return currentAccessToken;
         }
@@ -513,17 +495,12 @@ function abortErrorForSignal(signal: AbortSignal): unknown {
   return new DOMException("The operation was aborted.", "AbortError");
 }
 
-/**
- * Allows an individual caller to cancel waiting on a shared deduplicated GET
- * without aborting the underlying network request for other mounted callers.
- */
 function raceWithAbortSignal<T>(
   promise: Promise<T>,
   signal?: AbortSignal | null,
 ): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
-    // Prevent unhandled rejection if the shared promise fails later.
     promise.catch(() => {});
     return Promise.reject(abortErrorForSignal(signal));
   }
@@ -618,7 +595,7 @@ async function readApiErrorBody(res: Response): Promise<ApiErrorBody | null> {
       return parsed as ApiErrorBody;
     }
   } catch {
-    // Axum's JSON extractor returns validation failures as plain text.
+    void 0;
   }
   if (res.status === 422 && res.headers.get("content-type")?.startsWith("text/plain") && raw.trim()) {
     return { error: "invalid_request", message: raw.trim().slice(0, 1000) };
@@ -626,24 +603,17 @@ async function readApiErrorBody(res: Response): Promise<ApiErrorBody | null> {
   return null;
 }
 
-// Server codes that every screen shows the same way, in the user's language.
 const LOCALIZED_API_ERRORS: Record<string, string> = {
-  // A document out for electronic signature cannot get a new version or be archived.
   signature_pending: "api_signature_pending",
-  // Sanctions and blocked-country gate (crates/server/src/sanctions/gate.rs).
   sanctions_confirmed: "api_sanctions_confirmed",
   sanctions_review_pending: "api_sanctions_review_pending",
   blocked_country: "api_blocked_country",
-  // DSGVO register (crates/server/src/routes/admin_compliance.rs, me.rs).
   privacy_request_open_exists: "api_privacy_request_open_exists",
   own_privacy_request_open_exists: "api_own_privacy_request_open_exists",
   erasure_blocked_by_retention: "api_erasure_blocked_by_retention",
   erasure_blocked_by_open_business: "api_erasure_blocked_by_open_business",
-  // Portal release of an archived or file-less document (documents.rs).
   document_archived_not_releasable: "api_document_archived_not_releasable",
-  // A stored document whose file is gone (documents.rs, me.rs, interpreters.rs; QA T6-09, T9-10).
   document_file_missing: "api_document_file_missing",
-  // Every upload: the shared file check (file_sniff.rs) and an unreadable or too large file (QA T3-08).
   upload_active_content: "api_upload_active_content",
   upload_blocked_type: "api_upload_blocked_type",
   upload_content_mismatch: "api_upload_content_mismatch",
@@ -651,54 +621,34 @@ const LOCALIZED_API_ERRORS: Record<string, string> = {
   upload_refused: "api_upload_refused",
   upload_read_failed: "api_upload_read_failed",
   upload_too_large: "api_upload_too_large",
-  // The file types a supplier invoice or a concierge receipt takes (documents.rs, concierge_expenses.rs).
   invoice_file_type_not_allowed: "api_invoice_file_type_not_allowed",
   receipt_file_type_not_allowed: "api_receipt_file_type_not_allowed",
-  // A new version that would print the same as the current one (documents.rs, QA 2026-11-16 S2-1).
   no_changes: "api_document_no_changes",
-  // DSGVO consent and the confidentiality release follow signed documents only (patients.rs).
   legal_status_requires_signed_document: "api_patients_legal_status_requires_signed_document",
-  // "Compliance completed" after a revoked consent (patients.rs).
   compliance_requires_active_consents: "api_compliance_requires_active_consents",
-  // A file whose generated translation was sent or signed keeps both (documents.rs).
   document_translation_delivery_protected: "api_document_translation_delivery_protected",
-  // The adult consent form is refused for a minor: the child's form is signed by the parents (documents.rs).
   minor_consent_form_required: "api_minor_consent_form_required",
-  // A minor's own login while the parents have access (lead_portal_intake.rs, lead_portal_account.rs).
   lead_request_guardian_only: "api_lead_request_guardian_only",
   minor_own_login_closed: "api_minor_own_login_closed",
-  // A patient cabinet staff closed (patient_portal_closure.rs, owner decision 2026-11-30).
   portal_closed: "api_portal_closed",
-  // The payer declaration's phone (lead_payer.rs, field `phone`).
   payer_phone_invalid: "api_payer_phone_invalid",
-  // A second open translation request into one language (patient_document_requests.rs, documents.rs).
   translation_request_active_exists: "api_translation_request_active_exists",
-  // An IP allow-list entry that is no IP address or network (admin_security.rs).
   ip_whitelist_cidr_invalid: "api_ip_whitelist_cidr_invalid",
-  // Trusted contacts of a lead (leads.rs, lead_representatives.rs): a guardian of a minor needs
-  // the custody "guardian"; a new or changed phone number needs six digits.
   relation_guardian_needs_custody: "api_relation_guardian_needs_custody",
   relation_parent_under_guardianship: "api_relation_parent_under_guardianship",
   trusted_contact_phone_invalid: "api_trusted_contact_phone_invalid",
-  // A parent or representative entered by staff is of full age, as in the cabinet.
   trusted_contact_representative_minor: "api_trusted_contact_representative_minor",
-  // A minor patient without a parent or guardian (patients.rs, QA T6-09).
   minor_requires_guardian: "api_minor_requires_guardian",
-  // The identity document's dates and country on the staff profile (services/identity_document.rs, QA T6-09).
   id_issued_on_future: "api_id_issued_on_future",
   id_issued_on_too_early: "api_id_issued_on_too_early",
   id_issued_on_before_birth: "api_id_issued_on_before_birth",
   id_valid_until_before_issue: "api_id_valid_until_before_issue",
   id_issuing_country_invalid: "api_id_issuing_country_invalid",
-  // Orders, contracts, quotes and the service catalogues (lib/order-api-errors.ts).
   ...ORDER_API_ERROR_KEYS,
-  // Internal notes and re-billing waivers (lib/billing-api-errors.ts).
   ...BILLING_API_ERROR_KEYS,
-  // Appointment requests, reminders, the order signature (lib/care-api-errors.ts).
   ...CARE_API_ERROR_KEYS,
 };
 
-/** The text and number fields of an error body, as placeholders of its localized message (e.g. {order_total_label}). */
 function apiErrorValues(body: ApiErrorBody | null): Record<string, string | number> {
   const values: Record<string, string | number> = { countries_label: "" };
   for (const [key, value] of Object.entries(body ?? {})) {
@@ -712,15 +662,10 @@ function localizedApiErrorKey(body: ApiErrorBody | null | undefined) {
   return code && Object.hasOwn(LOCALIZED_API_ERRORS, code) ? LOCALIZED_API_ERRORS[code] : undefined;
 }
 
-/** Whether the error's message is already the translated text of its server code. */
 export function isLocalizedApiError(error: unknown): error is ApiRequestError {
   return error instanceof ApiRequestError && Boolean(localizedApiErrorKey(error.body));
 }
 
-/**
- * The translated text of an error body's server code, for requests made
- * without `apiFetch` (an upload with progress); undefined for an unknown code.
- */
 export function localizedApiErrorText(body: ApiErrorBody | null | undefined): string | undefined {
   const localized = localizedApiErrorKey(body);
   return localized ? uiText(localized, undefined, apiErrorValues(body ?? null)) : undefined;
@@ -731,7 +676,6 @@ function apiErrorMessage(body: ApiErrorBody | null, res: Response) {
   if (localized) {
     return uiText(localized, undefined, apiErrorValues(body));
   }
-  // The server's 423 carries no code of its own (QA 2026-11-01).
   if (res.status === 423 && /restricted/i.test(body?.message ?? "")) {
     return uiText("api_patient_processing_restricted");
   }
@@ -833,8 +777,6 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   }
 
   const requestGeneration = jsonCacheGeneration;
-  // Shared cacheable GETs decouple the underlying fetch from any single
-  // caller's AbortSignal so one unmount never cancels another mounted caller.
   const fetchInit: RequestInit = canCacheGet
     ? { ...requestInit, signal: undefined, headers }
     : { ...requestInit, headers };
@@ -858,9 +800,6 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
           jsonCache.clear();
         }
       } else {
-        // Another browser tab can clear shared tokens while this tab still has
-        // an authenticated React tree mounted. Leave the protected workspace
-        // instead of showing unrelated validation errors.
         await clearAuthTokens(true);
         jsonCache.clear();
       }

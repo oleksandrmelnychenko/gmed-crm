@@ -60,10 +60,8 @@ describe("wizard step 1 and the patient portal", () => {
     expect(note("patient", { errorId: "birth-error" })).toContain("от пациента");
     expect(note("patient", { errorId: "city-error" })).toContain("заполнит пациент в портале");
     expect(note("patient", { portalField: "country" })).toContain("заполнит пациент в портале");
-    // Names stay with staff; in "I fill it in" mode there is no hint.
     expect(note("patient", { errorId: "first-error" })).toBe("");
     expect(note("staff", { errorId: "city-error" })).toBe("");
-    // The marker shows in both modes.
     expect(note("staff", { errorId: "birth-error" })).toContain("от пациента");
   });
 
@@ -71,7 +69,6 @@ describe("wizard step 1 and the patient portal", () => {
     expect(note("patient", { errorId: "city-error" }, ["city"])).toBe("");
     expect(note("patient", { portalField: "country" }, ["country"])).toBe("");
     expect(note("patient", { portalField: "citizenships" }, ["citizenships"])).toBe("");
-    // Another field filled: the empty one keeps the hint.
     expect(note("patient", { portalField: "country" }, ["city"])).toContain("заполнит пациент в портале");
   });
 
@@ -99,7 +96,6 @@ describe("wizard step 1 and the patient portal", () => {
     expect(consent).toContain("Дано:");
   });
 
-  // Owner 2026-10-30: files staff uploaded in the client's form said «Загружено пациентом».
   it("labels a file staff uploaded in the client's form as theirs", () => {
     const staffIntake = normalizeLeadPortalIntake({
       lead_id: "lead-1",

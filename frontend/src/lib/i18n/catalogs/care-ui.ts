@@ -1,10 +1,4 @@
-/**
- * Texts of the QA round-2 fixes for appointments, the patient portal, tasks,
- * orders and the concierge views (2026-10-12). Merged into `uiText`; every key
- * exists in German and Russian.
- */
 export const careUiDe = {
-  // Server refusals (lib/care-api-errors.ts)
   "api_appointment_request_open_exists": "Es gibt bereits eine offene Terminanfrage dieser Art. Warten Sie auf die Antwort des Teams oder ziehen Sie die offene Anfrage zurück.",
   "api_appointment_request_date_or_reason_required": "Bitte geben Sie ein Wunschdatum oder einen Grund für den Termin an.",
   "api_recommendation_period_inverted": "Das Ende der Gültigkeit liegt vor ihrem Beginn.",
@@ -25,12 +19,9 @@ export const careUiDe = {
   "api_id_issuing_country_invalid": "Bitte das ausstellende Land aus der Liste wählen.",
   "api_orders_signature_evidence_required": "Die Unterschrift des Kunden unter dem Einzelauftrag zählt nur mit unterschriebenem Dokument: Laden Sie den Scan des unterschriebenen Exemplars hoch („Auf Papier unterschrieben“) oder lassen Sie ihn elektronisch unterschreiben.",
   "api_orders_agency_signature_waits_for_cost_coverage": "GMED bestätigt den Einzelauftrag erst, wenn die unterschriebene Kostenübernahmeerklärung dieses Auftrags vorliegt. Die GMED-Unterschrift wird mit der unterschriebenen Kostenübernahmeerklärung gesetzt.",
-  // Patient card → curators (QA C-14)
   "patients_curator_not_selected": "Nicht ausgewählt",
-  // Appointment workspace: the tab with the interpreter report (QA C-17)
   "appointments_workspace_tab_clinical_report": "Klinik & Bericht",
   "appointments_workspace_tab_interpreter_report": "Dolmetscherbericht",
-  // Counted texts (QA C2-04); German uses `_one` and `_other`.
   "orders_leistung_metrics_summary_one": "{total} Position / {delivered} erbracht / {approved} freigegeben",
   "orders_leistung_metrics_summary_few": "{total} Positionen / {delivered} erbracht / {approved} freigegeben",
   "orders_leistung_metrics_summary_many": "{total} Positionen / {delivered} erbracht / {approved} freigegeben",

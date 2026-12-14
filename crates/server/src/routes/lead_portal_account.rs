@@ -1,18 +1,3 @@
-//! Patient login of a manually created lead (owner decision 2026-10-03).
-//!
-//! The wizard creates the lead and, in the same transaction, a `patient`
-//! account with a one-time password. The prospective patient completes the
-//! personal data of step 1 and uploads documents; staff continue from step 2.
-//! The account lives as long as the lead: the retention purge deactivates and
-//! anonymises it ([`disable_for_lead_in_tx`]), conversion links it to the new
-//! patient record ([`link_to_patient_in_tx`]).
-//!
-//! E-mail addresses are unique across all accounts. An active guardian can
-//! use the same login for their own request after an explicit identity check.
-//!
-//! Only the CEO and patient managers see the one-time password or issue a new
-//! one; other roles that create leads get the account without the password.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -39,24 +24,14 @@ pub fn router() -> Router<AppState> {
     )
 }
 
-/// Whether `role` may see a one-time password or issue a new one.
 pub(crate) fn may_issue_portal_password(role: Role) -> bool {
     matches!(role, Role::Ceo | Role::PatientManager)
 }
 
-/// Lower-cased, trimmed e-mail when it is a well-formed address
-/// (`crate::email_address`). Its callers read an address already on file
-/// (a trusted contact, a login, a lead) to link, issue or send to it: such an
-/// address is never judged by its domain's current rating (QA 2026-10-24:
-/// a domain rated `no_mail` for an hour hid a parent's e-mail from the access
-/// panel and blocked re-issuing the access). A new or changed address is
-/// judged where it is entered.
 pub(crate) fn normalize_portal_email(raw: Option<&str>) -> Option<String> {
     crate::email_address::normalize_stored_email(raw?)
 }
 
-/// The account that already uses `email`, described for the conflict message:
-/// who it is and which lead or patient it is linked to.
 pub(crate) async fn email_owner<'e, E>(
     executor: E,
     email: &str,
@@ -108,7 +83,6 @@ where
     }))
 }
 
-/// 409 naming the account that already holds the address.
 pub(crate) fn email_taken_response(owner: Value) -> axum::response::Response {
     (
         StatusCode::CONFLICT,
@@ -122,8 +96,6 @@ pub(crate) fn email_taken_response(owner: Value) -> axum::response::Response {
         .into_response()
 }
 
-/// Redacts patient/lead/staff identifying fields from an `email_owner` conflict
-/// payload when the caller does not have access to that record (CAB-04).
 pub(crate) async fn email_taken_response_for_caller(
     state: &AppState,
     auth: &AuthUser,
@@ -169,12 +141,6 @@ pub(crate) async fn email_taken_response_for_caller(
     email_taken_response(owner)
 }
 
-/// Centralized scope guard for any credential-mutating or credential-sending
-/// operation on a portal login (password reset, OTP issuance/emailing, account
-/// deactivation/revocation). Verifies the target is a `patient` login and that
-/// the caller has `has_patient_edit_access` for EVERY active patient record
-/// reachable by that login — including `source = 'lead_guardian'` assignments
-/// and converted leads (CAB-02).
 #[allow(clippy::result_large_err)]
 pub(crate) async fn require_credential_management_scope(
     state: &AppState,
@@ -253,7 +219,6 @@ pub(crate) fn with_no_store(mut response: axum::response::Response) -> axum::res
     response
 }
 
-/// A freshly created login and its one-time password.
 pub(crate) struct NewPortalAccount {
     pub user_id: Uuid,
     pub email: String,
@@ -261,12 +226,6 @@ pub(crate) struct NewPortalAccount {
     pub reused: bool,
 }
 
-/// Locks an existing account before deciding whether it is this adult's
-/// guardian login. A guardian assignment is not an own patient record.
-/// Matching an e-mail alone never establishes identity or account ownership:
-/// the names must name the same person, a middle name or patronymic on one
-/// side only ([`super::lead_portal_guardians::compatible_person_name`], owner
-/// decision 2026-10-19), and known birth dates must agree.
 pub(crate) async fn reusable_guardian_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     email: &str,
@@ -288,23 +247,11 @@ pub(crate) async fn reusable_guardian_in_tx(
     .map(|guardian| guardian.user_id))
 }
 
-/// A guardian login that may become this adult's own login.
 pub(crate) struct ReusableGuardian {
     pub user_id: Uuid,
-    /// The login was switched off by [`crate::services::coming_of_age`]
-    /// (every guardian link ended with `patient_came_of_age`, the parent
-    /// reached nothing else): it is reactivated for the own request.
     pub deactivated_by_coming_of_age: bool,
 }
 
-/// [`reusable_guardian_in_tx`]; with `accept_came_of_age` also a login that
-/// [`crate::services::coming_of_age`] switched off because the child came of
-/// age and the parent reached nothing else (owner decision 2026-10-25, «Neue
-/// Anfrage für diese Person»): every guardian link of the login is revoked
-/// and the last one ended with `patient_came_of_age`. The same name and
-/// birth-date rules apply, read from those ended grants. A login switched
-/// off for any other reason, or with a guardian link still active, is never
-/// taken that way.
 pub(crate) async fn reusable_guardian_scoped_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     email: &str,
@@ -358,15 +305,11 @@ pub(crate) async fn reusable_guardian_scoped_in_tx(
         }
         false
     } else {
-        // Switched off: only by the coming-of-age job — every guardian link
-        // ended, the last of them with its reason.
         if guardian || !ended_by_coming_of_age_in_tx(tx, user_id).await? {
             return Ok(None);
         }
         true
     };
-    // Known birth dates must agree too; a different adult with the same name
-    // cannot acquire a guardian login by entering its address.
     let profiles = guardian_profiles_in_tx(tx, user_id, deactivated_by_coming_of_age).await?;
     let mut previous_birth_date = None;
     for profile in profiles {
@@ -394,11 +337,6 @@ pub(crate) async fn reusable_guardian_scoped_in_tx(
     }))
 }
 
-/// Whether a switched-off guardian login was ended by the coming-of-age job
-/// and by nothing else: it has guardian links, every one of them is revoked,
-/// and the one revoked last carries
-/// [`crate::services::coming_of_age::REVOKE_REASON`]. A login the purge
-/// anonymised, or one staff ended, does not qualify.
 async fn ended_by_coming_of_age_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
@@ -426,11 +364,6 @@ async fn ended_by_coming_of_age_in_tx(
     .await
 }
 
-/// Only active guardian grants prove which contact belongs to this account
-/// (with `ended_by_coming_of_age`: also the grants the coming-of-age job
-/// ended, for a login it switched off). The shared canonical loader fills that
-/// contact's missing basic identity from its explicit patient link; unrelated
-/// contacts and e-mail matches are ignored.
 async fn guardian_profiles_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
@@ -467,8 +400,6 @@ async fn guardian_profiles_in_tx(
         .collect())
 }
 
-/// A proven parent already represented by an explicit patient record must use
-/// that record's activation/repeat workflow, not create another patient via a lead.
 pub(crate) async fn existing_parent_patients_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     email: &str,
@@ -488,8 +419,6 @@ pub(crate) async fn existing_parent_patients_in_tx(
         .bind(ids).fetch_all(&mut **tx).await
 }
 
-/// Copies only missing basic profile values from an explicitly linked guardian
-/// contact. Representative documents, answers and consents remain on the child.
 async fn fill_guardian_profile_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -523,9 +452,6 @@ async fn fill_guardian_profile_in_tx(
     Ok(())
 }
 
-/// Creates the `patient` account of `lead_id` and links it to the lead. The
-/// caller has authorized creation; an existing account is reusable only through
-/// the guardian identity check. Other collisions fail on the unique e-mail index.
 pub(crate) async fn create_for_lead_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -543,9 +469,6 @@ pub(crate) async fn create_for_lead_in_tx(
     .bind(lead_id)
     .fetch_one(&mut **tx)
     .await?;
-    // For a repeat intake of an existing patient who already has an active own
-    // portal login with the same e-mail, link that existing login instead of
-    // colliding with `409 portal_email_taken`.
     if let Some(repeat_patient_id) = repeat_patient
         && let Some(existing_user_id) = sqlx::query_scalar::<_, Uuid>(
             r#"SELECT pa.user_id
@@ -564,7 +487,6 @@ pub(crate) async fn create_for_lead_in_tx(
         .bind(email)
         .fetch_optional(&mut **tx)
         .await?
-        // The patient's converted request may still hold the login.
         && crate::routes::leads::take_over_patient_login_in_tx(
             tx,
             lead_id,
@@ -609,11 +531,6 @@ pub(crate) async fn create_for_lead_in_tx(
     {
         let user_id = guardian.user_id;
         if guardian.deactivated_by_coming_of_age {
-            // The child came of age and the parent reached nothing else, so
-            // the job switched the login off; the parent's own request
-            // switches it on again (owner decision 2026-10-25). Sessions and
-            // pending sign-ins the job ended stay ended: the parent signs in
-            // afresh with the password they have.
             sqlx::query(
                 "UPDATE users SET is_active = true, updated_at = now()
                  WHERE id = $1 AND role = 'patient' AND NOT is_active",
@@ -659,8 +576,6 @@ pub(crate) async fn create_for_lead_in_tx(
         .await
         .map_err(|error| sqlx::Error::Protocol(format!("hash portal password: {error}")))?;
     let user_id: Uuid = sqlx::query_scalar(
-        // No forced change at the first sign-in: the lead keeps the issued
-        // password (owner decision 2026-10-05).
         r#"INSERT INTO users (email, password_hash, name, role, is_active, password_reset_required)
            VALUES ($1, $2, $3, 'patient', true, false)
            RETURNING id"#,
@@ -694,8 +609,6 @@ pub(crate) async fn create_for_lead_in_tx(
     })
 }
 
-/// Response fragment for a newly created account; the password only for the
-/// roles that may hand it over.
 pub(crate) fn new_account_payload(account: &NewPortalAccount, viewer: Role) -> Value {
     json!({
         "user_id": account.user_id,
@@ -708,9 +621,6 @@ pub(crate) fn new_account_payload(account: &NewPortalAccount, viewer: Role) -> V
     })
 }
 
-/// Keeps the login address in step with a corrected lead e-mail. The caller
-/// has checked that the new address is free. Never mutates an account that is
-/// shared with another lead or patient record (CAB-03).
 pub(crate) async fn sync_email_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -738,16 +648,6 @@ pub(crate) async fn sync_email_in_tx(
     .await
 }
 
-/// Keeps the login's name in step with the lead's name: first and last name,
-/// as the login was issued with (owner request 2026-10-09). The cabinet's
-/// account page and Users & Roles read the login's name, so a renamed lead is
-/// renamed there too. It reads the lead row, so the caller runs it after the
-/// name was written, in the same transaction. Returns the login when its name
-/// changed.
-///
-/// A converted lead or a login shared with another lead/patient is left alone:
-/// its login is shared or owned by the patient record. A deleted lead holds
-/// placeholders only.
 pub(crate) async fn sync_name_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -782,7 +682,6 @@ pub(crate) async fn sync_name_in_tx(
     .await
 }
 
-/// The portal account of `lead_id`, if any.
 pub(crate) async fn portal_user_of_lead<'e, E>(
     executor: E,
     lead_id: Uuid,
@@ -797,25 +696,15 @@ where
         .map(Option::flatten)
 }
 
-/// Deactivates and anonymises the account of a purged lead, in the purge
-/// transaction. An account that still reaches something else — a patient
-/// record (a converted or repeat patient) or, as a parent, another request —
-/// stays untouched; only the lead link goes. The portal intake data of the
-/// lead and its parents' logins go too
-/// ([`crate::routes::lead_portal_guardians::revoke_for_purged_lead_in_tx`]).
-/// Returns the deactivated account so the caller can revoke its sessions after
-/// the commit — the request middleware already rejects an inactive account.
 pub(crate) async fn disable_for_lead_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
     processed_by: Option<Uuid>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    // The log of sign-in e-mails names the recipients' addresses.
     sqlx::query("DELETE FROM portal_login_emails WHERE lead_id = $1")
         .bind(lead_id)
         .execute(&mut **tx)
         .await?;
-    // So does the log of the deletion reminders (owner decision 2026-10-24).
     sqlx::query("DELETE FROM lead_retention_reminder_emails WHERE lead_id = $1")
         .bind(lead_id)
         .execute(&mut **tx)
@@ -839,17 +728,12 @@ pub(crate) async fn disable_for_lead_in_tx(
     Ok(Some(user_id))
 }
 
-/// Switches a lead's login off for good: no identifying data, an unusable
-/// password, revoked sessions and pending sign-ins, audit row in the same
-/// transaction. The row stays because audit rows and documents refer to it.
 pub(crate) async fn anonymize_and_disable_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
     lead_id: Uuid,
     processed_by: Option<Uuid>,
 ) -> Result<(), sqlx::Error> {
-    // The row stays (audit rows and documents refer to it) without anything
-    // that identifies the person; the random hash makes the login unusable.
     let unusable_hash =
         password::hash_password_async(password_policy::generate_one_time_password())
             .await
@@ -896,9 +780,6 @@ pub(crate) async fn anonymize_and_disable_in_tx(
     Ok(())
 }
 
-/// Gives the converted patient record the lead's login, so the person keeps
-/// one account from the first contact on, and the consents given in the
-/// portal for the lead (Art. 9 consent to process uploaded health data).
 pub async fn link_to_patient_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -957,11 +838,6 @@ pub async fn link_to_patient_in_tx(
         )
         .await?;
     }
-    // The relation or contact this lead was made from is linked first, by
-    // its id, with its own audit (`link_source_relation_to_patient`); the
-    // matchers by login and by e-mail below then find it linked already
-    // (QA 2026-10-25: the e-mail matcher took it first and the link was
-    // audited as `link_parent_relation_by_email`).
     link_source_person_in_tx(tx, lead_id, patient_id, assigned_by).await?;
     if let Some(user_id) =
         sqlx::query_scalar::<_, Option<Uuid>>("SELECT portal_user_id FROM leads WHERE id=$1")
@@ -979,20 +855,10 @@ pub async fn link_to_patient_in_tx(
     .bind(patient_id)
     .execute(&mut **tx)
     .await?;
-    // The sign-in e-mails stay on the lead: a row names one subject
-    // (`portal_login_emails_one_subject`), and the patient's readers and the
-    // erasure reach them through the converted lead.
     share_released_documents_in_tx(tx, patient_id, assigned_by).await?;
     Ok(())
 }
 
-/// A lead pre-filled from a relation or a trusted contact («Neue Anfrage für
-/// diese Person», owner decision 2026-10-25; `leads.source_relation_id` /
-/// `source_contact_lead_id` + `source_contact_id`) becomes that person's own
-/// patient record at the conversion: the relation on the child's record and
-/// the child's trusted contact point to the new patient directly, without
-/// matching by e-mail. Nothing already linked to another record changes; no
-/// access is granted. Returns whether a link was made.
 pub async fn link_source_person_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -1014,8 +880,6 @@ pub async fn link_source_person_in_tx(
     let mut linked = false;
 
     if let Some(relation_id) = relation_id {
-        // The relation on the child's record, and the entry on the child's
-        // requests it came from.
         let relation: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
             r#"UPDATE patient_relations
                SET related_patient_id = $2
@@ -1055,8 +919,6 @@ pub async fn link_source_person_in_tx(
         let marked =
             mark_contact_linked_in_tx(tx, Some(contact_lead_id), None, contact_id, patient_id)
                 .await?;
-        // The source lead may have been converted meanwhile: its relation
-        // row remembers the entry (`patient_relations.source_contact_id`).
         let relations: Vec<Uuid> = sqlx::query_scalar(
             r#"UPDATE patient_relations r
                SET related_patient_id = $3
@@ -1097,15 +959,6 @@ pub async fn link_source_person_in_tx(
     Ok(linked)
 }
 
-/// The relation seen from the other side (QA 2026-10-25): once a child's
-/// relation `relation_id` points to the parent's own record, the parent's
-/// record names the child (`child`; `ward` on a guardian's record, owner
-/// decision 2026-10-28; a spouse or sibling the same kind), unless
-/// the parent's record already has a relation to that child. Audited on the
-/// parent's record; a relation of another kind gets no reverse row. Also run
-/// by the child's conversion when the parent is a patient already
-/// ([`crate::routes::leads`], DEV 2026-10-28) and by a link staff confirm on
-/// the patient's relations (no lead).
 pub(crate) async fn add_reverse_relation_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     relation_id: Uuid,
@@ -1164,9 +1017,6 @@ pub(crate) async fn add_reverse_relation_in_tx(
     Ok(())
 }
 
-/// Sets `trusted_contacts[].related_patient_id` of the entry `contact_id` on
-/// `lead_id`, or on every request converted to `child`, where the entry has no
-/// link yet. Returns whether any lead changed.
 async fn mark_contact_linked_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Option<Uuid>,
@@ -1206,10 +1056,6 @@ async fn mark_contact_linked_in_tx(
     Ok(changed > 0)
 }
 
-/// Document types a patient login gets without an earlier release (QA
-/// 2026-10-31): what the patient contracted and was told at the conversion.
-/// `patient_visible` alone is no release: it is the default of a template,
-/// the treatment plan's and the medication summary's too.
 const SHARED_WITHOUT_RELEASE: [&str; 5] = [
     "framework_contract",
     "single_order",
@@ -1218,23 +1064,6 @@ const SHARED_WITHOUT_RELEASE: [&str; 5] = [
     "privacy_information",
 ];
 
-/// Shares the patient's released documents with the patient's portal logins
-/// (QA 2026-10-25): the signed consents, the contract, the order and the
-/// estimate moved from the lead carry the visibility, but the portal
-/// (`GET /me/documents`) lists `document_shares` only, so the cabinet stayed
-/// empty after the conversion. Runs too when a login joins later (QA
-/// 2026-10-31): the own login that takes over at 18 sees what the parents
-/// saw. Same recipients and share as the staff's "release to the portal"
-/// (`documents.rs`): every active patient login assigned to the patient — the
-/// lead's own login, or the parents' of a minor — on the channel
-/// `patient_portal`, without a confirmation.
-///
-/// Released means (QA 2026-10-31): the active current version, with a file,
-/// that another login holds a share of, or a signed document or one of
-/// [`SHARED_WITHOUT_RELEASE`] that was never withdrawn. A draft is never
-/// shared here, and neither is what is only `patient_visible` by its template.
-/// A login's own share, also a withdrawn one, is not made again. Returns the
-/// ids of the shares made; they are audited in the transaction.
 pub(crate) async fn share_released_documents_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
@@ -1315,15 +1144,6 @@ pub(crate) async fn share_released_documents_in_tx(
     Ok(shares)
 }
 
-/// A parent's or representative's login carries the contact's name
-/// (`users.name`): when staff rename the trusted contact — in the wizard or
-/// through the representative details — the login follows in the same
-/// transaction (QA 2026-10-25). `renames` are `(contact id, name before,
-/// name after)`. Only a login issued for that contact
-/// (`lead_portal_access.trusted_contact_id`, active or ended) whose name is
-/// still the old contact name is renamed; a login with a name of its own — a
-/// patient account matched by e-mail, a login renamed elsewhere — stays.
-/// Returns the renamed logins.
 pub(crate) async fn sync_guardian_names_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -1361,12 +1181,6 @@ pub(crate) async fn sync_guardian_names_in_tx(
     Ok(renamed)
 }
 
-/// The own login of a converted request whose patient is of age now and was
-/// not linked at the conversion, because a minor's own login is closed
-/// ([`OWN_LOGIN_CLOSED_SQL`], owner decision 2026-10-20): linked to the
-/// patient record as [`link_to_patient_in_tx`] links an adult's login. A
-/// login that is a parent's or guardian's login is never linked. Returns
-/// whether a link was made.
 pub(crate) async fn link_own_login_of_age_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -1420,14 +1234,6 @@ pub(crate) async fn link_own_login_of_age_in_tx(
     Ok(true)
 }
 
-/// A parent who becomes a patient is linked to the children whose records
-/// name them as parent or guardian (owner decision 2026-10-19), also when the
-/// parent never had a guardian login on the child's request: the child's
-/// relation without a linked record carries the parent's e-mail and a name
-/// of the same person ([`super::lead_portal_guardians::compatible_person_name`]),
-/// and a birth date the child's converted request knows for that contact
-/// agrees with the parent's. The relation and that contact then point to the
-/// parent's record; nothing already linked changes, and no access is granted.
 pub(crate) async fn link_parent_relations_by_email_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     parent_patient: Uuid,
@@ -1545,9 +1351,6 @@ pub(crate) async fn link_parent_relations_by_email_in_tx(
     Ok(())
 }
 
-/// The guardian grant points to a particular trusted-contact UUID, so this
-/// creates an explicit relationship without inferring ownership from e-mail.
-/// It also works when the child is converted later than their parent.
 pub(crate) async fn link_guardian_relationships_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
@@ -1628,9 +1431,6 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
         .into_response()
 }
 
-/// 409 `minor_own_login_closed`: a minor's own login gets no new password
-/// and no sign-in e-mail, regardless of whether parents already have access (QA
-/// 2026-10-12, A3-01). The code is also the `error`, which the UI translates.
 pub(crate) fn minor_own_login_closed() -> axum::response::Response {
     (
         StatusCode::CONFLICT,
@@ -1648,7 +1448,6 @@ fn internal(error: sqlx::Error, lead_id: Uuid, what: &str) -> axum::response::Re
     err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
 }
 
-/// `GET /leads/{id}/portal-account`: the login state shown in step 1.
 async fn get_lead_portal_account(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1694,8 +1493,6 @@ async fn get_lead_portal_account(
                     .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_login_at")
                     .ok()
                     .flatten(),
-                // A minor's own login while the parents have access (QA
-                // 2026-10-12, A3-01): it reaches nothing, no password is issued.
                 "own_login_closed": row.try_get::<bool, _>("own_login_closed").unwrap_or(false),
             })
         });
@@ -1706,9 +1503,6 @@ async fn get_lead_portal_account(
     .into_response()
 }
 
-/// `POST /leads/{id}/portal-account`: creates the login of a lead that has
-/// none yet (leads from before 2026-10-03 or created without e-mail), or
-/// issues a new one-time password. CEO and patient managers only.
 async fn issue_lead_portal_access(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1751,8 +1545,6 @@ async fn issue_lead_portal_access(
 
     let portal_user: Option<Uuid> = lead.try_get("portal_user_id").ok().flatten();
     let converted_patient: Option<Uuid> = lead.try_get("converted_patient_id").ok().flatten();
-    // Enforce centralized credential-management scope across ALL active patient
-    // links (including `source = 'lead_guardian'` and converted leads; CAB-02).
     if let Some(user_id) = portal_user {
         if let Err(response) =
             require_credential_management_scope(&state, &auth, user_id, converted_patient).await
@@ -1769,8 +1561,6 @@ async fn issue_lead_portal_access(
         }
     }
     if let Some(user_id) = portal_user {
-        // A minor's own login while the parents have access gets no password
-        // (QA 2026-10-12, A3-01): the parents use theirs.
         if lead.try_get::<bool, _>("own_login_closed").unwrap_or(false) {
             return minor_own_login_closed();
         }
@@ -1782,8 +1572,6 @@ async fn issue_lead_portal_access(
         {
             return err(StatusCode::CONFLICT, "The patient account is deactivated");
         }
-        // A converted minor who is of age now: the own login the conversion
-        // left closed becomes the patient's login (owner decision 2026-10-20).
         if let Some(patient_id) = lead
             .try_get::<Option<Uuid>, _>("converted_patient_id")
             .ok()
@@ -1797,10 +1585,6 @@ async fn issue_lead_portal_access(
             return internal(error, lead_id, "commit lookup");
         }
         let one_time_password = password_policy::generate_one_time_password();
-        // The rejection of open sign-ins, the audit row, the new password and
-        // the end of the old sessions are one transaction: a refused or failed
-        // reset leaves no audit row, and a failed audit row leaves the old
-        // password.
         let mut reset_tx = match state.db.begin().await {
             Ok(tx) => tx,
             Err(error) => return internal(error, lead_id, "begin password reset"),

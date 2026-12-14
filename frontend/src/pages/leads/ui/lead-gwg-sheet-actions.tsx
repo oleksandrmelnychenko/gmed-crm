@@ -12,12 +12,10 @@ import {
 
 type Tx = (ru: string, de: string) => string;
 
-/** The wizard's busy key while the sheet of one person is being generated. */
 export function gwgSheetBusyKey(subject: GwgSheetSubject): string {
   return `generate-gwg_identification-${subject}`;
 }
 
-/** "Сформировать для …" or, once that person has a sheet, "Обновить для …". */
 function sheetButtonLabel(button: GwgSheetButton, exists: boolean, tx: Tx): string {
   if (button.subject === "contract_partner") {
     return exists
@@ -40,15 +38,6 @@ function sheetButtonLabel(button: GwgSheetButton, exists: boolean, tx: Tx): stri
     : tx(`Сформировать для ${name}`, `Für ${name} erstellen`);
 }
 
-/**
- * The buttons that make a GwG identification sheet, in the head of the
- * wizard's sheet section. Adult: the patient's sheet, one for each
- * representative or legal guardian the adult named in the cabinet and, for a
- * third-party payer, the payer's (for a paying organisation the sheet for
- * legal entities, owner decision 2026-10-22). Minor: one sheet per legal
- * representative and none for the child; a payer who is one of the
- * representatives gets no second sheet. What cannot be made says why.
- */
 export function LeadGwgSheetActions({
   plan,
   documents,
@@ -58,9 +47,7 @@ export function LeadGwgSheetActions({
   onGenerate,
 }: {
   plan: GwgSheetPlan;
-  /** The lead's identification sheets: a person who has one gets "update". */
   documents: readonly DocumentItem[];
-  /** The wizard's busy key. */
   busy: string | null;
   disabled: boolean;
   tx: Tx;

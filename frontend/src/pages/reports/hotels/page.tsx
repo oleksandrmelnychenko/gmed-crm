@@ -1,7 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { ArrowUpRight, Building2, Check, CircleAlert, Download, Info, LoaderCircle, Plus, RefreshCw, Search, X, ChartColumnStacked, ChartBar, WalletCards, Coffee, BedDouble, SlidersHorizontal } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { ArrowUpRight, Building2, Check, CircleAlert, Download, Info, LoaderCircle, Plus, RefreshCw, Search, X, WalletCards, Coffee, BedDouble, SlidersHorizontal } from "lucide-react";
 import { StaffLink } from "@/components/staff-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +23,9 @@ import { CreateHotelSheet } from "./create-hotel-sheet";
 import { HotelTable } from "./hotel-table";
 import { HotelBreakfastTermsEditor } from "./hotel-breakfast-terms";
 import { triggerBlobDownload } from "../model/report-model";
-import { breakfastModes, csvAmount, csvDate, decimal, emptyHotelGroup, filterHotelStays, groupHotels, hotelKey, hotelPermissions, hotelsCsv, initialFilters, matchesStaySearch, monthAxisLabel, monthlyCosts, rankingAxisTickLabel, stayCost, stayNights, summarizeStays, trendAxisTickLabel, type HotelDirectoryItem, type HotelFilters, type HotelStay, type HotelWorkspace } from "./model";
+import { breakfastModes, csvAmount, csvDate, decimal, emptyHotelGroup, filterHotelStays, groupHotels, hotelKey, hotelPermissions, hotelsCsv, initialFilters, matchesStaySearch, monthAxisLabel, monthlyCosts, stayCost, stayNights, summarizeStays, type HotelDirectoryItem, type HotelFilters, type HotelStay, type HotelWorkspace } from "./model";
+
+const LazyHotelCharts = lazy(() => import("./hotel-charts"));
 
 const COMPACT_CHART_QUERY = "(max-width: 639px)";
 function subscribeCompactChartViewport(onChange: () => void) {
@@ -35,12 +36,8 @@ function subscribeCompactChartViewport(onChange: () => void) {
 function getCompactChartViewportSnapshot() {
   return typeof window !== "undefined" && Boolean(window.matchMedia?.(COMPACT_CHART_QUERY).matches);
 }
-const CHART_TOOLTIP_WRAPPER_STYLE = { maxWidth: "calc(100% - 16px)", zIndex: 20, pointerEvents: "none" } as const;
-const CHART_TOOLTIP_CONTENT_STYLE = { fontSize: "12px", borderRadius: "8px", padding: "6px 10px" } as const;
 
 const panelClass = "min-w-0 rounded-xl border border-border/70 bg-card";
-const actualCostColor = "var(--theme-chart-1, #f97316)";
-const estimatedCostColor = "var(--theme-chart-4, #fed7aa)";
 const statusOptions = ["committed", "completed", "in_service", "future", "confirmed", "booked", "planned", "cancelled", "all"] as const;
 function berlinToday() {
   return appDateKey();
@@ -52,7 +49,7 @@ function dateLabel(value: string | null) {
 
 function RoomEditor({ stay, lang, editable, onSaved, onDirty }: { stay: HotelStay; lang: Lang; editable: boolean; onSaved: () => void; onDirty: (id: string, dirty: boolean) => void }) {
   const labels = hotelCopy[lang];
-  const [rooms, setRooms] = useState(stay.room_count?.toString() ?? "");
+  const [rooms, setRooms] = useState(() => stay.room_count?.toString() ?? "");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   useEffect(() => setRooms(stay.room_count?.toString() ?? ""), [stay.room_count]);
   const changed = rooms !== (stay.room_count?.toString() ?? "");
@@ -118,7 +115,6 @@ function HotelStatisticsPageContent() {
     && (filters.hotel === "all" || filters.hotel === hotel.id) && (filters.city === "all" || filters.city === hotel.city)
     && `${hotel.name} ${hotel.city ?? ""}`.toLocaleLowerCase().includes(filters.search.trim().toLocaleLowerCase()));
   const groups = [...reportGroups, ...unbookedHotels.map(hotel => emptyHotelGroup(hotel, today))];
-  // Keep an open editor mounted if its save changes the breakfast filter match.
   const selectedDirectoryHotel = directory.find(hotel => hotel.id === selected);
   const selectedHotel = groupHotels((workspace?.rows ?? []).filter(row => selectedStayKeys.includes(`${row.source}:${row.id}`)), today, directory).find(group => group.key === selected)
     ?? (selectedDirectoryHotel ? emptyHotelGroup(selectedDirectoryHotel, today) : undefined);
@@ -134,7 +130,6 @@ function HotelStatisticsPageContent() {
   const money = (cents: bigint) => formatMoneyAmount(decimal(cents), filters.currency);
   const monthly = monthlyCosts(rows, period.from, period.to).map(row => ({
     ...row, label: monthAxisLabel(row.month, lang === "ru" ? "ru" : "de"),
-    // Empty months are measured zero; unpriced bookings remain gaps, not zero-cost stays.
     actual: row.bookings && !row.known ? null : Number(row.actual) / 100,
     estimated: row.bookings && !row.known ? null : Number(row.estimated) / 100,
   }));
@@ -150,8 +145,6 @@ function HotelStatisticsPageContent() {
     setPeriod({ ...draftPeriod }); setSelected(null);
   }
   function exportStays() {
-    // German amounts and DD.MM.YYYY dates, with the actual cost and the
-    // estimate in their own columns (QA C-06).
     const headers = [labels.hotel, labels.patient, labels.reference, labels.checkIn, labels.checkOut, labels.nights, labels.rooms, labels.status, labels.currency, labels.volume, labels.actual, labels.estimated, breakfastLabels.title, breakfastLabels.count, breakfastLabels.amount, labels.currency, breakfastLabels.payer, breakfastLabels.notes];
     const contents = hotelsCsv(headers, detailStays.map(stay => {
       const cost = stayCost(stay);
@@ -190,12 +183,26 @@ function HotelStatisticsPageContent() {
           <Metric label={labels.average} value={summary.averageRoomNight === null ? "—" : money(summary.averageRoomNight)} title={labels.averageDefinition} detail={`${labels.known}: ${summary.pricedRoomBookings} ${labels.outOf} ${eligible}`} />
         </div>
         {(summary.costsMissing || summary.roomsKnown < eligible || summary.datesMissing) ? <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border border-orange-200 bg-orange-50/70 px-4 py-3 text-xs text-orange-900"><span className="inline-flex items-center gap-1.5 font-medium"><Info className="size-3.5" />{labels.missing}</span><span>{labels.missingRooms}: {rows.filter(row => row.status !== "cancelled" && row.room_count === null).length}</span><span>{labels.missingCost}: {summary.costsMissing}</span><span>{labels.missingDates}: {summary.datesMissing}</span></div> : null}
-        <div className="grid gap-3 xl:grid-cols-[1.3fr_1fr]">
-          <section className={`${panelClass} min-w-0 p-3`}><h2 className="flex items-center gap-2.5 text-sm font-semibold"><SectionHeading icon={ChartColumnStacked}>{labels.trend}</SectionHeading></h2><div className="mt-2 flex flex-wrap gap-4 text-xs text-muted-foreground"><span><i aria-hidden="true" className="mr-1.5 inline-block size-2 rounded-sm" style={{ backgroundColor: actualCostColor }} />{labels.actual}</span><span><i aria-hidden="true" className="mr-1.5 inline-block size-2 rounded-sm" style={{ backgroundColor: estimatedCostColor }} />{labels.estimated}</span><span>{filters.currency}</span></div>
-            {summary.pricedStays ? <div className="mt-4 h-64 min-w-0 touch-pan-y" data-testid="hotel-trend"><ResponsiveContainer width="100%" height="100%"><BarChart data={monthly} margin={{ left: 0, right: compactChart ? 6 : 8, bottom: 0 }} accessibilityLayer><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="label" interval="preserveStartEnd" minTickGap={compactChart ? 28 : 24} tickMargin={6} tick={{ fontSize: compactChart ? 10 : 11 }} tickLine={false} axisLine={false} tickFormatter={(value: string) => trendAxisTickLabel(value, compactChart, singleYearPeriod)} /><YAxis width={compactChart ? 46 : 58} tick={{ fontSize: compactChart ? 10 : 11 }} tickLine={false} axisLine={false} tickFormatter={value => new Intl.NumberFormat(lang === "ru" ? "ru-RU" : "de-DE", { notation: "compact" }).format(Number(value))} /><Tooltip allowEscapeViewBox={{ x: false, y: false }} wrapperStyle={CHART_TOOLTIP_WRAPPER_STYLE} contentStyle={CHART_TOOLTIP_CONTENT_STYLE} formatter={(value, name) => [formatMoneyAmount(Number(value), filters.currency), name === "actual" ? labels.actual : labels.estimated]} /><Bar dataKey="actual" stackId="cost" fill={actualCostColor} maxBarSize={36} isAnimationActive={false} /><Bar dataKey="estimated" stackId="cost" fill={estimatedCostColor} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} /></BarChart></ResponsiveContainer></div> : <p className="flex h-64 items-center justify-center text-sm text-muted-foreground">{labels.noMoney}</p>}
-          </section>
-          <section className={`${panelClass} min-w-0 p-3`}><h2 className="flex items-center gap-2.5 text-sm font-semibold"><SectionHeading icon={ChartBar}>{labels.ranking}</SectionHeading></h2><div className="mt-4 h-64 min-w-0 touch-pan-y" data-testid="hotel-ranking"><ResponsiveContainer width="100%" height="100%"><BarChart data={ranking} layout="vertical" margin={{ left: 0, right: compactChart ? 12 : 24 }} accessibilityLayer><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" allowDecimals={false} tick={{ fontSize: compactChart ? 10 : 11 }} axisLine={false} tickLine={false} /><YAxis type="category" dataKey="name" width={compactChart ? 92 : 138} tick={{ fontSize: compactChart ? 10 : 11 }} tickLine={false} axisLine={false} tickFormatter={(value: string) => rankingAxisTickLabel(value, compactChart)} /><Tooltip allowEscapeViewBox={{ x: false, y: false }} wrapperStyle={CHART_TOOLTIP_WRAPPER_STYLE} contentStyle={CHART_TOOLTIP_CONTENT_STYLE} formatter={value => [value, labels.nights]} /><Bar dataKey="nights" fill="var(--theme-chart-3, #fdba74)" radius={[0, 4, 4, 0]} maxBarSize={24} isAnimationActive={false} /></BarChart></ResponsiveContainer></div></section>
-        </div>
+        <Suspense fallback={<div className="grid gap-3 xl:grid-cols-[1.3fr_1fr]"><div className={`${panelClass} h-80 p-3`} /><div className={`${panelClass} h-80 p-3`} /></div>}>
+          <LazyHotelCharts
+            panelClass={panelClass}
+            lang={lang}
+            currency={filters.currency}
+            compactChart={compactChart}
+            singleYearPeriod={singleYearPeriod}
+            hasPricedStays={Boolean(summary.pricedStays)}
+            monthly={monthly}
+            ranking={ranking}
+            labels={{
+              trend: labels.trend,
+              actual: labels.actual,
+              estimated: labels.estimated,
+              noMoney: labels.noMoney,
+              ranking: labels.ranking,
+              nights: labels.nights,
+            }}
+          />
+        </Suspense>
         <section className={`${panelClass} p-3`}><h2 className="flex items-center gap-2.5 text-sm font-semibold"><SectionHeading icon={WalletCards}>{labels.payments}</SectionHeading></h2><div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[[labels.direct, summary.direct], [labels.company, summary.company], [labels.due, summary.due], [labels.pending, summary.pending]].map(([label, value]) => <div key={String(label)}><p className="text-xs text-muted-foreground">{String(label)}</p><p className="money mt-1 text-lg font-semibold">{money(value as bigint)}</p></div>)}</div></section>
         <section className={`${panelClass} p-3`} data-testid="breakfast-summary"><h2 className="flex items-center gap-2.5 text-sm font-semibold"><SectionHeading icon={Coffee}>{breakfastLabels.title}</SectionHeading></h2>
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-5">{breakfastModes.map(mode => <div key={mode} className="min-w-0"><p className="text-xs text-muted-foreground">{breakfastLabels[mode]}</p><p className="mt-1 text-xl font-semibold tabular-nums">{summary.breakfast.counts[mode]}</p><p className="text-[10px] text-muted-foreground">{labels.bookings}</p></div>)}</div>

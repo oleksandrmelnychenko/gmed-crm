@@ -1,19 +1,3 @@
-//! Daily sweep for finished patient files whose retention period has run out.
-//! It does not delete: it opens an erasure request in the compliance register
-//! and tells CEO and IT, because retention holds (open invoices, pending
-//! claims) are a human decision before the record is anonymised.
-//!
-//! A file is left alone while the clinical documentation still has to be kept
-//! (`clinical_retention_until` in the future), and once a sweep-raised request
-//! was rejected for the current inactive period: the decision stands until the
-//! file is reactivated and closed again (a later `inactive_since`).
-//!
-//! A privacy request put on hold until a date (`retention_hold`,
-//! `retention_until`; an erasure also only once the medical documentation's
-//! retention ended) returns to the queue on that date:
-//! [`requeue_expired_retention_holds`] runs with the sweep and, so that it
-//! happens on the date itself, every hour in between.
-
 use chrono::{Duration, Utc};
 use serde_json::json;
 use uuid::Uuid;
@@ -28,10 +12,7 @@ const DEFAULT_ERASURE_DUE_DAYS: i64 = 30;
 pub struct RetentionSweepReport {
     pub retention_days: i64,
     pub flagged: u64,
-    /// Privacy requests whose hold ended and that are back in the queue.
     pub requeued: u64,
-    /// Erasures that waited for open orders and invoices, back in the queue
-    /// because nothing is open any more ([`requeue_closed_business_holds`]).
     pub business_requeued: u64,
 }
 
@@ -50,8 +31,6 @@ async fn numeric_setting(state: &AppState, key: &str, fallback: i64) -> Result<i
 pub async fn flag_expired_patient_files(
     state: &AppState,
 ) -> Result<RetentionSweepReport, sqlx::Error> {
-    // Holds that ended first: such a file has an open request again and is
-    // not flagged a second time below.
     let requeued = requeue_expired_retention_holds(state).await?;
     let business_requeued = requeue_closed_business_holds(state).await?;
     let retention_days =
@@ -59,8 +38,6 @@ pub async fn flag_expired_patient_files(
     let due_days =
         numeric_setting(state, "patient_erasure_due_days", DEFAULT_ERASURE_DUE_DAYS).await?;
 
-    // Requests need a requester; the longest-standing CEO account stands in
-    // for the organisation.
     let Some(requester) = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM users WHERE role = 'ceo' AND is_active = true ORDER BY created_at LIMIT 1",
     )
@@ -161,7 +138,6 @@ pub async fn flag_expired_patient_files(
     })
 }
 
-/// A request [`requeue_expired_retention_holds`] returned to the queue.
 #[derive(sqlx::FromRow)]
 struct RequeuedRequest {
     id: Uuid,
@@ -171,24 +147,7 @@ struct RequeuedRequest {
     patient_label: String,
 }
 
-/// Brings requests held until a date (`retention_hold`, `retention_until`)
-/// back to the queue once that date has passed: the reason to wait is gone,
-/// so the request is due again (for an erasure Art. 17 Abs. 1 DSGVO). Every
-/// request type can be held with a date (the review sets `retention_until`
-/// for each hold: the end of the medical documentation's retention, an
-/// explicit number of days or the configured default), so every held request
-/// comes back. It becomes `requested` with a new deadline
-/// (`patient_erasure_due_days`), the step is added to its decision history
-/// and audited, and the compliance handlers (CEO, IT admin) are told per
-/// request. For an erasure the patient's processing stays restricted until it
-/// is executed or decided otherwise.
-///
-/// An erasure hold whose date passed while the medical documentation must
-/// still be kept (a clinical entry made since moved
-/// `clinical_retention_until`) follows that date instead and stays on hold,
-/// with the restriction's end moved along.
 pub async fn requeue_expired_retention_holds(state: &AppState) -> Result<u64, sqlx::Error> {
-    // Still kept: the hold follows the current end of the retention.
     let extended: Vec<(Uuid, Uuid)> = sqlx::query_as(
         r#"UPDATE patient_privacy_requests pr
            SET retention_until = p.clinical_retention_until,
@@ -350,15 +309,6 @@ pub async fn requeue_expired_retention_holds(state: &AppState) -> Result<u64, sq
     Ok(requeued.len() as u64)
 }
 
-/// Brings an erasure held only for open orders and invoices
-/// (`context.hold_reason = 'open_business'`, no `retention_until`; QA
-/// 2026-10-12 B2-10) back to the queue once the patient has no open order,
-/// no open invoice and no invoice draft left: it becomes `requested` with a
-/// new deadline, the step is added to its decision history and audited, and
-/// the compliance handlers are told, as when a dated hold ends. A restriction
-/// of processing the handler chose for the hold stays until the request is
-/// executed or decided otherwise. Runs with the sweep and every hour, next to
-/// [`requeue_expired_retention_holds`].
 pub async fn requeue_closed_business_holds(state: &AppState) -> Result<u64, sqlx::Error> {
     let candidates: Vec<Uuid> = sqlx::query_scalar(
         r#"SELECT pr.id

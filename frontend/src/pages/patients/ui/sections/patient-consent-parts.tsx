@@ -11,11 +11,6 @@ import { cabinetStaffText } from "@/pages/patient-lead/lead-request-staff-mode";
 const headerBarClass = "flex min-w-0 items-center gap-2 border-b border-border/70 bg-muted/20 px-3.5 py-2.5";
 const headerTitleClass = "min-w-0 break-words text-[13px] font-semibold tracking-tight text-foreground";
 
-/**
- * A card of the consent dialogs with the header bar of the patient card's sections. As a
- * `fieldset` the legend is for screen readers only: a visible legend sits on the border
- * (fix-92, the same fix as the advance-basis section in 483f2dee).
- */
 export function ConsentCard({ icon: Icon, title, fieldset = false, testId, children }: {
   icon?: LucideIcon; title?: ReactNode; fieldset?: boolean; testId?: string; children: ReactNode;
 }) {
@@ -44,10 +39,6 @@ export function ConsentCard({ icon: Icon, title, fieldset = false, testId, child
 
 const HOW_REQUIRED = { ru: "Выберите, как клиент сообщил.", de: "Bitte auswählen, wie der Kunde es mitgeteilt hat." } as const;
 
-/**
- * How the client told GMED (required) and an optional note — the staff record of a consent
- * change, with the app's select and input. `missing` marks the way after a save without it.
- */
 export function ConsentRecordFields({ lang, testId, howLabel, how, note, onHow, onNote, missing = false, disabled = false }: {
   lang: string; testId: string; howLabel: string; how: StaffConsentChannel | ""; note: string;
   onHow: (how: StaffConsentChannel | "") => void; onNote: (note: string) => void; missing?: boolean; disabled?: boolean;
@@ -78,7 +69,6 @@ export function ConsentRecordFields({ lang, testId, howLabel, how, note, onHow, 
   );
 }
 
-/** Brings the «Как клиент сообщил» field into view and focuses it. */
 export function focusConsentRecordHow(testId: string) {
   const field = document.getElementById(`${testId}-record-how`);
   field?.scrollIntoView({ block: "nearest" });

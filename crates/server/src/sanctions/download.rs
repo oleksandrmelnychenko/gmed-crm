@@ -1,16 +1,3 @@
-//! Daily download of the EU consolidated financial sanctions list.
-//!
-//! Source: Financial Sanctions Files (FSF) of the European Commission. The
-//! public download link of the "full sanctions list", XML format 1.1, carries
-//! a fixed token that the Commission publishes in its RSS feed
-//! (`webgate.ec.europa.eu/fsd/fsf/public/rss`); no EU Login is needed for it.
-//! The list includes the EU transposition of the UN sanctions.
-//!
-//! Environment:
-//! * `SANCTIONS_LIST_URL` overrides the download link (HTTPS only);
-//! * `SANCTIONS_LIST_DOWNLOAD=false` switches the download off (environments
-//!   without internet); the CEO then uploads the file in the admin settings.
-
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -23,14 +10,12 @@ use super::store::{self, ImportOutcome, ImportSource};
 use crate::state::AppState;
 
 pub const DEFAULT_SOURCE_URL: &str = "https://webgate.ec.europa.eu/fsd/fsf/public/files/xmlFullSanctionsList_1_1/content?token=dG9rZW4tMjAxNw";
-/// A download is attempted when the last success is older than this.
 const DOWNLOAD_INTERVAL_HOURS: i64 = 20;
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(120);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_REDIRECTS: usize = 3;
-/// Advisory lock so that only one server instance downloads at a time.
 const DOWNLOAD_LOCK_KEY: i64 = 0x5341_4e43_5449_4f4e;
 
 fn is_disallowed_ip(ip: IpAddr) -> bool {
@@ -139,7 +124,6 @@ impl DownloadError {
     }
 }
 
-/// Fetches the list file with size, host-allowlist redirect and type checks.
 pub async fn fetch_list(url: &str) -> Result<Vec<u8>, DownloadError> {
     let parsed_initial = Url::parse(url).map_err(|_| DownloadError::DisallowedUrl)?;
     let configured_override_host = parsed_initial
@@ -207,7 +191,6 @@ pub async fn fetch_list(url: &str) -> Result<Vec<u8>, DownloadError> {
     Ok(bytes)
 }
 
-/// Result of one scheduled or manual run.
 #[derive(Debug)]
 pub enum RunOutcome {
     Skipped,
@@ -215,13 +198,6 @@ pub enum RunOutcome {
     Failed(&'static str),
 }
 
-/// Cancel-safe guard around a PostgreSQL session-level advisory lock.
-///
-/// On normal exit [`release`] unlocks and returns the clean connection to the
-/// pool. If the surrounding future is cancelled or panics before [`release`],
-/// [`Drop`] detaches the connection from the pool and closes it in the
-/// background so a locked session is never recycled into the SQLx pool and
-/// PostgreSQL releases the advisory lock immediately.
 struct SessionAdvisoryLockGuard {
     conn: Option<sqlx::pool::PoolConnection<sqlx::Postgres>>,
     key: i64,
@@ -252,8 +228,6 @@ impl SessionAdvisoryLockGuard {
                 .await
                 .is_err()
         {
-            // Unlock failed; close the detached session so the pool never
-            // inherits an ambiguous advisory-lock state.
             let raw = conn.detach();
             let _ = raw.close().await;
         }
@@ -273,8 +247,6 @@ impl Drop for SessionAdvisoryLockGuard {
     }
 }
 
-/// Downloads, imports and re-screens when the last success is old enough
-/// (or always with `force`). A failure keeps the active version.
 pub async fn run_once(state: &AppState, force: bool) -> Result<RunOutcome, sqlx::Error> {
     let Some(lock_guard) =
         SessionAdvisoryLockGuard::try_acquire(&state.db, DOWNLOAD_LOCK_KEY).await?
@@ -338,7 +310,6 @@ async fn run_locked(state: &AppState, force: bool) -> Result<RunOutcome, sqlx::E
     }
 }
 
-/// Hourly check, a download at most every [`DOWNLOAD_INTERVAL_HOURS`].
 pub fn spawn_list_scheduler(state: AppState) {
     if !automatic_download_enabled() {
         tracing::info!("EU sanctions list download is switched off (SANCTIONS_LIST_DOWNLOAD)");

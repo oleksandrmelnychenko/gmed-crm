@@ -144,7 +144,6 @@ async fn general_task_owns_partner_history_and_applied_quote() {
     let other_id = seed_user(&ctx.pool, "concierge", &format!("task-other-{tag}")).await;
     let manager_id = seed_user(&ctx.pool, "patient_manager", &format!("task-manager-{tag}")).await;
     let patient_id = seed_patient(&ctx.pool, ctx.admin_id, &format!("task-{tag}")).await;
-    // The pool rule: a patient manager reaches the task's sub-routes through the patient assignment.
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
     )
@@ -423,7 +422,6 @@ async fn concierge_keeps_vendor_details_of_services_without_a_provider() {
     .unwrap();
     let bearer = auth_header_for(concierge_id, "concierge");
 
-    // A service booked without a provider is the concierge's own data.
     let (status, service) = json_request(
         &ctx.app,
         "GET",
@@ -451,8 +449,6 @@ async fn concierge_keeps_vendor_details_of_services_without_a_provider() {
     assert_eq!(updated["vendor_name"], "Synthetic Brasserie");
     assert!(updated["service_notes"].is_null());
 
-    // The redacted editor of a medical-provider service sends its hidden
-    // fields back empty; a status change must not wipe them.
     let (status, updated) = json_request(
         &ctx.app,
         "POST",
@@ -519,7 +515,6 @@ async fn concierge_partner_workflow_rejects_and_redacts_medical_provider() {
     .await;
     assert_eq!(status, StatusCode::OK, "{service}");
     assert_eq!(service["title"], "Service request");
-    // The UI names the placeholder in the viewer's language.
     assert_eq!(service["title_redacted"], true);
     assert!(service["provider_id"].is_null());
     assert!(service["provider_name"].is_null());

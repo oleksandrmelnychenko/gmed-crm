@@ -1,7 +1,3 @@
-//! Owner decisions 2026-11-12 (7, 8): concierge sale prices in the order
-//! economics (information only, never in the totals, no cost of the salaried
-//! concierge) and the Billing work list of services ready to bill.
-
 use crate::support;
 
 use axum::body::Body;
@@ -156,8 +152,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     .fetch_one(&pool)
     .await
     .unwrap();
-    // One released invoice of 100 net: the recognized revenue must stay
-    // exactly that whatever the concierge services carry.
     sqlx::query(
         r#"INSERT INTO invoices (
                order_id, patient_id, invoice_number, invoice_type, status,
@@ -184,7 +178,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     .await
     .unwrap();
 
-    // Ready, linked directly: 1 × 180 not billed yet.
     let ready_id = seed_concierge_service(
         &pool,
         patient_id,
@@ -199,7 +192,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
         admin_id,
     )
     .await;
-    // Billed, linked through its appointment: 2 × 50.
     let billed_id = seed_concierge_service(
         &pool,
         patient_id,
@@ -214,7 +206,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
         admin_id,
     )
     .await;
-    // No sale price: adds nothing, still on the Billing list.
     let unpriced_id = seed_concierge_service(
         &pool,
         patient_id,
@@ -229,7 +220,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
         admin_id,
     )
     .await;
-    // Waived: adds nothing, not on the list.
     let waived_id = seed_concierge_service(
         &pool,
         patient_id,
@@ -244,7 +234,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
         admin_id,
     )
     .await;
-    // Other currency: listed, outside the totals.
     let usd_id = seed_concierge_service(
         &pool,
         patient_id,
@@ -259,7 +248,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
         admin_id,
     )
     .await;
-    // Another patient's ready service, without order.
     let other_ready_id = seed_concierge_service(
         &pool,
         other_patient_id,
@@ -275,7 +263,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     )
     .await;
 
-    // --- Order economics -------------------------------------------------
     let billing = auth_header(billing_id, "billing");
     let (status, economics) = get_json(
         &app,
@@ -284,9 +271,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{economics}");
-    // The totals are untouched: revenue only from the invoice, no planned
-    // revenue (no order lines), no cost from the salaried concierge (its
-    // cost estimate / actual cost are not partner costs).
     assert_eq!(economics["actual"]["recognized_revenue_net"], "100");
     assert_eq!(economics["planned"]["revenue_net"], "0");
     assert_eq!(economics["actual"]["partner_cost_net"], "0");
@@ -312,7 +296,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     assert_eq!(billed["sale_price"], "100");
     assert_eq!(billed["billed"], true);
 
-    // --- Billing work list -------------------------------------------------
     let (status, queue) = get_json(
         &app,
         &format!("/api/v1/concierge-billing-queue?patient_id={patient_id}"),
@@ -342,7 +325,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
         .unwrap();
     assert!(unpriced["sale_price"].is_null());
 
-    // Billing and the CEO assistant read every patient.
     let (status, queue) = get_json(&app, "/api/v1/concierge-billing-queue", &billing).await;
     assert_eq!(status, StatusCode::OK);
     assert!(service_ids(&queue["items"]).contains(&other_ready_id.to_string()));
@@ -355,7 +337,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     assert_eq!(status, StatusCode::OK);
     assert!(service_ids(&queue["items"]).contains(&other_ready_id.to_string()));
 
-    // A patient manager only their own patients.
     let (status, queue) = get_json(
         &app,
         "/api/v1/concierge-billing-queue",
@@ -367,7 +348,6 @@ async fn concierge_sale_prices_are_information_in_the_economics_and_ready_ones_f
     assert!(listed.contains(&ready_id.to_string()));
     assert!(!listed.contains(&other_ready_id.to_string()));
 
-    // The concierge has no access.
     let (status, _) = get_json(
         &app,
         "/api/v1/concierge-billing-queue",
@@ -417,10 +397,6 @@ fn money(value: &Value) -> Decimal {
         .unwrap_or_else(|| panic!("money value expected, got {value}"))
 }
 
-/// F-C8 (screens QA 2026-11-12): a ready concierge service with a sale price
-/// is billed from the patient's billing tab, exactly once; the release moves
-/// it to billed and the order economics count it; a cancelled invoice gives
-/// it back to billing.
 #[tokio::test]
 async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -495,8 +471,6 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
         })
     };
 
-    // On another order, or without a price: refused. (Orderless patient
-    // invoices may combine concierge services across orders of the same patient.)
     let other_order_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
            VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
@@ -529,7 +503,6 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "concierge_service_without_price");
 
-    // The draft bills 1 × 120 net with the default VAT and names the service.
     let (status, draft) = json_request(
         &app,
         "POST",
@@ -551,10 +524,8 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
     assert_eq!(line["description"], "Airport transfer");
     assert_eq!(money(&line["line_net"]), Decimal::new(120, 0));
     assert_eq!(total_net, Decimal::new(12000, 2));
-    // A draft only reserves the service.
     assert_eq!(billing_status_of(&pool, priced_id).await, "ready");
 
-    // Never twice: a second draft is refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -566,7 +537,6 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "concierge_service_already_invoiced");
 
-    // The billing tab lists both, neither billable now.
     let (status, workspace) = get_json(
         &app,
         &format!("/api/v1/patients/{patient_id}/billing-workspace"),
@@ -588,7 +558,6 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
     assert_eq!(unpriced["billable"], false);
     assert!(unpriced["sale_price_net"].is_null());
 
-    // The release bills the service; the economics count it exactly.
     let status_path = format!("/api/v1/invoices/{invoice_id}/status");
     let (status, body) = json_request(
         &app,
@@ -619,7 +588,6 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
         "{economics}"
     );
 
-    // Cancelling the released invoice gives the service back to billing.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -630,7 +598,6 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(billing_status_of(&pool, priced_id).await, "ready");
-    // No longer billed: no billing date either (money QA D-03).
     let billed_at: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT billed_at FROM concierge_services WHERE id = $1")
             .bind(priced_id)
@@ -664,10 +631,6 @@ async fn pdf_text(app: &axum::Router, path: &str, bearer: &str) -> String {
     pdf_extract::extract_text_from_mem(&bytes).unwrap()
 }
 
-/// F-B1 (release QA 2026-11-13): an interim invoice of a Concierge service and
-/// its re-billed receipt, both of 12.11.2026, printed the order's planned
-/// appointments weeks ahead as its Leistungszeitraum. Dated lines date the
-/// invoice; the order's appointments only stand in when no line has a date.
 #[tokio::test]
 async fn an_invoice_of_a_concierge_service_and_its_receipt_is_dated_by_its_lines() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -703,7 +666,6 @@ async fn an_invoice_of_a_concierge_service_and_its_receipt_is_dated_by_its_lines
     .fetch_one(&pool)
     .await
     .unwrap();
-    // A visit of the order still ahead: the old code printed it.
     let planned_day = gmed_server::app_time::today() + chrono::Duration::days(40);
     sqlx::query(
         r#"INSERT INTO appointments (
@@ -741,7 +703,6 @@ async fn an_invoice_of_a_concierge_service_and_its_receipt_is_dated_by_its_lines
     .await
     .unwrap();
 
-    // The receipt of 12.11.2026, paid by GMED and settled with the supplier.
     let provider_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO providers (name, provider_type, address_city, fachbereich, address_country)
            VALUES ($1, 'medical', 'Berlin', 'Cardiology', 'Germany')
@@ -770,7 +731,6 @@ async fn an_invoice_of_a_concierge_service_and_its_receipt_is_dated_by_its_lines
     .await;
     assert_eq!(status, StatusCode::CREATED, "{receipt}");
     let receipt_id = Uuid::parse_str(receipt["id"].as_str().unwrap()).unwrap();
-    // A new supplier invoice is in review until approved (QA T5-40).
     let (status, approved) = json_request(
         &app,
         "POST",
@@ -843,8 +803,6 @@ async fn an_invoice_of_a_concierge_service_and_its_receipt_is_dated_by_its_lines
         "{text}"
     );
 
-    // F-B4: the receipt re-billed at cost and the Concierge service are both
-    // assigned revenue, so no «unassigned revenue» warning.
     let (status, economics) = get_json(
         &app,
         &format!("/api/v1/orders/{order_id}/economics"),

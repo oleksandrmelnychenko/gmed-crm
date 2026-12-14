@@ -143,16 +143,10 @@ export function createPortalAppointmentRequest(payload: JsonPayload) {
   return postJson("/me/appointment-requests", payload);
 }
 
-/** The patient withdraws its own open (requested or approved) request. */
 export function withdrawPortalAppointmentRequest(requestId: string) {
   return postJson(`/me/appointment-requests/${requestId}/withdraw`, {});
 }
 
-/**
- * The documents page data. `forceFresh` skips the client cache and any
- * request still in flight, e.g. right after an upload, so the new file and
- * the updated required-document state show at once.
- */
 export async function fetchPortalDocumentsWorkspace({ forceFresh = false }: { forceFresh?: boolean } = {}) {
   const init = { cacheTtlMs: PORTAL_CACHE_TTL_MS, forceFresh };
   const [releasedDocuments, uploadedDocuments, documentAlerts, translationRequests] = await Promise.all([
@@ -245,7 +239,6 @@ export function fetchPortalInvoiceDetail(invoiceId: string) {
   return apiFetch<PortalInvoiceItem>(`/me/invoices/${invoiceId}`);
 }
 
-/** Starts (or reuses) the Mollie checkout of the amount to pay. */
 export function startPortalMolliePayment(invoiceId: string) {
   return apiFetch<{ payment_id: string; checkout_url: string }>(`/me/invoices/${invoiceId}/mollie-payment`, {
     method: "POST",
@@ -253,7 +246,6 @@ export function startPortalMolliePayment(invoiceId: string) {
   });
 }
 
-/** The payment's status after the return from Mollie (books a paid one). */
 export function fetchPortalMolliePaymentStatus(invoiceId: string, paymentId: string) {
   return apiFetch<{ status: string; booking_problem?: string | null }>(
     `/me/invoices/${invoiceId}/mollie-payment/${paymentId}`,

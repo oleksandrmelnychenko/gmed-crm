@@ -1,4 +1,3 @@
-//! Lead cabinet interest requests. No package assignment, activation or billing.
 use axum::{
     Extension, Json, Router,
     extract::{Path, State},
@@ -32,8 +31,6 @@ fn failure(error: sqlx::Error) -> axum::response::Response {
     )
 }
 
-// If price history exists it defines current availability; an expired version
-// must not fall back to an old, open-ended catalog row. No prices are offered here.
 const PACKAGES_SQL: &str = r#"SELECT sp.id, sp.package_key, sp.name, sp.description
     FROM service_packages sp
     WHERE sp.is_active AND (
@@ -92,9 +89,6 @@ async fn requests(
         .collect()
 }
 
-/// Lead deletion anonymises the row in place, so the FK cascade alone is not
-/// sufficient. Cancel outstanding work and remove the preference and links in
-/// the same transaction as the lead purge. Completed task status/history stay.
 pub(crate) async fn erase_for_lead_in_tx(
     conn: &mut PgConnection,
     lead: Uuid,
@@ -204,8 +198,6 @@ async fn create(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Request not found"),
         Err(error) => return failure(error),
     };
-    // Catalog edits lock this same row before changing versions. Keep the
-    // selected name/availability stable until the interest receipt is stored.
     match sqlx::query_scalar::<_, Uuid>("SELECT id FROM service_packages WHERE id=$1 FOR SHARE")
         .bind(body.package_id)
         .fetch_optional(&mut *tx)
@@ -233,8 +225,6 @@ async fn create(
             "The selected package is not currently available",
         );
     };
-    // The lead lock serializes concurrent clicks, including the close-and-retry
-    // transition. The partial unique index also protects the pending invariant.
     let pending = match requests(&mut tx, lead, auth.user_id).await {
         Ok(items) => items,
         Err(error) => return failure(error),
@@ -251,8 +241,6 @@ async fn create(
             WHERE r.task_id=t.id AND r.lead_id=$1 AND r.requested_by=$2 AND r.status='pending'
               AND (t.status IN ('completed','cancelled') OR t.deleted_at IS NOT NULL)")
             .bind(lead).bind(auth.user_id).execute(&mut *tx).await?;
-        // Same recipient policy as cabinet submissions: owner and patient
-        // managers, CEO fallback. One task has one responsible assignee.
         let recipients: Vec<Uuid> = sqlx::query_scalar("WITH owner AS (
                 SELECT u.id, 0 AS priority FROM leads l JOIN users u ON u.id=l.created_by
                 WHERE l.id=$1 AND u.is_active AND u.role<>'patient'
@@ -267,8 +255,6 @@ async fn create(
         let kind = package["kind"].as_str().unwrap_or_default();
         let title = format!("Tarifanfrage: {name}");
         let description = format!("Anfrage aus dem Portal zum Paket „{name}“, Bereich: {}. Bitte die Person kontaktieren und die passende Leistung klären. Es wurde kein Paket aktiviert und keine Zahlung ausgelöst.\n\nAnfrage öffnen: /leads?lead={lead}&view=wizard", body.module_id);
-        // A system-generated internal task is assigned by its responsible staff
-        // member, not by a patient who must not gain access to internal tasks.
         let task: Uuid = sqlx::query_scalar("INSERT INTO tasks(title,description,assigned_to,assigned_by)
             VALUES($1,$2,$3,$3) RETURNING id")
             .bind(&title).bind(&description).bind(assigned_to).fetch_one(&mut *tx).await?;

@@ -34,7 +34,6 @@ export function resolveLegacyCasesLocation(
   return { kind: "redirect", href: "/patients" };
 }
 
-/** Compatibility bridge while backend case_id attribution is still present. */
 export function LegacyCasesRedirect() {
   const { caseId } = useParams<{ caseId: string }>();
   const { search } = useLocation();

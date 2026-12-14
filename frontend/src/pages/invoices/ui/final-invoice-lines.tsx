@@ -42,18 +42,10 @@ type LinesProps = {
 
 const pillClass = "px-1.5 py-0 text-[11px] leading-4";
 
-/** Where a position comes from: the cost estimate, or added while the order ran. */
 export type InvoiceLineOrigin = { kind: "estimate"; quantity: string } | { kind: "added" };
 
-/** How the billed quantity deviates from the estimate, with the signed difference («+2 ч · +203,50 €»). */
 export type InvoiceLineDeviation = { kind: "above" | "below" | "not_delivered"; difference?: string | null };
 
-/**
- * The facts of one invoice position as pills (owner 2026-11-18/19): unit
- * price, VAT, discount, origin (by the estimate / added during the order) and
- * one pill for the deviation from the estimate with its signed difference.
- * `trailing` closes the row (the «+ Примечание» button).
- */
 export function InvoiceLinePills({ unitPrice, vatRate, discountPercent, origin, deviation, money, trailing }: {
   unitPrice: unknown;
   vatRate: unknown;
@@ -94,7 +86,6 @@ const DEVIATION_STYLE = {
     className: "border-rose-200 bg-rose-50/70 text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300" },
 } as const;
 
-/** One pill for the deviation from the estimate: «больше сметы · +2 ч · +203,50 €». */
 export function InvoiceLineDeviationPill({ deviation }: { deviation: InvoiceLineDeviation }) {
   const { lang } = useLang();
   const style = DEVIATION_STYLE[deviation.kind];
@@ -111,7 +102,6 @@ export function InvoiceLineDeviationPill({ deviation }: { deviation: InvoiceLine
   );
 }
 
-/** Amounts of one position: gross bold, net and the discount small under it. */
 export function InvoiceLineAmount({ gross, net, discount, money }: {
   gross: number;
   net: number;
@@ -133,7 +123,6 @@ export function InvoiceLineAmount({ gross, net, discount, money }: {
   );
 }
 
-/** The discount of a billed part: list price of the quantity less its net. */
 export function invoiceLineDiscountAmount(quantity: number, unitPrice: unknown, net: number) {
   const list = roundCents(quantity * Number(unitPrice ?? 0));
   return Number.isFinite(list) && quantity > 0 ? Math.max(0, roundCents(list - net)) : 0;
@@ -141,16 +130,10 @@ export function invoiceLineDiscountAmount(quantity: number, unitPrice: unknown, 
 
 export const invoiceLineQuantityInputClass = cn(inputClass, "h-8 w-24 text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none");
 
-/**
- * One row of «Позиции счёта» (owner 2026-11-19): name and pills on the
- * left, a compact quantity and the amounts in fixed columns on the right, the
- * remark under the row behind a small «+ Примечание» at the end of the pills.
- */
 export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, details, quantity, amount, remark, muted, nested, children }: {
   testId?: string;
   leading?: ReactNode;
   name: string;
-  /** The day the position was rendered, shown before its name. */
   serviceDate?: string | null;
   pills: Omit<Parameters<typeof InvoiceLinePills>[0], "trailing">;
   details?: ReactNode;
@@ -208,12 +191,6 @@ export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, deta
   );
 }
 
-/**
- * Final invoice positions (owner 2026-11-17): every estimate line with the
- * delivered quantity proposed and editable (0 = not delivered), its further
- * delivery days under it, and the services added during the order on their
- * own (owner 2026-12-09, QA T4-10).
- */
 export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChange }: LinesProps) {
   const { t, lang } = useLang();
   const de = lang === "de";
@@ -227,8 +204,6 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
     const invalid = !Number.isFinite(quantity) || quantity < 0;
     const name = agencyServiceNameLabel(undefined, extra.description || extra.name, t);
     const amounts = finalServiceAmounts(extra, quantity);
-    // A delivery day under its estimate line is part of the estimate: only a
-    // service outside it was added during the order (owner 2026-12-09).
     const origin: InvoiceLineOrigin | null = nested ? null : { kind: "added" };
     return (
       <InvoiceLineRow key={extra.order_leistung_id} testId="final-order-service" nested={nested} name={name} serviceDate={extra.service_date}
@@ -331,7 +306,6 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
   );
 }
 
-/** «К оплате» after the advances and the money already received (QA3 D S3-2). */
 function dueAfterReceived(dueGross: unknown, form: Pick<CreateForm, "receivedPayment">) {
   const due = Number(dueGross);
   if (!Number.isFinite(due) || !form.receivedPayment?.enabled) return due;
@@ -345,9 +319,7 @@ type SettlementProps = {
   extras: DeliveredOrderService[];
   form: CreateForm;
   money: (value: unknown) => string;
-  /** «К оплате» after the advance set-off (rests set off included), for the default of «Оплата уже поступила». */
   onDueChange?: (due: number | null) => void;
-  /** The Leistungszeitraum the issued invoice prints for these lines (verify2-A S2-4). */
   onServicePeriod?: (period: ServicePeriodForm | null) => void;
 };
 
@@ -356,17 +328,12 @@ function categoryLabel(row: { kind: string; vat_rate: string }, de: boolean) {
   return `${Number(row.vat_rate).toLocaleString("de-DE")} %`;
 }
 
-/**
- * The final invoice against the estimate, and the set-off its release makes
- * (`POST /quotes/{id}/final-preview`, the server's own rules).
- */
 export function FinalInvoiceSettlement({ open, quote, extras, form, money, onDueChange, onServicePeriod }: SettlementProps) {
   const { lang } = useLang();
   const de = lang === "de";
   const summary = finalInvoiceSummary(quote, form, extras);
   const valid = isFinalSelectionValid(quote.line_items, form, extras);
   const payload = valid
-    // Remarks change no amount: the preview ignores them.
     ? JSON.stringify({ line_items: invoiceLineSelectionPayload({ ...form, lineComments: {} }), order_services: finalOrderServicesPayload({ ...form, orderServiceComments: {} }, extras) })
     : "";
   const [preview, setPreview] = useState<{ key: string; data?: FinalInvoicePreview; error?: string } | null>(null);
@@ -452,8 +419,6 @@ export function FinalInvoiceSettlement({ open, quote, extras, form, money, onDue
         </div>
       ) : null}
       {data && form.receivedPayment?.enabled ? (() => {
-        // «Оплата уже поступила» is recorded at the release: the dialog's
-        // «К оплате» is what is left after it, like the issued invoice (QA3 D S3-2).
         const due = Number(data.due_gross);
         const received = Math.min(Math.max(receivedAmount(form.receivedPayment, due), 0), due);
         return Number.isFinite(received) && received > 0 ? (

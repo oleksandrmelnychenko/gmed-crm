@@ -1,9 +1,3 @@
-/**
- * EU sanctions list screening and the blocked-country policy: the CEO review
- * page (/sanctions), the list card in the admin settings, the notices in lead
- * wizard step 1 and the badges in the leads list.
- * See docs/architecture/sanctions-screening_ua.md.
- */
 export interface SanctionsTranslations {
   nav_sanctions: string;
   sanctions_page_intro: string;
@@ -114,9 +108,6 @@ export interface SanctionsTranslations {
   sanctions_live_checking: string;
   sanctions_live_clear: string;
   sanctions_live_possible: string;
-  // The live check stores nothing; the line says what happens to a possible
-  // match before the lead exists, before a save and after the CEO's decision
-  // (QA 2026-10-11 N-14, A-39b).
   sanctions_live_possible_new_lead: string;
   sanctions_live_possible_unsaved: string;
   sanctions_live_possible_review: string;
@@ -136,7 +127,6 @@ export interface SanctionsTranslations {
   sanctions_badge_country_lifted: string;
   sanctions_notification_title: string;
   sanctions_notification_body: string;
-  // Lead risk assessment (trigger flow 2026-10-07): the tab /sanctions?tab=risk.
   sanctions_tab_risk: string;
   risk_config_title: string;
   risk_config_version: string;
@@ -150,7 +140,6 @@ export interface SanctionsTranslations {
   risk_level_3_from: string;
   risk_level_2_blocks_automatic: string;
   risk_reviewers: string;
-  /** "{ceo}" active CEO accounts and "{deputies}" named deputies who may decide. */
   risk_reviewers_count: string;
   risk_reviewers_none: string;
   risk_config_saved: string;

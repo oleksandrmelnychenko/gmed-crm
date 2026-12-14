@@ -53,12 +53,10 @@ export function downloadDatevResult(result: ReadResult) {
 
 const CALLBACK = "/api/v1/datev/oauth/callback";
 export const datevRedirects = { dev: `https://console-dev.gmed-health.com${CALLBACK}`, production: `https://console.gmed-health.com${CALLBACK}` };
-/** Only the registered GMed consoles; a localhost callback is not offered. */
 export const redirectOptions = [datevRedirects.dev, datevRedirects.production];
 export function defaultRedirect(origin: string, mode: Credentials["mode"]) {
   const own = `${origin}${CALLBACK}`;
   if (own === datevRedirects.dev || own === datevRedirects.production) return own;
   return mode === "production" ? datevRedirects.production : datevRedirects.dev;
 }
-/** DATEV returns the browser to the redirect URL; the sign-in cookie exists only on the site that started it. */
 export const sameSite = (redirect: string | undefined, origin: string) => !!redirect && redirect.startsWith(`${origin}/`);

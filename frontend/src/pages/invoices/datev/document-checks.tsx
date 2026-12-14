@@ -44,11 +44,15 @@ export function DatevDocumentChecks() {
     const controller = new AbortController();
     active.current = controller;
     setRunning(true);
+    const idSet = new Set(ids);
+    const recordsById = new Map<string, DocumentCheck>();
+    for (const item of records.current) {
+      if (!recordsById.has(item.id)) recordsById.set(item.id, item);
+    }
     try {
-      // Sequential requests respect the shared OCR capacity and keep cancellation predictable.
       for (const id of ids) {
         if (controller.signal.aborted) break;
-        const row = records.current.find((item) => item.id === id)!;
+        const row = recordsById.get(id)!;
         update(id, { status: "processing", failure: undefined, summary: undefined, duplicateOf: undefined, relatedId: undefined, checkedAt: undefined });
         const file = checkableInvoiceFile(row.file);
         if (!file) { update(id, { status: "error", failure: "file", checkedAt: new Date().toISOString() }); continue; }
@@ -73,7 +77,7 @@ export function DatevDocumentChecks() {
       }
     } finally {
       if (controller.signal.aborted) {
-        records.current = records.current.map((row) => ids.includes(row.id) && ["queued", "processing"].includes(row.status) ? { ...row, status: "cancelled" } : row);
+        records.current = records.current.map((row) => idSet.has(row.id) && (row.status === "queued" || row.status === "processing") ? { ...row, status: "cancelled" } : row);
       }
       active.current = null;
       if (mounted.current) { setRows(records.current); setRunning(false); }
@@ -97,6 +101,11 @@ export function DatevDocumentChecks() {
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
+  const rowsById = new Map<string, DocumentCheck>();
+  for (const item of rows) {
+    if (!rowsById.has(item.id)) rowsById.set(item.id, item);
+  }
+
   return <DatevSetupSection id="datev-document-checks" icon={FileCheck2} title={copy.title} className="scroll-mt-5" data-testid="datev-document-checks">
     {!canStaffPath("/invoices") ? <p className="text-sm text-muted-foreground">{copy.noAccess}</p> : <>
       <div className="flex flex-wrap items-center gap-2">
@@ -118,7 +127,7 @@ export function DatevDocumentChecks() {
             <Badge variant={row.status === "error" ? "destructive" : "secondary"}>{copy.statuses[row.status]}</Badge>
           </div>
           {row.failure ? <p className="text-sm text-destructive">{copy.failures[row.failure]}</p> : null}
-          {row.duplicateOf ? <p className="break-words text-sm text-muted-foreground">{copy.duplicate}: {rows.find((item) => item.id === row.duplicateOf)?.file.name}</p> : null}
+          {row.duplicateOf ? <p className="break-words text-sm text-muted-foreground">{copy.duplicate}: {rowsById.get(row.duplicateOf)?.file.name}</p> : null}
           {row.summary ? <>
             <p className="text-xs text-muted-foreground">{copy.sources[row.summary.source_format] ?? copy.sources.unknown}{row.summary.syntax ? ` · ${row.summary.syntax.toUpperCase()}` : ""}</p>
             <dl className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -132,7 +141,7 @@ export function DatevDocumentChecks() {
             </ul> : <p className="text-sm text-muted-foreground">{copy.noIssues}</p>}
             {row.summary.warnings.includes("amount_net_derived_from_totals") ? <p className="text-xs text-muted-foreground">{copy.derivedNet}</p> : null}
             {row.summary.warnings.includes("due_date_calculated_from_invoice_date") ? <p className="text-xs text-muted-foreground">{copy.derivedDue}{row.summary.fields.due_date ? ` ${row.summary.fields.due_date}` : ""}</p> : null}
-            {row.relatedId ? <p className="break-words text-xs text-muted-foreground">{copy.related}: {rows.find((item) => item.id === row.relatedId)?.file.name}</p> : null}
+            {row.relatedId ? <p className="break-words text-xs text-muted-foreground">{copy.related}: {rowsById.get(row.relatedId)?.file.name}</p> : null}
           </> : null}
           {["error", "cancelled"].includes(row.status) ? <Button type="button" size="sm" variant="outline" disabled={running} onClick={() => { update(row.id, { status: "queued" }); void run([row.id]); }}><RotateCcw aria-hidden className="size-3.5" />{copy.retry}</Button> : null}
         </article>)}

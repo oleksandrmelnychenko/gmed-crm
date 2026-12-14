@@ -58,8 +58,6 @@ function render(
   );
 }
 
-/** The markup of one statement, found by its test id. */
-/** One uploaded file of a list: its name, then its date and "reviewed" chips up to the end of the item. */
 function fileItem(html: string, fileName: string): string {
   const start = html.indexOf(fileName);
   expect(start, fileName).toBeGreaterThan(-1);
@@ -80,7 +78,6 @@ describe("LeadGwgStatements: moving a cabinet file (owner 2026-10-24)", () => {
       <LeadGwgStatements intake={intake} payer={null} tx={ru} lang="ru" today={TODAY} onMoveDocument={() => undefined} />,
     );
     expect(html).toContain('data-testid="lead-upload-move-doc-1"');
-    // A reviewed file stays where it is.
     expect(html).not.toContain('data-testid="lead-upload-move-doc-2"');
     expect(html).toContain("Переместить в…");
     expect(html).not.toContain('<option value="identity">');
@@ -163,7 +160,6 @@ describe("LeadGwgStatements", () => {
   it("shows what the lead stated, grouped and with the time of the last change", () => {
     const html = render(portalState());
     expect(html).toContain("Данные от пациента");
-    // 09:20 UTC is 11:20 in Berlin.
     expect(html).toContain("от пациента · 05.10.2026 11:20");
     for (const text of [
       "Личность",
@@ -187,14 +183,12 @@ describe("LeadGwgStatements", () => {
     ]) {
       expect(html).toContain(text);
     }
-    // Each file shows its upload date and, once staff opened it, a "reviewed" chip (owner 2026-10-26).
     expect(fileItem(html, "pass-front.pdf")).toContain("05.10.2026");
     expect(fileItem(html, "pass-front.pdf")).not.toContain("просмотрен");
     expect(fileItem(html, "pass-back.jpg")).toContain("04.10.2026");
     expect(fileItem(html, "pass-back.jpg")).toContain("просмотрен");
     expect(statement(html, "lead-gwg-id-valid-until")).not.toContain('data-warning="true"');
     expect(html).not.toContain("lead-gwg-statements-empty");
-    // Nothing can be edited.
     expect(html.slice(html.indexOf('data-testid="lead-gwg-statements-content"'))).not.toMatch(/<(input|textarea|select|button)\b/);
   });
 
@@ -210,9 +204,7 @@ describe("LeadGwgStatements", () => {
     const related = statement(html, "lead-gwg-answer-pep_related");
     expect(related).not.toContain('data-warning="true"');
     expect(related).toContain("Нет");
-    // An unanswered legal question is left out while block L was not asked (QA 2026-10-10) …
     expect(html).not.toContain('data-testid="lead-gwg-answer-sanctions_links"');
-    // … and reads "not answered" once the lead is asked it.
     const asked = renderToStaticMarkup(
       <LeadGwgStatements intake={portalState()} payer={{ acts_on_own_account: true }} askedBlocks={["L"]} tx={ru} lang="ru" today={TODAY} />,
     );
@@ -270,17 +262,14 @@ describe("LeadGwgStatements", () => {
     expect(html).toContain("В чьих интересах");
     expect(html).toContain("Viktor Zahler · 02.03.1970, Wien");
 
-    // Not answered: left out while block L was not asked (QA 2026-10-10) …
     const unanswered = render(portalState(), null);
     expect(unanswered).not.toContain('data-testid="lead-gwg-own-account"');
     expect(unanswered).not.toContain("В чьих интересах");
-    // … and "not answered" once the lead is asked it.
     const askedL = (payer: GwgPayerStatement | null) =>
       renderToStaticMarkup(
         <LeadGwgStatements intake={portalState()} payer={payer} askedBlocks={["L"]} tx={ru} lang="ru" today={TODAY} />,
       );
     expect(statement(askedL(null), "lead-gwg-own-account")).toContain("Не отвечено");
-    // A declaration whose own-account value is only the stored default.
     const byDefault = askedL({ acts_on_own_account: true, own_account_answered: false });
     expect(statement(byDefault, "lead-gwg-own-account")).toContain("Не отвечено");
     expect(render(portalState(), { acts_on_own_account: true, own_account_answered: false })).not.toContain(
@@ -294,14 +283,11 @@ describe("LeadGwgStatements", () => {
     const html = render(intake, null);
     expect(html).not.toContain("Страна обычного пребывания");
     expect(html).not.toContain("Почему платит третье лицо");
-    // Neither the own interest nor the reason: no group of the economic interest.
     expect(html).not.toContain("Экономический интерес");
-    // Block B asks the reason: shown, a dash while empty.
     const asked = renderToStaticMarkup(
       <LeadGwgStatements intake={intake} payer={null} askedBlocks={["B"]} tx={ru} lang="ru" today={TODAY} />,
     );
     expect(statement(asked, "lead-gwg-payment-background")).toContain("—");
-    // Given values are always shown.
     const given = render(portalState(), null);
     expect(statement(given, "lead-gwg-habitual-residence")).toContain("Австрия");
     expect(statement(given, "lead-gwg-payment-background")).toContain("My brother pays for the treatment");
@@ -317,7 +303,6 @@ describe("LeadGwgStatements", () => {
     );
     expect(html).toContain("Kyiv");
     expect(statement(html, "lead-gwg-identity-documents")).toContain("—");
-    // The habitual residence and why a third party pays are left out while empty and unasked.
     expect(html.match(/—/g)?.length).toBeGreaterThanOrEqual(8);
     expect(html).toContain("Подтвердил правильность: ещё нет");
   });
@@ -325,7 +310,6 @@ describe("LeadGwgStatements", () => {
   it("says so when the lead entered nothing yet, and nothing else", () => {
     for (const intake of [
       portalState({ identification: {}, identification_updated_at: null, identity_documents: [] }),
-      // An older backend sends no statements at all.
       normalizeLeadPortalIntake({ lead_id: "lead-1" }),
     ]) {
       const html = render(intake);
@@ -350,12 +334,10 @@ describe("LeadGwgStatements", () => {
     expect(render(portalState({ changed_since_submit: true }), null, "de")).toContain(
       "Die Patientin / der Patient hat Angaben nach dem Senden geändert – noch nicht erneut gesendet",
     );
-    // Also while the lead entered no statements yet.
     expect(render(portalState({ identification: {}, identity_documents: [], changed_since_submit: true }))).toContain(
       "lead-gwg-changed-since-submit",
     );
     expect(render(portalState({ changed_since_submit: false }))).not.toContain("lead-gwg-changed-since-submit");
-    // An older server does not send the key.
     expect(render(portalState())).not.toContain("lead-gwg-changed-since-submit");
   });
 
@@ -396,7 +378,6 @@ describe("LeadGwgStatements", () => {
 const ANNA_ID = "11111111-1111-4111-8111-111111111111";
 const BEN_ID = "22222222-2222-4222-8222-222222222222";
 
-/** The mother filled in her data in the cabinet; the father is only a trusted contact. */
 const PARENTS = [
   {
     id: ANNA_ID,
@@ -450,7 +431,6 @@ function minorState(representation: Record<string, unknown>, patch: Record<strin
   });
 }
 
-/** The markup of the representation group, or of one person in it. */
 function part(html: string, testId: string, closing: string): string {
   const start = html.indexOf(`data-testid="${testId}"`);
   if (start < 0) return "";
@@ -461,11 +441,9 @@ describe("LeadGwgStatements: who acts for the lead", () => {
   it("lists the legal representatives of a minor after the identity document", () => {
     const html = render(minorState({ representatives: PARENTS }));
     expect(html).toContain("Законные представители");
-    // 09:40 UTC is 11:40 in Berlin.
     expect(part(html, "lead-gwg-representation-updated", "</span>")).toContain("изменено в кабинете · 05.10.2026 11:40");
     expect(html.indexOf("lead-gwg-identity-documents")).toBeLessThan(html.indexOf('data-testid="lead-gwg-representation"'));
     expect(html.indexOf('data-testid="lead-gwg-representation"')).toBeLessThan(html.indexOf("lead-gwg-own-account"));
-    // Nobody stated the custody: both parents represent the child, and both are on file.
     expect(statement(html, "lead-gwg-custody")).toContain("не указано — оба родителя");
     expect(html).not.toContain("lead-gwg-representation-warning");
 
@@ -494,7 +472,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
     expect(fileItem(anna, "sorgerecht.pdf")).toContain("04.10.2026");
     expect(fileItem(anna, "sorgerecht.pdf")).not.toContain("просмотрен");
     expect(anna).not.toContain("в кабинете ещё не заполнено");
-    // Her passport ran out the day before.
     const expired = statement(html, `lead-gwg-representative-valid-until-${ANNA_ID}`);
     expect(expired).toContain('data-warning="true"');
     expect(expired).toContain("04.10.2026 · срок истёк");
@@ -505,7 +482,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
     expect(ben).not.toContain("есть доступ в кабинет");
     expect(statement(html, `lead-gwg-representative-valid-until-${BEN_ID}`)).toContain("не указано");
     expect(statement(html, `lead-gwg-representative-identity-documents-${BEN_ID}`)).toContain("—");
-    // Still nothing can be edited.
     expect(html.slice(html.indexOf('data-testid="lead-gwg-statements-content"'))).not.toMatch(/<(input|textarea|select|button)\b/);
   });
 
@@ -547,7 +523,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
     expect(html).toContain("Ben Muster");
     expect(html).toContain("Ребёнка представляют оба родителя, но указан только один");
     expect(html).not.toContain("lead-gwg-representation-updated");
-    // The lead's own statements are not claimed.
     expect(html).not.toContain("Юридические вопросы");
   });
 
@@ -587,7 +562,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
       }),
     );
     expect(statement(html, "lead-gwg-has-representative")).toContain("Не отвечено");
-    // The cabinet asks the guardianship question again (owner 2026-10-10): open is "not answered".
     expect(statement(html, "lead-gwg-under-guardianship")).toContain("Не отвечено");
     expect(html).not.toContain("lead-gwg-representative-");
   });
@@ -600,7 +574,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
     );
     expect(statement(html, "lead-gwg-has-representative")).toContain("Нет");
     expect(html).not.toContain("lead-gwg-under-guardianship");
-    // An older answer given before the question moved stays visible.
     const older = render(
       portalState({
         representation: { has_representative: false, under_guardianship: true, custody: null, custody_stated: false, representatives: [] },
@@ -613,7 +586,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
     const html = render(portalState({ minor: true, representation: null }));
     expect(html).not.toContain("lead-gwg-representation");
     expect(html).not.toContain("Законные представители");
-    // The rest of the statements stays.
     expect(html).toContain("Личность");
   });
 
@@ -639,7 +611,6 @@ describe("LeadGwgStatements: who acts for the lead", () => {
   });
 });
 
-/** Sections 7–8 of a self-payer who pays by transfer from a German account. */
 const TRANSFER = {
   invoice_to: "self",
   invoice_email: "anna.muster@example.com",
@@ -654,7 +625,6 @@ const TRANSFER = {
   compliance_flags: [],
 };
 
-/** Another address, cash, and a payment through a third party: two flags. */
 const CASH = {
   invoice_to: "other",
   invoice_name: "Beispiel GmbH",
@@ -681,7 +651,6 @@ describe("LeadGwgStatements: invoice recipient and payment route", () => {
     const html = render(billingState(TRANSFER));
     const group = part(html, "lead-gwg-billing", 'data-testid="lead-gwg-answer-pep_self"');
     expect(group).toContain("Счёт и оплата");
-    // 09:40 UTC is 11:40 in Berlin.
     expect(part(group, "lead-gwg-billing-updated", "</span>")).toContain("от пациента · 06.10.2026 11:40");
     expect(html.indexOf("lead-gwg-own-account")).toBeLessThan(html.indexOf('data-testid="lead-gwg-billing"'));
     expect(html.indexOf('data-testid="lead-gwg-billing"')).toBeLessThan(html.indexOf("Юридические вопросы"));
@@ -700,7 +669,6 @@ describe("LeadGwgStatements: invoice recipient and payment route", () => {
     expect(third).not.toContain('data-warning="true"');
     expect(group).not.toContain("lead-gwg-billing-flag");
     expect(group).not.toContain("lead-gwg-billing-by-payer");
-    // Still nothing can be edited.
     expect(html.slice(html.indexOf('data-testid="lead-gwg-statements-content"'))).not.toMatch(/<(input|textarea|select|button)\b/);
   });
 
@@ -713,7 +681,6 @@ describe("LeadGwgStatements: invoice recipient and payment route", () => {
     const method = statement(html, "lead-gwg-billing-payment_method");
     expect(method).toContain('data-warning="true"');
     expect(method).toContain("Наличные");
-    // No account rows for cash.
     expect(html).not.toContain("lead-gwg-billing-account_country");
     expect(html).not.toContain("lead-gwg-billing-bank_name");
     const third = statement(html, "lead-gwg-billing-via_third_party");
@@ -738,7 +705,6 @@ describe("LeadGwgStatements: invoice recipient and payment route", () => {
     const html = render(billingState(null));
     expect(html).not.toContain("lead-gwg-billing");
     expect(html).not.toContain("Счёт и оплата");
-    // The rest of the statements stays.
     expect(html).toContain("Юридические вопросы");
   });
 
@@ -748,7 +714,6 @@ describe("LeadGwgStatements: invoice recipient and payment route", () => {
     );
     expect(html).not.toContain("Пациент ещё не заполнил эти данные в кабинете");
     expect(statement(html, "lead-gwg-billing-invoice_tax")).toContain("USt-IdNr. DE123456789");
-    // Only staff typed something: that is not a statement of the lead.
     const staffOnly = render(
       portalState({
         identification: {},
@@ -787,10 +752,6 @@ describe("LeadGwgStatements: invoice recipient and payment route", () => {
   });
 });
 
-/**
- * The payer's answers through the own link (phase 3a): a PEP (a hint) and a
- * black-list citizenship (owner rule 2026-10-07: level 2), no proof of funds yet.
- */
 const PAYER_LINK = normalizeLeadPayerLinkState({
   mode: "link",
   can_send: true,
@@ -839,10 +800,8 @@ describe("LeadGwgStatements: the payer's answers", () => {
     const html = renderWithPayer(billingState(byPayer, { payer_link: { mode: "link", status: "submitted", submitted_at: "2026-10-06T08:30:00Z", check_level: 2 } }), PAYER_LINK, "de");
     const group = part(html, "lead-gwg-payer", 'data-testid="lead-gwg-payer-privacy"');
     expect(group).toContain("Angaben des Zahlers");
-    // 08:30 UTC is 10:30 in Berlin.
     expect(group).toContain("vom Zahler am 06.10.2026 10:30");
     expect(html.indexOf('data-testid="lead-gwg-billing"')).toBeLessThan(html.indexOf('data-testid="lead-gwg-payer"'));
-    // Before the lead's own legal questions.
     expect(html.indexOf('data-testid="lead-gwg-payer"')).toBeLessThan(html.indexOf('data-testid="lead-gwg-answer-pep_self"'));
     expect(statement(html, "lead-gwg-payer-name")).toContain("Viktor Zahler");
     expect(statement(html, "lead-gwg-payer-identity_documents")).toContain("viktor-pass.pdf");
@@ -855,7 +814,6 @@ describe("LeadGwgStatements: the payer's answers", () => {
     );
     expect(part(html, "lead-payer-funds-proof-missing", "</p>")).toContain("Prüfstufe 2: Der Nachweis der Herkunft der Mittel fehlt noch");
     expect(part(html, "lead-gwg-payer-privacy", "</p>")).toContain("Datenschutzhinweis bestätigt am 06.10.2026 10:06 · Version payer-privacy-2026-10-06 · IP 203.0.113.7");
-    // The payer stated section 8: the line says when, and the rows are shown.
     expect(part(html, "lead-gwg-billing-by-payer", "</p>")).toContain("Zahlungsweg: angegeben vom Zahler am 06.10.2026 10:30");
     expect(statement(html, "lead-gwg-billing-payment_method")).toContain("Überweisung");
     expect(html.slice(html.indexOf('data-testid="lead-gwg-statements-content"'))).not.toMatch(/<(input|textarea|select|button)\b/);
@@ -951,7 +909,6 @@ describe("LeadGwgStatements: the extra step «Дополнительные св�
     );
     expect(statement(html, "lead-gwg-self-funds-proof")).toContain('data-warning="true"');
     expect(statement(html, "lead-gwg-self-funds-proof")).toContain("Nachweis der Mittelherkunft · erforderlich");
-    // One warning line only, in the wizard's enhanced-check section; here the row is amber.
     expect(html).not.toContain("lead-self-funds-proof-missing");
     expect(html).toContain("verstärkte Prüfung nach GMED-Regel erforderlich");
     expect(statement(html, "lead-gwg-self-funds-sources")).toContain("Einkommen");
@@ -972,7 +929,6 @@ describe("LeadGwgStatements: the extra step «Дополнительные св�
     expect(payerFunds).toContain("Сбережения");
     expect(payerFunds).toContain("Rente meines Bruders");
     expect(html).toContain("lead-gwg-enhanced-payer-states-funds");
-    // No own funds asked or answered: no proof row, no amber line.
     expect(html).not.toContain("lead-gwg-self-funds-proof");
     expect(html).not.toContain("lead-self-funds-proof-missing");
   });
@@ -1044,7 +1000,6 @@ describe("LeadGwgStatements: trigger flow additions", () => {
     expect(statement(html, "lead-gwg-sanctions-link-name")).toContain("Beispiel GmbH");
     expect(html).toContain("деловая");
     expect(render(portalState())).not.toContain("lead-gwg-follow-up-answers");
-    // A citizen of the country or a person born there (QA 2026-10-10).
     const citizen = (lang?: "de") =>
       render(portalState({ identification: { residence_since: "1990", stay_reason: "citizenship_or_birth" } }), undefined, lang);
     expect(citizen()).toContain("гражданство / рождение в этой стране");
@@ -1071,7 +1026,6 @@ describe("LeadGwgStatements: answers the client saved but did not send (owner 20
     }));
     expect(html).not.toContain('data-testid="lead-gwg-unsent-change"');
     expect(html.match(/data-testid="lead-gwg-unsent-field"/g)).toHaveLength(1);
-    // The mark sits in the caption of «Должность», not elsewhere.
     const office = html.slice(html.indexOf('data-testid="lead-gwg-pep-office"'));
     expect(office.slice(0, office.indexOf("</dt>"))).toContain('data-testid="lead-gwg-unsent-field"');
     expect(office.slice(0, office.indexOf("</dt>"))).toContain("изменено клиентом, не отправлено");
@@ -1080,12 +1034,10 @@ describe("LeadGwgStatements: answers the client saved but did not send (owner 20
   it("marks nothing when everything was sent or the server sends no list", () => {
     expect(render(portalState({ identification: followUp, unsent_changes: [] }))).not.toContain("lead-gwg-unsent-change");
     expect(render(portalState({ identification: followUp }))).not.toContain("lead-gwg-unsent-change");
-    // Another part changed: the stay and PEP groups stay unmarked.
     expect(render(portalState({ identification: followUp, unsent_changes: ["billing"] }))).not.toContain("lead-gwg-unsent-change");
   });
 
   it("maps each part of the form to the groups that show it", () => {
-    // QA A-17: «Профессия» is in the extra details.
     expect(unsentClientChange(["enhanced_details"], "enhanced_details")).toBe(true);
     expect(unsentClientChange(["enhanced_details"], "legal")).toBe(false);
     expect(unsentClientChange(["invoice_recipient"], "billing")).toBe(true);

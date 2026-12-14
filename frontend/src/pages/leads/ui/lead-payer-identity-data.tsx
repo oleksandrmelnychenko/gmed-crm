@@ -8,7 +8,6 @@ import type { IdentityDocumentSource } from "../model/lead-identity-document-dat
 import { PAYER_ID_DATA_CARD_ID, type Tx } from "../model/lead-payer";
 import { LeadIdentityDocumentDataForm } from "./lead-identity-document-data";
 
-/** The payer's answers as the staff form's source (no staff marks: the statement has none). */
 export function payerIdentityDocumentSource(state: LeadPayerLinkState): IdentityDocumentSource | null {
   const answers = state.questionnaire?.answers;
   if (!answers) return null;
@@ -22,12 +21,6 @@ export function payerIdentityDocumentSource(state: LeadPayerLinkState): Identity
   };
 }
 
-/**
- * Staff enter the data of the third-party payer's identity document from the
- * copy the payer uploaded on the link (owner 2026-11-21: the link asks for the
- * copy only). Shown once the payer sent the questionnaire; staff may write
- * these answers after the send, every other answer stays the payer's.
- */
 export function LeadPayerIdentityDocumentData({
   leadId,
   state,
@@ -41,12 +34,10 @@ export function LeadPayerIdentityDocumentData({
   tx: Tx;
   lang: string;
   disabled?: boolean;
-  /** After a save: reload the payer link's state. */
   onSaved: () => void;
 }) {
   const questionnaire = state.questionnaire;
   if (state.mode !== "link" || !questionnaire?.submitted_at) return null;
-  // An organisation's register extract stands for the representative's ID: no data to enter.
   if (questionnaire.register_extract_on_file) return null;
   const scans = questionnaire.identity_documents
     .filter((document) => !document.register_extract)
@@ -71,7 +62,6 @@ export function LeadPayerIdentityDocumentData({
         unreadableToggle={false}
         testId="lead-payer-id-data"
         save={async (input, options) => {
-          // The server ignores the form's `id_document_unreadable` for the payer.
           const stored = await saveStaffPayerIdentityDocumentData(leadId, input, options);
           onSaved();
           return stored;

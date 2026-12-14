@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, History, Languages, LoaderCircle, ScanText, TextCursorInput } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -52,7 +52,6 @@ export function documentTranslationActionLabel(lang: string) {
 }
 
 export type DocumentTranslationEditTarget = {
-  /** The saved translation document that receives a new PDF version. */
   translatedDocumentId: string;
   initialText: string;
   targetLanguage: string;
@@ -60,22 +59,15 @@ export type DocumentTranslationEditTarget = {
 };
 
 type Props = {
-  /** Source document: shown on the left and used for machine translation. */
   documentId: string | null;
   title: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Fires after a translation was saved (new child document or new version). */
   onSaved?: (translation?: DocumentTranslation) => void;
-  /** Document language as stored on the record, used to preselect the source. */
   documentLanguage?: string | null;
-  /** Edit an existing translation instead of creating a new child. */
   editing?: DocumentTranslationEditTarget | null;
 };
 
-// The dialog is read-only until the reviewer saves: machine drafts are shown,
-// edited and persisted explicitly. The backend owns ACLs and the translated
-// document creation.
 export function DocumentTranslationDialog({ documentId, title, open, onOpenChange, onSaved, documentLanguage, editing }: Props) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -89,14 +81,16 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
   const [sourceText, setSourceText] = useState("");
   const [translatedText, setTranslatedText] = useState("");
   const [savedText, setSavedText] = useState("");
-  const [draftProvider, setDraftProvider] = useState<"local" | "manual">("manual");
+  const draftProviderRef = useRef<"local" | "manual">("manual");
   const [detected, setDetected] = useState<string | null>(null);
   const [busy, setBusy] = useState<"translate" | "save" | null>(null);
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const activeContextRef = useRef<{ open: boolean; documentId: string | null }>({ open, documentId });
-  activeContextRef.current = { open, documentId };
+  useLayoutEffect(() => {
+    activeContextRef.current = { open, documentId };
+  }, [open, documentId]);
   const translateSeqRef = useRef(0);
   const saveSeqRef = useRef(0);
 
@@ -112,7 +106,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
     setSourceText("");
     setTranslatedText(editing?.initialText ?? "");
     setSavedText(editing?.initialText ?? "");
-    setDraftProvider("manual");
+    draftProviderRef.current = "manual";
     setDetected(null);
     const preselected = documentLanguage && LANGUAGE_LABELS[documentLanguage] ? documentLanguage : "";
     setSourceLanguage(editing?.sourceLanguage ?? preselected);
@@ -160,8 +154,6 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
       }
       setPreview(null);
     };
-    // The dialog resets whenever it opens for a document; the language prop
-    // and the edit target only seed the initial state.
   }, [open, documentId, documentLanguage, editing]);
 
   const machineReady = capability?.external_calls_enabled === true;
@@ -201,7 +193,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
       if (!isCurrent()) return;
       setSourceText(result.source_text);
       setTranslatedText(result.translated_text);
-      setDraftProvider("local");
+      draftProviderRef.current = "local";
       setDetected(result.detected_source_language);
       if (!sourceLanguage && result.detected_source_language && LANGUAGE_LABELS[result.detected_source_language]) {
         setSourceLanguage(result.detected_source_language);
@@ -251,14 +243,12 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         target_language: targetLanguage,
         source_text: sourceText.trim() || null,
         translated_text: translatedText.trim(),
-        provider: draftProvider,
+        provider: draftProviderRef.current,
       });
       if (!isCurrent()) return;
       setTranslations((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setSavedText(translatedText.trim());
       onSaved?.(saved);
-      // The saved translation now appears as a child row in the list, so the
-      // dialog closes right away.
       onOpenChange(false);
     } catch (nextError) {
       if (!isCurrent()) return;

@@ -21,7 +21,6 @@ describe("a document the server put aside", () => {
   });
 
   it("is listed by the name the server gave it when archiving", () => {
-    // The previous payer's identity copy after a payer change (QA 2026-10-24, C-7).
     expect(wizardArchivedDocumentTitle({ auto_name: "Früherer Zahler – Ausweisdokument – Max Muster", original_filename: "payer-id.pdf" }))
       .toBe("Früherer Zahler – Ausweisdokument – Max Muster");
     expect(wizardArchivedDocumentTitle({ auto_name: "  ", original_filename: "payer-id.pdf" })).toBe("payer-id.pdf");
@@ -179,7 +178,6 @@ describe("LeadWizardDocumentMetadata", () => {
     );
 
     expect(html).toContain("DOC-UPLOAD-1");
-    // The Russian UI writes the unit in Cyrillic (QA 2026-10-10).
     expect(html).toContain("5 КБ");
     expect(html).not.toContain("KB");
     expect(html).not.toContain("data-generated-document-date");

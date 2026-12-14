@@ -25,19 +25,12 @@ import { latestPortalConsent, staffRecordedLabel } from "../model/lead-portal-co
 
 type Tx = (ru: string, de: string) => string;
 
-/**
- * What wizard step 1 knows about the portal: which fields the patient fills
- * in (by the field's error id or portal column) and which values came from
- * the patient. Read by the wizard's `Field`.
- */
 type Step1PortalState = {
   mode: Step1FillMode;
-  /** The client's form was sent. */
   submitted: boolean;
   patientFilledErrorIds: ReadonlySet<string>;
   markerByErrorId: ReadonlyMap<string, PatientFieldMarker>;
   markerByPortalField: ReadonlyMap<string, PatientFieldMarker>;
-  /** Fields with a value already (by error id and portal column): no "the patient fills it in" hint. */
   filledErrorIds: ReadonlySet<string>;
   filledPortalFields: ReadonlySet<string>;
   tx: Tx;
@@ -60,10 +53,6 @@ export function Step1PortalProvider({
   errorIdByDraftKey: Readonly<Record<string, string>>;
   patientFilledKeys: readonly string[];
   portalFieldByDraftKey: Readonly<Record<string, string>>;
-  /**
-   * The draft keys that hold a value (entered by staff or the patient): the
-   * hint "заполнит пациент в портале" stays off them (QA 2026-10-10).
-   */
   filledDraftKeys?: readonly string[];
   tx: Tx;
   children: ReactNode;
@@ -96,16 +85,11 @@ export function Step1PortalProvider({
   return <Step1PortalContext.Provider value={value}>{children}</Step1PortalContext.Provider>;
 }
 
-/**
- * For a wizard field: whether the patient fills it in (optional, with a hint)
- * and the "from the patient" marker. Outside step 1 both are empty.
- */
 export function useStep1PortalField(errorId?: string, portalField?: string) {
   const state = useContext(Step1PortalContext);
   if (!state) return { patientFills: false, filled: false, marker: null as PatientFieldMarker | null, tx: null };
   const patientFills =
     state.mode === "patient"
-    // After the client sent the form nothing more comes from the portal (QA 2026-10-31).
     && !state.submitted
     && ((errorId ? state.patientFilledErrorIds.has(errorId) : false) || Boolean(portalField && portalField !== "first_name" && portalField !== "last_name"));
   const filled =
@@ -117,7 +101,6 @@ export function useStep1PortalField(errorId?: string, portalField?: string) {
   return { patientFills, filled, marker, tx: state.tx };
 }
 
-/** Hint and badge under a wizard field label; the hint only over an empty field. */
 export function Step1PortalFieldNote({ errorId, portalField, compact = false }: { errorId?: string; portalField?: string; compact?: boolean }) {
   const { patientFills, filled, marker, tx } = useStep1PortalField(errorId, portalField);
   const hint = patientFills && !marker && !filled;
@@ -134,10 +117,8 @@ export function Step1PortalFieldNote({ errorId, portalField, compact = false }: 
   );
 }
 
-/** Who last entered each part of the client's form (`marker_kinds` of the portal intake). */
 export const PortalMarkerKindsContext = createContext<Record<string, string>>({});
 
-/** The kind of the marker `key` («billing», «invoice_recipient», …), when the marker itself has none. */
 export function useMarkerKind(key: string | undefined): PatientFieldMarker["access_kind"] {
   const kinds = useContext(PortalMarkerKindsContext);
   const kind = key ? kinds[key] : undefined;
@@ -183,7 +164,6 @@ export function PatientFieldBadge({ marker: given, markerKey, tx, compact = fals
   );
 }
 
-/** "I fill it in" / "the patient fills it in" for wizard step 1. */
 export function Step1FillModeSwitch({
   mode,
   onChange,
@@ -240,7 +220,6 @@ export function Step1FillModeSwitch({
   );
 }
 
-/** Progress of the patient in the portal, shown in step 1. */
 export function Step1PortalSummary({ intake, tx }: { intake: LeadPortalIntake | null; tx: Tx }) {
   if (!intake) return null;
   const parts = portalProgressText(intake.progress, tx, formatAppDateTime);
@@ -250,8 +229,6 @@ export function Step1PortalSummary({ intake, tx }: { intake: LeadPortalIntake | 
       {intake.submitted_at ? <CheckCheck aria-hidden="true" className="size-3.5 text-emerald-600" /> : <Clock3 aria-hidden="true" className="size-3.5" />}
       <span className="mr-0.5">{tx("Портал пациента:", "Patientenportal:")}</span>
       {parts.map((part, index) => {
-        // portalProgressText returns fields, medical documents, then submission;
-        // a sent form has no field count.
         const position = intake.progress.submitted_at ? index + 1 : index;
         const tone = position === 0
           ? allFieldsFilled ? "success" : "warning"
@@ -262,7 +239,6 @@ export function Step1PortalSummary({ intake, tx }: { intake: LeadPortalIntake | 
   );
 }
 
-/** Shown after the patient changed data while the wizard is open. */
 export function PatientUpdatedBanner({ at, onClose, tx }: { at: string; onClose: () => void; tx: Tx }) {
   return (
     <div
@@ -285,7 +261,6 @@ export function PatientUpdatedBanner({ at, onClose, tx }: { at: string; onClose:
   );
 }
 
-/** The options of «Пол согласно документам», as step 1 and the step-2 notice offer them. */
 export function legalSexOptionElements(tx: Tx) {
   return [
     <option key="" value="">{tx("Выберите", "Auswählen")}</option>,
@@ -299,14 +274,6 @@ export function legalSexOptionElements(tx: Tx) {
 export const PENDING_LEGAL_SEX_ID = "lead-wizard-pending-legal-sex";
 export const PENDING_BIRTH_DATE_ID = "lead-wizard-pending-birth-date";
 
-/**
- * Later steps that need the prospect patient wait for date of birth and legal
- * sex; the notice names only what is still empty (`missing`, both when absent)
- * and asks for it in place (owner 2026-10-26: staff did not find the anamnesis
- * behind «Ждём данные пациента»). The values go into the wizard draft through
- * the callbacks, as on step 1; once both are there the medical form replaces
- * the notice.
- */
 export function PatientDataPendingNotice({
   onOpenStep1,
   tx,
@@ -326,7 +293,6 @@ export function PatientDataPendingNotice({
   onOpenStep1: () => void;
   tx: Tx;
   missing?: ReadonlyArray<"birthDate" | "legalSex">;
-  /** The lead fills the cabinet: the patient may enter the value there too. */
   patientCanFill?: boolean;
   legalSex?: string;
   onLegalSexChange?: (value: string) => void;
@@ -431,7 +397,6 @@ export function PatientDataPendingNotice({
   );
 }
 
-/** Patient uploads of the open lead, for the document rows of the wizard. */
 type PortalUploadsState = {
   uploads: ReadonlyMap<string, LeadPortalUpload>;
   leadId: string;
@@ -467,13 +432,11 @@ export function PortalUploadsProvider({
   return <PortalUploadsContext.Provider value={value}>{children}</PortalUploadsContext.Provider>;
 }
 
-/** Ids of the documents the patient uploaded through the portal. */
 export function usePortalUploadIds(): ReadonlySet<string> {
   const state = useContext(PortalUploadsContext);
   return useMemo(() => new Set(state?.uploads.keys() ?? []), [state]);
 }
 
-/** Ids of the client-form documents staff uploaded for the client (`access_kind = staff`). */
 export function usePortalStaffUploadIds(): ReadonlySet<string> {
   const state = useContext(PortalUploadsContext);
   return useMemo(
@@ -482,10 +445,6 @@ export function usePortalStaffUploadIds(): ReadonlySet<string> {
   );
 }
 
-/**
- * The title over the client-form uploads: «Загружено пациентом», «Загружено сотрудником» when
- * staff uploaded every one of them in the client's form, «Загружено в анкете клиента» for both.
- */
 export function portalUploadsTitle(
   uploads: readonly Pick<LeadPortalUpload, "document_id" | "access_kind">[],
   documentIds: readonly string[],
@@ -499,12 +458,10 @@ export function portalUploadsTitle(
     : tx("Загружено в анкете клиента", "Im Kundenformular hochgeladen");
 }
 
-/** Staff uploaded the file in the client's form, not the client (owner 2026-10-30). */
 export function uploadedByStaff(upload: Pick<LeadPortalUpload, "access_kind">): boolean {
   return upload.access_kind === "staff";
 }
 
-/** "Uploaded by the patient" (or by staff in the client's form) with the consent mark, in a document row. */
 export function PatientUploadMark({ documentId, lang }: { documentId: string; lang: string }) {
   const state = useContext(PortalUploadsContext);
   const upload = state?.uploads.get(documentId);
@@ -521,7 +478,6 @@ export function PatientUploadMark({ documentId, lang }: { documentId: string; la
         className="h-5 gap-1 rounded-full border-sky-200 bg-sky-50 px-1.5 text-[10.5px] font-medium text-sky-800"
       >
         <UserRound aria-hidden="true" className="size-3" />
-        {/* A file staff uploaded in the client's form is theirs, not the patient's (owner 2026-10-30). */}
         {uploadedByStaff(upload)
           ? de ? "Von GMED hochgeladen" : "Загружено сотрудником"
           : de ? "Vom Patienten hochgeladen" : "Загружено пациентом"}
@@ -582,7 +538,6 @@ export function PatientUploadMark({ documentId, lang }: { documentId: string; la
   );
 }
 
-/** Portal consent to process the request data, for the compliance (documents) step. */
 export function PortalInquiryConsentLine({ intake, tx }: { intake: LeadPortalIntake | null; tx: Tx }) {
   if (!intake) return null;
   return (
@@ -596,7 +551,6 @@ export function PortalInquiryConsentLine({ intake, tx }: { intake: LeadPortalInt
   );
 }
 
-/** Art. 9 consent is a separate fact, even before the first medical upload. */
 export function PortalHealthConsentLine({ intake, tx }: { intake: LeadPortalIntake | null; tx: Tx }) {
   if (!intake || intake.uploads_hidden) return null;
   return (

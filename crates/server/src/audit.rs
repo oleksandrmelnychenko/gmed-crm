@@ -1,101 +1,3 @@
-//! Systematic append-only audit log for authenticated HTTP requests, with a
-//! narrow exclusion for successful background polling that carries no domain
-//! or security meaning.
-//!
-//! Three things live here:
-//!
-//! 1. [`spawn_writer`] starts a background task that owns an mpsc receiver
-//!    and drains it into the `audit_log` Postgres table. Called once from
-//!    `main`. Returns an [`AuditSender`] — a cheap-to-clone handle that
-//!    goes into [`crate::state::AppState`] and is reachable from handlers
-//!    and middleware.
-//!
-//! 2. [`middleware`] is the axum `middleware::from_fn_with_state` that
-//!    wraps the protected route tree. It records one event per auditable request
-//!    after the response status is known, using the `AuthUser` that
-//!    `require_auth` inserted into the request extensions, and submits
-//!    the event over the mpsc channel.
-//!
-//! 3. [`AuditContext`] is a per-request enrichment handle. Handlers can
-//!    optionally extract it with `Extension<AuditContext>` and call
-//!    `set_entity` / `set_action` to upgrade the coarse middleware event
-//!    (`action = "http_request"`, `entity_type = "http"`) into a
-//!    semantically meaningful one (`action = "read_patient"`,
-//!    `entity_type = "patient"`, `entity_id = <uuid>`). Handlers that do
-//!    nothing still get the base event unless it is one of the explicitly
-//!    excluded successful background-poll routes.
-//!
-//! ## Immutability
-//!
-//! The `audit_log` table is already protected by a
-//! `BEFORE UPDATE OR DELETE` trigger (`audit_log_immutable`) defined in
-//! `migrations/20260407000001_initial_schema.sql`. Any UPDATE or DELETE
-//! against the table raises an exception, which gives us ISO 27001 A.8.15
-//! tamper-evidence at the database layer without hash chaining in app
-//! code. This module does not need to re-prove that property; it only
-//! has to add rows.
-//!
-//! ## Delivery guarantee
-//!
-//! The channel is bounded at [`CHANNEL_CAPACITY`] pending events. On
-//! overflow, [`AuditSender::try_send`] drops the event on the floor and
-//! logs a warning. This is an intentional trade under our GDPR Art. 32
-//! DPIA: the alternative — synchronous DB writes on every request —
-//! adds 1–2 ms per request and couples HTTP liveness to the audit
-//! pipeline. The documented worst case is that a sudden crash between
-//! "queued" and "persisted" can lose a handful of in-flight events.
-//!
-//! ## IP pseudonymisation
-//!
-//! Peer IPs never reach `audit_log` in plaintext. [`hash_client_ip`]
-//! derives `sha256:<hex>` from `ip || "::" || salt`, where the salt is
-//! supplied by [`crate::config::Config::audit_ip_salt`]. Same IP yields
-//! the same hash within a deployment (useful for pattern detection),
-//! but the raw IP — which is PII under GDPR Art. 4 — never crosses the
-//! process boundary.
-//!
-//! # Migration policy for handler-side inserts
-//!
-//! The repository currently contains a population of direct
-//! `INSERT INTO audit_log` statements inside handler bodies. These were
-//! the only way to audit before this module existed, and they are being
-//! ratcheted down to zero — see `scripts/check_repo_hygiene.py`, which
-//! fails CI if the count ever increases.
-//!
-//! **New code must not add manual inserts.** Use [`AuditContext`] via an
-//! `Extension<AuditContext>` extractor and call the `set_*` helpers;
-//! [`middleware`] will pick up the enrichment and submit a single row.
-//!
-//! ## Correctness rules for migrating existing inserts
-//!
-//! Not every existing insert can be mechanically translated — the
-//! middleware writes the event *after* the HTTP response is produced,
-//! outside any handler-owned transaction. That changes delivery
-//! semantics in two ways:
-//!
-//! 1. **Transactional coupling.** If a handler wraps business-logic
-//!    mutations and an `INSERT INTO audit_log` in a single SQL
-//!    transaction and the transaction rolls back, today's code drops
-//!    the audit row with it. Migrating that call to [`AuditContext`]
-//!    breaks the coupling: the middleware fires even on rollback, so
-//!    the audit row claims the mutation happened when it did not.
-//!    **Leave such inserts alone and mark them with a
-//!    `TODO(audit-migrate)` comment.**
-//!
-//! 2. **Before/after diff snapshots.** Diff-style audits load a snapshot
-//!    before the mutation, apply the mutation, load a second snapshot,
-//!    and insert both as `old_value` / `new_value`. These translate to
-//!    [`AuditContext::set_old_value`] + [`AuditContext::set_new_value`]
-//!    — **only if** the handler's success path is the only one that
-//!    should surface an audit row. If an error after the first snapshot
-//!    must still be audited, leave the manual insert.
-//!
-//! 3. **Coverage by middleware is the default.** A handler that does nothing
-//!    still produces an `action = "http_request"` row except for the documented
-//!    low-signal background polls below. Migration is about replacing the
-//!    semantically-rich manual row with a semantically-rich enriched
-//!    row, not about adding coverage.
-
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -113,12 +15,8 @@ use uuid::Uuid;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
 
-/// Bounded channel depth between the middleware and the writer task.
 pub const CHANNEL_CAPACITY: usize = 10_000;
 
-/// Technical request rows are intentionally short-lived: they are useful for
-/// incident reconstruction, but they are too noisy for the long-lived
-/// business activity trail.
 pub const DEFAULT_TECHNICAL_RETENTION_DAYS: i64 = 3;
 pub const DEFAULT_MEANINGFUL_RETENTION_DAYS: i64 = 365;
 
@@ -135,7 +33,6 @@ const ROUTINE_READ_ROUTE_SUFFIXES: &[&str] = &[
     "/video-calls/active",
 ];
 
-/// One row destined for `audit_log`.
 #[derive(Debug, Clone)]
 pub struct AuditEvent {
     pub user_id: Option<Uuid>,
@@ -155,9 +52,6 @@ pub struct AuditRetentionReport {
     pub meaningful_days: i64,
 }
 
-/// Per-request mutable enrichment slot. Handlers obtain one via
-/// `Extension<AuditContext>` and call `set_entity` / `set_action` to add
-/// semantics to the event the middleware will submit.
 #[derive(Debug, Clone, Default)]
 pub struct AuditContext(Arc<Mutex<AuditAnnotation>>);
 
@@ -176,43 +70,28 @@ impl AuditContext {
         Self::default()
     }
 
-    /// Lock the annotation, recovering from a poisoned mutex. A panic in
-    /// a single handler should not cascade and disable audit for every
-    /// subsequent request for the lifetime of the process.
     fn lock(&self) -> MutexGuard<'_, AuditAnnotation> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Attach a domain entity to the event. Typical handler call:
-    /// `audit.set_entity("patient", patient_id)`.
     pub fn set_entity(&self, entity_type: impl Into<String>, entity_id: Uuid) {
         let mut slot = self.lock();
         slot.entity_type = Some(entity_type.into());
         slot.entity_id = Some(entity_id);
     }
 
-    /// Override the action string — e.g. `"read_patient"`, `"create_case"`.
     pub fn set_action(&self, action: impl Into<String>) {
         self.lock().action = Some(action.into());
     }
 
-    /// Provide a handler-specific context JSON blob. The middleware
-    /// merges this object on top of the base `{method, route, status,
-    /// latency_ms}` that it always writes, so handler keys win on
-    /// collision but never displace the infrastructure fields unless
-    /// the handler intentionally overrides them.
     pub fn set_context(&self, context: Value) {
         self.lock().context = Some(context);
     }
 
-    /// Attach an `old_value` snapshot for a diff-style audit. Pair with
-    /// [`Self::set_new_value`]. See the module docs for the correctness
-    /// rules that apply to this pattern.
     pub fn set_old_value(&self, value: Value) {
         self.lock().old_value = Some(value);
     }
 
-    /// Attach a `new_value` snapshot for a diff-style audit.
     pub fn set_new_value(&self, value: Value) {
         self.lock().new_value = Some(value);
     }
@@ -231,25 +110,18 @@ enum SenderInner {
     NoOp,
 }
 
-/// Cheap-to-clone handle stored in [`AppState`]. Writing happens on a
-/// background task so HTTP latency is not coupled to the audit pipeline.
 #[derive(Clone)]
 pub struct AuditSender {
     inner: SenderInner,
 }
 
 impl AuditSender {
-    /// A sender that drops every event on the floor. Used by unit tests
-    /// and by the legacy `AppState::new` constructor so tests never need
-    /// a running writer.
     pub fn noop() -> Self {
         Self {
             inner: SenderInner::NoOp,
         }
     }
 
-    /// Queue an event. Never blocks. On channel saturation the event is
-    /// dropped, logged, and counted via `gmed_audit_events_dropped_total`.
     pub fn try_send(&self, event: AuditEvent) {
         match &self.inner {
             SenderInner::Real { tx, .. } => {
@@ -263,14 +135,10 @@ impl AuditSender {
         }
     }
 
-    /// Hash a peer IP with the configured salt. Tests that use the noop
-    /// sender get a deterministic but meaningless salt — the resulting
-    /// hash still round-trips under equality checks.
     pub fn hash_ip(&self, ip: IpAddr) -> String {
         hash_client_ip(ip, self.salt())
     }
 
-    /// Keyed HMAC-SHA256 subject identifier for `login_attempt_throttle`.
     pub fn hash_login_subject(&self, email: &str) -> String {
         crate::auth::login_throttle::subject_hash_with_salt(email, self.salt())
     }
@@ -282,18 +150,11 @@ impl AuditSender {
         }
     }
 
-    /// Parse a string-form IP (for example from `X-Forwarded-For`) and
-    /// hash it with the configured salt. Returns `None` when the string
-    /// is not a valid IP — useful for handlers that already extracted
-    /// an IP from a header and do not want to parse twice.
     pub fn hash_ip_from_str(&self, raw: &str) -> Option<String> {
         raw.parse::<IpAddr>().ok().map(|ip| self.hash_ip(ip))
     }
 }
 
-/// Build an authentication-flow audit event. All login, refresh and
-/// logout rows share `entity_type = "auth"` so compliance queries can
-/// group them cleanly, and the `entity_id` is the user id when known.
 pub fn auth_event(
     action: impl Into<String>,
     user_id: Option<Uuid>,
@@ -312,15 +173,6 @@ pub fn auth_event(
     }
 }
 
-/// Build a domain audit event — the non-HTTP, non-auth case. Use this
-/// inside handlers or helpers that need to emit an extra audit row
-/// *beyond* the one the [`middleware`] will already produce. Multi-step
-/// compliance workflows (privacy-request execution, anonymisation,
-/// consent revocation) typically emit one of these per logical action.
-///
-/// `ip_hash` is always `None` — helpers do not see request extensions
-/// and the IP is already on the middleware-written `http_request` row
-/// for the same request.
 pub fn domain_event(
     action: impl Into<String>,
     user_id: Option<Uuid>,
@@ -340,9 +192,6 @@ pub fn domain_event(
     }
 }
 
-/// Build a domain audit event that records a before/after diff on a
-/// mutated entity. See the module-level migration policy for when it
-/// is safe to replace a handler-side diff insert with this helper.
 pub fn domain_diff_event(
     action: impl Into<String>,
     user_id: Option<Uuid>,
@@ -363,10 +212,6 @@ pub fn domain_diff_event(
     }
 }
 
-/// Shutdown handle for the background audit writer task. Calling
-/// [`Self::shutdown`] signals the writer to stop accepting new events, drains
-/// all queued events to PostgreSQL, and waits for completion up to a bounded
-/// timeout so graceful restarts do not drop in-flight audit rows.
 pub struct AuditWriterHandle {
     drain_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
@@ -389,8 +234,6 @@ impl AuditWriterHandle {
     }
 }
 
-/// Start the background writer task and return both the sender handle and a
-/// graceful-shutdown drain handle.
 pub fn spawn_writer_with_handle(pool: DbPool, ip_salt: String) -> (AuditSender, AuditWriterHandle) {
     let (tx, mut rx) = mpsc::channel::<AuditEvent>(CHANNEL_CAPACITY);
     let (drain_tx, mut drain_rx) = tokio::sync::oneshot::channel::<()>();
@@ -419,8 +262,6 @@ pub fn spawn_writer_with_handle(pool: DbPool, ip_salt: String) -> (AuditSender, 
                             break;
                         }
                         Err(_) => {
-                            // Caller discarded AuditWriterHandle (e.g. spawn_writer in tests):
-                            // keep draining until every AuditSender clone is dropped.
                             drain_armed = false;
                         }
                     }
@@ -443,17 +284,11 @@ pub fn spawn_writer_with_handle(pool: DbPool, ip_salt: String) -> (AuditSender, 
     )
 }
 
-/// Start the background writer task and return a sender handle.
 pub fn spawn_writer(pool: DbPool, ip_salt: String) -> AuditSender {
     let (sender, _handle) = spawn_writer_with_handle(pool, ip_salt);
     sender
 }
 
-/// Write an audit row inside the caller's transaction, for a change whose
-/// audit row must commit or roll back together with it (case 4 of
-/// `docs/engineering/02_audit-migration-policy_ua.md`). Unlike
-/// [`AuditSender::try_send`] the row is never written for a rolled-back
-/// change and never dropped on a full channel.
 pub async fn write_in_transaction(
     conn: &mut sqlx::PgConnection,
     event: &AuditEvent,
@@ -465,10 +300,6 @@ async fn write_event<'e, E>(executor: E, event: &AuditEvent) -> Result<(), sqlx:
 where
     E: sqlx::PgExecutor<'e>,
 {
-    // NOTE: this is the one intentional `INSERT INTO audit_log` allowed
-    // by the hygiene ratchet — it is the single writer for the module.
-    // Every handler-side insert that still exists is subject to the
-    // migration policy documented at the top of this module.
     sqlx::query(
         r#"
         INSERT INTO audit_log
@@ -522,9 +353,6 @@ pub async fn configured_retention_days(pool: &DbPool) -> Result<(i64, i64), sqlx
     Ok((technical_days, meaningful_days))
 }
 
-/// Delete expired rows in one explicitly marked transaction. The database
-/// trigger rejects every ordinary UPDATE/DELETE, so application code cannot
-/// accidentally mutate the audit trail outside this narrow retention path.
 pub async fn purge_expired(pool: &DbPool) -> Result<AuditRetentionReport, sqlx::Error> {
     let (technical_days, meaningful_days) = configured_retention_days(pool).await?;
 
@@ -564,9 +392,6 @@ pub async fn purge_expired(pool: &DbPool) -> Result<AuditRetentionReport, sqlx::
     })
 }
 
-/// Deterministic SHA-256 of `ip || "::" || salt`. The delimiter prevents
-/// a trivial IP/salt collision and the `sha256:` prefix makes the storage
-/// format self-describing for future algorithm upgrades.
 pub fn hash_client_ip(ip: IpAddr, salt: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(ip.to_string().as_bytes());
@@ -575,10 +400,6 @@ pub fn hash_client_ip(ip: IpAddr, salt: &str) -> String {
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
-/// axum middleware that records authenticated requests except a narrow list
-/// of successful, unannotated background polls. Install it on the protected
-/// route tree *after* `require_auth` so request extensions already carry
-/// [`AuthUser`].
 pub async fn middleware(
     State(state): State<AppState>,
     mut request: Request<Body>,
@@ -650,10 +471,6 @@ fn build_context_json(method: &Method, route: &str, status: u16, latency_ms: u64
     })
 }
 
-/// Shallow object merge: `overlay` keys win over `base` keys. If either
-/// side is not an object the overlay wins wholesale, which matches the
-/// behaviour a caller who provided a non-object handler context would
-/// intuitively expect.
 fn merge_json_objects(base: Value, overlay: Value) -> Value {
     match (base, overlay) {
         (Value::Object(mut base_map), Value::Object(overlay_map)) => {
@@ -666,9 +483,6 @@ fn merge_json_objects(base: Value, overlay: Value) -> Value {
     }
 }
 
-/// Re-export as an extractor-friendly alias so handlers can write
-/// `Extension(audit): Extension<AuditContext>` without pulling in this
-/// module's namespace.
 pub type AuditExtension = Extension<AuditContext>;
 
 #[cfg(test)]
@@ -877,7 +691,6 @@ mod tests {
         let merged = merge_json_objects(base, overlay);
         assert_eq!(merged["method"], "GET");
         assert_eq!(merged["route"], "/x");
-        // Handler intentionally overrode the status field.
         assert_eq!(merged["status"], 418);
         assert_eq!(merged["handler_field"], "value");
     }
@@ -891,8 +704,6 @@ mod tests {
     #[test]
     fn merge_json_objects_with_non_object_base_keeps_overlay() {
         let merged = merge_json_objects(json!(42), json!({ "a": 1 }));
-        // Base is a scalar — the overlay wins wholesale because there is
-        // nothing sensible to merge the object into.
         assert_eq!(merged, json!({ "a": 1 }));
     }
 

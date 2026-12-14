@@ -48,7 +48,6 @@ function render(
   );
 }
 
-/** The markup of one button, found by the person it is for. */
 function button(html: string, subject: string): string {
   const start = html.indexOf(`data-testid="gwg-identification-generate-${subject}"`);
   if (start < 0) return "";
@@ -82,7 +81,6 @@ describe("LeadGwgSheetActions", () => {
   });
 
   it("offers a paying organisation the sheet for legal entities instead of a note", () => {
-    // Owner decision 2026-10-22.
     const plan = gwgSheetPlan({ minor: false, representatives: [], payer: { payer_kind: "third_party", payer_type: "company" } });
     const html = render(plan);
     expect(buttonCount(html)).toBe(2);
@@ -102,7 +100,6 @@ describe("LeadGwgSheetActions", () => {
     const html = render(plan, { documents: [sheet(BEN, "doc-ben"), sheet("contract_partner", "doc-child")] });
     expect(button(html, "contract_partner")).toBe("");
     expect(button(html, ANNA)).toContain("Сформировать для Anna Muster");
-    // The father has a sheet already; the child's older one does not count for anybody.
     expect(button(html, BEN)).toContain("Обновить для Ben Muster");
     expect(buttonCount(html)).toBe(2);
     const german = render(plan, { lang: "de", documents: [sheet(BEN, "doc-ben")] });
@@ -134,7 +131,6 @@ describe("LeadGwgSheetActions", () => {
     expect(buttonCount(html)).toBe(2);
     expect(html).toContain("отдельный лист не нужен: плательщик — представитель Anna Muster");
     expect(render(plan, { lang: "de" })).toContain("kein eigener Bogen nötig: Zahler ist Vertreter/in Anna Muster");
-    // Somebody else pays: the payer keeps the own button.
     const other = render(gwgSheetPlan({ minor: true, representatives: parents, payer: privatePayer }));
     expect(button(other, "payer")).toContain("Сформировать для плательщика");
     expect(other).not.toContain("gwg-identification-payer-same-person");

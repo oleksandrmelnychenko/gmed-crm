@@ -30,10 +30,6 @@ export function MedicationNameFields({ value, onChange, lang, inputClassName }: 
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const id = useId();
   const user = useOptionalAuthUser();
-  // The name lookups are open to the CEO and the patient manager on the
-  // server: other roles type the names by hand and never send the lookups the
-  // server would refuse with 403. Without a signed-in user (a component
-  // rendered on its own) the server decides.
   const catalogAvailable = user ? canUseMedicationNameCatalog(user) : true;
   const [search, setSearch] = useState<Search | null>(null);
   const [lookup, setLookup] = useState<Lookup | null>(null);
@@ -115,7 +111,6 @@ export function MedicationNameFields({ value, onChange, lang, inputClassName }: 
     const choosingLinkedName = link?.field === opposite
       && nameKey(latest.current[opposite] ?? "") === nameKey(link.value);
     if (selected && choosingLinkedName) {
-      // The second choice completes a known pair, even for many-to-many names.
       inferred.current = null;
       anchor.current = null;
       setSearch(null);
@@ -139,7 +134,6 @@ export function MedicationNameFields({ value, onChange, lang, inputClassName }: 
         anchor.current = null;
         setSearch(null);
       } else if (result.items.length > 0 || result.has_more) {
-        // A choice in one field never chooses arbitrarily among multiple matches.
         patchValues({ [opposite]: "" });
         delete committed.current[opposite];
         inferred.current = null;
@@ -150,7 +144,6 @@ export function MedicationNameFields({ value, onChange, lang, inputClassName }: 
         setFocusRequest({ field: opposite, revision: currentRevision });
       }
     } catch {
-      // The medication can still be entered and saved while lookup is unavailable.
       if (!controller.signal.aborted) delete committed.current[field];
     }
   }

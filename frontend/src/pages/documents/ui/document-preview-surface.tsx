@@ -6,15 +6,6 @@ import { ZoomableImage } from "./floating-viewer/zoomable-image";
 
 import { documentPreviewSandbox } from "../data/document-api";
 
-/**
- * The body of a document preview dialog. A PDF is drawn by the app itself
- * (pdf.js): an `<iframe>` with a PDF stays an empty box where the browser's
- * built-in viewer is missing or switched off, while the download of the same
- * file works (owner report 2026-11-14, generated treatment plan). An image is
- * an `<img>` with zoom: inside the fully sandboxed `<iframe>` a client's
- * photo stayed an empty box (owner report 2026-11-30). Plain text keeps the
- * sandboxed `<iframe>`.
- */
 export function DocumentPreviewSurface({
   preview,
   title,
@@ -24,7 +15,6 @@ export function DocumentPreviewSurface({
   preview: { url?: string; contentType?: string; pdfData?: ArrayBuffer };
   title: string;
   className?: string;
-  /** For a PDF: the page to scroll to. */
   page?: number;
 }) {
   const { lang } = useLang();

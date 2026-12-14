@@ -53,7 +53,6 @@ describe("outdated document version", () => {
     expect(isOutdatedCurrentVersion({ ...outdated, is_latest_version: false })).toBe(false);
     expect(isOutdatedCurrentVersion({ ...outdated, status: "archived" })).toBe(false);
     expect(isOutdatedCurrentVersion({ ...outdated, terms_current: null })).toBe(false);
-    // The patient card lists only latest versions and sends no flag.
     expect(isOutdatedCurrentVersion({ terms_current: false, status: "active" })).toBe(true);
     expect(outdatedDocumentIds([outdated, { ...outdated, id: "doc-2", terms_current: true }])).toEqual(["doc-1"]);
   });

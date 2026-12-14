@@ -57,8 +57,6 @@ export function portalDocumentCategoryKey(
     return "translations";
   }
 
-  // Consents, the confidentiality release, the privacy information and
-  // contracts are legal documents, not correspondence (QA 2026-10-12 B2-13).
   if (
     raw.includes("consent") ||
     raw.includes("confidentiality_release") ||

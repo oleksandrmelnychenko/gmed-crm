@@ -1,32 +1,16 @@
-//! Citizenships and countries as ISO 3166-1 alpha-2 codes.
-//!
-//! A person may hold several citizenships (owner decision 2026-10-03). Leads,
-//! patients and third-party payers store them as upper-case alpha-2 codes
-//! (`leads.citizenships`, `patients.citizenships`,
-//! `lead_payer_declarations.citizenships`), so sanctions screening and the AML
-//! country risk compare codes instead of free text. `leads.citizenships` is
-//! the one source of a lead's citizenships; the wizard's old
-//! `registration_country` is no longer written and is read only as a
-//! fallback while the list is empty ([`lead_citizenships`]).
-//! `patients.nationality` keeps the first citizenship for readers that still
-//! expect one country.
-
 use crate::routes::patients::ISO_3166_ALPHA_2_COUNTRY_CODES;
 
-/// More citizenships than any real person holds; guards against bulk input.
 pub const MAX_CITIZENSHIPS: usize = 10;
 
 pub const INVALID_CITIZENSHIP: &str = "Invalid citizenship (ISO 3166-1 alpha-2 code expected)";
 pub const TOO_MANY_CITIZENSHIPS: &str = "Too many citizenships";
 pub const INVALID_COUNTRY: &str = "Invalid country (ISO 3166-1 alpha-2 code expected)";
 
-/// Whether `value` is a known ISO 3166-1 alpha-2 code (case-insensitive).
 pub fn is_country_code(value: &str) -> bool {
     let code = value.trim().to_ascii_uppercase();
     code.len() == 2 && ISO_3166_ALPHA_2_COUNTRY_CODES.contains(&code.as_str())
 }
 
-/// Unique upper-case codes in input order; empty entries are skipped.
 pub fn normalize_citizenships(values: &[String]) -> Result<Vec<String>, &'static str> {
     let mut codes: Vec<String> = Vec::with_capacity(values.len());
     for value in values {
@@ -48,7 +32,6 @@ pub fn normalize_citizenships(values: &[String]) -> Result<Vec<String>, &'static
     Ok(codes)
 }
 
-/// One optional country code: `None` for an empty value.
 pub fn normalize_country_code(value: Option<&str>) -> Result<Option<String>, &'static str> {
     match value.map(str::trim).filter(|value| !value.is_empty()) {
         None => Ok(None),
@@ -57,10 +40,6 @@ pub fn normalize_country_code(value: Option<&str>) -> Result<Option<String>, &'s
     }
 }
 
-/// The patient's citizenships of a lead: `leads.citizenships` is the one
-/// source. The wizard's legacy `registration_country` (a code or, in rows
-/// before 2026-10-03, a name) only stands in while the list is empty — rows
-/// the backfill could not map; nothing writes it any more.
 pub fn lead_citizenships(
     stored: &[String],
     legacy_registration_country: Option<&str>,
@@ -137,6 +116,14 @@ mod tests {
         assert_eq!(
             normalize_country_code(Some("Austria")),
             Err(INVALID_COUNTRY)
+        );
+    }
+
+    #[test]
+    fn mrz_iso_country_codes_match_patient_profile_list() {
+        assert_eq!(
+            gmed_identity_ocr::mrz::ISO_3166_ALPHA_2_COUNTRY_CODES,
+            ISO_3166_ALPHA_2_COUNTRY_CODES
         );
     }
 }

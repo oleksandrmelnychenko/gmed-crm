@@ -5,7 +5,6 @@ import {
   type OrderCancellationSummary,
 } from "../model/order-cancellation";
 
-/** What cancelling the order would change; nothing is written. */
 export async function fetchOrderCancellationPreview(
   orderId: string,
 ): Promise<OrderCancellationSummary> {
@@ -14,11 +13,6 @@ export async function fetchOrderCancellationPreview(
   );
 }
 
-/**
- * Cancel the order with a reason: planned services, upcoming appointments,
- * open quotes and pending amount amendments are cancelled; delivered and
- * invoiced items stay as the basis for final billing or a refund.
- */
 export async function cancelOrder(
   orderId: string,
   reason: string,

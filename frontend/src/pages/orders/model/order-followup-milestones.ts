@@ -11,7 +11,6 @@ import type { FollowupStatus, OrderFollowupFlow, OrderFollowupFormState } from "
 
 type Bilingual = (ru: string, de: string) => string;
 
-/** The planned follow-up contacts after the closure of an order. */
 export type FollowupMilestone = "post_1w" | "post_1m" | "post_6m";
 
 export const FOLLOWUP_MILESTONES: readonly FollowupMilestone[] = ["post_1w", "post_1m", "post_6m"];
@@ -79,11 +78,6 @@ export function followupMilestoneKeys(milestone: FollowupMilestone): MilestoneKe
   return MILESTONE_KEYS[milestone];
 }
 
-/**
- * Date (YYYY-MM-DD) a milestone should be planned for: the Berlin date of the
- * closure anchor plus one week / one month / six months, or from today when
- * the order has no closure anchor yet.
- */
 export function recommendedFollowupDate(
   flow: Pick<OrderFollowupFlow, "closure_anchor_at"> | null | undefined,
   milestone: FollowupMilestone,
@@ -97,7 +91,6 @@ export function recommendedFollowupDate(
   return target;
 }
 
-/** Title of a follow-up reminder or visit; the follow-up gate recognizes it. */
 export function followupMilestoneTitle(milestone: FollowupMilestone, tx: Bilingual): string {
   switch (milestone) {
     case "post_1w":
@@ -120,16 +113,11 @@ export function followupMilestoneLabel(milestone: FollowupMilestone, tx: Bilingu
   }
 }
 
-/** Reminder time on the planned date: 09:00 Berlin time, as an API timestamp. */
 export function followupReminderAt(date: string): string | null {
   const parts = parseDateKey(date);
   return parts ? appWallClockToInstant(parts.year, parts.month, parts.day, 9).toISOString() : null;
 }
 
-/**
- * The form after choosing a milestone status: "scheduled" gets the
- * recommended date when none is set yet, so the milestone counts right away.
- */
 export function withFollowupMilestoneStatus(
   form: OrderFollowupFormState,
   milestone: FollowupMilestone,
@@ -148,7 +136,6 @@ export function withFollowupMilestoneStatus(
   };
 }
 
-/** A milestone marked scheduled needs a date to count for the follow-up gate. */
 export function followupMilestoneNeedsDate(
   form: OrderFollowupFormState,
   milestone: FollowupMilestone,
@@ -157,19 +144,10 @@ export function followupMilestoneNeedsDate(
   return form[statusField] === "scheduled" && !form[dateField];
 }
 
-/** Why a milestone cannot be marked completed yet. */
 export type FollowupCompletionBlock =
-  /** A visit of the milestone (earliest on `date`) is not held or cancelled yet. */
   | { kind: "open_visit"; date: string; count: number }
-  /** The milestone has no visit and is planned for a later date. */
   | { kind: "before_date"; date: string };
 
-/**
- * The server's rule for "completed" (see `followup_completion_block` in
- * orders.rs): every visit of the milestone must be held or cancelled; a
- * contact without a visit cannot be completed before its planned date (the
- * date in the form; a cleared date keeps the saved one).
- */
 export function followupMilestoneCompletionBlock(
   flow: Pick<
     OrderFollowupFlow,

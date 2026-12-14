@@ -1,10 +1,3 @@
-/**
- * Table-driven check that every page permission model is a pure function of
- * the capability registry: for each of the 9 staff roles we build a `/me`
- * user from `docs/backlog/02_rbac-capability-snapshot.md` and compare the
- * model flags with the capabilities the snapshot grants.
- */
-
 import { describe, expect, it } from "vitest";
 
 import { snapshotUsers } from "@/lib/rbac-snapshot.test-fixture";
@@ -55,7 +48,6 @@ import {
 const users = snapshotUsers();
 const STAFF_ROLES = users.map((user) => user.role);
 
-/** Both call shapes must agree: the `/me` user and the bare role through the mirror. */
 function forEachActor(
   check: (actor: { role: string; capabilities: string[] } | string, has: (capability: string) => boolean, role: string) => void,
 ) {
@@ -88,7 +80,6 @@ describe("leads model", () => {
       if (actorRole !== role) return;
       expect(leadPermissions(actor)).toEqual({
         canViewPage: has("leads.view"),
-        // The CEO Assistant reads the whole lead and changes nothing (owner 2026-10-11): the card opens read-only.
         canOpen: has("leads.edit") || (has("leads.view") && actorRole === "ceo_assistant"),
         canEdit: has("leads.edit"),
         canCreate: has("leads.edit"),
@@ -125,16 +116,10 @@ describe("patients list model", () => {
 });
 
 describe("patient detail model", () => {
-  // Server role lists of the patient sub-resources (crates/server/src/routes/patients.rs,
-  // workflow_checklists.rs). The CEO assistant reads every tab read-only (owner decision
-  // 2026-10-11, QA B2-06).
   const RECORD_ROLES = ["ceo", "ceo_assistant", "patient_manager", "billing", "teamlead_interpreter", "interpreter", "concierge"];
-  // The interpreter reads only its own appointments: no orders, no timeline.
   const CARE_HISTORY_ROLES = ["ceo", "ceo_assistant", "patient_manager", "billing", "teamlead_interpreter"];
-  // Billing reads orders and the timeline but holds no `appointments.view`.
   const APPOINTMENT_ROLES = ["ceo", "ceo_assistant", "patient_manager", "teamlead_interpreter", "concierge", "interpreter"];
   const ASSIGNMENT_ROLES = ["ceo", "ceo_assistant", "patient_manager", "teamlead_interpreter", "interpreter", "concierge"];
-  // `/patients/{id}/documents`: the record roles (the CEO assistant read-only).
   const DOCUMENT_ROLES = RECORD_ROLES;
 
   it.each(STAFF_ROLES)("derives every surface from capabilities and server role lists for %s", (role) => {
@@ -151,8 +136,6 @@ describe("patient detail model", () => {
       expect(canViewPatientContractsSurface(actor)).toBe(has("contracts.view"));
       expect(canViewPatientInvoicesSurface(actor)).toBe(has("invoices.view"));
       expect(canViewPatientFinanceSurface(actor)).toBe(has("invoices.view"));
-      // The interpreter's `patients.medical.view` covers its appointment
-      // briefing, not the clinical record (owner decision 2026-09-28).
       expect(canViewPatientClinicalProfile(actor)).toBe(
         has("patients.medical.view") && role !== "interpreter" && role !== "teamlead_interpreter",
       );
@@ -229,8 +212,6 @@ describe("orders model", () => {
   it("keeps planned partner costs to the CEO and billing, as the server does", () => {
     expect(orderPermissions("ceo").canManagePartnerCosts).toBe(true);
     expect(orderPermissions("billing").canManagePartnerCosts).toBe(true);
-    // The patient manager works with the order economics but the server
-    // hides partner costs from them and refuses to store them.
     expect(orderPermissions("patient_manager").canManageEconomics).toBe(true);
     expect(orderPermissions("patient_manager").canManagePartnerCosts).toBe(false);
     expect(orderPermissions("ceo_assistant").canManagePartnerCosts).toBe(false);
@@ -298,7 +279,6 @@ describe("appointments model", () => {
       const submit = has("appointments.report.submit");
       expect(appointmentPermissions(actor)).toEqual({
         canViewPage: view,
-        // The team lead edits visits but never creates one (release QA D R-04).
         canCreate: edit && actorRole !== "teamlead_interpreter",
         canEditSchedule: edit,
         canDelete: has("appointments.delete"),

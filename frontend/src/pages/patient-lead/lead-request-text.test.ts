@@ -44,7 +44,6 @@ describe("a child's cabinet by who signs in (QA 2026-10-24)", () => {
       "One of the parents",
     ]);
     expect(recipientOptions(leadRequestText("uk"), parentLogin).self).toBe("Я (як один із батьків / законний представник)");
-    // An adult's representative and an own login are not touched.
     expect(recipientOptions(leadRequestText("de"), { access_kind: "self", minor: false }, true).self).toBe("Auf meinen Namen");
   });
 
@@ -85,11 +84,9 @@ describe("a child's cabinet by who signs in (QA 2026-10-24)", () => {
 
   it("names the representative and the represented adult, never 'only you yourself' (QA 2026-10-25, M O-2)", () => {
     const de = trustedPersonsText("de");
-    // The Betreuer's own login for an adult.
     const representative = disclosureWording(de, { access_kind: "guardian", minor: false });
     expect(representative.no).toBe("Nein, nur die vertretene Person selbst und ich als ihre Vertretung.");
     expect(representative.introduction).toContain("an diese Person selbst und an Sie als ihre Vertretung");
-    // The adult's own login while a Betreuer acts.
     const own = disclosureWording(de, { access_kind: "self", minor: false, representation: { has_representative: true } });
     expect(own.no).toBe("Nein, nur ich selbst und meine Vertretung.");
     expect(own.introduction).toContain("an Sie selbst und an die Person, die Sie vertritt");
@@ -154,7 +151,6 @@ describe("lead cabinet languages", () => {
     expect(asLeadCabinetLang("EN")).toBe("en");
     expect(asLeadCabinetLang("tr")).toBeNull();
     expect(asLeadCabinetLang(null)).toBeNull();
-    // Unknown languages fall back to Russian, like the portal.
     expect(leadRequestText("tr").title).toBe("Ваша заявка");
   });
 
@@ -173,16 +169,12 @@ describe("lead cabinet languages", () => {
   });
 
   it("keeps an EN choice and lets a DE/RU cabinet follow the portal language", () => {
-    // EN exists only in the cabinet: the portal toggle does not undo it.
     expect(resolveLeadCabinetLang("en", null, "de")).toBe("en");
-    // A DE/RU choice is the portal language: the top bar toggle switches the cabinet too.
     expect(resolveLeadCabinetLang("de", "de", "ru")).toBe("ru");
     expect(resolveLeadCabinetLang("ru", "en", "de")).toBe("de");
-    // No choice yet: an EN request language applies, otherwise the portal language.
     expect(resolveLeadCabinetLang(null, "en", "de")).toBe("en");
     expect(resolveLeadCabinetLang(null, "de", "ru")).toBe("ru");
     expect(resolveLeadCabinetLang(null, null, "de")).toBe("de");
-    // A Ukrainian choice or request language of before is none: the portal language (QA T9-15).
     expect(resolveLeadCabinetLang("uk", "de", "ru")).toBe("ru");
     expect(resolveLeadCabinetLang("uk", "en", "ru")).toBe("en");
     expect(resolveLeadCabinetLang(null, "uk", "de")).toBe("de");
@@ -200,7 +192,6 @@ describe("lead cabinet languages", () => {
     expect(payerFieldLabel(de, "payer_last_name")).toBe(de.fields.last_name);
     expect(payerFieldLabel(de, "payer_street")).toBe(de.fields.street_address);
     expect(submitFieldLabel(de, "date_of_birth")).toBe("Geburtsdatum");
-    // "Who is the payer?" (owner 2026-10-11: GMED sells services, not a treatment).
     expect(submitFieldLabel(de, "payer_kind")).toBe("Wer ist der Zahler?");
     expect(submitFieldLabel(de, "payer_citizenships")).toBe("Zahler: Staatsangehörigkeit (bei mehreren alle angeben)");
     expect(submitFieldLabel(leadRequestText("uk"), "payer_last_name")).toBe("Платник: Прізвище");
@@ -212,15 +203,12 @@ describe("lead cabinet languages", () => {
     expect(payerFieldLabel(de, "payer_organisation_name", false, "company")).toBe("Name des Unternehmens");
     expect(payerFieldLabel(de, "payer_organisation_name", false, "organisation")).toBe("Name der Organisation");
     expect(payerFieldLabel(de, "payer_organisation_name", false, "insurance")).toBe("Name der Versicherung");
-    // A person lives somewhere; an organisation has a seat.
     expect(payerFieldLabel(de, "payer_street", false, "person")).toBe("Straße und Hausnummer");
     expect(payerFieldLabel(de, "payer_street", false, "insurance")).toBe("Sitz (Straße und Hausnummer)");
     expect(payerFieldLabel(de, "payer_country")).toBe("Wohnsitzland");
     expect(payerFieldLabel(de, "payer_country", false, "company")).toBe("Land des Sitzes");
-    // The patient in the own login is asked about "you"; a parent about the patient (labels audit 2026-10-26, B13).
     expect(payerFieldLabel(de, "payer_relationship_kind")).toBe("Beziehung zu Ihnen");
     expect(payerFieldLabel(de, "payer_relationship_kind", true)).toBe("Beziehung zur Patientin / zum Patienten");
-    // The name passed on to the payer is the patient's: a parent reads it so.
     expect(payerFieldLabel(de, "payer_contact_consent")).toBe(
       "Ich bin einverstanden, dass GMED diese Person bzw. Organisation wegen der Kostenübernahme kontaktiert und ihr meinen Namen mitteilt.",
     );
@@ -228,7 +216,6 @@ describe("lead cabinet languages", () => {
     for (const option of LEAD_CABINET_LANGS) {
       const text = leadRequestText(option.value);
       expect(text.payerConsentLabelGuardian).not.toBe(text.payerConsentLabel);
-      // The answers of a parent's login: the usual two and, in between, "I pay".
       expect(Object.keys(text.payerOptionsGuardian)).toEqual(["self", "guardian", "third_party"]);
       expect(text.payerOptionsGuardian.third_party).toBe(text.payerOptions.third_party);
     }
@@ -248,7 +235,6 @@ describe("lead cabinet languages", () => {
         submitFieldLabel(text, "payer_contact_consent", true, payerType),
       ];
     };
-    // The patient's own login reads the relationship "to you".
     expect(submitFieldLabel(leadRequestText("de"), "payer_relationship", false, "person")).toBe(
       "Zahler: Beziehung zu Ihnen – In welcher Beziehung genau?",
     );
@@ -281,7 +267,6 @@ describe("lead cabinet languages", () => {
       "Плательщик: Кем приходится пациенту? – Кем именно приходится пациенту",
       "Плательщик: Согласие на контакт",
     ]);
-    // A person as payer keeps the labels of a person, also for a parent's login.
     expect(submitFieldLabel(leadRequestText("de"), "payer_country", true, "person")).toBe("Zahler: Wohnsitzland");
     expect(submitFieldLabel(leadRequestText("de"), "payer_contact_consent", true)).toBe(
       "Zahler: Einverständnis zur Kontaktaufnahme",
@@ -290,7 +275,6 @@ describe("lead cabinet languages", () => {
 
   it("names the statements of the identification in the list of what is missing", () => {
     const de = leadRequestText("de");
-    // Labels that speak for themselves stand alone; the others carry their section.
     expect(submitFieldLabel(de, "birth_place")).toBe("Geburtsort");
     expect(submitFieldLabel(de, "birth_country")).toBe("Geburtsland");
     expect(submitFieldLabel(de, "id_document_upload")).toBe("Ausweisdokument: Foto oder Scan des Ausweises");
@@ -299,7 +283,6 @@ describe("lead cabinet languages", () => {
     expect(submitFieldLabel(de, "payer_beneficial_owner")).toBe(
       "In wessen Interesse handeln Sie? (Name, Geburtsdatum, Geburtsort, Anschrift)",
     );
-    // The legal questions are long: the list names their topic.
     expect(submitFieldLabel(de, "pep_self")).toBe("Weitere Fragen: Öffentliches Amt");
     expect(submitFieldLabel(de, "sanctions_links")).toBe("Weitere Fragen: Sanktionen");
     expect(submitFieldLabel(leadRequestText("uk"), "pep_related")).toBe(
@@ -308,13 +291,11 @@ describe("lead cabinet languages", () => {
     expect(submitFieldLabel(leadRequestText("en"), "id_document_upload")).toBe(
       "Identity document: Photo or scan of an identity document",
     );
-    // The reason of the request in the owner's words (13.1).
     expect(LEAD_CABINET_LANGS.map((option) => submitFieldLabel(leadRequestText(option.value), "request_reason"))).toEqual([
       "Grund der Anfrage",
       "Reason for your request",
       "Причина обращения",
     ]);
-    // A key of another server the cabinet has no words for is shown as it is, never empty.
     expect(submitFieldLabel(de, "rep1_id_document_type" as never)).toBe("rep1_id_document_type");
   });
 
@@ -322,7 +303,6 @@ describe("lead cabinet languages", () => {
     const de = leadRequestText("de");
     expect(identificationFieldLabel(de, "pep_self")).toContain("Üben Sie ein hochrangiges öffentliches Amt aus");
     expect(identificationFieldLabel(de, "pep_self", true)).toContain("Übt die Patientin / der Patient");
-    // A question that does not say "you" is the same for both.
     expect(identificationFieldLabel(de, "sanctions_links", true)).toBe(identificationFieldLabel(de, "sanctions_links"));
     expect(identificationFieldLabel(de, "birth_place", true)).toBe("Geburtsort");
     expect(payerFieldLabel(de, "payer_own_account", true)).toBe(
@@ -351,13 +331,11 @@ describe("lead cabinet languages", () => {
       services: "Programm & Leistungen",
       send: "Prüfen & Senden",
     });
-    // After sending, one short neutral pointer to the open blocks (QA 2026-10-10: no title).
     expect(LEAD_CABINET_LANGS.map((option) => leadRequestText(option.value).followUpOpen)).toEqual([
       "Bitte ergänzen Sie noch einige Angaben.",
       "Please complete a few more details.",
       "Пожалуйста, дополните ещё некоторые сведения.",
     ]);
-    // One thank-you only (QA 2026-10-10), without the review notice: "what happens next" says it (owner 2026-10-22).
     expect(
       LEAD_CABINET_LANGS.map((option) => {
         const text = leadRequestText(option.value);
@@ -368,13 +346,11 @@ describe("lead cabinet languages", () => {
       "Thank you! Your details were sent on 10.10.2026 13:09.",
       "Спасибо! Ваши данные отправлены 10.10.2026 13:09.",
     ]);
-    // Introductory copy for the extra questions before sending.
     expect(LEAD_CABINET_LANGS.map((option) => leadRequestText(option.value).followUpBeforeSubmitIntro)).toEqual([
       "Bei internationalen Aufträgen dokumentieren wir die Herkunft der Zahlung – einheitlich für alle Aufträge und ohne persönliche Bewertung.",
       "For international orders we document the origin of the payment – the same for every order and with no personal assessment.",
       "При международных заказах мы документируем происхождение платежа — одинаково для всех заказов и без личной оценки.",
     ]);
-    // No text of the follow-up speaks of points, levels, triggers, risk or a decision (P2).
     const risk = /risiko|risk|punkt|point|stufe|level|trigger|abgelehnt|reject|ризик|риск|бал/i;
     for (const option of LEAD_CABINET_LANGS) {
       const text = leadRequestText(option.value);
@@ -385,7 +361,6 @@ describe("lead cabinet languages", () => {
         text.followUpBeforeSubmitIntro,
         ...Object.values(text.followUpBlocks),
         ...Object.values(text.steps),
-        // A refused identity copy: about the document only (F-G4).
         text.documentRefused,
         ...Object.values(text.documentRefusedReasons),
       ];
@@ -396,7 +371,6 @@ describe("lead cabinet languages", () => {
   it("labels what a follow-up block still misses", () => {
     const de = leadRequestText("de");
     expect(followUpFieldLabel(de, "funds_sources")).toBe("Herkunft der Mittel");
-    // An older key of the same question gets the same label.
     expect(followUpFieldLabel(de, "self_funds_sources")).toBe("Herkunft der Mittel");
     expect(followUpFieldLabel(de, "enhanced_funds_proof_upload")).toBe("Nachweise zur Herkunft der Mittel");
     expect(followUpFieldLabel(de, "funds_proof_upload")).toBe("Nachweise zur Herkunft der Mittel");
@@ -410,7 +384,6 @@ describe("lead cabinet languages", () => {
     expect(followUpFieldLabel(de, "agent_last_name")).toBe("Angaben zur vertretenden Person: Nachname");
     expect(followUpFieldLabel(de, "residence_since", true)).toBe("Seit wann wohnt die Patientin / der Patient im Wohnsitzland?");
     expect(followUpFieldLabel(de, "unknown_key")).toBe("unknown_key");
-    // Block A's profession and sector are the patient's statements: a parent's or representative's login names the patient (owner 2026-10-22).
     expect(followUpFieldLabel(de, "enhanced_occupation")).toBe("Ihr Beruf");
     expect(followUpFieldLabel(de, "enhanced_occupation", true, [], extraWorkSubject({ access_kind: "guardian", minor: true }))).toBe(
       "Beruf / Tätigkeit des Kindes (z. B. Schüler/in)",
@@ -452,7 +425,6 @@ describe("lead cabinet languages", () => {
 
   it("names what is still missing about invoice and payment, with the section where a label alone would not do", () => {
     const de = leadRequestText("de");
-    // The questions stand alone; "Ort" or "Land" alone would be the address's.
     expect(submitFieldLabel(de, "invoice_to")).toBe("Wer ist Rechnungsempfänger?");
     expect(submitFieldLabel(de, "invoice_name")).toBe("Rechnungsempfänger: Name auf der Rechnung");
     expect(submitFieldLabel(de, "invoice_city")).toBe("Rechnungsempfänger: Ort");
@@ -494,7 +466,6 @@ describe("lead cabinet languages", () => {
     for (const option of LEAD_CABINET_LANGS) {
       const text = leadRequestText(option.value);
       expect(text.payerSeat, option.value).not.toBe(text.payerResidence);
-      // The example of a relationship proof fits family or anybody else.
       expect(text.relationshipProofHintOther, option.value).not.toBe(text.relationshipProofHint);
     }
     expect(leadRequestText("ru").payerSeat).toBe("Местонахождение");
@@ -505,7 +476,6 @@ describe("lead cabinet languages", () => {
     expect(payerFieldLabel(de, "payer_cost_estimate_consent")).toBe(
       "Ich willige ein, dass GMED der zahlenden Person den Kostenvoranschlag mit den voraussichtlichen Kosten übermittelt – nur Leistungsarten und Beträge, ohne Diagnosen und medizinische Einzelheiten.",
     );
-    // A parent reads the same sentence: it names no patient.
     expect(payerFieldLabel(de, "payer_cost_estimate_consent", true)).toBe(payerFieldLabel(de, "payer_cost_estimate_consent"));
     expect(
       LEAD_CABINET_LANGS.map((option) => submitFieldLabel(leadRequestText(option.value), "payer_cost_estimate_consent")),
@@ -516,7 +486,6 @@ describe("lead cabinet languages", () => {
     ]);
     for (const option of LEAD_CABINET_LANGS) {
       const text = leadRequestText(option.value);
-      // Its own sentence, not the one about contacting the payer.
       expect(text.payerCostEstimateConsentLabel).not.toBe(text.payerConsentLabel);
       expect(text.payerCostEstimateConsentShort).not.toBe(text.payerConsentShort);
     }
@@ -530,7 +499,6 @@ describe("lead cabinet languages", () => {
     expect(de.payerSignatureSigned("08.10.2026")).toBe(
       "Vielen Dank – die unterschriebenen Unterlagen sind am 08.10.2026 bei GMED eingegangen.",
     );
-    // Without a date the sentence still reads.
     expect(de.payerSignatureSent("")).toContain("Wir haben Ihnen die Dokumente");
     expect(de.payerSignatureSigned("")).toBe("Vielen Dank – die unterschriebenen Unterlagen sind bei GMED eingegangen.");
     for (const option of LEAD_CABINET_LANGS) {
@@ -551,17 +519,14 @@ describe("lead cabinet languages", () => {
     const ru = leadRequestText("ru");
     expect(ru.recipient.question).toBe("Кто является получателем счёта?");
     expect(ru.recipient.options).toEqual({ self: "На моё имя", third_party: "Третье лицо или организация" });
-    // Written like the payer's list (QA 2026-10-11 N-12).
     expect(ru.recipient.typeOptions).toEqual({ person: "Физическое лицо", organisation: "Организация" });
     expect(ru.recipient.payerOptions.person).toBe(ru.recipient.typeOptions.person);
     expect(ru.recipient.relationship).toBe("Кем приходится пациенту?");
     expect(ru.recipient.paymentReason).toBe("Почему оплата через организацию?");
     expect(ru.recipient.isPayer).toBe("Получатель счёта является плательщиком");
-    // The box itself speaks the person's words (labels audit 2026-10-26, B3).
     expect(ru.recipient.isPayerSelf).toBe("Я оплачиваю сам(а)");
     expect(leadRequestText("de").recipient.isPayerThirdParty).toBe("Diese Person zahlt auch");
     expect(ru.hasRepresentativeQuestion).toBe("Действует ли кто-то от вашего имени?");
-    // Insurance is no answer of the cabinet: a person or an organisation.
     expect(Object.keys(ru.recipient.payerOptions)).toEqual(["self", "guardian", "other_parent", "person", "organisation"]);
     expect(submitFieldLabel(ru, "invoice_recipient_is_payer")).toBe("Получатель счёта является плательщиком");
     expect(submitFieldLabel(ru, "recipient_relationship_kind")).toBe("Получатель счёта: Кем вам приходится?");
@@ -590,7 +555,6 @@ describe("lead cabinet languages", () => {
   it("words the billing questions as the owner asked (2026-10-11)", () => {
     const ask = (pick: (text: ReturnType<typeof leadRequestText>) => string) =>
       LEAD_CABINET_LANGS.map((option) => pick(leadRequestText(option.value)));
-    // de, en, ru
     expect(ask((text) => text.billingFields.payment_method)).toEqual([
       "Welche Zahlungsart für Rechnungen bevorzugen Sie?",
       "Which payment method do you prefer for invoices?",
@@ -611,7 +575,6 @@ describe("lead cabinet languages", () => {
       patient: "Zahler bin ich",
       other: "Zahler ist eine andere Person oder Organisation",
     });
-    // A parent's login reads the first answer as the parent who pays.
     for (const option of LEAD_CABINET_LANGS) {
       const text = leadRequestText(option.value);
       expect(text.recipient.payerPartyGuardian.other).toBe(text.recipient.payerParty.other);
@@ -631,7 +594,6 @@ describe("lead cabinet languages", () => {
   });
 
   it("has every text in every language", () => {
-    // Every key, also inside the groups (field labels, options), with a text behind it.
     const shape = (value: unknown, path = ""): string[] => {
       if (typeof value === "function") return [`${path}()`];
       if (Array.isArray(value)) return [`${path}[${value.length}]`];

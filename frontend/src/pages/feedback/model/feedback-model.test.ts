@@ -36,7 +36,6 @@ describe("satisfaction survey (global QA 2026-11-10)", () => {
   it("asks for the overall score and NPS and sends only what was chosen", () => {
     const form = { ...blankFeedbackForm(), overallScore: "2" };
     expect(missingRequiredFeedbackScore(form)).toBe("nps");
-    // NPS 0 is a chosen answer, not an empty one.
     const chosen = { ...form, npsScore: "0", doctorScore: "4", interpreterScore: "5" };
     expect(missingRequiredFeedbackScore(chosen)).toBeNull();
     expect(feedbackScoresPayload(chosen, { withInterpreter: true })).toMatchObject({
@@ -46,17 +45,14 @@ describe("satisfaction survey (global QA 2026-11-10)", () => {
       interpreter_score: 5,
       concierge_score: null,
     });
-    // A visit without an interpreter has nobody to rate.
     expect(feedbackScoresPayload(chosen, { withInterpreter: false }).interpreter_score).toBeNull();
   });
 
   it("asks about the interpreter only for a chosen visit with one (owner decision 2026-11-12)", () => {
-    // The general survey names no interpreter.
     expect(portalSurveyAsksInterpreter(null)).toBe(false);
     expect(portalSurveyAsksInterpreter(undefined)).toBe(false);
     expect(portalSurveyAsksInterpreter({ has_interpreter: false })).toBe(false);
     expect(portalSurveyAsksInterpreter({ has_interpreter: true })).toBe(true);
-    // A visit from an older server answer keeps the question.
     expect(portalSurveyAsksInterpreter({})).toBe(true);
   });
 
@@ -64,19 +60,16 @@ describe("satisfaction survey (global QA 2026-11-10)", () => {
     const now = "2026-11-10T16:15:00";
     const visit = { status: "confirmed", date: "2026-11-10", time_start: "09:00", time_end: "10:00" };
     expect(isRateableVisit(visit, now)).toBe(true);
-    // Cancelled, still ahead today, on a later day, today without a time.
     expect(isRateableVisit({ ...visit, status: "cancelled", date: "2026-11-01" }, now)).toBe(false);
     expect(isRateableVisit({ ...visit, time_start: "16:00", time_end: "17:00" }, now)).toBe(false);
     expect(isRateableVisit({ ...visit, date: "2026-12-08" }, now)).toBe(false);
     expect(isRateableVisit({ ...visit, time_start: null, time_end: null }, now)).toBe(false);
-    // An earlier day without a time, a visit marked completed, a start-only visit.
     expect(isRateableVisit({ ...visit, date: "2026-11-09", time_start: null, time_end: null }, now)).toBe(true);
     expect(isRateableVisit({ ...visit, status: "completed", time_start: null, time_end: null }, now)).toBe(true);
     expect(isRateableVisit({ status: "planned", date: "2026-11-10", time_start: "15:30" }, now)).toBe(true);
   });
 
   it("rates a visit over several days only after its last day's end", () => {
-    // 09.11 20:00 → 10.11 17:00, and now it is 10.11 16:15.
     const overnight = {
       status: "confirmed",
       date: "2026-11-09",
@@ -87,7 +80,6 @@ describe("satisfaction survey (global QA 2026-11-10)", () => {
     const now = "2026-11-10T16:15:00";
     expect(isRateableVisit(overnight, now)).toBe(false);
     expect(isRateableVisit({ ...overnight, time_end: "16:00" }, now)).toBe(true);
-    // Without times the last day has to be over.
     const stay = { ...overnight, time_start: null, time_end: null };
     expect(isRateableVisit(stay, now)).toBe(false);
     expect(isRateableVisit(stay, "2026-11-11T08:00:00")).toBe(true);

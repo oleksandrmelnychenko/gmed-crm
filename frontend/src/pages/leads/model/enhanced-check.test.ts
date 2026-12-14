@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -70,7 +70,6 @@ describe("the enhanced check of the owner's rule (2026-10-07)", () => {
     expect(isRiskCountry("ru", lists)).toBe(true);
     expect(isRiskCountry("DE", lists)).toBe(false);
     expect(blacklistCountries(["DE", "ir", "RU", "IR", "kp", null], lists)).toEqual(["IR", "KP"]);
-    // The CEO moved Syria onto the black list.
     const moved = normalizeRiskCountryLists({ high_risk: ["RU", "SY"], blacklist: ["SY", "KP"] })!;
     expect(moved.highRisk).toEqual(["RU"]);
     expect(isBlacklistCountry("SY", moved)).toBe(true);
@@ -84,7 +83,6 @@ describe("the enhanced check of the owner's rule (2026-10-07)", () => {
       countries: ["IR"],
     });
     expect(normalizeLeadEnhancedCheck({ required: false })).toEqual({ required: false, reasons: [], countries: [] });
-    // Catch-all mocks and older servers answer with something else.
     for (const value of [[], {}, null, "required", { required: "yes" }]) {
       expect(normalizeLeadEnhancedCheck(value)).toBeNull();
     }
@@ -111,10 +109,8 @@ describe("the enhanced check of the owner's rule (2026-10-07)", () => {
     expect(enhancedCheckReasonsText(["patient_sanctioned", SANCTIONS_REVIEW_PENDING], de)).toBe(
       "Patient oder seine Bank auf einer Sanktionsliste (bestätigt), möglicher Sanktionstreffer wartet auf die Entscheidung",
     );
-    // The non-paying invoice recipient is named as such, not as the payer (QA 2026-10-11 N-08).
     expect(enhancedCheckReasonLabel("recipient_sanctioned", ru)).toBe("получатель счёта в санкционном списке (подтверждено)");
     expect(enhancedCheckReasonLabel("unknown_key", de)).toBe("unknown_key");
-    // The risk level is not named as a level (owner 2026-10-19), only pointed to.
     expect(enhancedCheckReasonLabel(RISK_ASSESSMENT_REASON, ru)).toBe("по результатам оценки риска (см. «Оценка риска»)");
     expect(enhancedCheckReasonLabel(RISK_ASSESSMENT_REASON, de)).not.toContain("Stufe");
     expect(pepEnhancedCheckHint(de)).toBe(
@@ -156,8 +152,6 @@ describe("the enhanced check of the owner's rule (2026-10-07)", () => {
 });
 
 describe("withoutStaleCountryFindings", () => {
-  // QA 2026-11-10, C-F3: the form kept «Iran» and the automatic reason of a father who
-  // neither pays nor receives the invoices, and the mother's GwG sheet printed them.
   const lists = { blacklist: ["IR"], highRisk: ["RU"] };
   const code = (value: string) => ({ Iran: "IR", Russland: "RU", Schweiz: "CH" })[value] ?? "";
   const automatic = {
@@ -178,7 +172,6 @@ describe("withoutStaleCountryFindings", () => {
       highRiskCountryTransaction: false,
       reviewerName: "PM",
     });
-    // A country of the longer list sets the ticks without a reason.
     expect(withoutStaleCountryFindings(
       { ...automatic, riskReason: "", internalRiskAnalysis: false, affectedThirdCountry: "Russland, Iran" },
       lists,
@@ -201,7 +194,15 @@ describe("withoutStaleCountryFindings", () => {
   });
 
   it("uses the words the server ignores on the GwG sheet", () => {
-    const documents = readFileSync(new URL("../../../../../crates/server/src/routes/documents.rs", import.meta.url), "utf8");
+    const routesDir = new URL("../../../../../crates/server/src/routes/", import.meta.url);
+    const documentsDir = new URL("documents/", routesDir);
+    const documents = [
+      readFileSync(new URL("documents.rs", routesDir), "utf8"),
+      ...readdirSync(documentsDir)
+        .filter((name) => name.endsWith(".rs") && name !== "tests.rs")
+        .sort()
+        .map((name) => readFileSync(new URL(name, documentsDir), "utf8")),
+    ].join("\n");
     expect(documents).toContain(`"${AUTOMATIC_BLACKLIST_RISK_REASON}"`);
   });
 });

@@ -36,30 +36,18 @@ struct UserResponse {
     is_active: bool,
     failed_login_attempts: i32,
     locked_until: Option<chrono::DateTime<chrono::Utc>>,
-    /// End of the latest running sign-in pause of the account at one client
-    /// address (`auth::login_throttle`); such a pause leaves `locked_until`
-    /// empty. Filled by the list and detail endpoints ([`fill_login_pauses`]).
     login_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     password_changed_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// The person must replace the password at the next login (onboarding
-    /// with a one-time password or an administrator reset).
     password_reset_required: bool,
-    /// An authenticator app is enrolled and confirmed.
     totp_enrolled: bool,
-    /// Sessions (token families) that are not revoked.
     active_sessions: i64,
-    /// Start of the most recent session; `None` when the person never signed in.
     last_login_at: Option<chrono::DateTime<chrono::Utc>>,
     created_at: chrono::DateTime<chrono::Utc>,
     updated_at: chrono::DateTime<chrono::Utc>,
-    /// Returned exactly once, in the response that generated it. Never
-    /// stored, logged or audited.
     #[serde(skip_serializing_if = "Option::is_none")]
     one_time_password: Option<String>,
 }
 
-/// Columns shared by every `users` projection: the account row plus the
-/// second-factor and session summary the administration screen shows.
 const USER_SELECT_COLUMNS: &str = r#"users.id, users.email, users.name, users.role, users.is_active,
     users.failed_login_attempts, users.locked_until, users.password_changed_at,
     users.password_reset_required, users.created_at, users.updated_at,
@@ -101,11 +89,6 @@ fn user_response_from_row(r: &sqlx::postgres::PgRow) -> UserResponse {
     }
 }
 
-/// Fills `login_paused_until`: after too many wrong passwords the account is
-/// paused for the address that typed them (`auth::login_throttle`, QA E-19)
-/// while `users.locked_until` stays empty, so the administration showed a
-/// person who cannot sign in as simply "active" and offered no unlock
-/// (QA 2026-11-10, E F-4). A failed lookup leaves the field empty.
 async fn fill_login_pauses(state: &AppState, users: &mut [UserResponse]) {
     if users.is_empty() {
         return;
@@ -155,12 +138,7 @@ struct StaffDirectoryEntry {
 struct CreateUserRequest {
     email: String,
     name: String,
-    /// Omitted: the server generates a one-time password, returns it once and
-    /// forces a change at the first login.
     password: Option<String>,
-    /// Required, without a default: a forgotten choice must not grant a
-    /// role. A missing field reads as empty and is refused with
-    /// `422 role_required` (QA 2026-11-12 D-6).
     #[serde(default)]
     role: String,
 }
@@ -174,9 +152,6 @@ struct UpdateUserRequest {
 
 #[derive(Deserialize, Default)]
 struct ResetPasswordRequest {
-    /// Omitted (or `generate: true`): the server generates a one-time
-    /// password and returns it once. Either way the person must change the
-    /// password at the next login.
     new_password: Option<String>,
     generate: Option<bool>,
 }
@@ -189,8 +164,6 @@ struct ResetPasswordResponse {
     one_time_password: Option<String>,
 }
 
-/// Chooses between the administrator-supplied password and a generated one.
-/// Returns the password and whether it was generated.
 fn resolve_reset_password(req: ResetPasswordRequest) -> (String, bool) {
     let generate = req.generate.unwrap_or(false);
     match req.new_password {
@@ -220,8 +193,6 @@ const VALID_ROLES: &[&str] = &[
     "patient",
 ];
 
-/// Whether changing `target` (deactivating it or moving it off the `ceo`
-/// role) would leave the company without any active CEO account.
 pub(crate) fn would_remove_last_ceo(
     target_role: &str,
     target_is_active: bool,
@@ -251,13 +222,8 @@ fn last_ceo_protected() -> axum::response::Response {
         .into_response()
 }
 
-/// The role of a portal login: every patient and every lead (a lead gets a
-/// `patient` account at creation) signs in with it.
 pub(crate) const PORTAL_ROLE: &str = "patient";
 
-/// Patient portal accounts are created and linked only by the CEO/PM portal
-/// activation (`POST /patients/{id}/portal-account/activate`), never by the
-/// generic user administration (owner decision 2026-09-28, Q14).
 #[allow(clippy::result_large_err)]
 fn reject_patient_role(role: &str) -> Result<(), axum::response::Response> {
     if role == PORTAL_ROLE {
@@ -271,10 +237,6 @@ fn reject_patient_role(role: &str) -> Result<(), axum::response::Response> {
     }
 }
 
-/// A role change never crosses the line between a portal login (patient or
-/// lead) and a staff login, for any administrator: an external person must
-/// not get a staff workspace, and a staff account must not become a portal
-/// login (QA E-30, 2026-10-11).
 #[allow(clippy::result_large_err)]
 pub(crate) fn ensure_role_change_stays_on_its_side(
     current_role: &str,
@@ -291,18 +253,10 @@ pub(crate) fn ensure_role_change_stays_on_its_side(
     }
 }
 
-/// Portal accounts belong to the patient or lead record: the generic user
-/// administration (`users.manage`, i.e. the IT admin) neither sees nor
-/// changes them. They are managed through the lead row and the patient card
-/// by the roles that issue them (CEO, Patient Manager); the CEO
-/// (`patients.edit` together with `users.manage`) keeps every action here
-/// (QA E-05, 2026-10-11).
 pub(crate) fn can_manage_portal_accounts(auth: &AuthUser) -> bool {
     auth.can(Capability::UsersManage) && auth.can(Capability::PatientsEdit)
 }
 
-/// Whether portal accounts appear in the user administration lists (users,
-/// sessions, pending logins) of the signed-in administrator.
 pub(crate) fn can_see_portal_accounts(auth: &AuthUser) -> bool {
     auth.can(Capability::PatientsView)
 }
@@ -315,8 +269,6 @@ fn portal_account_managed_elsewhere() -> axum::response::Response {
     )
 }
 
-/// Whether another account already uses `email`, compared case-insensitively
-/// like the login (owner decision 2026-09-28, Q12).
 async fn email_taken<'e, E>(
     executor: E,
     email: &str,
@@ -338,8 +290,6 @@ where
     .await
 }
 
-/// The address already belongs to another account. The code lets the UI say
-/// so in the viewer's language (QA 2026-11-10, E F-8).
 fn email_already_exists() -> axum::response::Response {
     err_code(
         StatusCode::CONFLICT,
@@ -348,11 +298,6 @@ fn email_already_exists() -> axum::response::Response {
     )
 }
 
-/// Assigning or managing the `ceo` role is reserved to the CEO
-/// (`users.manage_ceo`); the technical admin manages every other staff role,
-/// the CEO Assistant included (owner decision 2026-09-20, QA E-4 2026-11-30).
-/// The CEO is told of such an account change
-/// ([`account_change_needs_ceo_notice`]).
 #[allow(clippy::result_large_err)]
 pub(crate) fn ensure_can_assign_role(
     auth: &AuthUser,
@@ -365,8 +310,6 @@ pub(crate) fn ensure_can_assign_role(
     }
 }
 
-/// Any operation that targets an existing CEO account needs
-/// `users.manage_ceo`; other accounts need only `users.manage`.
 #[allow(clippy::result_large_err)]
 pub(crate) async fn ensure_can_manage_target(
     state: &AppState,
@@ -377,14 +320,6 @@ pub(crate) async fn ensure_can_manage_target(
     ensure_can_act_on_account(state, auth, user_id).await
 }
 
-/// The CEO guard of [`ensure_can_manage_target`] for security actions on an
-/// existing account that another capability admits (`admin.security`,
-/// `admin.sessions`: unlock, forced password change, the admin-approval MFA
-/// flag, forced logout, pending logins). The technical admin runs them for
-/// every staff account but an existing CEO's, which only the CEO
-/// (`users.manage_ceo`) changes; portal accounts of patients and leads stay
-/// with the lead and patient record ([`can_manage_portal_accounts`]).
-/// Answers 404 for an unknown account.
 #[allow(clippy::result_large_err)]
 pub(crate) async fn ensure_can_act_on_account(
     state: &AppState,
@@ -412,8 +347,6 @@ pub(crate) async fn ensure_can_act_on_account(
     }
 }
 
-/// Whether accounts of `role` reach patient or finance data (capability
-/// registry). The technical admin's own role and portal logins do not.
 pub(crate) fn role_reaches_patient_or_finance_data(role: &str) -> bool {
     serde_json::from_value::<Role>(serde_json::Value::String(role.to_string()))
         .map(|role| {
@@ -427,20 +360,12 @@ pub(crate) fn role_reaches_patient_or_finance_data(role: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether the CEO is told about this account change: the caller manages
-/// users without `users.manage_ceo` (the technical admin, who holds no
-/// patient or finance access) and the account's role has such access.
 pub(crate) fn account_change_needs_ceo_notice(auth: &AuthUser, role: &str) -> bool {
     !auth.can(Capability::UsersManageCeo) && role_reaches_patient_or_finance_data(role)
 }
 
 pub(crate) const ACCOUNT_CHANGE_NOTIFICATION_KIND: &str = "security_account_change";
 
-/// Tells every active CEO that the technical admin opened, moved or took
-/// over an account with patient or finance access (`change`: `created`,
-/// `role_changed`, `password_reset`, `totp_reset`). The action itself is not
-/// blocked (owner decision 2026-09-20: IT Admin manages users except CEO);
-/// the CEO sees it at once. A no-op for other callers and roles.
 pub(crate) async fn notify_ceos_of_account_change(
     state: &AppState,
     auth: &AuthUser,
@@ -518,7 +443,6 @@ pub(crate) async fn notify_ceos_of_account_change(
     }
 }
 
-/// The role of an account, empty when it is unknown.
 pub(crate) async fn account_role(state: &AppState, user_id: Uuid) -> String {
     sqlx::query_scalar::<_, String>("SELECT role FROM users WHERE id = $1")
         .bind(user_id)
@@ -533,7 +457,6 @@ fn validate_create(req: &CreateUserRequest) -> Result<(), &'static str> {
     if !crate::email_address::is_valid_email(&req.email) {
         return Err("Invalid email");
     }
-    // A name of only spaces names nobody (QA 2026-11-11 V-16).
     if req.name.trim().is_empty() || req.name.len() > 200 {
         return Err("Name must be 1-200 characters");
     }
@@ -653,17 +576,9 @@ async fn list_staff_directory(
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<ListUsersQuery>,
 ) -> Result<Json<Vec<StaffDirectoryEntry>>, axum::response::Response> {
-    // Work contacts, read-only. The CEO assistant reads what the CEO reads
-    // (owner decision 2026-10-11) and changes nothing here: the individual
-    // access rules behind the list stay with the CEO (`routes/staff_access`).
     auth.require_any_role(&[Role::Ceo, Role::CeoAssistant, Role::Concierge])?;
 
     let search_pattern = format!("%{}%", query.search.unwrap_or_default());
-    // Every active staff account except external interpreters (owner
-    // decision 2026-11-12, screens QA D-5): the `interpreter` role is the
-    // external contractor role; the interpreter team lead is internal staff
-    // (RBAC matrix: team context, planning, report approval) and is listed,
-    // unless an interpreter profile marks the account as external.
     let rows = sqlx::query(
         r#"SELECT id, email, name, role
            FROM users
@@ -786,10 +701,6 @@ async fn create_user(
         }
     }
 
-    // Without a password the account is onboarded with a one-time password:
-    // it is returned once to the administrator, who hands it over out of
-    // band (no SMTP). Either way the administrator knows the first password,
-    // so the person always replaces it at the first login.
     let (password, one_time) = match body.password {
         Some(password) => (password, false),
         None => (password_policy::generate_one_time_password(), true),
@@ -903,7 +814,6 @@ async fn update_user(
     {
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid email"));
     }
-    // A name of only spaces names nobody (QA 2026-11-11 V-16).
     if let Some(ref name) = body.name
         && (name.trim().is_empty() || name.len() > 200)
     {
@@ -960,8 +870,6 @@ async fn update_user(
     }
 
     if role_changed && current_role == "ceo" {
-        // Serialize concurrent CEO demotions/deactivations so two active CEOs
-        // cannot both be removed in parallel.
         sqlx::query("SELECT pg_advisory_xact_lock(7421001)")
             .execute(&mut *tx)
             .await
@@ -981,8 +889,6 @@ async fn update_user(
         }
     }
 
-    // Nobody changes their own role, whatever their rights: a second
-    // administrator decides it (deactivating oneself is refused as well).
     if role_changed && user_id == auth.user_id {
         return Err(err_code(
             StatusCode::FORBIDDEN,
@@ -1064,8 +970,6 @@ async fn update_user(
         })?
         .rows_affected();
 
-        // If the new role does not hold PatientsView (e.g. moved to sales/it_admin),
-        // revoke active patient assignments atomically so no stale patient links survive.
         let new_role_can_view_patients =
             Role::parse(new_role).is_some_and(|r| r.can(Capability::PatientsView));
         if !new_role_can_view_patients {
@@ -1093,8 +997,6 @@ async fn update_user(
             })?;
     }
 
-    // The session and second-factor summary is not part of the RETURNING row;
-    // the list endpoint refreshes it.
     let response = user_response_from_row(&row);
 
     let audit_action = if role_changed {
@@ -1183,7 +1085,6 @@ async fn deactivate_user(
     };
     let mut tx = state.db.begin().await.map_err(failed)?;
 
-    // Serialize last-CEO protection inside the deactivation transaction.
     sqlx::query("SELECT pg_advisory_xact_lock(7421001)")
         .execute(&mut *tx)
         .await
@@ -1219,8 +1120,6 @@ async fn deactivate_user(
         ));
     };
 
-    // Revoke any pending approvals, staff access profiles, direct resource rules,
-    // and active sessions atomically inside the same transaction.
     sqlx::query(
         "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
          WHERE user_id = $1 AND status IN ('pending', 'approved')",
@@ -1256,9 +1155,6 @@ async fn deactivate_user(
         .await
         .map_err(failed)?;
 
-    // A deactivated staff member keeps no patient access (owner decision
-    // 2026-09-28). Every revoked link is audited with the change; a patient's
-    // own portal link is not a staff assignment and stays.
     let revoked_patient_ids: Vec<Uuid> = if deactivated_role == "patient" {
         Vec::new()
     } else {
@@ -1292,8 +1188,6 @@ async fn deactivate_user(
         .map_err(failed)?;
     }
 
-    // Open work stays with the account: the admin is warned and the items are
-    // flagged in the work lists, but nothing is reassigned automatically.
     let open_tasks = sqlx::query(
         r#"SELECT id, title, status, due_date
            FROM tasks
@@ -1452,9 +1346,6 @@ async fn activate_user(
     }
 }
 
-/// Lifts every sign-in hold of the account (per address and account-wide
-/// counts in `login_attempt_throttle`, QA E-19) after an administrator's
-/// unlock or password reset.
 pub(crate) async fn clear_login_holds(state: &AppState, user_id: Uuid) {
     let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
         .bind(user_id)
@@ -1486,9 +1377,6 @@ async fn unlock_user(
     ensure_can_manage_target(&state, &auth, user_id).await?;
     clear_login_holds(&state, user_id).await;
 
-    // Every unlock of an existing account is recorded: a pause at one address
-    // (`login_attempt_throttle`) leaves the account row untouched, and lifting
-    // it must not go without an audit entry (QA 2026-11-10, E F-4).
     let result = sqlx::query(
         r#"UPDATE users
            SET failed_login_attempts = 0,
@@ -1559,8 +1447,6 @@ async fn reset_password(
     }
     ensure_can_manage_target(&state, &auth, user_id).await?;
 
-    // An administrator reset always hands over a temporary password: the
-    // person must replace it at the next login (Stage 1's forced change).
     let target_role = account_role(&state, user_id).await;
     let (new_password, generated) = resolve_reset_password(body);
     let mut tx = state.db.begin().await.map_err(|e| {
@@ -1665,19 +1551,6 @@ async fn reset_password(
     Ok(resp)
 }
 
-/// Returns true when `email` belongs to a provider-directory staff person whose
-/// employment status is external (`Внешний`) or unspecified (`unknown` / не указано),
-/// and who is not also recorded as internal staff (`active`/`inactive`) anywhere.
-///
-/// External contractors must never hold a usable login account: they cannot be
-/// created ([`create_user`]), are hidden from the Users & Roles list
-/// ([`list_users`]), and are refused at login (`auth::login`) — even if a `users`
-/// row already exists. People with no entry in the provider staff directory
-/// or interpreter external directory (e.g. CEO, IT admin) are never matched and
-/// are unaffected.
-///
-/// Fails open (returns `false`) on a DB error so a transient failure cannot lock
-/// out every account; the broader query failure is logged.
 pub(crate) async fn email_is_blocked_external_staff<'e, E>(executor: E, email: &str) -> bool
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -1745,7 +1618,6 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
     (status, Json(serde_json::json!({ "error": status.canonical_reason().unwrap_or("error"), "message": message }))).into_response()
 }
 
-/// An error with a stable machine-readable code the UI translates.
 fn err_code(status: StatusCode, code: &str, message: &str) -> axum::response::Response {
     (
         status,
@@ -1785,7 +1657,6 @@ mod tests {
         ] {
             assert!(role_reaches_patient_or_finance_data(role), "{role}");
         }
-        // The technical admin holds neither, portal logins are not staff.
         for role in ["it_admin", "patient", "", "unknown_role"] {
             assert!(!role_reaches_patient_or_finance_data(role), "{role}");
         }

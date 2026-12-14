@@ -240,11 +240,6 @@ export function fetchOrderDebtQueue(providerTaxonomyNodeId = "") {
   );
 }
 
-/**
- * A role that reads only its part of an order (concierge, interpreter team
- * lead) gets no order checklist: the pipeline and its owner choice are closed
- * to it (403), so the workspace does not request them.
- */
 export async function fetchOrderWorkspace(
   orderId: string,
   options: { readsOnlyOrderPart?: boolean } = {},
@@ -278,10 +273,6 @@ export function updateOrderPhase(orderId: string, phase: string) {
 
 const CLOSED_TASK_STATUSES = new Set(["completed", "cancelled"]);
 
-/**
- * The titles of the order's tasks that are still open: completing the order
- * does not close them, so the confirmation names them (QA 2026-11-11 L7).
- */
 export async function fetchOrderOpenTaskTitles(orderId: string): Promise<string[]> {
   const rows = await apiFetch<{ title?: string | null; status?: string | null }[]>(
     `/tasks?order_id=${encodeURIComponent(orderId)}`,
@@ -294,11 +285,6 @@ export async function fetchOrderOpenTaskTitles(orderId: string): Promise<string[
 
 const CLOSED_SERVICE_STATUSES = new Set(["completed", "cancelled"]);
 
-/**
- * The order's concierge bookings that are still open (planned, booked,
- * confirmed, in service), as «title (DD.MM.YYYY)»: completing the order
- * closes none of them, so the confirmation names them (QA final-A F4).
- */
 export async function fetchOrderOpenConciergeServices(orderId: string): Promise<string[]> {
   const rows = await apiFetch<{ title?: string | null; status?: string | null; starts_at?: string | null }[]>(
     `/concierge-services?order_id=${encodeURIComponent(orderId)}`,
@@ -340,11 +326,9 @@ export function updateOrderFollowupFlow(orderId: string, payload: JsonPayload) {
 export type CreatedOrderLeistung = {
   id: string;
   idempotent_replay?: boolean;
-  /** The change reset the client's signature of the order (QA C3-01). */
   signature_reset?: boolean;
 };
 
-/** Discount and tax profile of a position not billed yet (owner 2026-11-19). */
 export function updateOrderLeistungTerms(
   orderId: string,
   leistungId: string,
@@ -410,7 +394,6 @@ export function updateOrderCommercialBasis(
     needs_description?: string;
     date_from?: string;
     date_to?: string;
-    /** Confirms that changing the period or the prepayment of a signed order resets its signatures. */
     confirm_signature_reset?: boolean;
   },
 ) {
@@ -464,11 +447,6 @@ export type DeliverOrderLeistungResponse = {
   delivered_ids?: string[];
 };
 
-/**
- * Marks a service delivered: accepts a single `serviceDate` (`YYYY-MM-DD`) for
- * backward-compatible full delivery or `{ deliveries, close_remainder }` for
- * partial, excess, or multi-date split delivery.
- */
 export function deliverOrderLeistung(
   orderId: string,
   leistungId: string,
@@ -484,7 +462,6 @@ export function deliverOrderLeistung(
   return post(path);
 }
 
-/** Corrects the day a service marked delivered by hand was rendered. */
 export function setOrderLeistungServiceDate(orderId: string, leistungId: string, serviceDate: string) {
   return postJson<void>(`/orders/${orderId}/leistungen/${leistungId}/service-date`, {
     service_date: serviceDate,
@@ -499,18 +476,10 @@ export type CancelledOrderLeistung = {
   cancelled_at: string;
   cancelled_by: string;
   cancellation_reason: string;
-  /** Credit notes issued for a line on a released invoice. */
   credit_notes?: IssuedCreditNote[];
-  /** The cancellation changed the signed terms and reset the order signatures. */
   signature_reset?: boolean;
 };
 
-/**
- * Cancels a service line; the server keeps who, when and why. A line on a
- * released invoice needs `issueCreditNote` (CEO / billing): a credit note is
- * issued in the same transaction. On an order the client signed the server
- * refuses until `confirmSignatureReset` (`withSignedTermsConfirmation`).
- */
 export function cancelOrderLeistung(
   orderId: string,
   leistungId: string,
@@ -528,7 +497,6 @@ export function cancelOrderLeistung(
   );
 }
 
-/** What cancelling the line would do (credit note, draft invoice). */
 export function fetchLeistungCancellationPreview(orderId: string, leistungId: string) {
   return apiFetch<BillingReversalPreview>(
     `/orders/${orderId}/leistungen/${leistungId}/cancellation-preview`,
@@ -544,7 +512,6 @@ export function updateExternalInvoice(orderId: string, invoiceId: string, payloa
   return postJson<void>(`/orders/${orderId}/external-invoices/${invoiceId}/update`, payload);
 }
 
-/** Records that the patient paid the supplier directly, with its payment journal entry. */
 export function markExternalInvoicePaidByPatient(invoiceId: string, paidOn: string) {
   return postJson<void>(`/external-invoices/${invoiceId}/patient-payment`, {
     request_id: crypto.randomUUID(),
@@ -592,7 +559,6 @@ export function createWorkflowChecklistItem(orderId: string, payload: JsonPayloa
   return postJson<void>(`/orders/${orderId}/workflow-checklist`, payload);
 }
 
-/** The active billing staff: they own billing items of a checklist without an assignment to the patient (QA 2026-11-13, D-09). */
 export async function fetchBillingWorkflowOwners(): Promise<{ id: string; name: string; role: string }[]> {
   const staff = await apiFetch<{ id: string; name: string; role: string }[]>("/appointments/meta/staff");
   return staff.filter((item) => item.role === "billing");
@@ -633,11 +599,9 @@ export type OrderGroupHead = {
   payer_address_city: string | null;
   payer_address_country: string | null;
   payer_role: string | null;
-  /** Organisation box of the contact (stored, else the server's legal-form guess). */
   payer_contact_is_organisation: boolean | null;
 };
 
-/** A relative of the head patient that can pay for the order. */
 export type PayerRelationChoice = {
   id: string;
   name: string;
@@ -751,7 +715,6 @@ export function setOrderPayer(orderId: string, payload: JsonPayload) {
   return postJson<void>(`/orders/${orderId}/payer`, payload);
 }
 
-/** How an amended amount is taxed; mirrors the server's vat_treatment keys. */
 export type OrderAmendmentVatTreatment =
   | "standard_vat"
   | "termin_fee_0"
@@ -779,10 +742,8 @@ export type OrderAmendment = {
   vat_treatment: OrderAmendmentVatTreatment | null;
   vat_rate: string | null;
   is_cost_passthrough: boolean;
-  /** Service line created when the amendment was approved (billed). */
   order_leistung_id: string | null;
   order_leistung_status: string | null;
-  /** Approved before approvals created service lines: can still be billed. */
   billable: boolean;
 };
 
@@ -848,7 +809,6 @@ export function decideOrderAmendment(
   });
 }
 
-/** Bill an amendment approved before approvals created service lines. */
 export function billOrderAmendment(
   orderId: string,
   amendmentId: string,
@@ -859,7 +819,6 @@ export function billOrderAmendment(
   });
 }
 
-/** Search orders by number / patient / service text — used to pick group members. */
 export async function searchOrders(query: string): Promise<OrderSummary[]> {
   const trimmed = query.trim();
   const path = `/orders${trimmed ? `?search=${encodeURIComponent(trimmed)}` : ""}`;
@@ -867,11 +826,6 @@ export async function searchOrders(query: string): Promise<OrderSummary[]> {
   return Array.isArray(rows) ? rows : [];
 }
 
-/**
- * Orders eligible to fold into a group: everything except the head itself and
- * the orders already grouped under it (its current subs). Already-grouped
- * orders elsewhere are still allowed — merge re-parents them.
- */
 export function orderGroupCandidates(
   orders: OrderSummary[],
   headId: string,

@@ -39,31 +39,15 @@ import { serviceBillingUnitCountLabel } from "../model/order-service-presentatio
 
 export type DeliverLeistungTarget = {
   id: string;
-  /** Display name of the service line. */
   name: string;
-  /**
-   * Set for a service already marked delivered: the dialog corrects its day
-   * (`YYYY-MM-DD`, empty when none was stated) instead of marking it.
-   */
   correctDate?: string;
-  /** Planned quantity of the service line (e.g. `"9.00"` or `9`). */
   plannedQuantity?: unknown;
-  /** Catalogue unit label (e.g. `"hour"`, `"unit"`, `"ride"`). */
   unitLabel?: string | null;
-  /** Net unit price, omitted/null for price-restricted roles such as concierge. */
   unitPrice?: unknown;
-  /** Currency ISO code (e.g. `"EUR"`). */
   currency?: string | null;
-  /** VAT rate of the line (`"19.00"`): an over-delivery shows its effect on the contract budget (QA T3-13). */
   vatRate?: unknown;
-  /** Discount of the line in percent. */
   discountPercent?: unknown;
-  /** A pass-through line never counts against the contract budget. */
   isCostPassthrough?: boolean;
-  /**
-   * True when partial, excess, and multi-date split delivery are permitted
-   * (`status === "planned"`, unbilled, not part of a service group).
-   */
   allowSplit?: boolean;
 };
 
@@ -76,16 +60,6 @@ function ruDateCountLabel(count: number): string {
   return `${count} дат`;
 }
 
-/**
- * «Отметить как оказанную» asks for the day (and, on unbilled planned lines,
- * the delivered quantity and optional split across multiple dates) the service
- * was rendered:
- * - Standard 1-click full delivery stays pre-filled with `(today, plannedQty)`.
- * - Supports multi-date splits, partial delivery (keep remainder in plan or
- *   close remainder), and over-delivery (> planned qty).
- * - When `correctDate` is set, corrects only the service date of an already
- *   delivered line.
- */
 export function DeliverLeistungDialog({
   orderId,
   leistung,
@@ -95,13 +69,8 @@ export function DeliverLeistungDialog({
   onDelivered,
 }: {
   orderId: string | null;
-  /** The service line to mark; `null` closes the dialog. */
   leistung: DeliverLeistungTarget | null;
   lang: Lang;
-  /**
-   * The order is still being agreed and not signed by the client and GMED:
-   * marking a service delivered is warned about, not refused (QA T2-04).
-   */
   unsignedOrder?: boolean;
   onClose: () => void;
   onDelivered: () => void;
@@ -125,8 +94,6 @@ export function DeliverLeistungDialog({
   const [closeRemainder, setCloseRemainder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The field shows a typed date it did not take (a day ahead, half a date):
-  // nothing is sent while it does, never the previous date (QA 2026-11-30 E-1).
   const [dateRefused, setDateRefused] = useState(false);
 
   const leistungId = leistung?.id ?? null;
@@ -229,7 +196,6 @@ export function DeliverLeistungDialog({
   }
 
   const formatQty = (value: number) => formatDeliveryQuantityDisplay(value, lang);
-  // «+1 день», «2 дня»: the unit takes the form of its count (QA T3-21).
   const qtyWithUnit = (value: number) =>
     unitLabel ? `${formatQty(value)} ${serviceBillingUnitCountLabel(unitLabel, value, lang)}` : formatQty(value);
 
@@ -520,8 +486,6 @@ export function DeliverLeistungDialog({
                         ? "Alle angegebenen Daten und Ist-Mengen werden erfasst; die Kundenunterschrift bleibt erhalten."
                         : "Будут зафиксированы все указанные даты и фактический объём; подпись клиента сохранится."}
                     </p>
-                    {/* The excess against the contract sum of GMED's own services: warns, never blocks (QA T3-13).
-                        Shown only when the caller says the line is no outlay. */}
                     {orderId && leistung?.isCostPassthrough === false ? (
                       <OrderBudgetIndicator
                         orderId={orderId}

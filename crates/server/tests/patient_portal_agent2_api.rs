@@ -148,7 +148,6 @@ async fn seed_document(
     .unwrap()
 }
 
-/// Gives a metadata-only document row a stored synthetic file.
 async fn store_synthetic_file(pool: &PgPool, document_id: Uuid) {
     let storage_key = format!("{document_id}_synthetic.pdf");
     std::fs::create_dir_all("uploads/documents").unwrap();
@@ -280,7 +279,6 @@ async fn patient_sees_only_portal_visible_recommendations_and_can_decide() {
     .await;
     assert_eq!(status, StatusCode::OK, "{decision}");
     assert_eq!(decision["patient_decision"], "already_done");
-    // A decided recommendation is no next action (QA 2026-11-01, Z2).
     let (status, actions) =
         json_request(&app, "GET", "/api/v1/me/next-actions", &patient_auth, None).await;
     assert_eq!(status, StatusCode::OK, "{actions}");
@@ -407,15 +405,12 @@ async fn next_actions_send_the_visit_time_as_a_berlin_instant() {
         .find(|item| item["kind"] == "upcoming_appointment")
         .expect("upcoming appointment action");
 
-    // 09:00 German time as an instant with an offset: a browser in another
-    // time zone shows 09:00, not its own reading of a naive 09:00.
     let expected = gmed_server::app_time::from_local(visit_date.and_hms_opt(9, 0, 0).unwrap());
     let due_at = visit["due_at"].as_str().expect("appointment due_at");
     assert_eq!(
         chrono::DateTime::parse_from_rfc3339(due_at).expect("RFC 3339 due_at"),
         expected
     );
-    // The wall-clock values stay as they are.
     assert_eq!(visit["metadata"]["date"], json!(visit_date.to_string()));
     assert_eq!(visit["metadata"]["time_start"], "09:00");
     assert_eq!(visit["metadata"]["time_end"], "10:00");
@@ -518,9 +513,6 @@ async fn patient_translation_request_requires_own_visible_document() {
     );
 }
 
-/// The patient sees only what was published: the processing note a manager
-/// keeps on the document card and the name of whoever released the document
-/// stay internal (QA C-12).
 #[tokio::test]
 async fn portal_document_leaves_out_processing_notes_and_releasing_staff() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -548,7 +540,6 @@ async fn portal_document_leaves_out_processing_notes_and_releasing_staff() {
         .execute(&pool)
         .await
         .unwrap();
-    // Only a document with a stored file is released to the portal.
     store_synthetic_file(&pool, document_id).await;
 
     let pm_auth = auth_header_for(pm_id, "patient_manager");
@@ -578,7 +569,6 @@ async fn portal_document_leaves_out_processing_notes_and_releasing_staff() {
         "{payload}"
     );
 
-    // The manager keeps the note on the document card.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -665,7 +655,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
         assert!(decision.get(key).is_none(), "{key} in {decision}");
     }
 
-    // The manager keeps the internal fields.
     let (status, staff_list) = json_request(
         &app,
         "GET",
@@ -684,8 +673,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
     assert_eq!(staff_row["note_intern"], "Intern: Patient erinnern");
     assert_eq!(staff_row["outcome_note"], "Intern: Ergebnis offen");
 
-    // The patient's copy lists the published recommendation, no staff field
-    // (QA 2026-11-01).
     let (status, export) =
         json_request(&app, "GET", "/api/v1/me/export", &patient_auth, None).await;
     assert_eq!(status, StatusCode::OK, "{export}");
@@ -695,8 +682,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
     );
     assert!(!export.to_string().contains("Intern:"), "{export}");
 
-    // A period that ends before it starts is refused, also against a stored
-    // end (QA 2026-11-01).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -717,7 +702,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "recommendation_period_inverted", "{body}");
 
-    // Declining takes the open visit request along (QA 2026-11-01).
     let (status, requested) = json_request(
         &app,
         "POST",
@@ -739,8 +723,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
     assert_eq!(status, StatusCode::OK, "{declined}");
     assert_eq!(declined["appointment_request_status"], "cancelled");
 
-    // «Schon erledigt» does the same, so the leftover blocks no visit on
-    // another recommendation (QA 2026-11-01, X2 bugs 2, 3).
     let mut portal_recommendations = Vec::new();
     for title in ["Sonografie", "Labor"] {
         let (status, created) = json_request(
@@ -770,7 +752,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
     };
     let (status, requested) = request_visit(portal_recommendations[0].clone()).await;
     assert_eq!(status, StatusCode::OK, "{requested}");
-    // While it is open the refusal carries the code of the portal's own text.
     let (status, refused) = request_visit(portal_recommendations[1].clone()).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "appointment_request_open_exists");
@@ -789,7 +770,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
     assert_eq!(done["appointment_request_status"], "cancelled");
     let (status, requested) = request_visit(portal_recommendations[1].clone()).await;
     assert_eq!(status, StatusCode::OK, "{requested}");
-    // The patient reads the reason in the portal (QA 2026-11-01, Y3 BUG-6).
     let reason: Option<String> =
         sqlx::query_scalar("SELECT reason FROM patient_appointment_requests WHERE id = $1::uuid")
             .bind(requested["appointment_request_id"].as_str().unwrap())
@@ -798,8 +778,6 @@ async fn portal_recommendations_leave_out_staff_only_fields() {
             .unwrap();
     assert_eq!(reason.as_deref(), Some("Empfehlung: Labor"));
 
-    // While it stands no second one; withdrawn, the visit can be asked for
-    // again (QA 2026-11-01, Y3 BUG-7).
     let (status, refused) = request_visit(portal_recommendations[1].clone()).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     sqlx::query("UPDATE patient_appointment_requests SET status = 'cancelled' WHERE id = $1::uuid")
@@ -884,7 +862,6 @@ async fn portal_translation_requests_leave_out_staff_working_data() {
     assert!(!payload.contains("Intern:"), "{payload}");
     assert!(!payload.contains("Entwurf"), "{payload}");
 
-    // Staff keep the working note.
     let (status, staff_list) = json_request(
         &app,
         "GET",
@@ -903,9 +880,6 @@ async fn portal_translation_requests_leave_out_staff_working_data() {
     assert_eq!(staff_row["note"], "Intern: Glossar pruefen");
 }
 
-/// Owner request 2026-11-28: a translation the patient asks for in the portal
-/// becomes a task of the patient's manager (the CEO without one), the staff
-/// are notified, and the task ends with the request.
 #[tokio::test]
 async fn a_portal_translation_request_becomes_a_task_and_a_notification() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -972,7 +946,6 @@ async fn a_portal_translation_request_becomes_a_task_and_a_notification() {
     .unwrap();
     assert_eq!(notified, 1);
 
-    // The manager's work center lists it.
     let pm_auth = auth_header_for(pm_id, "patient_manager");
     let (status, items) = json_request(
         &app,
@@ -992,7 +965,6 @@ async fn a_portal_translation_request_becomes_a_task_and_a_notification() {
         "{items}"
     );
 
-    // Fulfilled: the task is done too.
     let admin_auth = auth_header_for(admin_id, "ceo");
     let (status, updated) = json_request(
         &app,
@@ -1010,7 +982,6 @@ async fn a_portal_translation_request_becomes_a_task_and_a_notification() {
         .unwrap();
     assert_eq!(task_status, "completed");
 
-    // Without a manager the CEO gets the task and the notification.
     let lone_tag = unique_tag("translation-task-ceo");
     let lone_user_id = seed_user(&pool, &lone_tag, "patient").await;
     let lone_patient_id = seed_patient(&pool, admin_id, &lone_tag).await;
@@ -1052,8 +1023,6 @@ async fn a_portal_translation_request_becomes_a_task_and_a_notification() {
     assert_eq!(assignee_notified, 1);
 }
 
-/// Owner request 2026-11-28: a doctor's dated instruction is tracked as a
-/// task of the patient's manager and reminded on its due day.
 #[tokio::test]
 async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1096,7 +1065,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
     let update_path =
         format!("/api/v1/patients/{patient_id}/recommendations/{recommendation_id}/update");
 
-    // One open task of the patient's manager, due on the due date.
     let first_task = sqlx::query(
         r#"SELECT id, status, assigned_to, assigned_by, title, patient_id, due_date,
                   task_scope, task_kind, task_audience
@@ -1128,7 +1096,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
         today
     );
 
-    // The staff list across patients names the recommendation.
     let (status, listed) = json_request(
         &app,
         "GET",
@@ -1149,7 +1116,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
         json_request(&app, "GET", "/api/v1/tasks?source=else", &pm_auth, None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
 
-    // Saving the form again changes nothing; a new title reaches the task.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -1167,7 +1133,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
             .unwrap();
     assert_eq!(titles, vec!["Remove the cast (left arm)".to_string()]);
 
-    // The due day: one reminder per recipient, once.
     let reminded = |kind: &'static str, user_id: Uuid| {
         let pool = pool.clone();
         async move {
@@ -1202,7 +1167,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
         0
     );
 
-    // The due date is removed: the task is cancelled, not deleted.
     let (status, cleared) = json_request(
         &app,
         "POST",
@@ -1220,7 +1184,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
         .unwrap();
     assert_eq!(first_status, "cancelled");
 
-    // A new due date: a new task, and both due reminders are open again.
     let (status, moved) = json_request(
         &app,
         "POST",
@@ -1251,7 +1214,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
     .unwrap();
     assert!(marks_open);
 
-    // «Schon erledigt» by the patient completes the task.
     let (status, decision) = json_request(
         &app,
         "POST",
@@ -1270,7 +1232,6 @@ async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day()
     assert_eq!(second.get::<String, _>("status"), "completed");
     assert!(second.get::<bool, _>("done"));
 
-    // Deleting the recommendation keeps both tasks as history.
     let (status, deleted) = json_request(
         &app,
         "POST",

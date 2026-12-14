@@ -1,17 +1,3 @@
-//! One-off backfill of the contracting party of minors converted before
-//! 2026-10-19 (owner decision of that day): `patients.custody` and
-//! `patients.contracting_relation_ids` from the patient's converted lead, as
-//! the conversion stores them since then — the custody of the lead's
-//! declaration and the relations of rep1, plus rep2 only under joint custody,
-//! with the lead's representation read as of its conversion day.
-//!
-//! Idempotent and never overwriting: only patients whose
-//! `contracting_relation_ids` is empty are touched, each in its own
-//! transaction with an append-only audit row (`backfill_contracting_party`).
-//! A patient whose representatives cannot be mapped to exactly one relation
-//! each is skipped and keeps the "every recorded parent" fallback of
-//! [`super::contracting_party::load_representatives`]. Runs at startup.
-
 use std::collections::HashSet;
 
 use chrono::NaiveDate;
@@ -22,13 +8,9 @@ use uuid::Uuid;
 use crate::audit;
 use crate::routes::lead_representatives;
 
-/// What one run did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BackfillReport {
-    /// Patients that got their contracting party.
     pub stored: usize,
-    /// Converted minors whose representatives could not be mapped
-    /// unambiguously; they keep the fallback.
     pub unresolved: usize,
 }
 
@@ -38,9 +20,7 @@ enum Outcome {
     NotApplicable,
 }
 
-/// Backfills every converted patient without stored contracting relations.
 pub async fn run(pool: &PgPool) -> Result<BackfillReport, sqlx::Error> {
-    // The latest conversion of each patient states its representation.
     let candidates: Vec<(Uuid, Uuid, NaiveDate)> = sqlx::query_as(
         r#"SELECT DISTINCT ON (p.id) p.id, l.id,
                   (COALESCE(l.status_changed_at, p.created_at) AT TIME ZONE 'Europe/Berlin')::date
@@ -129,8 +109,6 @@ async fn backfill_one(
             .get("related_patient_id")
             .and_then(Value::as_str)
             .and_then(|value| Uuid::parse_str(value.trim()).ok());
-        // The relation the conversion made of the entry: by the linked
-        // record, else by the name (a later link keeps the name).
         let matches: Vec<Uuid> = sqlx::query_scalar(
             r#"SELECT id FROM patient_relations
                WHERE patient_id = $1
@@ -186,7 +164,6 @@ async fn backfill_one(
     Ok(Outcome::Stored)
 }
 
-/// Runs the backfill once, shortly after startup.
 pub fn spawn_once(pool: PgPool) {
     tokio::spawn(async move {
         match run(&pool).await {

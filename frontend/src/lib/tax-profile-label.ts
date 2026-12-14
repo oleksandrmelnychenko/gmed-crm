@@ -1,8 +1,3 @@
-/**
- * The name of a tax profile in the staff UI (QA3): the system profiles have
- * Russian and German UI names; the stored name (English or German, used on
- * documents) stays for profiles staff created.
- */
 export type TaxProfileLabelSource = {
   profile_key?: string | null;
   name: string;

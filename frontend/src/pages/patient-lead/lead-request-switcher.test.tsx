@@ -77,7 +77,6 @@ describe("LeadRequestSwitcher", () => {
     expect(html).toContain("Переключить заявку: вы или ребёнок");
     expect(html).toContain('role="tablist"');
     expect(html).toContain('aria-label="Заявка для"');
-    // Exact accessible tab names preserve Playwright `getByRole("tab", { name: "...", exact: true })`.
     expect(html).toContain('role="tab" aria-selected="false" aria-label="Synthetic Parent"');
     expect(html).toContain('role="tab" aria-selected="true" aria-label="Synthetic Child"');
     expect(html).toContain("Ваша заявка");
@@ -209,7 +208,6 @@ describe("flushAndSwitchRequest", () => {
       isCurrent: () => currentToken === 1,
       onSwitch,
     });
-    // A newer click arrives before the first flush settles.
     currentToken = 2;
     resolveFirst();
     expect(await pending).toBe(false);

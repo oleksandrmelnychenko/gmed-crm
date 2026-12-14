@@ -9,8 +9,6 @@ const MISSING_LABELS: Record<string, { de: string; ru: string }> = {
   buyer_country: { de: "Land in der Patientenadresse", ru: "страна в адресе пациента" },
   invoice_lines: { de: "Rechnungspositionen", ru: "позиции счёта" },
   line_name: { de: "Bezeichnung jeder Position", ru: "название каждой позиции" },
-  // Old pro-rata corrections without lines, or a Storno summary line at a
-  // blended rate: these documents stay PDF-only.
   line_vat_rate: {
     de: "MwSt.-Satz jeder Position (ältere Korrektur ohne Positionen)",
     ru: "ставка НДС каждой позиции (старая корректировка без позиций)",
@@ -19,7 +17,6 @@ const MISSING_LABELS: Record<string, { de: string; ru: string }> = {
 
 const MISSING_PREFIX = "E-invoice is missing mandatory data:";
 
-/** Turns the API's list of missing EN 16931 fields into a readable hint. */
 export function zugferdErrorMessage(error: unknown, lang: string, fallback: string): string {
   const message = error instanceof Error ? error.message : "";
   if (!message.startsWith(MISSING_PREFIX)) return message || fallback;

@@ -1,12 +1,3 @@
-//! Machine translation of the short texts on a screen (owner 2026-11-28).
-//!
-//! Staff write recommendations and appointment titles in German; the patient
-//! reads the portal in another language. «Перевести» sends the texts of the
-//! screen here and the offline `machine-translation` service (OPUS-MT, the
-//! one of the document workspace) translates them. Nothing leaves the host.
-//! The result is an aid, never a reviewed translation: the client marks it as
-//! machine-made and keeps the original one click away.
-
 use std::{
     collections::{HashMap, VecDeque},
     net::SocketAddr,
@@ -31,14 +22,10 @@ use crate::{
     state::AppState,
 };
 
-/// Texts of one screen.
 const MAX_TEXTS: usize = 60;
-/// A longer text is a document, not a label: it is left untranslated here.
 const MAX_TEXT_CHARS: usize = 2000;
-/// Total character budget per request to bound CPU inference work.
 const MAX_TOTAL_CHARS_STAFF: usize = 24_000;
 const MAX_TOTAL_CHARS_PORTAL: usize = 12_000;
-/// Sliding-window rate limits for `POST /translations/texts`.
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_STAFF_USER_PER_MIN: usize = 30;
 const RATE_LIMIT_STAFF_IP_PER_MIN: usize = 60;
@@ -46,8 +33,6 @@ const RATE_LIMIT_PORTAL_USER_PER_MIN: usize = 12;
 const RATE_LIMIT_PORTAL_IP_PER_MIN: usize = 20;
 const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
 const TARGET_LANGUAGES: &[&str] = &["de", "en", "es", "ru", "uk"];
-/// Short-lived, byte-bounded in-memory cache so repeated screen renders answer
-/// promptly without letting clinical strings linger indefinitely in RAM.
 const CACHE_LIMIT: usize = 4000;
 const CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
@@ -129,8 +114,6 @@ type Cache = Mutex<TranslationCache>;
 type RateLimitBuckets = Mutex<HashMap<String, VecDeque<Instant>>>;
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static RATE_LIMITS: OnceLock<RateLimitBuckets> = OnceLock::new();
-/// CPU inference slots kept separate so portal screen translations cannot
-/// starve staff document (`treatment_plan` PDF) or staff screen translations.
 static DOCUMENT_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 static SCREEN_STAFF_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 static SCREEN_PORTAL_SLOTS: OnceLock<Semaphore> = OnceLock::new();
@@ -186,7 +169,6 @@ fn check_rate_limit(key: &str, max_requests: usize, now: Instant) -> bool {
     true
 }
 
-/// The distinct texts worth sending, trimmed, in their first order.
 fn distinct_texts(texts: &[String]) -> Vec<String> {
     let mut seen = Vec::<String>::new();
     for text in texts {
@@ -215,8 +197,6 @@ fn remember(key: (String, String), value: Option<String>) {
     }
 }
 
-/// Drops cached screen translations after staff modifies the dynamic glossary
-/// so updated rules take effect immediately on the next request.
 pub(crate) fn invalidate_translation_cache() {
     if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
         cache.entries.clear();
@@ -224,10 +204,6 @@ pub(crate) fn invalidate_translation_cache() {
     }
 }
 
-/// One short staff-written text in the target language, for a document the
-/// server writes itself (the patient's programme of examinations). `None`
-/// when the service is off, the text already is in that language, is no
-/// label, or could not be translated: the caller keeps the original.
 pub(crate) async fn translate_short_text(
     state: &AppState,
     text: &str,
@@ -279,9 +255,6 @@ pub(crate) async fn translate_short_text(
     }
 }
 
-/// `POST /translations/texts`: every signed-in user, patients included. The
-/// answer lists each distinct text with its translation, or `null` when the
-/// text already is in the target language or could not be translated.
 async fn translate_texts(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -421,7 +394,6 @@ async fn translate_texts(
                     resolved.insert(item.source, value);
                 }
             }
-            // Rolling-upgrade fallback: older MT images only expose `/v1/translate`.
             Err(MachineTranslationError::UpstreamStatus(404)) => {
                 for text in uncached {
                     let key = (target.clone(), text.clone());

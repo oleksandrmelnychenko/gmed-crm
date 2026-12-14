@@ -1,20 +1,7 @@
-/**
- * Labels of the audit actions and audit entity types the server writes
- * (`audit::domain_event`, `auth_event`, `set_action`, SQL migrations), for
- * the activity log and the security page (QA 2026-10-11, E-14/E-06).
- *
- * The labels are merged into `uiText` as `activity_action_<code>` and
- * `activity_entity_<type>`; labels already defined in the other catalogs win.
- * A code that is missing here is shown humanised (`humanizeAuditCode`), never
- * as "unknown value".
- */
-
 type Pair = readonly [ru: string, de: string];
 
 const ACTIONS: Record<string, Pair> = {
-  // Sign-in, sessions, accounts
   login_totp_requested: ["Запрошен код второго фактора", "Zwei-Faktor-Code angefordert"],
-  // Release QA E F-3: two codes added after the catalog.
   totp_disable_failed: [
     "Не удалось отключить двухфакторный код",
     "Zwei-Faktor-Code konnte nicht entfernt werden",
@@ -69,7 +56,6 @@ const ACTIONS: Record<string, Pair> = {
   ],
   noop: ["Без изменений", "Keine Änderung"],
 
-  // Leads and the lead cabinet
   update_lead: ["Лид изменён", "Lead geändert"],
   promote_lead_to_console: ["Лид передан в работу", "Lead in die Bearbeitung übernommen"],
   resolve_failed_lead: ["Решение по неудачному лиду", "Entscheidung zum gescheiterten Lead"],
@@ -110,7 +96,6 @@ const ACTIONS: Record<string, Pair> = {
     "Подтверждение платежа с собственного счёта снято",
     "Bestätigung der Zahlung vom eigenen Konto zurückgenommen",
   ],
-  // German UI says "Portal" for the lead cabinet (QA E3-01), never "Kabinett".
   create_lead_portal_account: ["Создан вход в кабинет лида", "Zugang zum Lead-Portal angelegt"],
   disable_lead_portal_account: ["Вход в кабинет лида отключён", "Zugang zum Lead-Portal deaktiviert"],
   reset_lead_portal_password: ["Пароль кабинета лида сброшен", "Passwort des Lead-Portals zurückgesetzt"],
@@ -128,7 +113,6 @@ const ACTIONS: Record<string, Pair> = {
   set_lead_custody: ["Опека по лиду изменена", "Sorgerecht zum Lead geändert"],
   set_lead_step1_fill_mode: ["Выбрано, кто заполняет шаг 1", "Ausfüller von Schritt 1 festgelegt"],
   remove_lead_representative: ["Представитель удалён", "Vertreter entfernt"],
-  // QA 2026-11-10 (E F-7): these reached the Russian log as humanised English.
   update_lead_representative_details: ["Данные представителя изменены", "Angaben zum Vertreter geändert"],
   staff_upload_representative_identity: [
     "Документ представителя загружен сотрудником",
@@ -289,7 +273,6 @@ const ACTIONS: Record<string, Pair> = {
   payer_package_prepared: ["Пакет для плательщика подготовлен", "Paket für den Zahler vorbereitet"],
   payer_package_sent: ["Пакет плательщику отправлен", "Paket an den Zahler gesendet"],
 
-  // Risk assessment and sanctions (CEO / reviewers only)
   lead_risk_started: ["Оценка риска начата", "Risikobewertung gestartet"],
   lead_risk_raised: ["Уровень риска повышен", "Risikostufe erhöht"],
   lead_risk_trigger_withdrawn: ["Признак риска снят", "Risikomerkmal entfallen"],
@@ -317,7 +300,6 @@ const ACTIONS: Record<string, Pair> = {
     "Aufhebung der Ländersperre zurückgenommen",
   ],
 
-  // Patients, records, clinical data
   read_patient: ["Карта пациента открыта", "Patientenakte geöffnet"],
   view_patient: ["Карта пациента открыта", "Patientenakte geöffnet"],
   view_patient_recheck: ["Повторная проверка пациента открыта", "Nachprüfung des Patienten geöffnet"],
@@ -396,7 +378,6 @@ const ACTIONS: Record<string, Pair> = {
   confirm_bmp_carrier_import: ["План лекарств (BMP) подтверждён", "Medikationsplan (BMP) bestätigt"],
   clinical_document_import_abandoned: ["Импорт документа прекращён", "Dokumentimport abgebrochen"],
 
-  // Cases
   create_case: ["Кейс создан", "Fall angelegt"],
   update_case: ["Кейс изменён", "Fall geändert"],
   update_case_status: ["Статус кейса изменён", "Fallstatus geändert"],
@@ -407,7 +388,6 @@ const ACTIONS: Record<string, Pair> = {
   create_case_text_snippet: ["Текстовый шаблон создан", "Textbaustein angelegt"],
   update_case_text_snippet: ["Текстовый шаблон изменён", "Textbaustein geändert"],
 
-  // Appointments, interpreters, reminders
   create_appointment: ["Визит создан", "Termin angelegt"],
   update_appointment: ["Визит изменён", "Termin geändert"],
   delete_appointment: ["Визит удалён", "Termin gelöscht"],
@@ -465,7 +445,6 @@ const ACTIONS: Record<string, Pair> = {
     "Geplante medizinische Leistung verbraucht",
   ],
 
-  // Orders, contracts, quotes
   create_order: ["Заказ создан", "Auftrag angelegt"],
   update_order_status: ["Статус заказа изменён", "Auftragsstatus geändert"],
   update_phase: ["Фаза заказа изменена", "Auftragsphase geändert"],
@@ -548,7 +527,6 @@ const ACTIONS: Record<string, Pair> = {
   delete_agency_service_price_version: ["Версия цены услуги удалена", "Preisversion der Leistung gelöscht"],
   agency_service_price_versions: ["Версии цен услуги изменены", "Preisversionen der Leistung geändert"],
 
-  // Invoices, payments, finance
   create_invoice: ["Счёт создан", "Rechnung angelegt"],
   update_invoice_status: ["Статус счёта изменён", "Rechnungsstatus geändert"],
   create_patient_billing_invoice: ["Счёт пациенту создан", "Patientenrechnung angelegt"],
@@ -626,7 +604,6 @@ const ACTIONS: Record<string, Pair> = {
   "company_financial_account.transfer.reverse": ["Перевод между счетами сторнирован", "Umbuchung zwischen Finanzkonten storniert"],
   "accounting_entry.financial_account.assign": ["Проводка отнесена к финансовому счёту", "Buchung einem Finanzkonto zugeordnet"],
 
-  // Concierge, tasks, projects
   create_concierge_service: ["Консьерж-сервис создан", "Concierge-Service angelegt"],
   update_concierge_service: ["Консьерж-сервис изменён", "Concierge-Service geändert"],
   delete_concierge_service: ["Консьерж-сервис удалён", "Concierge-Service gelöscht"],
@@ -678,14 +655,12 @@ const ACTIONS: Record<string, Pair> = {
   restore_internal_note: ["Заметка восстановлена из архива", "Notiz aus dem Archiv wiederhergestellt"],
   reconcile_recommendation_lifecycle: ["Статусы рекомендаций согласованы", "Status der Empfehlungen abgeglichen"],
 
-  // Recommendations
   recommendation_created: ["Рекомендация создана", "Empfehlung angelegt"],
   recommendation_updated: ["Рекомендация изменена", "Empfehlung geändert"],
   recommendation_deleted: ["Рекомендация удалена", "Empfehlung gelöscht"],
   recommendation_patient_decision: ["Решение пациента по рекомендации", "Entscheidung des Patienten zur Empfehlung"],
   recommendation_appointment_requested: ["Пациент запросил приём по рекомендации", "Patient hat einen Termin zur Empfehlung angefragt"],
 
-  // Documents, translations, signatures, chat
   download_document: ["Документ скачан", "Dokument heruntergeladen"],
   identity_document_recognized: ["Скан документа распознан", "Ausweisscan gelesen"],
   upload_document: ["Документ загружен", "Dokument hochgeladen"],
@@ -720,7 +695,6 @@ const ACTIONS: Record<string, Pair> = {
   chat_message_converted_from_e2e: ["Сообщение чата переведено на шифрование сервера", "Chatnachricht auf Serververschlüsselung umgestellt"],
   chat_attachment_converted_from_e2e: ["Файл чата переведён на шифрование сервера", "Chatdatei auf Serververschlüsselung umgestellt"],
 
-  // Providers
   create_provider: ["Провайдер создан", "Anbieter angelegt"],
   update_provider: ["Провайдер изменён", "Anbieter geändert"],
   archive_provider: ["Провайдер перенесён в архив", "Anbieter archiviert"],
@@ -748,7 +722,6 @@ const ACTIONS: Record<string, Pair> = {
   create_provider_template: ["Шаблон провайдера создан", "Vorlage des Anbieters angelegt"],
   update_provider_template: ["Шаблон провайдера изменён", "Vorlage des Anbieters geändert"],
 
-  // DSGVO, incidents, SOP, personnel, GwG training
   privacy_request_decision_revised: ["Решение по запросу DSGVO пересмотрено", "Entscheidung zum Datenschutzantrag überarbeitet"],
   privacy_request_requeued: ["Запрос DSGVO возвращён в очередь", "Datenschutzantrag erneut eingereiht"],
   revoke_guardian_patient_access: [
@@ -770,7 +743,6 @@ const ACTIONS: Record<string, Pair> = {
 };
 
 const ENTITIES: Record<string, Pair> = {
-  // Provider catalogue rows (QA E3-01: "Provider service 1737…" in English).
   provider_doctor: ["Врач провайдера", "Arzt beim Anbieter"],
   provider_doctor_relationship: ["Связь врача с провайдером", "Arztzuordnung beim Anbieter"],
   provider_service: ["Услуга провайдера", "Leistung des Anbieters"],
@@ -826,22 +798,12 @@ const ENTITIES: Record<string, Pair> = {
   token_family: ["Сессия", "Sitzung"],
 };
 
-/**
- * Fields of a before/after audit row (`domain_diff_event`) the log names as
- * "field: old → new" (`activity_change_key_<field>`). So far the account
- * change: "Пользователь изменён" showed no changed field (QA 2026-11-10, E F-7).
- */
 const CHANGE_KEYS: Record<string, Pair> = {
   name: ["Имя", "Name"],
   email: ["Электронная почта", "E-Mail"],
   role: ["Роль", "Rolle"],
 };
 
-/**
- * Record statuses stored in audit contexts (`status`, `previous_status`,
- * `from`, …) that had no label yet: the log showed «Прежний статус: review»
- * (screens QA 2026-11-12, E F12). Becomes `activity_status_<code>`.
- */
 const CONTEXT_STATUSES: Record<string, Pair> = {
   planned: ["Запланировано", "Geplant"],
   requested: ["Запрошено", "Angefragt"],
@@ -854,12 +816,6 @@ const CONTEXT_STATUSES: Record<string, Pair> = {
   terminated: ["Расторгнут", "Gekündigt"],
 };
 
-/**
- * Codes stored under one context key, as `activity_context_<key>_<value>`
- * («Причина: terms_changed · Источник: order_service», DE «Quelle:
- * invoice_recipient» — screens QA 2026-11-12, E F12). Only the label; the
- * stored rows stay as they are.
- */
 const CONTEXT_VALUES: Record<string, Pair> = {
   category_arbeitsunfaehigkeit: ["Больничный лист", "Arbeitsunfähigkeitsbescheinigung"],
   category_arbeitsvertrag: ["Трудовой договор", "Arbeitsvertrag"],

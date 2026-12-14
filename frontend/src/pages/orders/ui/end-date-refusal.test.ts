@@ -9,7 +9,6 @@ describe("end date refusal", () => {
     expect(endDateRefusalText("minDate", "de")).toBe("Das Enddatum liegt vor dem Beginn");
     expect(endDateRefusalText("maxDate", "ru")).toBe("Приём длится не дольше 60 дней");
     expect(endDateRefusalText("maxDate", "de")).toBe("Ein Termin dauert höchstens 60 Tage");
-    // An unfinished or impossible date.
     expect(endDateRefusalText("invalidDate", "ru")).toBe("Дата окончания введена не полностью");
     expect(endDateRefusalText("invalidDate", "de")).toBe("Das Enddatum ist unvollständig");
   });

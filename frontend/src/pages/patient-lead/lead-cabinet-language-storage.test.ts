@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { readStoredLeadCabinetLang, storeLeadCabinetLang } from "./lead-cabinet-language";
 
-/** The cabinet language is remembered per login, never for the next person in the browser (QA 2026-10-25, G F-G5). */
 describe("the remembered cabinet language", () => {
   let store: Map<string, string>;
   beforeEach(() => {

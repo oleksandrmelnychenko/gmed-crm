@@ -18,11 +18,9 @@ export interface SharedCoreTranslations {
   topbar_realtime_disconnected: string;
   read_only_scope_title: string;
   read_only_scope_hint: string;
-  /** Shared file picker (`components/ui/file-picker.tsx`) instead of the browser's own texts. */
   file_picker_choose: string;
   file_picker_choose_multiple: string;
   file_picker_none: string;
-  /** `{count}` files chosen. */
   file_picker_count: string;
 }
 

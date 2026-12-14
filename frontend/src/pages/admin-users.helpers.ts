@@ -94,17 +94,6 @@ function isCeoManagedRole(role: string | null | undefined): boolean {
   return role === "ceo";
 }
 
-/**
- * Roles the signed-in administrator may assign. Only `users.manage_ceo`
- * (the CEO) may hand out the `ceo` role; the technical
- * admin sees every other staff role, the CEO Assistant included (owner
- * decision 2026-09-20, QA E-4 2026-11-30). The `patient` role is never offered:
- * portal accounts come only from the patient portal activation (server:
- * `reject_patient_role`).
- * A portal account (patient or lead) keeps its role: it never becomes a staff
- * account and a staff account never becomes a portal account (server:
- * `portal_role_change_forbidden`, QA E-30).
- */
 export function getAssignableAdminUserRoles(
   canManageCeo: boolean,
   currentRole?: string | null,
@@ -120,10 +109,6 @@ export type AdminUserActionTarget = {
   role: string;
   is_active: boolean;
   locked_until: string | null;
-  /**
-   * End of a running sign-in pause at one client address (too many wrong
-   * passwords there); `locked_until` stays empty for it.
-   */
   login_paused_until?: string | null;
   active_sessions?: number;
   totp_enrolled?: boolean;
@@ -131,17 +116,14 @@ export type AdminUserActionTarget = {
 
 export type AdminUserActionContext = {
   canManageCeo: boolean;
-  /** `users.manage` with `patients.edit` (the CEO): portal accounts of patients and leads. */
   canManagePortalAccounts?: boolean;
   currentUserId: string | null;
   now?: number;
 };
 
 export type AdminUserActions = {
-  /** The row may be changed at all (CEO rows are read-only for IT Admin). */
   canManage: boolean;
   isLocked: boolean;
-  /** Sign-ins from one address are paused; the account itself is not locked. */
   isLoginPaused: boolean;
   canEdit: boolean;
   canUnlock: boolean;
@@ -160,12 +142,6 @@ export function isAdminUserLocked(
   return Number.isFinite(lockedUntil) && lockedUntil > now;
 }
 
-/**
- * Whether sign-ins of the account are paused at some address right now: after
- * several wrong passwords the address that typed them is held for a while and
- * even the right password is refused there. The account row stays "active"
- * (`locked_until` empty), so the list has to say it and offer the unlock.
- */
 export function isAdminUserLoginPaused(
   user: Pick<AdminUserActionTarget, "login_paused_until">,
   now = Date.now(),
@@ -175,26 +151,11 @@ export function isAdminUserLoginPaused(
   return Number.isFinite(pausedUntil) && pausedUntil > now;
 }
 
-/**
- * Which actions the users table offers for a row. Mirrors the server: every
- * operation on a CEO account needs `users.manage_ceo`, nobody deactivates
- * themselves, and unlock / revoke / TOTP reset only make sense when there
- * is something to unlock, revoke or reset.
- */
-/**
- * Whether the signed-in administrator may act on an account of `targetRole`:
- * existing CEO accounts are changed only with
- * `users.manage_ceo`. The same rule covers the security actions of the
- * settings page (sign-out, pending login approval) — the server answers 403
- * otherwise.
- */
 export function canManageAdminAccount(
   targetRole: string,
   canManageCeo: boolean,
   canManagePortalAccounts = false,
 ) {
-  // Portal accounts of patients and leads are managed in the lead or patient
-  // record; the technical admin does not touch them (QA E-05).
   if (targetRole === "patient") return canManagePortalAccounts;
   return canManageCeo || !isCeoManagedRole(targetRole);
 }
@@ -215,8 +176,6 @@ export function getAdminUserActions(
     isLocked,
     isLoginPaused,
     canEdit: canManage,
-    // Any hold is lifted by the same unlock: the account-wide lock and the
-    // pause of one address, never on one's own account.
     canUnlock: canManage && (isLocked || isLoginPaused) && user.id !== context.currentUserId,
     canRevokeSessions: canManage && (user.active_sessions ?? 0) > 0,
     canResetTotp: canManage && user.totp_enrolled === true,
@@ -235,11 +194,6 @@ type AdminUserErrorMessages = {
   users_role_required?: string;
 };
 
-/**
- * Readable text for the server's guard responses: the last-CEO protection
- * (`409 last_ceo_protected`), the CEO-only rule (`403` on a CEO target) and
- * the self-deactivation refusal. Anything else keeps the server message.
- */
 export function describeAdminUserError(
   error: unknown,
   messages: AdminUserErrorMessages,
@@ -273,7 +227,6 @@ export function describeAdminUserError(
   if (message === "Cannot deactivate yourself") {
     return messages.users_cannot_deactivate_self;
   }
-  // The code since 2026-11-10; the bare English text from an older server.
   if (
     (details.code === "email_already_exists" || message === "Email already exists") &&
     messages.users_email_already_exists

@@ -1,19 +1,7 @@
-//! The rules for the data of an identity document (GwG § 12 (1) Nr. 1):
-//! one set for every place that stores them — staff's form in the wizard
-//! (patient and representatives), the cabinet and the payer's own link — and
-//! for the check before a GwG sheet is confirmed (owner 2026-10-22: "why are
-//! there no validators?").
-//!
-//! Old rows with values that break these rules still load; the rules apply
-//! when a value is saved and when the identification is confirmed.
-
 use chrono::NaiveDate;
 
 use crate::routes::lead_portal_intake::FieldError;
 
-/// What a complete document needs, in form order. The date of issue is
-/// optional: § 12 GwG names type, number and issuing authority; the
-/// validity tells whether the document can identify at all.
 pub(crate) const REQUIRED_FIELDS: [&str; 5] = [
     "id_document_type",
     "id_document_number",
@@ -22,10 +10,7 @@ pub(crate) const REQUIRED_FIELDS: [&str; 5] = [
     "id_valid_until",
 ];
 
-/// Letters and digits a document number needs at least (passports, ID cards
-/// and residence permits of the EU and its neighbours have 6 to 12).
 pub(crate) const NUMBER_MIN_ALPHANUMERICS: usize = 5;
-/// The longest number with its separators.
 pub(crate) const NUMBER_MAX_CHARS: usize = 30;
 
 fn error(code: &'static str, field: &'static str, message: &'static str) -> FieldError {
@@ -36,9 +21,6 @@ fn error(code: &'static str, field: &'static str, message: &'static str) -> Fiel
     }
 }
 
-/// A typed document number as stored: spaces collapsed, upper case. Only
-/// `A–Z`, digits, space, `-` and `<` (the machine readable zone); at least
-/// [`NUMBER_MIN_ALPHANUMERICS`] letters or digits. Empty is `None`.
 pub(crate) fn document_number(
     value: &str,
     field: &'static str,
@@ -78,14 +60,11 @@ pub(crate) fn document_number(
     Ok(Some(value))
 }
 
-/// Whether a stored number still follows [`document_number`].
 pub(crate) fn document_number_valid(value: &str) -> bool {
     document_number(value, "id_document_number")
         .is_ok_and(|number| number.as_deref() == Some(value))
 }
 
-/// The issuing country as an ISO 3166-1 alpha-2 code; a country name from
-/// another source ("Ukraine", "Deutschland") becomes its code.
 pub(crate) fn issuing_country(
     value: &str,
     field: &'static str,
@@ -105,10 +84,6 @@ pub(crate) fn issuing_country(
         })
 }
 
-/// The dates of one document: issued neither in the future, before 1900 nor
-/// before the holder's birth; valid until after the day of issue. An expired
-/// document passes here: it may be recorded (trigger T12) but never
-/// identifies (see [`problems`]).
 pub(crate) fn check_dates(
     issued_on: Option<NaiveDate>,
     valid_until: Option<NaiveDate>,
@@ -148,7 +123,6 @@ pub(crate) fn check_dates(
     Ok(())
 }
 
-/// The stored data of one document.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Document<'a> {
     pub kind: Option<&'a str>,
@@ -160,12 +134,6 @@ pub(crate) struct Document<'a> {
     pub unreadable: bool,
 }
 
-/// Why a document cannot identify its holder today, as keys in form order:
-/// the missing [`REQUIRED_FIELDS`], then `id_document_number_invalid`,
-/// `id_issuing_country_invalid`, `id_dates_invalid` and
-/// `id_document_expired` (valid until before today, Europe/Berlin). A scan
-/// marked unreadable is only `id_document_unreadable`: a new scan comes
-/// first. Empty when the document identifies.
 pub(crate) fn problems(
     document: &Document<'_>,
     birth: Option<NaiveDate>,
@@ -293,7 +261,6 @@ mod tests {
                 .code,
             "id_issued_on_too_early"
         );
-        // An expired document is recorded as it is.
         assert!(check_dates(Some(day(2010, 1, 1)), Some(day(2020, 1, 1)), birth, today).is_ok());
     }
 
@@ -310,7 +277,6 @@ mod tests {
             unreadable: false,
         };
         assert!(problems(&complete, None, today).is_empty());
-        // The last day of validity still counts.
         assert!(
             problems(
                 &Document {

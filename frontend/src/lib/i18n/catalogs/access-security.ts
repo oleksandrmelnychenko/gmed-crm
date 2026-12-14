@@ -1,8 +1,3 @@
-/**
- * Sign-in, mandatory second factor, portal accounts in the user
- * administration, CEO-only business settings and the redacted activity log
- * (full QA 2026-10-11: E-05, E-17/E-28, E-19, E-24, E-30, E-31, E-37, E-45).
- */
 export interface AccessSecurityTranslations {
   login_error_invalid_or_held: string;
   login_session_expired: string;

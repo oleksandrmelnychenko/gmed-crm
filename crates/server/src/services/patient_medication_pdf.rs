@@ -1,6 +1,3 @@
-//! Printable snapshot of the current prescriptions. This is not a BMP carrier
-//! generator: all recorded text, including Unicode and long instructions, is
-//! kept in the visible PDF without a lossy machine-readable representation.
 use printpdf::{
     Color, Mm, Op, PaintMode, PdfDocument, PdfFontHandle, PdfPage, Point, Pt, Rect, Rgb,
     WindingOrder,
@@ -48,7 +45,6 @@ const MEDICATION_DISCLAIMER_DE: &str = concat!(
 #[derive(Clone, Default)]
 pub struct MedicationPlanEntry {
     pub category: String,
-    /// Ingredient, trade name, strength, form/route, four doses, notes, reason.
     pub cells: [String; 10],
 }
 
@@ -116,9 +112,6 @@ impl<'a> Layout<'a> {
         units as f32 / face.units_per_em() as f32 * size * 25.4 / 72.0
     }
 
-    /// Preserve explicit line breaks and split even unbroken long tokens to fit
-    /// the actual embedded font. The general clinical wrapper is too wide for
-    /// dose cells and cannot safely be reused here.
     fn wrap(&self, value: &str, size: f32, width: f32, bold: bool) -> Vec<String> {
         let mut lines = Vec::new();
         for paragraph in value.trim().lines() {
@@ -475,7 +468,6 @@ impl<'a> Layout<'a> {
             if offset < total {
                 self.new_page();
                 self.section(section);
-                // Never leave a continued instruction detached from its entry.
                 let name: String = entry.cells[1].chars().take(80).collect();
                 let label = format!(
                     "{}: {name}",
@@ -579,8 +571,6 @@ pub fn build_medication_plan_pdf(context: &MedicationPlanContext) -> Result<Vec<
         table_top: 0.0,
     };
     layout.new_page();
-    // A malformed oversized patient/issuer label must fail rather than cause
-    // pagination to keep creating pages with no space for a single table line.
     if layout.table_top < BOTTOM + 14.0 + LINE_HEIGHT + PAD * 2.0 {
         return Err("Patient details exceed medication plan page capacity");
     }
@@ -702,7 +692,6 @@ mod tests {
                         index + 1
                     );
                 }
-                // A disclaimer-only final page intentionally has no repeated table header.
                 if !page.contains(disclaimer_title) {
                     assert!(page.contains(ctx.tx("Торговое название", "Handelsname")));
                     assert!(!page.contains(ctx.tx("Ед.", "Einheit")));

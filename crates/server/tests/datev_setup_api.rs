@@ -54,8 +54,6 @@ async fn request(
     )
 }
 
-// Exercise DATEV handlers against their real migration, independently of legacy
-// data-repair migrations. Global authentication is covered by auth suites/live QA.
 #[tokio::test]
 async fn datev_setup_authorization_validation_persistence_and_conflicts() {
     let database = support::isolated_schema_database()
@@ -95,7 +93,6 @@ async fn datev_setup_authorization_validation_persistence_and_conflicts() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(initial["profile"]["modules"].as_array().unwrap().len(), 6);
     assert_eq!(initial["accounting_writes_enabled"], false);
-    // Billing (datev.read) reads the profile but never saves it (QA E-39).
     for (method, expected) in [("GET", StatusCode::OK), ("PUT", StatusCode::FORBIDDEN)] {
         assert_eq!(
             request(

@@ -181,7 +181,6 @@ function useAppointmentConciergeSectionContent({
           nonMedicalProviders.some((provider) => provider.id === detail.provider_id)
             ? detail.provider_id
             : "",
-        // The appointment's concierge, or none – not the first concierge of the list.
         assignedConciergeId:
           detail.owner_role === "concierge" ? (detail.owner_user_id ?? "") : "",
         serviceKind: detail.category?.toLowerCase().includes("transfer")
@@ -333,8 +332,6 @@ function useAppointmentConciergeSectionContent({
             billing_notes: draft.billingNotes.trim() || null,
           }
         : {
-            // The concierge runs the service operationally; the server
-            // refuses taxonomy, provider, title and billing changes from it.
             status: draft.status,
             booking_reference: draft.bookingReference.trim() || null,
             vendor_name: draft.vendorName.trim() || null,
@@ -498,7 +495,6 @@ function useAppointmentConciergeSectionContent({
                     ) : null}
                     {!canManageConciergeBilling ? (
                       <Field label={t.services_category}>
-                        {/* Shown for orientation; the category is set by the coordinators. */}
                         <ProviderTaxonomyCascadeSelect
                           value={draft.taxonomyNodeId}
                           nodes={taxonomyNodes}
@@ -533,7 +529,6 @@ function useAppointmentConciergeSectionContent({
                         }
                         className={selectClassName}
                       >
-                        {/* Only the moves the server accepts; booked and confirmed come from the provider booking. */}
                         {conciergeServiceStatusOptions(service.status, canManageConciergeBilling, service.allowed_statuses).map(
                           (status) => (
                             <option key={status} value={status}>
@@ -673,7 +668,6 @@ function useAppointmentConciergeSectionContent({
                   </div>
                   <div className="flex flex-wrap justify-end gap-2">
                     <ConciergeKeepBookingAction service={service} lang={lang} onKept={() => onRefresh()} />
-                    {/* "Забронировано"/"Подтверждено" come from the partner booking, not from the status list. */}
                     <ConciergeProviderBookingAction
                       service={service}
                       lang={lang}

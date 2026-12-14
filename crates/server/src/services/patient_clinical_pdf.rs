@@ -1,5 +1,3 @@
-//! A printable clinical summary of saved patient records. Formatting only:
-//! no generated diagnoses, medication changes, or implied physician signature.
 use crate::pdf_text::{
     add_unicode_pdf_fonts, pdf_text_save_options, unicode_pdf_font_face, unicode_show_text_op,
 };
@@ -25,9 +23,7 @@ pub struct ClinicalReportContext {
     pub printed_on: String,
     pub printed_by: String,
     pub brand: PatientPdfBrand,
-    /// Stable section keys selected in the download dialog. `None` means all sections.
     pub included_sections: Option<Vec<String>>,
-    /// Catalogue names for a doctor's stored specialisation key.
     pub specialization_labels: SpecializationLabels,
 }
 
@@ -82,8 +78,6 @@ fn clean_note(text: &str) -> String {
         .trim()
         .to_owned()
 }
-/// The labels the anamnesis form pre-fills its blocks with
-/// (`NARRATIVE_FIELD_TEMPLATES` in `anamnese-section.tsx`).
 const ANAMNESIS_TEMPLATE_LABELS: &[&str] = &[
     "Vorerkrankungen",
     "Risikofaktoren",
@@ -107,10 +101,6 @@ fn is_template_label(line: &str) -> bool {
     })
 }
 
-/// An anamnesis block without the template labels nobody filled in. A label
-/// counts as filled when text follows it on its line or on the lines below
-/// (before the next template label). A block of unfilled labels only becomes
-/// empty and is left out of the summary (QA B-04, 2026-10-11).
 pub(crate) fn without_unfilled_template_labels(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut kept: Vec<&str> = Vec::new();
@@ -132,9 +122,6 @@ pub(crate) fn without_unfilled_template_labels(text: &str) -> String {
     kept.join("\n").trim().to_owned()
 }
 
-/// The checklist answers of a specialty anamnesis ("CVRF: ja", "- art.
-/// Hypertonie: nein (seit 2019)") are stored in German; a Russian summary
-/// prints "да"/"нет". Mirrors `localizeChecklistAnswerText` of the card.
 pub(crate) fn localize_checklist_answers(text: &str, russian: bool) -> String {
     if !russian {
         return text.to_owned();
@@ -220,11 +207,6 @@ fn code(context: &ClinicalReportContext, raw: &str) -> String {
     };
     context.tx(ru, de).to_owned()
 }
-/// The severity of an allergy in the document language: the fixed choices of
-/// the form (`mild`, `moderate`, `severe`, `life_threatening`) and the free
-/// texts older entries carry in German or Russian ("leicht", "средняя" …), so
-/// a German PDF never prints "Schweregrad: средняя" (QA 2026-10-12 B3-03).
-/// Any other text is printed as entered.
 fn allergy_category_label(context: &ClinicalReportContext, raw: &str) -> Option<&'static str> {
     let (ru, de) = match raw.trim().to_ascii_lowercase().as_str() {
         "medication" => ("Медикаменты", "Medikamente"),
@@ -271,9 +253,6 @@ fn fields(
     }
     lines
 }
-/// German order: salutation, title, name («Herr Dr. Thomas Platzer»). The
-/// salutation is usually stored at the start of the doctor's name, so a plain
-/// title + name gave «Dr. Herr Thomas Platzer» (owner 2026-12-10).
 fn doctor_name_with_title(title: &str, name: &str) -> String {
     fn salutation(token: &str) -> Option<&'static str> {
         ["Herr", "Frau"]
@@ -303,7 +282,6 @@ fn doctor_name_with_title(title: &str, name: &str) -> String {
 fn source(context: &ClinicalReportContext, row: &Value) -> Vec<String> {
     let mut result = Vec::new();
     let doctor = doctor_name_with_title(&value(row, "doctor_title"), &value(row, "doctor_name"));
-    // The stored key («innere_medizin») printed raw (owner 2026-12-10).
     let specialty = context
         .specialization_labels
         .label(&value(row, "doctor_fachbereich"), context.tx("ru", "de"));
@@ -644,9 +622,6 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
             });
         }
     }
-    // Every block belongs to the same anamnesis version: its source and
-    // "Anamnesedatum" are printed once above the blocks instead of under
-    // each one (QA B-04 found a block without it after a page break).
     let anamnesis_source = source(context, narrative);
     if !history.is_empty() && !anamnesis_source.is_empty() {
         history.insert(
@@ -753,8 +728,6 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
             });
         }
     }
-    // Without an assessment the section is left out like the other empty
-    // sections (procedures, examinations, recommendations, vitals).
     section(
         context,
         &mut sections,
@@ -815,9 +788,6 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                 context,
                 row,
                 &[
-                    // The owner renamed the field "ACT-Bedeutung" /
-                    // "ACT-значение" everywhere (commit 0809211e,
-                    // 2026-09-17); QA 2026-10-12 B3-04 restores it here.
                     ("wirkstoff", "ACT-значение", "ACT-Bedeutung"),
                     ("staerke", "Дозировка", "Stärke"),
                 ],
@@ -1243,9 +1213,6 @@ impl Layout<'_> {
         }
         Ok(())
     }
-    /// The height an entry needs on the current page before it starts: a
-    /// short entry stays on one page with its source lines; a long one
-    /// starts where its title and first lines still fit.
     fn entry_start_height(&self, entry: &Entry) -> f32 {
         let text_width = WIDTH - 6.0 - entry.indent;
         let title_height = if entry.title.is_empty() {
@@ -1273,9 +1240,6 @@ impl Layout<'_> {
     }
     fn section(&mut self, section: Section) -> Result<(), &'static str> {
         self.current_section.clear();
-        // The heading stays with its first entry: it never ends a page alone
-        // while its content starts on the next one as "(continued)" (QA
-        // 2026-10-12 B2-03).
         let first_entry = section
             .entries
             .first()
@@ -1410,10 +1374,6 @@ mod tests {
         );
     }
 
-    /// QA 2026-10-12 B2-03: a heading near the page bottom moves to the next
-    /// page with its first entry instead of ending the page alone while the
-    /// entry starts there as "(Fortsetzung)"; the ingredient reads
-    /// "ACT-Bedeutung" / "ACT-значение", the owner's term (QA B3-04).
     #[test]
     fn a_section_heading_stays_with_its_first_entry() {
         let context = example(false);
@@ -1429,7 +1389,6 @@ mod tests {
             ],
             ops: Vec::new(),
             pages: Vec::new(),
-            // Room for the heading, not for the heading and the entry.
             y: BOTTOM + 40.0,
             current_section: String::new(),
         };
@@ -1465,8 +1424,6 @@ mod tests {
         assert!(!russian.contains("Действующее вещество"), "{russian}");
     }
 
-    /// QA 2026-10-12 B3-03: the allergy severity is a fixed choice printed in
-    /// the document language; old free texts are translated when known.
     #[test]
     fn allergy_severity_prints_in_the_document_language() {
         let german = example(false);
@@ -1747,7 +1704,6 @@ mod tests {
             ),
             "Familienstand: verheiratet\nWohnsituation:\nmit Familie"
         );
-        // Labels of the clinic's own text are not template labels.
         assert_eq!(
             without_unfilled_template_labels("Beschwerden:\nThoraxschmerz seit 2 Tagen"),
             "Beschwerden:\nThoraxschmerz seit 2 Tagen"
@@ -1833,8 +1789,6 @@ mod tests {
             assert!(page.contains("contact@gmed-health.com"));
         }
         let text = pages.join("\n");
-        // Headers interrupt sentences at page breaks, so count individual
-        // words as well as the unbroken Unicode token after PDF extraction.
         for word in ["Довгий", "текст", "висновку", "без", "скорочень."]
         {
             assert_eq!(

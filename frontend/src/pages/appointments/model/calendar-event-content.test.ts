@@ -72,7 +72,6 @@ describe("renderStaticCalendarEventContent", () => {
     } as unknown as EventDisplayInfo;
     const list = renderStaticCalendarEventContent(listArg, {});
     expect(list.html.startsWith('<div class="fc-apt-event-list-row"><div class="fc-apt-event-list-time">10:00</div>')).toBe(true);
-    // The line below the title leaves the time out, the column shows it.
     expect(list.html).toContain('<div class="fc-apt-event-row-secondary">QA Patient</div>');
 
     const week = renderStaticCalendarEventContent(

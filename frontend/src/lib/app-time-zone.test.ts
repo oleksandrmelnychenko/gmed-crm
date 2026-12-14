@@ -28,11 +28,6 @@ import {
 } from "./app-time-zone";
 import { cachedDateTimeFormat } from "./intl-cache";
 
-// The suite runs in whatever zone the machine has (Europe/Kyiv on the dev
-// machine, UTC in CI). The instants below are chosen so that a helper reading
-// browser-local time fails in at least one of them: 21:30Z on 27 Sep is still
-// the 27th in Berlin but already the 28th in Kyiv; 22:30Z is the 28th in
-// Berlin but still the 27th in UTC.
 const BERLIN_27_KYIV_28 = new Date("2026-09-27T21:30:00Z");
 const BERLIN_28_UTC_27 = new Date("2026-09-27T22:30:00Z");
 
@@ -202,7 +197,6 @@ describe("app date display", () => {
     expect(formatAppDateTime(BERLIN_27_KYIV_28)).toBe("27.09.2026 23:30");
     expect(formatAppDateTime("2026-09-27T22:30:00Z")).toBe("28.09.2026 00:30");
     expect(formatAppDateTime("2026-01-15T07:05:00Z")).toBe("15.01.2026 08:05");
-    // A calendar date has no time.
     expect(formatAppDateTime("2026-09-28")).toBe("28.09.2026");
     expect(formatAppDateTime("nope")).toBe("");
     expect(formatAppTime("2026-09-27T22:30:00Z")).toBe("00:30");
@@ -210,11 +204,9 @@ describe("app date display", () => {
   });
 
   it("shows a date and time without an offset as Berlin wall-clock time", () => {
-    // Read as browser-local time these would be 08:00 in Kyiv and 11:00 in UTC.
     expect(formatAppDateTime("2026-09-28T09:00:00")).toBe("28.09.2026 09:00");
     expect(formatAppDateTime("2026-09-28T09:00")).toBe("28.09.2026 09:00");
     expect(formatAppTime("2026-12-01T09:05:30")).toBe("09:05");
-    // Just after midnight stays on its own day in any browser zone.
     expect(formatAppDate("2026-09-28T00:30:00")).toBe("28.09.2026");
     expect(formatAppDateTime("2026-02-30T09:00:00")).toBe("");
     expect(formatAppDateTime("2026-09-28T24:00:00")).toBe("");

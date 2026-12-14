@@ -11,11 +11,7 @@ type PageHeaderProps = {
   pageAction?: ReactNode;
 };
 
-// The top bar shows `#topbar-page-slot` from Tailwind `lg` up; below it the
-// in-page title is the visible one.
 const TOPBAR_TITLE_QUERY = "(min-width: 1024px)";
-// Room the top-bar copy needs besides its actions: a readable (truncated)
-// title, the gap and the copy's padding and border.
 const TOPBAR_MIN_TITLE_WIDTH = 120;
 const TOPBAR_COPY_CHROME_WIDTH = 34;
 
@@ -31,12 +27,6 @@ function topbarTitleQueryMatches() {
 
 export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
   const portal = useOptionalAuthUser()?.role === "patient";
-  // Lazy init covers client-side navigations (slot already in DOM); the
-  // layout effect covers the very first app render where the shell commits
-  // together with the page. One-time DOM sync for the portal target. It runs
-  // before paint: a passive effect let the in-page actions show for a frame
-  // on desktop and then hid them, so a click aimed at them could land on the
-  // copy that was about to disappear.
   const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(() =>
     typeof document === "undefined" ? null : document.getElementById("topbar-page-slot"),
   );
@@ -45,9 +35,6 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
     topbarTitleQueryMatches,
     () => false,
   );
-  // Whether the actions fit next to the title in the top bar. When they do
-  // not, they stay in the page (wrapping there) instead of being drawn over
-  // the bell and the language switch (QA 2026-10-11, patient dashboard).
   const [actionsFitTopbar, setActionsFitTopbar] = useState(true);
   const topbarActionsRef = useRef<HTMLDivElement>(null);
   const hasActions = Boolean(actions);
@@ -59,9 +46,6 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
   useLayoutEffect(() => {
     const actionsElement = topbarActionsRef.current;
     if (!topbarSlot || !hasActions || !actionsElement) return;
-    // The slot takes the bar's free width whatever it holds, and the hidden
-    // actions keep their natural width (`w-max`, out of flow): the check
-    // cannot flip its own result.
     const measure = () => {
       const needed = actionsElement.scrollWidth + (portal ? 0 : TOPBAR_MIN_TITLE_WIDTH + TOPBAR_COPY_CHROME_WIDTH);
       setActionsFitTopbar(needed <= topbarSlot.clientWidth);
@@ -74,15 +58,11 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
     return () => observer.disconnect();
   }, [hasActions, portal, topbarSlot]);
 
-  // Exactly one <h1> in the DOM: the copy the current viewport shows.
   const topbarOwnsHeading = !portal && Boolean(topbarSlot) && topbarTitleShown;
   const InPageTitle = topbarOwnsHeading ? "div" : "h1";
   const TopbarTitle = topbarOwnsHeading ? "h1" : "div";
   const actionsInTopbar = hasActions && actionsFitTopbar;
-  // A truncated title can still be read in full on hover (QA C-7).
   const titleText = typeof title === "string" || typeof title === "number" ? String(title) : undefined;
-  // The portal shows no page title: the menu names the page (owner 2026-11-28).
-  // The heading stays for screen readers and the browser's outline.
   const inPageActions = Boolean(actions) && !(portal && topbarTitleShown && topbarSlot && actionsInTopbar);
 
   return (
@@ -113,7 +93,6 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
               className={cn(
                 "relative flex h-9 w-fit max-w-full min-w-0 items-center",
                 !portal && "gap-3 rounded-lg border border-border/50 bg-muted/25 px-2.5",
-                // The hidden actions are only measured; they must not widen the bar.
                 hasActions && !actionsInTopbar && "overflow-hidden",
               )}
             >

@@ -34,7 +34,6 @@ describe("staff's payment route of a third-party payer (owner 2026-10-26)", () =
     expect(saved).toMatchObject({ payment_method: "bank_transfer", account_country: "AT", via_third_party: "no" });
     expect(paymentRouteDraft(null)).toMatchObject({ payment_method: "", via_third_party: "" });
     expect(paymentRoutePatch(saved, saved)).toEqual({});
-    // Whitespace as the server stores it is no change.
     expect(paymentRoutePatch({ ...saved, account_holder: "  Erika   Zahler " }, saved)).toEqual({});
     expect(paymentRoutePatch({ ...saved, bank_name: "Andere Bank", account_country: "de" }, saved)).toEqual({
       account_country: "DE",
@@ -72,10 +71,8 @@ describe("staff's payment route of a third-party payer (owner 2026-10-26)", () =
     expect(paymentRouteErrors({ ...saved, account_country: "Austria" }, ru)).toHaveProperty("account_country");
     expect(paymentRouteErrors({ ...saved, account_holder: "x".repeat(201) }, de).account_holder).toBe("Höchstens 200 Zeichen");
     expect(paymentRouteErrors({ ...saved, bank_name: "Bank\u0007" }, ru)).toHaveProperty("bank_name");
-    // The description may run over lines, up to 2000 characters.
     expect(paymentRouteErrors({ ...saved, via_third_party_details: "a\nb" }, ru)).toEqual({});
     expect(paymentRouteErrors({ ...saved, via_third_party_details: "x".repeat(2001) }, ru)).toHaveProperty("via_third_party_details");
-    // An older crypto answer is shown and kept while staff leave it alone.
     const crypto = paymentRouteDraft({ ...transfer, payment_method: "crypto" } as PayerDeclaration);
     expect(paymentRouteErrors(crypto, ru)).toEqual({});
     expect(paymentRoutePatch(crypto, crypto)).toEqual({});

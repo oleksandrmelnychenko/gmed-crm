@@ -10,7 +10,6 @@ export type DeliveryRowDraft = {
   id: string;
   serviceDate: string;
   quantity: string;
-  /** True while `GuardedDateInput` shows a typed date it refused (future / incomplete). */
   dateRefused: boolean;
 };
 
@@ -46,17 +45,14 @@ export type DeliveryPlanEvaluation = {
   valid: boolean;
 };
 
-/** Converts a quantity into integer 1/10,000 units so sums and comparisons stay exact. */
 export function toQuantityUnits(value: number): number {
   return Math.round(Number((value * QUANTITY_SCALE).toPrecision(15)));
 }
 
-/** Converts integer 1/10,000 units back to a finite number rounded to 4 decimals. */
 export function fromQuantityUnits(units: number): number {
   return units / QUANTITY_SCALE;
 }
 
-/** Parses a server/stored quantity (`"9.00"`, `9`, `"1,5"`) into a finite positive number. */
 export function parseStoredQuantity(value: unknown): number | null {
   if (typeof value === "number") {
     return Number.isFinite(value) && value > 0 ? fromQuantityUnits(toQuantityUnits(value)) : null;
@@ -66,12 +62,6 @@ export function parseStoredQuantity(value: unknown): number | null {
   return parsed.value !== null && parsed.value > 0 ? parsed.value : null;
 }
 
-/**
- * Own-service gross an over-delivery adds to the order's plan (QA T3-13): the
- * excess at the line's price, discount and VAT, per line like the order
- * header. 0 for a pass-through line (never counted against the contract) or
- * when price or VAT is not known.
- */
 export function excessOwnServicesGross(line: {
   excessQuantity: number;
   unitPrice: number | null;
@@ -86,7 +76,6 @@ export function excessOwnServicesGross(line: {
   return moneyLineAmounts(line.excessQuantity, line.unitPrice, vatRate, Math.min(discount, 100)).gross;
 }
 
-/** Parses a server/stored unit price into a finite non-negative number, or `null` when hidden/unset. */
 export function parseOptionalUnitPrice(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const normalized =
@@ -96,10 +85,6 @@ export function parseOptionalUnitPrice(value: unknown): number | null {
   return Number.isFinite(normalized) && normalized >= 0 ? normalized : null;
 }
 
-/**
- * Parses a typed delivery quantity (supports `.` or `,` decimal mark and German
- * thousands dots like `1.250,5`, up to 4 decimals) and names why it failed.
- */
 export function parseDeliveryQuantityInput(
   raw: string,
 ): { value: number | null; problem: DeliveryRowQuantityProblem | null } {
@@ -133,7 +118,6 @@ export function parseDeliveryQuantityInput(
   return { value: fromQuantityUnits(units), problem: null };
 }
 
-/** Formats a quantity for an editable text input without trailing zeros (`9`, `1,5`). */
 export function formatDeliveryQuantityInput(value: number): string {
   const rounded = fromQuantityUnits(toQuantityUnits(value));
   return rounded
@@ -142,13 +126,11 @@ export function formatDeliveryQuantityInput(value: number): string {
     .replace(".", ",");
 }
 
-/** Formats a quantity as a canonical dot-decimal API payload string (`"9"`, `"1.5"`). */
 export function formatDeliveryQuantityPayload(value: number): string {
   const rounded = fromQuantityUnits(toQuantityUnits(value));
   return rounded.toFixed(4).replace(/\.?0+$/u, "");
 }
 
-/** Formats a quantity for display in the UI locale (`9`, `1,5`, `1.250,25`). */
 export function formatDeliveryQuantityDisplay(value: number, lang: Lang): string {
   const rounded = fromQuantityUnits(toQuantityUnits(value));
   return new Intl.NumberFormat(lang === "de" ? "de-DE" : "ru-RU", {
@@ -157,11 +139,6 @@ export function formatDeliveryQuantityDisplay(value: number, lang: Lang): string
   }).format(rounded);
 }
 
-/**
- * Whether split / partial / excess delivery is permitted for a service line,
- * matching backend contract: `status === "planned"`, unbilled (`invoiced_quantity == 0`),
- * not part of a service group, and positive planned quantity.
- */
 export function canSplitLeistungDelivery(
   line:
     | {
@@ -180,7 +157,6 @@ export function canSplitLeistungDelivery(
   return parseStoredQuantity(line.quantity) !== null;
 }
 
-/** Initial 1-row state pre-filled with `(today, plannedQuantity)` for 1-click full delivery. */
 export function initialDeliveryRows(
   today: string,
   plannedQuantity: number,
@@ -196,11 +172,6 @@ export function initialDeliveryRows(
   ];
 }
 
-/**
- * Default quantity for a newly added date row: fills the remaining planned
- * quantity when partial, or leaves empty when the plan is already covered
- * (avoiding accidental over-delivery).
- */
 export function nextDeliveryRowQuantity(
   rows: readonly Pick<DeliveryRowDraft, "quantity">[],
   plannedQuantity: number,
@@ -214,7 +185,6 @@ export function nextDeliveryRowQuantity(
   return remainingUnits > 0 ? formatDeliveryQuantityInput(fromQuantityUnits(remainingUnits)) : "";
 }
 
-/** Validates all delivery rows against `today`, `plannedQuantity`, and backend numeric limits. */
 export function evaluateDeliveryPlan(
   rows: readonly DeliveryRowDraft[],
   options: {
@@ -289,7 +259,6 @@ export function evaluateDeliveryPlan(
   };
 }
 
-/** Builds the request body for `POST /orders/{id}/leistungen/{lid}/deliver` in split mode. */
 export function buildDeliverLeistungPayload(
   rows: readonly DeliveryRowDraft[],
   evaluation: DeliveryPlanEvaluation,

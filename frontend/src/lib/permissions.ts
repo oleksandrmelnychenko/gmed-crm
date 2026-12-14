@@ -1,13 +1,3 @@
-/**
- * Capabilities: the screen/button-level permission model shared with the
- * server (`crates/domain/src/access/capabilities.rs`).
- *
- * `GET /me` returns the signed-in user's capabilities; the table below is a
- * mirror of the server registry used when a caller only knows the role (route
- * rules evaluated in tests, sessions restored before `/me` answered). The test
- * `permissions.test.ts` pins it to `docs/backlog/02_rbac-capability-snapshot.md`.
- */
-
 import { useAuth } from "@/lib/auth";
 
 export type Capability = string;
@@ -190,7 +180,6 @@ const INTERPRETER: readonly KnownCapability[] = [
 const TEAMLEAD_INTERPRETER: readonly KnownCapability[] = [
   "patients.view",
   "patients.medical.view",
-  // Read-only interpreter part of an order (server projection).
   "orders.view",
   "documents.view",
   "documents.upload",
@@ -216,7 +205,6 @@ const TEAMLEAD_INTERPRETER: readonly KnownCapability[] = [
 const CONCIERGE: readonly KnownCapability[] = [
   "patients.view",
   "leads.view",
-  // Read-only service/logistics part of an order (server projection).
   "orders.view",
   "documents.view",
   "documents.upload",
@@ -294,7 +282,6 @@ const IT_ADMIN: readonly KnownCapability[] = [
   "incidents.manage",
 ];
 
-/** Mirror of `Role::capabilities()` on the server, by role code. */
 export const ROLE_CAPABILITIES: Readonly<Record<string, readonly KnownCapability[]>> = {
   ceo: ALL_CAPABILITIES,
   ceo_assistant: CEO_ASSISTANT,
@@ -313,10 +300,6 @@ export type CapabilityHolder = {
   capabilities?: readonly string[] | null;
 };
 
-/**
- * The capabilities to evaluate for a user: what `/me` reported, or the role
- * mirror when the session has no capability list yet.
- */
 export function capabilitiesFor(
   role: string,
   provided?: readonly string[] | null,
@@ -327,13 +310,8 @@ export function capabilitiesFor(
   return ROLE_CAPABILITIES[role] ?? [];
 }
 
-/**
- * Who a permission check is about: the signed-in user (with the `/me`
- * capability list) or a bare role code, which resolves through the mirror.
- */
 export type Actor = CapabilityHolder | string | null | undefined;
 
-/** The role code behind `actor` (for assignment hierarchies that stay role-based). */
 export function actorRole(actor: Actor): string | undefined {
   if (!actor) {
     return undefined;
@@ -351,21 +329,18 @@ function actorCapabilities(actor: Actor): readonly string[] {
   return capabilitiesFor(actor.role, actor.capabilities);
 }
 
-/** Whether `actor` holds `capability`. */
 export function hasCapability(actor: Actor, capability: Capability): boolean {
   return actorCapabilities(actor).includes(capability);
 }
 
-/** Whether `actor` holds at least one of `capabilities`. */
 export function hasAnyCapability(
   actor: Actor,
   capabilities: readonly Capability[],
 ): boolean {
-  const held = actorCapabilities(actor);
-  return capabilities.some((capability) => held.includes(capability));
+  const held = new Set(actorCapabilities(actor));
+  return capabilities.some((capability) => held.has(capability));
 }
 
-/** `true` when the signed-in user holds `capability`. */
 export function useCan(capability: Capability): boolean {
   const { user } = useAuth();
   return hasCapability(user, capability);

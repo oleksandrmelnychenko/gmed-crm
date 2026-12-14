@@ -7,9 +7,6 @@ import { ConsentCheckbox } from "./lead-request-parts";
 import { CabinetStaffModeContext } from "./lead-request-staff-mode";
 import { LEAD_CABINET_LANGS, leadRequestText } from "./lead-request-text";
 
-// Owner 2026-11-10: the consent to process health data is withdrawn in the cabinet also after
-// the request was sent, as its text promises — an action of its own, with what follows said first.
-
 const text = leadRequestText("ru");
 
 function request(consent: { given_at: string | null; withdrawn_at?: string | null }, sent: boolean): LeadRequest {
@@ -49,7 +46,6 @@ describe("withdrawing the health-data consent after the send", () => {
     expect(html).toContain('data-testid="consent-withdraw"');
     expect(html).toContain(text.healthConsentWithdraw);
     expect(html).toContain(text.healthConsentWithdrawHint);
-    // The box itself stays locked, and nothing sends the person to GMED for it.
     expect(html).toContain(' disabled=""');
     expect(html).not.toContain('data-testid="consent-after-send"');
   });
@@ -58,7 +54,6 @@ describe("withdrawing the health-data consent after the send", () => {
     const inquiry = render(request(given, true), INQUIRY_CONSENT, false);
     expect(inquiry).toContain('data-testid="consent-after-send"');
     expect(inquiry).not.toContain('data-testid="consent-withdraw"');
-    // Before the send the box itself withdraws.
     const open = render(request(given, false), HEALTH_CONSENT, true);
     expect(open).not.toContain('data-testid="consent-withdraw"');
     expect(open).not.toContain(' disabled=""');
@@ -71,7 +66,6 @@ describe("withdrawing the health-data consent after the send", () => {
     expect(html).toContain("10.11.2026");
     expect(html).not.toContain('data-testid="consent-withdraw"');
     expect(html).not.toContain(' disabled=""');
-    // Never given: nothing about a withdrawal.
     expect(render(request({ given_at: null }, true), HEALTH_CONSENT, true)).not.toContain('data-testid="consent-withdrawn"');
   });
 

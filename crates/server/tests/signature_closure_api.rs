@@ -1,7 +1,3 @@
-//! Owner decision 2026-09-28 (Q9): signature requests the provider cannot
-//! resolve are closed after an age cap, staff can abandon them with a reason,
-//! and `needs_review` can be resolved. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -193,7 +189,6 @@ async fn untrackable_requests_are_closed_after_the_age_cap_and_staff_is_notified
         ("error", Some("auto_expired"))
     );
     assert_eq!(reason.as_deref(), Some("provider_not_found"));
-    // Young unknown submissions and healthy pending requests stay active.
     assert_eq!(
         request_state(&ctx.pool, fresh_unknown).await.0,
         "submission_unknown"
@@ -250,7 +245,6 @@ async fn staff_can_abandon_an_untracked_request_with_a_reason() {
 
     let (status, _) = post_json(&ctx.app, &path, &ceo, json!({ "reason": "short" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    // Billing has no signature rights.
     let billing = bearer(seed_user(&ctx.pool, "billing").await, "billing");
     let (status, _) = post_json(
         &ctx.app,
@@ -286,7 +280,6 @@ async fn staff_can_abandon_an_untracked_request_with_a_reason() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // The document is free for a new request; a second abandon is refused.
     let (status, _) = post_json(
         &ctx.app,
         &path,
@@ -296,7 +289,6 @@ async fn staff_can_abandon_an_untracked_request_with_a_reason() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // A healthy pending request is withdrawn, not abandoned.
     let doc = seed_document(&ctx.pool, ctx.admin_id).await;
     let pending = seed_request(
         &ctx.pool,
@@ -382,7 +374,6 @@ async fn needs_review_is_resolved_by_accepting_or_rejecting() {
         ("error", Some("review_rejected"))
     );
 
-    // Resolved once only.
     let (status, _) = post_json(
         &ctx.app,
         &path(requests[1]),

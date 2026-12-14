@@ -107,8 +107,6 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 struct ListNotesQuery {
     q: Option<String>,
-    /// `true` lists the archived notes the reader may restore (own notes;
-    /// the CEO: every note) instead of the live ones.
     #[serde(default)]
     archived: Option<bool>,
 }
@@ -118,7 +116,6 @@ struct ListNotesQuery {
 struct CreateNoteRequest {
     title: String,
     body: Option<String>,
-    /// `private` (default), `role` or `staff`.
     #[serde(default)]
     visibility: Option<String>,
 }
@@ -129,22 +126,10 @@ struct UpdateNoteRequest {
     title: String,
     body: Option<String>,
     expected_updated_at: String,
-    /// Omitted keeps the current visibility; only the author (or the CEO)
-    /// changes it.
     #[serde(default)]
     visibility: Option<String>,
 }
 
-/// Who reads a note, chosen by its author (owner decision 2026-10-12, QA
-/// E-23): only the author, the author's role or all staff. The CEO reads
-/// every note.
-///
-/// The choice is always relative to the AUTHOR, whoever saves it (QA E3-02):
-/// `private` = the author alone, `role` = everyone holding the author's role
-/// (stored in `visible_role` when the note is shared that way), `staff` = all
-/// staff. When the CEO changes the visibility of someone else's note, `role`
-/// therefore opens it to the author's colleagues, never to the CEO's role,
-/// and `private` gives it back to the author alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NoteVisibility {
     Private,
@@ -171,15 +156,12 @@ impl NoteVisibility {
     }
 }
 
-/// The visibility of a stored note, as the read checks need it.
 struct NoteAccess {
     created_by: Uuid,
     visibility: NoteVisibility,
     visible_role: Option<String>,
 }
 
-/// SQL condition "the reader may see `note`" — binds: viewer id, viewer role
-/// code, full access.
 fn visible_note_condition(viewer: usize, role: usize, full: usize) -> String {
     format!(
         "(${full}::bool OR note.visibility = 'staff' OR note.created_by = ${viewer} \
@@ -197,8 +179,6 @@ fn can_read_note(auth: &AuthUser, note: &NoteAccess) -> bool {
         }
 }
 
-/// The author or the CEO: decides who reads a note, archives and restores
-/// it. Other readers may only edit the text and the files (QA E3-03).
 fn can_manage_note(auth: &AuthUser, created_by: Uuid) -> bool {
     auth.role.has_full_access() || created_by == auth.user_id
 }
@@ -207,9 +187,6 @@ fn can_change_visibility(auth: &AuthUser, note: &NoteAccess) -> bool {
     can_manage_note(auth, note.created_by)
 }
 
-/// The CEO Assistant reads every note it may see but writes none (owner
-/// rule: the assistant is read-only outside the task manager and the CEO's
-/// appointments, QA E3-03).
 fn can_write_notes(role: Role) -> bool {
     role != Role::CeoAssistant
 }
@@ -236,8 +213,6 @@ fn parse_visibility(
     }
 }
 
-/// The live note's visibility, or `None` when it does not exist, is
-/// archived or is hidden from the reader (answered like a missing note).
 async fn readable_note(
     state: &AppState,
     auth: &AuthUser,
@@ -284,8 +259,6 @@ async fn list_notes(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_lowercase);
-    // Hidden notes are filtered in SQL, so the search never finds them. The
-    // archive lists what the reader may restore: own notes, the CEO all.
     let archived = query.archived.unwrap_or(false);
     let (state_filter, order) = if archived {
         (
@@ -489,7 +462,6 @@ async fn update_note(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Note not found"),
         Err(response) => return response,
     };
-    // Only the author (or the CEO) decides who reads the note.
     let visibility = match requested_visibility {
         Some(value) if value != current.visibility => {
             if !can_change_visibility(&auth, &current) {
@@ -546,8 +518,6 @@ async fn update_note(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
         }
     };
-    // "My role" is the author's role; it stays as shared until the
-    // visibility changes again.
     let result = match sqlx::query(
         r#"UPDATE internal_notes
            SET title = '', body = NULL,
@@ -639,8 +609,6 @@ async fn archive_note(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Note not found"),
         Err(response) => return response,
     };
-    // A colleague who reads a shared note does not take it away from the
-    // others; only the author or the CEO archives it (QA E3-03).
     if !can_manage_note(&auth, current.created_by) {
         return err(StatusCode::FORBIDDEN, "note_archive_author_only");
     }
@@ -651,8 +619,6 @@ async fn archive_note(
     }
 }
 
-/// Brings an archived note back (QA E3-03): the author or the CEO; for
-/// everyone else an archived note does not exist.
 async fn restore_note(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -690,9 +656,6 @@ async fn restore_note(
     }
 }
 
-/// Archives (`archive = true`) or restores a note together with its audit
-/// row (`archive_internal_note` / `restore_internal_note`) in one
-/// transaction. `Ok(false)` when the note was not in the expected state.
 async fn set_note_archived(
     state: &AppState,
     auth: &AuthUser,

@@ -1,9 +1,3 @@
-/**
- * The GMED account a receipt of an outgoing invoice is booked on (QA
- * 2026-12-08 T5-02): billing may choose it; a cash receipt goes to a cash
- * box unless billing picks another account.
- */
-
 import { companyFinanceErrorCode } from "./errors";
 import type { CompanyFinancialAccount } from "./types";
 
@@ -12,7 +6,6 @@ type ReceiptAccount = Pick<
   "id" | "account_type" | "currency" | "is_default" | "is_active"
 >;
 
-/** Active accounts of the invoice currency, the default one first. */
 export function receiptAccounts<T extends ReceiptAccount>(
   accounts: readonly T[],
   currency: string | null | undefined,
@@ -23,11 +16,6 @@ export function receiptAccounts<T extends ReceiptAccount>(
     .sort((left, right) => Number(right.is_default) - Number(left.is_default));
 }
 
-/**
- * The account offered before billing picks one: for a cash receipt a cash
- * box (the default account when it is one), otherwise the default account.
- * Empty when no account is known: the server then books on the default.
- */
 export function suggestedReceiptAccountId(
   accounts: readonly ReceiptAccount[],
   currency: string | null | undefined,
@@ -41,12 +29,6 @@ export function suggestedReceiptAccountId(
   return offered[0]?.id ?? "";
 }
 
-/**
- * The payout method that goes with the GMED account it is paid from (QA
- * 2026-12-08 T5-31): a cash box pays in cash, a card account by card; a cash
- * method left over from a cash box becomes a bank transfer on any other
- * account. Any other method staff chose stays.
- */
 export function payoutMethodForAccount(
   accountType: CompanyFinancialAccount["account_type"] | undefined,
   currentMethod: string,
@@ -78,7 +60,6 @@ const RECEIPT_ACCOUNT_ERRORS: Record<string, Pair> = {
   ],
 };
 
-/** A refusal of the chosen account in the UI language; null for any other error. */
 export function localizeReceiptAccountError(error: unknown, lang: string): string | null {
   const message = (error instanceof Error ? error.message : companyFinanceErrorCode(error))
     .trim()

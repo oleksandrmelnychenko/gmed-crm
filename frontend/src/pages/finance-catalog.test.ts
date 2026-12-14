@@ -66,7 +66,6 @@ describe("taxProfileRemovable", () => {
     };
     const baseline = JSON.stringify(["Preis", "100", "EUR", "19", "t", "2026-01-01", ""]);
     const form = { ...opened, baseline };
-    // A refused delete leaves an error and the busy flag behind: no change.
     expect(priceVersionDirty({ ...form, error: "Единственную версию цены удалить нельзя.", busy: false })).toBe(false);
     expect(priceVersionDirty({ ...form, netPrice: "120" })).toBe(true);
     expect(priceVersionDirty(opened)).toBe(false);
@@ -434,10 +433,8 @@ describe("agency service system assignment helpers", () => {
     expect(agencyServiceSystemAssignmentValue("airport_transfer")).toBe("");
     expect(agencyServiceSystemAssignmentValue("")).toBe("");
 
-    // Switching custom service to interpreter_hours and back restores the custom key.
     expect(applyAgencyServiceSystemAssignment("airport_transfer", "interpreter_hours")).toBe("interpreter_hours");
     expect(applyAgencyServiceSystemAssignment("airport_transfer", "")).toBe("airport_transfer");
-    // Unbinding a system service clears it to "" so backend generates a custom key.
     expect(applyAgencyServiceSystemAssignment("interpreter_hours", "")).toBe("");
     expect(applyAgencyServiceSystemAssignment("", "treatment_organization")).toBe("treatment_organization");
   });

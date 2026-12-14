@@ -1,11 +1,3 @@
-//! The Mollie connection entered on the API connections page (owner
-//! 2026-11-28; every external key on `/admin/api-connections`, decision
-//! 2026-10-05). The key is stored encrypted with the server key registry,
-//! like the e-mail and Skribble connections, and never returned. Saving
-//! checks the key against Mollie first. "Disconnect" stores a disabled row:
-//! the pay buttons and the QR code disappear, and links already printed say
-//! that online payment is not available.
-
 use std::sync::{Arc, Mutex};
 
 use axum::{
@@ -27,10 +19,8 @@ use super::mollie_client::{MollieClient, MollieError, key_mode};
 use crate::mail::coded;
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
 
-/// (revision, mode, client) of the saved connection.
 pub type Cache = Mutex<Option<(Uuid, &'static str, Arc<MollieClient>)>>;
 
-/// Tag inside the encrypted credentials.
 const SERVICE: &str = "mollie-payments-api-v2";
 
 pub fn router() -> Router<AppState> {
@@ -48,14 +38,11 @@ struct StoredCredentials {
     api_key: SecretString,
 }
 
-/// The saved, enabled connection.
 pub struct Connected {
     pub mode: &'static str,
     pub client: Arc<MollieClient>,
 }
 
-/// The client of the saved connection; `None` when none is saved or it was
-/// disconnected.
 pub async fn current(state: &AppState) -> Result<Option<Connected>, &'static str> {
     let row = sqlx::query(
         "SELECT revision, enabled, mode, ciphertext, nonce, key_id
@@ -108,7 +95,6 @@ pub async fn current(state: &AppState) -> Result<Option<Connected>, &'static str
     Ok(Some(Connected { mode, client }))
 }
 
-/// Whether a saved connection is switched on (no decryption; for the PDF).
 pub async fn is_enabled_on(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT enabled FROM mollie_provider_connection WHERE singleton",
@@ -118,9 +104,6 @@ pub async fn is_enabled_on(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::
     .unwrap_or(false))
 }
 
-/// The production console: a Mollie test key is refused there and a test
-/// payment never becomes a receipt (review 2026-11-28). Conversely, non-PROD
-/// environments (DEV, local) take `test_` keys only.
 pub const PRODUCTION_CONSOLE_URL: &str = "https://console.gmed-health.com";
 
 pub fn is_production(state: &AppState) -> bool {
@@ -134,7 +117,6 @@ pub fn is_production(state: &AppState) -> bool {
 }
 
 fn require_admin(auth: &AuthUser) -> Result<(), Response> {
-    // The same roles as the API connections page (CEO, IT admin).
     auth.require_capability(Capability::AdminSignatures)
 }
 
@@ -166,12 +148,10 @@ async fn info(state: &AppState) -> Result<Value, Response> {
         "connected": connected,
         "mode": row.as_ref().filter(|_| connected).and_then(|row| row.get::<Option<String>, _>("mode")),
         "updated_at": row.as_ref().map(|row| row.get::<DateTime<Utc>, _>("updated_at").to_rfc3339()),
-        // Mollie calls the webhook and returns the payer here.
         "console_url": state.mail_config.console_url,
     }))
 }
 
-/// `GET /payments/mollie/connection`: what is set up, without the key.
 async fn status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -199,8 +179,6 @@ fn key_error(error: MollieError) -> Response {
     }
 }
 
-/// `POST /payments/mollie/connection`: checks the key with Mollie, then
-/// stores it.
 async fn save(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -288,8 +266,6 @@ async fn save(
     Ok(Json(info(&state).await?))
 }
 
-/// `POST /payments/mollie/connection/test`: the saved key still works; the
-/// payment methods enabled in Mollie.
 async fn check(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -315,7 +291,6 @@ async fn check(
     Ok(Json(body))
 }
 
-/// `POST /payments/mollie/connection/disconnect`: drops the key.
 async fn disconnect(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

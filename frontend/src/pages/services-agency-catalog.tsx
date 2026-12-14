@@ -35,11 +35,6 @@ const copy = {
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
-/**
- * GMED's own agency services and packages for the concierge, read-only and
- * without prices (owner decision 4 of 2026-11-12). The server strips every
- * amount from the answer; this view only lists what it gets.
- */
 export function AgencyCatalogReadOnly() {
   const { lang, t } = useLang();
   const text = copy[lang];

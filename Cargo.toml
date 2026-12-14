@@ -3,6 +3,13 @@ resolver = "3"
 members = [
     "crates/domain",
     "crates/shared",
+    "crates/sanctions-core",
+    "crates/identity-ocr",
+    "crates/einvoice",
+    "crates/billing-core",
+    "crates/medication-intel",
+    "crates/doc-engine",
+    "crates/ops-core",
     "crates/db",
     "crates/server",
     "crates/scan-agent",

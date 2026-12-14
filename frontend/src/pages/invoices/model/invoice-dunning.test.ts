@@ -28,7 +28,6 @@ describe("invoice dunning preflight", () => {
     expect(dunningCreditNotice("30.00", "30,00 €", "ru")).not.toContain("Guthaben");
     expect(dunningCreditNotice("0", "0,00 €", "de")).toBeNull();
     expect(dunningCreditNotice(undefined, "", "de")).toBeNull();
-    // The reminder still demands the invoice's own amount.
     expect(dunningBlockReason({ ...sent, reminder_amount: "2963.10" }, today)).toBeNull();
   });
   it("blocks drafts even if their due date has passed", () => {

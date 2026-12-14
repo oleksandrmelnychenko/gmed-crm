@@ -1,33 +1,3 @@
-//! Contract budget of an order (owner decision 2026-11-17).
-//!
-//! The order the client signed states a sum for GMED's own services. While
-//! staff keep adding services the order must not silently run over it: the
-//! order workspace, the service forms, the planning grid, the concierge form
-//! and the new-invoice dialog show the contract sum, what is planned and what
-//! is left. Nothing is ever blocked — the figures only warn.
-//!
-//! Only GMED's own services count (agency services, interpreter and
-//! organisation fees, concierge sale prices: every line that is not a
-//! pass-through). Provider, doctor and clinic costs re-billed at cost
-//! (`is_cost_passthrough`, receipts, external invoices) never do.
-//!
-//! The contract sum is built from what the client signed, oldest first:
-//!
-//! * the signed single order (`orders.client_signed_terms`, the order's whole
-//!   not-cancelled service list at the last client signature; it stays after a
-//!   staff change reset the signature, as the last version the client signed)
-//!   replaces everything signed before it;
-//! * an accepted quote (Kostenvoranschlag signed by the client, or accepted by
-//!   staff) signed later adds its lines by order line: a follow-up quote
-//!   covers only the services not invoiced yet, so the lines signed before
-//!   stay; a line it prices again takes the new price (a line already billed
-//!   in part keeps the larger amount, the quote prices only its rest);
-//! * approved order amendments (the agreed extra amount, `order_amendments`)
-//!   whose order line is not in a signed version add their own-service amount.
-//!
-//! Without a client signature and without an accepted quote the order has no
-//! contract sum.
-
 use std::collections::{BTreeMap, HashMap};
 
 use axum::{
@@ -53,7 +23,6 @@ pub(super) fn router() -> Router<AppState> {
     Router::new().route("/orders/{order_id}/budget", get(get_order_budget))
 }
 
-/// Net and gross of an amount of own services.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Amounts {
     pub net: Decimal,
@@ -74,27 +43,20 @@ impl Amounts {
     }
 }
 
-/// One own-service line of a signed version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignedLine {
-    /// The order line it names; `None` for a legacy quote line without one.
     pub order_line_id: Option<Uuid>,
     pub amounts: Amounts,
-    /// Wording and unit price, to find the line a legacy quote line without
-    /// an order line prices (`None` when unreadable).
     pub match_key: Option<String>,
 }
 
-/// What the client signed, in the order it was signed.
 #[derive(Debug, Clone)]
 pub(crate) enum SignedVersion {
-    /// The signed single order: the whole service list at that signature.
     Order {
         signed_at: Option<DateTime<Utc>>,
         document_id: Option<Uuid>,
         lines: Vec<SignedLine>,
     },
-    /// An accepted quote: the services it priced.
     Quote {
         quote_id: Uuid,
         quote_number: String,
@@ -111,36 +73,25 @@ impl SignedVersion {
     }
 }
 
-/// An approved amendment of the order amount.
 #[derive(Debug, Clone)]
 pub(crate) struct ApprovedAmendment {
-    /// The order line its approval created (if any and not cancelled).
     pub order_line_id: Option<Uuid>,
-    /// Own-service amount: of its order line, or of the approved delta.
     pub amounts: Amounts,
-    /// A pass-through amendment re-bills a cost and never counts.
     pub is_cost_passthrough: bool,
     pub decided_at: Option<DateTime<Utc>>,
 }
 
-/// The contract sum and the version it comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Contract {
     pub amounts: Amounts,
-    /// `order_signature` or `quote`: the latest signed version used.
     pub source: &'static str,
     pub signed_at: Option<DateTime<Utc>>,
     pub document_id: Option<Uuid>,
     pub quote_number: Option<String>,
-    /// Signed quotes overlaid on the basis.
     pub quotes: usize,
-    /// Approved amendments added on top.
     pub amendments: usize,
 }
 
-/// The contract sum of an order from its signed versions and approved
-/// amendments (see the module docs). `partly_billed` names order lines that
-/// an invoice already billed (a later quote prices only their rest).
 pub(crate) fn contract_sum(
     mut versions: Vec<SignedVersion>,
     amendments: &[ApprovedAmendment],
@@ -149,8 +100,6 @@ pub(crate) fn contract_sum(
     if versions.is_empty() {
         return None;
     }
-    // Oldest first; an unknown time sorts first. At the same instant the
-    // order signature comes first and the quote is laid over it.
     versions.sort_by_key(|version| {
         (
             version.signed_at(),
@@ -158,8 +107,6 @@ pub(crate) fn contract_sum(
         )
     });
     let mut lines: BTreeMap<String, Amounts> = BTreeMap::new();
-    // Match key of every counted line, for legacy quote lines without an
-    // order line (QA verify2 D-F1).
     let mut match_keys: BTreeMap<String, String> = BTreeMap::new();
     let mut source = "order_signature";
     let mut signed_at = None;
@@ -200,11 +147,6 @@ pub(crate) fn contract_sum(
                 signed_at: at,
                 lines: signed,
             } => {
-                // A quote line without an order line (legacy/seed quotes)
-                // prices the counted line of the same wording and unit price,
-                // each at most once. When one of them matches none, the
-                // quote replaces what was signed before instead of adding to
-                // it: the contract is never counted twice (QA verify2 D-F1).
                 let mut taken: Vec<String> = Vec::new();
                 let mut unlinked: Vec<Option<String>> = Vec::new();
                 for line in signed.iter().filter(|line| line.order_line_id.is_none()) {
@@ -272,11 +214,8 @@ pub(crate) fn contract_sum(
             continue;
         }
         match amendment.order_line_id {
-            // Signed with its line already.
             Some(id) if lines.contains_key(&id.to_string()) => continue,
             Some(_) => {}
-            // A legacy amendment without a line: counted when decided after
-            // the first signature (before it, the signed total had it).
             None => {
                 let after_signature = match (amendment.decided_at, first_signed_at) {
                     (Some(decided), Some(signed)) => decided > signed,
@@ -304,8 +243,6 @@ pub(crate) fn contract_sum(
     })
 }
 
-/// One billable, non-cancelled order service line considered for the planned
-/// own-services sum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OrderBudgetServiceLine {
     pub is_basket_item: bool,
@@ -313,15 +250,6 @@ pub(crate) struct OrderBudgetServiceLine {
     pub amounts: Amounts,
 }
 
-/// Sums the planned own-service amounts of an order.
-///
-/// Basket items (`basket_added_at IS NOT NULL`) are delivered billing actuals,
-/// not part of the planned estimate (`order_service_total_gross`,
-/// `contracts.rs`). Whenever the order has at least one non-cancelled
-/// patient-billable planned service, basket items are excluded so recording
-/// actuals in the basket never double-counts against the estimate. Orders
-/// holding nothing but basket items keep summing them so their planned total
-/// matches the basket-backed quote.
 pub(crate) fn planned_own_service_amounts(
     lines: &[OrderBudgetServiceLine],
     has_planned_billable: bool,
@@ -336,9 +264,6 @@ pub(crate) fn planned_own_service_amounts(
     total
 }
 
-/// Visits that will add a treatment-organisation line when completed: the
-/// pending medical visits beyond the units the order's lines still have.
-/// Returns (visits not covered, units still free after the pending visits).
 pub(crate) fn visit_coverage(
     organisation_units: Decimal,
     completed_visits: i64,
@@ -353,9 +278,6 @@ pub(crate) fn visit_coverage(
     ((pending - unconsumed).max(0), (unconsumed - pending).max(0))
 }
 
-/// Own-service amounts of a stored line (`quantity`, `unit_price`,
-/// `vat_rate`, `is_cost_passthrough`, optional `line_net` / `line_gross`);
-/// `None` for a pass-through or unreadable line.
 fn own_line_amounts(item: &Value) -> Option<Amounts> {
     if crate::money::json_line_pass_through(&item) {
         return None;
@@ -387,7 +309,6 @@ fn line_id(item: &Value, key: &str) -> Option<Uuid> {
         .and_then(|value| value.parse::<Uuid>().ok())
 }
 
-/// Wording (case and spacing ignored) and unit price of a stored line.
 fn line_match_key(item: &Value) -> Option<String> {
     let description = item
         .get("description")
@@ -429,9 +350,6 @@ fn money_value(value: Decimal) -> String {
     money::money_string(value)
 }
 
-/// Sums per-line net and gross of concierge services using the same rounding
-/// model as `invoices/concierge_lines.rs` (VAT rounded per line, not on the
-/// aggregate net).
 fn concierge_planned_amounts(lines: &[(Decimal, Decimal)], vat_rate: Decimal) -> Amounts {
     let mut total = Amounts::default();
     for &(quantity, unit_price) in lines {
@@ -454,7 +372,6 @@ fn fail(error: sqlx::Error, order_id: Uuid, what: &str) -> axum::response::Respo
     )
 }
 
-/// `GET /orders/{order_id}/budget`
 async fn get_order_budget(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -463,11 +380,6 @@ async fn get_order_budget(
     if let Err(response) = auth.require_capability(Capability::OrdersView) {
         return response;
     }
-    // Order sums belong to the full order view. The concierge, who reads
-    // only the service part of the order, gets the totals for the concierge
-    // service form (owner decision 2026-11-17): contract sum, planned,
-    // remaining and over-by — no line prices, invoiced amounts or contract
-    // details. The interpreter team lead stays out.
     let totals_only = auth.role == Role::Concierge;
     if !totals_only && let Err(response) = super::require_full_order_read(&auth) {
         return response;
@@ -510,7 +422,6 @@ async fn get_order_budget(
         .unwrap_or_default()
     {
         let lines = own_lines(terms.get("lines").unwrap_or(&Value::Null), "id");
-        // A snapshot without readable lines is no contract sum.
         let has_lines = terms
             .get("lines")
             .and_then(Value::as_array)
@@ -528,8 +439,6 @@ async fn get_order_budget(
         }
     }
 
-    // Accepted quotes, also those a later quote closed after acceptance (their
-    // accepted version is kept in `quote_versions`).
     let quotes = match sqlx::query(
         r#"SELECT q.id, q.quote_number,
                   COALESCE(accepted.line_items, q.line_items) AS line_items,
@@ -565,7 +474,6 @@ async fn get_order_budget(
         });
     }
 
-    // The order lines: the plan, and which are billed already.
     let services = match sqlx::query(
         r#"SELECT service.id, service.status, service.is_cost_passthrough,
                   service.patient_billable,
@@ -619,8 +527,6 @@ async fn get_order_budget(
         if row.try_get::<bool, _>("billed").unwrap_or(false) {
             billed_lines.insert(id);
         }
-        // «Erfasst, nicht berechnen»: work done, nothing owed — no part of
-        // the money the budget compares with the contract sum.
         let billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
         if !cancelled && billable && !basket_item {
             has_planned_billable = true;
@@ -702,10 +608,6 @@ async fn get_order_budget(
         })
         .collect::<Vec<_>>();
 
-    // Concierge services at their sale price, VAT of GMED's default tax
-    // profile per line like their invoice lines (`invoices/concierge_lines.rs`).
-    // Services billed via a linked supplier receipt at cost are excluded
-    // (one billing path per concierge cost, QA D-02).
     let concierge_vat_rate = match sqlx::query_scalar::<_, Decimal>(
         r#"SELECT vat_rate FROM tax_profiles
            WHERE is_default AND is_active
@@ -757,8 +659,6 @@ async fn get_order_budget(
     };
     let concierge_amounts = concierge_planned_amounts(&concierge_rows, concierge_vat_rate);
 
-    // Medical visits add a treatment-organisation line when completed, unless
-    // a line of the order already has a unit for them (`appointments.rs`).
     let visits = match sqlx::query(
         r#"SELECT
                (SELECT COALESCE(SUM(line.quantity), 0)
@@ -858,7 +758,6 @@ async fn get_order_budget(
         visits.try_get("completed").unwrap_or(0),
         visits.try_get("pending").unwrap_or(0),
     );
-    // Part of the plan (see below).
     let mut planned_visits = Amounts::default();
     if let Some(fee) = visit_fee {
         planned_visits = Amounts {
@@ -867,9 +766,6 @@ async fn get_order_budget(
         };
     }
 
-    // Own services billed by issued invoices (advances are payments on
-    // account; pass-through and re-billed lines are costs), less line-level
-    // credit notes where present and any remaining legacy credit notes pro rata.
     let settled = match sqlx::query(
         r#"WITH line_credits AS (
                SELECT transaction.invoice_id,
@@ -1027,11 +923,6 @@ async fn get_order_budget(
     let contract = contract_sum(versions, &amendments, &|id| billed_lines.contains(&id));
     let mut planned = planned_services;
     planned.add(concierge_amounts);
-    // Pending medical visits beyond the order's treatment-organisation units
-    // count with the fee their completion adds (`appointments.rs`), the same
-    // way the planning grid projects them before they are created: creating
-    // the visits never takes the amount back out (QA 2026-11-30 D-4). A
-    // completed visit's own line then replaces its estimate.
     planned.add(planned_visits);
     let amounts_of = |row: &sqlx::postgres::PgRow| Amounts {
         net: row.try_get::<Decimal, _>("net").unwrap_or(Decimal::ZERO),
@@ -1041,10 +932,6 @@ async fn get_order_budget(
         .iter()
         .filter_map(|row| Some((row.try_get::<Uuid, _>("id").ok()?, amounts_of(row))))
         .collect::<Vec<_>>();
-    // Paid advance money the issued settlement invoices take (the release of
-    // a final sets it off, an interim waits for it): billed once, not as the
-    // advance and again as the invoice it covers. An advance covers own
-    // services first (owner 2026-11-14).
     let settled_ids = settled.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     let advance_shares = match crate::routes::invoices::advance_application::advance_credit_shares(
         &state.db,
@@ -1098,18 +985,10 @@ async fn get_order_budget(
             concierge_vat_rate,
         },
     );
-    // The part of the invoiced figure that is advance money no issued invoice
-    // takes yet: the next settlement invoice uses it up before it adds to the
-    // figure (the new-invoice dialog projects with it).
     payload["invoiced_own_services_advance_gross"] = json!(money_value(open_advance.gross));
     Json(payload).into_response()
 }
 
-/// Own services billed so far, and the part of that figure that is paid
-/// advance money no issued settlement invoice takes yet. `covered_gross` is
-/// the advance money the issued invoices take for their own services: it is
-/// counted with those invoices, not a second time as the advance (owner
-/// 2026-11-28: «Превышение» beside every paid advance and its interim).
 pub(crate) fn invoiced_with_advances(
     settled: Amounts,
     advance: Amounts,
@@ -1131,7 +1010,6 @@ pub(crate) fn invoiced_with_advances(
     (invoiced, open_advance)
 }
 
-/// How the planned own-service amount is made up.
 pub(crate) struct BudgetParts {
     pub services: Amounts,
     pub concierge: Amounts,
@@ -1150,10 +1028,6 @@ pub(crate) fn budget_payload(
     invoiced: Amounts,
     parts: BudgetParts,
 ) -> Value {
-    // Each invoice rounds the VAT of its own lines (owner rule), so a line
-    // split over invoices may pass the contract gross by cents while the nets
-    // agree: the comparison follows the nets, a gross below the contract only
-    // by that rounding is no overrun (QA3 A S3-4 / D S3-1).
     let remaining = contract.map(|contract| {
         let net = contract.amounts.net - planned.net;
         let gross = contract.amounts.gross - planned.gross;
@@ -1200,7 +1074,6 @@ pub(crate) fn budget_payload(
             "pending_visits_fee_gross": money_value(parts.visits.gross),
             "pending_visits_uncovered": parts.uncovered_visits,
         },
-        // For projections of an action before it is saved.
         "free_visit_units": parts.free_visit_units,
         "visit_fee_net": parts.visit_fee.map(|fee| money_value(fee.net)),
         "visit_fee_gross": parts.visit_fee.map(|fee| money_value(fee.gross)),
@@ -1208,10 +1081,6 @@ pub(crate) fn budget_payload(
     })
 }
 
-/// The fields the concierge reads: an allowlist built on its own, so a field
-/// added to [`budget_payload`] never reaches the concierge by accident. The
-/// VAT rate of concierge sale prices lets the form project the service being
-/// entered; it is a tax rate, not a price.
 pub(crate) fn totals_payload(
     order_id: Uuid,
     currency: &str,
@@ -1242,7 +1111,6 @@ pub(crate) fn totals_payload(
     Value::Object(totals)
 }
 
-/// What [`totals_payload`] returns.
 pub(crate) const TOTALS_FIELDS: [&str; 11] = [
     "order_id",
     "currency",
@@ -1267,12 +1135,10 @@ mod tests {
             net: Decimal::from(net),
             gross: Decimal::from(gross),
         };
-        // No settlement invoice yet: the paid advance is what was billed.
         assert_eq!(
             invoiced_with_advances(Amounts::default(), amounts(1000, 1190), Decimal::ZERO),
             (amounts(1000, 1190), amounts(1000, 1190))
         );
-        // An interim over the whole advance: the advance is inside it.
         assert_eq!(
             invoiced_with_advances(
                 amounts(3000, 3570),
@@ -1281,12 +1147,10 @@ mod tests {
             ),
             (amounts(3000, 3570), Amounts::default())
         );
-        // A smaller interim takes a part; the rest of the advance still counts.
         assert_eq!(
             invoiced_with_advances(amounts(500, 595), amounts(1000, 1190), Decimal::from(595)),
             (amounts(1000, 1190), amounts(500, 595))
         );
-        // Never below the issued invoices, whatever the cover says.
         assert_eq!(
             invoiced_with_advances(amounts(500, 595), amounts(100, 119), Decimal::from(595)),
             (amounts(500, 595), Amounts::default())
@@ -1320,8 +1184,6 @@ mod tests {
         }
     }
 
-    /// QA verify2 D-F1: a client-signature snapshot older than an accepted
-    /// legacy quote whose lines name no order line counts the contract once.
     #[test]
     fn legacy_quote_lines_price_the_signed_line_of_the_same_wording() {
         let a = Uuid::new_v4();
@@ -1345,7 +1207,6 @@ mod tests {
         .unwrap();
         assert_eq!(contract.amounts, amounts(1000, 1000));
 
-        // A line it cannot match: the quote replaces, never adds.
         let contract = contract_sum(
             vec![
                 SignedVersion::Order {
@@ -1372,7 +1233,6 @@ mod tests {
         .unwrap();
         assert_eq!(contract.amounts, amounts(2200, 2200));
 
-        // Two equal lines are matched one to one.
         let contract = contract_sum(
             vec![
                 SignedVersion::Order {
@@ -1399,7 +1259,6 @@ mod tests {
         .unwrap();
         assert_eq!(contract.amounts, amounts(200, 200));
 
-        // An unlinked quote with nothing signed before still counts.
         let contract = contract_sum(
             vec![SignedVersion::Quote {
                 quote_id: Uuid::new_v4(),
@@ -1554,14 +1413,12 @@ mod tests {
                     is_cost_passthrough: true,
                     decided_at: at(5),
                 },
-                // Legacy amendment without a line, decided before signing.
                 ApprovedAmendment {
                     order_line_id: None,
                     amounts: amounts(50, 50),
                     is_cost_passthrough: false,
                     decided_at: at(-10),
                 },
-                // ... and one decided after.
                 ApprovedAmendment {
                     order_line_id: None,
                     amounts: amounts(60, 60),
@@ -1578,9 +1435,7 @@ mod tests {
 
     #[test]
     fn visit_coverage_counts_pending_visits_beyond_free_units() {
-        // 3 units, 1 visit done, 4 pending: 2 units free, 2 visits uncovered.
         assert_eq!(visit_coverage(Decimal::from(3), 1, 4), (2, 0));
-        // 5 units, 1 done, 2 pending: 2 still free afterwards.
         assert_eq!(visit_coverage(Decimal::from(5), 1, 2), (0, 2));
         assert_eq!(visit_coverage(Decimal::ZERO, 3, 0), (0, 0));
     }
@@ -1640,9 +1495,6 @@ mod tests {
 
     #[test]
     fn concierge_planned_amounts_rounds_vat_per_line() {
-        // Two 0.5h services at 95 EUR with 19% VAT:
-        // Each line: net 47.50, VAT round(9.025) = 9.03, gross 56.53.
-        // Per-line sum: net 95.00, gross 113.06 (aggregate VAT would give 113.05).
         let total = concierge_planned_amounts(
             &[
                 (Decimal::new(5, 1), Decimal::from(95)),
@@ -1667,9 +1519,6 @@ mod tests {
                     },
                 }
             };
-        // Exact A-20261117-0012 scenario: 3 planned own services (285.60 +
-        // 428.40 + 238.00 = 952.00) alongside 2 basket actuals (428.40 +
-        // 238.00 = 666.40) and a pass-through line.
         let lines = vec![
             entry(false, false, 240, 28560),
             entry(false, false, 360, 42840),

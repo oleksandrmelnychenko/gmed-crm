@@ -10,14 +10,11 @@ import type { Leistung } from "./types";
 
 type Bilingual = (ru: string, de: string) => string;
 
-/** Server bounds for `POST /orders/{id}/leistungen/{id}/cancel` (trimmed reason). */
 export const LEISTUNG_CANCEL_REASON_MIN = 3;
 export const LEISTUNG_CANCEL_REASON_MAX = 1000;
 
-// Transport failures already carry a localized message from the API client.
 const LOCALIZED_TRANSPORT_CODES = new Set(["aborted", "network", "timeout", "rate_limited"]);
 
-/** Counts characters like the server does: Unicode scalars of the trimmed text. */
 export function leistungCancelReasonLength(reason: string) {
   return Array.from(reason.trim()).length;
 }
@@ -27,12 +24,6 @@ export function isValidLeistungCancelReason(reason: string) {
   return length >= LEISTUNG_CANCEL_REASON_MIN && length <= LEISTUNG_CANCEL_REASON_MAX;
 }
 
-/**
- * Any line that is not cancelled yet can be cancelled by `orders.edit` or
- * `invoices.finance` (decision 2026-09-29). The dialog asks the server what
- * that does: an invoiced line gets a credit note (CEO / billing only), a line
- * on a draft invoice waits until the draft is cancelled.
- */
 export function canCancelLeistung(
   leistung: Pick<Leistung, "status">,
   canCancelOrderServices: boolean,
@@ -50,7 +41,6 @@ export function leistungCancelReasonHint(tx: Bilingual) {
   );
 }
 
-/** A refusal the billing-reversal texts explain (draft invoice, …). */
 function billingReversalErrorMessageIfKnown(error: ApiRequestError, tx: Bilingual) {
   const code = typeof error.body?.code === "string" ? error.body.code : "";
   if (code === "order_service_cancel_requires_credit_note") {
@@ -62,10 +52,6 @@ function billingReversalErrorMessageIfKnown(error: ApiRequestError, tx: Bilingua
   return billingReversalBlockedMessage({ blocked_reason: code as BillingReversalBlockedReason }, tx);
 }
 
-/**
- * A 409 (line changed, e.g. already cancelled) or 404 (line gone) means the page shows a
- * stale line; the caller reloads the order so the real status appears.
- */
 export function isStaleLeistungCancelError(error: unknown) {
   return error instanceof ApiRequestError && (error.status === 409 || error.status === 404);
 }
@@ -131,7 +117,6 @@ export type LeistungCancellationNote = {
   reason: string | null;
 };
 
-/** When and why a cancelled line was cancelled; `null` for any other status. */
 export function leistungCancellationNote(
   leistung: Pick<Leistung, "status" | "cancelled_at" | "cancellation_reason">,
 ): LeistungCancellationNote | null {

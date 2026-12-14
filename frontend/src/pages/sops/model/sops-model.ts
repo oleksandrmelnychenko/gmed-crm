@@ -28,7 +28,6 @@ export function roleCanReview(actor?: Actor) {
   return hasCapability(actor, "sops.review");
 }
 
-/** "DD.MM.YYYY HH:mm" Berlin time in every language. */
 export function formatDate(value: string | null | undefined, translations: Translations) {
   if (!value) return translations.sops_date_not_set;
   return formatAppDateTime(value) || value;

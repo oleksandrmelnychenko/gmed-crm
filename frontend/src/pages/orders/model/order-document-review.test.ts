@@ -39,7 +39,6 @@ describe("patient document check status", () => {
     expect(statuses(cardReadiness(), [])).toEqual({
       compliance_ready: "missing", confidentiality_release_ready: "missing", identity_ready: "missing", document_pack_ready: "missing",
     });
-    // A passport file that still waits for verification does not count as checked.
     const waiting = reviewDocument({ art: "passport_scan" });
     expect(statuses(cardReadiness(), [waiting]).identity_ready).toBe("missing");
   });
@@ -53,7 +52,6 @@ describe("patient document check status", () => {
     const evidence = documentCheckEvidence(readiness, documents);
     expect(evidence).toMatchObject({ consentDate: "2026-10-24T09:00:00Z", releaseDate: "2026-10-24T09:05:00Z", identity: { name: "passport-anna.pdf", verifiedAt: "2026-10-24T09:10:00Z" }, missingDocuments: [] });
     for (const status of Object.values(statuses(readiness, documents))) expect(isDocumentCheckReady(status)).toBe(true);
-    // An unsigned, archived or replaced consent is no evidence.
     expect(statuses(readiness, [reviewDocument({ art: "dsgvo", compliance_kind: "dsgvo" })]).compliance_ready).toBe("missing");
     expect(statuses(readiness, [{ ...signedConsent, status: "archived" }, { ...signedConsent, is_latest_version: false }]).compliance_ready).toBe("missing");
   });
@@ -77,13 +75,10 @@ describe("patient document check status", () => {
   it("counts only the required documents nobody has yet, so the summary agrees with the rows", () => {
     expect(stillMissingRequiredDocuments(missingRules, [])).toEqual(missingRules);
     expect(stillMissingRequiredDocuments(missingRules, [verifiedPassport])).toEqual([missingRules[1]]);
-    // The passport rule asks for a file, not a verification; the consent rule asks for a signature.
     expect(stillMissingRequiredDocuments(missingRules, [reviewDocument({ art: "passport_scan" }), reviewDocument({ art: "consent_form" })])).toEqual([missingRules[1]]);
     expect(stillMissingRequiredDocuments(missingRules, [reviewDocument({ art: "consent_form", generated_template_id: "consent_data_release", signed_at: "2026-10-24T09:00:00Z" })])).toEqual([missingRules[0]]);
-    // A rule an administrator added is matched on the server only.
     const custom = { key: "insurance_card", label: "Versichertenkarte" };
     expect(stillMissingRequiredDocuments([...missingRules, custom], [signedConsent, verifiedPassport])).toEqual([custom]);
-    // Documents of another person do not count for the patient.
     expect(stillMissingRequiredDocuments(missingRules, [reviewDocument({ art: "payer_identity" })])).toEqual(missingRules);
     expect(statuses(cardReadiness(), [signedConsent]).document_pack_ready).toBe("missing");
   });
@@ -107,14 +102,12 @@ describe("existing patient document validity", () => {
     });
     expect(identityDocumentOnFile([])).toBeNull();
     expect(identityDocumentOnFile([document({ art: "arztbrief" })])).toBeNull();
-    // A passport scan from the patient card counts, verified or not.
     expect(identityDocumentOnFile([document({})])).toEqual({ name: "pass.pdf", verifiedAt: null });
     expect(identityDocumentOnFile([
       document({}),
       document({ art: "identity", compliance_kind: "identity", signed_at: "2026-03-01T10:00:00Z", original_filename: "alt.pdf" }),
       document({ art: "identity", compliance_kind: "identity", signed_at: "2026-09-01T10:00:00Z", original_filename: "", auto_name: "Identity document" }),
     ])).toEqual({ name: "Identity document", verifiedAt: "2026-09-01T10:00:00Z" });
-    // Replaced, archived and deleted files are not on file any more.
     expect(identityDocumentOnFile([
       document({ is_latest_version: false }), document({ status: "archived" }), document({ file_deleted_at: "2026-09-01T10:00:00Z" }),
     ])).toBeNull();

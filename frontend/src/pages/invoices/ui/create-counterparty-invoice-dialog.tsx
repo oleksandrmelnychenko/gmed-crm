@@ -58,16 +58,13 @@ export type CounterpartyInvoiceFormState = {
   serviceDateTo: string;
   notes: string;
   internalNote: string;
-  /** The order the invoice was earned on: internal, never printed. */
   relatedOrder: OrderOption | null;
   lines: DraftFreeFormLineForm[];
 };
 
 const CURRENCIES = ["EUR", "USD", "CHF", "GBP"] as const;
 
-/** Clinics shown before anything is typed: the provider catalogue. */
 const CATALOGUE_LIMIT = 50;
-/** Matches per recipient type once the search has text. */
 const SEARCH_LIMIT_PER_TYPE = 8;
 
 export function blankCounterpartyInvoiceForm(): CounterpartyInvoiceFormState {
@@ -112,18 +109,12 @@ export function applyDirectoryRecordToForm(
     street: item.address_street ?? "",
     zip: item.address_zip ?? "",
     city: item.address_city ?? "",
-    // Clinics store "Germany" as often as "DE": the form holds the ISO code (QA 2026-12-08 T5-14).
     country: countryCodeFromStoredValue(item.address_country),
     vatId: item.vat_id ?? "",
     taxNumber: item.tax_number ?? "",
   };
 }
 
-/**
- * Drops the chosen record with everything copied from it (the fields may be
- * hidden behind the card, so nothing of the previous recipient may stay);
- * `contactName` starts the manual entry, e.g. with the text just searched.
- */
 export function clearCounterpartyRecipient(
   current: CounterpartyInvoiceFormState,
   contactName = "",
@@ -146,12 +137,10 @@ export function clearCounterpartyRecipient(
   };
 }
 
-/** A release needs the whole postal address: a recipient without it shows its fields. */
 export function counterpartyRecipientAddressIncomplete(form: CounterpartyInvoiceFormState): boolean {
   return [form.street, form.zip, form.city, form.country].some((part) => !part.trim());
 }
 
-/** The two lines under the recipient's name: what goes on the invoice. */
 export function counterpartyRecipientSummary(form: CounterpartyInvoiceFormState, lang: "de" | "ru" = "de"): {
   address: string;
   contact: string;
@@ -169,16 +158,10 @@ export function counterpartyRecipientSummary(form: CounterpartyInvoiceFormState,
   };
 }
 
-/** A position's date, unit, discount or remark is filled: its extra row stays open. */
 export function counterpartyLineHasExtras(line: DraftFreeFormLineForm): boolean {
   return [line.serviceDate, line.unit, line.discountPercent, line.comment].some((value) => value.trim() !== "");
 }
 
-/**
- * Something was chosen or typed: closing asks before the form is dropped
- * («Отмена» closed a filled dialog silently, QA 2026-12-08 T5-26). The VAT
- * choice of an otherwise empty position does not count.
- */
 export function counterpartyFormDirty(form: CounterpartyInvoiceFormState): boolean {
   const blank = blankCounterpartyInvoiceForm();
   const typed = [
@@ -256,7 +239,6 @@ export function counterpartyInvoiceFormProblem(
       }
     }
   }
-  // A 0,00 invoice cannot be released (QA 2026-12-08 T5-27).
   const totals = draftFreeFormTotals(form.lines);
   if (totals && totals.gross <= 0) {
     return lang === "de"
@@ -329,20 +311,15 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lang: string;
-  /** The caller may look orders up: the internal «Заказ» field is offered. */
   canLinkOrder?: boolean;
   onCreated: (invoice: InvoiceItem) => void;
-  /** Renders only the scrollable form body + footer inside a parent unified dialog. */
   embedded?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  /** Something was entered: the hosting dialog asks before closing. */
   onDirtyChange?: (dirty: boolean) => void;
 };
 
-/** How the recipient is being named while no directory record is chosen. */
 type RecipientEntry = "search" | "manual";
 
-/** A refusal that names the recipient's data: its hidden fields are opened. */
 const RECIPIENT_REFUSAL = /payer|recipient|address|street|zip|city|country|vat|tax number|e-?mail|phone/i;
 
 function RecipientChip({ entityType, lang }: { entityType: string; lang: "de" | "ru" }) {
@@ -370,7 +347,6 @@ export function CreateCounterpartyInvoiceDialog({
 
   const [form, setForm] = useState<CounterpartyInvoiceFormState>(blankCounterpartyInvoiceForm);
   const [recipientEntry, setRecipientEntry] = useState<RecipientEntry>("search");
-  /** The chosen record's fields are shown for editing under its card. */
   const [recipientFieldsOpen, setRecipientFieldsOpen] = useState(false);
   const [openLineExtras, setOpenLineExtras] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState("");
@@ -442,8 +418,6 @@ export function CreateCounterpartyInvoiceDialog({
     };
   }, [open]);
 
-  // Nothing typed: the clinic catalogue. With text: every kind of recipient,
-  // clinics first (the server lists them in that order).
   useEffect(() => {
     if (!open || !searching) return;
     let cancelled = false;
@@ -792,8 +766,6 @@ export function CreateCounterpartyInvoiceDialog({
                     className="space-y-2 rounded-lg border border-border/70 p-3"
                     data-testid={`counterparty-line-${index}`}
                   >
-                    {/* The description has a row of its own: beside quantity, price and
-                        VAT it was ~140 px wide at 1024 px (QA 2026-12-08 T5-18). */}
                     <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[4.5rem_7.5rem_minmax(0,1fr)]">
                       <Field className="col-span-2 min-w-0 sm:col-span-3" htmlFor={`counterparty-${line.key}-description`} label={de ? "Leistung *" : "Услуга / позиция *"}>
                         <Input
@@ -861,7 +833,6 @@ export function CreateCounterpartyInvoiceDialog({
 
                     {extrasOpen ? (
                       <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[9.5rem_6rem_6rem_minmax(0,1fr)]" data-testid={`counterparty-line-extras-${index}`}>
-                        {/* Full width on a phone: in half a row the date read «08.12.202» (QA 2026-12-08 T8-12). */}
                         <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-serviceDate`} label={de ? "Leistungsdatum" : "Дата услуги"}>
                           <Input
                             id={`counterparty-${line.key}-serviceDate`}

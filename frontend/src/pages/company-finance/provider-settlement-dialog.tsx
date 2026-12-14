@@ -146,7 +146,6 @@ function todayIso() {
   return appDateKey();
 }
 
-// One money style app-wide ("1.234,56 €", see lib/money), whatever the UI language.
 function formatMoney(value: string | null | undefined, currency: string, _locale: string) {
   void _locale;
   return formatMoneyAmount(value ?? 0, currency);
@@ -186,15 +185,12 @@ export function ProviderSettlementDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentDirty, setPaymentDirty] = useState(false);
-  // The date field shows a date it did not hand to the form (a future day):
-  // nothing is booked until it is corrected (release QA D R-01).
   const [paymentDateRefused, setPaymentDateRefused] = useState(false);
   const [reversalDateRefused, setReversalDateRefused] = useState(false);
   const [reversalDirty, setReversalDirty] = useState(false);
   const [correctionDirty, setCorrectionDirty] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
-  // Set before the first await: two clicks in one tick sent two approvals (QA 2026-12-08 T5-38).
   const approvalBusyRef = useRef(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [paymentForm, setPaymentForm] = useState({
@@ -215,9 +211,6 @@ export function ProviderSettlementDialog({
     note: "",
   });
 
-  // The balances in the account picker come from the dialog's own fetch, on
-  // open and after every payout or reversal; the page's list was loaded once
-  // and showed balances from before the payout (QA 2026-12-08 T5-09).
   const [freshAccounts, setFreshAccounts] = useState<CompanyFinancialAccount[] | null>(null);
   const [accountsToken, setAccountsToken] = useState(0);
   const accountSource = freshAccounts ?? accounts;
@@ -248,7 +241,6 @@ export function ProviderSettlementDialog({
     let active = true;
     void fetchCompanyFinancialAccounts(settlementCurrency, true)
       .then((payload) => { if (active) setFreshAccounts(payload.items); })
-      // Without a fresh list the dialog keeps the accounts the page passed.
       .catch(() => undefined);
     return () => {
       active = false;
@@ -351,7 +343,6 @@ export function ProviderSettlementDialog({
       await createCompanyProviderPayment(liability.id, {
         request_id: paymentForm.requestId,
         financial_account_id: paymentForm.accountId,
-        // Typed as "119,00" or "1.234,56" (QA D3-02); the API takes "119.00".
         amount_gross: normalizeAmountInput(paymentForm.amount),
         paid_on: paymentForm.paidOn,
         payment_method: paymentForm.method,
@@ -370,8 +361,6 @@ export function ProviderSettlementDialog({
       }));
       onChanged();
     } catch (error) {
-      // Every refusal in the UI language (QA D3-02: "Invalid amount"); a
-      // cash account (Kasse) names the cash it still holds.
       setPaymentError(
         localizeCompanyFinanceError(error, lang, text.saveFailed, settlement?.currency ?? "EUR"),
       );
@@ -432,8 +421,6 @@ export function ProviderSettlementDialog({
   const paymentExceedsRemaining = Number.isFinite(paymentAmount) && paymentAmount > remaining;
   const paymentAccount = activeAccounts.find((account) => account.id === paymentForm.accountId);
   const accountLabel = (account: CompanyFinancialAccount) => `${account.name} · ${formatMoney(account.current_balance, account.currency, locale)}`;
-  // Read-only roles (CEO assistant) see the settlement, not the payment,
-  // approval or reversal controls.
   const canPay = !readOnly
     && settlement
     && remaining > 0
@@ -494,7 +481,6 @@ export function ProviderSettlementDialog({
                     <Input className={paymentInputClassName} required inputMode="decimal" aria-invalid={paymentExceedsRemaining || paymentAmountInvalid || undefined} value={paymentForm.amount} onChange={(event) => editPaymentForm({ amount: event.target.value })} />
                     {paymentAmountInvalid ? (
                       <span role="alert" className="font-normal text-rose-700 dark:text-rose-400">
-                        {/* "1400,009999999,99" is not a number at all, not a zero (QA C-10). */}
                         {Number.isNaN(paymentAmount) ? text.amountUnreadable : text.amountInvalid}
                       </span>
                     ) : paymentExceedsRemaining ? (
@@ -576,8 +562,6 @@ export function ProviderSettlementDialog({
                         </div>
                         <p className="mt-1.5 break-words text-xs leading-5">{item.financial_account_name}</p>
                         {isReversal ? (
-                          // A reversal keeps the payment's reference; its own
-                          // note is the reason the user entered.
                           <>
                             {item.reference ? <p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{item.reference}</p> : null}
                             <p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{text.reversalReasonShown}: {item.note || "—"}</p>

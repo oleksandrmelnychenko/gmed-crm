@@ -13,7 +13,6 @@ import {
   readSpecializationChecklist,
 } from "./specialization-checklist";
 
-// The cardiology list exactly as the clinic wrote it, typos included.
 const CLINIC_TEMPLATE = `CVRF (ja/nein):
 -art. Hypertonie (ja/nein):
 -Diabetes mellitus (ja/nein):
@@ -43,7 +42,6 @@ describe("parseChecklistTemplate", () => {
     ]);
     expect(items.every((item) => item.yesNo)).toBe(true);
     expect(items.map((item) => item.child)).toEqual([false, ...Array(9).fill(true)]);
-    // Without a condition of its own, every question unfolds on "ja".
     expect(items.every((item) => item.unfoldOn === "ja")).toBe(true);
   });
 
@@ -71,7 +69,6 @@ describe("parseChecklistTemplate", () => {
     expect(items[6].fields.map((field) => field.kind)).toEqual(["text"]);
     expect(items[7].options).toEqual(["Herzinfarkt", "Schlaganfall", "PAVK", "Trombosen"]);
     expect(items[7].fields.map((field) => field.kind)).toEqual(["text"]);
-    // "if ja" without "ja/nein" still makes a question.
     expect(items[9].options).toEqual(["Herzinfarkt", "Schlaganfall", "pAVK", "Trombosen"]);
   });
 
@@ -85,7 +82,6 @@ describe("parseChecklistTemplate", () => {
     ]);
     expect(isChecklistTemplate(CLINIC_TEMPLATE)).toBe(true);
     expect(isChecklistTemplate(null)).toBe(false);
-    // A bracket that is part of the wording is not a question.
     expect(parseChecklistTemplate("NYHA-Stadium (I-IV)")[0]).toMatchObject({ label: "NYHA-Stadium (I-IV)", yesNo: false });
     expect(parseChecklistTemplate("Belastbarkeit (Note)")[0]).toMatchObject({ label: "Belastbarkeit", yesNo: false, fields: [{ kind: "text" }] });
     expect(parseChecklistTemplate("Größe in cm (Number)")[0].fields).toEqual([{ key: "field0", kind: "number", label: "", unit: "" }]);
@@ -93,7 +89,6 @@ describe("parseChecklistTemplate", () => {
 });
 
 describe("the clinic's hand-typed lists", () => {
-  // As found in an anamnesis on DEV: "ja nein" without the slash, "note text".
   const typed = "- Fieber (ja nein+if ja: note text)\n-Nachtschweiß (ja nein+if ja: note text)\nPositive Familienanamnese (ja/nein+if ja: Note):";
 
   it("reads 'ja nein' and 'note text' like the slash notation", () => {
@@ -127,7 +122,6 @@ describe("composeChecklistText", () => {
         "3": { value: "ja" as const, fields: { field1: "20" } },
         "5": { value: "ja" as const, fields: { field1: "92", field2: "178" } },
         "7": { value: "ja" as const, options: ["Herzinfarkt", "PAVK"], fields: { note2: "2019 Stent" } },
-        // Details of a "nein" answer are not printed.
         "8": { value: "nein" as const, fields: { note1: "früher erhöht" } },
       },
     };
@@ -150,12 +144,10 @@ describe("composeChecklistText", () => {
   });
 
   it("keeps the sub-questions folded until the main question is answered with ja", () => {
-    // Answered "nein": the sub-questions stay folded and are not printed.
     const declined = { "0": { value: "nein" as const }, "1": { value: "ja" as const } };
     expect(checklistGroupFolded(items, items[1], declined)).toBe(true);
     expect(checklistGroupFolded(items, items[0], declined)).toBe(false);
     expect(composeChecklistText({ ...emptySpecializationChecklist(CLINIC_TEMPLATE), answers: declined })).toBe("CVRF: nein");
-    // Not answered yet: folded as well, so the sub-questions appear only on "ja".
     const unanswered = { "1": { value: "ja" as const } };
     expect(checklistGroupFolded(items, items[1], unanswered)).toBe(true);
     expect(composeChecklistText({ ...emptySpecializationChecklist(CLINIC_TEMPLATE), answers: unanswered })).toBe("");

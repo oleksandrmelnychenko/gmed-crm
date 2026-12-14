@@ -38,7 +38,6 @@ type Props = {
   onSaveState: (state: SaveState) => void;
 };
 
-/** Each contracting representative keeps separate answers and an autosave. */
 export function RepresentativeQuestionsBlock(props: Props) {
   const people = props.request.follow_up?.representatives ?? [];
   const states = useRef<Record<string, SaveState>>({});
@@ -48,7 +47,6 @@ export function RepresentativeQuestionsBlock(props: Props) {
   }, [people, props.onSaveState]);
   return (
     <div className="space-y-3">
-      {/* An adult's representatives are no parents: the intro names no child (lead QA 2026-10-10). */}
       <p className="text-sm leading-relaxed text-muted-foreground">
         {!props.request.minor ? props.text.representativeQuestionsIntroAdult : props.text.representativeQuestionsIntro}
       </p>
@@ -57,11 +55,6 @@ export function RepresentativeQuestionsBlock(props: Props) {
   );
 }
 
-/**
- * The PEP and sanctions questions of one legal representative in the person's own block (owner
- * 2026-11-03: parents and the Betreuer answer them for themselves, not only when block R asks).
- * The answers are the same as block R's.
- */
 export function RepresentativePepQuestions({ person, ...props }: Props & { person: LeadRequestRepresentative }) {
   const name = [person.first_name, person.last_name].filter(Boolean).join(" ");
   const asked: RepresentativeCountryQuestions = { id: person.id, name, fields: person.country_questions ?? {}, country_questions: false, missing: [] };
@@ -72,53 +65,58 @@ export function RepresentativePepQuestions({ person, ...props }: Props & { perso
 function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onChange, onState, pepOnly = false }: Props & {
   person: RepresentativeCountryQuestions;
   onState: (id: string, state: SaveState) => void;
-  /** Only the PEP and sanctions questions, in the person's own block of the form. */
   pepOnly?: boolean;
 }) {
-  // Name and birth data GMED entered for this person (staff wizard) fill an empty answer (QA 2026-10-25, R-2).
   const known = request.representation?.representatives.find((value) => value.id === person.id);
   const lockedOtherGuardian = representativeAnswersLocked(request, person.id);
   const [lockedNotice, setLockedNotice] = useState(false);
   const readOnly = lockedOtherGuardian || lockedNotice;
   const [draft, setDraft] = useState(() => (pepOnly || lockedOtherGuardian) ? representativeCountryDraft(person.fields) : withKnownBirth(representativeCountryDraft(person.fields), known));
-  const savedRef = useRef(representativeCountryDraft(person.fields));
-  const queuedRef = useRef(savedRef.current);
+  const savedRef = useRef<RepresentativeCountryDraft | null>(null);
+  const queuedRef = useRef<RepresentativeCountryDraft | null>(null);
   const rejectedRef = useRef<Partial<RepresentativeCountryDraft>>({});
   const [rejected, setRejected] = useState<Partial<RepresentativeCountryDraft>>({});
   const failedRef = useRef(false);
   useEffect(() => {
     const incoming = representativeCountryDraft(person.fields);
     const saved = savedRef.current;
+    if (!saved) {
+      savedRef.current = incoming;
+      queuedRef.current = incoming;
+      return;
+    }
     const changed = Object.keys(representativeCountryPatch(saved, incoming));
     if (changed.length === 0) return;
     savedRef.current = incoming;
-    queuedRef.current = mergeSavedDraft(queuedRef.current, saved, incoming, saved, changed);
+    queuedRef.current = mergeSavedDraft(queuedRef.current ?? saved, saved, incoming, saved, changed);
     setDraft((current) => mergeSavedDraft(current, saved, incoming, saved, changed));
   }, [person.fields]);
   const save = useCallback((snapshot: RepresentativeCountryDraft) => {
     if (readOnly) return true;
-    const fields = queuedDraftFields(representativeCountryPatch(savedRef.current, snapshot), representativeCountryPatch(queuedRef.current, snapshot));
+    const initialSaved = savedRef.current ?? representativeCountryDraft(person.fields);
+    savedRef.current = initialSaved;
+    const initialQueued = queuedRef.current ?? initialSaved;
+    const fields = queuedDraftFields(representativeCountryPatch(initialSaved, snapshot), representativeCountryPatch(initialQueued, snapshot));
     queuedRef.current = snapshot;
     return runDraftSave(enqueue, fields, async () => {
       const refused = Object.fromEntries(Object.entries(rejectedRef.current).filter(([field, value]) => snapshot[field as RepresentativeCountryField] === value)) as Partial<RepresentativeCountryDraft>;
       let saved = false;
       let failed = false;
       for (;;) {
-        const patch = scopedDraftPatch(representativeCountryPatch(savedRef.current, snapshot), fields);
+        const currentSaved = savedRef.current ?? initialSaved;
+        const patch = scopedDraftPatch(representativeCountryPatch(currentSaved, snapshot), fields);
         for (const field of Object.keys(refused) as RepresentativeCountryField[]) delete patch[field];
         if (Object.keys(patch).length === 0) break;
         onState(person.id, "saving");
         try {
-          const baseline = savedRef.current;
+          const baseline = currentSaved;
           const next = await saveRepresentativeCountryQuestions(request.lead_id, person.id, patch);
           const freshFields = pepOnly
             ? next.representation?.representatives.find((value) => value.id === person.id)?.country_questions
             : next.follow_up?.representatives?.find((value) => value.id === person.id)?.fields;
-          // A successful answer may close this block. Its acknowledged fields
-          // are still saved; unmounting must not resend the older baseline.
           const fresh = freshFields ? representativeCountryDraft(freshFields) : { ...baseline, ...Object.fromEntries(Object.keys(patch).map((field) => [field, snapshot[field as RepresentativeCountryField]])) };
           savedRef.current = fresh;
-          queuedRef.current = mergeSavedDraft(queuedRef.current, snapshot, fresh, baseline, Object.keys(patch), fields);
+          queuedRef.current = mergeSavedDraft(queuedRef.current ?? snapshot, snapshot, fresh, baseline, Object.keys(patch), fields);
           setDraft((current) => mergeSavedDraft(current, snapshot, fresh, baseline, Object.keys(patch), fields));
           onChange(next);
           saved = true;
@@ -126,7 +124,7 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
         } catch (cause) {
           const body = errorBody(cause);
           if (body?.code === "representative_not_yours") {
-            const baseline = savedRef.current;
+            const baseline = savedRef.current ?? initialSaved;
             queuedRef.current = baseline;
             rejectedRef.current = {};
             setRejected({});
@@ -157,7 +155,6 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
   };
   const id = (field: RepresentativeCountryField) => `representative-${person.id}-${field}`;
   const error = (field: RepresentativeCountryField) => rejected[field] !== undefined && rejected[field] === draft[field] ? text.invalidField : undefined;
-  // Another person's answers are asked about that person by name, never as "you" (QA 2026-10-25, M F-14).
   const aboutOther: Partial<Record<string, string>> = known?.mine === true ? {} : text.identificationFieldsOther(person.name);
   const label = (field: RepresentativeCountryField) => aboutOther[field] ?? ((REPRESENTATIVE_QUESTIONS as readonly string[]).includes(field)
     ? text.payerLegalFields[field as (typeof REPRESENTATIVE_QUESTIONS)[number]]
@@ -166,7 +163,6 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
     <LabeledField id={id(key)} key={key} label={label(key)} required={!readOnly} error={error(key)} question={(REPRESENTATIVE_QUESTIONS as readonly string[]).includes(key)} className={wide ? "sm:col-span-2 lg:col-span-3" : undefined}>{control}</LabeledField>
   );
   const input = (key: RepresentativeCountryField, maxLength = 2000) => field(key, <Input id={id(key)} className={inputClass} value={draft[key]} maxLength={maxLength} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} aria-describedby={error(key) ? `${id(key)}-error` : undefined} onChange={(event) => update(key, event.target.value)} />);
-  // 16 px on phones: a smaller text makes iOS Safari zoom into the field.
   const textarea = (key: RepresentativeCountryField) => field(key, <textarea id={id(key)} className={cn(textareaClass, "text-base md:text-sm")} rows={2} value={draft[key]} maxLength={2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)} />, true);
   const choice = (key: "stay_reason" | "sanctions_link_kind", labels: Record<string, string>, options: readonly string[]) => field(key, (
     <NativeComboboxSelect id={id(key)} className={selectClass} value={draft[key]} disabled={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)}>

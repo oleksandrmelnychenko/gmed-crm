@@ -16,10 +16,8 @@ import { getLang, useLanguageBound } from "@/lib/i18n";
 
 const LOCALIZED_TRANSPORT_CODES = new Set(["aborted", "network", "timeout"]);
 
-/** A visit with an end date was given a recurrence, or belongs to a series. */
 export const APPOINTMENT_MULTI_DAY_RECURRENCE_CODE = "appointment_multi_day_recurrence";
 
-/** Server rejections whose reason the staff can act on get a localized text. */
 const LOCALIZED_BODY_CODE_KEYS = new Map<string, string>([
   [APPOINTMENT_MULTI_DAY_RECURRENCE_CODE, "appointments_multi_day_recurrence_error"],
   [
@@ -43,10 +41,6 @@ const LOCALIZED_BODY_CODE_KEYS = new Map<string, string>([
   ],
 ]);
 
-/**
- * Refusals the server sends as `{ error: <code> }` (coded_err): the code reaches
- * the client as `ApiRequestError.code`.
- */
 export const CONCIERGE_APPOINTMENT_TYPE_FORBIDDEN_CODE =
   "concierge_appointment_type_forbidden";
 const LOCALIZED_ERROR_CODE_KEYS = new Map<string, string>([
@@ -61,10 +55,6 @@ function bodyText(body: Record<string, unknown>, key: string): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
-/**
- * Cancelling a visit whose approved interpreter report is billed: the answer
- * names the report and the order line whose billing has to be reversed.
- */
 export function billedReportCancelMessage(body: Record<string, unknown>) {
   const hours = Number(bodyText(body, "hours"));
   return appointmentText(
@@ -80,11 +70,6 @@ export function billedReportCancelMessage(body: Record<string, unknown>) {
   );
 }
 
-/**
- * Completing a visit whose checklist is not done: the answer names the open
- * items in the UI language, instead of "could not change the status"
- * (QA 2026-11-11 L2).
- */
 export function openChecklistCompletionMessage(body: Record<string, unknown>) {
   const raw = Array.isArray(body.open_checklist_items) ? body.open_checklist_items : [];
   const names = raw
@@ -150,11 +135,6 @@ export function appointmentActionErrorMessage(
     : localizedFallback;
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useAppointmentErrorMessages()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const APPOINTMENT_ERROR_LANGUAGE_HELPERS = {
   appointmentActionErrorMessage,
 };

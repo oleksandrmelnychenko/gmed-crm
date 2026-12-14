@@ -1,11 +1,5 @@
 import { parseMoneyInput, toCents } from "@/lib/money";
 
-/**
- * A planned partner cost as typed: net, the partner's VAT amount and gross.
- * `source` is the amount the user entered last (net or gross); the other one
- * is derived, because the server refuses a cost whose gross is not net plus
- * VAT to the cent (`validate_money_components`).
- */
 export type PartnerCostAmounts = {
   net: string;
   vat: string;
@@ -17,7 +11,6 @@ export function blankPartnerCostAmounts(): PartnerCostAmounts {
   return { net: "", vat: "", gross: "", source: "net" };
 }
 
-/** Amounts saved on a service, as the planned-cost editor starts from them; no cost (all zero) starts blank. */
 export function partnerCostAmountsFrom(
   net: unknown,
   vat: unknown,
@@ -30,7 +23,6 @@ export function partnerCostAmountsFrom(
   return { net: text(net), vat: text(vat), gross: text(gross), source: "net" };
 }
 
-/** Cents of a typed non-negative amount ("12,50" or "12.50"); blank is 0. */
 function amountCents(value: string): number | null {
   if (!value.trim()) return 0;
   const amount = parseMoneyInput(value);
@@ -43,12 +35,6 @@ function centsText(cents: number) {
   return (cents / 100).toFixed(2);
 }
 
-/**
- * Applies an edit to one amount and derives the other: editing net (or VAT
- * after net) recomputes gross = net + VAT; editing gross (or VAT after gross)
- * recomputes net = gross − VAT. A derived amount stays empty while an input is
- * not an amount or VAT exceeds gross.
- */
 export function editPartnerCostAmounts(
   current: PartnerCostAmounts,
   field: "net" | "vat" | "gross",
@@ -77,10 +63,6 @@ export function partnerCostAmountsError(lang: "de" | "ru") {
     : "Плановые затраты на партнёра: укажите неотрицательные суммы; налог не может превышать сумму с налогом.";
 }
 
-/**
- * The amounts to send, rounded to cents, or null when one is not a
- * non-negative amount or gross is not net plus VAT.
- */
 export function partnerCostAmountsForSubmit(
   amounts: PartnerCostAmounts,
 ): { net: number; vat: number; gross: number } | null {

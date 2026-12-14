@@ -65,8 +65,6 @@ describe("normalizePatientLegalStatus", () => {
 
 describe("serializePatientLegalStatus", () => {
   it("serializes UI state back into the backend shape without the document-bound items", () => {
-    // DSGVO consent and the confidentiality release follow signed documents
-    // only (owner decision 2026-10-12): the card never sends them.
     expect(
       serializePatientLegalStatus({
         dsgvoSigned: true,
@@ -202,7 +200,6 @@ describe("normalizePatientLegalStatusEvidence", () => {
 
 describe("compliance completed after a revocation (QA 2026-10-12 B2-13)", () => {
   it("reads as not completed while a consent stays revoked and says why", () => {
-    // Revoked before the server switched compliance off: still stored true.
     const legacy = {
       compliance_completed: true,
       dsgvo_signed: false,
@@ -236,7 +233,6 @@ describe("compliance completed after a revocation (QA 2026-10-12 B2-13)", () => 
     expect(complianceRevocationText(note!, "ru")).toBe(
       "Снято: согласие DSGVO, освобождение от врачебной тайны — отзыв 12.10.2026",
     );
-    // Ticked again: no note.
     expect(complianceRevocationNote({ ...reopened, compliance_completed: true })).toBeNull();
     expect(complianceRevocationNote({ compliance_completed: true, dsgvo_signed: true })).toBeNull();
     expect(normalizePatientLegalStatus({ compliance_completed: true }).complianceCompleted).toBe(true);

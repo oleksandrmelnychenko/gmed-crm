@@ -80,7 +80,6 @@ function lateralityLabel(value: ClinicalDiagnosis["laterality"], tx: Bilingual) 
   return null;
 }
 
-/** Certainty prefix shown in front of the label: V.a. / Z.n. (bestätigt has none). */
 function certaintyPrefix(certainty: ClinicalDiagnosis["certainty"]): string {
   if (certainty === "verdacht") return "V.a. ";
   if (certainty === "zustand_nach") return "Z.n. ";
@@ -95,7 +94,6 @@ export function medicationHasEndedForProfile(
   return Boolean(endDate && endDate < today);
 }
 
-/** Notes/descriptions → one sub-bullet per line (commas are kept intact). */
 function splitLines(value: string | null): string[] {
   if (!value) return [];
   return value
@@ -116,7 +114,6 @@ export function clinicalOverviewNoteLines(
     : lines;
 }
 
-/** A doctor surfaced in the patient overview. */
 type OverviewDoctor = {
   key: string;
   name: string;
@@ -169,10 +166,6 @@ type TreatingDoctorSource = {
   treating_none: boolean;
 };
 
-/**
- * Derive the explicitly assigned treating doctors. Clinical-history doctors
- * are merged separately so both roles remain visible without duplicate rows.
- */
 export function deriveTreatingDoctors(sources: TreatingDoctorSource[]): OverviewDoctor[] {
   const seen = new Map<string, OverviewDoctor>();
 
@@ -260,7 +253,6 @@ export function ColumnTitle({ icon, children, count }: { icon: LucideIcon; child
 
 const dash = <span className="text-xs text-muted-foreground">—</span>;
 
-/** Nested sub-bullets shared by diagnoses and recommendations. */
 function SubBullets({ items }: { items: string[] }) {
   if (items.length === 0) return null;
   return (
@@ -296,7 +288,6 @@ export function PatientRecommendationOverviewItem({
   const doctor = recommendationDoctorLabel(rec, lang, tx);
   if (doctor) sub.push(doctor);
   sub.push(...splitLines(rec.description));
-  // Dates as DD.MM.YYYY, like everywhere else on the card.
   if (rec.due_at) sub.push(formatAppDate(appDateKeyOf(rec.due_at)) || rec.due_at);
 
   return (
@@ -359,7 +350,6 @@ function formatBirthDate(value: string | null | undefined): string {
   return formatAppDate(value) || value;
 }
 
-/** One labelled demographic field in the card header. */
 function DemoItem({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
@@ -384,7 +374,6 @@ export function PatientOverviewCard({
   footer,
 }: {
   patientId: string;
-  /** The profile's «Предупреждения CAVE» text: CAVE, not an allergy (QA F-2). */
   caveNote: string | null;
   canViewClinical: boolean;
   version?: number;
@@ -392,7 +381,6 @@ export function PatientOverviewCard({
   gender?: string | null;
   phone?: string | null;
   email?: string | null;
-  /** Inside another card (the order's «Медицинские данные»): no own frame. */
   embedded?: boolean;
   footer?: ReactNode;
 }) {
@@ -432,8 +420,6 @@ export function PatientOverviewCard({
 
   const caveNoteItems = caveNoteLines(caveNote);
   const caveCount = cave.length + caveNoteItems.length;
-  // Rebuild the tree from the flat list. A node's identity is cid (falling back
-  // to the server id); its parent is parent_cid (falling back to parent_id).
   const nodeKey = (d: ClinicalDiagnosis): string | null => d.cid ?? d.id ?? null;
   const parentKey = (d: ClinicalDiagnosis): string | null => d.parent_cid ?? d.parent_id ?? null;
   const childrenByParent = new Map<string, ClinicalDiagnosis[]>();
@@ -448,8 +434,6 @@ export function PatientOverviewCard({
     const k = nodeKey(d);
     return k == null ? [] : (childrenByParent.get(k) ?? []);
   };
-  // Roots are nodes with no resolvable parent in this list (typically the "main"
-  // diagnoses). Anything orphaned still surfaces here so nothing is hidden.
   const known = new Set(diagnoses.map(nodeKey).filter((k): k is string => k != null));
   const rootDiagnoses = diagnoses.filter((d) => {
     const pk = parentKey(d);
@@ -463,7 +447,6 @@ export function PatientOverviewCard({
   const age = computeAge(birthDate);
   const showDemographics = Boolean(birthDate || gender || phone || email);
   const profileMedications = medications.filter((item) => !medicationHasEndedForProfile(item));
-  // Completed ("erfolg") recommendations drop off the overview list.
   const activeRecommendations = recommendations.filter((rec) => rec.lifecycle_status !== "erfolg");
 
   const renderDiagnosis = (item: ClinicalDiagnosis, depth = 0) => {
@@ -471,8 +454,6 @@ export function PatientOverviewCard({
     const laterality = lateralityLabel(item.laterality, tx);
     const code = isProzedur ? item.ops_code : item.icd_code;
     const sub: string[] = [];
-    // "ED" is the German abbreviation of Erstdiagnose: written out, and in
-    // Russian in the Russian UI (QA 2026-10-12 B3-03).
     if (item.diagnosed_on) {
       const prefix = isProzedur ? "" : `${tx("Впервые выявлен", "Erstdiagnose")} `;
       sub.push(`${prefix}${formatAppDate(item.diagnosed_on) || item.diagnosed_on}`);
@@ -679,7 +660,6 @@ export function PatientOverviewCard({
           <DemoItem label={tx("Дата рождения", "Geburtsdatum")} value={formatBirthDate(birthDate)} />
           <DemoItem
             label={tx("Возраст", "Alter")}
-            // "41 год", "42 года", "45 лет" (QA C2-04: "41 лет").
             value={age != null ? formatCount(lang, age, AGE_YEARS) : ""}
           />
           <DemoItem label={tx("Пол", "Geschlecht")} value={genderText(gender, tx)} />

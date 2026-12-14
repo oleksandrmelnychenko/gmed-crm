@@ -18,7 +18,6 @@ function displayLanguageName(value: string, lang: "de" | "ru" | "en"): string | 
   if (!display) return null;
   try {
     const label = display.of(value);
-    // Without a name the runtime echoes the code back («aa»): that is no name.
     if (!label || label.toLowerCase() === value.toLowerCase()) return null;
     return label.charAt(0).toLocaleUpperCase(lang) + label.slice(1);
   } catch {
@@ -26,12 +25,10 @@ function displayLanguageName(value: string, lang: "de" | "ru" | "en"): string | 
   }
 }
 
-/** The language's name in the UI language, else in English, else its code in capitals (QA T3-19: «Aa (aa)»). */
 function displayLanguageLabel(value: string, lang: "de" | "ru") {
   return displayLanguageName(value, lang) ?? displayLanguageName(value, "en") ?? value.toUpperCase();
 }
 
-/** Comprehensive ISO 639-1 language codes. */
 export const LANGUAGE_CODES: readonly string[] = [
   "aa", "ab", "ae", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az",
   "ba", "be", "bg", "bh", "bi", "bm", "bn", "bo", "br", "bs", "ca", "ce",
@@ -100,7 +97,6 @@ function selectedOptionValues(
   return values;
 }
 
-/** A stored language code as its name in the UI language ("de" → "Немецкий"); unknown text stays. */
 export function languageName(value: string, lang: "de" | "ru") {
   const key = normalizeLanguageKey(value);
   const option = LANGUAGE_OPTIONS.find((item) => normalizeLanguageKey(item.value) === key);
@@ -216,10 +212,11 @@ export function LanguageMultiSelect({
   );
 }
 
-/** English language name for search text, so "Russian" finds "Русский (ru)". */
 export function englishLanguageName(code: string): string {
+  const display = cachedLanguageDisplayNames("en");
+  if (!display) return code;
   try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+    return display.of(code) ?? code;
   } catch {
     return code;
   }

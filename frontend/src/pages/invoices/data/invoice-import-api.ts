@@ -69,9 +69,6 @@ export function confirmInvoiceImport(
   return apiFetch<{ id: string }>(path, {
     method: "POST", body: JSON.stringify({
       patient_id: patientId, source_document_id: documentId,
-      // The order service the supplier cost belongs to: a cost of a service
-      // billed to the patient is GMED's cost only, never a second patient
-      // receivable (owner 2026-09-25 #10, QA E-3 2026-11-30).
       order_leistung_id: (orderId && orderServiceId) || null,
       provider_id: providerId || null, supplier_name: fields.supplier_name.trim() || null,
       external_invoice_number: fields.external_invoice_number.trim(),
@@ -81,8 +78,6 @@ export function confirmInvoiceImport(
       amount_gross: importMoneyCents(fields.amount_gross)! / 100,
       currency: fields.currency.trim().toUpperCase(), status: "received", paid_by: "unpaid",
       service_delivered: false,
-      // The supplier travels in supplier_name; the note holds only what staff
-      // typed (QA 2026-12-08 T5-34: the supplier name was repeated in it).
       notes: notes.trim() || null,
     }),
   });

@@ -38,7 +38,7 @@ import { useRealtimeSubscription } from "@/lib/realtime";
 import { formatRoleLabel } from "@/lib/role-labels";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { publishLeadCabinetLang, storeLeadCabinetLang, useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
-import { isRetiredLeadLang } from "@/pages/patient-lead/lead-request-text";
+import { isRetiredLeadLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 import { leadAccountText } from "@/pages/patient-lead/lead-shell-text";
 import { TwoFactorSection } from "@/pages/two-factor";
 

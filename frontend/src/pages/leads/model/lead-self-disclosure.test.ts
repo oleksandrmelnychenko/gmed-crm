@@ -24,9 +24,7 @@ describe("the lead's patient form", () => {
   it("can be generated once the lead sent the request, or from the data staff recorded (owner decision 2026-10-23)", () => {
     expect(leadSelfDisclosureAvailable({ submitted_at: "2026-10-07T08:30:00Z" })).toBe(true);
     expect(leadSelfDisclosureAvailable({ submitted_at: "2026-10-07T08:30:00Z", fill_mode: "patient" })).toBe(true);
-    // The patient fills the cabinet: only after sending.
     expect(leadSelfDisclosureAvailable({ submitted_at: null, fill_mode: "patient" })).toBe(false);
-    // Staff fill the data in ("Заполняю сам", the default): from the lead's data.
     expect(leadSelfDisclosureAvailable({ submitted_at: null, fill_mode: "staff" })).toBe(true);
     expect(leadSelfDisclosureAvailable({ submitted_at: null })).toBe(true);
     expect(leadSelfDisclosureRecordedByGmed({ submitted_at: null, fill_mode: "staff" })).toBe(true);

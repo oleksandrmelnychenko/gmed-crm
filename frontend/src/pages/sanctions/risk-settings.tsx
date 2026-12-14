@@ -1,8 +1,3 @@
-/**
- * /sanctions?tab=risk (CEO): the configuration of the lead risk assessment
- * (country lists, points per trigger, level bounds, automatic
- * level-2 blocks, reviewers) and the review queue. Trigger flow 2026-10-07.
- */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Calculator,
@@ -152,7 +147,6 @@ function ReviewQueue({ rows, tx }: { rows: RiskReviewRow[]; tx: (ru: string, de:
 export function RiskSettingsTab({
   onQueueLoaded,
 }: {
-  /** Reports the loaded queue, so the tab label counts the waiting decisions. */
   onQueueLoaded?: (rows: RiskReviewRow[]) => void;
 } = {}) {
   const { t, lang } = useLang();
@@ -227,22 +221,25 @@ export function RiskSettingsTab({
     }
   };
 
-  // Reviewers stored but no longer eligible stay visible, so they can be removed.
-  const reviewerOptions: RiskReviewerCandidate[] = config
-    ? [
-        ...candidates,
-        ...config.reviewers
-          .filter((id) => !candidates.some((candidate) => candidate.id === id))
-          .map((id) => ({ id, name: id, role: "" })),
-      ]
-    : candidates;
+  const { reviewerOptions, reviewerIdSet } = config
+    ? (() => {
+        const candidateIdSet = new Set(candidates.map((candidate) => candidate.id));
+        return {
+          reviewerIdSet: new Set(config.reviewers),
+          reviewerOptions: [
+            ...candidates,
+            ...config.reviewers
+              .filter((id) => !candidateIdSet.has(id))
+              .map((id) => ({ id, name: id, role: "" })),
+          ],
+        };
+      })()
+    : { reviewerOptions: candidates, reviewerIdSet: new Set<string>() };
 
   return (
     <div className="space-y-4" data-testid="risk-settings">
       {error ? <Banner tone="error">{error}</Banner> : null}
       {flash ? <SuccessBanner>{flash}</SuccessBanner> : null}
-      {/* The daily work first: who waits for a decision. The settings below
-          change rarely and pushed the queue off the screen (QA 2026-11-10, E F-6). */}
       <ReviewQueue rows={queue} tx={tx} />
       {config ? (
         <section className="space-y-4" data-testid="risk-config">
@@ -368,7 +365,7 @@ export function RiskSettingsTab({
                     <input
                       type="checkbox"
                       className={checkboxClass}
-                      checked={config.reviewers.includes(candidate.id)}
+                      checked={reviewerIdSet.has(candidate.id)}
                       disabled={busy}
                       onChange={(event) =>
                         patch({

@@ -1,4 +1,3 @@
-//! Declared DATEV onboarding profile, separate from verified API connectivity.
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
@@ -141,8 +140,6 @@ async fn load(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> Result<Json<Value>, Response> {
-    // Billing reads the company profile it reads DATEV data for (QA E-39);
-    // saving it stays with `datev.admin`.
     auth.require_any_capability(&[Capability::DatevAdmin, Capability::DatevRead])?;
     let row = sqlx::query(
         "SELECT profile, revision, updated_at FROM datev_integration_setup WHERE singleton",
@@ -172,7 +169,6 @@ async fn save(
         .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     let revision = Uuid::new_v4();
     let profile = json!(body.profile);
-    // Optimistic concurrency prevents stale tabs from overwriting the accountant's setup.
     let row = if let Some(expected) = body.revision {
         sqlx::query("UPDATE datev_integration_setup SET profile=$1, revision=$2, updated_by=$3, updated_at=now() WHERE singleton AND revision=$4 RETURNING updated_at")
             .bind(&profile).bind(revision).bind(auth.user_id).bind(expected)

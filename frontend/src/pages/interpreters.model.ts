@@ -16,7 +16,6 @@ export type InterpreterLanguageRecord = {
 
 let interpreterFormKeySequence = 0;
 
-/** Stable client-side key for dynamic form rows (index keys lose input state on removal). */
 export function nextInterpreterFormKey(): string {
   interpreterFormKeySequence += 1;
   return `row-${interpreterFormKeySequence}`;
@@ -66,11 +65,6 @@ function readProfileObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/**
- * Mirrors `crates/server/src/services/assignment_eligibility.rs` plus the
- * standalone-profile boundary (standalone records have no `users` row and
- * cannot be assigned to appointments directly).
- */
 export function resolveInterpreterAssignmentEligibility(
   profile: Record<string, unknown> | null | undefined,
   profileSource?: InterpreterProfileSource,
@@ -126,10 +120,6 @@ export function resolveInterpreterAssignmentEligibility(
   };
 }
 
-/**
- * Mirrors write access in `ensure_interpreter_profile_access`
- * (`crates/server/src/routes/interpreters.rs`).
- */
 export function canEditInterpreterProfiles(
   role: string | null | undefined,
 ): boolean {

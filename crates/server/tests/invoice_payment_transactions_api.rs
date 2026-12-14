@@ -135,8 +135,6 @@ async fn seed_invoice(
     .await
 }
 
-/// A released (`sent`) invoice carries its number; a draft is numbered only
-/// when it is released and can never return to draft afterwards.
 #[allow(clippy::too_many_arguments)]
 async fn seed_invoice_in_status(
     pool: &PgPool,
@@ -490,8 +488,6 @@ async fn cash_payment_recompute_preserves_prepayment_allocations() {
     .await;
     let billing = auth_header_for(billing_id, "billing");
 
-    // The final invoice is already released, so the advance paid now is
-    // credited to it automatically.
     record_payment(&app, &billing, advance_id, Uuid::new_v4(), 60, "ADVANCE").await;
     let allocated: Decimal = sqlx::query_scalar(
         r#"SELECT COALESCE(SUM(amount_gross), 0) FROM invoice_prepayment_allocations
@@ -744,11 +740,6 @@ async fn overdue_invoice_stays_overdue_after_a_partial_payment() {
     assert_eq!(settled["invoice"]["status"], "paid");
 }
 
-/// Owner decision 2026-11-12 (replaces QA 2026-11-01 R4-1/R4-4, which netted
-/// the credit): a credit balance on another invoice is not taken off an
-/// overdue invoice. The invoice stays in the overdue list, a reminder demands
-/// its own open amount, and the detail names the credit as available for
-/// Billing's explicit transfer.
 #[tokio::test]
 async fn an_overdue_invoice_keeps_its_own_open_amount_next_to_a_credit_on_another_invoice() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -795,7 +786,6 @@ async fn an_overdue_invoice_keeps_its_own_open_amount_next_to_a_credit_on_anothe
     )
     .await;
     let billing = auth_header_for(billing_id, "billing");
-    // 80 beyond the 100: a credit of 80, not netted into either overdue invoice.
     let (status, payment) = json_request(
         &app,
         "POST",
@@ -842,8 +832,6 @@ async fn an_overdue_invoice_keeps_its_own_open_amount_next_to_a_credit_on_anothe
     assert_eq!(detail["reminder_amount"], "70");
     assert_eq!(detail["recipient_credit_available"], "80");
 
-    // The statement asks for each invoice's own open amount and names the
-    // credit separately.
     let (status, statement) = json_request(
         &app,
         "GET",
@@ -920,7 +908,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
         })
     };
 
-    // Unconfirmed overpayments are still refused, with the excess named.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -956,7 +943,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
         overpaid["invoice"]["credit_transfer_targets"][0]["balance_due"],
         "200"
     );
-    // The excess is patient credit, not revenue with VAT.
     assert_eq!(
         category_totals(&pool, paid_invoice).await,
         vec![
@@ -1024,9 +1010,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
         category_totals(&pool, open_invoice).await,
         vec![("service_revenue".to_string(), Decimal::new(50, 0))]
     );
-    // The patient statement names the receiving leg a credit from the source
-    // invoice, not "Payment received": no money came in. Neither leg is a
-    // payment or a refund (QA D3-05): the transfer moves credit, no cash.
     let (status, statement) = json_request(
         &app,
         "GET",
@@ -1064,8 +1047,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
         "{movements:?}"
     );
 
-    // The accounting ledger names both legs a credit transfer, not a refund
-    // and a receipt, and the CSV books them as a non-cash transfer.
     let (status, ledger) = json_request(
         &app,
         "GET",
@@ -1113,7 +1094,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
     assert!(!csv.contains("invoice_refund"), "{csv}");
     assert!(!csv.contains("Rückerstattung"), "{csv}");
 
-    // A transfer leg cannot be reversed or corrected on its own.
     let target_payment_id: Uuid = sqlx::query_scalar(
         "SELECT target_payment_transaction_id FROM invoice_credit_transfers WHERE id = $1::uuid",
     )
@@ -1196,7 +1176,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
         ]
     );
 
-    // The credit is refunded through the regular refund journal.
     let (status, refunded) = json_request(
         &app,
         "POST",
@@ -1219,10 +1198,6 @@ async fn overpayment_becomes_patient_credit_that_can_be_moved_to_another_invoice
     );
 }
 
-/// Owner decision 2026-11-12 (QA L12, replaces the D3-04 confirmation):
-/// credit never moves to another recipient's invoice. The target list leaves
-/// it out and the route refuses it with a 422 naming both recipients, also
-/// with the old confirmation and when the order is cancelled.
 #[tokio::test]
 async fn credit_transfer_to_another_recipient_is_refused() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1282,8 +1257,6 @@ async fn credit_transfer_to_another_recipient_is_refused() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{overpaid:?}");
-    // Owner decision 2026-11-12 (QA L12): another person's invoice is no
-    // target, and the move is refused even with the old confirmation.
     let targets = overpaid["invoice"]["credit_transfer_targets"]
         .as_array()
         .unwrap();
@@ -1324,7 +1297,6 @@ async fn credit_transfer_to_another_recipient_is_refused() {
         );
     }
 
-    // Also when the credit comes from a cancelled order.
     sqlx::query("UPDATE orders SET status = 'cancelled', cancelled_at = now() WHERE id = $1")
         .bind(order_id)
         .execute(&pool)
@@ -1356,11 +1328,9 @@ async fn credit_transfer_to_another_recipient_is_refused() {
         .find(|item| item["id"] == target.to_string())
         .unwrap();
     assert_eq!(target_item["amount_due"], "113.05");
-    // Credit is never netted (owner decision 2026-11-12): no such figure.
     assert!(target_item.get("credit_applied").is_none(), "{target_item}");
     assert_eq!(before["summary"]["total_due"], "113.05");
 
-    // Nothing moved: the credit stays with whoever paid it.
     let moved: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM invoice_credit_transfers WHERE source_invoice_id = $1",
     )
@@ -1371,9 +1341,6 @@ async fn credit_transfer_to_another_recipient_is_refused() {
     assert_eq!(moved, 0);
 }
 
-/// Release QA D R-02: an invoice to the patient and one to the patient's own
-/// name at another invoice address are one recipient. The target list does
-/// not call it another recipient and the move needs no confirmation.
 #[tokio::test]
 async fn credit_transfer_to_the_same_person_at_another_address_asks_nothing() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1465,11 +1432,6 @@ async fn credit_transfer_to_the_same_person_at_another_address_asks_nothing() {
     assert_eq!(status, StatusCode::CREATED, "{moved:?}");
 }
 
-/// Paid advances settle the final invoice as soon as it is released (oldest
-/// first, up to its balance), and an advance paid later still reaches a
-/// released final invoice. Every "to pay" figure is net of advances: before,
-/// the portal asked for the full final invoice next to a balance that already
-/// counted the advance, so the patient could pay twice.
 #[tokio::test]
 async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1530,7 +1492,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
         false,
     )
     .await;
-    // A draft: a released invoice can never return to draft.
     let final_invoice = seed_invoice_in_status(
         &pool,
         order_id,
@@ -1584,9 +1545,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
     })
     .await;
 
-    // The advance still unpaid at the release is billed by the final invoice:
-    // its request is closed by a credit note, so the patient is not asked
-    // twice (QA D-56).
     let (_, late_detail) = json_request(
         &app,
         "GET",
@@ -1611,7 +1569,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
     .await
     .unwrap();
     assert!(credit_reason.contains("Schlussrechnung"), "{credit_reason}");
-    // The patient pays the rest on the final invoice.
     record_payment(&app, &billing, final_invoice, Uuid::new_v4(), 100, "FINAL").await;
     let (_, final_detail) = json_request(
         &app,
@@ -1624,7 +1581,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
     assert_eq!(final_detail["prepayment_applied_amount"], "800");
     assert_eq!(final_detail["balance_due"], "100");
 
-    // One "to pay" figure everywhere: order card, invoice list, statement.
     let (status, economics) = json_request(
         &app,
         "GET",
@@ -1650,8 +1606,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
     assert_eq!(statement["summary"]["total_due"], "100");
     assert_eq!(statement["summary"]["calculated_balance"], "100");
 
-    // An advance deducted on the issued final is part of it: no release by
-    // one click (money QA 2026-11-15, S1-2).
     let second_allocation = allocations[1]["id"].as_str().unwrap().to_string();
     let (status, refused) = json_request(
         &app,
@@ -1663,8 +1617,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
     assert_eq!(refused["error"], "prepayment_locked_by_issued_final");
-    // Released by a correction document (as a credit note on the final
-    // does): an advance still unapplied is netted, not demanded.
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('gmed.prepayment_release_context', 'correction', true)")
         .execute(&mut *tx)
@@ -1726,9 +1678,6 @@ fn money(value: &Value) -> Decimal {
     value.as_str().unwrap().parse::<Decimal>().unwrap()
 }
 
-/// When the default account of the currency is a cash account (Kasse), a
-/// refund, a payment reversal or a lower corrected receipt never takes it
-/// below zero; receipts only add money (2026-10-12).
 #[tokio::test]
 async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1743,8 +1692,6 @@ async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash
         &pool, order_id, patient_id, admin_id, &tag, "interim", 100, false,
     )
     .await;
-    // A new, empty Kasse becomes the default EUR account (the seeded bank
-    // account keeps its own movements).
     sqlx::query(
         "UPDATE company_financial_accounts SET is_default = false WHERE currency = 'EUR' AND is_default",
     )
@@ -1766,8 +1713,6 @@ async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash
     let billing = auth_header_for(billing_id, "billing");
     let today = gmed_server::app_time::today().to_string();
 
-    // 150 in cash for a 100 invoice (50 patient credit), then 120 leave the
-    // Kasse: 30 are left.
     let (status, paid) = json_request(
         &app,
         "POST",
@@ -1820,7 +1765,6 @@ async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash
     .unwrap();
     assert_eq!(refund_count, 0);
 
-    // Reversing the whole receipt would take 150 out of a Kasse holding 30.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -1832,7 +1776,6 @@ async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(refused["error"], "cash_account_insufficient_balance");
 
-    // A correction 150 -> 140 takes 10 out: allowed; 140 -> 100 more than is left.
     let correction = |amount: &str| {
         json!({
             "request_id": Uuid::new_v4(),
@@ -1867,7 +1810,6 @@ async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(money(&refused["available_balance"]), Decimal::new(20, 0));
 
-    // The 20 left may leave as a refund, not a cent more.
     let (status, refunded) =
         json_request(&app, "POST", &refunds_path, &billing, Some(refund("20"))).await;
     assert_eq!(status, StatusCode::CREATED, "{refunded:?}");
@@ -1877,8 +1819,6 @@ async fn refunds_and_payment_reversals_from_a_cash_default_account_need_the_cash
     assert_eq!(money(&refused["available_balance"]), Decimal::ZERO);
 }
 
-/// An advance whose line snapshot carries no amounts (old format: only
-/// `total_gross` per line, like the seeded `INV-…` of the QA stack).
 async fn seed_legacy_advance(
     pool: &PgPool,
     order_id: Uuid,
@@ -1924,11 +1864,6 @@ async fn invoice_detail(app: &axum::Router, bearer: &str, invoice_id: Uuid) -> V
     detail
 }
 
-/// QA D-55/D-56 (round 2): the rest of an advance whose lines are an old
-/// snapshot is closed from the invoice balance, by amount, both when the
-/// final invoice is released and with the manual button; the patient is
-/// asked for 400, not 800. The credit-note form offers what the server
-/// accepts (D2-01).
 #[tokio::test]
 async fn the_rest_of_an_advance_with_an_old_line_snapshot_is_closed_by_amount() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1938,7 +1873,6 @@ async fn the_rest_of_an_advance_with_an_old_line_snapshot_is_closed_by_amount() 
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let billing = auth_header_for(seed_user(&pool, &tag, "billing").await, "billing");
 
-    // At the release of the final invoice.
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
     let advance = seed_legacy_advance(&pool, order_id, patient_id, admin_id, &tag).await;
     record_payment(&app, &billing, advance, Uuid::new_v4(), 600, "LEGACY-ADV").await;
@@ -1985,8 +1919,6 @@ async fn the_rest_of_an_advance_with_an_old_line_snapshot_is_closed_by_amount() 
     assert_eq!(vat, Decimal::ZERO, "the advance's own VAT split (0 %)");
     assert!(line_items.is_none());
 
-    // With the manual button, for an advance whose final invoice was
-    // released before the rule existed.
     let second_order = seed_order(&pool, patient_id, admin_id, &format!("{tag}-2")).await;
     let second_advance = seed_legacy_advance(
         &pool,
@@ -2045,9 +1977,6 @@ async fn the_rest_of_an_advance_with_an_old_line_snapshot_is_closed_by_amount() 
     assert_eq!(closed["invoice"]["credited_amount"], "400");
 }
 
-/// QA 2026-12-08, T4-05: the advance's sheet said the final invoice sets off
-/// 1.000,00 € of it, everything credited from it; 600,00 € of that went to an
-/// interim invoice before, the final took 400,00 €.
 #[tokio::test]
 async fn the_advance_settlement_names_what_the_final_itself_set_off() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2128,8 +2057,6 @@ async fn the_advance_settlement_names_what_the_final_itself_set_off() {
     assert_eq!(settlement["open_rest"], "0", "{detail}");
 }
 
-/// QA D2-11: an order without a required prepayment gets no "prepayment
-/// status" notice for its payments.
 #[tokio::test]
 async fn payments_of_an_order_without_required_prepayment_send_no_prepayment_notice() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2347,9 +2274,6 @@ async fn historical_waiver_reversal_preserves_prior_balance() {
     );
 }
 
-/// Money QA 2026-11-15 (money-C S2-2): recording the advance payment and
-/// releasing the final invoice at the same time never miss the set-off and
-/// never deadlock: both take the order's advance lock first.
 #[tokio::test]
 async fn advance_payment_and_final_release_at_once_always_set_off_the_advance() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2425,12 +2349,9 @@ async fn advance_payment_and_final_release_at_once_always_set_off_the_advance() 
         assert_eq!(release_status, StatusCode::OK, "{release_body:?}");
         let detail = invoice_detail(&app, &billing, final_invoice).await;
         if payment_status == StatusCode::CREATED {
-            // Paid first or after the release: the money is set off either way.
             assert_eq!(detail["prepayment_applied_amount"], "500", "round {round}");
             assert_eq!(detail["balance_due"], "500", "round {round}");
         } else {
-            // Released first: the unpaid advance was closed by a credit note
-            // (QA D-56), so the payment reads as an overpayment; nothing lost.
             assert_eq!(payment_status, StatusCode::CONFLICT, "{payment_body:?}");
             assert_eq!(payment_body["error"], "payment_exceeds_balance");
             assert_eq!(detail["balance_due"], "1000", "round {round}");
@@ -2440,9 +2361,6 @@ async fn advance_payment_and_final_release_at_once_always_set_off_the_advance() 
     }
 }
 
-/// Owner 2026-11-15: a part payment on an advance may be split over its VAT
-/// categories by hand; the booking follows the split, the server refuses a
-/// split that does not add up or exceeds a category.
 #[tokio::test]
 async fn a_part_payment_on_an_advance_can_be_split_by_hand() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2532,7 +2450,6 @@ async fn a_part_payment_on_an_advance_can_be_split_by_hand() {
     .await
     .unwrap();
     assert_eq!(service_vat, Decimal::new(19, 0));
-    // The 19 % category is paid in full: nothing more fits there.
     let (status, body) = pay(
         "100",
         json!([
@@ -2553,12 +2470,6 @@ async fn a_part_payment_on_an_advance_can_be_split_by_hand() {
     assert_eq!(taxed["open_gross"], "0");
 }
 
-/// QA 2026-11-16 (verify-A A1): an advance of 800 (19 % 473,42 incl. 75,59
-/// VAT, 0 % 326,58) paid 300 without a split, then 200 split by hand 50 @19 %
-/// / 150 @0 %. Each payment keeps its split (S1-1): the manual payment books
-/// 7,98 VAT, the final deducts 227,53 / 36,33 VAT + 272,47. The order panel
-/// asks the advance's own open rest (S2-1). The Storno of the final states
-/// the released advances and the negative of what the final asked (S2-3).
 #[tokio::test]
 async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_entered() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2656,7 +2567,6 @@ async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_enter
 
     assert_eq!(open_on_order().await, dec("800"));
     let first = pay("300", None).await;
-    // S2-1: 800 billed, 300 received: 500 still to receive (not 200).
     assert_eq!(open_on_order().await, dec("500"));
     let frozen = sqlx::query(
         "SELECT manual, rows FROM invoice_payment_category_splits WHERE payment_transaction_id = $1",
@@ -2723,7 +2633,6 @@ async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_enter
     assert!(split_of(first).is_null(), "a pro rata split is not shown");
     assert_eq!(split_of(second).as_array().unwrap().len(), 2);
 
-    // The final bills 19 % 1.000 (VAT 159,66) and 0 % 1.000.
     let final_invoice: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                 order_id, patient_id, invoice_type, status, due_date,
@@ -2776,7 +2685,6 @@ async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_enter
     assert_eq!(deducted("taxed", "vat"), dec("36.33"));
     assert_eq!(deducted("zero_rated", "gross"), dec("272.47"));
 
-    // S2-3: the Storno of the final releases the deductions and states them.
     let (status, cancelled) = json_request(
         &app,
         "POST",
@@ -2824,14 +2732,9 @@ async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_enter
     let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
     assert!(text.contains(&format!("INV-{tag}-adv")), "{text}");
     assert!(text.contains("227,53"), "{text}");
-    // What the final asked: 2.000,00 − 500,00 = 1.500,00, VAT 159,66 − 36,33.
     assert!(text.contains("-1.500,00"), "{text}");
     assert!(text.contains("-123,33"), "{text}");
 
-    // The unpaid 300 was closed per category at the release (19 % 245,89,
-    // 0 % 54,11); the Storno of the final reverses that credit note
-    // (verify2-A S2-3): the advance asks its full amount again, each
-    // category keeps what it was paid, and a new final deducts the same rows.
     let detail = invoice_detail(&app, &billing, advance).await;
     let categories = detail["advance_categories"]["categories"]
         .as_array()
@@ -2890,8 +2793,6 @@ async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_enter
     assert_eq!(money(&taxed["gross"]), dec("227.53"));
     assert_eq!(money(&taxed["vat"]), dec("36.33"));
 
-    // Credit-note path: a full credit note on the final releases all of its
-    // deductions; the advance money is available again.
     let (status, credited) = json_request(
         &app,
         "POST",
@@ -2920,9 +2821,6 @@ async fn a_manual_split_after_a_pro_rata_payment_is_booked_and_deducted_as_enter
     );
 }
 
-/// A payment recorded before splits were frozen keeps the former pro rata
-/// reading: the next payment freezes it with exactly that split (QA
-/// 2026-11-16 S1-1, historic results stay stable).
 #[tokio::test]
 async fn an_earlier_unsplit_payment_is_frozen_with_its_former_reading() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2956,7 +2854,6 @@ async fn an_earlier_unsplit_payment_is_frozen_with_its_former_reading() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // As recorded before this change: a journal row without a split.
     let earlier: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoice_payment_transactions (
                 invoice_id, transaction_type, request_id, amount_gross, payment_method,
@@ -2987,7 +2884,6 @@ async fn an_earlier_unsplit_payment_is_frozen_with_its_former_reading() {
         .find(|row| row["kind"] == "taxed")
         .unwrap()
         .clone();
-    // Pro rata of 300 over 800: 177,53 incl. 28,35 VAT.
     assert_eq!(money(&taxed["gross"]), "177.53".parse::<Decimal>().unwrap());
     assert_eq!(money(&taxed["vat"]), "28.35".parse::<Decimal>().unwrap());
     let detail = invoice_detail(&app, &billing, advance).await;
@@ -2998,13 +2894,9 @@ async fn an_earlier_unsplit_payment_is_frozen_with_its_former_reading() {
         .find(|category| category["kind"] == "taxed")
         .unwrap()["paid_gross"]
         .clone();
-    // 400 of 800 paid pro rata: 236,71 of 473,42.
     assert_eq!(money(&paid_taxed), "236.71".parse::<Decimal>().unwrap());
 }
 
-/// A paid advance of 800 (19 % 473,42 / VAT 75,59, 0 % 326,58) deducted in
-/// full on a released final that bills 19 % 1.000 (VAT 159,66) and 0 %
-/// 1.000. Returns the billing bearer, the advance and the final.
 async fn final_with_a_paid_mixed_advance(
     app: &axum::Router,
     pool: &PgPool,
@@ -3093,7 +2985,6 @@ fn dec(value: &str) -> Decimal {
     value.parse::<Decimal>().unwrap()
 }
 
-/// Issues a credit note of `lines` on `invoice_id`; returns the response.
 async fn credit_lines(app: &axum::Router, bearer: &str, invoice_id: Uuid, lines: Value) -> Value {
     let (status, credit) = json_request(
         app,
@@ -3112,10 +3003,6 @@ async fn credit_lines(app: &axum::Router, bearer: &str, invoice_id: Uuid, lines:
     credit
 }
 
-/// The invariant of the final release, kept after credit notes: per VAT
-/// category the allocations into the final deduct no more gross or VAT than
-/// the final, net of its credit notes, bills there. Returns what they deduct
-/// per category.
 async fn assert_deductions_fit(
     pool: &PgPool,
     final_invoice: Uuid,
@@ -3225,12 +3112,6 @@ async fn stored_release(pool: &PgPool, credit_note_id: &str) -> Option<Value> {
     .unwrap()
 }
 
-/// fix-81 open item: a partial credit note removes the whole 19 % category
-/// of a final while its total (1.000) stays above the deductions (800).
-/// Before, the 19 % deduction stayed against a final that no longer bills
-/// 19 %. Now it is released, the money is refundable again, and the credit
-/// note states the release; its remaining amount is what the final no
-/// longer asks.
 #[tokio::test]
 async fn a_partial_credit_note_removing_a_vat_category_releases_its_advance_deduction() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -3246,15 +3127,11 @@ async fn a_partial_credit_note_removing_a_vat_category_releases_its_advance_dedu
         money(&credit["invoice"]["prepayment_applied_amount"]),
         dec("326.58")
     );
-    // 2.000 − 1.000 credited − 326,58 deducted: 673,42 (was 1.200); the
-    // released 473,42 is set off against it (owner 2026-11-17, QA3 B S1-2): 200.
     assert_eq!(money(&credit["invoice"]["balance_due"]), dec("200"));
     let deducted = assert_deductions_fit(&pool, final_invoice).await;
     assert!(!deducted.contains_key("taxed 19"), "{deducted:?}");
     assert_eq!(deducted["zero_rated"].0, dec("326.58"));
 
-    // The released 19 % money is closed on the advance and set off against
-    // the final (no refundable rest while the final is open).
     let detail = invoice_detail(&app, &billing, advance).await;
     assert_eq!(money(&detail["credited_amount"]), dec("473.42"), "{detail}");
     assert_eq!(
@@ -3263,7 +3140,6 @@ async fn a_partial_credit_note_removing_a_vat_category_releases_its_advance_dedu
         "{detail}"
     );
 
-    // Stored with the credit note, as printed.
     let credit_id = credit["credit_note_transaction_id"].as_str().unwrap();
     let stored = stored_release(&pool, credit_id).await.expect("stored");
     assert_eq!(stored[0]["invoice_number"], format!("INV-{tag}-adv"));
@@ -3291,17 +3167,12 @@ async fn a_partial_credit_note_removing_a_vat_category_releases_its_advance_dedu
     );
     assert!(text.contains(&format!("INV-{tag}-adv")), "{text}");
     assert!(text.contains("473,42"), "{text}");
-    // −1.000,00 + 473,42: the final asks 526,58 less (1.200 → 673,42);
-    // VAT −159,66 + 75,59.
     assert!(text.contains("-526,58"), "{text}");
     assert!(text.contains("-84,07"), "{text}");
     let (again, _) = credit_note_pdf_text(&app, &billing, final_invoice, credit_id).await;
     assert_eq!(bytes, again, "the issued document never changes");
 }
 
-/// Within a category: a credit note on the 0 % line that leaves room
-/// releases nothing and prints no release; one on part of the 19 % line
-/// releases only what that category no longer bills.
 #[tokio::test]
 async fn a_partial_credit_note_within_a_category_releases_only_the_excess() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -3311,7 +3182,6 @@ async fn a_partial_credit_note_within_a_category_releases_only_the_excess() {
     let (billing, advance, final_invoice) =
         final_with_a_paid_mixed_advance(&app, &pool, admin_id, &tag).await;
 
-    // 0 % 1.000 → 500: still above its 326,58 deduction.
     let credit = credit_lines(
         &app,
         &billing,
@@ -3331,7 +3201,6 @@ async fn a_partial_credit_note_within_a_category_releases_only_the_excess() {
     assert!(!text.contains("Anzahlungen"), "{text}");
     assert_deductions_fit(&pool, final_invoice).await;
 
-    // 19 % 1.000 → 300 (VAT 47,90): the 473,42 deduction keeps 300,00.
     let credit = credit_lines(
         &app,
         &billing,
@@ -3344,8 +3213,6 @@ async fn a_partial_credit_note_within_a_category_releases_only_the_excess() {
         money(&credit["invoice"]["prepayment_applied_amount"]),
         dec("626.58")
     );
-    // 2.000 − 1.200 credited − 626,58: 173,42 (was 700), and the released
-    // 173,42 is set off against it (QA3 B S1-2): nothing left to pay.
     assert_eq!(money(&credit["invoice"]["balance_due"]), dec("0"));
     let deducted = assert_deductions_fit(&pool, final_invoice).await;
     assert_eq!(deducted["taxed 19"], (dec("300"), dec("47.90")));
@@ -3360,11 +3227,9 @@ async fn a_partial_credit_note_within_a_category_releases_only_the_excess() {
     let credit_id = credit["credit_note_transaction_id"].as_str().unwrap();
     let (_, text) = credit_note_pdf_text(&app, &billing, final_invoice, credit_id).await;
     assert!(text.contains("173,42"), "{text}");
-    // −700,00 + 173,42: the final asks 526,58 less (700 → 173,42).
     assert!(text.contains("-526,58"), "{text}");
 }
 
-/// A full credit note still releases every deduction and states them all.
 #[tokio::test]
 async fn a_full_credit_note_on_a_final_releases_and_states_every_deduction() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -3403,7 +3268,6 @@ async fn a_full_credit_note_on_a_final_releases_and_states_every_deduction() {
     let stored = stored_release(&pool, credit_id).await.expect("stored");
     assert_eq!(stored[0]["rows"].as_array().unwrap().len(), 2, "{stored}");
     let (_, text) = credit_note_pdf_text(&app, &billing, final_invoice, credit_id).await;
-    // −2.000,00 + 800,00: the 1.200,00 the final asked.
     assert!(text.contains("-1.200,00"), "{text}");
     assert!(text.contains("-84,07"), "{text}");
 }

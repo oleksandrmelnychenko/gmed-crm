@@ -107,7 +107,6 @@ describe("resolvePatientBalancePresentation", () => {
     });
   });
 
-  // QA 2026-11-13 F-x6: a payer's open 550 € invoice is not the patient's debt.
   it("leaves a third party's open invoice out of the patient's own balance", () => {
     expect(
       resolvePatientBalancePresentation({
@@ -161,7 +160,6 @@ describe("staffBalanceWithoutUnappliedAdvance (QA 2026-11-15, A-3)", () => {
     expect(staffCreditSideLabel(summary, "de", balance)).toBe("Guthaben");
   });
   it("labels remaining overpayment above an unapplied advance as overpayment even with third-party open due", () => {
-    // Ledger -200 with 550 third-party open due => patient's own signed balance is -750 (400 advance + 350 overpayment).
     const summary = {
       closing_balance: "-200.00",
       balance_side: "credit" as const,
@@ -184,7 +182,6 @@ describe("staffBalanceWithoutUnappliedAdvance (QA 2026-11-15, A-3)", () => {
 
 describe("patientListBalance", () => {
   it("shows the card header's figure and word in the list (QA verify2 B-3)", () => {
-    // Open dues 305,76 and an overpayment credit of 510,18: the statement nets them.
     const summary = { closing_balance: "-204.42", balance_side: "credit" as const, available_prepayment: "1000.00" };
     expect(patientListBalance(summary, "ru")).toEqual({ amount: -204.42, side: "credit", creditLabel: "Предоплата" });
     const overpaid = { closing_balance: "-355.09", balance_side: "credit" as const, available_prepayment: "0" };

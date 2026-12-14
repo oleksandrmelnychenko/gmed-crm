@@ -41,11 +41,6 @@ export type WizardHeaderBadge = {
   tone?: "neutral" | "info" | "success" | "warning" | "error";
 };
 
-/**
- * Compact header of the redesigned Lead Wizard:
- * - Client name, context chips (minor / repeat / payer / risk), retention countdown
- * - Calm secondary action controls (Details, Refresh, Not Qualified / Reopen / Archive)
- */
 export function LeadWizardHeader({
   title,
   subtitle,
@@ -179,10 +174,6 @@ const NEXT_ACTION_TONE_CLASSES: Record<LeadNextAction["tone"], string> = {
   success: "border-emerald-200/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-100",
 };
 
-/**
- * Single-row guidance strip under the header answering "What is the next step
- * and who acts right now?" without blending waiting states with errors.
- */
 export function LeadWizardNextActionBar({
   action,
   currentStep,
@@ -244,10 +235,6 @@ export function LeadWizardNextActionBar({
   );
 }
 
-/**
- * 5-step accessible tablist with sliding pill and 5 semantic step states
- * (`done`, `attention`, `waiting`, `optional`, `in_progress`/`pending`).
- */
 export function LeadWizardStepNav({
   step,
   statuses,
@@ -351,10 +338,6 @@ export function LeadWizardStepNav({
   );
 }
 
-/**
- * What scrolls the step: the step panel, or on a phone or a short screen the
- * whole dialog with only the footer sticking (lead-wizard-layout.css, QA T8-20).
- */
 export function leadWizardStepScroller(panel: HTMLElement): { scroller: HTMLElement; bottomInset: number } {
   const dialog = panel.closest<HTMLElement>(".lead-wizard-dialog");
   if (dialog && window.getComputedStyle(dialog).overflowY === "auto") {
@@ -364,7 +347,6 @@ export function leadWizardStepScroller(panel: HTMLElement): { scroller: HTMLElem
   return { scroller: panel, bottomInset: 0 };
 }
 
-/** Centres a target of the step in what is visible of it, without scrolling anything outside the wizard. */
 export function scrollLeadWizardStepTo(panel: HTMLElement, target: HTMLElement) {
   const { scroller, bottomInset } = leadWizardStepScroller(panel);
   const scrollerRect = scroller.getBoundingClientRect();

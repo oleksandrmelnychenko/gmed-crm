@@ -1,9 +1,3 @@
-//! Draft invoices are changed and deleted before their release (owner
-//! 2026-11-14): lines rebuilt from the quote within the open quantities,
-//! due date and remark, a manual split of a prepayment advance, and the
-//! deletion that frees what the draft reserved. An advance smaller than the
-//! quote covers GMED's own services first, then the pass-through costs.
-
 use crate::support;
 
 use axum::body::Body;
@@ -84,8 +78,6 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// A synthetic adult patient with a full postal address, so a release passes
-/// the recipient check.
 async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (
@@ -103,8 +95,6 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// An order cleared for billing with the given services
-/// (description, quantity, unit price, VAT rate, pass-through).
 async fn seed_order(
     pool: &PgPool,
     patient_id: Uuid,
@@ -136,7 +126,6 @@ async fn seed_order(
     .execute(pool)
     .await
     .unwrap();
-    // Quote lines follow the creation time of the services.
     for (position, (description, quantity, price, vat_rate, passthrough)) in
         services.iter().enumerate()
     {
@@ -249,7 +238,6 @@ async fn a_draft_gets_new_lines_dates_and_remark_within_the_open_quote() {
     let invoice_id = invoice["id"].as_str().unwrap().to_string();
     assert_eq!(dec(&invoice["total_gross"]), Decimal::new(119, 0));
 
-    // The editor counts the draft's own quantity as open.
     let (status, editor) = json_request(
         &fixture.app,
         "GET",
@@ -267,7 +255,6 @@ async fn a_draft_gets_new_lines_dates_and_remark_within_the_open_quote() {
     assert_eq!(dec(&lines[1]["open_quantity"]), Decimal::ONE);
     assert!(lines[1]["selected_quantity"].is_null(), "{editor}");
 
-    // Both quarters and the second service, a due date and a remark.
     let due_date = (gmed_server::app_time::today() + chrono::Days::new(21)).to_string();
     let (status, changed) = put_draft(
         &fixture,
@@ -304,7 +291,6 @@ async fn a_draft_gets_new_lines_dates_and_remark_within_the_open_quote() {
         1
     );
 
-    // The preview shows the new lines and the remark.
     let (status, pdf) = raw_request(
         &fixture.app,
         "GET",
@@ -325,7 +311,6 @@ async fn a_draft_gets_new_lines_dates_and_remark_within_the_open_quote() {
         "{text}"
     );
 
-    // Refused: more than is open, a due date in the past, no right.
     let (status, body) = put_draft(
         &fixture,
         &fixture.billing,
@@ -345,7 +330,6 @@ async fn a_draft_gets_new_lines_dates_and_remark_within_the_open_quote() {
     let (status, _) = put_draft(&fixture, &fixture.concierge, &invoice_id, json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Released, the invoice is no draft any more.
     let (status, released) = json_request(
         &fixture.app,
         "POST",
@@ -373,7 +357,6 @@ async fn deleting_a_draft_frees_its_quantities_and_never_touches_an_issued_invoi
     assert_eq!(status, StatusCode::CREATED, "{draft}");
     let draft_id = draft["id"].as_str().unwrap().to_string();
 
-    // Concierge staff do not create invoices and do not delete them.
     let (status, _) = json_request(
         &fixture.app,
         "DELETE",
@@ -415,7 +398,6 @@ async fn deleting_a_draft_frees_its_quantities_and_never_touches_an_issued_invoi
     .unwrap();
     assert_eq!(storno, 0);
 
-    // Out of the list, unless cancelled invoices are asked for.
     let (status, list) = json_request(
         &fixture.app,
         "GET",
@@ -454,12 +436,10 @@ async fn deleting_a_draft_frees_its_quantities_and_never_touches_an_issued_invoi
         "{list}"
     );
 
-    // The quantities are free: the same lines go on a new invoice.
     let (status, again) = create_interim(&fixture, all_lines).await;
     assert_eq!(status, StatusCode::CREATED, "{again}");
     let again_id = again["id"].as_str().unwrap().to_string();
 
-    // A deleted draft is not deleted twice; an issued invoice never.
     let (status, body) = json_request(
         &fixture.app,
         "DELETE",
@@ -507,8 +487,6 @@ fn advance_line(invoice: &Value, passthrough: bool) -> Option<Value> {
 
 #[tokio::test]
 async fn an_advance_covers_own_services_first_and_can_be_split_by_hand() {
-    // 100 + 19 % VAT of own service (119 gross) and 300 of clinic costs
-    // passed through; the order asks for a prepayment of 200.
     let services: &[(&str, i32, f64, f64, bool)] = &[
         ("Dolmetscher", 1, 100.0, 19.0, false),
         ("Klinikrechnung", 1, 300.0, 0.0, true),
@@ -534,7 +512,6 @@ async fn an_advance_covers_own_services_first_and_can_be_split_by_hand() {
     assert_eq!(status, StatusCode::CREATED, "{advance}");
     let advance_id = advance["id"].as_str().unwrap().to_string();
 
-    // Default: the own service in full with its VAT, the rest to the costs.
     assert_eq!(dec(&advance["total_gross"]), Decimal::new(200, 0));
     let own = advance_line(&advance, false).expect("own service line");
     assert_eq!(dec(&own["line_gross"]), Decimal::new(119, 0), "{advance}");
@@ -559,7 +536,6 @@ async fn an_advance_covers_own_services_first_and_can_be_split_by_hand() {
         "{editor}"
     );
 
-    // By hand: 50 to the own service, 150 to the costs.
     let (status, split) = put_draft(
         &fixture,
         &fixture.billing,
@@ -583,7 +559,6 @@ async fn an_advance_covers_own_services_first_and_can_be_split_by_hand() {
         Decimal::new(150, 0)
     );
 
-    // Refused: shares not adding up, more than the group has open, quote lines.
     for split in [
         json!([
             { "is_cost_passthrough": false, "vat_rate": "19", "amount_gross": "49" },
@@ -614,9 +589,6 @@ async fn an_advance_covers_own_services_first_and_can_be_split_by_hand() {
     assert_eq!(body["error"], "invoice_draft_lines_locked", "{body}");
 }
 
-/// QA 2026-11-15 A-1: 3 x 33,33 EUR (99,99 net / 118,99 gross) billed as
-/// 2,5 h and 0,5 h was 83,33 + 16,67 = 100,00 net. The part completing the
-/// line takes exactly its rest, so the parts add up to the quote line.
 #[tokio::test]
 async fn parts_of_a_quote_line_add_up_to_the_line_to_the_cent() {
     let Some(fixture) = fixture(
@@ -651,7 +623,6 @@ async fn parts_of_a_quote_line_add_up_to_the_line_to_the_cent() {
     );
     let last_id = last["id"].as_str().unwrap().to_string();
 
-    // The editor of the last part offers what the server bills.
     let (status, editor) = json_request(
         &fixture.app,
         "GET",
@@ -675,8 +646,6 @@ async fn parts_of_a_quote_line_add_up_to_the_line_to_the_cent() {
         "118.99".parse::<Decimal>().unwrap()
     );
 
-    // Rebuilding the first part with the whole line is refused while the
-    // last part holds its quantity; rebuilt to 2,5 it stays 83,33.
     let (status, rebuilt) = put_draft(
         &fixture,
         &fixture.billing,
@@ -704,9 +673,6 @@ async fn parts_of_a_quote_line_add_up_to_the_line_to_the_cent() {
     assert_eq!(billed_gross, "118.99".parse::<Decimal>().unwrap());
 }
 
-/// QA 2026-11-15 A-6: a second issue request (double click, parallel calls)
-/// changes nothing and writes no second audit row; lines sent to the status
-/// endpoint are refused instead of ignored.
 #[tokio::test]
 async fn a_repeated_issue_request_writes_one_audit_row_and_lines_are_refused() {
     let Some(fixture) = fixture("draft-issue-twice", SERVICES).await else {
@@ -775,8 +741,6 @@ async fn a_repeated_issue_request_writes_one_audit_row_and_lines_are_refused() {
         1
     );
 }
-
-// Money received before the invoice and the service period (owner 2026-11-17).
 
 fn berlin_today() -> chrono::NaiveDate {
     gmed_server::app_time::today()
@@ -878,7 +842,6 @@ async fn money_received_before_the_invoice_is_recorded_with_its_day_on_issue() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{draft}");
     let invoice_id = draft["id"].as_str().unwrap().to_string();
-    // Without an amount: left open, the release takes what is due then.
     assert!(
         draft["payment_received"]["amount_gross"].is_null(),
         "{draft}"
@@ -921,7 +884,6 @@ async fn money_received_before_the_invoice_is_recorded_with_its_day_on_issue() {
         "{text}"
     );
 
-    // The issued terms never change (GoBD).
     let changed = sqlx::query(
         "UPDATE invoices SET payment_received_on = payment_received_on - 1 WHERE id = $1::uuid",
     )
@@ -983,7 +945,6 @@ async fn without_a_received_payment_the_release_records_none_and_sets_the_term()
     assert_eq!(issued["status"], "sent");
     assert!(issued["payment_received"].is_null());
     assert!(payments(&fixture, &invoice_id).await.is_empty());
-    // No due date on the draft: invoice date + 14 days at the release.
     assert_eq!(
         issued["due_date"],
         (berlin_today() + chrono::Days::new(14)).to_string()
@@ -991,7 +952,6 @@ async fn without_a_received_payment_the_release_records_none_and_sets_the_term()
     let text = pdf_text(&fixture, &invoice_id).await;
     assert!(!text.contains("Zahlung erhalten am"), "{text}");
 
-    // A typed due date stays as typed.
     let typed = berlin_today() + chrono::Days::new(3);
     let (status, draft) =
         create_interim(&fixture, json!([{ "line_index": 1, "quantity": 1 }])).await;
@@ -1072,7 +1032,6 @@ async fn only_billing_notes_a_received_payment_and_issues_the_draft() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The manager's draft keeps what billing noted.
     let (status, body) = put_draft(
         &fixture,
         &manager,
@@ -1141,7 +1100,6 @@ async fn a_future_payment_day_is_refused_and_an_excess_needs_confirmation() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // More than the invoice asks: the release asks to confirm the excess.
     let (status, body) = put_draft(
         &fixture,
         &fixture.billing,
@@ -1175,8 +1133,6 @@ async fn a_future_payment_day_is_refused_and_an_excess_needs_confirmation() {
     assert_eq!(status, StatusCode::OK, "{issued}");
     assert_eq!(issued["status"], "paid", "{issued}");
 
-    // The issued document adds up (QA verify2 B-1): the invoice takes its
-    // amount, the excess is printed as credit; the XML states the same.
     let total = dec(&issued["total_gross"]);
     let excess = Decimal::new(1000, 0) - total;
     let text = pdf_text(&fixture, &invoice_id).await;
@@ -1201,8 +1157,6 @@ async fn a_future_payment_day_is_refused_and_an_excess_needs_confirmation() {
         "{xml}"
     );
 
-    // QA verify2 B-3: the patient list shows the balance of the card header
-    // (the account statement nets the overpayment credit).
     let (patient_id, pid): (Uuid, String) = sqlx::query_as(
         r#"SELECT p.id, p.patient_id FROM orders o JOIN patients p ON p.id = o.patient_id
            WHERE o.id = $1"#,
@@ -1245,7 +1199,6 @@ async fn a_future_payment_day_is_refused_and_an_excess_needs_confirmation() {
     );
 }
 
-/// «1.234,50 €»
 fn german_money(value: Decimal) -> String {
     let text = format!("{:.2}", gmed_server::money::round_cents(value));
     let (whole, cents) = text.split_once('.').unwrap();
@@ -1272,9 +1225,6 @@ async fn zugferd_xml(fixture: &Fixture, invoice_id: &str) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-/// QA verify2 B-2: «Оплата уже поступила» without an amount on a final that
-/// deducts an advance records what is left to pay after the advance, not the
-/// gross total — no overpayment question, no credit that was never paid.
 #[tokio::test]
 async fn an_open_received_amount_is_what_the_final_leaves_after_its_advance() {
     let Some(fixture) = fixture("received-default", SERVICES).await else {
@@ -1323,7 +1273,6 @@ async fn an_open_received_amount_is_what_the_final_leaves_after_its_advance() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{draft}");
-    // Left open on the draft: resolved by the release.
     assert!(
         draft["payment_received"]["amount_gross"].is_null(),
         "{draft}"
@@ -1331,7 +1280,6 @@ async fn an_open_received_amount_is_what_the_final_leaves_after_its_advance() {
     let invoice_id = draft["id"].as_str().unwrap().to_string();
     let total = dec(&draft["total_gross"]);
 
-    // No confirmation needed: nothing is overpaid.
     let (status, issued) = issue(&fixture, &fixture.billing, &invoice_id, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{issued}");
     assert_eq!(issued["status"], "paid", "{issued}");
@@ -1351,7 +1299,6 @@ async fn an_open_received_amount_is_what_the_final_leaves_after_its_advance() {
         text.contains(&german_money(total - advance_gross)),
         "{text}"
     );
-    // The amount is fixed now (GoBD).
     let changed = sqlx::query(
         "UPDATE invoices SET payment_received_amount = payment_received_amount + 1 WHERE id = $1::uuid",
     )
@@ -1361,9 +1308,6 @@ async fn an_open_received_amount_is_what_the_final_leaves_after_its_advance() {
     assert!(changed.is_err());
 }
 
-/// An advance that covers the whole final: nothing is due, so the release of
-/// a final noting an open received amount records no payment and the
-/// invoice states none.
 #[tokio::test]
 async fn an_open_received_amount_with_nothing_due_records_no_payment() {
     let Some(fixture) = fixture(
@@ -1482,8 +1426,6 @@ async fn the_service_period_comes_from_the_order_and_can_be_set_on_the_draft() {
     assert_eq!(status, StatusCode::OK, "{issued}");
     let text = pdf_text(&fixture, &invoice_id).await;
     assert!(text.contains("bis 12.2026"), "{text}");
-    // The order default 20.11.–25.11. is no longer the period; the date alone
-    // may still be the invoice date when the test runs on that day.
     assert!(
         !text.match_indices("20.11.2026").any(|(at, _)| text[at..]
             .chars()
@@ -1494,9 +1436,6 @@ async fn the_service_period_comes_from_the_order_and_can_be_set_on_the_draft() {
     );
 }
 
-/// QA 2026-11-19: an interim keeps the period chosen in «Новый счёт» (S2),
-/// and a draft left without one states the order's programme, not the day
-/// its services were marked delivered (S3).
 #[tokio::test]
 async fn an_interim_keeps_its_chosen_period_and_an_empty_one_is_the_programme() {
     let Some(fixture) = fixture("interim-period", SERVICES).await else {
@@ -1588,15 +1527,12 @@ async fn a_final_invoice_states_the_order_period_as_its_service_period() {
     let Some(fixture) = fixture("expected-period", SERVICES).await else {
         return;
     };
-    // The owner's flow: the order runs 20.11.–25.11., nothing is rendered yet.
     set_order_period(&fixture, "2026-11-20", "2026-11-25").await;
     sqlx::query("UPDATE order_leistungen SET status = 'planned' WHERE order_id = $1")
         .bind(fixture.order_id)
         .execute(&fixture.pool)
         .await
         .unwrap();
-    // Planned services propose nothing on a final (QA 2026-11-19, S1-2):
-    // billing them ahead takes the quantities typed by staff.
     let (status, draft) = create_invoice(
         &fixture,
         &fixture.billing,
@@ -1614,8 +1550,6 @@ async fn a_final_invoice_states_the_order_period_as_its_service_period() {
     let (status, issued) = issue(&fixture, &fixture.billing, &invoice_id, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{issued}");
     let text = pdf_text(&fixture, &invoice_id).await;
-    // A final invoice settles the order: «Leistungszeitraum», never «noch
-    // nicht erbracht» or an expected period (owner 2026-11-28).
     assert!(!text.contains("noch nicht erbracht"), "{text}");
     assert!(!text.contains("Voraussichtlich"), "{text}");
     assert!(text.contains("Leistungszeitraum"), "{text}");

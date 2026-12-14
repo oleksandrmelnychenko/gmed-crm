@@ -1,15 +1,3 @@
-//! Billing work list of concierge services ready to bill (owner 2026-11-12,
-//! decision 8).
-//!
-//! A concierge service whose task is completed moves to the billing status
-//! `ready` («готово к выставлению счёта»). Until now nothing read that state.
-//! `GET /concierge-billing-queue` lists those services with patient, order,
-//! service, date and sale price so Billing can bill them from the patient's
-//! billing tab. Read only: Billing, CEO and CEO assistant see every patient,
-//! a patient manager only the patients assigned to them. The list never
-//! changes a service; billing happens on the patient card. A service whose
-//! receipt an issued invoice re-bills at cost is billed and leaves the list.
-
 use axum::{
     Json, Router,
     extract::{Extension, Query, State},
@@ -28,7 +16,6 @@ use crate::{auth::middleware::AuthUser, money::CommercialRounding, state::AppSta
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
-/// Most rows one answer carries; `truncated` says when there are more.
 const QUEUE_LIMIT: i64 = 500;
 
 pub fn router() -> Router<AppState> {
@@ -54,8 +41,6 @@ fn err(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// Which rows a role reads: `Some(false)` every patient, `Some(true)` only
-/// patients assigned to the caller, `None` no access.
 fn assigned_patients_only(role: Role) -> Option<bool> {
     match role {
         Role::Ceo | Role::CeoAssistant | Role::Billing => Some(false),
@@ -195,8 +180,6 @@ async fn list_ready_concierge_services(
             let unit_price = row
                 .try_get::<Option<Decimal>, _>("unit_price")
                 .unwrap_or_default();
-            // No sale price: Billing still sees the service (its receipts may
-            // be what is billed), with an empty price.
             let sale_price = unit_price
                 .filter(|price| *price > Decimal::ZERO)
                 .map(|price| money_text((quantity * price).round_commercial(2)));
@@ -222,7 +205,6 @@ async fn list_ready_concierge_services(
                 "unit_price": unit_price.map(money_text),
                 "sale_price": sale_price,
                 "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
-                // Already on a live draft of the patient's billing tab.
                 "draft_invoice_id": row.try_get::<Option<Uuid>, _>("draft_invoice_id").unwrap_or_default(),
                 "receipt_invoice_id": row.try_get::<Option<Uuid>, _>("receipt_invoice_id").unwrap_or_default(),
                 "receipt_invoice_number": row.try_get::<Option<String>, _>("receipt_invoice_number").unwrap_or_default(),

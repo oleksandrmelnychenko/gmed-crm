@@ -32,8 +32,6 @@ pub fn router() -> Router<AppState> {
         .route("/tax-profiles/catalog", get(list_catalog_tax_profiles))
 }
 
-/// Profiles the server resolves by key (VAT of order amendments); they are
-/// never removed from the catalogue.
 const SYSTEM_TAX_PROFILE_KEYS: [&str; 4] = [
     "standard_vat",
     "termin_fee_0",
@@ -41,12 +39,6 @@ const SYSTEM_TAX_PROFILE_KEYS: [&str; 4] = [
     "pass_through_0",
 ];
 
-/// How many records name a tax profile: catalogue rows and their price
-/// history, order lines, service groups, amendments, patient packages and
-/// consumptions (snapshots), and the line JSON of quotes, quote versions,
-/// invoices, storno documents and credit notes. `id` is the SQL expression
-/// of the profile id. A profile with any use is archived, never deleted
-/// (GoBD: what an invoice used stays).
 fn tax_profile_usage_sql(id: &str) -> String {
     format!(
         r#"(
@@ -92,23 +84,16 @@ struct CreateTaxProfileRequest {
     is_active: Option<bool>,
     valid_from: Option<String>,
     valid_to: Option<String>,
-    /// German reason printed for lines of the profile without VAT (BT-120,
-    /// QA3 B S2-2). Left out: unchanged on update; null or empty: none.
     #[serde(default)]
     exemption_reason: Option<serde_json::Value>,
-    /// VATEX code of the reason (BT-121), same rules.
     #[serde(default)]
     exemption_reason_code: Option<serde_json::Value>,
 }
 
-/// An optional text field of a request: `None` when left out, `Some(None)`
-/// to clear it, `Some(Some(text))` to set it.
 fn optional_text_field(value: Option<&serde_json::Value>) -> Option<Option<String>> {
     value.map(|value| normalize_optional(value.as_str()))
 }
 
-/// The reason fields of a request, checked: `(reason, code)` as
-/// [`optional_text_field`]; a code must be a VATEX code.
 #[allow(clippy::type_complexity)]
 fn exemption_fields(
     body: &CreateTaxProfileRequest,
@@ -136,7 +121,6 @@ fn exemption_fields(
     Ok((reason, code))
 }
 
-/// A VATEX code (CEF code list, e.g. `VATEX-EU-132`), upper case.
 fn valid_exemption_code(code: &str) -> bool {
     code.starts_with("VATEX-")
         && code.len() <= 32
@@ -157,7 +141,6 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
 }
 
 fn can_read_tax_profiles(role: Role) -> bool {
-    // Staff editing order positions pick their tax profile (owner 2026-11-19).
     role.can(Capability::InvoicesView) || role.can(Capability::OrdersEdit)
 }
 
@@ -223,12 +206,8 @@ fn parse_optional_date(
     }
 }
 
-/// Error code of a VAT rate outside 0–100 %; the finance catalogue maps it.
 const VAT_RATE_OUT_OF_RANGE: &str = "vat_rate_out_of_range";
 
-/// A VAT rate of a profile: 0 to 100 %, rounded to cents. German rates are
-/// 0, 7 and 19 %; anything above 100 % is a typing error that would end up on
-/// invoices of every service using the profile.
 fn validated_vat_rate(value: Option<Decimal>) -> Result<Decimal, axum::response::Response> {
     let vat_rate = value.unwrap_or(Decimal::ZERO).round_commercial(2);
     if vat_rate < Decimal::ZERO || vat_rate > Decimal::ONE_HUNDRED {
@@ -774,10 +753,6 @@ async fn list_catalog_tax_profiles(
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
 
-    // `effective_vat_rate` is the rate a new order line of the service is
-    // billed with: the price version valid today (the one order lines take),
-    // else the catalog rate. The catalog's own `vat_rate` can be an old value
-    // that the price versions replaced.
     match sqlx::query(
         r#"SELECT c.id, c.service_key, c.service_name, c.vat_rate, c.vat_source,
                   tp.id AS tax_profile_id, tp.profile_key, tp.name AS tax_profile_name,
@@ -830,10 +805,6 @@ async fn list_catalog_tax_profiles(
     }
 }
 
-/// Removes a tax profile from the finance catalogue: deleted when nothing
-/// names it, otherwise archived (inactive, valid until today) so quotes,
-/// invoices and price history keep it. The default profile and the profiles
-/// the server resolves by key are refused.
 async fn delete_tax_profile(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

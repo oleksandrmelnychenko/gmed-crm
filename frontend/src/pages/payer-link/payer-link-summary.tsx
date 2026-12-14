@@ -9,7 +9,7 @@ import { checkboxClass } from "@/components/record-workspace/primitives/design-t
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import { revealCabinetTarget } from "@/pages/patient-lead/lead-request-field-target";
-import { LEAD_CABINET_LANGS } from "@/pages/patient-lead/lead-request-text";
+import { LEAD_CABINET_LANGS } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 
 import type { PayerDocument, PayerQuestionnaire, PayerSignaturePackage, PayerType } from "./payer-link-api";
 import {
@@ -28,17 +28,10 @@ import {
 import { DocumentList, Notice } from "./payer-link-parts";
 import { fieldLabel, missingLabel, stepTitle, type PayerLabelField, type PayerLinkText } from "./payer-link-text";
 
-// Step 8 of the payer page: what is still missing, everything entered, the
-// confirmation and "send"; submitted answers are available on request only.
-
 type Row = { label: string; value: string };
 
 type Files = { label: string; items: readonly PayerDocument[] };
 
-/**
- * `extract`: the register extract an organisation uploaded itself, listed under its own name before the ID copies.
- * `notStated`: nothing was entered and no file stands for the step, so it reads «Keine Angabe».
- */
 type Group = { step: PayerStep; rows: Row[]; documents?: Files; extract?: Files; notStated?: boolean };
 
 const LANGUAGE_NAMES = Object.fromEntries(LEAD_CABINET_LANGS.map((option) => [option.value, option.name])) as Record<string, string>;
@@ -47,7 +40,6 @@ function oneOf<Key extends string>(labels: Record<Key, string>, value: string): 
   return (labels as Record<string, string>)[value] ?? value;
 }
 
-/** The entered answers grouped by step; empty answers are left out. */
 export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDraft, steps: readonly PayerStep[], text: PayerLinkText, lang: string): Group[] {
   const payerType: PayerType = questionnaire.payer_type;
   const organisation = isOrganisation(payerType);
@@ -57,6 +49,7 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
   const row = (field: PayerLabelField, value: string, title = label(field)): Row | null => (value.trim() ? { label: title, value } : null);
   const rows = (...items: (Row | null)[]) => items.filter((item): item is Row => item !== null);
 
+  const contactChannelSet = new Set(questionnaire.privacy?.contact_channels ?? []);
   const privacy: Row[] = rows(
     questionnaire.privacy?.acknowledged_at
       ? { label: text.privacyAck, value: text.privacyAckedAt(formatAppDateTime(questionnaire.privacy.acknowledged_at)) }
@@ -64,7 +57,7 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
     {
       label: text.contactQuestion,
       value:
-        CONTACT_CHANNELS.filter((channel) => (questionnaire.privacy?.contact_channels ?? []).includes(channel))
+        CONTACT_CHANNELS.filter((channel) => contactChannelSet.has(channel))
           .map((channel) => text.contactChannels[channel])
           .join(", ") || text.notStated,
     },
@@ -144,12 +137,12 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
             .join(" · "),
         }));
 
+  const fundsSourceSet = new Set(draft.funds_sources);
   const funds: Row[] = rows(
     row(
       "relationship_kind",
       draft.relationship_kind
         ? [
-            // The label of the select (QA 2026-10-24): an organisation reads "the patient's employer".
             oneOf(organisation ? { ...text.relationshipKinds, ...text.organisationRelationshipKinds } : text.relationshipKinds, draft.relationship_kind),
             draft.relationship_kind === "other" ? draft.relationship : "",
           ]
@@ -161,7 +154,7 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
     organisation ? row("industry", draft.industry) : row("occupation", draft.occupation),
     row(
       "funds_sources",
-      ALL_FUNDS_SOURCES.filter((source) => draft.funds_sources.includes(source))
+      ALL_FUNDS_SOURCES.filter((source) => fundsSourceSet.has(source))
         .map((source) => text.fundsSources[source])
         .join(", "),
     ),
@@ -187,9 +180,6 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
     );
   });
 
-  // The extract replaces the ID: no "not stated", no "no file" for what is not asked (QA 2026-11-01).
-  // An extract the organisation uploaded itself is no scan of the representative's ID: it is listed
-  // as the extract, apart from the ID copies (QA 2026-11-10).
   const { identity: identityFiles, extract: extractFiles } = splitIdentityDocuments(questionnaire.identity_documents);
   const extractOnFile = organisation && questionnaire.register_extract_on_file === true;
   const extractInstead = extractOnFile && identity.length === 0 && identityFiles.length === 0;
@@ -199,17 +189,14 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
     { step: "details", rows: details },
     {
       step: "identity",
-      // "GMED holds it" for an extract filed by GMED; the organisation's own upload is the file below.
       rows: extractInstead ? (extractFiles.length > 0 ? [] : [{ label: text.identityExtractLabel, value: text.identityExtractOnFileShort }]) : identity,
       extract: extractFiles.length > 0 ? { label: text.identityExtractLabel, items: extractFiles } : undefined,
-      // With the extract on file a copy of the ID is not asked: no "no file" row for it.
       documents: extractInstead || (extractOnFile && identityFiles.length === 0) ? undefined : { label: text.identityFiles, items: identityFiles },
     },
     { step: "owners", rows: owners },
     {
       step: "funds",
       rows: funds,
-      // A proof that is not asked for is no "no file" row (QA 2026-10-24); a file uploaded anyway is listed.
       documents:
         questionnaire.funds_proof_required || (questionnaire.funds_proof_documents ?? []).length > 0
           ? { label: text.fundsProof, items: questionnaire.funds_proof_documents ?? [] }
@@ -218,17 +205,15 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
     { step: "payment", rows: payment },
     { step: "declarations", rows: declarations },
   ];
-  // A step answered by its files alone (the payer's ID scan: its data are GMED's to fill) is no
-  // «Keine Angabe» above the uploaded scan (QA 2026-12-08, T9-05).
+  const stepSet = new Set(steps);
   return all
-    .filter((group) => steps.includes(group.step))
+    .filter((group) => stepSet.has(group.step))
     .map((group) => ({
       ...group,
       notStated: group.rows.length === 0 && !group.extract && (group.documents?.items.length ?? 0) === 0,
     }));
 }
 
-/** Everything entered, grouped like the steps; with `onEdit` each group leads back to its step. */
 export function AnswersSummary({
   questionnaire,
   steps,
@@ -286,7 +271,6 @@ export function AnswersSummary({
   );
 }
 
-/** The list "please add", grouped by step, each group with a way back to its step. */
 export function MissingList({
   questionnaire,
   steps,
@@ -334,7 +318,6 @@ export function MissingList({
   );
 }
 
-/** Step 8: missing list, summary, confirmation and "send". */
 export function SummaryStep({
   questionnaire,
   steps,
@@ -357,13 +340,10 @@ export function SummaryStep({
   onSubmit: () => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
-  // «Send» pressed without the confirmation: the box is shown and marked, as «Next» shows a
-  // missing field (QA 2026-11-10, A-3: a disabled button said nothing on a long page).
   const [confirmAsked, setConfirmAsked] = useState(false);
   const confirmRef = useRef<HTMLLabelElement | null>(null);
   const missing = (questionnaire.missing_for_submit ?? []).length > 0;
   const blockedReason = uploading ? text.uploading : missing ? text.submitNeedsMissing : !confirmed ? text.submitNeedsConfirm : null;
-  // Only the confirmation holds the sending: the button stays pressable and leads to the box.
   const onlyConfirmMissing = !uploading && !missing && !confirmed;
   return (
     <div className="space-y-5" data-testid="payer-link-step-summary">
@@ -420,10 +400,6 @@ export function SummaryStep({
   );
 }
 
-/**
- * Where the documents for the payer's signature stand (phase 3b, 6.3): sent
- * through Skribble, or signed and back at GMED; nothing without a package.
- */
 function SignatureStatus({ signature, text }: { signature: PayerSignaturePackage; text: PayerLinkText }) {
   const signed = signature.status === "signed";
   return (
@@ -437,7 +413,6 @@ function SignatureStatus({ signature, text }: { signature: PayerSignaturePackage
   );
 }
 
-/** The completion screen; submitted details open separately, read-only. */
 export function ThankYou({
   questionnaire,
   steps,

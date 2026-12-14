@@ -32,7 +32,6 @@ const ru = (text: string) => text;
 const de = (_ru: string, text: string) => text;
 
 const documents = [
-  // Listed out of order: the bundle's order wins.
   { slot: "cost_estimate", document_id: "doc-4", title: "Kostenvoranschlag (Ausfertigung Zahler/in)", version: 1, signed_at: null },
   { slot: "self_disclosure", document_id: "doc-1", title: "Selbstauskunft der zahlenden Person", version: 2, signed_at: null },
   { slot: "cost_coverage", document_id: "doc-2", title: "Kostenübernahmeerklärung", version: 3, signed_at: null },
@@ -87,10 +86,8 @@ describe("payer package state", () => {
     expect(value.order).toEqual({ id: "order-1", number: "A-2026-0042" });
     expect(normalizeLeadPayerPackageState({})).toBeNull();
     expect(normalizeLeadPayerPackageState([])).toBeNull();
-    // A request status passed through reads as the package's.
     expect(state({}, { status: "completed" }).package?.status).toBe("signed");
     expect(state({}, { status: "submission_unknown" }).package?.status).toBe("sending");
-    // Without languages the four of Skribble.
     expect(state({ languages: undefined }).languages).toEqual(["de", "en", "fr", "it"]);
   });
 
@@ -149,7 +146,6 @@ describe("payer package labels", () => {
       "no_third_party",
       "order_missing",
       "cost_estimate_missing",
-      // QA 2026-11-10: this reason stood only in a data attribute.
       "cost_estimate_outdated",
       "payer_signer_incomplete",
       "payer_documents_pending",
@@ -234,7 +230,6 @@ describe("payer package labels", () => {
       tone: "success",
       text: "Zahler auf Papier identifiziert: unterschriebene Selbstauskunft und Ausweis des Zahlers",
     });
-    // Signed on paper but the ID still missing: the QES line stays.
     expect(payerPackageIdentificationText(state().payer_identification, ru, { ...paper, identified: false })?.text)
       .toBe("Идентификация плательщика (QES): ещё нет");
   });
@@ -242,7 +237,6 @@ describe("payer package labels", () => {
   it("starts the invitation in the suggested language", () => {
     expect(payerPackageLanguageOf(state(), null)).toBe("en");
     expect(payerPackageLanguageOf(state(), "fr")).toBe("fr");
-    // Not a language of Skribble: the suggestion, else German.
     expect(payerPackageLanguageOf(state(), "uk")).toBe("en");
     expect(payerPackageLanguageOf(state({ suggested_language: "ru" }), null)).toBe("de");
     expect(payerPackageLanguageOf(state({ suggested_language: null }, { language: "it" }), null)).toBe("it");
@@ -276,11 +270,9 @@ describe("payer package actions", () => {
       sendEnabled: false,
       details: false,
     });
-    // Sales: the server allows neither.
     expect(payerPackageActions(state({ can_prepare: false, can_send: false }, {}), true)).toMatchObject({ prepare: null, sendShown: false });
     const pending = state({ can_prepare: false, can_send: false }, { status: "pending", request_id: "request-1", sent_at: "2026-10-06T11:00:00Z" });
     expect(payerPackageActions(pending, true)).toEqual({ prepare: null, sendShown: false, sendEnabled: false, details: true });
-    // A declined package can go out again.
     expect(payerPackageActions(state({ can_send: true }, { status: "declined", request_id: "request-1" }), true)).toMatchObject({
       sendShown: true,
       sendEnabled: true,
@@ -349,7 +341,6 @@ describe("payer package: Skribble's languages", () => {
     );
     expect(payerPackageLanguageHint(russian, "de", ru)).toContain("на выбранном языке");
     expect(payerPackageLanguageHint(state({ payer_language: "de" }), "de", ru)).toBeNull();
-    // An older server sends no payer language.
     expect(state().payer_language).toBeNull();
     expect(payerPackageLanguageHint(state(), "en", ru)).toBeNull();
   });

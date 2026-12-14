@@ -3,12 +3,6 @@ import { formatIntakeDate } from "@/pages/orders/model/order-intake";
 
 export type OrderPeriodWarning = { key: "past" | "started"; ru: string; de: string };
 
-/**
- * Soft warnings for the order period. Orders are sometimes recorded after the
- * fact, so nothing here blocks; it only makes a past period visible before
- * signatures are collected. The framework contract has no validity period, so
- * the dates are never compared with it.
- */
 export function orderPeriodWarnings(
   dateFrom: string | null | undefined,
   dateTo: string | null | undefined,

@@ -2,19 +2,10 @@ import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import type { Translations } from "@/lib/i18n";
 import { formatRoleLabel, knownRoleLabel } from "@/lib/role-labels";
 
-/**
- * Readable details of an audit row (QA E2-03): known context keys with
- * translated labels and formatted values — dates as DD.MM.YYYY HH:MM, yes/no,
- * translated reasons — and nothing for empty values. Record ids, request
- * metadata and keys without a label stay in the "technical data" of the
- * detail sheet.
- */
 export type ActivityContextEntry = { key: string; label: string; value: string };
 
-/** Request metadata the audit middleware adds to every annotated row. */
 const REQUEST_KEYS = new Set(["method", "route", "latency_ms", "is_ceo_access", "redacted"]);
 
-/** Lists whose items are codes or ids: their number is what a reader needs. */
 const COUNTED_LIST_KEYS = new Set([
   "fields",
   "visible_fields",
@@ -28,7 +19,6 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Postgres and chrono write up to nine fractional digits; dates parse three. */
 function normalizeInstant(value: string): string {
   return value.replace(/(\.\d{3})\d+/, "$1");
 }
@@ -45,7 +35,6 @@ function roleLabel(value: string, t: Translations): string | undefined {
   return knownRoleLabel(value, t);
 }
 
-/** Keys whose value (or array items) are internal user role slugs. */
 const ROLE_KEYS = new Set([
   "role",
   "actor_role",
@@ -57,17 +46,10 @@ const ROLE_KEYS = new Set([
   "new_role",
 ]);
 
-/** Keys whose value is the status code of the changed record. */
 const STATUS_KEYS = new Set(["status", "previous_status", "from_status", "to_status", "new_status", "old_status"]);
-/** Keys whose value is a language code ("de", "ru"). */
 const LANGUAGE_KEYS = new Set(["language", "preferred_language", "lang", "locale"]);
 const CODE_VALUE = /^[a-z][a-z0-9_]*$/;
 
-/**
- * A stored code shown in words (QA E3-01): first the label of exactly this
- * key and value, then the shared dictionaries — statuses, languages,
- * document categories, other known codes. Unknown codes stay as they are.
- */
 function codeLabel(key: string, text: string, t: Translations): string | undefined {
   const exact = t.uiText[`activity_context_${key}_${text}`];
   if (exact) return exact;
@@ -116,7 +98,6 @@ function formatContextValue(key: string, value: unknown, t: Translations): strin
   return formatScalar(key, value, t);
 }
 
-/** Labels of the patient fields of the access matrix (as on /admin/access). */
 const ACCESS_FIELD_LABEL_KEYS: Record<string, string> = {
   name: "field_name",
   birth_date: "field_birth_date",
@@ -147,12 +128,6 @@ function translationByKey(t: Translations, key: string | undefined): string | un
   return typeof value === "string" ? value : undefined;
 }
 
-/**
- * A cell change of the access matrix (QA 2026-11-12 S3-3: the row showed
- * «—»): role, field and the level as "old → new". The server stores the new
- * cell under `new_value` and, since this fix, the old one under
- * `previous_value`.
- */
 function accessPolicyContextEntries(
   context: Record<string, unknown>,
   t: Translations,
@@ -200,7 +175,6 @@ function accessPolicyContextEntries(
   return entries;
 }
 
-/** The known, non-empty entries of an audit context, in their stored order. */
 export function activityContextEntries(
   context: Record<string, unknown> | null | undefined,
   t: Translations,
@@ -211,7 +185,6 @@ export function activityContextEntries(
   const entries: ActivityContextEntry[] = [];
   for (const [key, raw] of Object.entries(context)) {
     if (REQUEST_KEYS.has(key) || isIdKey(key)) continue;
-    // A numeric status is the HTTP status of the request, not a record status.
     if (key === "status" && typeof raw === "number") continue;
     const label = contextKeyLabel(key, t);
     if (!label) continue;
@@ -228,12 +201,6 @@ function isValueRecord(value: ActivityValues): value is Record<string, unknown> 
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * What a before/after audit row changed, as "field: old → new" (QA
- * 2026-11-10, E F-7: "Пользователь изменён" named no field). Only fields
- * that have a label (`activity_change_key_<field>`), are stored on both
- * sides and differ; an empty side reads "—".
- */
 export function activityChangeEntries(
   oldValue: ActivityValues,
   newValue: ActivityValues,
@@ -255,7 +222,6 @@ export function activityChangeEntries(
   return entries;
 }
 
-/** One line for the table: up to three entries, "—" when nothing is left. */
 export function activityContextSummary(
   context: Record<string, unknown> | null | undefined,
   t: Translations,
@@ -279,11 +245,6 @@ const SIGN_IN_ACTIONS = new Set([
   "token_theft_detected",
 ]);
 
-/**
- * Who acted, when the row has no staff name: a patient or lead login, the
- * payer through the token link (QA E2-03 — not an "unauthorized request"), an
- * anonymous sign-in attempt, or the system itself (scheduled jobs, webhooks).
- */
 export function activityActorLabel(
   activity: { user_name?: string | null; actor_role?: string | null; action: string; entity_type?: string | null },
   t: Translations,

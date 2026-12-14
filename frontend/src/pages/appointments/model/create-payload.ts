@@ -18,20 +18,13 @@ export type CreateAppointmentValidationMessages = {
   medicalProviderRequired: string;
   timePairError: string;
   timeRangeError: string;
-  /** The end date lies before the date; falls back to `timeRangeError`. */
   endDateBeforeStartError?: string;
-  /** The visit is longer than the server accepts; falls back to `timeRangeError`. */
   endDateTooFarError?: string;
-  /** A visit with an end date cannot repeat; falls back to `timeRangeError`. */
   multiDayRepeatError?: string;
   repeatIntervalError: string;
   repeatRequireEndError: string;
 };
 
-/**
- * What is wrong with the form's end date: before the date, or further away
- * than the server accepts. "" when it is fine.
- */
 export function appointmentEndDateError(
   form: Pick<AppointmentFormState, "date" | "endDate">,
   messages: Pick<
@@ -142,8 +135,6 @@ export function buildCreateAppointmentPayload(
     ...(additionalDoctors.length > 0 ? { additional_doctors: additionalDoctors } : {}),
     owner_user_id: form.ownerUserId || null,
     interpreter_id: form.interpreterId || null,
-    // The visit's own mark only when somebody set it: without the key the
-    // planning of the visit's order decides.
     ...(form.appointmentType === "medical" &&
     typeof form.interpreterNeeded === "boolean"
       ? { interpreter_needed: form.interpreterNeeded }

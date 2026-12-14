@@ -74,15 +74,12 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<IncomingInvoice | null>(null);
-  const [pendingSettlement, setPendingSettlement] = useState<IncomingInvoice | null>(null);
+  const pendingSettlementRef = useRef<IncomingInvoice | null>(null);
   const [paymentChoice, setPaymentChoice] = useState<IncomingInvoice | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
-  // Two clicks in the same tick both saw paymentBusy false and sent two
-  // requests (QA 2026-12-08 T5-38); the ref is set before the first await.
   const paymentBusyRef = useRef(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paidOn, setPaidOn] = useState(() => appDateKey());
-  // The date field shows a day it did not take (a future one): no payment is booked with the old date.
   const [paidOnRefused, setPaidOnRefused] = useState(false);
   const [accounts, setAccounts] = useState<CompanyFinancialAccount[]>([]);
   const [opening, setOpening] = useState<string | null>(null);
@@ -118,10 +115,11 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
   }, [selectedCurrency, canManage, refresh, accountsFailed]);
 
   useEffect(() => {
-    if (paymentChoice || !pendingSettlement) return;
-    setSelected(pendingSettlement);
-    setPendingSettlement(null);
-  }, [paymentChoice, pendingSettlement]);
+    if (paymentChoice || !pendingSettlementRef.current) return;
+    const nextSettlement = pendingSettlementRef.current;
+    pendingSettlementRef.current = null;
+    setSelected(nextSettlement);
+  }, [paymentChoice]);
 
   async function preview(row: IncomingInvoice) {
     if (!row.source_document_id || opening) return;
@@ -145,14 +143,12 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
     }
     setOpening(null);
   }
-  // One money style app-wide ("1.400,00 €"), not the UI locale's.
   const money = (amount: string, currency: string) => formatMoneyAmount(amount, currency);
   const statusLabel = (row: IncomingInvoice) => {
     if (row.status === "cancelled") return tx("Отменён", "Storniert");
     if (row.status === "expected") return tx("Ожидается", "Erwartet");
     if (row.settlement_status === "paid_by_patient") return tx("Оплачен пациентом", "Vom Patienten bezahlt");
     if (row.settlement_status === "paid") return tx("Оплачен", "Bezahlt");
-    // Overdue outranks a partial payment, as in company finance.
     if (row.status === "overdue") return tx("Просрочен", "Überfällig");
     if (row.settlement_status === "partial") return tx("Частично оплачен", "Teilweise bezahlt");
     if (row.status === "received") return tx("На проверке", "Zu prüfen");
@@ -259,8 +255,6 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
       </>}
       toolbarAfter={<DataTablePager pageIndex={page} pageSize={25} totalRows={total} totalPages={Math.max(1, Math.ceil(total / 25))} previousLabel={tx("Назад", "Zurück")} nextLabel={tx("Далее", "Weiter")} onPageChange={setPage} />}
       emptyState={tx("Входящих счетов пока нет", "Noch keine Eingangsrechnungen")}
-      // A row opens its order's supplier invoices; inside that order (or
-      // without one) it opens the original invoice.
       onRowClick={row => {
         if (row.order_id && row.order_id !== orderId) {
           staffGo(`/orders/${row.order_id}?section=commercial&sub=supplier-invoices`);
@@ -306,7 +300,7 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
               </button> : null}
               <button type="button" disabled={paymentBusy || paymentChoice.paid_by === "patient" || ["received", "expected"].includes(paymentChoice.status)}
                 className="group flex min-h-32 flex-col rounded-lg border border-border/70 bg-card p-3.5 text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={() => { setPaymentError(null); setPendingSettlement(paymentChoice); setPaymentChoice(null); }}>
+                onClick={() => { setPaymentError(null); pendingSettlementRef.current = paymentChoice; setPaymentChoice(null); }}>
                 <span className="mb-3 flex items-center text-foreground"><Building2 className="size-5" /></span>
                 <span className="block text-sm font-semibold text-foreground">{Number(paymentChoice.company_paid_gross) > 0 ? tx("История оплат GMED", "GMED-Zahlungsverlauf") : tx("Оплатила GMED", "Von GMED bezahlt")}</span>
                 <span className="mt-1 block text-xs text-muted-foreground">{tx("Дата, счёт и сумма выплаты указываются далее.", "Datum, Konto und Betrag werden im nächsten Schritt erfasst.")}</span>

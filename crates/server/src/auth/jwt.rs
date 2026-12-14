@@ -3,28 +3,14 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, TokenData, Valid
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// JWT Claims for access tokens.
-///
-/// Short-lived (15 min). Contains everything needed for stateless authz.
-/// No DB lookup needed for every request — only for sensitive mutations.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
-    /// Subject: user ID
     pub sub: Uuid,
-    /// User role (for fast RBAC checks without DB hit)
     pub role: String,
-    /// Token family ID (to correlate with refresh token family)
     pub fam: Uuid,
-    /// Issued at (unix timestamp)
     pub iat: i64,
-    /// Expiration (unix timestamp)
     pub exp: i64,
-    /// JWT ID (unique per token, for audit trail)
     pub jti: Uuid,
-    /// The role must use a second factor and the account has none yet: the
-    /// session reaches only the two-factor setup, identity and sign-out
-    /// (`auth::middleware`). Set when the session is created or refreshed;
-    /// absent (false) in every other token.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mfa_enrol: bool,
 }
@@ -56,8 +42,6 @@ pub fn issue_access_token_with_duration(
     issue_session_access_token(secret, user_id, role, family_id, duration_minutes, false)
 }
 
-/// An access token of a session; `mfa_enrol` confines it to the two-factor
-/// setup (see [`Claims::mfa_enrol`]).
 pub fn issue_session_access_token(
     secret: &str,
     user_id: Uuid,

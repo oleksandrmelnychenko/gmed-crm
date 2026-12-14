@@ -47,7 +47,7 @@ export function RepeatIntakePicker({ patientId, lang, onPick, onClose }: {
       if (!active) return;
       if (!items.length) onPick(null, repeatCreationKey(patientId));
       else {
-        try { localStorage.removeItem(`gmed:repeat-intake:pending:${patientId}`); } catch { /* Storage is optional. */ }
+        try { localStorage.removeItem(`gmed:repeat-intake:pending:${patientId}`); } catch { void 0; }
         if (items.length === 1) onPick(items[0].id);
         else setDrafts(items);
       }

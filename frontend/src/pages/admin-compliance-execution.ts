@@ -1,10 +1,5 @@
 import { formatUiText } from "@/lib/i18n";
 
-/**
- * The sentence shown after «Исполнить» of a DSGVO request: what was done and
- * the next step, in the UI language — never the raw server answer (QA
- * 2026-11-13 F-B4). `ui` is the `uiText` dictionary of the UI language.
- */
 export function privacyExecutionSummary(
   payload: unknown,
   ui: Record<string, string | undefined>,

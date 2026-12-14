@@ -475,8 +475,6 @@ export interface PatientsPortalTranslations {
   portal_dashboard_general_feedback: string;
   portal_dashboard_missing_required_document_one: string;
   portal_dashboard_missing_required_document_many: string;
-  // KPI tiles: each sub-line counts the tile's own subject; "{count}" phrases
-  // come in the CLDR forms one / few / many (German uses "many" for "other").
   portal_dashboard_more_sections: string;
   portal_dashboard_next_visit_on: string;
   portal_dashboard_no_visit_planned: string;
@@ -698,14 +696,12 @@ export interface PatientsPortalTranslations {
   patient_profile_editor_invalid_email: string;
   patient_profile_editor_invalid_phone: string;
   patient_profile_editor_check_fields: string;
-  // New-patient form: no preselected sex, postcode checks, minor guardian.
   patient_form_choose_gender: string;
   patient_form_zip_invalid_germany: string;
   patient_form_zip_invalid: string;
   patient_form_minor_needs_guardian: string;
   patient_form_birth_date_future: string;
   patient_form_birth_date_too_early: string;
-  // Patients list footer: "1 Patient", "2 пациента", "5 пациентов".
   patients_list_count_one: string;
   patients_list_count_few: string;
   patients_list_count_many: string;

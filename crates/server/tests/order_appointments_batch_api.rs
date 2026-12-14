@@ -1,6 +1,3 @@
-//! Several visits of an order created in one action from the planning grid
-//! (planning stage 6) and the busy time the grid shows. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -203,7 +200,6 @@ async fn order_visit_count(fx: &Fixture) -> i64 {
         .unwrap()
 }
 
-/// A visit of another patient with the given doctor.
 async fn seed_foreign_booking(fx: &Fixture, doctor: Uuid, date: NaiveDate, start: &str, end: &str) {
     let other = seed_patient(&fx.pool, &format!("{}-other-{start}", fx.tag), fx.pm_id).await;
     sqlx::query(
@@ -247,9 +243,7 @@ async fn dry_run_lists_batch_and_existing_conflicts_and_writes_nothing() {
     seed_foreign_booking(&fx, fx.doctor_b, day(10), "14:00", "15:00").await;
     let items = vec![
         visit(&fx, fx.doctor_a, day(10), "09:00", "10:00"),
-        // The patient cannot be at two doctors at 09:30.
         visit(&fx, fx.doctor_b, day(10), "09:30", "10:30"),
-        // Doctor B sees another patient at 14:00.
         visit(&fx, fx.doctor_b, day(10), "14:30", "15:00"),
     ];
 
@@ -265,7 +259,6 @@ async fn dry_run_lists_batch_and_existing_conflicts_and_writes_nothing() {
     );
     assert_eq!(body["failures"][0]["scopes"], json!(["patient"]));
 
-    // Without the in-batch overlap the existing booking is reported.
     let (status, body) =
         post_batch(&fx, &fx.pm, true, vec![items[0].clone(), items[2].clone()]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -273,13 +266,11 @@ async fn dry_run_lists_batch_and_existing_conflicts_and_writes_nothing() {
     assert_eq!(body["failures"][0]["conflicts"]["doctor_conflict_count"], 1);
     assert_eq!(order_visit_count(&fx).await, 0);
 
-    // A real run is refused the same way, all or nothing.
     let (status, body) =
         post_batch(&fx, &fx.pm, false, vec![items[0].clone(), items[2].clone()]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(order_visit_count(&fx).await, 0);
 
-    // A clean plan passes the dry run and still writes nothing.
     let (status, body) = post_batch(&fx, &fx.pm, true, vec![items[0].clone()]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["ok"], true);
@@ -327,7 +318,6 @@ async fn batch_creates_unreleased_visits_with_audit_and_one_interpreter_notice()
         .fetch_all(&fx.pool)
         .await
         .unwrap();
-    // The plan waits for its release to the portal.
     assert!(rows.iter().all(|row| row.0.is_none() && row.4 == "medical"));
     assert_eq!(rows[0].1, Some(interpreter));
     assert_eq!(rows[0].2, Some(true));
@@ -426,7 +416,6 @@ async fn busy_time_hides_other_patients_and_only_planners_may_batch() {
     assert!(items[1]["id"].is_null(), "{body}");
     assert!(!body.to_string().contains("Secret foreign title"));
 
-    // An interpreter cannot plan; a PM without the patient cannot either.
     let interpreter = seed_user(&fx.pool, &fx.tag, "interpreter").await;
     let (status, _) = post_batch(
         &fx,
@@ -477,9 +466,6 @@ async fn invalid_items_are_listed_by_index() {
     );
     assert_eq!(order_visit_count(&fx).await, 0);
 }
-
-// «После приёмов» (planning stage 7): clinic invoices sorted under visits and
-// the interpreter's hours in the order pipeline.
 
 async fn seed_order_visit(fx: &Fixture, date: NaiveDate, start: &str, end: &str) -> Uuid {
     sqlx::query_scalar(
@@ -559,7 +545,6 @@ async fn clinic_invoice_covers_several_visits_optionally_with_audit() {
     let second = seed_order_visit(&fx, day(-3), "11:00", "12:00").await;
     let invoice = seed_clinic_invoice(&fx, fx.order_id, &format!("RE-{}", fx.tag)).await;
 
-    // Without a link the invoice stays with the order.
     let (status, body) = visit_invoices(&fx, &fx.pm).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"][0]["appointment_ids"], json!([]));
@@ -571,7 +556,6 @@ async fn clinic_invoice_covers_several_visits_optionally_with_audit() {
     expected.sort();
     assert_eq!(body["items"][0]["appointment_ids"], json!(expected));
 
-    // Replacing the set removes one link; each change has its audit row.
     let (status, _) = set_links(&fx, &fx.pm, invoice, &[second]).await;
     assert_eq!(status, StatusCode::OK);
     let audit: Vec<String> = sqlx::query_scalar(
@@ -598,7 +582,6 @@ async fn clinic_invoice_covers_several_visits_optionally_with_audit() {
         1
     );
 
-    // A visit of another order is refused and nothing changes.
     let other_order =
         seed_order(&fx.pool, &format!("{}-o2", fx.tag), fx.patient_id, fx.pm_id).await;
     let foreign: Uuid = sqlx::query_scalar(
@@ -620,14 +603,12 @@ async fn clinic_invoice_covers_several_visits_optionally_with_audit() {
         json!([second.to_string()])
     );
 
-    // An interpreter neither reads nor sorts the order's invoices.
     let interpreter = seed_user(&fx.pool, &fx.tag, "interpreter").await;
     let (status, _) = visit_invoices(&fx, &bearer(interpreter, "interpreter")).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = set_links(&fx, &bearer(interpreter, "interpreter"), invoice, &[]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Emptying the set leaves the invoice with the order alone.
     let (status, _) = set_links(&fx, &fx.pm, invoice, &[]).await;
     assert_eq!(status, StatusCode::OK);
     let (_, body) = visit_invoices(&fx, &fx.pm).await;
@@ -679,9 +660,6 @@ async fn pipeline_names_the_interpreter_hours_of_each_visit() {
     assert_eq!(row["interpreter_needed"], true);
 }
 
-// Grid drafts of a lead's order (owner 2026-11-13): saved while the order has
-// no patient, turned into visits by the batch once it has one.
-
 async fn seed_lead_order(fx: &Fixture) -> (Uuid, Uuid) {
     let lead: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, email, created_by)
@@ -717,7 +695,6 @@ async fn a_lead_order_keeps_a_grid_draft_that_the_batch_turns_into_visits() {
     first["interpreter_needed"] = json!(true);
     let second = visit(&fx, fx.doctor_b, day(20), "11:00", "11:45");
 
-    // No patient yet: the batch is refused, the draft is saved.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -745,7 +722,6 @@ async fn a_lead_order_keeps_a_grid_draft_that_the_batch_turns_into_visits() {
     assert_eq!(items[0]["interpreter_needed"], true);
     assert_eq!(items[1]["doctor_id"], json!(fx.doctor_b));
 
-    // The busy time of the lead's grid shows the doctors' bookings only.
     seed_foreign_booking(&fx, fx.doctor_a, day(20), "13:00", "14:00").await;
     let (status, body) = json_request(
         &fx.app,
@@ -764,7 +740,6 @@ async fn a_lead_order_keeps_a_grid_draft_that_the_batch_turns_into_visits() {
     assert_eq!(body["items"].as_array().unwrap().len(), 1, "{body}");
     assert_eq!(body["items"][0]["scopes"], json!(["doctor"]));
 
-    // A doctor of another provider is refused; an interpreter may not plan.
     let other_provider = seed_provider(&fx.pool, &format!("{}-p3", fx.tag)).await;
     let mut wrong = visit(&fx, fx.doctor_a, day(21), "09:00", "10:00");
     wrong["provider_id"] = json!(other_provider);
@@ -794,7 +769,6 @@ async fn a_lead_order_keeps_a_grid_draft_that_the_batch_turns_into_visits() {
         "a refused save keeps the draft"
     );
 
-    // The order gets its patient; creating the visits removes the draft.
     sqlx::query("UPDATE orders SET patient_id = $2 WHERE id = $1")
         .bind(lead_order)
         .bind(fx.patient_id)
@@ -833,7 +807,6 @@ async fn a_planner_turns_the_ceos_own_draft_booking_into_visits() {
     let mut planned = visit(&fx, fx.doctor_a, day(30), "09:00", "10:00");
     planned["interpreter_id"] = json!(ceo);
 
-    // Nobody but the CEO lays the CEO into a draft.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -853,7 +826,6 @@ async fn a_planner_turns_the_ceos_own_draft_booking_into_visits() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The planner sees who is booked and turns the draft into visits.
     let (status, body) = json_request(&fx.app, "GET", &drafts_path, &fx.pm, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"][0]["interpreter_id"], json!(ceo));
@@ -874,7 +846,6 @@ async fn a_planner_turns_the_ceos_own_draft_booking_into_visits() {
             .unwrap();
     assert_eq!(interpreter, Some(ceo));
 
-    // The draft is gone with the visits: the planner cannot book the CEO anew.
     let mut again = visit(&fx, fx.doctor_a, day(31), "09:00", "10:00");
     again["interpreter_id"] = json!(ceo);
     let (status, body) = post_batch(&fx, &fx.pm, false, vec![again]).await;
@@ -882,8 +853,6 @@ async fn a_planner_turns_the_ceos_own_draft_booking_into_visits() {
     assert_eq!(failure_codes(&body), vec![(0, "invalid".to_string())]);
 }
 
-// A paused order (owner 2026-12-08, QA T2-34): no new visits and no new
-// planned services until it is resumed; what was planned is still delivered.
 #[tokio::test]
 async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open() {
     let Some(fx) = fixture().await else {
@@ -902,7 +871,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     .await
     .unwrap();
 
-    // The pause needs its reason; the reason is kept with the status change.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -932,7 +900,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     .await
     .unwrap();
     assert_eq!(note.as_deref(), Some("Patient travels later"));
-    // The order shows who paused it, when and why (QA T2-33).
     let (status, body) = json_request(
         &fx.app,
         "GET",
@@ -958,7 +925,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
             .is_some_and(|at| !at.is_empty())
     );
 
-    // No visits from the grid, not even as a dry run, and no single visit.
     let (status, body) = post_batch(
         &fx,
         &fx.pm,
@@ -990,7 +956,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     assert_eq!(body["error"], "order_paused");
     assert_eq!(order_visit_count(&fx).await, 0);
 
-    // No new planned service either.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -1014,7 +979,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
             .unwrap();
     assert_eq!(lines, 1);
 
-    // What was planned is still marked delivered.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -1035,7 +999,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
             .unwrap();
     assert!(delivered.is_some());
 
-    // Resumed, the order plans again; resuming needs no reason.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -1069,8 +1032,6 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     assert_eq!(body["ok"], true);
 }
 
-/// «Весь день» on the grid (owner 2026-12-10): an all-day item of the batch
-/// follows the rules of `POST /appointments`.
 fn all_day_visit(fx: &Fixture, doctor: Uuid, date: NaiveDate, end_date: NaiveDate) -> Value {
     json!({
         "provider_id": fx.provider_id,
@@ -1089,7 +1050,6 @@ async fn an_all_day_grid_visit_has_no_times_and_frames_the_patients_other_visits
     let Some(fx) = fixture().await else {
         return;
     };
-    // With times it is refused with the code of the single create.
     let mut with_times = all_day_visit(&fx, fx.doctor_a, day(30), day(31));
     with_times["time_start"] = json!("09:00");
     with_times["time_end"] = json!("10:00");
@@ -1099,7 +1059,6 @@ async fn an_all_day_grid_visit_has_no_times_and_frames_the_patients_other_visits
         failure_codes(&body),
         vec![(0, "appointment_all_day_with_times".to_string())]
     );
-    // A timed item still needs its times.
     let mut no_times = visit(&fx, fx.doctor_b, day(30), "09:00", "10:00");
     no_times["time_start"] = json!(null);
     no_times["time_end"] = json!(null);
@@ -1107,7 +1066,6 @@ async fn an_all_day_grid_visit_has_no_times_and_frames_the_patients_other_visits
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(failure_codes(&body), vec![(0, "invalid".to_string())]);
 
-    // The stay's doctor is still taken on its days.
     let (status, body) = post_batch(
         &fx,
         &fx.pm,
@@ -1129,7 +1087,6 @@ async fn an_all_day_grid_visit_has_no_times_and_frames_the_patients_other_visits
     assert_eq!(body["failures"][0]["scopes"], json!(["doctor"]));
     assert_eq!(order_visit_count(&fx).await, 0);
 
-    // The patient's examination with another doctor lies inside the stay.
     let (status, body) = post_batch(
         &fx,
         &fx.pm,
@@ -1163,7 +1120,6 @@ async fn an_all_day_grid_visit_has_no_times_and_frames_the_patients_other_visits
         Some(json!(true))
     );
 
-    // A later visit of the patient inside the stay passes the existing-booking check.
     let (status, body) = post_batch(
         &fx,
         &fx.pm,

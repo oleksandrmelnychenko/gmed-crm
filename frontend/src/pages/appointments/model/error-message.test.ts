@@ -62,7 +62,6 @@ describe("appointmentActionErrorMessage", () => {
     );
   });
 
-  // QA 2026-11-11 L2: «Завершить» only said «Не удалось изменить статус.».
   it("names the open checklist items when a completion is refused", () => {
     const error = new ApiRequestError(
       "At least one targeted appointment has open checklist items and cannot be completed",

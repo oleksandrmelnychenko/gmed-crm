@@ -80,9 +80,7 @@ type PatientTabAccess = {
   canViewFinance?: boolean;
   canViewOperationalSurface: boolean;
   canViewCareHistory?: boolean;
-  /** Appointments tab; falls back to the care-history surface when omitted. */
   canViewAppointments?: boolean;
-  /** Curators tab; falls back to the operational surface when omitted. */
   canViewAssignments?: boolean;
   canViewDocuments: boolean;
   canViewContracts: boolean;
@@ -199,17 +197,6 @@ export function patientLabelFormatLabel(format: PatientLabelFormat) {
   return tr.uiText[format.labelKey] ?? format.labelKey;
 }
 
-/*
- * The patient sub-resources behind the workspace tabs authorize by explicit
- * role lists on the server, which are narrower than the capability registry
- * (e.g. billing holds no `/patients/{id}/appointments`). A tab is shown only
- * when the role holds the capability AND the server admits it, so no role
- * lands on a section that can only render "Insufficient permissions" over an
- * empty table. The CEO assistant reads every tab read-only (owner decision
- * 2026-10-11): the server admits it to all of these reads.
- */
-
-/** `/patients/{id}/relations`, `/documents`, `/workflow-checklist`. */
 const PATIENT_RECORD_SERVER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "ceo_assistant",
@@ -220,10 +207,6 @@ const PATIENT_RECORD_SERVER_ROLES: ReadonlySet<string> = new Set([
   "concierge",
 ]);
 
-/**
- * `/patients/{id}/orders` and `/timeline`. The interpreter is not listed: its
- * scope is its own appointments, not the patient's whole history.
- */
 const PATIENT_CARE_HISTORY_SERVER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "ceo_assistant",
@@ -232,14 +215,6 @@ const PATIENT_CARE_HISTORY_SERVER_ROLES: ReadonlySet<string> = new Set([
   "teamlead_interpreter",
 ]);
 
-/**
- * `/patients/{id}/appointments`: the care-history roles without billing (no
- * `appointments.view`: it learns about medical visits from the billing
- * handoff task, not from the calendar) plus the concierge, who reads a
- * patient's appointments (medical ones as blocked slots) but not the orders
- * or the timeline, and the interpreter, who gets only the appointments it
- * runs or owns.
- */
 const PATIENT_APPOINTMENTS_SERVER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "ceo_assistant",
@@ -249,7 +224,6 @@ const PATIENT_APPOINTMENTS_SERVER_ROLES: ReadonlySet<string> = new Set([
   "interpreter",
 ]);
 
-/** `/patients/{id}/assignments` (the curators tab). */
 const PATIENT_ASSIGNMENT_SERVER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "ceo_assistant",
@@ -264,7 +238,6 @@ function serverAdmitsRole(actor: Actor | undefined, roles: ReadonlySet<string>) 
   return role !== undefined && roles.has(role);
 }
 
-/** Relations and workflow. */
 export function canViewPatientOperationalSurface(actor?: Actor) {
   return (
     hasCapability(actor, "patients.view") &&
@@ -272,7 +245,6 @@ export function canViewPatientOperationalSurface(actor?: Actor) {
   );
 }
 
-/** Curators: the patient's assignments. */
 export function canViewPatientAssignmentsSurface(actor?: Actor) {
   return (
     hasCapability(actor, "patients.view") &&
@@ -280,19 +252,12 @@ export function canViewPatientAssignmentsSurface(actor?: Actor) {
   );
 }
 
-/** Staff picker for assignments (`/users` needs `users.view`). */
 export function canLoadPatientAssignableStaff(actor?: Actor) {
   return hasCapability(actor, "users.view");
 }
 
 const PATIENT_ASSIGN_INTERPRETER_ROLES = new Set(["interpreter", "teamlead_interpreter"]);
 
-/**
- * Curators picker source for a manager without `users.view` (QA V2
- * 2026-11-30): the patient manager reads `/appointments/meta/staff` (id, name,
- * role) and, like the interpreter team lead, the interpreters with their
- * eligibility from `/appointments/meta/interpreters`.
- */
 export function patientAssignStaffFallbackPaths(
   actor: Actor | undefined,
   canManageAssignments: boolean,
@@ -302,11 +267,6 @@ export function patientAssignStaffFallbackPaths(
   return ["/appointments/meta/staff", "/appointments/meta/interpreters"];
 }
 
-/**
- * Staff rows for the fallback picker: interpreters only from the eligibility
- * list (blocked, terminated or AVV-less ones are refused by the server), every
- * other role from the staff lookup.
- */
 export function mergePatientAssignStaffFallback(
   staff: ReadonlyArray<{ id: string; name: string; role: string }>,
   interpreters: ReadonlyArray<{ id: string; name: string; role: string; assignable?: boolean }>,
@@ -321,25 +281,16 @@ export function mergePatientAssignStaffFallback(
   return [...rows.values()];
 }
 
-/**
- * `/patients/{id}/label`: CEO, patient manager and the CEO assistant, who
- * prints the label read-only (owner decision 2026-10-11).
- */
 const PATIENT_LABEL_SERVER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "ceo_assistant",
   "patient_manager",
 ]);
 
-/**
- * The print-ready label PDF of a format (server-rendered in the layout of the
- * agency's Word label sheet).
- */
 export function patientLabelPdfPath(patientId: string, format: PatientLabelFormatId) {
   return `/patients/${encodeURIComponent(patientId)}/label.pdf?format=${encodeURIComponent(format)}`;
 }
 
-/** "Print label" in the patient card. */
 export function canPrintPatientLabel(actor?: Actor) {
   return (
     hasCapability(actor, "patients.view") &&
@@ -347,11 +298,6 @@ export function canPrintPatientLabel(actor?: Actor) {
   );
 }
 
-/**
- * `/patients/{id}/documents`: the record roles and the CEO assistant, who
- * reads the patient's documents read-only by the same per-document rule as
- * `/documents?patient_id=` (owner decision 2026-10-11).
- */
 const PATIENT_DOCUMENTS_SERVER_ROLES: ReadonlySet<string> = new Set([
   ...PATIENT_RECORD_SERVER_ROLES,
   "ceo_assistant",
@@ -373,13 +319,6 @@ export function canViewPatientContractsSurface(actor?: Actor) {
   return hasCapability(actor, "contracts.view");
 }
 
-/**
- * Diagnoses, medication and Befunde (`/patients/{id}/clinical`) and the
- * medical PDFs. The interpreter holds `patients.medical.view` for the
- * briefing of its own appointments, but never opens the clinical record,
- * whatever its patient assignment (owner decision 2026-09-28): the server
- * answers it 403. The same for the team lead (QA 2026-11-01 E2).
- */
 export function canViewPatientClinicalProfile(actor?: Actor) {
   const role = actorRole(actor);
   return (
@@ -393,21 +332,9 @@ export function canEditPatientClinicalProfile(actor?: Actor) {
   return hasCapability(actor, "patients.medical.edit");
 }
 
-/**
- * `IMPORT_ROLES` in `clinical_document_imports.rs` and `LOOKUP_ROLES` in
- * `medication_names.rs` (owner decision 2026-10-11): the CEO imports clinical
- * documents for every patient, the patient manager for the patients assigned
- * to it (the server checks the assignment), and both read the medication name
- * suggestions. The other roles get neither the entry points nor the requests
- * the server would always answer with 403 (QA B-02).
- */
 const CLINICAL_IMPORT_SERVER_ROLES: ReadonlySet<string> = new Set(["ceo", "patient_manager"]);
 const MEDICATION_NAME_CATALOG_SERVER_ROLES: ReadonlySet<string> = new Set(["ceo", "patient_manager"]);
 
-/**
- * "Scan and recognise", the import sheet with its history, "Recognise
- * document" on a document row and the medication import history.
- */
 export function canImportPatientClinicalDocuments(actor?: Actor) {
   return (
     hasCapability(actor, "documents.manage") &&
@@ -415,7 +342,6 @@ export function canImportPatientClinicalDocuments(actor?: Actor) {
   );
 }
 
-/** Name suggestions and the brand/substance pair check in the medication form. */
 export function canUseMedicationNameCatalog(actor?: Actor) {
   return serverAdmitsRole(actor, MEDICATION_NAME_CATALOG_SERVER_ROLES);
 }
@@ -432,7 +358,6 @@ export function canViewPatientFinanceSurface(actor?: Actor) {
   return hasCapability(actor, "invoices.view");
 }
 
-/** Orders and the timeline. */
 export function canViewPatientCareHistorySurface(actor?: Actor) {
   return (
     hasAnyCapability(actor, ["orders.view", "appointments.view"]) &&
@@ -440,11 +365,6 @@ export function canViewPatientCareHistorySurface(actor?: Actor) {
   );
 }
 
-/**
- * The appointments tab needs `appointments.view`, as the server does: the
- * concierge (blocked medical slots) and the interpreter (own visits) see it,
- * billing does not.
- */
 export function canViewPatientAppointmentsSurface(actor?: Actor) {
   return (
     hasCapability(actor, "appointments.view") &&
@@ -452,10 +372,6 @@ export function canViewPatientAppointmentsSurface(actor?: Actor) {
   );
 }
 
-/**
- * The capabilities that make a patient workspace tab writable. A role with
- * `*.view` alone gets the tab inside a `ReadOnlyScope`.
- */
 const PATIENT_TAB_WRITE_CAPABILITIES: Readonly<Record<string, readonly string[]>> = {
   clinical: ["patients.medical.edit"],
   "medication-ai": ["patients.medical.edit"],
@@ -487,8 +403,6 @@ export function isPatientDetailTabReadOnly(actor: Actor, tab: string | null | un
 
 export function normalizePatientDetailTab(tab: string | null | undefined, access: PatientTabAccess) {
   const requestedTab = (tab ?? "profile").trim() || "profile";
-  // `medical` is a tab no card has: an unknown name must not leave an empty
-  // card body (QA 2026-11-01 T2-15).
   if (requestedTab === "cases" || requestedTab === "medical") {
     return access.canViewClinical ? "clinical" : "profile";
   }
@@ -574,8 +488,6 @@ export function resolvePatientTimelineRoute(
     case "quote":
       return access.canViewContracts ? "/contracts" : null;
     case "clinical":
-      // Only clinical-access roles ever receive clinical timeline entries (gated
-      // server-side), so anyone who sees one can open the tab.
       return access.patientId ? `/patients/${access.patientId}?tab=clinical` : null;
     case "vital":
     case "card_entry":
@@ -587,9 +499,6 @@ export function resolvePatientTimelineRoute(
     case "task":
       return access.patientId ? `/patients/${access.patientId}?tab=workflow` : null;
     case "workflow_task":
-      // The category is the checklist key. A point of an order checklist
-      // (`order_intake`, …) is worked off in the order; the patient's own
-      // list ("Рабочий процесс") does not contain it (QA 2026-11-10).
       if (!access.patientId) return null;
       return item.category?.startsWith("order_")
         ? `/patients/${access.patientId}?tab=orders`
@@ -735,11 +644,6 @@ export function formatRelatedPatientName(option: {
   return name || option.patient_id;
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `usePatientDetailLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const PATIENT_DETAIL_LANGUAGE_HELPERS = {
   patientLabelFormatLabel,
   patientRelationTypeLabel,
@@ -749,12 +653,6 @@ export function usePatientDetailLabels() {
   return useLanguageBound(PATIENT_DETAIL_LANGUAGE_HELPERS);
 }
 
-/**
- * Whether the signed-in user may complete a patient checklist item. Mirrors
- * `complete_patient_workflow_item` (workflow_checklists.rs): the read-only CEO
- * assistant and roles outside the workflow get a 403, so they see no control
- * (QA F-C10).
- */
 export function canCompletePatientChecklistItem(
   actor: { role: string; id?: string } | null | undefined,
   item: { owner_user_id?: string | null; owner_role: string },

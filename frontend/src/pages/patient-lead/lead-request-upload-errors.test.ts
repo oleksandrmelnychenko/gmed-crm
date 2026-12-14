@@ -31,7 +31,6 @@ describe("the upload limit", () => {
       const message = errorMessage(refusal(422, { code: "too_many_documents", max_documents: 12 }), text);
       expect(message).toBe(text.tooManyDocuments(12));
       expect(message).toContain("12");
-      // An older server without the number: the fixed sentence, which names no number.
       expect(errorMessage(refusal(422, { code: "too_many_documents" }), text)).toBe(text.errors.too_many_documents);
       expect(text.errors.too_many_documents).not.toMatch(/\d/);
     }

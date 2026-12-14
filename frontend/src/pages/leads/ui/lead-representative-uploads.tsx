@@ -15,20 +15,12 @@ import { LEAD_UPLOAD_ACCEPT } from "@/pages/patient-lead/lead-request-model";
 
 const MAX_REPRESENTATIVE_FILE_SIZE = 25 * 1024 * 1024;
 
-/**
- * Whether the person's proof of authority is asked for: the contract gate
- * needs it of an adult's agent or guardian and of the guardian (Vormund) of
- * a minor; the cabinet also asks a parent with sole custody for the
- * (optional) proof of it, so staff can upload it too. A file on record stays
- * in sight either way.
- */
 export function representativeNeedsAuthority(person: LeadRepresentative, custody: LeadCustody | null | undefined) {
   if (person.authority_documents.length > 0) return true;
   if (person.slot === "agent" || person.slot === "guardian") return true;
   return (custody === "guardian" || custody === "sole_parent") && person.slot === "rep1";
 }
 
-/** Who uploaded a representative's file: the cabinet (the lead or a parent) or staff in the wizard. */
 export function representativeFileOrigin(file: Pick<LeadIdentityDocument, "uploaded_by_staff">, tx: Tx) {
   return file.uploaded_by_staff ? tx("Загружено сотрудником", "Von GMED hochgeladen") : tx("Из кабинета", "Aus dem Kundenkabinett");
 }
@@ -62,7 +54,6 @@ function UploadBlock({
     ? tx("Подтверждение полномочий", "Vertretungsnachweis")
     : tx("Скан документа", "Ausweiskopie");
   const upload = async (file: File) => {
-    // The server refuses more than 25 MB; say so before sending it.
     if (file.size > MAX_REPRESENTATIVE_FILE_SIZE) {
       setError(tx("Размер файла не должен превышать 25 МБ", "Die Datei darf höchstens 25 MB groß sein"));
       return;
@@ -73,7 +64,6 @@ function UploadBlock({
       await uploadRepresentativeDocument(leadId, person.id, kind, file);
       onUploaded();
     } catch (uploadError) {
-      // The server's code in the user's language (a duplicate, a refused type, …).
       setError(leadErrorMessage(uploadError, tx, tx("Не удалось загрузить файл", "Hochladen fehlgeschlagen")));
     } finally {
       setBusy(false);
@@ -142,12 +132,6 @@ function UploadBlock({
   );
 }
 
-/**
- * Staff upload a representative's identity document copy and, where the
- * contract gate asks for it, the proof of authority (owner report
- * 2026-10-19: the gate asked for files staff could not upload). The files go
- * where the cabinet's go; `renderFiles` lists them with open and download.
- */
 export function LeadRepresentativeUploads({
   leadId,
   person,
@@ -163,7 +147,6 @@ export function LeadRepresentativeUploads({
   tx: Tx;
   disabled?: boolean;
   renderFiles?: (person: LeadRepresentative, kind: RepresentativeUploadKind) => ReactNode;
-  /** After an upload: reload the representation, the risk assessment and the document list. */
   onUploaded: () => void;
 }) {
   const kinds: RepresentativeUploadKind[] = representativeNeedsAuthority(person, custody)

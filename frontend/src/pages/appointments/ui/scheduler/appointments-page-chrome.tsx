@@ -12,7 +12,6 @@ type AppointmentsPageChromeProps = {
   reportsToggleLabel?: string;
   reportsToggleActive?: boolean;
   onToggleReports?: () => void;
-  /** The order the calendar was opened from. */
   backTo?: string;
   backLabel?: string;
   onCreate: () => void;

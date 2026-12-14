@@ -72,11 +72,6 @@ export function formatSourceProviderOptionLabel(
   return city ? `${provider.name} (${city})` : provider.name;
 }
 
-/**
- * Resolves whether the «Откуда документ» control should start in provider-picker
- * mode or manual-entry mode from saved document metadata and the loaded provider
- * catalog.
- */
 export function resolveInitialSourceInstitutionMode(params: {
   sourceProviderId?: string | null;
   sourceInstitution?: string | null;
@@ -131,7 +126,6 @@ export type DocumentSourceInstitutionFieldProps = {
   onChange: (next: SourceInstitutionValue) => void;
   disabled?: boolean;
   loadingProviders?: boolean;
-  /** Resets any manual-toggle override when the dialog opens for another record. */
   resetKey?: string | number | boolean;
   className?: string;
   inputClassName?: string;
@@ -281,11 +275,6 @@ export type DocumentPortalVisibilityPresentation = {
   tooltip: string;
 };
 
-/**
- * Full portal visibility presentation for every document row/card/header,
- * building directly on `resolveDocumentPortalStatus` and `documentPortalStatusBadge`
- * while adding a clear internal-only («Только GMED» / «Nur intern») badge.
- */
 export function documentPortalVisibilityPresentation(
   doc: PatientDocumentPortalMeta,
   lang: string,

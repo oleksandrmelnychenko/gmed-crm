@@ -15,11 +15,6 @@ use crate::{audit::AuditContext, auth::middleware::AuthUser, state::AppState};
 
 const MAX_NAME_LENGTH: usize = 500;
 const SUGGESTION_LIMIT: usize = 50;
-/// Name suggestions and the pair check of the medication form (also used by
-/// the clinical import): the roles that enter medication and import clinical
-/// documents (owner decision 2026-10-11 — the patient manager imports for its
-/// own patients). Saving a confirmed pair with a medication was already open
-/// to both; maintaining the catalogue page stays with the CEO.
 const LOOKUP_ROLES: &[Role] = &[Role::Ceo, Role::PatientManager];
 
 pub fn router() -> Router<AppState> {
@@ -68,8 +63,6 @@ struct NameReview {
     similar: Vec<String>,
 }
 
-// Bounded spelling suggestions only. Similarity never establishes drug identity
-// and never changes or combines stored names without an explicit user choice.
 fn spelling_distance(left: &str, right: &str, limit: usize) -> Option<usize> {
     let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
@@ -113,7 +106,6 @@ async fn review_name(
             similar: vec![],
         });
     }
-    // The field is a constant from check_pair, never request text.
     let exact = sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(format!(
         "SELECT MIN({field}) FROM medication_name_pairs WHERE {field}_key = $1"
     )))
@@ -411,7 +403,6 @@ struct NameQuery {
     field: NameField,
     #[serde(default)]
     q: String,
-    /// Exact value of the other field, when choosing a linked name.
     related: Option<String>,
 }
 
@@ -430,8 +421,6 @@ fn literal_like(value: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// Called inside the medication save transaction: failed/cancelled forms do not
-/// teach the dictionary, and concurrent duplicate saves remain idempotent.
 pub(crate) async fn remember_pair(
     connection: &mut PgConnection,
     handelsname: &str,
@@ -462,7 +451,6 @@ async fn search_names(
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<NameQuery>,
 ) -> Response {
-    // Same access as the clinical medication editor.
     if let Err(response) = auth.require_any_role(LOOKUP_ROLES) {
         return response;
     }
@@ -488,7 +476,6 @@ async fn search_names(
         .as_deref()
         .map(search_key)
         .filter(|name| !name.is_empty());
-    // Column names come only from the enum above; all user text is bound.
     let statement = format!(
         "SELECT MIN({field}) AS name FROM medication_name_pairs
          WHERE {field}_key <> '' AND {field}_key LIKE $1

@@ -5,14 +5,11 @@ import type { LeadGateForm } from "./types";
 
 type Tx = (ru: string, de: string) => string;
 
-/** The fields of «Данные для квалификации» that can be refused at the field. */
 export type LeadGateField = "email" | "phone" | "dateOfBirth" | "legalSex";
 export type LeadGateErrors = Partial<Record<LeadGateField, string>>;
 
-/** The earliest date of birth staff may store (the wizard and the server use the same). */
 export const EARLIEST_GATE_BIRTH_DATE = "1900-01-01";
 
-/** The API field of a 422 (`field`) as the gate form names it. */
 export const GATE_SERVER_FIELDS: Record<string, LeadGateField> = {
   email: "email",
   phone: "phone",
@@ -22,13 +19,6 @@ export const GATE_SERVER_FIELDS: Record<string, LeadGateField> = {
 
 const changed = (value: string, stored: string) => value.trim() !== "" && value.trim() !== stored.trim();
 
-/**
- * A form after its record was loaded again in the background (a realtime
- * refresh of the list reloads the open lead, QA 2026-11-10, C-F2): what the
- * person changed and has not saved stays; a field left as it was loaded takes
- * the newly stored value. `loaded` is what the form was filled from last time,
- * `reloaded` what the server holds now.
- */
 export function formAfterBackgroundReload<T extends Record<string, unknown>>(
   current: T,
   loaded: T,
@@ -41,12 +31,6 @@ export function formAfterBackgroundReload<T extends Record<string, unknown>>(
   return next;
 }
 
-/**
- * What the side-panel form refuses before it is sent: a new or changed
- * e-mail or phone must be usable (an older stored value does not block
- * unrelated edits, as on the server), a date of birth not in the future and
- * not before 01.01.1900. `today` is the app date key (YYYY-MM-DD).
- */
 export function leadGateFormErrors(
   form: LeadGateForm,
   stored: LeadGateForm,

@@ -13,8 +13,6 @@ function containsPhrase(text: string, phrase: string): boolean {
   return phrase.length > 0 && ` ${text} `.includes(` ${phrase} `);
 }
 
-// Names must occur in the patient/recipient block, not just anywhere in a
-// document (e.g. a doctor or supplier can have the same name as a patient).
 const RECIPIENT_LABELS = [
   "patient", "patientin", "patientenname", "patient name", "name des patienten", "name der patientin",
   "rechnungsempfanger", "rechnungsempfangerin", "rechnungsadresse", "kunde", "kundin", "kundenname",
@@ -30,7 +28,6 @@ export function matchInvoicePatient(text: string, patients: readonly PatientOpti
   const identifiers = new Set(normalizeId(text).match(/[\p{L}\p{N}_/-]+/gu) ?? []);
   const lines = text.split(/\r?\n/).map(normalize).filter(Boolean);
   const recipientBlocks = lines.flatMap((line, index) =>
-    // A named contact below a company addressee is not automatically a patient.
     !/\b(agentur|gmbh|gesellschaft|company|firma)\b/u.test(lines[index - 1] ?? "")
     && RECIPIENT_LABELS.some((label) => line === label || line.startsWith(`${label} `))
       ? [lines.slice(index, index + 3).join(" ")]
@@ -43,15 +40,11 @@ export function matchInvoicePatient(text: string, patients: readonly PatientOpti
   });
   const byId = patients.filter((patient) => {
     const id = normalizeId(patient.patient_id);
-    // Ignore short/numeric external customer numbers: they may also be dates,
-    // totals or invoice numbers. GMED IDs contain a letter prefix and digits.
     return id.length >= 5 && /\p{L}/u.test(id) && /\d/.test(id) && identifiers.has(id);
   });
   if (byId.length > 1) return { status: "ambiguous" };
   if (byId.length === 1) {
     const patient = byId[0];
-    // A unique ID can disambiguate namesakes, but conflicting recipient names
-    // need a person to review the assignment.
     if (byName.some((candidate) => candidate.id !== patient.id && fullName(candidate) !== fullName(patient))) {
       return { status: "ambiguous" };
     }
@@ -61,7 +54,6 @@ export function matchInvoicePatient(text: string, patients: readonly PatientOpti
   return { status: byName.length ? "ambiguous" : "not_found" };
 }
 
-// XML buyer references and invoice IDs are not GMED patient identifiers.
 export function matchInvoiceRecipient(name: string | null | undefined, patients: readonly PatientOption[]): InvoicePatientMatch {
   if (!name || /\b(gmbh|ag|kg|ohg|ug|gbr|ltd|llc|inc|agentur|gesellschaft|company|firma)\b/iu.test(name)) return { status: "not_found" };
   const recipient = normalize(name).replace(/^(?:herrn?|frau|mr|mrs|ms)\s+/u, "");

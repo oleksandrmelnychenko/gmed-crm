@@ -1,13 +1,3 @@
-//! The e-mail connection (eusend, a Resend-compatible API) entered on the API
-//! connections page (owner decision
-//! 2026-10-05: every external key on one page, `/admin/api-connections`).
-//!
-//! The API key is stored encrypted with the server key registry, like the
-//! Skribble connection, and never returned. A saved connection takes
-//! precedence over the `GMED_MAIL_*` environment; "disconnect" stores a
-//! disabled row, which switches e-mail off even when the environment still
-//! has a key. API and console URL always come from the environment.
-
 use std::sync::{Arc, Mutex};
 
 use axum::{
@@ -32,8 +22,6 @@ use crate::{audit, auth::middleware::AuthUser, state::AppState};
 
 pub type Cache = Mutex<Option<(Uuid, Arc<Mailer>)>>;
 
-/// Tag inside the encrypted credentials. Keys of the earlier provider were
-/// dropped by the migration of 2026-11-16 (`20261116150005`).
 const SERVICE: &str = "mail-resend-api-v1";
 const MAX_KEY_LENGTH: usize = 512;
 
@@ -54,8 +42,6 @@ struct StoredCredentials {
 
 enum Source {
     Database,
-    /// Switched off on this page, or a connection of an earlier provider
-    /// whose key was dropped (sender and reply-to kept for the form).
     Disconnected {
         sender: Option<String>,
         reply_to: Option<String>,
@@ -63,8 +49,6 @@ enum Source {
     Environment,
 }
 
-/// The mailer every sender uses: the saved connection, otherwise the
-/// environment.
 pub async fn current_mailer(state: &AppState) -> Result<Arc<Mailer>, &'static str> {
     Ok(resolve(state).await?.0)
 }
@@ -82,8 +66,6 @@ async fn resolve(state: &AppState) -> Result<(Arc<Mailer>, Source), &'static str
     };
     if !row.get::<bool, _>("enabled") {
         let sender: Option<String> = row.get("sender");
-        // "Disconnect" clears the sender too; a sender without a key is the
-        // connection of the earlier provider, waiting for an eusend key.
         let reason = if sender.is_some() {
             "mail_api_key_missing"
         } else {
@@ -134,7 +116,6 @@ async fn resolve(state: &AppState) -> Result<(Arc<Mailer>, Source), &'static str
 }
 
 fn require_admin(auth: &AuthUser) -> Result<(), Response> {
-    // The same roles as the API connections page (CEO, IT admin).
     auth.require_capability(Capability::AdminSignatures)
 }
 
@@ -173,12 +154,10 @@ async fn info(state: &AppState) -> Result<Value, Response> {
         "sender": sender,
         "reply_to": reply_to,
         "key_hint": summary.as_ref().map(|summary| summary.key_hint.clone()),
-        // Links in e-mails point here; it comes from the server configuration.
         "console_url": state.mail_config.console_url,
     }))
 }
 
-/// `GET /mail/connection`: what is set up, without the key.
 async fn status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -190,7 +169,6 @@ async fn status(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveBody {
-    /// Empty or missing keeps the saved key (changing only the sender).
     #[serde(default)]
     api_key: Option<SecretString>,
     sender: String,
@@ -198,8 +176,6 @@ struct SaveBody {
     reply_to: Option<String>,
 }
 
-/// eusend keys look like `eu_live_…` / `eu_test_…` (a test key runs the
-/// whole pipeline without delivering).
 fn valid_key(key: &str) -> bool {
     (key.starts_with("eu_live_") || key.starts_with("eu_test_"))
         && key.len() <= MAX_KEY_LENGTH
@@ -209,9 +185,6 @@ fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
-/// `POST /mail/connection`: saves key, sender and reply-to. A send-only key
-/// cannot read anything, so the key is not checked here; the page offers a
-/// test letter right after saving.
 async fn save(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -267,7 +240,6 @@ async fn save(
     let api_key = match new_key {
         Some(key) => key,
         None => {
-            // Keep the saved key; there is none after a disconnect.
             let saved = existing
                 .as_ref()
                 .filter(|row| row.get::<bool, _>("enabled"))
@@ -349,15 +321,12 @@ async fn save(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TestBody {
-    /// Defaults to the address of the signed-in user.
     #[serde(default)]
     to: Option<String>,
     #[serde(default)]
     language: Option<String>,
 }
 
-/// `POST /mail/connection/test`: a branded test letter through the current
-/// connection, without patient data.
 async fn send_test(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -442,8 +411,6 @@ async fn send_test(
     }
 }
 
-/// `POST /mail/connection/disconnect`: switches e-mail off, also over a key
-/// in the environment, and forgets the saved key.
 async fn disconnect(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -490,7 +457,6 @@ mod tests {
             "live_abc123456",
             "eu_live abc",
             "eu_live_ä123456",
-            // A key of the earlier provider.
             "tx_live_AbC123xyz",
         ] {
             assert!(!valid_key(invalid), "{invalid}");

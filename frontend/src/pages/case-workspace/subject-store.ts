@@ -2,10 +2,6 @@ import { useSyncExternalStore } from "react";
 
 import type { SpecializationItem } from "@/pages/providers/model/types";
 
-/**
- * Case subject kind, published by the workspace provider for consumers that
- * render outside the provider. Unknown means "not loaded yet".
- */
 export type CaseSubjectKind = "patient" | "lead" | "unknown";
 
 const subjects = new Map<string, CaseSubjectKind>();

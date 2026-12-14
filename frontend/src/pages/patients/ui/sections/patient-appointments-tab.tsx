@@ -117,7 +117,6 @@ export function PatientAppointmentsTab({
   };
 
   const columns = useMemo<ColumnDef<AppointmentItem>[]>(() => {
-    // The concierge gets medical appointments as blocked slots without details.
     const appointmentTitle = (item: AppointmentItem) =>
       item.is_blocked ? (dict.uiText.appointments_blocked_slot ?? item.title) : item.title;
     return [
@@ -184,13 +183,10 @@ export function PatientAppointmentsTab({
       {
         id: "status",
         label: dict.users_status,
-        // Same wording and colours as the appointments module.
         accessor: (item) => appointmentStatusLabel(item.status),
         sortable: true,
         width: 280,
         render: (item) => {
-          // The interpreter reads its own answer per visit (owner
-          // 2026-11-28): «Запланирован» alone hid a declined booking.
           const ownAnswer: OwnBookingResponse | null =
             userId
             && item.interpreter_id === userId

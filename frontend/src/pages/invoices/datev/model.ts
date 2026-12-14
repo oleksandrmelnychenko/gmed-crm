@@ -3,8 +3,6 @@ import { formatMoneyAmount } from "@/lib/money";
 import type { OrderOption, PatientOption } from "../model/types";
 import { matchInvoicePatient } from "../model/patient-match";
 
-// These fixtures are deliberately isolated from GMed's patient/invoice API.
-// No credential, endpoint or browser flag can turn this adapter into a live connector.
 export type DatevDemoInvoice = {
   id: string;
   source: "demo";
@@ -84,7 +82,6 @@ export function filterDemoInvoices(search: string, filter: DatevBindingFilter, b
   });
 }
 
-/** "1.234,56 €" in every UI language (owner money format). */
 export function datevMoney(cents: number): string {
   return formatMoneyAmount(cents / 100);
 }

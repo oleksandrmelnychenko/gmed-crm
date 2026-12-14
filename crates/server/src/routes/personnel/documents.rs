@@ -1,11 +1,3 @@
-//! The personnel archive: upload, versions, download, legal hold and
-//! deletion after the retention period.
-//!
-//! The database stamps the archive time and links every document into the
-//! employee's hash chain (`personnel_documents_before_insert`); its triggers
-//! refuse any change to an archived document. This module only decides who
-//! may archive what under which name.
-
 use std::collections::HashSet;
 
 use axum::{
@@ -43,16 +35,10 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-// ---------------------------------------------------------------------------
-// Target resolution and archiving (shared with the scan intake)
-// ---------------------------------------------------------------------------
-
-/// What a new document is filed as.
 pub(crate) struct Target {
     pub category: Category,
     pub period_month: Option<NaiveDate>,
     pub document_date: Option<NaiveDate>,
-    /// `(id, version_number)` of the document this one corrects.
     pub supersedes: Option<(Uuid, i32)>,
     pub correction_reason: Option<String>,
 }
@@ -74,7 +60,6 @@ impl Target {
     }
 }
 
-/// The raw target fields of an upload, intake assignment or name preview.
 #[derive(Default, Deserialize)]
 pub(crate) struct TargetFields {
     pub category: Option<String>,
@@ -84,8 +69,6 @@ pub(crate) struct TargetFields {
     pub correction_reason: Option<String>,
 }
 
-/// Checks the category, the period or date, and a superseded document.
-/// A new version inherits category and period from the document it corrects.
 pub(crate) async fn resolve_target(
     state: &AppState,
     auth: &AuthUser,
@@ -203,7 +186,6 @@ pub(crate) async fn resolve_target(
     })
 }
 
-/// The archive name for `target`, unique within the employee's file.
 pub(crate) fn unique_archive_name(
     employee: &Employee,
     target: &Target,
@@ -252,19 +234,15 @@ pub(crate) async fn taken_names(
     .map_err(|error| internal(error, "load archive names"))
 }
 
-/// A sealed blob that is about to be archived.
 pub(crate) struct Blob {
     pub storage_key: String,
     pub original_file_name: String,
     pub mime_type: String,
     pub file_size: i64,
     pub sha256: String,
-    /// The interpreter profile document an import was copied from.
     pub source_document_id: Option<Uuid>,
 }
 
-/// Inserts the archive row and its journal entry. The caller owns the blob:
-/// it is removed by the caller when this fails.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn archive(
     state: &AppState,
@@ -322,7 +300,6 @@ pub(crate) async fn archive(
     Ok(document)
 }
 
-/// How one document enters the archive: its archive name, title and origin.
 pub(crate) struct ArchiveEntry<'a> {
     pub name: &'a str,
     pub title: Option<&'a str>,
@@ -331,9 +308,6 @@ pub(crate) struct ArchiveEntry<'a> {
     pub intake_item_id: Option<Uuid>,
 }
 
-/// The archive row and its journal entry inside the caller's transaction, so
-/// a record that refers to the document (a GwG instruction) commits or rolls
-/// back with it. Returns the new id and the document as the API shows it.
 pub(crate) async fn archive_in_transaction(
     conn: &mut sqlx::PgConnection,
     auth: &AuthUser,
@@ -453,8 +427,6 @@ pub(crate) async fn archive_in_transaction(
     )
     .await
     .map_err(|error| internal(error, "record archive"))?;
-    // Read the response inside the transaction: once it commits, the caller
-    // must not treat a failure as a rollback and remove the blob.
     let row = sqlx::query(sqlx::AssertSqlSafe::<&str>(&document_select("d.id = $1")))
         .bind(document_id)
         .fetch_one(&mut *conn)
@@ -463,11 +435,6 @@ pub(crate) async fn archive_in_transaction(
     Ok((document_id, document_json(&row, late)))
 }
 
-// ---------------------------------------------------------------------------
-// Listing
-// ---------------------------------------------------------------------------
-
-/// `filter` is a fixed SQL predicate; its parameters are bound by the caller.
 fn document_select(filter: &str) -> String {
     format!(
         r#"SELECT d.id, d.employee_id, d.category, d.period_month, d.document_date, d.title,
@@ -491,8 +458,6 @@ fn document_select(filter: &str) -> String {
     )
 }
 
-/// Whether the document was archived (or, for scans, received) later than
-/// the threshold after its month or date.
 fn row_archived_late(row: &PgRow, late_days: i64) -> bool {
     let reference: DateTime<Utc> = row
         .try_get::<Option<DateTime<Utc>>, _>("received_at")
@@ -594,10 +559,6 @@ pub(crate) async fn list_employee_documents(
         .collect())
 }
 
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
-
 async fn load_employee_or_404(state: &AppState, employee_id: Uuid) -> Result<Employee, Response> {
     let mut conn = state
         .db
@@ -611,8 +572,6 @@ async fn load_employee_or_404(state: &AppState, employee_id: Uuid) -> Result<Emp
     }
 }
 
-/// Checks the content type and scans the bytes; returns the canonical MIME
-/// type of an accepted personnel document.
 pub(crate) async fn accept_file(
     file_name: &str,
     claimed_mime: &str,
@@ -645,7 +604,6 @@ pub(crate) async fn accept_file(
     Ok(mime_type)
 }
 
-/// Reads the `file` part of a multipart upload and the text fields.
 pub(crate) async fn read_multipart(
     multipart: &mut Multipart,
 ) -> Result<
@@ -762,7 +720,6 @@ pub(crate) struct FileNameQuery {
     mime_type: Option<String>,
 }
 
-/// The name a document would be archived under, for the upload dialog.
 pub(crate) async fn preview_file_name(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -781,7 +738,6 @@ pub(crate) async fn preview_file_name(
         period: query.period,
         document_date: query.document_date,
         supersedes_id: query.supersedes_id,
-        // The preview does not need the reason; any text satisfies the check.
         correction_reason: Some("preview".to_string()),
     };
     let target = match resolve_target(&state, &auth, &employee, &fields).await {
@@ -826,8 +782,6 @@ pub(crate) fn file_response(
     inline: bool,
 ) -> Response {
     let disposition = if inline { "inline" } else { "attachment" };
-    // Archive names are ASCII without quotes by construction; anything else
-    // (intake originals) is reduced to a safe ASCII form.
     let safe_name: String = file_name
         .chars()
         .map(|ch| {
@@ -852,7 +806,6 @@ pub(crate) fn file_response(
         .into_response()
 }
 
-/// Reads a blob and checks it against its recorded SHA-256.
 pub(crate) async fn read_verified(
     id: Uuid,
     storage_key: &str,
@@ -1018,9 +971,6 @@ pub(crate) struct DeleteRequest {
     reason: String,
 }
 
-/// Turns a document past its retention period into a tombstone and removes
-/// its blob. The database refuses it while deletion is disabled, under a
-/// legal hold or before the retention end.
 pub(crate) async fn delete_document(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1081,9 +1031,6 @@ pub(crate) async fn delete_document(
     {
         return internal(error, "record personnel delete");
     }
-    // The file goes first: a deletion is recorded only once the data is gone.
-    // If the commit then fails, the row stays live without its file; the
-    // integrity check reports it and the deletion can simply be repeated.
     if let Err(error) = remove_document_blob_checked(&storage_key).await {
         tracing::error!(%error, %document_id, "remove personnel document blob");
         return err(
@@ -1104,7 +1051,6 @@ pub(crate) async fn delete_document(
     Json(json!({ "id": document_id, "deleted": true })).into_response()
 }
 
-/// Documents whose retention period has ended and that are not on hold.
 pub(crate) async fn list_due_for_deletion(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1144,8 +1090,6 @@ pub(crate) async fn list_due_for_deletion(
     .into_response()
 }
 
-/// The signed-in employee's own file: every archived document, health
-/// documents included, without the CEO's internal notes.
 pub(crate) async fn get_own_file(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

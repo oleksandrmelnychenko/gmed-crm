@@ -35,7 +35,6 @@ export function OpenTaskQueueLink({
   count: providedCount,
   loading: providedLoading,
 }: {
-  /** Pre-computed active task count from the parent dashboard (avoids duplicate fetch). */
   count?: number | null;
   loading?: boolean;
 } = {}) {

@@ -24,7 +24,6 @@ import {
 } from "../model/client-signature";
 import { orderPeriodPastWarning } from "../model/order-date-warnings";
 
-/** What is wrong with a programme period typed in the dialog, or null. */
 export function orderPeriodError(
   period: { date_from: string; date_to: string },
   lang: Lang,
@@ -39,13 +38,6 @@ export function orderPeriodError(
   return null;
 }
 
-/**
- * The programme period of an order in its workspace. An order made with
- * «Создать заказ» had no period and no place to set it (QA 2026-11-11, F6);
- * an order from a lead gets it in the lead wizard. On an order the client
- * signed the period is a signed term: saving asks to confirm the reset of
- * the signature.
- */
 export function OrderPeriodCard({
   order,
   canEdit,
@@ -53,7 +45,6 @@ export function OrderPeriodCard({
   onSaved,
 }: {
   order: { id: string; date_from?: string | null; date_to?: string | null };
-  /** The order owner, on an order that is still open. */
   canEdit: boolean;
   lang: Lang;
   onSaved: () => void;
@@ -168,7 +159,6 @@ export function OrderPeriodCard({
                   />
                 </Field>
               </div>
-              {/* An end in the past is warned, not refused (QA T2-12). */}
               {periodWarning && !error ? (
                 <p data-testid="order-period-warning" className="text-xs text-amber-700 dark:text-amber-400">
                   {periodWarning}

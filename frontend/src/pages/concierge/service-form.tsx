@@ -25,11 +25,6 @@ import {
 import { formatPortalCurrency } from "@/pages/patients/model/portal-shared";
 import type { ProviderTaxonomyNode, ServiceItem } from "@/pages/providers/model/types";
 
-/*
- * The concierge service form pieces the services page and the create dialog
- * share (the dialog also opens on an order's planning, owner 2026-11-30).
- */
-
 export type StaffConciergeService = {
   id: string;
   patient_id: string;
@@ -37,10 +32,8 @@ export type StaffConciergeService = {
   patient_pid: string;
   appointment_id: string | null;
   appointment_title: string | null;
-  /** The order the service counts for: linked directly or through its appointment (QA 2026-11-11 L1). */
   order_id?: string | null;
   order_number?: string | null;
-  /** True when the order is linked on the service itself, not through an appointment. */
   order_linked_directly?: boolean;
   provider_id: string | null;
   provider_name: string | null;
@@ -67,17 +60,11 @@ export type StaffConciergeService = {
   unit_price: string | null;
   currency: string;
   billing_status: string;
-  /** Internal staff note; never sent to the patient. */
   service_notes: string | null;
-  /** The patient's own request text; read-only for staff. */
   patient_note?: string | null;
-  /** The patient's own budget from the portal request; read-only for staff, shown to the patient. */
   patient_budget?: string | null;
-  /** The only staff text the patient portal shows. */
   patient_visible_note?: string | null;
-  /** The kind with own fields (restaurant, transfer, tickets); null keeps the generic form. */
   details_kind?: string | null;
-  /** The own fields of that kind; the patient sees them too. */
   details?: ServiceDetails | null;
   billing_notes: string | null;
   request_source: string;
@@ -119,21 +106,18 @@ export type StaffOption = {
   role: string;
 };
 
-/** An order a concierge service can be linked to (QA 2026-11-11 L1). */
 export type ServiceOrderOption = {
   id: string;
   order_number: string;
   status?: string | null;
 };
 
-/** Only an open order takes a new service; the server refuses others. */
 export function openServiceOrders(rows: ServiceOrderOption[]) {
   return rows.filter((row) => !row.status || row.status === "active" || row.status === "paused");
 }
 
 export type CreateServiceFormState = {
   patientId: string;
-  /** An open order of the patient the service belongs to; "" for none. */
   orderId: string;
   providerId: string;
   providerServiceId: string;
@@ -153,7 +137,6 @@ export type CreateServiceFormState = {
   serviceNotes: string;
   patientVisibleNote: string;
   billingNotes: string;
-  /** The own fields of the service kind (restaurant, transfer, tickets). */
   details: ServiceDetailsForm;
 };
 
@@ -214,7 +197,6 @@ export function blankCreateServiceForm(defaultConciergeId = ""): CreateServiceFo
   };
 }
 
-/** Says next to a field label whether the patient sees it on the portal (release QA S2-1). */
 export function PatientVisibilityMark({ visible, label }: { visible: boolean; label: string }) {
   return (
     <span
@@ -233,7 +215,6 @@ export function patientOptionLabel(patient: PatientOption) {
   return name ? `${patient.patient_id} | ${name}` : patient.patient_id;
 }
 
-// Typed in the German money format like every money field (owner 2026-11-11).
 export function optionalMoney(value: string) {
   if (!value.trim()) return null;
   return parseMoneyInput(value);

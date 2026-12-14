@@ -8,11 +8,6 @@ import { attachmentImportRefusalText } from "../model/lead-attachment-import";
 
 type Tx = (ru: string, de: string) => string;
 
-/**
- * The questionnaire files the import refused (QA 2026-10-25): the file, the
- * reason per code and, for staff with medical access, «Скачать» so the file
- * is not lost. Nothing is rendered without refused files.
- */
 export function LeadAttachmentImportNotice({
   refused,
   tx,
@@ -22,7 +17,6 @@ export function LeadAttachmentImportNotice({
 }: {
   refused: readonly LeadAttachmentImportRefusal[];
   tx: Tx;
-  /** Staff with medical access (the server left the attachments in the payload). */
   canDownload: boolean;
   onDownload?: (file: LeadAttachmentImportRefusal) => void;
   className?: string;

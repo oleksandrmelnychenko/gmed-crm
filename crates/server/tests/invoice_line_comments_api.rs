@@ -1,6 +1,3 @@
-//! Remarks on invoice positions: given at creation, changed on the draft,
-//! printed on the PDF and fixed once the invoice is released.
-
 use crate::support;
 
 use axum::body::Body;
@@ -72,8 +69,6 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// A synthetic adult patient with a full postal address, so a release passes
-/// the recipient check.
 async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (
@@ -91,8 +86,6 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// An order cleared for billing with a quarterly service (two units) and a
-/// one-off service.
 async fn seed_order(pool: &PgPool, patient_id: Uuid, created_by: Uuid, tag: &str) -> Uuid {
     let order_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (order_number, patient_id, phase, status, created_by)
@@ -118,8 +111,6 @@ async fn seed_order(pool: &PgPool, patient_id: Uuid, created_by: Uuid, tag: &str
     .execute(pool)
     .await
     .unwrap();
-    // Quote lines follow the creation time of the services; rows of one
-    // statement share it, so the first service gets an earlier one.
     sqlx::query(
         r#"INSERT INTO order_leistungen (order_id, description, quantity, unit_price, vat_rate, status, created_at)
            VALUES ($1, 'Quartalsbetreuung', 2, 100, 19, 'approved', now() - interval '1 minute'),
@@ -211,7 +202,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
         return;
     };
 
-    // A comment longer than the PDF column can carry is refused.
     let (status, body) = create_invoice(
         &fixture,
         json!([{ "line_index": 0, "quantity": 2, "comment": "x".repeat(301) }]),
@@ -223,8 +213,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
         "{body}"
     );
 
-    // Two quarters of the same service on one position, named in the comment;
-    // the second position stays without one.
     let (status, invoice) = create_invoice(
         &fixture,
         json!([
@@ -245,7 +233,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
     );
     assert_eq!(invoice["line_items"][0]["quantity"], "2", "{invoice}");
 
-    // The draft: one comment is replaced, one is added.
     let (status, changed) = set_comments(
         &fixture,
         &fixture.billing,
@@ -265,7 +252,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
         changed["line_items"][1]["comment"],
         "Rechnung der Klinik Nr. 4711"
     );
-    // Amounts and the other fields of the positions are untouched.
     for key in ["description", "quantity", "unit_price", "line_gross"] {
         assert_eq!(
             changed["line_items"][0][key], invoice["line_items"][0][key],
@@ -274,7 +260,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
     }
     assert_eq!(changed["total_gross"], invoice["total_gross"]);
 
-    // Clearing a comment removes it; an unchanged comment writes no audit row.
     let (status, cleared) = set_comments(
         &fixture,
         &fixture.billing,
@@ -310,7 +295,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
         json!([{ "line_index": 1, "comment": null }])
     );
 
-    // Refused: unknown position, the same position twice, too long, no right.
     for (comments, message) in [
         (
             json!([{ "line_index": 5, "comment": "x" }]),
@@ -338,7 +322,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The comment is printed under its position.
     let (status, pdf) = raw_request(
         &fixture.app,
         "GET",
@@ -359,7 +342,6 @@ async fn a_position_carries_its_comment_from_creation_to_the_printed_invoice() {
         "{text}"
     );
 
-    // Released: the positions are part of the issued document.
     let (status, released) = json_request(
         &fixture.app,
         "POST",

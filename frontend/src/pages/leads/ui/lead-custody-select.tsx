@@ -22,15 +22,6 @@ import { setLeadCustody } from "../data/lead-representation-api";
 import { soleCustodyChoices, soleCustodyNeedsChoice } from "../model/lead-custody";
 import { custodyLabel, type Tx } from "../model/lead-gwg-statements";
 
-/**
- * "Кто представляет ребёнка" in the wizard section of a minor's parents: both
- * parents, one parent alone, or a guardian. The parent states it in the
- * cabinet and staff may state it here; the last change stands. It is saved at
- * once (it is not part of the wizard draft) and removes nobody: how many
- * representatives the cabinet asks for follows from it. "One parent alone"
- * with two parents on file asks which parent keeps the custody and is
- * confirmed (QA 2026-11-30, B-3).
- */
 export function LeadCustodySelect({
   leadId,
   representation,
@@ -41,19 +32,15 @@ export function LeadCustodySelect({
   onSaved,
 }: {
   leadId: string;
-  /** Who represents the lead as the server last answered it. */
   representation: Pick<LeadRepresentation, "custody" | "custody_stated"> & Partial<Pick<LeadRepresentation, "representatives">>;
   disabled: boolean;
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** Runs before the custody is sent (the wizard saves the date of birth first); false cancels. */
   beforeSave?: () => Promise<boolean>;
-  /** The representation the server answered with; null when the answer was not one. */
   onSaved: (representation: LeadRepresentation | null) => void;
 }) {
   const [saving, setSaving] = useState<LeadCustody | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
-  // "One parent alone": which parent keeps the custody, asked before it is sent.
   const [choosing, setChoosing] = useState(false);
   const [custodian, setCustodian] = useState<string | null>(null);
   const stated = representation.custody_stated && representation.custody !== null;
@@ -70,8 +57,6 @@ export function LeadCustodySelect({
       setChoosing(false);
     } catch (error) {
       setChoosing(false);
-      // The server refuses a lead who is not a minor, and leaving "guardian"
-      // while a contact is still marked as guardian (its own translated text).
       setErrorMessage(
         error instanceof ApiRequestError && error.status === 422
           && error.code !== "relation_guardian_needs_custody" && error.code !== "custodian_not_a_parent"
@@ -99,7 +84,6 @@ export function LeadCustodySelect({
   return (
     <div className="max-w-md space-y-1.5" data-testid="lead-custody">
       <label className="block space-y-1.5">
-        {/* Visible: without a caption staff read "Оба родителя совместно" as a value without a question (QA 2026-10-22). */}
         <span data-wizard-field-label className="block font-mono text-xs font-medium text-muted-foreground">{label}</span>
         <NativeComboboxSelect
           value={value}
@@ -111,8 +95,6 @@ export function LeadCustodySelect({
             if (next && next !== value) pick(next);
           }}
         >
-          {/* Without an answer the sheets assume both parents, but the default is no answer:
-              the release list keeps asking until staff or the cabinet choose (QA 2026-10-25). */}
           {stated ? null : <option value="">{tx("Выберите", "Bitte wählen")}</option>}
           {LEAD_CUSTODY_VALUES.map((item) => (
             <option key={item} value={item}>{custodyLabel(item, tx)}</option>

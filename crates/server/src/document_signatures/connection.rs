@@ -17,7 +17,6 @@ use super::{db_error, error, provider::Provider};
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
 
 pub type Cache = Mutex<Option<(Uuid, Arc<Provider>)>>;
-// Serialize configuration changes with outbox creation, across server processes.
 pub(super) const CONFIG_LOCK: i64 = 5_481_913_420;
 
 pub fn router() -> Router<AppState> {
@@ -240,7 +239,6 @@ async fn disconnect(
             "signature_account_has_pending_requests",
         ));
     }
-    // A disabled row overrides env credentials, avoiding accidental reconnection on restart.
     sqlx::query("INSERT INTO signature_provider_connection(singleton,revision,enabled,updated_by) VALUES(true,$1,false,$2) ON CONFLICT(singleton) DO UPDATE SET revision=EXCLUDED.revision,enabled=false,provider_account=NULL,ciphertext=NULL,nonce=NULL,key_id=NULL,updated_by=EXCLUDED.updated_by,updated_at=now()")
         .bind(Uuid::new_v4()).bind(auth.user_id).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;

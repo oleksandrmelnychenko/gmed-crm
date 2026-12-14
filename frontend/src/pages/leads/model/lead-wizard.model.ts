@@ -11,25 +11,11 @@ import type {
   ClinicalWarning,
 } from "@/pages/patients/data/patient-clinical";
 
-/**
- * Pure logic for the staff lead-processing wizard, Phase A (before conversion
- * to a patient). Kept free of React so it can be unit-tested and reused.
- * Phase B (clinical / order / contracts / compliance) runs against the patient
- * after {@link canConvert} is satisfied and the lead is wizard-converted.
- */
-
-/** Euros with at most two decimals and no thousands separator: «1.500» would read as 1,50. */
 export function validMoneyInput(value: string) {
   const trimmed = value.trim();
   return !trimmed || /^\d+(?:[.,]\d{1,2})?$/u.test(trimmed);
 }
 
-/**
- * The framework contract's budget threshold (§ 2), as the server takes it
- * (`money::parse_non_negative_amount`): empty, or an amount of at least 0 —
- * «500», «500,00», «1.500,00», «1500.5», optionally with «€». «abc» and «-500»
- * were saved and printed in the contract (QA 2026-11-11 V-13).
- */
 export function validCostThresholdInput(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return true;
@@ -37,11 +23,6 @@ export function validCostThresholdInput(value: string) {
   return /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/u.test(amount) || /^\d+\.\d{1,2}$/u.test(amount);
 }
 
-/**
- * A typed amount in the API's "87.40" form, null when empty or refused by
- * {@link validMoneyInput}: «87,40» was sent as typed and came back 422 while
- * the summary beside it showed 87,40 € (QA 2026-11-01, V1).
- */
 export function wizardMoneyForApi(value: string) {
   return value.trim() && validMoneyInput(value) ? normalizeMoneyInput(value) : null;
 }
@@ -61,7 +42,7 @@ const VALID_LEGAL_SEX: readonly LegalSex[] = ["female", "male", "diverse", "no_e
 export type WizardDraft = {
   firstName: string;
   lastName: string;
-  dateOfBirth: string; // YYYY-MM-DD, or "" when unknown
+  dateOfBirth: string;
   legalSex: LegalSex | "";
   email: string;
   phone: string;
@@ -100,24 +81,12 @@ export function draftFromLead(lead: LeadDetail): WizardDraft {
   };
 }
 
-/**
- * "How did you hear about us?" is asked on a first intake only. A repeat
- * intake is a new order for a known patient, so the acquisition source and
- * the customer referral are neither shown nor required again
- * (docs/architecture/patient-order-wizard-plan_ua.md).
- */
 export function intakeAsksDiscoverySource(repeatIntake: boolean): boolean {
   return !repeatIntake;
 }
 
 export type LeadWizardEntryPoint = "lead" | "repeat-patient";
 
-/**
- * A lead opened for an existing patient is a repeat intake wherever the wizard
- * is opened from: the patient card passes its entry point, the leads registry
- * only has the lead's `repeat_patient_id`. Both run the repeat mode (document
- * review, debt check, closing the request instead of creating a patient).
- */
 export function isRepeatIntakeLead(
   entryPoint: LeadWizardEntryPoint,
   lead: Pick<LeadDetail, "repeat_patient_id"> | null | undefined,
@@ -125,11 +94,6 @@ export function isRepeatIntakeLead(
   return entryPoint === "repeat-patient" || Boolean(lead?.repeat_patient_id);
 }
 
-/**
- * The existing patient whose documents, contracts and debt a repeat intake
- * reviews; `null` for a first intake. A first intake that has already
- * created its patient only has `prospect_patient_id`, which is not a repeat.
- */
 export function repeatIntakePatientId(
   repeatIntake: boolean,
   existingPatientId: string | null | undefined,
@@ -139,23 +103,12 @@ export function repeatIntakePatientId(
   return existingPatientId || lead?.repeat_patient_id || lead?.prospect_patient_id || null;
 }
 
-/**
- * Whether the insurance covers treatment in Germany, as the patient's first
- * request stated it (`intake_profile.insurance_covers_germany`): the patient
- * file has no field of its own, so a repeat request starts from it.
- */
 export function patientInsuranceCoversGermany(intakeProfile: unknown): "" | "yes" | "no" | "not_sure" {
   if (!intakeProfile || typeof intakeProfile !== "object") return "";
   const value = (intakeProfile as Record<string, unknown>).insurance_covers_germany;
   return value === "yes" || value === "no" || value === "not_sure" ? value : "";
 }
 
-/**
- * The answer to «Есть ли медицинская страховка» from what is stored: a self
- * payer (`insurance_type: "self_pay"`) has none, whatever an older
- * `has_insurance` says — a repeat request prefilled «Да / Самооплата» and
- * then asked for insurer and policy number (QA 2026-10-25, F-W7).
- */
 export function insuranceAnswerFromStored({
   hasInsurance,
   insuranceType,
@@ -173,7 +126,6 @@ export function insuranceAnswerFromStored({
   return (insuranceType ?? "").trim() || (insuranceProvider ?? "").trim() || (insuranceNumber ?? "").trim() ? "yes" : "";
 }
 
-/** The patient number shown next to "Повторное обращение". */
 export function repeatIntakePatientNumber(
   existingPatientNumber: string | null | undefined,
   lead: Pick<LeadDetail, "repeat_patient_pid"> | null | undefined,
@@ -181,7 +133,6 @@ export function repeatIntakePatientNumber(
   return existingPatientNumber || lead?.repeat_patient_pid || null;
 }
 
-/** The recommending customer is required once "customer referral" is picked. */
 export function discoveryReferrerMissing(
   draft: { discoverySource: string; referrerPatientId: string },
   repeatIntake: boolean,
@@ -193,7 +144,6 @@ export function discoveryReferrerMissing(
   );
 }
 
-/** True when the person is younger than 18 on the Berlin date of `today` — i.e. a child (#2). */
 export function isMinor(dateOfBirth: string, today: Date): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth);
   if (!match) return false;
@@ -260,7 +210,6 @@ export function completedSteps(draft: WizardDraft): WizardStepId[] {
   return PHASE_A_STEPS.filter((step) => stepIsComplete(step, draft));
 }
 
-/** All lead-capture steps must be complete before convert-then-comply begins. */
 export function canConvert(draft: WizardDraft): boolean {
   return PHASE_A_STEPS.every((step) => stepIsComplete(step, draft));
 }
@@ -277,13 +226,6 @@ export function prevStep(step: WizardStepId): WizardStepId | null {
   return index > 0 ? PHASE_A_STEPS[index - 1] : null;
 }
 
-/**
- * The payload for `POST /leads/{id}/update`. Only fields the backend would
- * reject when empty (name, legal sex, date of birth, contact, language,
- * program) are omitted while blank; free-text and array fields are always sent
- * so a cleared field actually clears. `requested_specialties` and `wizard_state`
- * (the resume marker) are always included.
- */
 export function wizardUpdatePayload(
   draft: WizardDraft,
   currentStep: WizardStepId,
@@ -311,11 +253,6 @@ export function wizardUpdatePayload(
   return payload;
 }
 
-/**
- * Compose the draft order's `needs_description` from the wizard's concern and
- * requested specialists — this is what makes "form the order" (#8) carry the
- * qualification the staff captured, rather than an empty order.
- */
 export function orderNeedsDescription(draft: WizardDraft): string {
   const parts: string[] = [];
   if (draft.primaryConcernText.trim()) parts.push(draft.primaryConcernText.trim());
@@ -458,14 +395,6 @@ export function orderResumeWizardState(
   };
 }
 
-/**
- * The `prepayment_due_at` to send with a commercial save of the lead wizard,
- * or `undefined` when the order already holds the typed deadline. The field
- * commits on blur, but an action started without that blur (e.g. "Подтвердить
- * смету" right after picking the date) must still save what staff typed:
- * otherwise the reload after the action shows the order's empty deadline.
- * An empty field clears the deadline; an incomplete value is not sent.
- */
 export function prepaymentDueAtPatch(
   prepaymentRequired: boolean,
   typedDeadline: string,
@@ -478,11 +407,6 @@ export function prepaymentDueAtPatch(
   return parseBerlinLocalInput(typed)?.toISOString();
 }
 
-/**
- * Phase B — after the lead is converted, the wizard forms the actual order (#8):
- * real Leistungen (line items) with a live Kostenschätzung. Kept as pure logic
- * so the money maths and validation are unit-testable.
- */
 export type WizardOrderLine = {
   clientKey: string;
   description: string;
@@ -509,13 +433,11 @@ function numberOrNull(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-// Prices are typed in the German money format like every money field (owner 2026-11-11).
 function moneyOrNull(value: string): number | null {
   const normalized = normalizeMoneyInput(value);
   return normalized === null ? null : Number(normalized);
 }
 
-/** A line is billable once its description and monetary fields are valid. */
 export function orderLineIsValid(line: WizardOrderLine): boolean {
   const quantity = numberOrNull(line.quantity);
   const unitPrice = moneyOrNull(line.unitPrice);
@@ -541,7 +463,6 @@ export function orderLineIsBlank(line: WizardOrderLine): boolean {
   );
 }
 
-/** At least one valid line is required; untouched extra rows are ignored. */
 export function orderLinesAreReady(lines: WizardOrderLine[]): boolean {
   const enteredLines = lines.filter((line) => !orderLineIsBlank(line));
   return enteredLines.length > 0 && enteredLines.every(orderLineIsValid);
@@ -549,10 +470,6 @@ export function orderLinesAreReady(lines: WizardOrderLine[]): boolean {
 
 export type CostEstimate = { net: number; vat: number; gross: number };
 
-/**
- * Kostenschätzung across the valid lines: net, VAT and gross totals, rounded
- * per line and half away from zero like the server quote.
- */
 export function costEstimate(lines: WizardOrderLine[]): CostEstimate {
   let net = 0;
   let vat = 0;
@@ -571,7 +488,6 @@ export function costEstimate(lines: WizardOrderLine[]): CostEstimate {
   return { net: roundCents(net), vat: roundCents(vat), gross: roundCents(gross) };
 }
 
-/** The `POST /orders/{id}/leistungen` payload for one line. */
 export function orderLineClientReference(leadId: string, line: WizardOrderLine): string {
   return `lead-wizard:${leadId}:${line.clientKey}`;
 }
@@ -600,11 +516,6 @@ export function orderLineFingerprint(line: WizardOrderLine): string {
   ].join("|");
 }
 
-/**
- * Guardian branch (#2/#11): a minor cannot hold a plan alone, so before the
- * wizard finishes it must capture the legal guardian, recorded as a
- * `guardian` patient relation. Pure logic so the gate is unit-testable.
- */
 export type GuardianDraft = { name: string; phone: string };
 
 export function blankGuardian(): GuardianDraft {
@@ -615,15 +526,10 @@ export function guardianIsComplete(guardian: GuardianDraft): boolean {
   return guardian.name.trim().length > 0;
 }
 
-/**
- * Whether the wizard may finish: an adult can always finish; a minor may only
- * finish once a guardian has been named (#2/#11).
- */
 export function canFinishOrder(minor: boolean, guardian: GuardianDraft): boolean {
   return !minor || guardianIsComplete(guardian);
 }
 
-/** The `POST /patients/{id}/relations` payload for the captured guardian. */
 export function guardianPayload(guardian: GuardianDraft): Record<string, unknown> {
   return {
     related_name: guardian.name.trim(),
@@ -807,27 +713,14 @@ export function clinicalWarningPayload(
   };
 }
 
-/**
- * The languages GMED serves (owner 2026-10-29; no Ukrainian since 2026-12-09, QA T9-15):
- * «Предпочитаемый язык» offers these, in this order.
- */
 export const PREFERRED_LANGUAGE_CODES = ["de", "ru", "es", "en"] as const;
 
-/**
- * A stored preferred language as the choice of the form: a Ukrainian one
- * ("uk", "uk-UA", "ua") counts as none (owner 2026-12-09, QA T9-15).
- */
 export function offeredPreferredLanguage(code: string | null | undefined): string {
   const value = code?.trim() ?? "";
   const key = value.toLowerCase().replaceAll("_", "-");
   return key === "ua" || key.split("-")[0] === "uk" ? "" : value;
 }
 
-/**
- * The options of «Предпочитаемый язык» in the wizard, the new-lead form and
- * the cabinet: [`PREFERRED_LANGUAGE_CODES`] in their order; a stored language
- * outside them (an older lead) is kept as the last option, a Ukrainian one not.
- */
 export function preferredLanguageOptions<Option extends { value: string }>(
   options: readonly Option[],
   current = "",
@@ -838,18 +731,10 @@ export function preferredLanguageOptions<Option extends { value: string }>(
   return codes.flatMap((code) => options.find((option) => option.value === code) ?? []);
 }
 
-/**
- * The languages of "Предпочитаемый язык": the ISO 639-1 list of the language
- * picker (`LANGUAGE_OPTIONS`, named by the browser's `Intl.DisplayNames`),
- * without the codes the browser has no name for in the UI language — those
- * would read "Aa (aa)". A stored code without a name is added by the field.
- */
 export function namedLanguageOptions<Option extends { value: string; labelDe: string; labelRu: string }>(
   options: readonly Option[],
   lang: "de" | "ru",
 ): Option[] {
-  // Each name once (QA 2026-10-11 N-02: Akan and Twi are both «Акан»); the
-  // wizard adds the stored value itself when its option is not offered.
   const seen = new Set<string>();
   return options.filter((option) => {
     const label = (lang === "de" ? option.labelDe : option.labelRu).trim().toLowerCase();
@@ -859,11 +744,6 @@ export function namedLanguageOptions<Option extends { value: string; labelDe: st
   });
 }
 
-/**
- * "Агентство подтвердило заказ" waits for the client's signature of the order:
- * the server refuses it before (409, `client_order_signature_missing`;
- * walk-through 2026-10-24). A confirmation already made stays removable.
- */
 export function agencyOrderConfirmationBlocked(signedPatient: boolean, signedAgency: boolean): boolean {
   return !signedPatient && !signedAgency;
 }

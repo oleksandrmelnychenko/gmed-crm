@@ -398,8 +398,6 @@ async fn patient_can_message_assigned_staff_and_exchange_file() {
             .all(|item| item["id"] != sales_id.to_string()),
         "unassigned sales user must not appear in patient-portal peers"
     );
-    // Name and role only: no staff e-mail address reaches the patient
-    // (global QA 2026-11-10).
     assert!(
         peer_rows.iter().all(|item| item["email"] == ""),
         "the patient gets no staff e-mail address: {peers}"
@@ -482,7 +480,6 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
     let patient_auth = auth_header_for(patient_user_id, "patient");
     let pm_auth = auth_header_for(patient_manager_id, "patient_manager");
 
-    // New E2E device key registration and new E2E message sends are retired (410 Gone).
     let (status, _) = json_request(
         &app,
         "POST",
@@ -523,7 +520,6 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
     .await;
     assert_eq!(status, StatusCode::GONE);
 
-    // Pre-existing legacy E2E rows in the database remain readable for rescue.
     sqlx::query(
         r#"INSERT INTO direct_messages (
                from_user, to_user, e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
@@ -597,7 +593,6 @@ async fn patient_attachments_can_use_e2e_envelopes() {
     let sender_fingerprint = patient_key["fingerprint"].as_str().unwrap().to_string();
     let recipient_fingerprint = pm_key["fingerprint"].as_str().unwrap().to_string();
 
-    // New E2E attachment uploads are retired (410 Gone) so uploads cannot bypass ClamAV/magic-bytes.
     let (status, _) = multipart_request_with_extra_fields(
         &app,
         &format!("/api/v1/messages/{patient_manager_id}/upload"),
@@ -624,7 +619,6 @@ async fn patient_attachments_can_use_e2e_envelopes() {
     .await;
     assert_eq!(status, StatusCode::GONE);
 
-    // Pre-existing legacy E2E attachments remain downloadable for rescue.
     let attachment_key = format!("{}_secure-result.pdf", Uuid::new_v4());
     std::fs::create_dir_all(gmed_server::routes::messages::CHAT_UPLOAD_DIR).unwrap();
     std::fs::write(chat_upload_path(&attachment_key), file_ciphertext).unwrap();
@@ -1027,8 +1021,6 @@ struct ChatConversionFixture {
     concierge_key: Value,
 }
 
-/// A patient and an assigned concierge who both registered an end-to-end
-/// device key in the past, plus a patient manager without an assignment.
 async fn chat_conversion_fixture(prefix: &str) -> Option<ChatConversionFixture> {
     let suite = support::suite_context(TEST_SECRET).await?;
     let tag = unique_tag(prefix);
@@ -1076,8 +1068,6 @@ async fn plain_text_and_attachment_are_server_encrypted_even_with_old_device_key
     let pool = &fx.suite.pool;
     let text = "Synthetic note: blood test moved to Thursday 09:30.";
 
-    // Both participants still have an end-to-end device key registered from
-    // the old chat. Plain messages are accepted anyway and sealed at rest.
     let (status, body) = json_request(
         app,
         "POST",
@@ -1168,8 +1158,6 @@ async fn plain_text_and_attachment_are_server_encrypted_even_with_old_device_key
             .any(|window| window == b"synthetic discharge letter")
     );
 
-    // Any session of either participant reads the history without a device
-    // key: the server decrypts for authorised participants.
     for (auth, peer) in [
         (&fx.concierge_auth, fx.patient_user_id),
         (&fx.patient_auth, fx.concierge_id),
@@ -1199,8 +1187,6 @@ async fn plain_text_and_attachment_are_server_encrypted_even_with_old_device_key
         assert_eq!(downloaded, file_bytes);
     }
 
-    // A third user can neither open the patient conversation nor fetch the
-    // file, and its own conversation with the concierge stays empty.
     let (status, _) = json_request(
         app,
         "GET",
@@ -1276,7 +1262,6 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         .to_rfc3339();
     let convert_path = format!("/api/v1/messages/{message_id}/convert-from-e2e");
 
-    // Not a participant: indistinguishable from a missing message.
     let (status, _) = json_request(
         app,
         "POST",
@@ -1305,7 +1290,6 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Forged plaintext, missing key, or wrong key must all be rejected (CHAT-CRIT-01).
     for bad_body in [
         json!({ "text": text }),
         json!({ "text": text, "e2e_key": wrong_key_b64 }),
@@ -1322,7 +1306,6 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    // The recipient's browser proves authenticity with K_msg and hands the text back.
     let (status, converted) = json_request(
         app,
         "POST",
@@ -1335,7 +1318,6 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
     assert!(converted["converted_from_e2e_at"].is_string());
     assert_eq!(converted["converted_by"], fx.concierge_id.to_string());
 
-    // Only once: the sender's later attempt finds no end-to-end envelope.
     let (status, _) = json_request(
         app,
         "POST",
@@ -1458,7 +1440,6 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         "the audit row must not contain the message text"
     );
 
-    // A message that was never end-to-end encrypted cannot be "converted".
     let (status, plain) = json_request(
         app,
         "POST",
@@ -1567,7 +1548,6 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
         }
     };
 
-    // The caption is still end-to-end encrypted, so it has to come first.
     let (status, body) = upload_plaintext(
         fx.concierge_auth.as_str(),
         plaintext.as_slice(),
@@ -1617,7 +1597,6 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Forged same-length attachment bytes or missing e2e_key are rejected (CHAT-CRIT-01).
     let forged_same_len = vec![b'X'; plaintext.len()];
     let (status, _) = upload_plaintext(
         fx.concierge_auth.as_str(),
@@ -1755,7 +1734,6 @@ async fn e2e_send_rejects_a_retired_recipient_key() {
     let active_key = seed_legacy_message_key(&pool, concierge_id, &[11_u8; 91]).await;
     assert_ne!(retired_key["fingerprint"], active_key["fingerprint"]);
 
-    // New E2E sends are retired (410 Gone).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1847,7 +1825,6 @@ async fn first_run_patient_email_link_still_supports_assigned_chat() {
     .unwrap();
     seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
 
-    // Mismatched account vs patient name must NOT silently auto-link on email match alone (CAB-07).
     let (mismatch_status, mismatch_body) = json_request(
         &app,
         "GET",
@@ -1858,7 +1835,6 @@ async fn first_run_patient_email_link_still_supports_assigned_chat() {
     .await;
     assert_eq!(mismatch_status, StatusCode::FORBIDDEN, "{mismatch_body}");
 
-    // Once the portal account carries the patient's own name, first-run compatibility link works.
     sqlx::query(
         "UPDATE users SET name = (SELECT btrim(concat_ws(' ', first_name, last_name)) FROM patients WHERE id = $1) WHERE id = $2",
     )
@@ -2160,8 +2136,6 @@ async fn sales_use_the_internal_chat_workspace_but_never_patient_conversations()
         return;
     };
 
-    // Sales holds chat.use since the capability registry (2026-09-20): partner
-    // coordination with staff is part of the role, patient chat is not.
     let tag = unique_tag("staff-chat-sales-allow");
     let patient_manager_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
     let sales_id = seed_user(&pool, &format!("{tag}-sales"), "sales").await;

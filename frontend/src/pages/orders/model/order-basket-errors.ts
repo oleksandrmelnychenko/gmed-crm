@@ -1,17 +1,3 @@
-/**
- * RU/DE localization for Order Basket («Корзина» / «Leistungskorb») API errors.
- *
- * Covers every machine-readable error code and English server message returned
- * by the basket endpoints (`crates/server/src/routes/orders/basket.rs`),
- * estimate creation (`POST /orders/{id}/quotes`), patient invoice creation and
- * release (`POST /patients/{id}/billing-invoices`, `POST /invoices/{id}/status`),
- * outlay receipt upload (`POST /invoices/import-document`), and company
- * settlement recording (`POST /company-provider-liabilities/{id}/settlements`).
- *
- * Reuses `localizeInvoiceError` for invoice/payer/release/cash-box errors and
- * guarantees raw unrecognized English backend text never leaks into the UI.
- */
-
 import { isLocalizedApiError } from "@/lib/api";
 import type { Lang } from "@/lib/i18n";
 import { localizeInvoiceError } from "@/pages/invoices/model/invoice-errors";
@@ -20,9 +6,7 @@ type Pair = readonly [de: string, ru: string];
 
 const UNMATCHED = "\u0000__basket_unmatched__";
 
-/** Machine-readable error codes returned across basket workflows. */
 const BASKET_ERROR_CODES: Record<string, Pair> = {
-  // Order basket & order write gates (orders/basket.rs, orders.rs)
   order_closed_for_new_services: [
     "Ein abgeschlossener oder stornierter Auftrag nimmt keine neuen Leistungen mehr auf.",
     "В завершённый или отменённый заказ нельзя добавлять новые услуги.",
@@ -91,7 +75,6 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Das Datum liegt nach dem letzten Tag des Leistungszeitraums.",
     "Дата позже последнего дня периода услуги.",
   ],
-  // Estimate creation (contracts.rs)
   quote_valid_until_past: [
     "Das Gültigkeitsdatum des Kostenvoranschlags darf nicht in der Vergangenheit liegen.",
     "Срок действия сметы не может быть в прошлом.",
@@ -116,7 +99,6 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Für diesen Auftrag gibt es keine abrechenbaren Leistungen für einen Kostenvoranschlag.",
     "В заказе нет услуг, по которым можно сформировать смету.",
   ],
-  // Patient billing invoice creation from basket (invoices.rs, final_delivery.rs, concierge_lines.rs)
   final_order_service_not_billable: [
     "Mindestens eine Position ist nicht mehr offen oder wurde bereits in einer anderen Rechnung abgerechnet. Bitte Seite neu laden.",
     "Как минимум одна позиция больше не открыта или уже включена в другой счёт. Обновите страницу.",
@@ -189,7 +171,6 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Die interne Notiz ist zu lang.",
     "Внутреннее примечание слишком длинное.",
   ],
-  // Upload validation codes (file_sniff.rs, documents.rs)
   upload_empty: [
     "Keine Datei hochgeladen.",
     "Файл не загружен.",
@@ -214,7 +195,6 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Der Beleg muss eine PDF-, PNG- oder JPEG-Datei sein.",
     "Документ должен быть в формате PDF, PNG или JPEG.",
   ],
-  // Request parsing & client transport codes
   invalid_request: [
     "Ungültige Eingaben — bitte prüfen Sie die Felder und versuchen Sie es erneut.",
     "Некорректные данные запроса — проверьте заполненные поля и повторите попытку.",
@@ -241,9 +221,7 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
   ],
 };
 
-/** Exact English server messages (normalized lowercase, without trailing period). */
 const BASKET_EXACT_MESSAGES: Record<string, Pair> = {
-  // Basket CRUD & split (crates/server/src/routes/orders/basket.rs)
   "insufficient permissions": [
     "Keine Berechtigung für diese Aktion.",
     "Недостаточно прав для этого действия.",
@@ -484,7 +462,6 @@ const BASKET_EXACT_MESSAGES: Record<string, Pair> = {
     "Ein abgeschlossener oder stornierter Auftrag nimmt keine neuen Leistungen mehr auf.",
     "В завершённый или отменённый заказ нельзя добавлять новые услуги.",
   ],
-  // Tax profile resolution (orders/line_tax.rs)
   "the tax profile is not active": [
     "Das Steuerprofil ist nicht aktiv.",
     "Налоговый профиль неактивен.",
@@ -497,7 +474,6 @@ const BASKET_EXACT_MESSAGES: Record<string, Pair> = {
     "Das Steuerprofil „Durchlaufender Posten 0 %“ gilt nur für durchlaufende Posten.",
     "Налоговый профиль «Durchlaufender Posten 0 %» применяется только для возмещения расходов.",
   ],
-  // Estimate & invoice creation from basket (contracts.rs, invoices.rs, final_delivery.rs)
   "no order services available for quote": [
     "Für diesen Auftrag gibt es keine Leistungen für einen Kostenvoranschlag.",
     "В заказе нет услуг для создания сметы.",
@@ -598,7 +574,6 @@ const BASKET_EXACT_MESSAGES: Record<string, Pair> = {
     "Der Kostenvoranschlag enthält eine ungültige Positionsmenge.",
     "Смета содержит некорректное количество в позиции.",
   ],
-  // Outlay receipt upload (documents.rs, file_sniff.rs, file_scan.rs)
   "file too large (max 25mb)": [
     "Die Datei ist zu groß (maximal 25 MB).",
     "Файл слишком большой (максимум 25 МБ).",
@@ -631,7 +606,6 @@ const BASKET_EXACT_MESSAGES: Record<string, Pair> = {
     "Die Datei hat die Sicherheitsprüfung nicht bestanden.",
     "Файл не прошёл проверку безопасности.",
   ],
-  // Outlay GMED payment recording (company_provider_settlements.rs)
   "financial account not found": [
     "Das Finanzkonto wurde nicht gefunden.",
     "Финансовый счёт не найден.",
@@ -825,11 +799,6 @@ function localizeHttpStatus(status: number | undefined, lang: Lang): string | nu
   }
 }
 
-/**
- * Translates any Order Basket error into natural RU or DE so raw English server
- * messages never leak into the basket UI. Unrecognized messages fall back to
- * `fallback` (or an HTTP status message when applicable).
- */
 export function localizeBasketError(
   error: unknown,
   lang: Lang,
@@ -842,11 +811,9 @@ export function localizeBasketError(
   const bodyMessage = typeof body?.message === "string" ? body.message.trim() : "";
   const rawMessages = bodyMessage && bodyMessage !== message ? [bodyMessage, message] : [message];
 
-  // 1. Invoice/payer/release/cash-box coded errors (including formatted amounts & details).
   const byInvoiceCode = localizeViaInvoiceErrors(codes, body, [], lang, currency);
   if (byInvoiceCode) return byInvoiceCode;
 
-  // 2. Specific message variants for `basket_outlay_supplier_invoice_settled` (provider vs amount vs paid).
   if (codes.includes("basket_outlay_supplier_invoice_settled")) {
     for (const raw of rawMessages) {
       const exact = BASKET_EXACT_MESSAGES[normalizeMessageKey(raw)];
@@ -854,7 +821,6 @@ export function localizeBasketError(
     }
   }
 
-  // 3. Basket, order, quote, concierge-billing, upload, and transport error codes.
   if (codes.includes("upload_too_large")) {
     const rawMaxMb = body?.max_mb;
     const maxMb = typeof rawMaxMb === "number" && Number.isFinite(rawMaxMb) && rawMaxMb > 0 ? rawMaxMb : 25;
@@ -867,7 +833,6 @@ export function localizeBasketError(
     if (pair) return pick(pair, lang);
   }
 
-  // 4. Exact and patterned English backend messages from basket and related endpoints.
   for (const raw of rawMessages) {
     const exact = BASKET_EXACT_MESSAGES[normalizeMessageKey(raw)];
     if (exact) return pick(exact, lang);
@@ -875,7 +840,6 @@ export function localizeBasketError(
     if (dynamic) return dynamic;
   }
 
-  // 5. Invoice exact English messages & concurrency reload hints.
   const byInvoiceMessage = localizeViaInvoiceErrors([], body, rawMessages, lang, currency);
   if (byInvoiceMessage) return byInvoiceMessage;
 
@@ -884,6 +848,5 @@ export function localizeBasketError(
     return message;
   }
 
-  // 7. Specific HTTP status fallback (403, 404, 413, 415, 429) or caller's contextual fallback.
   return localizeHttpStatus(errorStatus(error), lang) ?? fallback;
 }

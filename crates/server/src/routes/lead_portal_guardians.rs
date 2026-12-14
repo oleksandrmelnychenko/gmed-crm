@@ -1,19 +1,3 @@
-//! Parents' and legal guardians' access to a minor's lead (owner decision
-//! 2026-10-03: a minor gets no own login, the parents fill in the request).
-//!
-//! The CEO or a patient manager issues the access from the lead's access row
-//! for a trusted contact with the relation parent / guardian and an e-mail
-//! address. The login is a `patient` account linked through
-//! `lead_portal_access` (kind `guardian`); the lead's own login stays in
-//! `leads.portal_user_id`.
-//!
-//! E-mail addresses are unique across accounts. The only reuse allowed is an
-//! existing `patient` account of the same person (same address and name), so
-//! a parent with two children has one login that sees both requests; any
-//! other owner of the address gives 409 `portal_email_taken`. A login is
-//! never disabled while it still has another active link (another request, a
-//! patient record or its own lead).
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State, rejection::JsonRejection},
@@ -81,13 +65,8 @@ fn internal(error: impl std::fmt::Display, what: &str) -> axum::response::Respon
     err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
 }
 
-/// Refusal of an access for a parent who does not represent the child.
 pub(crate) const GUARDIAN_NOT_REPRESENTING: &str = "guardian_not_representing";
 
-/// Whether the trusted contact `contact_id` represents the minor of
-/// `representation` (has a place in the form: both parents under joint
-/// custody, the one parent under sole custody, the Vormund under a
-/// guardianship). An adult's lead is not judged here.
 pub(crate) fn represents_child(
     representation: &crate::routes::lead_representatives::Representation,
     contact_id: Uuid,
@@ -98,7 +77,6 @@ pub(crate) fn represents_child(
             .is_some_and(|person| person.slot.is_some())
 }
 
-/// Names compared for "the same person": case and spacing do not matter.
 pub(crate) fn same_person_name(left: &str, right: &str) -> bool {
     let normalize = |value: &str| {
         value
@@ -111,11 +89,6 @@ pub(crate) fn same_person_name(left: &str, right: &str) -> bool {
     !left.is_empty() && left == normalize(right)
 }
 
-/// A parent's login and the request's contact name the same person, a
-/// middle name or patronymic on one side only (staff report 2026-10-19: the
-/// login "Ioann Testov", the contact "Ioann Mikolajovich Testov"): every word
-/// of the shorter name is in the longer one and the shorter has at least a
-/// first and a last name. Case and spacing do not matter.
 pub(crate) fn compatible_person_name(left: &str, right: &str) -> bool {
     if same_person_name(left, right) {
         return true;
@@ -135,17 +108,6 @@ pub(crate) fn compatible_person_name(left: &str, right: &str) -> bool {
     short.len() >= 2 && short.len() < long.len() && short.iter().all(|word| long.contains(word))
 }
 
-/// Links the active patient logins of a minor's parents and legal guardians
-/// to the request (owner decision 2026-10-19): a trusted contact with a
-/// parent or guardian relation whose e-mail is the login of a patient account
-/// of the same person ([`compatible_person_name`]) gets the guardian access
-/// without staff issuing it, with no new password and no e-mail. Nothing
-/// happens for an adult, a converted or deleted lead, the lead's own login,
-/// another person's account, a contact whose e-mail a cabinet login wrote
-/// (also on the person's own sign-in: staff issue that access), or a contact
-/// or login that had an access to this request before (staff revoked it: it
-/// does not come back by itself).
-/// Returns the new accesses as `(access_id, user_id)`.
 pub(crate) async fn auto_link_parent_logins_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -168,14 +130,11 @@ pub(crate) async fn auto_link_parent_logins_in_tx(
         return Ok(Vec::new());
     }
     let lead_login: Option<Uuid> = lead.try_get("portal_user_id")?;
-    // The first login decides the Auftraggeber while nobody pays (owner
-    // 2026-11-18): documents naming another one are signed again.
     let contracting_before =
         crate::routes::documents::contracting_parents_of_lead(tx, lead_id).await?;
     let contacts: Value = lead
         .try_get::<Option<Value>, _>("trusted_contacts")?
         .unwrap_or_else(|| json!([]));
-    // A parent who does not represent the child gets no access (QA 2026-11-30, B-1).
     let representation = crate::routes::lead_representatives::load(tx, lead_id)
         .await?
         .map(|loaded| loaded.representation);
@@ -207,17 +166,6 @@ pub(crate) async fn auto_link_parent_logins_in_tx(
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        // A person the cabinet itself entered (`contact_origin = portal`) is
-        // never linked by itself: otherwise a parent could name any patient's
-        // name and e-mail as the second parent, and that patient's login
-        // would get the request while the patient's own record filled the
-        // person's address and identity document into the parent's cabinet.
-        // Staff issue such an access after checking the person.
-        // The same holds for a contact staff entered without an address
-        // whose address a cabinet login wrote (`cabinet_email` is that
-        // address): the link, and with it `related_patient_id`, never rests
-        // on an e-mail the cabinet chose. An address staff wrote since
-        // differs from `cabinet_email` and links as before.
         let entered_by_cabinet: bool = sqlx::query_scalar(
             r#"SELECT EXISTS (
                    SELECT 1 FROM lead_representatives
@@ -310,13 +258,6 @@ pub(crate) async fn auto_link_parent_logins_in_tx(
     Ok(linked)
 }
 
-/// A parent whose login was just linked to the child's request and who is a
-/// patient: the trusted contact points to the parent's own patient record
-/// (owner decision 2026-10-19), so the representative's identity is filled
-/// from that record ([`crate::services::lead_guardian_identity`] only fills
-/// what the cabinet and staff left empty). Only a login with exactly one own
-/// record (not a guardian access to a child), and only while the contact
-/// names no record. Audited in the caller's transaction.
 async fn link_contact_to_own_patient_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -384,11 +325,6 @@ async fn link_contact_to_own_patient_in_tx(
     Ok(())
 }
 
-/// [`auto_link_parent_logins_in_tx`] for every open request of a minor that
-/// names `user_id`'s e-mail as a parent's or guardian's, each in its own
-/// transaction: the parent's cabinet shows the child's request at the next
-/// load, also for contacts entered before 2026-10-19. Best effort; returns
-/// the leads that got an access.
 pub(crate) async fn auto_link_for_login(state: &AppState, user_id: Uuid) -> Vec<Uuid> {
     let leads: Vec<Uuid> = match sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         r#"SELECT l.id FROM leads l, users u
@@ -448,8 +384,6 @@ pub(crate) async fn auto_link_for_login(state: &AppState, user_id: Uuid) -> Vec<
     linked
 }
 
-/// Whether `user_id` still reaches anything besides `lead_id`: a patient
-/// record, an own lead or another request as a parent.
 pub(crate) async fn has_other_active_links(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
@@ -476,7 +410,6 @@ pub(crate) async fn has_other_active_links(
     .await
 }
 
-/// The contact's date of birth as stored on the trusted contact.
 fn contact_birth_date(contact: &Value) -> Option<chrono::NaiveDate> {
     contact
         .get("birth_date")
@@ -485,11 +418,6 @@ fn contact_birth_date(contact: &Value) -> Option<chrono::NaiveDate> {
         .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
 }
 
-/// Whether the login's own record (its patient file, own lead, or any existing
-/// active guardian contact) names another date of birth than the contact: a
-/// family e-mail and a similar name are two people then, say a mother and her
-/// adult daughter. Different people are never merged (owner 2026-10-03, QA
-/// 2026-10-30, CAB-06). Unknown dates do not decide.
 async fn login_is_someone_else(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
@@ -516,9 +444,6 @@ async fn login_is_someone_else(
     if own.is_some_and(|own| own != birth_date) {
         return Ok(true);
     }
-    // Also compare against trusted-contact birth dates on active guardian
-    // grants of this login so two different people sharing an email cannot be
-    // merged across two minors' leads either.
     let guardian_dobs: Vec<String> = sqlx::query_scalar(
         r#"SELECT COALESCE(c ->> 'birth_date', c ->> 'date_of_birth') AS dob
            FROM lead_portal_access a
@@ -542,9 +467,6 @@ async fn login_is_someone_else(
     Ok(false)
 }
 
-/// Revokes the guardian logins of a purged lead, in the purge transaction.
-/// A login without any other link is deactivated and anonymised like the
-/// lead's own login.
 pub(crate) async fn revoke_for_purged_lead_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -559,9 +481,6 @@ pub(crate) async fn revoke_for_purged_lead_in_tx(
     .bind(processed_by)
     .execute(&mut **tx)
     .await?;
-    // Also a login whose access ended earlier (revoked, or the child came of
-    // age): it holds the parent's name and e-mail and reaches nothing now
-    // (QA 2026-10-30). The check below keeps a login with other links.
     let users: Vec<Uuid> = sqlx::query_scalar(
         r#"SELECT DISTINCT a.user_id FROM lead_portal_access a
            JOIN users u ON u.id = a.user_id AND u.role = 'patient'
@@ -582,8 +501,6 @@ pub(crate) async fn revoke_for_purged_lead_in_tx(
     Ok(disabled)
 }
 
-/// Guardian logins of a lead and the trusted contacts that could get one,
-/// for the staff access row.
 pub(crate) async fn guardian_access_summary(
     db: &gmed_db::DbPool,
     lead_id: Uuid,
@@ -626,7 +543,6 @@ pub(crate) async fn guardian_access_summary(
                 "is_active": row.try_get::<bool, _>("is_active").unwrap_or(false),
                 "password_change_pending": row.try_get::<bool, _>("password_reset_required").unwrap_or(false),
                 "last_login_at": time(row, "last_login_at"),
-                // An open «Passwort vergessen?» request of the parent's login.
                 "access_requested_at": time(row, "access_requested_at"),
                 "created_at": time(row, "created_at"),
                 "revoked_at": time(row, "revoked_at"),
@@ -654,8 +570,6 @@ pub(crate) async fn guardian_access_summary(
                 .get("id")
                 .and_then(Value::as_str)
                 .and_then(|id| Uuid::parse_str(id).ok());
-            // Staff are offered no access for a parent who does not
-            // represent the child (QA 2026-11-30, B-1).
             let represents = match (&representation, id) {
                 (Some(representation), Some(id)) => represents_child(representation, id),
                 _ => true,
@@ -686,9 +600,6 @@ struct IssueGuardianRequest {
     trusted_contact_id: Uuid,
 }
 
-/// `POST /leads/{lead_id}/portal-guardians`: access for a parent or legal
-/// guardian of a minor lead. Creates a login (one-time password, shown once)
-/// or links the parent's existing patient login.
 async fn issue_guardian_access(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -701,8 +612,6 @@ async fn issue_guardian_access(
             "Only the CEO or a patient manager can issue patient access",
         );
     }
-    // The body is read after the role check: a role without the right gets
-    // 403 even for a malformed request (QA final-C S3-C6 2026-11-13).
     let body = match crate::routes::company_financial_accounts::read_body(body) {
         Ok(body) => body,
         Err(response) => return response,
@@ -731,9 +640,6 @@ async fn issue_guardian_access(
     {
         return err(StatusCode::CONFLICT, "A deleted lead has no patient access");
     }
-    // A parent left without a login at the conversion gets the access here
-    // (QA 2026-10-31, B-9: no other way existed): the request stays closed,
-    // the access leads to the child's record, as the conversion gives it.
     let converted_patient: Option<Uuid> = lead.try_get("converted_patient_id").ok().flatten();
     if let Some(patient_id) = converted_patient {
         match crate::routes::patients::has_patient_edit_access(&state, &auth, patient_id).await {
@@ -770,8 +676,6 @@ async fn issue_guardian_access(
             "Parents' access is for minors: the date of birth must show an age under 18",
         );
     }
-    // The first login decides the Auftraggeber while nobody pays (owner
-    // 2026-11-18): documents naming another one are signed again.
     let contracting_before =
         match crate::routes::documents::contracting_parents_of_lead(&mut tx, lead_id).await {
             Ok(parents) => parents,
@@ -799,10 +703,6 @@ async fn issue_guardian_access(
             "Only a parent or legal guardian gets access to a minor's request",
         );
     }
-    // A parent who does not represent the child under the stated custody (one
-    // parent alone, a Vormund) gets no access (QA 2026-11-30, B-1): the
-    // custody change ended it, and a new login would make him the
-    // representative again.
     match crate::routes::lead_representatives::load(&mut tx, lead_id).await {
         Ok(Some(loaded)) if !represents_child(&loaded.representation, body.trusted_contact_id) => {
             return coded(
@@ -871,7 +771,6 @@ async fn issue_guardian_access(
     };
     let lead_login: Option<Uuid> = lead.try_get("portal_user_id").ok().flatten();
 
-    // (login, one-time password, created, reactivated)
     let (user_id, one_time_password, created, reactivated) = match existing {
         None => {
             let one_time_password = password_policy::generate_one_time_password();
@@ -880,7 +779,6 @@ async fn issue_guardian_access(
                 Err(error) => return internal(error, "hash password"),
             };
             let inserted: Result<Uuid, sqlx::Error> = sqlx::query_scalar(
-                // Like the lead's own login: no forced change at the first sign-in.
                 r#"INSERT INTO users (email, password_hash, name, role, is_active, password_reset_required)
                    VALUES ($1, $2, $3, 'patient', true, false)
                    RETURNING id"#,
@@ -944,8 +842,6 @@ async fn issue_guardian_access(
                 {
                     return response;
                 }
-                // A parent's login switched off when its last access was
-                // revoked: it comes back with a new one-time password.
                 let one_time_password = password_policy::generate_one_time_password();
                 let hash = match password::hash_password_async(one_time_password.clone()).await {
                     Ok(hash) => hash,
@@ -1103,16 +999,11 @@ async fn issue_guardian_access(
     )
 }
 
-/// The active guardian link `access_id` of `lead_id` and its login.
 async fn active_guardian_link(
     state: &AppState,
     lead_id: Uuid,
     access_id: Uuid,
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
-    // `own_lead_id` / `own_patient_id`: where the parent's own access is
-    // managed, for the 409 `use_patient_access` — the parent's own open
-    // request (newest) and own patient record (not a child's record reached
-    // through a guardian grant).
     sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT a.user_id, u.email, u.is_active,
                   COALESCE(cp.birth_date, lead.date_of_birth) AS effective_dob,
@@ -1145,9 +1036,6 @@ async fn active_guardian_link(
     .await
 }
 
-/// `POST /leads/{lead_id}/portal-guardians/{access_id}/password`: a new
-/// one-time password for a parent's login. A login that is also a patient's
-/// own login is reset where that patient's access is managed.
 async fn reset_guardian_password(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1176,14 +1064,9 @@ async fn reset_guardian_password(
         Ok(id) => id,
         Err(error) => return internal(error, "read access"),
     };
-    // The CEO resets it here as well (owner 2026-11-21: «Новый пароль» of a
-    // parent who is also a patient did nothing); a patient manager may not be
-    // assigned to the parent's own record, so they reset it there.
     if link.try_get::<bool, _>("own_patient_login").unwrap_or(true)
         && auth.role != gmed_domain::role::Role::Ceo
     {
-        // Where staff reset it instead: redact patient_id if the caller does
-        // not have access to that patient record (CAB-04).
         let own = |col: &str| link.try_get::<Option<Uuid>, _>(col).ok().flatten();
         let own_patient_id = match own("own_patient_id") {
             Some(pid)
@@ -1208,8 +1091,6 @@ async fn reset_guardian_password(
         )
             .into_response();
     }
-    // Enforce centralized credential-management scope across ALL active
-    // patients reachable by this guardian login (CAB-02).
     if let Err(response) = require_credential_management_scope(&state, &auth, user_id, None).await {
         return response;
     }
@@ -1217,9 +1098,6 @@ async fn reset_guardian_password(
         return err(StatusCode::CONFLICT, "The login is deactivated");
     }
     let one_time_password = password_policy::generate_one_time_password();
-    // The rejection of open sign-ins, the audit row, the new password and the
-    // end of the old sessions are one transaction: a refused or failed reset
-    // leaves no audit row, and a failed audit row leaves the old password.
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => return internal(error, "begin password reset"),
@@ -1278,9 +1156,6 @@ async fn reset_guardian_password(
     )
 }
 
-/// `POST /leads/{lead_id}/portal-guardians/{access_id}/revoke`: ends a
-/// parent's access to this request. A login without any other link is
-/// switched off (not anonymised: it can be issued again).
 async fn revoke_guardian_access(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1296,9 +1171,6 @@ async fn revoke_guardian_access(
         Ok(tx) => tx,
         Err(error) => return internal(error, "begin"),
     };
-    // A converted lead: the parent reaches the patient record through its own
-    // assignment (`lead_guardian`), which revoking the request access would
-    // leave in place. The access is managed on the patient record (H6).
     let converted: Option<Option<Uuid>> =
         match sqlx::query_scalar("SELECT converted_patient_id FROM leads WHERE id = $1 FOR UPDATE")
             .bind(lead_id)
@@ -1318,8 +1190,6 @@ async fn revoke_guardian_access(
         }
         Some(None) => {}
     }
-    // The first login decides the Auftraggeber while nobody pays (owner
-    // 2026-11-18): documents naming another one are signed again.
     let contracting_before =
         match crate::routes::documents::contracting_parents_of_lead(&mut tx, lead_id).await {
             Ok(parents) => parents,

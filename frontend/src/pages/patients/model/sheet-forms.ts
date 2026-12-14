@@ -18,23 +18,15 @@ export type RelationFormState = {
   isEmergencyContact: boolean;
   phone: string;
   notes: string;
-  /** Where invoices to this relative go (Rechnungsanschrift). */
   email: string;
   addressSupplement: string;
   addressStreet: string;
   addressZip: string;
   addressCity: string;
   addressCountry: string;
-  /** Receives the patient's invoices unless an order names another payer. */
   isDefaultPayer: boolean;
-  /**
-   * A separate contact is an organisation (company, foundation, insurer): the sanctions screening
-   * compares it with the listed entities by its whole name. A linked patient record is a person.
-   */
   isOrganisation: boolean;
-  /** The related person's date of birth (YYYY-MM-DD); blank clears it. Not for an organisation. */
   birthDate: string;
-  /** ISO codes; several citizenships (client decision 2026-11-02). Not for an organisation. */
   citizenships: string[];
 };
 
@@ -49,11 +41,8 @@ export type DocumentUploadFormState = {
   notes: string;
   orderId: string;
   appointmentId: string;
-  /** «Действует до», YYYY-MM-DD or "" (not tracked). */
   validUntil: string;
-  /** «Загрузить новый»: the upload is the next version of this document. */
   replacesDocumentId: string;
-  /** Its name, shown in the dialog. */
   replacesDocumentName: string;
 };
 
@@ -68,7 +57,6 @@ export type PatientEditFormState = {
   email: string;
   contacts: PatientContactFormState[];
   nationality: string;
-  /** ISO codes; several citizenships. Saved with `nationality` = the first one. */
   citizenships: string[];
   residenceCountry: string;
   languages: string;
@@ -116,33 +104,18 @@ export function blankRelationForm(): RelationFormState {
   };
 }
 
-/**
- * Legal forms that mark a name as an organisation's, as the server's guess for relations without an
- * answer (`ORGANISATION_LEGAL_FORMS` in crates/server/src/sanctions/screening.rs). Only a hint for a
- * new relation's box; the box staff tick or untick is what the server stores.
- */
 const ORGANISATION_LEGAL_FORMS = new Set([
   "gmbh", "mbh", "ag", "kg", "kgaa", "ohg", "ug", "llc", "ltd", "limited", "inc", "corp", "plc",
   "llp", "jsc", "pjsc", "ojsc", "cjsc", "ooo", "oao", "zao", "pao", "sarl", "srl", "spa", "bv",
   "nv", "fze", "ооо", "оао", "зао", "пао", "тов", "пат",
 ]);
 
-/**
- * Institutions that are organisations without a legal form in the name: banks, savings banks,
- * insurers and foundations (QA 2026-10-12: «Testgrad Commerce Bank» stayed a "person"). Whole
- * words, or the end of a compound ("Commerzbank", "Kreissparkasse", "Сбербанк"). The same lists as
- * `ORGANISATION_WORDS` / `ORGANISATION_WORD_ENDINGS` in crates/server/src/sanctions/screening.rs.
- */
 const ORGANISATION_WORDS = new Set([
   "bank", "banque", "banca", "banco", "bankhaus", "sparkasse", "versicherung", "insurance", "assurance",
   "krankenkasse", "stiftung", "foundation", "банк", "фонд", "страховая", "страхова",
 ]);
 const ORGANISATION_WORD_ENDINGS = ["bank", "sparkasse", "versicherung", "stiftung", "банк"];
 
-/**
- * Whether a typed name looks like an organisation's: a legal form ("Beispiel GmbH", "ООО Полартек")
- * or an institution ("Testgrad Commerce Bank", "Kreissparkasse Beispielstadt").
- */
 export function relationNameSuggestsOrganisation(name: string): boolean {
   return name
     .split(/[^\p{L}\p{N}]+/u)
@@ -167,23 +140,14 @@ export function relationToForm(relation: RelationItem): RelationFormState {
     addressStreet: relation.address_street ?? "",
     addressZip: relation.address_zip ?? "",
     addressCity: relation.address_city ?? "",
-    // The country picker stores ISO codes (QA 2026-10-11 B-25). An older
-    // free-text country it recognises ("Deutschland", "Germany") is saved as
-    // its code with the next save; anything else is kept as written.
     addressCountry: countryCodeFromStoredValue(relation.address_country),
     isDefaultPayer: relation.is_default_payer ?? false,
-    // The server answers how the contact is screened: the stored box, or for an older row the
-    // legal form in its name; saving stores it.
     isOrganisation: !relation.related_patient_id && relation.is_organisation === true,
     birthDate: relation.birth_date ?? "",
     citizenships: normalizeCitizenships(relation.citizenships ?? []),
   };
 }
 
-/**
- * Relation payload for create/update. The billing fields are always sent
- * (blank clears them) so the server never keeps stale invoice addresses.
- */
 export function relationFormToPayload(
   form: RelationFormState,
   relatedName: string,
@@ -204,11 +168,7 @@ export function relationFormToPayload(
     address_city: form.addressCity.trim(),
     address_country: form.addressCountry.trim(),
     is_default_payer: form.isDefaultPayer,
-    // A linked patient record is a person; the server stores no answer for it.
     is_organisation: form.relatedPatientId ? null : form.isOrganisation,
-    // A separate person's identity data (client decision 2026-11-02); an organisation has none
-    // (blank clears). A linked patient record keeps its own data there: left out, the server keeps
-    // what the relation stores.
     ...(form.relatedPatientId
       ? {}
       : {
@@ -218,14 +178,6 @@ export function relationFormToPayload(
   };
 }
 
-/**
- * The multipart body of "Upload document" in the patient card. The medical
- * flag is always sent as chosen ("false" when unticked): without it the server
- * classified the upload itself. An empty type is left out, so the server
- * classifies the file (e.g. a passport scan as an identity document, which is
- * never medical) instead of storing the former default type "report", a
- * medical report (QA 2026-10-12 B2-04).
- */
 export function buildPatientDocumentUploadFormData(
   form: DocumentUploadFormState,
   patientId: string,
@@ -248,7 +200,6 @@ export function buildPatientDocumentUploadFormData(
   return formData;
 }
 
-/** Multipart body for uploading the patient's own passport/identity scan from the profile editor. */
 export function buildPatientIdentityDocumentUploadFormData(
   patientId: string,
   file: Blob,
@@ -268,7 +219,6 @@ export function buildPatientIdentityDocumentUploadFormData(
   );
 }
 
-/** Multipart body for uploading a signed legacy framework contract scan during patient migration. */
 export function buildPatientFrameworkContractUploadFormData(
   patientId: string,
   file: Blob,
@@ -306,7 +256,6 @@ export function blankDocumentUploadForm(): DocumentUploadFormState {
   };
 }
 
-/** The upload dialog prefilled for «Загрузить новый» of `document` (its next version). */
 export function documentUploadFormReplacing(document: {
   id: string;
   art?: string | null;

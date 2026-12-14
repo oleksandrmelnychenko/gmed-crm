@@ -251,8 +251,6 @@ async fn patient_can_create_appointment_request_and_pm_can_review_queue() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_array().unwrap()[0]["status"], "approved");
 
-    // A second request of the same type while one is open: a code the portal
-    // shows in the patient's language (QA C2-11), never the English text.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -293,9 +291,6 @@ async fn patient_can_create_appointment_request_and_pm_can_review_queue() {
     assert_eq!(patient_notifications, 1);
 }
 
-/// Global QA 2026-11-10: a request for 01.01.2020 was accepted, and an end
-/// before the start came back as an English sentence. Both are refused with a
-/// code the portal translates.
 #[tokio::test]
 async fn appointment_request_refuses_past_and_inverted_dates() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -364,8 +359,6 @@ async fn sales_billing_and_it_admin_cannot_open_appointments_workspace() {
         assert_eq!(body["message"], "Insufficient permissions");
     }
 
-    // The CEO assistant reads the calendar (`appointments.view`) but cannot
-    // create appointments.
     let assistant_id = seed_user(
         &pool,
         &unique_tag("appointments-assistant"),
@@ -475,8 +468,6 @@ async fn appointment_owner_must_be_able_to_open_and_work_on_the_appointment() {
         }
     };
 
-    // An owner who could not open the appointment (IT, billing) or not work
-    // on it (interpreter, CEO assistant) is refused.
     for owner in [it_admin_id, interpreter_id, billing_id, assistant_id] {
         let (status, body) = create(pm_bearer.clone(), owner, "2026-06-10").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
@@ -495,7 +486,6 @@ async fn appointment_owner_must_be_able_to_open_and_work_on_the_appointment() {
     .unwrap();
     assert_eq!(owned, 0);
 
-    // A concierge owner opens the appointment it owns.
     let (status, body) = create(pm_bearer.clone(), concierge_id, "2026-06-10").await;
     assert_eq!(status, StatusCode::CREATED, "{body:?}");
     let appointment_id = body["id"].as_str().unwrap().to_string();
@@ -510,7 +500,6 @@ async fn appointment_owner_must_be_able_to_open_and_work_on_the_appointment() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["owner_role"], "concierge");
 
-    // Handing the appointment to an IT admin later is refused as well.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -527,7 +516,6 @@ async fn appointment_owner_must_be_able_to_open_and_work_on_the_appointment() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 
-    // The interpreter team lead no longer hands appointments to interpreters.
     let (status, body) = create(
         auth_header_for(teamlead_id, "teamlead_interpreter"),
         interpreter_id,
@@ -543,8 +531,6 @@ async fn appointment_owner_must_be_able_to_open_and_work_on_the_appointment() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body:?}");
 
-    // An appointment an IT admin already owns keeps saving while the owner
-    // stays unchanged.
     let legacy_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                 patient_id, owner_user_id, appointment_type, title, date, status, created_by
@@ -707,9 +693,6 @@ async fn approved_request_can_be_converted_and_patient_sees_schedule() {
     let appointment_id = body["appointment_id"].as_str().unwrap().to_string();
     assert_eq!(body["status"], "converted");
 
-    // A visit of an order stays hidden from the patient until the order's
-    // plan is released (cabinets audit 2026-11-29); a visit without an order
-    // is shown at once.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -748,8 +731,6 @@ async fn approved_request_can_be_converted_and_patient_sees_schedule() {
     assert_eq!(items[0]["doctor_name"], format!("Doctor {tag}"));
     assert_eq!(items[0]["status"], "planned");
 
-    // A visit still ahead never names its doctor, not even through a title
-    // the planning grid made from the doctor's name (QA 2026-11-30 D-1).
     sqlx::query(
         "UPDATE appointments SET title = $2, date = current_date + 7, end_date = NULL WHERE id = $1",
     )
@@ -834,7 +815,6 @@ async fn approved_request_can_be_converted_and_patient_sees_schedule() {
         body.as_array().unwrap()[0]["converted_appointment_date"],
         "2026-05-22"
     );
-    // The patient sees when the request was reviewed, not who reviewed it.
     assert!(body.as_array().unwrap()[0].get("reviewed_by").is_none());
     assert!(
         body.as_array().unwrap()[0]
@@ -978,7 +958,6 @@ async fn rejected_request_stays_in_patient_history_and_never_creates_appointment
         items[0]["review_note"],
         "The requested slot range is not available; please submit a new range."
     );
-    // The review note answers the patient; the reviewer stays internal.
     assert!(items[0].get("reviewed_by").is_none());
     assert!(items[0].get("reviewed_by_name").is_none());
     assert!(items[0]["converted_appointment_id"].is_null());
@@ -1122,8 +1101,6 @@ async fn count_plan_notifications(pool: &PgPool, user_id: Uuid) -> i64 {
     .unwrap()
 }
 
-/// Owner decision 2026-11-02: an appointment planned inside an order reaches
-/// the portal only when the plan is released; one outside an order at once.
 #[tokio::test]
 async fn order_plan_reaches_the_portal_only_after_release() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1200,8 +1177,6 @@ async fn order_plan_reaches_the_portal_only_after_release() {
         .await
         .unwrap();
 
-    // Before the release the portal, its dashboard and its notifications
-    // know only the visit outside the order.
     assert_eq!(
         portal_appointment_ids(&app, &patient_bearer).await,
         vec![standalone.clone()]
@@ -1216,8 +1191,6 @@ async fn order_plan_reaches_the_portal_only_after_release() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert!(!body.to_string().contains(&planned), "{body}");
-    // The patient was told about the visit outside the order, and about no
-    // visit of the plan that is not released yet (owner decision 2026-11-10).
     let patient_notifications: Vec<(String, Option<Uuid>)> = sqlx::query_as(
         "SELECT kind, entity_id FROM user_notifications WHERE user_id = $1 AND entity_type = 'appointment'",
     )
@@ -1233,7 +1206,6 @@ async fn order_plan_reaches_the_portal_only_after_release() {
         )]
     );
 
-    // Staff see the plan with its release state.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1255,7 +1227,6 @@ async fn order_plan_reaches_the_portal_only_after_release() {
         "{pipeline_appointment}"
     );
 
-    // Only the patient's planners release the plan.
     let release_path = format!("/api/v1/orders/{order_id}/appointments/release-to-portal");
     for bearer in [
         patient_bearer.clone(),
@@ -1313,14 +1284,12 @@ async fn order_plan_reaches_the_portal_only_after_release() {
     .unwrap();
     assert_eq!(audit_rows, 1);
 
-    // A second release changes nothing and notifies nobody again.
     let (status, body) = json_request(&app, "POST", &release_path, &pm_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["released"], 0);
     assert_eq!(count_plan_notifications(&pool, patient_user_id).await, 1);
 }
 
-/// Kind, stored title, stored text and facts of the patient's visit notices.
 async fn patient_visit_notices(
     pool: &PgPool,
     user_id: Uuid,
@@ -1337,10 +1306,6 @@ async fn patient_visit_notices(
     .unwrap()
 }
 
-/// Owner decision 2026-11-10: the patient is told when a visit of the own
-/// schedule is added, confirmed, moved or cancelled — once per save, in the
-/// patient's language, never about an internal change and never about a
-/// visit the portal does not show.
 #[tokio::test]
 async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1350,8 +1315,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
     let tag = unique_tag("portal-visit-notices");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let patient_user_id = seed_user(&pool, &tag, "patient").await;
-    // The stored wording follows the login's own language (one rule for all
-    // patient notices, `patient_notice_language`).
     sqlx::query("UPDATE users SET preferred_language = 'ru' WHERE id = $1")
         .bind(patient_user_id)
         .execute(&pool)
@@ -1380,7 +1343,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
         })
     };
 
-    // A visit outside an order is in the portal at once: one notice.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1398,7 +1360,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
     assert_eq!(notices[0].3["appointment_date"], "2027-04-10");
     assert_eq!(notices[0].3["time_start"], "10:00");
 
-    // An internal change (a note) tells the patient nothing.
     let update_path = format!("/api/v1/appointments/{visit}/update");
     let (status, body) = json_request(
         &app,
@@ -1416,7 +1377,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(patient_visit_notices(&pool, patient_user_id).await.len(), 1);
 
-    // Confirmed, then moved: one notice each, the move with the old slot.
     let status_path = format!("/api/v1/appointments/{visit}/status");
     let (status, body) = json_request(
         &app,
@@ -1453,7 +1413,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
         Some("Cardiology check: 10.04.2027 10:00 → 12.04.2027 14:00")
     );
 
-    // Cancelled: told in the language the patient chose.
     sqlx::query("UPDATE users SET preferred_language = 'de' WHERE id = $1")
         .bind(patient_user_id)
         .execute(&pool)
@@ -1481,8 +1440,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
     .unwrap();
     assert_eq!(linked, Some(Uuid::parse_str(&visit).unwrap()));
 
-    // A visit of a plan that is not released, and an internal appointment,
-    // stay silent whatever happens to them.
     let mut planned_body = visit_body("2027-04-20", "10:00", "11:00", Value::Null);
     planned_body["order_id"] = json!(order_id);
     let (status, body) = json_request(
@@ -1523,9 +1480,6 @@ async fn patient_is_told_about_changes_of_the_visits_the_portal_shows() {
     assert_eq!(status, StatusCode::CREATED, "{body:?}");
     assert_eq!(patient_visit_notices(&pool, patient_user_id).await.len(), 4);
 
-    // A visit entered afterwards with a date in the past is already over: it
-    // is not announced as a new visit in the schedule (verification
-    // 2026-11-10).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1570,9 +1524,6 @@ async fn seed_order_appointment(
     .unwrap()
 }
 
-/// Owner decision 2026-11-02 (question 5): a doctor outside the signed quote
-/// may be planned, and the plan warns that completing the visit adds an
-/// invoice line.
 #[tokio::test]
 async fn pipeline_flags_appointments_outside_the_signed_quote() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1667,12 +1618,9 @@ async fn pipeline_flags_appointments_outside_the_signed_quote() {
         }
     };
 
-    // Before a quote is signed there is nothing to compare with.
     let before = flags().await;
     assert!(before.values().all(|outside| !outside), "{before:?}");
 
-    // The planning section adds the next visit under the same doctor: the
-    // pipeline names the provider and doctor of each appointment by id.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1706,8 +1654,6 @@ async fn pipeline_flags_appointments_outside_the_signed_quote() {
     assert!(internal_row["provider_id"].is_null(), "{internal_row}");
     assert!(internal_row["doctor_id"].is_null(), "{internal_row}");
 
-    // A draft quote naming the other doctor does not count; the accepted one
-    // names the quoted doctor and the lab without a doctor.
     for (status, provider, doctor) in [
         ("draft", clinic, Some(other_doctor)),
         ("accepted", clinic, Some(quoted_doctor)),
@@ -1751,8 +1697,6 @@ async fn pipeline_flags_appointments_outside_the_signed_quote() {
     assert!(!after[&internal.to_string()], "{after:?}");
 }
 
-/// A recommendation from a planned visit does not name the visit in the
-/// portal before the plan is released.
 #[tokio::test]
 async fn portal_recommendation_hides_an_unreleased_source_appointment() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1818,8 +1762,6 @@ async fn portal_recommendation_hides_an_unreleased_source_appointment() {
     assert_eq!(shown["source_appointment_id"], appointment_id.to_string());
 }
 
-/// The portal's follow-up milestones neither count nor date a follow-up
-/// visit that is not released yet; the staff view still does.
 #[tokio::test]
 async fn portal_followup_milestones_skip_unreleased_visits() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1880,9 +1822,6 @@ async fn portal_followup_milestones_skip_unreleased_visits() {
     assert_eq!(body["followup_flow"]["followup_1m_visits"], 1, "{body}");
 }
 
-/// The manual agreement records that the plan was sent to the patient
-/// (owner decision 2026-11-02, question 4), with its note, through the
-/// audited planning update.
 #[tokio::test]
 async fn plan_agreement_records_the_plan_as_sent() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1920,9 +1859,6 @@ async fn plan_agreement_records_the_plan_as_sent() {
     assert_eq!(note.as_deref(), Some("Plan per E-Mail gesendet"));
 }
 
-/// «План для пациента» shows who set the status and when, and the newest
-/// appointment of the plan, so staff see a plan that changed after it was
-/// sent. A repeated click with the same status keeps the first actor/time.
 #[tokio::test]
 async fn plan_agreement_reports_status_actor_and_newest_appointment() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1961,7 +1897,6 @@ async fn plan_agreement_reports_status_actor_and_newest_appointment() {
         .to_string();
     assert!(first["appointments_last_added_at"].is_null(), "{first}");
 
-    // The same status again (a double click) does not move the time.
     let (status, again) = json_request(
         &app,
         "POST",
@@ -2003,9 +1938,6 @@ async fn plan_agreement_reports_status_actor_and_newest_appointment() {
     assert!(added > set_at, "{added} vs {set_at}");
 }
 
-/// QA T2-08: showing the plan to the patient is no change of its visits, so
-/// the plan PDF made before it is not reported as out of date; a real edit
-/// after the release still is.
 #[tokio::test]
 async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2018,7 +1950,6 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
     seed_patient_assignment(&pool, patient_id, patient_manager_id, admin_id).await;
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
     let pm = auth_header_for(patient_manager_id, "patient_manager");
-    // Not shown to the patient yet, as the visits staff plan in an order.
     let visit: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                 patient_id, order_id, appointment_type, title, date, status, created_by,
@@ -2060,8 +1991,6 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
     assert_eq!(status, StatusCode::OK, "{detail:?}");
     assert_eq!(last_change(&detail), before, "{detail}");
 
-    // Released together with a change and no release logged: the write
-    // counts as a change.
     let unlogged: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                 patient_id, order_id, appointment_type, title, date, status, created_by,

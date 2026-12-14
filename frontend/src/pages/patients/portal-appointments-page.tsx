@@ -696,7 +696,7 @@ function usePatientAppointmentsPageContent() {
   }
 
   return (
-    <TabShell className="mt-0 w-full min-w-0 max-w-none space-y-3">
+    <TabShell className="mt-0 w-full min-h-0 min-w-0 max-w-none space-y-3">
       <PageHeader
         // A paused subscription keeps the agreed visits readable; new requests are closed.
         pageAction={subscriptionPaused ? undefined : <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => setRequestSheetOpen(true)}><Plus className="size-4 shrink-0" />{t.portal_appointments_send_appointment_request}</Button>}

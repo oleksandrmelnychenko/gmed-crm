@@ -1,7 +1,6 @@
 import { parseMoneyInput, toCents } from "@/lib/money";
 import type { InvoicePaymentTransaction } from "./types";
 
-/** Methods the API accepts for new receipts; `legacy_import` is import-only. */
 export const INVOICE_PAYMENT_METHODS = [
   "bank_transfer",
   "card",
@@ -19,7 +18,6 @@ export type PaymentCorrectionForm = {
   receivedOn: string;
   note: string;
   reason: string;
-  /** Remitter when not the invoice recipient; empty clears it. */
   payerName?: string;
 };
 
@@ -29,10 +27,6 @@ export type PaymentCorrectionProblem =
   | "missing_reason"
   | "unchanged";
 
-/**
- * A payment can be edited while it is a live, API-recorded receipt on an
- * active invoice. A credit transfer is undone by reversing the transfer.
- */
 export function canCorrectPayment(
   payment: Pick<InvoicePaymentTransaction, "transaction_type" | "is_reversed" | "payment_method">,
   invoiceStatus: string,
@@ -48,10 +42,6 @@ export function canCorrectPayment(
   );
 }
 
-/**
- * Part of the corrected receipt above what the invoice asks for (`maxAmount`
- * = open balance plus this payment); recorded as the patient's credit.
- */
 export function paymentCorrectionOverpayment(form: PaymentCorrectionForm, maxAmount: number): number {
   const amount = parseMoneyInput(form.amountGross);
   if (!Number.isFinite(amount) || amount <= 0) return 0;
@@ -91,7 +81,6 @@ export function buildPaymentCorrectionPayload(form: PaymentCorrectionForm, maxAm
     received_on: form.receivedOn,
     note: form.note.trim() || null,
     reason: form.reason.trim(),
-    // The form shows the excess before saving; saving confirms it.
     accept_overpayment: paymentCorrectionOverpayment(form, maxAmount) > 0,
     ...(form.payerName === undefined ? {} : { payer_name: form.payerName.trim() }),
   };

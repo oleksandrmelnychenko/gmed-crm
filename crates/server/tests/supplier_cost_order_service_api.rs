@@ -1,9 +1,3 @@
-//! A supplier invoice attributed to an order service that is billed to the
-//! patient is GMED's cost of that service. It is never a patient receivable on
-//! its own, with or without a manual link to a patient invoice; the patient's
-//! figures come from the patient's own invoices. A GMED-paid supplier cost no
-//! billed service covers is still re-billed at cost.
-
 use crate::support;
 
 use axum::body::Body;
@@ -134,7 +128,6 @@ struct Fixture {
     ceo: String,
 }
 
-/// Patient with a signed framework contract and one running order under it.
 async fn fixture(tag_prefix: &str) -> Option<Fixture> {
     let context = support::suite_context(TEST_SECRET).await?;
     let pool = context.pool;
@@ -181,7 +174,6 @@ async fn fixture(tag_prefix: &str) -> Option<Fixture> {
     .await;
     assert_eq!(status, StatusCode::CREATED, "contract: {contract:?}");
     let contract_id = contract["id"].as_str().unwrap().to_string();
-    // Signed only with its signed document (owner decision 2026-10-11).
     support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, manager_id)
         .await;
     let (status, signed) = json_request(
@@ -229,7 +221,6 @@ async fn fixture(tag_prefix: &str) -> Option<Fixture> {
 }
 
 impl Fixture {
-    /// A supplier invoice filed on the order and paid by GMED.
     async fn gmed_paid_supplier_invoice(
         &self,
         provider_id: Uuid,
@@ -259,7 +250,6 @@ impl Fixture {
         .await;
         assert_eq!(status, StatusCode::CREATED, "supplier invoice: {created}");
         let external_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
-        // In review until approved (QA T5-40).
         let (status, approved) = json_request(
             &self.app,
             "POST",
@@ -391,8 +381,6 @@ impl Fixture {
             .unwrap_or(Decimal::ZERO)
     }
 
-    /// Provider expense booked per supplier invoice (accounting ledger, the
-    /// basis of the DATEV export).
     async fn provider_expenses(&self) -> Vec<(String, Decimal, Decimal, Decimal)> {
         let (status, ledger) = json_request(
             &self.app,
@@ -454,9 +442,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     let hotel_id = seed_provider(&fx.pool, &format!("Hotel {}", fx.tag), false).await;
     let taxi_id = seed_provider(&fx.pool, &format!("Taxi {}", fx.tag), false).await;
 
-    // The walkthrough: the patient is billed 1,000 € for the treatment and the
-    // 321 € hotel at cost (pass-through); GMED pays the clinic 800 € and the
-    // hotel 321 € itself.
     let treatment = seed_service(
         &fx.pool,
         fx.order_id,
@@ -514,8 +499,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
         .gmed_paid_supplier_invoice(hotel_id, Some(hotel), "HOTEL", euros(300), euros(21))
         .await;
 
-    // DATEV/accounting basis: both supplier invoices are booked as provider
-    // expenses in full.
     let expenses_before = fx.provider_expenses().await;
     let mut expected_expenses = vec![
         (clinic_invoice.to_string(), euros(800), euros(0), euros(800)),
@@ -524,8 +507,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     expected_expenses.sort();
     assert_eq!(expenses_before, expected_expenses);
 
-    // Account statement: the patient owes the open patient invoice, 1,321 €
-    // (the walkthrough showed 1,121 € more: both supplier invoices on top).
     let statement = fx.statement().await;
     assert_eq!(
         money(&statement["summary"]["calculated_balance"]),
@@ -564,7 +545,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     assert_eq!(money(&summary["external_receivable_gross"]), Decimal::ZERO);
     assert_eq!(fx.company_external_receivable().await, Decimal::ZERO);
 
-    // Order: the supplier invoices are costs of their services.
     for external_id in [clinic_invoice, hotel_invoice] {
         let item = fx.order_external_invoice(external_id).await;
         assert_eq!(item["order_service_billed"], true, "{item:?}");
@@ -573,7 +553,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     }
     assert_eq!(fx.unbilled_patient_receivable().await, Decimal::ZERO);
 
-    // Billing constructor: nothing to re-bill.
     let clinic_expense = fx.billing_expense(clinic_invoice).await;
     assert_eq!(clinic_expense["billable"], false);
     assert_eq!(clinic_expense["order_service_billed"], true);
@@ -596,8 +575,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
         "Incoming invoice is the cost of an order service that is billed to the patient"
     );
 
-    // Termination preview: the clinic cost is not billed on top of the
-    // treatment (the walkthrough showed "not invoiced 800 €, owes 2,121 €").
     let preview = fx.termination_preview().await;
     assert!(third_party_lines(&preview).is_empty(), "{preview:?}");
     assert_eq!(money(&preview["accrued_gross"]), euros(1321));
@@ -606,7 +583,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     assert_eq!(money(&preview["billable_gross"]), Decimal::ZERO);
     assert_eq!(money(&preview["balance_gross"]), euros(1321));
 
-    // The manual "link to patient invoice" still works and changes nothing.
     for (external_id, amount) in [(clinic_invoice, "800"), (hotel_invoice, "321")] {
         let (status, allocation) = json_request(
             &fx.app,
@@ -653,10 +629,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     assert_eq!(fx.company_external_receivable().await, Decimal::ZERO);
     assert_eq!(fx.provider_expenses().await, expenses_before);
 
-    // A GMED-paid cost no billed service covers is re-billed at cost, as
-    // before: a taxi GMED paid, not attributed to any service. The order has
-    // a pass-through line, so a new supplier invoice must name a service
-    // (owner 2026-11-30); this one was filed before that rule.
     let taxi_invoice = fx
         .gmed_paid_supplier_invoice(
             taxi_id,
@@ -701,7 +673,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     assert_eq!(money(&preview["billable_gross"]), euros(55));
     assert_eq!(money(&preview["balance_gross"]), euros(1376));
 
-    // Terminated: the final invoice bills the taxi only.
     let (status, terminated) = json_request(
         &fx.app,
         "POST",
@@ -739,7 +710,6 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
         taxi_invoice.to_string()
     );
 
-    // Bookkeeping of the supplier invoices never changed.
     let mut expected_expenses = expenses_before.clone();
     expected_expenses.push((
         taxi_invoice.to_string(),
@@ -757,8 +727,6 @@ async fn supplier_cost_of_a_service_the_termination_cancels_is_billed_at_cost() 
         return;
     };
     let clinic_id = seed_provider(&fx.pool, &format!("Klinik {}", fx.tag), true).await;
-    // A follow-up examination the patient would be billed 200 € for; GMED
-    // already paid the clinic 150 € in advance.
     let follow_up = seed_service(
         &fx.pool,
         fx.order_id,
@@ -773,7 +741,6 @@ async fn supplier_cost_of_a_service_the_termination_cancels_is_billed_at_cost() 
         .gmed_paid_supplier_invoice(clinic_id, Some(follow_up), "VORAUS", euros(150), euros(0))
         .await;
 
-    // While the service is billable the cost is GMED's, not a patient debt.
     let statement = fx.statement().await;
     assert_eq!(
         money(&statement["summary"]["calculated_balance"]),
@@ -783,8 +750,6 @@ async fn supplier_cost_of_a_service_the_termination_cancels_is_billed_at_cost() 
         fx.order_external_invoice(clinic_invoice).await["order_service_billed"],
         true
     );
-    // Termination cancels the planned service, so the settlement bills the
-    // cost GMED paid for it.
     let preview = fx.termination_preview().await;
     let third_party = third_party_lines(&preview);
     assert_eq!(third_party.len(), 1, "{preview:?}");
@@ -812,8 +777,6 @@ async fn supplier_cost_of_a_service_the_termination_cancels_is_billed_at_cost() 
         euros(150)
     );
 
-    // Cancelled service: the paid cost is now the patient's receivable, the
-    // statement and the settlement agree.
     let item = fx.order_external_invoice(clinic_invoice).await;
     assert_eq!(item["order_service_billed"], false);
     assert_eq!(money(&item["remaining_receivable_gross"]), euros(150));
@@ -846,9 +809,6 @@ async fn supplier_cost_of_a_service_the_termination_cancels_is_billed_at_cost() 
     );
 }
 
-/// QA 2026-10-31: what GMED dropped from re-billing stays out of the
-/// termination: the settlement read the raw receivable and its final invoice
-/// billed a cost GMED had already taken over.
 #[tokio::test]
 async fn a_waived_supplier_cost_stays_out_of_the_termination_settlement() {
     let Some(fx) = fixture("waived-cost").await else {
@@ -870,7 +830,6 @@ async fn a_waived_supplier_cost_stays_out_of_the_termination_settlement() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "waiver: {waiver:?}");
-    // A waiver over a part: what an earlier credit note left open.
     sqlx::query(
         r#"INSERT INTO external_invoice_rebilling_waivers (
                external_invoice_id, request_id, amount_gross, reason, created_by
@@ -927,9 +886,6 @@ async fn a_waived_supplier_cost_stays_out_of_the_termination_settlement() {
     );
 }
 
-/// Owner 2026-11-30: a supplier invoice of an order with pass-through lines
-/// names the order service it pays («Услуга заказа» is mandatory); an order
-/// without one (or with cancelled ones only) still takes an unlinked invoice.
 #[tokio::test]
 async fn supplier_invoice_of_an_order_with_pass_through_lines_names_its_service() {
     let Some(fx) = fixture("pass-through-service-required").await else {
@@ -954,7 +910,6 @@ async fn supplier_invoice_of_an_order_with_pass_through_lines_names_its_service(
         async move { json_request(&app, "POST", &path, &billing, Some(body)).await }
     };
 
-    // An own service and a cancelled pass-through line ask for no link.
     seed_service(
         &fx.pool,
         fx.order_id,
@@ -1013,11 +968,6 @@ async fn supplier_invoice_of_an_order_with_pass_through_lines_names_its_service(
     assert_eq!(linked, Some(laboratory));
 }
 
-/// Owner 2026-11-30: on an order with pass-through lines «Услуга заказа»
-/// cannot be removed or skipped later either. Clearing the link is refused,
-/// and an invoice filed unlinked before the rule takes no other change until
-/// it names a service; cancelling it needs none. Without a pass-through line
-/// that is not cancelled the link may be cleared.
 #[tokio::test]
 async fn supplier_invoice_update_keeps_the_order_service_of_a_pass_through_order() {
     let Some(fx) = fixture("pass-through-service-kept").await else {
@@ -1087,7 +1037,6 @@ async fn supplier_invoice_update_keeps_the_order_service_of_a_pass_through_order
         }
     };
 
-    // Clearing the link is refused; the link stays.
     let invoice = create("LABOR").await;
     let (status, body) = update(invoice, json!({ "clear_order_leistung": true })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -1095,7 +1044,6 @@ async fn supplier_invoice_update_keeps_the_order_service_of_a_pass_through_order
     assert_eq!(body["field"], "order_leistung_id", "{body}");
     assert_eq!(linked(invoice).await, Some(laboratory));
 
-    // An invoice filed unlinked before the rule: no other change skips it.
     let legacy = create("ALT").await;
     unlink(legacy).await;
     let (status, body) = update(legacy, json!({ "notes": "Korrektur" })).await;
@@ -1110,7 +1058,6 @@ async fn supplier_invoice_update_keeps_the_order_service_of_a_pass_through_order
             .await
             .unwrap();
     assert_eq!(status_now, "received");
-    // Naming the service lets the change through.
     let (status, body) = update(
         legacy,
         json!({ "order_leistung_id": laboratory, "notes": "Korrektur" }),
@@ -1119,13 +1066,11 @@ async fn supplier_invoice_update_keeps_the_order_service_of_a_pass_through_order
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(linked(legacy).await, Some(laboratory));
 
-    // Cancelling an unlinked invoice needs no service.
     let withdrawn = create("STORNO").await;
     unlink(withdrawn).await;
     let (status, body) = update(withdrawn, json!({ "status": "cancelled" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // With the pass-through line cancelled, the link may be cleared.
     sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
         .bind(laboratory)
         .execute(&fx.pool)

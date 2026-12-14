@@ -187,7 +187,6 @@ describe("filterConciergeTaskAssignees", () => {
     expect(canModifyConciergeTask(createdByConcierge, "creator", "concierge")).toBe(true);
     expect(canModifyConciergeTask(createdByConcierge, "peer", "concierge")).toBe(false);
     expect(canModifyConciergeTask(createdByConcierge, "manager", "patient_manager")).toBe(true);
-    // The read-only CEO assistant changes only the tasks it created itself.
     expect(canModifyConciergeTask(createdByConcierge, "assistant", "ceo_assistant")).toBe(false);
     expect(
       canModifyConciergeTask(task({ assigned_by: "assistant", assigned_by_role: "ceo_assistant" }), "assistant", "ceo_assistant"),
@@ -201,18 +200,15 @@ describe("filterConciergeTaskAssignees", () => {
     expect(canModifyConciergeTask(createdByConcierge, "assistant", "ceo_assistant")).toBe(false);
     expect(canChangeConciergeTaskStatus(createdByConcierge, "assistant", "ceo_assistant")).toBe(false);
     expect(canModifyConciergeTask(task({ assigned_by: "assistant", assigned_by_role: "ceo_assistant" }), "assistant", "ceo_assistant")).toBe(true);
-    // Assigning work to the concierge stays open to the assistant.
     expect(canAssignConciergeTaskToRole("ceo_assistant", "concierge")).toBe(true);
   });
 
   it("follows the server's reach decision when the payload carries can_manage", () => {
-    // A patient manager outside the task's patient pool (owner decision 2026-09-28).
     const foreignPatientTask = task({ assigned_by: "creator", assigned_by_role: "concierge", can_manage: false });
     expect(canModifyConciergeTask(foreignPatientTask, "manager", "patient_manager")).toBe(false);
     expect(availableConciergeTaskStatuses({ ...foreignPatientTask, status: "review" }, "manager", "patient_manager"))
       .toEqual(["review"]);
     expect(canModifyConciergeTask({ ...foreignPatientTask, can_manage: true }, "manager", "patient_manager")).toBe(true);
-    // The assignee still moves its own task to review.
     expect(canChangeConciergeTaskStatus({ ...foreignPatientTask, assigned_to: "worker" }, "worker", "concierge")).toBe(true);
   });
 
@@ -259,7 +255,6 @@ describe("filterConciergeTaskAssignees", () => {
       expect(availableConciergeTaskStatuses(closed, "ceo", "ceo").length).toBeGreaterThan(1);
       expect(availableConciergeTaskStatuses({ ...closed, order_checklist_closed: true }, "ceo", "ceo")).toEqual([status]);
     }
-    // An open task of such an order can still be closed.
     const open = task({ status: "open", assigned_by: "ceo", assigned_by_role: "ceo", order_checklist_closed: true });
     expect(availableConciergeTaskStatuses(open, "ceo", "ceo")).toContain("cancelled");
   });
@@ -312,7 +307,6 @@ describe("filterConciergeTaskAssignees", () => {
     expect(canMarkConciergeTaskNotRequired({ ...checklistTask, status: "completed" }, "creator", "patient_manager")).toBe(false);
     expect(canMarkConciergeTaskNotRequired({ ...checklistTask, workflow_checklist_item_id: null }, "creator", "patient_manager")).toBe(false);
     expect(canMarkConciergeTaskNotRequired(checklistTask, "someone", "interpreter")).toBe(false);
-    // The order checklist (pipeline) is closed to the concierge; the patient checklist is not.
     const conciergeChecklistTask = { ...checklistTask, assigned_by: "concierge-1", assigned_by_role: "concierge" };
     expect(canMarkConciergeTaskNotRequired(conciergeChecklistTask, "concierge-1", "concierge")).toBe(false);
     expect(canMarkConciergeTaskNotRequired(
@@ -488,7 +482,6 @@ function provider(overrides: Partial<ConciergeProvider> = {}): ConciergeProvider
 describe("concierge workspace model", () => {
   it("builds a stable human-readable task code", () => {
     expect(conciergeTaskCode(task({ id: "cba1c6d0-e03d-4087-88d0-9eb825893864" }))).toBe("TASK-CBA1-25893864");
-    // Seeded ids share their start; their codes must still differ.
     expect(conciergeTaskCode(task({ id: "12900000-0000-0000-0000-000000000001" })))
       .not.toBe(conciergeTaskCode(task({ id: "12900000-0000-0000-0000-000000000002" })));
   });
@@ -629,7 +622,6 @@ describe("concierge workspace model", () => {
   });
 
   it("offers only the statuses the service's task rules allow the current user", () => {
-    // The assignee may start the service but only the task author completes it.
     expect(
       availableConciergeServiceStatuses(service({ status: "in_service", allowed_statuses: ["in_service"] })),
     ).toEqual(["in_service"]);
@@ -697,9 +689,7 @@ describe("concierge workspace model", () => {
   });
 
   it("decides 'today' by the Berlin calendar day, whatever the browser zone", () => {
-    // 27 Sep 23:30 in Berlin, already 28 Sep in Kyiv.
     const now = new Date("2026-09-27T21:30:00Z");
-    // 27 Sep 00:30 in Berlin (still 26 Sep in UTC) and 28 Sep 00:30 in Berlin (still 27 Sep in UTC).
     const berlinToday = "2026-09-26T22:30:00Z";
     const berlinTomorrow = "2026-09-27T22:30:00Z";
 

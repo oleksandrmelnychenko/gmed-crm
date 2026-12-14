@@ -28,9 +28,7 @@ describe("birthdayAgeOn", () => {
 
 describe("msUntilNextBerlinDay", () => {
   it("waits until just after Berlin midnight", () => {
-    // 10.12.2026 23:59:00 Berlin (UTC+1).
     expect(msUntilNextBerlinDay(new Date("2026-12-10T22:59:00Z"))).toBe(63_000);
-    // 27.03.2027 23:00 Berlin (UTC+1); midnight is still winter time.
     expect(msUntilNextBerlinDay(new Date("2027-03-27T22:00:00Z"))).toBe(3_603_000);
   });
 });

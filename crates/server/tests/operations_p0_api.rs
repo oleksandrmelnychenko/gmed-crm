@@ -149,7 +149,6 @@ async fn internal_notes_support_crud_encrypted_attachments_and_staff_only_access
         Some(json!({
             "title": format!("P0 handover {tag}"),
             "body": "Operational handover without medical data",
-            // New notes are private by default (owner decision 2026-10-12).
             "visibility": "staff"
         })),
     )
@@ -277,9 +276,6 @@ async fn provider_documents_link_medical_files_to_both_provider_and_patient_with
     assert_eq!(visible[0]["patient_id"], patient_id.to_string());
     assert_eq!(visible[0]["is_medical"], true);
 
-    // The provider page follows the provider and document rules: a concierge
-    // has no scope on a medical provider (QA C-04, 2026-11-12), so its file
-    // list, including the patient's medical file and name, stays closed.
     let (status, hidden) = json_request(
         &ctx.app,
         "GET",
@@ -290,7 +286,6 @@ async fn provider_documents_link_medical_files_to_both_provider_and_patient_with
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{hidden}");
 
-    // IT Admin has no documents column in the RBAC matrix.
     let it_admin_id = seed_user(&ctx.pool, "it_admin", &tag).await;
     let it_admin = auth_header_for(it_admin_id, "it_admin");
     let (status, denied_admin) = json_request(&ctx.app, "GET", &path, &it_admin, None).await;

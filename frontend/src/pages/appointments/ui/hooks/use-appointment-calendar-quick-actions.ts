@@ -41,7 +41,6 @@ const CALENDAR_QUICK_ACTION_MENU_WIDTH = 224;
 const CALENDAR_QUICK_ACTION_MENU_HEIGHT = 300;
 const CALENDAR_QUICK_ACTION_MENU_MARGIN = 16;
 
-/** Where the menu opens: at the given point, kept inside the window. */
 export function calendarQuickActionMenuPosition(
   appointmentId: string,
   left: number,
@@ -131,12 +130,8 @@ export function useAppointmentCalendarQuickActions({
     [],
   );
 
-  // The «⋯» button of the tile the menu was opened from, to give the focus
-  // back on Escape; null when the menu came from a right click.
   const calendarQuickActionAnchorRef = useRef<HTMLElement | null>(null);
 
-  // Opened by a right click (context menu) on a calendar event: the menu
-  // appears at the pointer.
   const openCalendarQuickActionLayer = useCallback(
     (
       event: ReactMouseEvent<HTMLElement>,
@@ -158,8 +153,6 @@ export function useAppointmentCalendarQuickActions({
     [],
   );
 
-  // Opened by the «⋯» button of an event tile (mouse, touch or keyboard):
-  // the menu appears under the button; a second press closes it.
   const openCalendarQuickActionLayerAt = useCallback(
     (anchor: HTMLElement, appointmentId: string) => {
       const rect = anchor.getBoundingClientRect();
@@ -188,8 +181,6 @@ export function useAppointmentCalendarQuickActions({
       ) {
         return;
       }
-      // The tile's «⋯» button toggles the menu itself on the click that
-      // follows; closing here would make that click open it again.
       if (
         event.target instanceof Element &&
         event.target.closest(`[${CALENDAR_EVENT_MENU_BUTTON_ATTRIBUTE}]`)

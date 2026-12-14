@@ -34,13 +34,6 @@ import {
 } from "../model/order-prepayment";
 import { OrderPrepaymentFields } from "./order-prepayment-fields";
 
-/**
- * The required prepayment of an order in its workspace (QA 2026-10-31). When
- * the order total falls below it no new quote can be made, so the card says so
- * and lets the order owner adjust it. On an order the client signed the
- * prepayment is a signed term: saving asks to confirm the reset of the
- * signature.
- */
 export function OrderPrepaymentCard({
   order,
   canEdit,
@@ -57,11 +50,9 @@ export function OrderPrepaymentCard({
     prepayment_due_at?: string | null;
     process_gates?: { payment_tracking?: { status: string } | null } | null;
   };
-  /** The order owner, on an order that is still open. */
   canEdit: boolean;
   lang: Lang;
   onSaved: () => void;
-  /** Optional link to issue or inspect the advance invoice for this order. */
   advanceInvoiceHref?: string | null;
 }) {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -120,7 +111,6 @@ export function OrderPrepaymentCard({
               <span className="money font-medium text-foreground">
                 {formatMoneyAmount(stored.prepayment_amount, currency)}
               </span>
-              {/* After payment the line read as still owed (QA 2026-11-01, U-7). */}
               {paymentStatus === "paid" || paymentStatus === "partially_paid" ? (
                 <span className="font-medium text-emerald-700 dark:text-emerald-400" data-testid="order-prepayment-paid">
                   {" · "}

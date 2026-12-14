@@ -42,7 +42,6 @@ describe("family portal context", () => {
     expect(getPortalPatientId(user.id)).toBeNull();
   });
 
-  // Owner decision 2026-11-13: a parent is named «Законный представитель», not «Пациент».
   it("names a parent acting for the selected child as the legal representative", () => {
     const family = { ...user, patients: [
       { ...first, access_kind: "guardian" as const },

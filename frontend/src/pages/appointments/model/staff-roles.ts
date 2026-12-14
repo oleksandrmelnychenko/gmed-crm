@@ -17,13 +17,6 @@ type StaffLike = {
   role: string;
 };
 
-/**
- * Whether a role can own (curate) an appointment (mirrors the server): the
- * owner must be able to open the appointment and work on it, i.e. hold
- * `appointments.view` and `appointments.edit` (CEO, patient manager,
- * interpreter team lead, concierge; each opens the appointments it owns).
- * IT administration, billing, interpreters and the CEO assistant cannot.
- */
 export function isAppointmentOwnerRole(role: string) {
   return (
     hasCapability(role, "appointments.view") &&
@@ -62,11 +55,6 @@ export function filterAppointmentOwnerOptions<T extends StaffLike>(
   );
 }
 
-/**
- * Who may be reminded about an appointment at all (mirrors the server): only
- * roles that can open appointments (`appointments.view`). IT administration
- * and billing never; billing learns about visits through the billing handoff.
- */
 export function isAppointmentReminderRecipient(role: string) {
   return hasCapability(role, "appointments.view");
 }
@@ -78,7 +66,6 @@ export type ReminderAppointmentLike = {
   owner_user_id: string | null;
 };
 
-/** Users with an active (not revoked) assignment to the appointment's patient. */
 export function activePatientAssigneeIds(
   assignments: readonly { user_id: string; revoked_at?: string | null }[],
 ): Set<string> {
@@ -87,15 +74,6 @@ export function activePatientAssigneeIds(
   );
 }
 
-/**
- * Whether a reminder about this appointment can go to the staff member
- * (mirrors the server): the recipient must be able to open the appointment
- * and complete the reminder. An interpreter only while booked on it (not
- * declined, the visit not cancelled); patient managers, concierges and team
- * leads as its owner or as assignees of the patient (a team lead also as the
- * booked interpreter); the CEO always. The read-only CEO assistant never:
- * it could not complete the reminder.
- */
 export function canRemindAboutAppointment(
   member: StaffLike,
   appointment: ReminderAppointmentLike,

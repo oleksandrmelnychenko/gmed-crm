@@ -1,14 +1,5 @@
 import { useSyncExternalStore } from "react";
 
-/**
- * What the side bar calls a portal login when the role name does not fit: a
- * parent's login in the lead cabinet fills in the request for a child and is
- * no patient ("Elternteil / gesetzliche Vertretung"). `/me` does not say so;
- * the lead cabinet knows it from the login's requests (`access_kind`) and sets
- * the label in its own language. It is kept per user for the browser tab, so
- * the account page shows it after a reload as well, and never for another
- * login.
- */
 type Entry = { userId: string; label: string };
 
 const STORAGE_KEY = "gmed-portal-account-label";
@@ -34,11 +25,10 @@ function store(next: Entry | null) {
     if (next) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     else sessionStorage.removeItem(STORAGE_KEY);
   } catch {
-    // Without storage the label lasts until the next reload.
+    void 0;
   }
 }
 
-/** Sets (or, with `null`, clears) the label of the login `userId`. */
 export function setPortalAccountLabel(userId: string, label: string | null) {
   const text = label?.trim() ?? "";
   const next = text ? { userId, label: text } : null;
@@ -60,7 +50,6 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** The label of the login `userId`; null when none is set (the role name applies). */
 export function usePortalAccountLabel(userId: string | null | undefined): string | null {
   const current = useSyncExternalStore(subscribe, currentEntry, currentEntry);
   return userId && current?.userId === userId ? current.label : null;

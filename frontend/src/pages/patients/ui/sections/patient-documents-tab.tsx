@@ -159,7 +159,6 @@ type PatientDocumentsTabProps = {
   onResetDocumentFilters: () => void;
   canManageDocuments: boolean;
   onOpenUpload: (initialForm?: DocumentUploadFormState) => void;
-  /** Absent for roles the server does not admit to the clinical import. */
   onRecognizeDocument?: (documentId: string) => Promise<void>;
   statusColors: Record<string, string>;
   statusLabel: StatusLabelFn;
@@ -201,10 +200,6 @@ function documentCategoryChipTone(text: string) {
   ];
 }
 
-/**
- * The source of a payer's or a legal representative's upload, readable
- * ("Zahler" instead of the raw "payer"); null for the patient's own files.
- */
 function partySourceLabel(doc: Pick<DocumentItem, "art" | "source_person">, lang: Lang): string | null {
   const party = documentPartyUpload(doc);
   if (party === "payer") return lang === "de" ? "Zahler" : "Плательщик";
@@ -212,20 +207,10 @@ function partySourceLabel(doc: Pick<DocumentItem, "art" | "source_person">, lang
   return null;
 }
 
-/**
- * The type column: a payer's or representative's upload by its art
- * ("Ausweis (Zahler/in)"), so it never reads as the patient's identity
- * document; anything else by its category.
- */
 function documentTypeText(doc: Pick<DocumentItem, "art" | "category">, localize: LocalizeFn): string {
   return documentPartyUploadTypeLabel(doc.art) ?? (doc.category ? localizeDocumentCode(doc.category, localize) : "");
 }
 
-/**
- * The document's unified name — the same the document list and the detail
- * page show (QA 2026-10-11 B-13) — else its file name. A signed scan keeps
- * the document's name, never the scan's file name.
- */
 function documentDisplayName(
   doc: Pick<DocumentItem, "auto_name" | "filename">,
   localize: LocalizeFn,
@@ -261,10 +246,6 @@ function supportsInlinePreview(contentType?: string) {
 export function patientDocumentPreviewSandbox(contentType?: string) {
   const mimeType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 
-  // Chromium's built-in PDF viewer cannot start inside a fully sandboxed
-  // blob iframe and leaves the preview surface blank. Other inline formats
-  // remain sandboxed; active text formats are additionally neutralized by
-  // createDocumentPreviewObjectUrl before they reach this component.
   return mimeType === "application/pdf" ? undefined : "";
 }
 
@@ -282,6 +263,91 @@ export function canRecognizePatientDocument(
   const mimeType = doc.mime_type?.split(";", 1)[0]?.trim().toLowerCase();
   if (mimeType) return CLINICAL_IMPORT_MIME_TYPES.has(mimeType);
   return /\.(?:pdf|png|jpe?g)$/i.test(doc.filename.trim());
+}
+
+function usePatientDocumentPreviewLoader(
+  l: LocalizeFn,
+  failedPreviewMessage: string,
+) {
+  const [documentPreview, setDocumentPreview] =
+    useState<PatientDocumentPreview | null>(null);
+  const [documentPreviewBusy, setDocumentPreviewBusy] = useState(false);
+  const [documentPreviewError, setDocumentPreviewError] = useState("");
+  const documentPreviewUrlRef = useRef<string | null>(null);
+  const documentPreviewRequestRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      documentPreviewRequestRef.current += 1;
+      if (documentPreviewUrlRef.current) {
+        revokeDocumentPreviewObjectUrl(documentPreviewUrlRef.current);
+        documentPreviewUrlRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const closeDocumentPreview = useCallback(() => {
+    documentPreviewRequestRef.current += 1;
+    if (documentPreviewUrlRef.current) {
+      revokeDocumentPreviewObjectUrl(documentPreviewUrlRef.current);
+      documentPreviewUrlRef.current = null;
+    }
+    setDocumentPreview(null);
+    setDocumentPreviewBusy(false);
+    setDocumentPreviewError("");
+  }, []);
+
+  const loadDocumentPreview = useCallback(
+    async (doc: DocumentItem) => {
+      const requestId = documentPreviewRequestRef.current + 1;
+      documentPreviewRequestRef.current = requestId;
+      if (documentPreviewUrlRef.current) {
+        revokeDocumentPreviewObjectUrl(documentPreviewUrlRef.current);
+        documentPreviewUrlRef.current = null;
+      }
+
+      setDocumentPreview({
+        id: doc.id,
+        title: documentDisplayName(doc, l),
+      });
+      setDocumentPreviewBusy(true);
+      setDocumentPreviewError("");
+
+      try {
+        const preview = await createDocumentPreviewObjectUrl(doc.id);
+        if (documentPreviewRequestRef.current !== requestId) {
+          revokeDocumentPreviewObjectUrl(preview.url);
+          return;
+        }
+        documentPreviewUrlRef.current = preview.url;
+        setDocumentPreview({
+          id: doc.id,
+          title: documentDisplayName(doc, l),
+          contentType: preview.contentType,
+          url: preview.url,
+          pdfData: preview.pdfData,
+        });
+      } catch {
+        if (documentPreviewRequestRef.current === requestId) {
+          setDocumentPreviewError(failedPreviewMessage);
+        }
+      } finally {
+        if (documentPreviewRequestRef.current === requestId) {
+          setDocumentPreviewBusy(false);
+        }
+      }
+    },
+    [failedPreviewMessage, l],
+  );
+
+  return {
+    documentPreview,
+    documentPreviewBusy,
+    documentPreviewError,
+    closeDocumentPreview,
+    loadDocumentPreview,
+  };
 }
 
 export function PatientDocumentsTab({
@@ -321,9 +387,6 @@ export function PatientDocumentsTab({
     null,
   );
   const [editDocumentId, setEditDocumentId] = useState<string | null>(null);
-  // Several documents classified at once (owner 2026-11-30). The table's row
-  // ids, kept per patient; an earlier version's row has an id of its own and
-  // is never classified.
   const [rowSelection, setRowSelection] = useState<{ patientId: string | undefined; ids: string[] }>(
     () => ({ patientId, ids: [] }),
   );
@@ -333,17 +396,18 @@ export function PatientDocumentsTab({
     [patientId],
   );
   const [bulkClassifyOpen, setBulkClassifyOpen] = useState(false);
-  const [documentPreview, setDocumentPreview] =
-    useState<PatientDocumentPreview | null>(null);
-  const [documentPreviewBusy, setDocumentPreviewBusy] = useState(false);
-  const [documentPreviewError, setDocumentPreviewError] = useState("");
+  const {
+    documentPreview,
+    documentPreviewBusy,
+    documentPreviewError,
+    closeDocumentPreview,
+    loadDocumentPreview,
+  } = usePatientDocumentPreviewLoader(l, t.documents_failed_open_preview);
   const [recognizingDocumentId, setRecognizingDocumentId] = useState<string | null>(null);
   const [translationDocument, setTranslationDocument] = useState<DocumentItem | null>(null);
   const [translationEditing, setTranslationEditing] = useState<DocumentTranslationEditTarget | null>(null);
   const { staffGo } = useStaffNavigate();
   const { user } = useAuth();
-  // Earlier versions open under their document (fix-98); «Изменить согласия»
-  // from an Einverständniserklärung row opens the patient card's dialog.
   const [expandedVersions, setExpandedVersions] = useState<ReadonlySet<string>>(() => new Set());
   const toggleVersions = useCallback(
     (id: string) =>
@@ -360,9 +424,6 @@ export function PatientDocumentsTab({
   const [notSentOnly, setNotSentOnly] = useState(false);
   const notSentCount = useMemo(() => countNotSentForSignature(documents), [documents]);
   const [previewIsPreviousVersion, setPreviewIsPreviousVersion] = useState(false);
-  // A converted patient's order documents whose terms changed after they were
-  // made: a new version from the current data, then the signature dialog
-  // (owner request 2026-11-15). The lead wizard is frozen after conversion.
   const canRenewOutdated = useCanRenewOutdatedDocuments() && canManageDocuments;
   const [portalMetaById, setPortalMetaById] = useState<
     Record<string, PatientDocumentPortalMeta>
@@ -398,7 +459,6 @@ export function PatientDocumentsTab({
         setPortalMetaById(next);
       })
       .catch(() => {
-        // The list remains usable without portal metadata; preview still fetches per-document state.
       });
     return () => {
       cancelled = true;
@@ -427,8 +487,6 @@ export function PatientDocumentsTab({
     onNeedsForm: (previousId) => staffGo(`/documents/${encodeURIComponent(previousId)}?new_version=1`),
   });
 
-  // A saved translation opens in the translation editor (original on the
-  // left, editable text on the right) instead of the read-only preview.
   async function openTranslationEditor(doc: DocumentItem) {
     const sourceId = doc.translation_source_document_id;
     if (!sourceId) return;
@@ -454,17 +512,10 @@ export function PatientDocumentsTab({
     });
     setTranslationDocument({ ...doc, id: sourceId });
   }
-  const documentPreviewUrlRef = useRef<string | null>(null);
-  const documentPreviewRequestRef = useRef(0);
-  // Saved translations render as children of their source document.
-  // «Просроченные / Истекают» (owner 2026-11-15): offered once any document
-  // of the patient has a validity date.
   const [validityFilter, setValidityFilter] = useState<DocumentValidityFilter>("");
   const previewDocument = documentPreview
     ? documents.find((doc) => doc.id === documentPreview.id) ?? null
     : null;
-  // «Загрузить новый»: the upload is the next version of the expired scan
-  // (same type and chain; the category stays the old one's on the server).
   const uploadFormReplacing = (doc: DocumentItem): DocumentUploadFormState =>
     documentUploadFormReplacing({
       id: doc.id,
@@ -498,8 +549,6 @@ export function PatientDocumentsTab({
     () => withTranslationChildren(documentPagination.pagedRows, documentTree.childrenByParent),
     [documentPagination.pagedRows, documentTree.childrenByParent],
   );
-  // Only the documents on the page as filtered now are selected and
-  // classified (like the documents list's page selection).
   const bulkClassifyDocuments = useMemo(() => {
     if (!canManageDocuments || selectedRowIds.length === 0) return [];
     const selected = new Set(selectedRowIds);
@@ -523,77 +572,18 @@ export function PatientDocumentsTab({
     [patient],
   );
 
-  useEffect(
-    () => () => {
-      documentPreviewRequestRef.current += 1;
-      if (documentPreviewUrlRef.current) {
-        revokeDocumentPreviewObjectUrl(documentPreviewUrlRef.current);
-        documentPreviewUrlRef.current = null;
-      }
-    },
-    [],
-  );
-
-  function closeDocumentPreview() {
-    documentPreviewRequestRef.current += 1;
-    if (documentPreviewUrlRef.current) {
-      revokeDocumentPreviewObjectUrl(documentPreviewUrlRef.current);
-      documentPreviewUrlRef.current = null;
-    }
-    setDocumentPreview(null);
-    setDocumentPreviewBusy(false);
-    setDocumentPreviewError("");
-  }
-
   function openDocumentGenerator(initialTemplateId: string | null = null) {
     setGenerateTemplateId(initialTemplateId);
     setGenerateOpen(true);
   }
 
   async function openPatientDocumentPreview(doc: DocumentItem) {
-    // An earlier version opens read-only: no signature, release or renewal.
     setPreviewIsPreviousVersion(isPreviousVersionRow(doc));
     if (canManageDocuments && doc.translation_source_document_id && !isPreviousVersionRow(doc)) {
       await openTranslationEditor(doc);
       return;
     }
-    const requestId = documentPreviewRequestRef.current + 1;
-    documentPreviewRequestRef.current = requestId;
-    if (documentPreviewUrlRef.current) {
-      revokeDocumentPreviewObjectUrl(documentPreviewUrlRef.current);
-      documentPreviewUrlRef.current = null;
-    }
-
-    setDocumentPreview({
-      id: doc.id,
-      title: documentDisplayName(doc, l),
-    });
-    setDocumentPreviewBusy(true);
-    setDocumentPreviewError("");
-
-    try {
-      const preview = await createDocumentPreviewObjectUrl(doc.id);
-      if (documentPreviewRequestRef.current !== requestId) {
-        revokeDocumentPreviewObjectUrl(preview.url);
-        return;
-      }
-      documentPreviewUrlRef.current = preview.url;
-      setDocumentPreview({
-        id: doc.id,
-        title: documentDisplayName(doc, l),
-        contentType: preview.contentType,
-        url: preview.url,
-        pdfData: preview.pdfData,
-      });
-    } catch {
-      if (documentPreviewRequestRef.current === requestId) {
-        setDocumentPreviewError(t.documents_failed_open_preview);
-      }
-    } finally {
-      if (documentPreviewRequestRef.current === requestId) {
-        setDocumentPreviewBusy(false);
-      }
-    }
+    await loadDocumentPreview(doc);
   }
 
   async function recognizePatientDocument(doc: DocumentItem) {
@@ -634,7 +624,6 @@ export function PatientDocumentsTab({
         label: t.documents_preview,
         onPreview: (doc) => void openPatientDocumentPreview(doc),
         onSigned: onDocumentGenerated,
-        // An archived version (also one whose file was deleted) is not signed.
         canSign: (doc) => doc.status !== "archived" && !isPreviousVersionRow(doc),
         canTranslate: (doc) => !isPreviousVersionRow(doc),
         translateLabel: documentTranslationActionLabel(lang),
@@ -708,7 +697,6 @@ export function PatientDocumentsTab({
           ),
       },
       {
-        // The date the document itself carries (owner 2026-12-13), not the upload date.
         id: "document_date",
         label: metaLabel("documentDate", lang),
         accessor: (doc) => doc.document_date ?? "",
@@ -754,7 +742,6 @@ export function PatientDocumentsTab({
           ),
       },
       {
-        // Specialty is its own field (owner 2026-12-13).
         id: "medical_specialty",
         label: lang === "de" ? "Fachgebiet" : "Специализация",
         accessor: (doc) =>
@@ -801,7 +788,6 @@ export function PatientDocumentsTab({
           label: statusLabel(status),
         })),
         sortable: true,
-        // Status, portal release state, and DEMO signature side by side, never clipped.
         width: 280,
         render: (doc) => {
           if (isPreviousVersionRow(doc)) {
@@ -836,9 +822,7 @@ export function PatientDocumentsTab({
               {isOutdatedCurrentVersion(doc) ? (
                 <OutdatedDocumentChip className="shrink-0 whitespace-nowrap" />
               ) : null}
-              {/* Not sent / sent / signed (fix-98); only documents made to be signed. */}
               <DocumentStateChip chip={signatureStateChip(doc, lang)} documentId={doc.id} />
-              {/* Optional validity date (owner 2026-11-15); nothing without one. */}
               <DocumentValidityChip document={doc} compact className="shrink-0 whitespace-nowrap" />
             </span>
           );
@@ -955,8 +939,6 @@ export function PatientDocumentsTab({
           onSelectedIdsChange={setSelectedRowIds}
           rowId={(doc) => (isPreviousVersionRow(doc) ? `${doc.previous_version_of}:${doc.id}` : doc.id)}
           defaultDensity="compact"
-          // Status chips that wrap to a second line make their row taller instead of
-          // spilling over the rows below (owner 2026-12-13).
           rowsGrowWithContent
           expandRow={(doc) =>
             isPreviousVersionRow(doc) ? null : previousVersionRows(doc, expandedVersions)
@@ -964,7 +946,6 @@ export function PatientDocumentsTab({
           rowBackground={(doc) => (isPreviousVersionRow(doc) ? "bg-muted/30" : null)}
           onRowClick={(doc) => void openPatientDocumentPreview(doc)}
           rowActions={(doc) => isPreviousVersionRow(doc) ? (
-            // An earlier version is read-only: preview (row click) and download.
             <Button
               type="button"
               variant="ghost"
@@ -995,8 +976,6 @@ export function PatientDocumentsTab({
                   iconOnly
                 />
               ) : canManageDocuments ? (
-                // Expiring or expired (owner 2026-11-15): a template document
-                // gets a new version, an uploaded scan the upload dialog.
                 <DocumentValidityAction
                   document={doc}
                   busyId={renewal.busyId}
@@ -1091,9 +1070,7 @@ export function PatientDocumentsTab({
           emptyState={
             <EmptyCell>
               {documents.length === 0
-                ? // A role that sees only the documents opened to it (an
-                  // interpreter, the concierge) cannot tell whether the
-                  // patient has others (QA 2026-10-11 B-14).
+                ?
                   canManageDocuments
                   ? l("patients_no_documents_have_been_uploaded_for_this_patient_yet")
                   : l("patients_no_documents_available_for_your_role")
@@ -1184,7 +1161,6 @@ export function PatientDocumentsTab({
                 </NativeComboboxSelect>
               ) : null}
               {notSentCount > 0 || notSentOnly ? (
-                // «Ждут отправки на подпись: N» — a click shows only those.
                 <Button
                   type="button"
                   size="xs"
@@ -1373,8 +1349,6 @@ export function PatientDocumentsTab({
             }}
             onGenerated={(created) => {
               onDocumentGenerated();
-              // Next steps for the new document right away: signature or the
-              // client's portal, each an explicit click (owner 2026-11-15).
               if (canRenewOutdated) renewal.offer(created);
             }}
           />
@@ -1391,7 +1365,6 @@ export function PatientDocumentsTab({
             documents={bulkClassifyDocuments}
             onOpenChange={setBulkClassifyOpen}
             onApplied={(failedIds) => {
-              // The failed ones stay selected for another try.
               setSelectedRowIds(failedIds);
               onDocumentGenerated();
             }}

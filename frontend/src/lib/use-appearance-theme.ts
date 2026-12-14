@@ -1,4 +1,4 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { apiFetch } from "./api";
 import { appearanceStorageKey, BUILTIN_THEMES, DEFAULT_THEME, parseAppearancePreferences, type AppearancePreferences } from "./appearance-theme";
 
@@ -9,13 +9,23 @@ function cached(key: string | null) {
   try { return key ? localStorage.getItem(key) : null; } catch { return null; }
 }
 
-// Mounted with the account id as the React key, above the patient-specific shell.
+function createAppearanceWriter(): {
+  save: (update: Update) => Promise<void>;
+  setWriter: (next: ((update: Update) => Promise<void>) | null) => void;
+} {
+  let active: ((update: Update) => Promise<void>) | null = null;
+  return {
+    save: (update) => active?.(update) ?? Promise.reject(new Error("Account required")),
+    setWriter: (next) => { active = next; },
+  };
+}
+
 export function AppearanceProvider({ userId, portalMode, children }: {
   userId: string | null; portalMode?: "lead" | "patient"; children: ReactNode;
 }) {
   const key = userId ? appearanceStorageKey(userId) : null;
   const [preferences, setPreferences] = useState(() => parseAppearancePreferences(cached(key)));
-  const writer = useRef<((update: Update) => Promise<void>) | null>(null);
+  const [{ save, setWriter }] = useState(createAppearanceWriter);
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
@@ -26,7 +36,7 @@ export function AppearanceProvider({ userId, portalMode, children }: {
       signal.throwIfAborted();
       current = parseAppearancePreferences(JSON.stringify(value));
       setPreferences(current);
-      try { if (personal && value !== null) localStorage.setItem(key, JSON.stringify(current)); } catch { /* Cache is optional. */ }
+      try { if (personal && value !== null) localStorage.setItem(key, JSON.stringify(current)); } catch { void 0; }
     };
     const load = async () => {
       let value = await apiFetch<AppearancePreferences | null>("/me/appearance", { signal, cache: "no-store" });
@@ -38,15 +48,14 @@ export function AppearanceProvider({ userId, portalMode, children }: {
         });
       }
       if (value === null && portalMode) {
-        // Keep inherited themes out of the cache used to migrate personal choices.
         publish(await apiFetch<AppearancePreferences>("/me/appearance?portal_default=true", { signal, cache: "no-store" }), false);
       } else {
         publish(value, true);
       }
       initialized = true;
     };
-    let queue = load().catch(() => { /* Keep the cached palette; retry on the next edit. */ });
-    writer.current = (update) => {
+    let queue = load().catch(() => {  });
+    setWriter((update) => {
       const write = queue.then(async () => {
         signal.throwIfAborted();
         if (!initialized) await load();
@@ -57,7 +66,7 @@ export function AppearanceProvider({ userId, portalMode, children }: {
       });
       queue = write.catch(() => {});
       return write;
-    };
+    });
     const sync = (event: StorageEvent) => {
       if (event.key === key && event.newValue) {
         current = parseAppearancePreferences(event.newValue);
@@ -65,10 +74,10 @@ export function AppearanceProvider({ userId, portalMode, children }: {
       }
     };
     window.addEventListener("storage", sync);
-    return () => { controller.abort(); writer.current = null; window.removeEventListener("storage", sync); };
-  }, [key, portalMode]);
-  const save = useCallback((update: Update) => writer.current?.(update) ?? Promise.reject(new Error("Account required")), []);
-  return createElement(Context.Provider, { value: { preferences, save } }, children);
+    return () => { controller.abort(); setWriter(null); window.removeEventListener("storage", sync); };
+  }, [key, portalMode, setWriter]);
+  const value = useMemo(() => ({ preferences, save }), [preferences, save]);
+  return createElement(Context.Provider, { value }, children);
 }
 
 export function useAppearanceTheme() {

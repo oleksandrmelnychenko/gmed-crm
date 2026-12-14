@@ -31,15 +31,11 @@ describe("FilePicker", () => {
     const markup = renderToStaticMarkup(
       <FilePicker id="portal-document-upload-file" accept=".pdf" onChange={() => undefined} />,
     );
-    // The real input stays in the DOM (tests call setInputFiles on it), visually hidden but
-    // focusable — not display:none — so Tab and Enter/Space reach it.
     expect(markup).toMatch(/<input[^>]*id="portal-document-upload-file"[^>]*>/);
     expect(markup).toMatch(/<input[^>]*type="file"/);
     expect(markup).toMatch(/<input[^>]*class="peer sr-only"/);
     expect(markup).toContain('accept=".pdf"');
     expect(markup).not.toMatch(/<input[^>]*\shidden[\s=/>]/);
-    // The button is a label for that input: a click opens the browser's chooser, and it is no
-    // second element with its own accessible name.
     expect(markup).toContain('for="portal-document-upload-file"');
     expect(markup).not.toContain("aria-label");
     expect(oneOf(markup, "file_picker_choose")).toBe(true);

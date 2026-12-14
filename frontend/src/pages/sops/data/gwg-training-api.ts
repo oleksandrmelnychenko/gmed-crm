@@ -3,7 +3,6 @@ import { apiFetch } from "@/lib/api";
 import type { GwgOwnTrainings, GwgTrainingOverview, GwgTrainingRecord } from "../model/gwg-training";
 
 const fresh = { forceFresh: true } as const;
-// The signed scan may be up to 25 MB.
 const UPLOAD_TIMEOUT_MS = 180_000;
 
 export const gwgTrainingApi = {

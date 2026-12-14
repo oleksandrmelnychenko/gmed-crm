@@ -131,7 +131,6 @@ export function BuildReleaseWidget({
         )}
       >
         <span>{channelLabel}</span>
-        {/* Compact viewports show only the channel; the panel names the build time. */}
         <span aria-hidden="true" className="hidden text-[#566b62] lg:inline">·</span>
         <span className="hidden xl:inline">{text.button}</span>
         <span className="hidden tracking-normal lg:inline">{buildTime}</span>

@@ -1,12 +1,3 @@
-//! Direct outgoing invoices to clinics/providers, doctors, and any
-//! counterparty/entity in the system (`invoice_scope = 'counterparty'`).
-//!
-//! These invoices are decoupled from patient records (`patient_id IS NULL`),
-//! orders, quotes, and the patient portal (`portal_visible = false`). They
-//! follow the exact same release, numbering, PDF, ZUGFeRD EN 16931 (including
-//! BT-10 `BuyerReference` and BT-48 buyer VAT ID), payment, credit-note,
-//! storno, and dunning lifecycle as patient invoices.
-
 use std::collections::HashMap;
 
 use axum::{
@@ -43,8 +34,6 @@ const VALID_ENTITY_TYPES: &[&str] = &[
     "custom",
 ];
 
-/// The languages a document is written in; no Ukrainian (owner 2026-12-09, QA
-/// T9-15). A Ukrainian one saved before still loads and counts as none.
 const VALID_LANGUAGES: &[&str] = &["de", "en", "ru"];
 
 #[derive(Debug, Deserialize)]
@@ -105,24 +94,18 @@ pub(super) struct CreateCounterpartyInvoiceRequest {
     pub recipient_language: Option<String>,
     pub notes: Option<String>,
     pub internal_note: Option<String>,
-    /// The order the invoice was earned on: internal, never printed.
     pub related_order_id: Option<Uuid>,
     pub line_items: Vec<CounterpartyLineItemInput>,
 }
 
-/// A counterparty invoice of 0,00 took a number and read «Оплачен» at once
-/// (QA 2026-12-08 T5-27): its release is refused with this code.
 pub(super) const ZERO_TOTAL_RELEASE: &str = "counterparty_invoice_zero_total";
 
 #[derive(Debug, Deserialize)]
 pub(super) struct UpdateRelatedOrderRequest {
-    /// Required; `null` removes the link. A body without the field is
-    /// refused: `{}` removed the link (QA 2026-12-08 T5-37).
     #[serde(deserialize_with = "Option::deserialize")]
     pub related_order_id: Option<Uuid>,
 }
 
-/// Whether the order a counterparty invoice is linked to exists.
 async fn related_order_exists(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -204,9 +187,6 @@ fn normalize_vat_category(raw: Option<&str>, vat_rate: Decimal) -> Result<String
     }
 }
 
-/// Validates and computes totals for free-form counterparty line items.
-/// Used by both `POST /invoices` and `PUT /invoices/{id}/draft` on
-/// `invoice_scope = 'counterparty'` drafts.
 pub(super) async fn build_counterparty_line_items(
     conn: &mut PgConnection,
     items: &[CounterpartyLineItemInput],
@@ -600,8 +580,6 @@ async fn resolve_crm_entity_prefill(
     }
 }
 
-/// `POST /api/v1/invoices`: creates a draft outgoing invoice to a clinic/provider,
-/// doctor, patient-as-counterparty, CRM entity, or custom person/organisation.
 pub(super) async fn create_counterparty_invoice(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -659,8 +637,6 @@ pub(super) async fn create_counterparty_invoice(
     let mut provider_doctor_id = body.provider_doctor_id;
     let mut payer_patient_id = body.payer_patient_id;
 
-    // Convenience: if caller sends entity_type + entity_id for provider/doctor/patient
-    // without also setting the dedicated FK column, populate the FK column automatically.
     if let (Some(etype), Some(eid)) = (entity_type.as_deref(), entity_id) {
         match etype {
             "provider" if provider_id.is_none() => provider_id = Some(eid),
@@ -743,7 +719,6 @@ pub(super) async fn create_counterparty_invoice(
         }
     }
 
-    // Verify referenced records exist and prefill CRM entity metadata when needed.
     if let Some(pid) = provider_id {
         match sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM providers WHERE id = $1)")
             .bind(pid)
@@ -1033,10 +1008,6 @@ pub(super) async fn create_counterparty_invoice(
     }
 }
 
-/// `PUT /api/v1/invoices/{invoice_id}/related-order`: links a counterparty
-/// invoice to the order it was earned on, or removes the link. The link is
-/// internal (not printed, not part of the released document), so it may
-/// change after the release; every change is audited.
 pub(super) async fn update_counterparty_related_order(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1140,13 +1111,6 @@ pub(super) async fn update_counterparty_related_order(
     }
 }
 
-/// `GET /api/v1/invoices/recipients/directory`: searches clinics/providers,
-/// doctors, provider staff, patients, leads, interpreters, and insurance
-/// providers so billing staff can issue an invoice to anyone in the system.
-/// A person at a clinic is written to at the clinic: its name leads the
-/// address supplement the dialog prints (QA 2026-12-08 T5-29: a doctor's
-/// address «Charitéplatz 1» named no clinic). A supplement that already
-/// names the clinic stays as it is.
 fn clinic_address_supplement(clinic: Option<&str>, supplement: Option<&str>) -> Option<String> {
     let clinic = clinic.map(str::trim).filter(|value| !value.is_empty());
     let supplement = supplement.map(str::trim).filter(|value| !value.is_empty());
@@ -1590,7 +1554,6 @@ mod tests {
             clinic_address_supplement(Some("Charité "), None).as_deref(),
             Some("Charité")
         );
-        // A supplement that names the clinic already is kept as it is.
         assert_eq!(
             clinic_address_supplement(Some("Charité"), Some("c/o CHARITÉ, Haus 3")).as_deref(),
             Some("c/o CHARITÉ, Haus 3")

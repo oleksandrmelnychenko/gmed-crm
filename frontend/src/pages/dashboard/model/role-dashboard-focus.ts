@@ -15,16 +15,10 @@ const PRIORITY_WEIGHT: Record<string, number> = {
   low: 3,
 };
 
-/** Whether two instants fall on the same Berlin calendar day. */
 function isSameAppDay(left: Date, right: Date): boolean {
   return appDateKey(left) === appDateKey(right);
 }
 
-/**
- * The title of a task in a dashboard list. System tasks carry an English
- * template ("Order checklist: …") that is translated from the UI text
- * catalog, the same way the task manager shows it.
- */
 export function dashboardTaskTitle(task: Pick<ConciergeTask, "title">, lang: Lang): string {
   return localizeTaskTitle(task.title, lang);
 }
@@ -38,18 +32,12 @@ export function isConciergeTaskDueToday(task: ConciergeTask, now: Date): boolean
   );
 }
 
-/**
- * Whether a task belongs to "Фокус на сегодня": overdue, due today or
- * without a date. Work of a later Berlin day waits for its day (concierge
- * QA 2026-11-12 D-9).
- */
 export function isConciergeTaskForToday(task: ConciergeTask, now: Date): boolean {
   const scheduledAt = conciergeTaskScheduledAt(task);
   if (!scheduledAt) return true;
   return appDateKey(scheduledAt) <= appDateKey(now) || isConciergeTaskOverdue(task, now);
 }
 
-/** A service the patient requested in the portal that nobody has booked yet. */
 export type DashboardServiceRequest = {
   id: string;
   title: string;
@@ -61,11 +49,6 @@ export type DashboardServiceRequest = {
   created_at?: string | null;
 };
 
-/**
- * The open portal requests of the concierge's services, soonest wish first:
- * a request has no task on the board until it is taken, so "Фокус на
- * сегодня" lists it itself (concierge QA 2026-11-12 D-2).
- */
 export function openPatientServiceRequests(
   services: DashboardServiceRequest[],
   limit = 4,

@@ -28,23 +28,12 @@ type LoadState =
 type SaveError = { message: string; fieldId: string | null };
 
 interface CustomFieldsSectionProps {
-  /** Lead id or patient id; the server resolves which. */
   entityId: string;
-  /** A card that is frozen here (converted, out of work, restricted): read only. */
   locked?: boolean;
   className?: string;
-  /** The heading in the card's own style. */
   renderTitle?: (title: string) => ReactNode;
 }
 
-/**
- * «Дополнительные поля» of the staff lead card and patient card (owner
- * decision 2026-11-12, screens QA item 3). Shows every field defined in
- * /admin/custom-fields for the entity type with its value; a role the server
- * lets edit the card (`can_edit`) edits them here. «Обязательное» is a mark,
- * saving is never blocked by it. Nothing is shown when no field is defined
- * or the server refuses the values. Never used in client cabinets.
- */
 export function CustomFieldsSection({ entityId, locked = false, className, renderTitle }: CustomFieldsSectionProps) {
   const { lang } = useLang();
   const tx = useCallback((ru: string, de: string) => (lang === "de" ? de : ru), [lang]);
@@ -57,7 +46,6 @@ export function CustomFieldsSection({ entityId, locked = false, className, rende
   const load = useCallback(async () => {
     try {
       const data = await fetchCustomFieldValues(entityId);
-      // An older server answered with a bare list: nothing to show.
       setState(data && Array.isArray(data.fields) ? { kind: "ready", data } : { kind: "hidden" });
     } catch (error) {
       const status = error instanceof ApiRequestError ? error.status : undefined;
@@ -111,7 +99,6 @@ export function CustomFieldsSection({ entityId, locked = false, className, rende
   };
 
   const save = async () => {
-    // A number shown with a comma is the same value as the stored one with a dot.
     const comparable = Object.fromEntries(
       fields.map((field) => {
         const raw = draft[field.field_id] ?? "";
@@ -222,8 +209,6 @@ export function CustomFieldsSection({ entityId, locked = false, className, rende
 
 function RequiredMark({ field, tx }: { field: CustomFieldWithValue; tx: (ru: string, de: string) => string }) {
   const required = field.is_required ? tx("Обязательное", "Pflichtfeld") : null;
-  // Medical fields reach only roles that read medical data (the server leaves
-  // them out for everyone else); the mark reminds who may see the value.
   const medical = field.is_medical ? tx("Медицинское поле", "Medizinisches Feld") : null;
   return (
     <>
@@ -290,7 +275,6 @@ function CustomFieldInput({
 
   if (field.field_type === "select") {
     const options = customFieldOptions(field);
-    // A value whose option was removed later stays selectable as it is.
     const shown = value && !options.includes(value) ? [value, ...options] : options;
     return (
       <div className="space-y-1" data-testid={`custom-field-input-${field.field_key}`}>

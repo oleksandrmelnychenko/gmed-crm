@@ -59,7 +59,7 @@ function LinkedDocumentsSheet({
     title: string;
     url: string;
   } | null>(null);
-  const [previewBusyId, setPreviewBusyId] = useState<string | null>(null);
+  const previewBusyIdRef = useRef<string | null>(null);
   const [previewError, setPreviewError] = useState("");
   const previewUrlRef = useRef<string | null>(null);
 
@@ -81,8 +81,8 @@ function LinkedDocumentsSheet({
   );
 
   async function openPreview(id: string, title: string) {
-    if (previewBusyId) return;
-    setPreviewBusyId(id);
+    if (previewBusyIdRef.current) return;
+    previewBusyIdRef.current = id;
     setPreviewError("");
     try {
       const nextPreview = await createDocumentPreviewObjectUrl(id);
@@ -96,7 +96,7 @@ function LinkedDocumentsSheet({
           : t.documents_failed_open_preview,
       );
     } finally {
-      setPreviewBusyId(null);
+      previewBusyIdRef.current = null;
     }
   }
 

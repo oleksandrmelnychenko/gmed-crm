@@ -1,27 +1,3 @@
-//! Closed patient cabinet (owner decision 2026-11-30).
-//!
-//! CEO and patient managers close the patient portal of one patient from the
-//! patient card (`POST /patients/{id}/portal-closure`). While it is closed,
-//! every portal login of the patient — the own login and parents — sees
-//! nothing of the patient after the lead: documents, invoices and payments,
-//! orders and plans, visits, recommendations, the medical record, the chat
-//! and notifications. Sign-in, the account pages, privacy requests and
-//! consents stay; the lead cabinet before conversion is not touched. Items
-//! staff left unchecked in the closing dialog stay visible
-//! (`patient_portal_closure_exceptions`); opening lifts everything again.
-//!
-//! The rule is enforced on the server in three places:
-//! * the list reads of the portal add `portal_item_visible(...)` (migration
-//!   `20261130173000_patient_portal_closure.sql`) to their own visibility
-//!   rules, so they answer with their normal empty states;
-//! * [`middleware`] answers every portal path that names one item (a
-//!   document, an invoice, a recommendation, an order's service) with 404
-//!   when that item is hidden, and refuses new requests, uploads, the data
-//!   export and any portal path not classified here with 403
-//!   `portal_closed` — unknown paths fail closed;
-//! * the chat, the notifications and the realtime events ask [`gate_for`]
-//!   themselves.
-
 use std::collections::{BTreeMap, HashSet};
 
 use axum::{
@@ -43,7 +19,6 @@ use crate::mail::coded;
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// Item kinds staff can keep visible, in the order the dialog groups them.
 pub(crate) const ITEM_KINDS: &[&str] = &[
     "document",
     "invoice",
@@ -54,8 +29,6 @@ pub(crate) const ITEM_KINDS: &[&str] = &[
     "chat",
 ];
 
-/// Sections of the medical record (`GET /me/clinical`): the section key and
-/// the response fields it covers.
 pub(crate) const CLINICAL_SECTIONS: &[(&str, &[&str])] = &[
     ("diagnoses", &["diagnoses"]),
     ("allergies", &["allergies"]),
@@ -82,7 +55,6 @@ pub fn router() -> Router<AppState> {
     )
 }
 
-/// What one portal login may see of one patient.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PortalGate {
     closed: bool,
@@ -114,8 +86,6 @@ impl PortalGate {
     }
 }
 
-/// The gate of one patient, read fresh (no cache: staff expect the switch to
-/// act on the next request).
 pub(crate) async fn load_gate(
     db: &sqlx::PgPool,
     patient_id: Uuid,
@@ -149,7 +119,6 @@ pub(crate) async fn load_gate(
     })
 }
 
-/// [`load_gate`] for a handler that already resolved the portal's patient.
 pub(crate) async fn gate_for(state: &AppState, patient_id: Uuid) -> Result<PortalGate, Response> {
     load_gate(&state.db, patient_id).await.map_err(|error| {
         tracing::error!(%error, %patient_id, "load portal closure");
@@ -157,9 +126,6 @@ pub(crate) async fn gate_for(state: &AppState, patient_id: Uuid) -> Result<Porta
     })
 }
 
-/// The gate of the patient a portal request is about; staff get an open gate.
-/// A login none of whose patients is closed is answered without resolving
-/// the patient.
 pub(crate) async fn gate_for_request(
     state: &AppState,
     auth: &AuthUser,
@@ -197,8 +163,6 @@ fn internal() -> Response {
     )
 }
 
-/// Refusal of a portal action while the cabinet is closed; the portal words
-/// it from `error` (`api_portal_closed`).
 pub(crate) fn portal_closed() -> Response {
     (
         StatusCode::FORBIDDEN,
@@ -215,18 +179,10 @@ fn hidden_item() -> Response {
     coded(StatusCode::NOT_FOUND, "not_found", "Not found")
 }
 
-// ---------------------------------------------------------------------------
-// Middleware
-// ---------------------------------------------------------------------------
-
-/// How the closure treats a portal path.
 #[derive(Debug, PartialEq, Eq)]
 enum PortalPath {
-    /// Open while closed, or the handler filters itself.
     Pass,
-    /// Names one item: hidden → 404.
     Item(&'static str, String),
-    /// A new request, upload or export: refused while closed.
     Refused,
 }
 
@@ -240,9 +196,6 @@ fn within(path: &str, root: &str) -> bool {
 fn classify(method: &Method, path: &str) -> PortalPath {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     let path = path.trim_end_matches('/');
-    // Account, legal texts, the lead cabinet, the patient's own privacy
-    // requests and consents, feedback and announcements stay open; the
-    // listed portal reads filter in their handlers.
     const OPEN_EXACT: &[&str] = &[
         "/me",
         "/me/profile",
@@ -302,7 +255,6 @@ fn classify(method: &Method, path: &str) -> PortalPath {
     }
 }
 
-/// Protected-route middleware for patient logins (see the module docs).
 pub async fn middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let Some(auth) = req
         .extensions()
@@ -331,7 +283,6 @@ pub async fn middleware(State(state): State<AppState>, req: Request, next: Next)
                 return hidden_item();
             };
             let visible = if kind == "concierge_service" {
-                // A service shows with its order.
                 match sqlx::query_scalar::<_, Option<Uuid>>(
                     "SELECT order_id FROM concierge_services WHERE id = $1",
                 )
@@ -359,12 +310,6 @@ pub async fn middleware(State(state): State<AppState>, req: Request, next: Next)
     }
 }
 
-// ---------------------------------------------------------------------------
-// Medical record sections
-// ---------------------------------------------------------------------------
-
-/// Empties the sections of `/me/clinical` the closed cabinet hides. The head
-/// (the patient's master data) shows only with a kept section.
 pub(crate) fn apply_clinical_gate(view: &mut Value, gate: &PortalGate) {
     if !gate.is_closed() {
         return;
@@ -398,10 +343,6 @@ fn section_has_content(view: &Value, fields: &[&str]) -> bool {
         Some(_) => true,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Staff endpoints
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize)]
 struct KeptItem {
@@ -458,15 +399,11 @@ async fn patient_exists(state: &AppState, patient_id: Uuid) -> Result<(), Respon
     }
 }
 
-/// `GET /patients/{id}/portal-closure`: whether the cabinet is closed, which
-/// items are kept, and — for the roles that switch it — everything the
-/// patient's portal shows while it is open, grouped by kind for the dialog.
 async fn get_portal_closure(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
 ) -> Response {
-    // Staff only: a portal login is assigned to its patient too.
     if auth.role == Role::Patient
         || !super::patients::has_patient_access(&state, &auth, patient_id)
             .await
@@ -543,10 +480,6 @@ async fn get_portal_closure(
     .into_response()
 }
 
-/// `POST /patients/{id}/portal-closure` `{closed, keep_visible: [{kind, id}]}`.
-/// Closing stores the kept items (each must be one the portal shows now);
-/// opening deletes the closure with its kept items. The audit row is written
-/// in the same transaction; a request that changes nothing writes none.
 async fn set_portal_closure(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -608,7 +541,6 @@ async fn set_portal_closure(
         }
     };
     let result = async {
-        // One switch at a time per patient.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 31))")
             .bind(patient_id)
             .execute(&mut *tx)
@@ -719,9 +651,6 @@ async fn set_portal_closure(
     get_portal_closure(State(state), Extension(auth), Path(patient_id)).await
 }
 
-/// Everything the patient's portal shows while it is open (the rules of the
-/// portal reads, for every active portal login of the patient), as
-/// `{kind, id, label, date, detail}`.
 pub(crate) async fn visible_portal_items(
     state: &AppState,
     patient_id: Uuid,
@@ -733,7 +662,6 @@ pub(crate) async fn visible_portal_items(
             internal()
         }
     };
-    // Active portal logins of the patient: the own login and parents.
     let logins: Vec<Uuid> = sqlx::query_scalar(
         r#"SELECT DISTINCT a.user_id
            FROM patient_assignments a
@@ -827,8 +755,6 @@ pub(crate) async fn visible_portal_items(
         );
     }
 
-    // Orders the portal shows something of: a released subscription, a
-    // concierge service, or the follow-up milestones of a closing order.
     let orders = sqlx::query(
         r#"SELECT o.id, o.order_number, o.status, o.created_at
            FROM orders o
@@ -909,7 +835,6 @@ pub(crate) async fn visible_portal_items(
         );
     }
 
-    // A record without clinical data has no sections to list.
     if let Ok(view) = super::me_clinical::portal_clinical_view(state, patient_id).await {
         for (section, fields) in CLINICAL_SECTIONS {
             if section_has_content(&view, fields) {
@@ -924,8 +849,6 @@ pub(crate) async fn visible_portal_items(
         }
     }
 
-    // Conversations of the patient's logins with staff, as the portal chat
-    // lists them (messages of this patient; untagged ones stay hidden there).
     let chats = sqlx::query(
         r#"SELECT peer.id, peer.name, peer.role, max(m.created_at) AS last_at
            FROM direct_messages m
@@ -955,7 +878,6 @@ pub(crate) async fn visible_portal_items(
         );
     }
 
-    // Stable grouping in the dialog's order.
     let mut grouped: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
     for item in items {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or_default();

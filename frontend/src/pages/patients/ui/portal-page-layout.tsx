@@ -3,7 +3,6 @@ import { CheckCircle2 } from "lucide-react";
 import { InfoRow, ListItem, Section, StatCard } from "@/components/ui-shell";
 import { cn } from "@/lib/utils";
 
-/** Shared portal surfaces; colours come from the opt-in GMED theme. */
 export function PortalSection({ className, ...props }: ComponentProps<typeof Section>) {
   return <Section {...props} className={cn("portal-section min-w-0 rounded-xl border border-border/70 bg-card p-3 [&_label.block]:font-mono [&_label.block]:text-xs", className)} />;
 }

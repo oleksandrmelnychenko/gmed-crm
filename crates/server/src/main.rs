@@ -116,15 +116,12 @@ async fn main() {
     spawn_lead_purger(app_state.clone());
     spawn_patient_retention_sweeper(app_state.clone());
     gmed_server::routes::personnel::integrity::spawn_scheduler(app_state.clone());
-    // A minor patient turns 18: the parents' access ends (owner decision 2026-10-20).
     gmed_server::services::coming_of_age::spawn_scheduler(app_state.clone());
     gmed_server::services::document_validity::spawn_scheduler(app_state.clone());
     gmed_server::services::patient_birthdays::spawn_scheduler(app_state.clone());
-    // EU sanctions list: daily download, screening queue worker.
     gmed_server::sanctions::download::spawn_list_scheduler(app_state.clone());
     gmed_server::sanctions::screening::spawn_screening_worker(app_state.clone());
     spawn_audit_retention_purger(app_state.db.clone());
-    // Contracting party of minors converted before 2026-10-19 (idempotent).
     gmed_server::services::contracting_party_backfill::spawn_once(app_state.db.clone());
 
     let cors_origins = cfg
@@ -161,30 +158,17 @@ async fn main() {
             http::header::ACCEPT,
             http::HeaderName::from_static("x-patient-id"),
             http::HeaderName::from_static("x-auth-transport"),
-            // The payer's own link: token and session travel only in headers.
             http::HeaderName::from_static("x-payer-link"),
             http::HeaderName::from_static("x-payer-session"),
         ])
         .allow_credentials(true);
 
-    // Prometheus instrumentation. The pair is built BEFORE the app so
-    // the layer can wrap every request and the handle can be moved into
-    // the dedicated metrics-only HTTP listener (spawned below). The
-    // layer goes outside rate_limit so 429s are still counted as
-    // requests — otherwise rate-limit storms become invisible in
-    // metrics, which defeats the whole alerting setup.
     let (prometheus_layer, metric_handle) = axum_prometheus::PrometheusMetricLayerBuilder::new()
         .with_default_metrics()
         .build_pair();
 
-    // Register `# HELP` text for every business counter declared in
-    // `business_metrics`. Must run AFTER the recorder is installed by
-    // the builder above; a describe before recorder install is a
-    // silent no-op.
     gmed_server::business_metrics::describe_all();
 
-    // DNS check of e-mail domains (`email_domain`); `GMED_EMAIL_DOMAIN_CHECK=off`
-    // turns it off where the server has no outside DNS.
     if !std::env::var("GMED_EMAIL_DOMAIN_CHECK")
         .is_ok_and(|value| value.eq_ignore_ascii_case("off"))
     {
@@ -209,9 +193,6 @@ async fn main() {
                     }
                 }
                 Err(e) => {
-                    // A failed bind on the metrics port is not fatal to
-                    // the application — log and carry on. Observability
-                    // should never take down the service it observes.
                     tracing::error!(
                         addr = %metrics_addr,
                         error = %e,
@@ -222,10 +203,6 @@ async fn main() {
         });
     }
 
-    // Security-header baseline is applied inside `build_app` so integration
-    // tests exercise it too; here we only add the CORS layer (which needs
-    // config-time origin values), the PII-safe HTTP tracing layer, and
-    // the Prometheus instrumentation.
     let app = build_app(app_state)
         .layer(cors)
         .layer(telemetry::http_trace_layer())
@@ -241,11 +218,6 @@ async fn main() {
         }
     };
 
-    // `into_make_service_with_connect_info` injects ConnectInfo<SocketAddr>
-    // into every request's extensions. The audit middleware reads this to
-    // hash the peer IP, and `tower_governor::PeerIpKeyExtractor` reads it
-    // for per-IP rate limiting. Without this the rate limiter silently
-    // collapses into a single global bucket.
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -262,8 +234,6 @@ async fn main() {
 }
 
 fn spawn_document_blob_sweeper(state: state::AppState) {
-    // Seals legacy plaintext document files and re-seals files on retired keys,
-    // 200 per pass; the first pass starts a minute after boot.
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(600));
@@ -299,11 +269,9 @@ fn spawn_document_blob_sweeper(state: state::AppState) {
 }
 
 fn spawn_message_rewrap_sweeper(state: state::AppState) {
-    // Re-encrypts up to 200 rows every 10 minutes onto the active key.
-    // Designed to be fail-safe — errors are logged but never crash the loop.
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(600));
-        ticker.tick().await; // skip initial fire
+        ticker.tick().await;
         loop {
             ticker.tick().await;
             match gmed_server::routes::key_rotation::rewrap_messages(
@@ -364,18 +332,7 @@ fn spawn_expired_message_sweeper(state: state::AppState) {
     });
 }
 
-/// Enforces GDPR Art. 5(1)(e) Storage Limitation on the lead table.
-/// Once per day the sweeper calls `leads::auto_purge_stale_archived`,
-/// which anonymises every lead that has been sitting in an archived or
-/// failed state past the retention window configured in
-/// `system_settings.cleanup_archived_leads_days` (default 180 days).
-///
-/// The sweeper is fail-safe: a DB error logs a warning and the loop
-/// continues, so one bad day never leaves the next day unattended.
 fn spawn_patient_retention_sweeper(state: state::AppState) {
-    // The full sweep once a day, an hour after boot so the migration backfill
-    // has settled. In between, every hour, privacy requests whose hold ended
-    // return to the queue, so that happens on the hold date.
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(3_600)).await;
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3_600));
@@ -410,8 +367,6 @@ fn spawn_patient_retention_sweeper(state: state::AppState) {
                     Ok(_) => {}
                     Err(e) => tracing::warn!(error = %e, "Retention hold requeue failed"),
                 }
-                // An erasure that waited for open orders and invoices comes
-                // back once they are closed (QA 2026-10-12 B2-10).
                 match gmed_server::routes::retention::requeue_closed_business_holds(&state).await {
                     Ok(requeued) if requeued > 0 => tracing::info!(
                         requeued,
@@ -428,13 +383,6 @@ fn spawn_patient_retention_sweeper(state: state::AppState) {
 
 fn spawn_lead_purger(state: state::AppState) {
     tokio::spawn(async move {
-        // Every hour, the first pass five minutes after boot. A daily
-        // interval that skipped its first tick never ran: every deploy
-        // restarted the 24 hours (DEV audit 2026-10-23), so no lead was
-        // ever warned or purged. Both sweeps are idempotent (a purged lead
-        // leaves the subject set, the warning is stamped once per lead, a
-        // blocked purge is told at most once a week), so the hourly pass
-        // only makes the 14-day deadline hold to the hour.
         tokio::time::sleep(std::time::Duration::from_secs(300)).await;
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3_600));
         loop {
@@ -454,8 +402,6 @@ fn spawn_lead_purger(state: state::AppState) {
                     tracing::error!(error = %e, "Lead auto-purge sweep failed");
                 }
             }
-            // Leads that did not qualify within their window and have no
-            // signed consent (docs/engineering/03_lead-retention-policy_ua.md).
             match gmed_server::routes::leads::auto_purge_unqualified_leads(&state).await {
                 Ok(report)
                     if report.scanned > 0
@@ -497,9 +443,6 @@ fn spawn_blacklist_purger(pool: gmed_db::DbPool) {
     });
 }
 
-/// Applies the two-tier audit retention policy immediately on startup and
-/// then once per day. Raw `http_request` rows use the short technical window;
-/// meaningful domain and security events keep the longer compliance window.
 fn spawn_audit_retention_purger(pool: gmed_db::DbPool) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));

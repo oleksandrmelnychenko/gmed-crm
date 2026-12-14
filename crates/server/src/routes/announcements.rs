@@ -36,8 +36,6 @@ pub fn router() -> Router<AppState> {
 const VARIANTS: &[&str] = &["info", "warning", "error", "success"];
 const AUDIENCES: &[&str] = &["staff", "patients", "all"];
 
-/// The audiences an account belongs to: portal accounts see `patients` and
-/// `all`, staff accounts `staff` and `all` (owner decision 2026-09-28).
 fn audiences_for(role: Role) -> [&'static str; 2] {
     if role == Role::Patient {
         ["patients", "all"]
@@ -46,8 +44,6 @@ fn audiences_for(role: Role) -> [&'static str; 2] {
     }
 }
 
-/// An error-level announcement stays visible while it is active: it cannot be
-/// dismissed (owner decision 2026-09-28).
 fn is_dismissible(variant: &str) -> bool {
     variant != "error"
 }
@@ -242,8 +238,6 @@ struct UpsertAnnouncement {
     ends_at: Option<String>,
 }
 
-/// Parses a datetime from the admin UI, accepting both RFC3339 and the naive
-/// `datetime-local` format ("YYYY-MM-DDTHH:MM" / with seconds) sent by the form.
 fn parse_admin_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     let value = value.trim();
     if value.is_empty() {
@@ -260,7 +254,6 @@ fn parse_admin_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     None
 }
 
-/// Validated announcement fields shared by create and update.
 struct AnnouncementInput {
     title: String,
     message: String,

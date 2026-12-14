@@ -31,9 +31,6 @@ function scheduleAutoDismiss(id: number, duration: number) {
 }
 
 function add(message: string, kind: ToastKind, duration = 3500) {
-  // Collapse rapid duplicates (e.g. clicking Save repeatedly): if an identical
-  // toast is already visible, just refresh its dismiss timer instead of
-  // stacking another copy.
   const existing = items.find((i) => i.message === message && i.kind === kind);
   if (existing) {
     scheduleAutoDismiss(existing.id, duration);

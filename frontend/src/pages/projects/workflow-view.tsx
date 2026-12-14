@@ -213,9 +213,7 @@ type ProjectWorkflowViewProps = {
   dependencyError: string;
   canManage: boolean;
   onSelectProject: (projectId: string) => void;
-  /** Left out for a role that may not create projects (CEO assistant). */
   onCreateProject?: () => void;
-  /** Left out when the caller may not add tasks to the project (a concierge team member). */
   onCreateTask?: () => void;
   onOpenTask: (taskId: string) => void;
   onAddDependency: (taskId: string, dependsOnTaskId: string) => Promise<void>;

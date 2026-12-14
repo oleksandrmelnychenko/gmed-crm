@@ -18,12 +18,6 @@ export function taskRealtimeBatchAffects(events: readonly RealtimeEvent[], taskI
   return events.some(event => event.type.startsWith("realtime.") || !taskId || event.entity_id === taskId);
 }
 
-/**
- * A refresh asked for by the browser (window focus, back online, tab shown) or
- * by the socket (re)connecting, not by a change: right after the view loaded
- * (or refreshed) it would only repeat the same requests (QA C-33: every list
- * of the task manager was loaded twice per navigation).
- */
 export const PASSIVE_REFRESH_MIN_GAP_MS = 3_000;
 
 export function isPassiveRealtimeBatch(events: readonly RealtimeEvent[]) {
@@ -34,8 +28,6 @@ export function passiveRefreshDue(lastRefreshAt: number, now = Date.now()) {
   return now - lastRefreshAt >= PASSIVE_REFRESH_MIN_GAP_MS;
 }
 
-// Use the same lifecycle events in every task view. Coalesced events must all
-// be checked: the last frame in a burst may belong to a different task.
 export function useTaskRealtimeRefresh(
   refresh: () => void,
   { enabled = true, busy = false, pollingPaused = false, taskId, eventTypes = TASK_REALTIME_EVENTS }: {
@@ -80,8 +72,6 @@ export function useTaskRealtimeRefresh(
 
   useEffect(() => {
     if (!enabled) return;
-    // Reconcile missed frames, including a socket stuck in its handshake.
-    // Hidden/offline tabs do not poll; returning to the view refreshes once.
     const timer = window.setInterval(() => {
       if (!pollingPaused && Date.now() - lastRefresh.current >= (status === "connected" ? 60_000 : 10_000)) requestRefresh();
     }, 1_000);

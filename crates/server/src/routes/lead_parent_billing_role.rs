@@ -1,24 +1,3 @@
-//! Who a minor's parent is for the request's invoices (owner 2026-11-02): the
-//! staff dialog «Добавить родителя или законного представителя» asks whether
-//! the parent receives the invoice, pays, both or neither.
-//!
-//! The answer is no field of its own: it writes the lead's one invoice
-//! recipient (`lead_invoice_recipients`, the patient side with this parent
-//! named) and its one payer (`lead_payer_declarations`, `payer_kind =
-//! 'representative'` — a paying parent is never a third party, owner
-//! 2026-10-19), through the same functions as step 3 of the cabinet, audited
-//! in the same transaction. Every parent is screened against the sanctions
-//! lists; the roles decide whether a confirmed hit also counts for the risk
-//! triggers, on the payer's or the recipient's side (owner 2026-11-02,
-//! `risk::inputs`).
-//!
-//! * receives: the patient side is the recipient with this parent named;
-//!   "the recipient is the payer" follows `pays`. Dropping the role of the
-//!   named parent clears the answer, and the cabinet asks again.
-//! * pays: the parent becomes the payer, as the cabinet's "the recipient is
-//!   the payer" records it. A parent who pays cannot simply stop: someone
-//!   else has to be named as payer first (`payer_still_this_parent`).
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -67,9 +46,6 @@ fn error_internal() -> Response {
     )
 }
 
-/// The parent's roles as stored: receives the invoice (the patient side is
-/// the recipient and names this parent, or names none and it is the only
-/// parent) and pays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Roles {
     pub(crate) receives_invoice: bool,
@@ -95,10 +71,6 @@ pub(crate) fn roles_of(
     }
 }
 
-/// A minor's parents and guardians by their current roles: who pays, who
-/// receives the invoices. `None` for an adult's lead. The risk triggers read
-/// the roles from here, never from a sanctions hit's snapshot, which keeps
-/// the role a decided hit was screened with (QA 2026-11-03, B-1).
 pub(crate) struct CurrentRoles {
     pub(crate) paying: Vec<Uuid>,
     pub(crate) receiving: Vec<Uuid>,
@@ -189,7 +161,6 @@ async fn set_billing_role(
         Ok(loaded) => loaded.unwrap_or_default().representation,
         Err(error) => return database_error(error, "load representatives"),
     };
-    // A parent or legal guardian who acts for the child (a place in the form).
     let is_parent = representation.minor
         && representation
             .find(representative_id)
@@ -215,8 +186,6 @@ async fn set_billing_role(
         payer.as_ref(),
         &representation,
     );
-    // Who contracts follows who pays: documents naming the previous
-    // Auftraggeber are signed again (QA 2026-11-03, D-B2).
     let contracting_before =
         match super::documents::contracting_parents_of_lead(&mut tx, lead_id).await {
             Ok(parents) => parents,
@@ -237,8 +206,6 @@ async fn set_billing_role(
             "This parent pays: name the other parent or a third party as payer first",
         );
     }
-    // The parent who pays is the Auftraggeber and receives the invoice; the
-    // other parent never does (owner 2026-11-03).
     let other_parent_pays =
         lead_representatives::payer_same_person(&representation, payer.as_ref())
             .is_some_and(|paying| paying != representative_id);
@@ -260,8 +227,6 @@ async fn set_billing_role(
         );
     }
 
-    // The payer first: the cabinet's own save of "the recipient pays" names
-    // this parent (`payer_kind = 'representative'`, with its audit event).
     if wanted.pays && !before.pays {
         let as_payer = Recipient {
             recipient: Some(RECIPIENT_SELF.into()),
@@ -290,8 +255,6 @@ async fn set_billing_role(
             Err(error) => return database_error(error, "reload payer"),
         };
         if !now_pays {
-            // The payer answered through its own link: only that payer's
-            // dialog changes it.
             return error(
                 StatusCode::CONFLICT,
                 "payer_not_changed",
@@ -300,7 +263,6 @@ async fn set_billing_role(
         }
     }
 
-    // The invoice recipient: one per lead.
     let current = stored.clone().unwrap_or_default();
     let mut resolved_current = current.clone();
     let _ = lead_invoice_recipient::resolve_parent(&mut resolved_current, &representation);
@@ -320,10 +282,8 @@ async fn set_billing_role(
         }
         (stored.is_none() || next != resolved_current).then_some(Some(next))
     } else if before.receives_invoice {
-        // Dropped: the step asks again who receives the invoice.
         Some(None)
     } else if wanted.pays && stored.is_some() && current.is_payer == Some(true) {
-        // Another recipient stays; it no longer pays.
         Some(Some(Recipient {
             is_payer: Some(false),
             ..current.clone()
@@ -334,10 +294,6 @@ async fn set_billing_role(
     match change {
         None => {}
         Some(Some(next)) => {
-            // This parent's row is written resolved: compared with the stored
-            // row as resolved, the audit lists what changed, not the parent's
-            // address read in (QA 2026-11-03, F5). Another recipient keeps its
-            // row as stored.
             let base = if wanted.receives_invoice {
                 &resolved_current
             } else {
@@ -410,7 +366,6 @@ async fn set_billing_role(
     {
         return database_error(error, "audit section seven");
     }
-    // What is stored now, read back.
     let stored = match lead_invoice_recipient::load(&mut tx, lead_id).await {
         Ok(stored) => stored,
         Err(error) => return database_error(error, "reload invoice recipient"),
@@ -425,7 +380,6 @@ async fn set_billing_role(
         payer.as_ref(),
         &representation,
     );
-    // The roles decide which parents count for the risk triggers.
     if after != before
         && let Err(error) = crate::risk::store::reassess(
             &mut tx,

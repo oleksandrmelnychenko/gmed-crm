@@ -1,10 +1,3 @@
-//! Register of personal data breaches (Art. 33 DSGVO).
-//!
-//! Anyone on staff can report; only CEO and IT admin read the register and
-//! decide. The supervisory authority must be told within 72 hours of becoming
-//! aware unless the breach is unlikely to result in a risk, and then that
-//! reasoning is what gets recorded. Minor incidents are kept here as well.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -62,18 +55,14 @@ struct UpdateIncidentRequest {
     authority_reference: Option<String>,
     no_notification_reason: Option<String>,
     subjects_notified_at: Option<DateTime<Utc>>,
-    /// Art. 34 Abs. 3: why the data subjects of a high-risk breach are not told.
     subjects_no_notification_reason: Option<String>,
-    /// Required to move a closed case back to an open status.
     reopen_reason: Option<String>,
     root_cause: Option<String>,
     measures_taken: Option<String>,
 }
 
-/// Length of the reason for reopening a closed case.
 const MIN_REOPEN_REASON_CHARS: usize = 10;
 
-/// The decision facts of an incident that the closing and reopening rules read.
 struct IncidentDecisionState {
     status: String,
     risk_assessment: String,
@@ -82,8 +71,6 @@ struct IncidentDecisionState {
     subjects_reason: bool,
 }
 
-/// Why an incident cannot take the requested update, or `None` when it can.
-/// `current` is the stored state; the request supplies what changes.
 fn incident_update_conflict(
     current: &IncidentDecisionState,
     body: &UpdateIncidentRequest,
@@ -96,7 +83,6 @@ fn incident_update_conflict(
         .as_deref()
         .unwrap_or(current.risk_assessment.as_str());
 
-    // A closed case reopens only with a reason (kept and audited).
     if current.status == "closed" && next_status != "closed" {
         let reason_ok = body
             .reopen_reason
@@ -116,7 +102,6 @@ fn incident_update_conflict(
     if !closes {
         return None;
     }
-    // A closed case must show either the report or why none was needed.
     let authority_documented = current.authority_documented
         || body.authority_notified_at.is_some()
         || supplied(&body.no_notification_reason);
@@ -126,8 +111,6 @@ fn incident_update_conflict(
             "Record the authority notification or the reason for not notifying before closing",
         ));
     }
-    // Art. 34: a high-risk breach is communicated to the data subjects, or the
-    // reason for not doing so is on record.
     if next_risk == "high_risk" {
         let subjects_documented = current.subjects_notified
             || current.subjects_reason
@@ -246,8 +229,6 @@ async fn report_incident(
         }),
     ));
 
-    // The clock is already running: tell the people who have to decide. The
-    // UI words the notice in its language from `params`.
     if let Err(e) = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
            SELECT u.id, 'security_incident', $1, $2, 'security_incident', $3, $5
@@ -283,8 +264,6 @@ async fn list_incidents(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    // The register is read by its managers and by the read-only DSGVO view
-    // (CEO Assistant, QA 2026-10-12 B3-11); decisions stay with the managers.
     if let Err(e) =
         auth.require_any_capability(&[Capability::IncidentsManage, Capability::ComplianceView])
     {
@@ -370,8 +349,6 @@ async fn update_incident(
             "Failed to update incident",
         )
     };
-    // The rules read the stored decision, so it is locked until the update
-    // commits: a parallel close or reopen waits instead of slipping past them.
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(e) => {
@@ -466,9 +443,8 @@ async fn update_incident(
         }
     };
     let payload = map_incident_row(&row);
-    if reopens {
-        // The reopening is part of the evidence: it commits with the change.
-        if let Err(e) = audit::write_in_transaction(
+    if reopens
+        && let Err(e) = audit::write_in_transaction(
             &mut tx,
             &audit::domain_event(
                 "security_incident_reopened",
@@ -483,10 +459,9 @@ async fn update_incident(
             ),
         )
         .await
-        {
-            tracing::error!(error = %e, incident_id = %incident_id, "audit security incident reopening");
-            return failed();
-        }
+    {
+        tracing::error!(error = %e, incident_id = %incident_id, "audit security incident reopening");
+        return failed();
     }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, incident_id = %incident_id, "commit security incident update");
@@ -511,7 +486,6 @@ async fn update_incident(
     Json(payload).into_response()
 }
 
-/// The 72-hour deadline as staff read it: German wall-clock time, DD.MM.YYYY.
 fn authority_deadline_label(became_aware_at: DateTime<Utc>) -> String {
     crate::app_time::local(became_aware_at + Duration::hours(AUTHORITY_DEADLINE_HOURS))
         .format("%d.%m.%Y %H:%M")
@@ -535,7 +509,6 @@ fn map_incident_row(row: &PgRow) -> Value {
     let authority_notified_at = timestamp("authority_notified_at");
     let no_notification_reason = text("no_notification_reason");
     let documented = authority_notified_at.is_some() || no_notification_reason.is_some();
-    // Art. 33 Abs. 1: a report after 72 hours is late and must say why.
     let authority_notified_late =
         authority_notified_at.is_some_and(|notified_at| notified_at > authority_deadline);
     let risk_assessment = row
@@ -635,7 +608,6 @@ mod tests {
             )
             .is_none()
         );
-        // Editing the notes of a closed case is not a reopening.
         assert!(
             incident_update_conflict(&closed, &update(json!({ "measures_taken": "Training" })))
                 .is_none()
@@ -669,13 +641,11 @@ mod tests {
             )
             .is_none()
         );
-        // Raising the risk of a closed case applies the same rule.
         let closed = stored("closed", "risk");
         assert!(
             incident_update_conflict(&closed, &update(json!({ "risk_assessment": "high_risk" })))
                 .is_some()
         );
-        // Any other risk closes with the authority decision alone.
         assert!(incident_update_conflict(&stored("open", "risk"), &close).is_none());
     }
 }

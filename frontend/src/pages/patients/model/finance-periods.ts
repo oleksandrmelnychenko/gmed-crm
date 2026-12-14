@@ -14,7 +14,6 @@ export type PatientFinancePeriod = {
   count: number;
 };
 
-// Periods follow the Berlin calendar, whatever time zone the browser runs in.
 export function patientFinanceDateRange(preset: Exclude<FinancePeriodPreset, "custom">, today = new Date()): FinanceDateRange {
   const todayKey = appDateKey(today);
   const monthStart = startOfMonthKey(todayKey);
@@ -30,8 +29,6 @@ export function isFinanceDate(value: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-// The account statement uses amounts rounded to two decimal places on the server.
-// Sum integer minor units so monthly totals match the ledger without float drift.
 export function financeCents(value: string): bigint {
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value);
   if (!match) throw new Error("Invalid account amount");
@@ -49,8 +46,6 @@ function addMovement(period: PatientFinancePeriod, movement: PatientAccountMovem
     case "invoice": case "credit_note": case "credit_note_reversal": case "storno": period.invoices += signed; break;
     case "payment": case "payment_reversal": period.payments -= signed; break;
     case "refund": case "refund_reversal": period.refunds += signed; break;
-    // A credit transfer between two invoices is neither a receipt nor a
-    // refund (QA D3-05): its two legs cancel out among the other movements.
     case "credit_transfer_out": case "credit_transfer_in":
     case "credit_transfer_out_reversal": case "credit_transfer_in_reversal":
       period.adjustments += signed; break;

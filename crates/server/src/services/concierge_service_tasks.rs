@@ -1,19 +1,3 @@
-//! A concierge service follows its work-center task (owner decision
-//! 2026-09-28, care-tasks status reference Q1 / Q3 / Q4 / Q15).
-//!
-//! The task is the single source of truth. Whenever the task status changes,
-//! the database derives the service's operational status and billing
-//! readiness in the same transaction (triggers of migration
-//! `20260928212000_concierge_service_follows_task`). The service surfaces
-//! (service form, concierge workspace, appointment section, patient portal,
-//! appointment cascades) therefore never write a closing or reopening
-//! service status themselves: they move the task — under the work-center
-//! rules when a person acts, as a system step with a history entry when an
-//! appointment or the patient causes it — and the service follows.
-//!
-//! This module holds the rules that map a requested service status to task
-//! steps, the manual billing moves, and the automatic flows of appointments.
-
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use serde_json::json;
 use sqlx::{PgConnection, Postgres, Row, Transaction};
@@ -34,7 +18,6 @@ pub(crate) const AMOUNTS_LOCKED_MESSAGE: &str =
 pub(crate) const RECEIPT_POSTED_CODE: &str = "concierge_service_receipt_posted";
 pub(crate) const RECEIPT_POSTED_MESSAGE: &str = "Accounting has already approved a receipt of this service; its costs cannot be changed and it cannot be cancelled until accounting reverses the receipt";
 
-/// Status of the task a service gets when it has none yet.
 pub(crate) fn task_status_for_service(service_status: &str) -> &'static str {
     match service_status {
         "completed" => "completed",
@@ -44,9 +27,6 @@ pub(crate) fn task_status_for_service(service_status: &str) -> &'static str {
     }
 }
 
-/// What the rules need to know about a service and its task (or the task it
-/// will get: its author is the service creator, for a portal request the
-/// coordinating staff member).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ServiceTaskFacts<'a> {
     pub(crate) service_status: &'a str,
@@ -58,9 +38,6 @@ pub(crate) struct ServiceTaskFacts<'a> {
     pub(crate) task_author_role: &'a str,
 }
 
-/// Owned [`ServiceTaskFacts`] read from a service row that carries the
-/// columns `linked_task_status`, `linked_task_archived`, `task_assignee_id`,
-/// `task_author_id` and `task_author_role`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ServiceTaskState {
     pub(crate) service_status: String,
@@ -123,20 +100,13 @@ impl ServiceTaskState {
     }
 }
 
-/// Why a requested service status cannot be set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ServiceStatusRefusal {
-    /// Not a move of the service lifecycle.
     Transition,
-    /// Booked and confirmed come only from the provider booking.
     BookingFlow,
-    /// A billed service is cancelled only through a credit note.
     Billed,
-    /// The task is archived.
     Archived,
-    /// The actor is neither the task's assignee, nor its author, nor a higher role.
     NotParticipant,
-    /// The step (complete, cancel, reopen) belongs to the author or a higher role.
     AuthorOnly,
 }
 
@@ -190,7 +160,6 @@ impl ServiceStatusRefusal {
     }
 }
 
-/// The service lifecycle moves a person may request on a service surface.
 fn service_move_exists(current: &str, target: &str) -> bool {
     matches!(
         (current, target),
@@ -203,7 +172,6 @@ fn service_move_exists(current: &str, target: &str) -> bool {
     )
 }
 
-/// Task steps that give a service the requested status.
 fn task_steps(task_status: &str, target: &str) -> Option<Vec<&'static str>> {
     match (target, task_status) {
         ("in_service", "open" | "on_hold" | "completed") => Some(vec!["in_progress"]),
@@ -216,9 +184,6 @@ fn task_steps(task_status: &str, target: &str) -> Option<Vec<&'static str>> {
     }
 }
 
-/// The task steps a requested service status takes, checked against the
-/// work-center rules for this actor: the assignee starts and pauses, the
-/// author or a higher role completes, cancels and reopens.
 pub(crate) fn plan_service_status_change(
     auth: &AuthUser,
     facts: &ServiceTaskFacts<'_>,
@@ -233,8 +198,6 @@ pub(crate) fn plan_service_status_change(
     if !service_move_exists(facts.service_status, target) {
         return Err(ServiceStatusRefusal::Transition);
     }
-    // A billed service is neither cancelled nor taken back to work (concierge
-    // QA B S2-2); a billing reversal or credit note comes first.
     if is_financially_locked(facts.billing_status)
         && (target == "cancelled"
             || (target == "in_service" && facts.service_status == "completed"))
@@ -245,8 +208,6 @@ pub(crate) fn plan_service_status_change(
         return Err(ServiceStatusRefusal::Archived);
     }
     let steps = task_steps(facts.task_status, target).ok_or(ServiceStatusRefusal::Transition)?;
-    // The service surface is opened by patient access, so a manager's rank
-    // reaches the task of the service (see `rank_reaches_task`).
     let can_review = can_mutate_operational_item(
         auth,
         facts.task_author,
@@ -266,10 +227,6 @@ pub(crate) fn plan_service_status_change(
     Ok(steps)
 }
 
-/// Task steps that cancel a billed or settled service whose billing is
-/// reversed in the same transaction (owner decision 2026-09-29). Only the
-/// task's author or a higher role cancels; a completed task is reopened
-/// (`in_progress`) and cancelled, as the work center would do it.
 pub(crate) fn plan_billed_service_cancellation(
     auth: &AuthUser,
     facts: &ServiceTaskFacts<'_>,
@@ -308,8 +265,6 @@ pub(crate) fn plan_billed_service_cancellation(
     Ok(steps)
 }
 
-/// The service statuses this actor can pick now: the current one and every
-/// move the task rules allow. The UI offers only these.
 pub(crate) fn allowed_service_statuses(
     auth: &AuthUser,
     facts: &ServiceTaskFacts<'_>,
@@ -334,20 +289,10 @@ pub(crate) fn is_financially_locked(billing_status: &str) -> bool {
     matches!(billing_status, "billed" | "settled")
 }
 
-/// Whether a posted receipt locks the service for this role (QA 2026-12-08
-/// T7-04): the concierge, who works the service and sends its receipts. The
-/// patient manager and the CEO keep their paths, and accounting reopens the
-/// service by reversing the receipt.
 pub(crate) fn posted_receipt_locks(role: Role) -> bool {
     role == Role::Concierge
 }
 
-/// Whether accounting has approved (posted) a receipt of the service, of one
-/// of its tasks or of the given task and has not reversed it. From then on
-/// the concierge neither changes the costs of the service nor cancels it
-/// (QA 2026-12-08 T7-04): the receipt is booked, possibly paid out and
-/// re-billed to the patient. The service row reports the same fact as
-/// `has_posted_receipt` (`SERVICE_ROW_SELECT` of the service routes).
 pub(crate) async fn has_posted_receipt(
     conn: &mut PgConnection,
     service_id: Option<Uuid>,
@@ -377,9 +322,6 @@ pub(crate) async fn has_posted_receipt(
     .await
 }
 
-/// The refusal of a concierge's cost change or cancellation of a service
-/// with an approved receipt. The code is also the `error`, so every screen
-/// shows the translated text.
 pub(crate) fn receipt_posted_response() -> axum::response::Response {
     (
         StatusCode::CONFLICT,
@@ -392,10 +334,6 @@ pub(crate) fn receipt_posted_response() -> axum::response::Response {
         .into_response()
 }
 
-/// Billing moves a person may make (CEO, patient manager, billing):
-/// draft -> ready (only for a completed service; completing the task does it
-/// anyway), ready -> billed -> settled, waived only from draft or ready. Back
-/// to draft only through a reopened task.
 pub(crate) fn manual_billing_move_allowed(from: &str, to: &str, service_status: &str) -> bool {
     from == to
         || matches!(
@@ -435,8 +373,6 @@ pub(crate) fn allowed_billing_statuses(
     allowed
 }
 
-/// Billing status after the derivation of a service status change (the
-/// database trigger does the same).
 pub(crate) fn billing_after_service_status(
     current_status: &str,
     target: &str,
@@ -452,8 +388,6 @@ pub(crate) fn billing_after_service_status(
     .to_string()
 }
 
-/// Names the acting user for the audit rows the service derivation writes in
-/// this transaction.
 pub(crate) async fn set_audit_actor(
     conn: &mut PgConnection,
     actor_id: Uuid,
@@ -465,8 +399,6 @@ pub(crate) async fn set_audit_actor(
         .map(|_| ())
 }
 
-/// One task step with its history entry and the workflow checklist sync; the
-/// database derives the service.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn move_service_task_in_tx(
     tx: &mut Transaction<'_, Postgres>,
@@ -525,9 +457,6 @@ fn conflict(code: &str, message: &str) -> axum::response::Response {
 pub(crate) const SERVICE_COMPLETION_BEFORE_START_CODE: &str =
     "concierge_service_completion_before_start";
 
-/// Whether a service that starts at `starts_at` begins on a later Berlin day
-/// than `today`: such a service cannot be completed yet (the appointment
-/// rule "not completed before its date", concierge QA 2026-11-12 C-3).
 pub(crate) fn completion_precedes_start(
     starts_at: chrono::DateTime<chrono::Utc>,
     today: chrono::NaiveDate,
@@ -535,8 +464,6 @@ pub(crate) fn completion_precedes_start(
     crate::app_time::date_of(starts_at) > today
 }
 
-/// The refusal of a completion before the service's start day. The code is
-/// also the `error`, so every screen shows the translated text.
 pub(crate) fn completion_before_start_response(
     starts_at: chrono::DateTime<chrono::Utc>,
 ) -> axum::response::Response {
@@ -552,11 +479,6 @@ pub(crate) fn completion_before_start_response(
         .into_response()
 }
 
-/// Before a work-center status change: names the actor for the derived
-/// service audit, refuses to complete the task of a service that starts on a
-/// later Berlin day (concierge QA 2026-11-12 C-3, as on the service form),
-/// refuses to cancel the task of a billed service and refuses a concierge's
-/// cancellation of a service with an approved receipt (QA 2026-12-08 T7-04).
 pub(crate) async fn prepare_task_status_change(
     conn: &mut PgConnection,
     task_id: Uuid,
@@ -625,7 +547,6 @@ pub(crate) async fn prepare_task_status_change(
     Ok(())
 }
 
-/// Clear responses for the refusals of the service triggers.
 pub(crate) fn service_state_error_response(
     error: &sqlx::Error,
 ) -> Option<axum::response::Response> {
@@ -649,15 +570,11 @@ pub(crate) fn service_state_error_response(
     }
 }
 
-/// A service surface's reason for a system task step.
 pub(crate) struct SystemStep<'a> {
     pub(crate) actor_id: Uuid,
     pub(crate) reason: &'a str,
 }
 
-/// Closes (completes or cancels) a service through its task when it has one,
-/// otherwise directly with the same derivation. Returns the checklist
-/// changes of the task.
 pub(crate) async fn close_service_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     service_id: Uuid,
@@ -762,12 +679,6 @@ pub(crate) async fn publish_booking_decision_notifications(
     }
 }
 
-/// A service whose appointment was cancelled or stopped being non-medical
-/// (Q4): staff and portal services survive; an automatic service without a
-/// partner booking is cancelled; a service with a partner booking (or a
-/// billed one) is never cancelled automatically — it is flagged for a
-/// decision and its concierge is notified. Returns the checklist changes of
-/// cancelled tasks and the booking-decision notifications to publish after commit.
 pub(crate) async fn close_services_of_closed_appointments_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     appointment_ids: &[Uuid],
@@ -842,15 +753,6 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
     Ok(result)
 }
 
-/// The open services of a cancelled order (QA 2026-11-30 D-7): the order
-/// cancellation says «Невыполненное будет отменено», so its open concierge
-/// services are cancelled too, whoever entered them. As for a cancelled
-/// appointment (Q4), a service with a partner booking, a billed one or one
-/// whose time has already come is never cancelled automatically: it is
-/// flagged for a decision and its
-/// concierge is notified. Returns the cancelled and the kept (flagged)
-/// service ids with the checklist changes and notifications of
-/// [`ClosedAppointmentServices`].
 pub(crate) async fn close_services_of_cancelled_order_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     order_id: Uuid,
@@ -960,8 +862,6 @@ async fn flag_booking_decision_in_tx(
     )
     .await?;
 
-    // The concierge of the service (its task's assignee and the assigned
-    // concierge); without one, the patient's coordinating staff member.
     let candidates: Vec<Uuid> = [
         service
             .try_get::<Option<Uuid>, _>("task_assignee")
@@ -990,7 +890,6 @@ async fn flag_booking_decision_in_tx(
     {
         recipients.push(coordinator);
     }
-    // The staff UI words the notice in its language from these facts.
     let body = json!({
         "title": service.try_get::<String, _>("title").unwrap_or_default(),
         "vendor_name": service.try_get::<Option<String>, _>("vendor_name").unwrap_or_default(),
@@ -1023,8 +922,6 @@ async fn flag_booking_decision_in_tx(
     Ok(notifications)
 }
 
-/// The automatic service of an appointment that becomes non-medical again
-/// is reopened through its task (a system step); without a task directly.
 pub(crate) async fn reactivate_automatic_services_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     appointment_id: Uuid,

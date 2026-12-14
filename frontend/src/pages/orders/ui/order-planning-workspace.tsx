@@ -176,7 +176,6 @@ export function OrderPlanningWorkspace({
     });
   }, [detailPatientId, orderDetail.id]);
 
-  // Keep unreleased count accurate even when landing directly on step=plan or step=interpreters.
   useEffect(() => {
     if (!detailPatientId) {
       setPortalState({ orderId: orderDetail.id, unreleased: 0, pendingDrafts: 0 });
@@ -194,7 +193,6 @@ export function OrderPlanningWorkspace({
         });
       })
       .catch(() => {
-        // Ignore; Step 1 also reports live counts.
       });
     return () => {
       cancelled = true;
@@ -280,10 +278,6 @@ export function OrderPlanningWorkspace({
       planningForm.interpreterBriefingStatus !==
         (planning.interpreter_briefing_status ?? "pending"));
 
-  // Compute step badges using the backend's exact readiness flags. Roles
-  // without medical access get no medical counts (null): the server's own
-  // flag says whether the bookings are ready, and the badge shows no
-  // «null/null» (QA T2-17).
   const medicalCountsHidden =
     planning.medical_total == null || planning.medical_confirmed == null;
   const step1Ready =
@@ -343,8 +337,6 @@ export function OrderPlanningWorkspace({
   const canCreateConciergeService =
     Boolean(detailPatientId && !orderStepsLocked) &&
     (canCreateNonMedicalAppointment || servicesPermissions(user).canCreateService);
-  // A paused order takes no new appointments or services (QA T2-34): the
-  // buttons stay in place, disabled, as the server refuses them.
   const orderPaused = orderDetail.status === "paused";
   const pausedTitle = tx("Заказ на паузе", "Auftrag pausiert");
 
@@ -353,7 +345,6 @@ export function OrderPlanningWorkspace({
       data-testid="order-planning-workspace"
       className="@container space-y-3 rounded-xl border border-border/70 bg-card p-4"
     >
-      {/* Top header + Calendar actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold text-foreground">
@@ -361,8 +352,6 @@ export function OrderPlanningWorkspace({
               {tx("План и приёмы", "Plan & Termine")}
             </SectionHeading>
           </h2>
-          {/* No «Недоступен» beside a section that works: outside its phase
-              the readiness badge is left out (QA T2-16). */}
           {planningReadinessApplicable ? (
             <Badge
               variant="outline"
@@ -422,7 +411,6 @@ export function OrderPlanningWorkspace({
         </div>
       </div>
 
-      {/* Slim 1-row Scope Toggle Bar */}
       <div
         data-testid="order-planning-scope-bar"
         className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border border-border/70 bg-muted/20 px-3 py-1.5 text-xs"
@@ -436,24 +424,21 @@ export function OrderPlanningWorkspace({
               [
                 {
                   key: "medical",
+                  field: "medical_required",
                   checked: medicalRequired,
                   label: tx("Мед. приёмы", "Med. Termine"),
-                  onToggle: (checked: boolean) =>
-                    void toggleScope({ medical_required: checked }),
                 },
                 {
                   key: "non_medical",
+                  field: "non_medical_required",
                   checked: planning.non_medical_required,
                   label: tx("Немед. услуги", "Nicht-med. Services"),
-                  onToggle: (checked: boolean) =>
-                    void toggleScope({ non_medical_required: checked }),
                 },
                 {
                   key: "interpreter",
+                  field: "interpreter_required",
                   checked: planning.interpreter_required,
                   label: tx("Переводчик", "Dolmetscher"),
-                  onToggle: (checked: boolean) =>
-                    void toggleScope({ interpreter_required: checked }),
                 },
               ] as const
             ).map((item) => (
@@ -472,7 +457,7 @@ export function OrderPlanningWorkspace({
                   className="sr-only"
                   checked={item.checked}
                   disabled={scopeSaving}
-                  onChange={(event) => item.onToggle(event.target.checked)}
+                  onChange={(event) => void toggleScope({ [item.field]: event.target.checked })}
                 />
                 <span
                   aria-hidden
@@ -525,9 +510,6 @@ export function OrderPlanningWorkspace({
       {scopeError ? <Banner tone="error">{scopeError}</Banner> : null}
       {planningError ? <Banner tone="error">{planningError}</Banner> : null}
 
-      {/* The blockers are listed once, in «Сейчас сделать» above (owner 2026-11-30). */}
-
-      {/* 3 Numbered Sub-Step Tabs */}
       <div
         role="tablist"
         aria-label={tx("Шаги планирования", "Planungsschritte")}
@@ -579,8 +561,6 @@ export function OrderPlanningWorkspace({
                   : "border-border/70 bg-muted/15 hover:border-border hover:bg-muted/35",
               )}
             >
-              {/* One line (owner 2026-12-01): a big orange mono step number, icon,
-                  title and the status chip at the end. */}
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <span
                   aria-hidden="true"
@@ -608,7 +588,6 @@ export function OrderPlanningWorkspace({
         })}
       </div>
 
-      {/* Step 1: Appointments & Clinics (+ Concierge when enabled) */}
       {activeStep === "appointments" ? (
         <div className="space-y-3" data-testid="order-planning-step-panel-appointments">
           <div id={PLANNING_ANCHOR_IDS.appointments} className="scroll-mt-4">
@@ -771,10 +750,8 @@ export function OrderPlanningWorkspace({
         </div>
       ) : null}
 
-      {/* Step 2: Plan for Patient & Portal Release (Unified single source of truth!) */}
       {activeStep === "plan" ? (
         <div className="space-y-3" data-testid="order-planning-step-panel-plan">
-          {/* Portal Visibility Card right alongside PDF & Agreement */}
           {detailPatientId ? (
             <section
               data-testid="order-plan-portal-card"
@@ -866,7 +843,6 @@ export function OrderPlanningWorkspace({
         </div>
       ) : null}
 
-      {/* Step 3: Interpreters & Preparation (Zero duplicate treatment plan fields!) */}
       {activeStep === "interpreters" ? (
         <div className="space-y-3" data-testid="order-planning-step-panel-interpreters">
           <div
@@ -1012,7 +988,7 @@ export function OrderPlanningWorkspace({
                   {!prepDirty && (!prepDocsReady || !briefingReady) && !orderStepsLocked ? (
                     <span className="text-xs text-amber-900 dark:text-amber-200">
                       {!prepDocsReady
-                        ? // The option names as the select shows them (QA T2-26).
+                        ?
                           tx(
                             `Выберите «${preparationDocumentStatusLabel("sent")}» или «${preparationDocumentStatusLabel("not_required")}» для подготовительных документов и нажмите «Сохранить подготовку».`,
                             `Wählen Sie bei Vorbereitungsunterlagen „${preparationDocumentStatusLabel("sent")}“ oder „${preparationDocumentStatusLabel("not_required")}“ und klicken Sie auf „Vorbereitung speichern“.`,

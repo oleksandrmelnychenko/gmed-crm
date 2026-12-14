@@ -114,8 +114,6 @@ export function ProviderDocumentsSection({
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [patientId, setPatientId] = useState("");
-  // Off by default: most uploads are contracts and price lists; a medical
-  // document is ticked on purpose and then needs a patient (QA C-09).
   const [isMedical, setIsMedical] = useState(false);
   const linkedPatientOptions = useMemo(
     () => detail.linked_patients.map((patient) => ({

@@ -38,7 +38,6 @@ describe("additional payer identity details", () => {
   });
 });
 
-/** The questionnaire of a paying parent as the server answers it (contract 3.5, cabinet variant). */
 function raw(patch: Record<string, unknown> = {}, answers: Record<string, unknown> = {}) {
   return {
     patient_name: "Mia Muster",
@@ -109,12 +108,10 @@ describe("paying parent's questionnaire: the server's answer", () => {
       sent_at: "2026-10-06T12:00:00Z",
       signed_at: "2026-10-08T09:00:00Z",
     });
-    // A server that names the step still means "sent"; anything else is no package to show.
     expect(normalizePayerSignaturePackage({ status: "pending", sent_at: null })).toEqual({ status: "sent", sent_at: null, signed_at: null });
     for (const value of [null, undefined, "sent", [], { status: "declined" }, { status: "withdrawn", sent_at: "2026-10-06T12:00:00Z" }]) {
       expect(normalizePayerSignaturePackage(value)).toBeNull();
     }
-    // The questionnaire carries it only when the server sends it there.
     expect(normalizeLeadPayerQuestionnaire(raw())).not.toHaveProperty("signature_package");
     expect(normalizeLeadPayerQuestionnaire(raw({ signature_package: null }))?.signature_package).toBeNull();
     expect(normalizeLeadPayerQuestionnaire(raw({ signature_package: sent }))?.signature_package).toEqual(sent);
@@ -123,16 +120,13 @@ describe("paying parent's questionnaire: the server's answer", () => {
   it("takes the package from the first source that says anything, and keeps it in the request's short form", () => {
     const sent = { status: "sent", sent_at: "2026-10-06T12:00:00Z", signed_at: null } as const;
     const signed = { status: "signed", sent_at: "2026-10-06T12:00:00Z", signed_at: "2026-10-08T09:00:00Z" } as const;
-    // The questionnaire wins, also with "no package"; without the key the request's short form says it.
     expect(payerSignaturePackageOf({ signature_package: signed }, { signature_package: sent })).toEqual(signed);
     expect(payerSignaturePackageOf({ signature_package: null }, { signature_package: sent })).toBeNull();
     expect(payerSignaturePackageOf({ submitted_at: null }, { signature_package: sent })).toEqual(sent);
-    // An older server says nothing: nothing is shown.
     expect(payerSignaturePackageOf({ submitted_at: null }, null, undefined)).toBeNull();
 
     const questionnaire = normalizeLeadPayerQuestionnaire(raw())!;
     const previous = { available: true, submitted_at: null, missing_count: 1, signature_package: sent };
-    // A write that does not name the package leaves the request's package as it was.
     expect(payerQuestionnaireSummary(questionnaire, previous)).toEqual({ ...previous, missing_count: 4 });
     expect(payerQuestionnaireSummary(questionnaire, { available: true, submitted_at: null, missing_count: 1 })).not.toHaveProperty(
       "signature_package",
@@ -159,7 +153,6 @@ describe("paying parent's questionnaire: what is saved", () => {
       "sanctions_links",
       "sanctions_links_details",
     ]);
-    // Name, address and identity document are not part of the draft.
     const draft = draftFromPayerQuestionnaire(normalizeLeadPayerQuestionnaire(raw()));
     expect(Object.keys(draft).sort()).toEqual([...PAYER_QUESTIONNAIRE_FIELDS].sort());
   });
@@ -184,12 +177,10 @@ describe("paying parent's questionnaire: what is saved", () => {
       pep_self: false,
     });
     expect(payerQuestionnairePatch(saved, saved)).toEqual({});
-    // No high-risk country question (owner 2026-10-22): an old stored answer is neither shown nor sent.
     const old = draftFromPayerQuestionnaire(normalizeLeadPayerQuestionnaire(raw({}, { high_risk_country: true, high_risk_country_code: "IR" })));
     expect(old).not.toHaveProperty("high_risk_country");
     expect(old).not.toHaveProperty("high_risk_country_code");
     expect(payerQuestionnairePatch(old, { ...old, pep_self: "no" })).toEqual({ pep_self: false });
-    // An answer taken back is null.
     expect(payerQuestionnairePatch({ ...saved, pep_related: "yes" }, { ...saved, pep_related: "" })).toEqual({ pep_related: null });
   });
 
@@ -252,7 +243,6 @@ describe("paying parent's questionnaire: what is missing, and where", () => {
     expect(payerElsewhereTarget("representative", plain)).toEqual({ step: "person", anchor: "lead-request-section-representatives" });
     expect(payerElsewhereTarget("payer", plain)).toEqual({ step: "billing", anchor: "lead-request-section-payer" });
     expect(payerElsewhereTarget("paymentRoute", plain)).toEqual({ step: "billing", anchor: "lead-request-section-payment-route" });
-    // Block C open: the payment route is asked in the follow-up step.
     const withBlockC = {
       submitted_at: "2026-10-20T10:00:00Z",
       follow_up: { required: true, before_submit: false, blocks: ["C"], missing: { C: ["payment_method"] }, answered_at: null },
@@ -266,10 +256,8 @@ describe("paying parent's questionnaire: what is missing, and where", () => {
     expect(payerQuestionnaireFieldLabel(de, "funds_proof_upload")).toBe("Nachweis der Herkunft der Mittel");
     expect(payerQuestionnaireFieldLabel(de, "occupation")).toBe("Beruf / Tätigkeit");
     expect(payerQuestionnaireFieldLabel(de, "street")).toBe("Straße und Hausnummer");
-    // The paying parent's own copy, not the child's (owner report 2026-10-21).
     expect(payerQuestionnaireFieldLabel(de, "id_document_upload")).toBe("Ihr Ausweisdokument (Elternteil / gesetzlicher Vertreter)");
     expect(payerQuestionnaireFieldLabel(leadRequestText("ru"), "id_document_upload")).toBe("Ваш документ (родитель / законный представитель)");
-    // The paying parent's own legal questions keep their details (the lead's are yes/no since the trigger flow).
     expect(payerQuestionnaireFieldLabel(de, "pep_self")).toBe("Weitere Fragen: Öffentliches Amt");
     expect(payerQuestionnaireFieldLabel(de, "pep_self_details")).toBe("Weitere Fragen: Amt, Land und Zeitraum");
     expect(payerQuestionnaireFieldLabel(de, "sanctions_links_details")).toBe(

@@ -97,16 +97,12 @@ export function validateExpensePostForm(
   const orderService = eligibleExpenseOrderServices(expense, context, form.orderId)
     .find((candidate) => candidate.id === form.orderLeistungId);
   if (form.orderLeistungId && !orderService) errors.push("order_service_invalid");
-  // An order with pass-through lines: the posted supplier invoice names the
-  // order service it pays (owner 2026-11-30, 422 `external_invoice_service_required`).
   if (order && !form.orderLeistungId && order.leistungen.some((service) => service.is_cost_passthrough)) {
     errors.push("order_service_required");
   }
   if (expense.order_leistung_id && form.orderLeistungId !== expense.order_leistung_id) {
     errors.push("order_service_locked");
   }
-  // An unpaid expense stays owed to a partner. A receipt GMED already paid
-  // may name a vendor that is no registered partner (restaurant, florist).
   if (
     (expense.paid_by === "unpaid"
       || (expense.paid_by === "agency" && !expense.vendor?.trim()))
@@ -184,11 +180,6 @@ const PROVIDER_SETTLEMENT_LABELS: CodeLabels = {
   paid_by_patient: ["Vom Patienten bezahlt", "Оплачено пациентом"],
 };
 
-/**
- * The posted document of a Concierge receipt carries raw codes (status,
- * payer, supplier settlement); the dialog shows them in the user's
- * language (QA 2026-11-12 C-5). An unknown code is shown as sent.
- */
 export function externalInvoiceCodeLabel(
   kind: "status" | "paid_by" | "settlement_status",
   code: string | null | undefined,
@@ -205,11 +196,6 @@ export function externalInvoiceCodeLabel(
   return lang === "de" ? pair[0] : pair[1];
 }
 
-/**
- * The order a receipt's Concierge service or task is linked to, proposed in
- * the review dialog when the receipt names no order itself (QA 2026-11-12
- * C-1). Only an order the dialog can choose (same currency, open) counts.
- */
 export function proposedExpenseOrderId(
   expense: CompanyConciergeExpenseItem,
   context: CompanyConciergeExpenseContext,
@@ -218,20 +204,11 @@ export function proposedExpenseOrderId(
   const eligible = eligibleExpenseOrders(expense, context);
   const mapped = context.mapped_order?.id;
   if (mapped) return eligible.some((order) => order.id === mapped) ? mapped : "";
-  // QA 2026-12-08 T7-20: a receipt of a standalone task (no service, no
-  // order) takes the patient's only active order; Billing may change it.
   if (context.service) return "";
   const active = context.eligible_orders.filter((order) => order.status === "active");
   return active.length === 1 && eligible.some((order) => order.id === active[0].id) ? active[0].id : "";
 }
 
-/**
- * Transit lines (pass-through order positions) of the chosen order that the
- * receipt is not mapped to. Concierge costs are billed canonically by
- * re-billing the receipt; a transit line on the same order may bill them a
- * second time, so the dialog warns (owner decision 2026-11-12, C-2). Mapped
- * to the transit line itself, the receipt is its cost and is not re-billed.
- */
 export function unmappedTransitLines(
   context: CompanyConciergeExpenseContext,
   orderId: string,

@@ -292,8 +292,6 @@ async fn patient_can_submit_feedback_and_pm_gets_summary() {
     assert_eq!(notification_count, 1);
 }
 
-/// Global QA 2026-11-10: the survey took a cancelled visit and a visit still
-/// ahead, and stored an interpreter score for a visit without an interpreter.
 #[tokio::test]
 async fn only_a_visit_that_took_place_can_be_rated() {
     let Some(ctx) = test_context().await else {
@@ -345,8 +343,6 @@ async fn only_a_visit_that_took_place_can_be_rated() {
         assert_eq!(body["error"], "feedback_visit_not_held");
     }
 
-    // The visit that took place: only the chosen scales are stored, and the
-    // interpreter score of a visit without an interpreter is dropped.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -582,7 +578,6 @@ async fn review_writes_timeline_feedback_events() {
     assert_eq!(status, StatusCode::CREATED);
     let feedback_id = created["id"].as_str().unwrap();
 
-    // The CEO assistant reads feedback but cannot review or archive it.
     let assistant_id = seed_user(pool, &format!("{tag}-assistant"), "ceo_assistant").await;
     let (status, _) = json_request(
         &app,
@@ -716,7 +711,6 @@ async fn reviewed_portal_feedback_flows_back_into_patient_history() {
     let items = history.as_array().expect("feedback history");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["status"], "reviewed");
-    // The review note is the team's internal follow-up (owner decision 2026-09-28).
     assert!(
         items[0].get("review_note").is_none(),
         "patient portal history must not expose the review note"
@@ -734,7 +728,6 @@ async fn reviewed_portal_feedback_flows_back_into_patient_history() {
         "patient portal history must not name the reviewing staff member"
     );
 
-    // Staff keep seeing who reviewed the feedback.
     let (status, staff_list) = json_request(&app, "GET", "/api/v1/feedback", &pm_auth, None).await;
     assert_eq!(status, StatusCode::OK);
     let staff_item = staff_list
@@ -877,9 +870,6 @@ async fn portal_feedback_notifications_are_scoped_to_assigned_patient_roles() {
     );
 }
 
-/// Screens QA 2026-11-12 B-06: the concierge and the interpreter team lead read
-/// only answers that rate them, so an answer without their score notifies
-/// neither of them; the patient manager is still told.
 #[tokio::test]
 async fn portal_feedback_without_their_score_does_not_notify_concierge_or_teamlead() {
     let Some(ctx) = test_context().await else {

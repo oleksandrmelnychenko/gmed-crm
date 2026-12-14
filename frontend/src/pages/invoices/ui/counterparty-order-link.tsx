@@ -9,11 +9,6 @@ import { invoiceRelatedOrder, relatedOrderLabel } from "../model/related-order";
 import type { InvoiceItem, OrderOption } from "../model/types";
 import { RelatedOrderPicker } from "./related-order-picker";
 
-/**
- * The order a counterparty invoice was earned on (owner 2026-12-07):
- * internal, never printed. Billing sets, changes or removes it in every
- * status and the choice is saved at once; the others only read it.
- */
 export function CounterpartyOrderLink({ invoice, canManage, onUpdated }: {
   invoice: InvoiceItem;
   canManage: boolean;

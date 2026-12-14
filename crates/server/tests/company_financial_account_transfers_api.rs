@@ -165,7 +165,6 @@ async fn internal_transfers_preserve_company_cash_and_are_reversible() {
         "effective_on": gmed_server::app_time::today().to_string(),
         "reference": "Cash replenishment",
         "note": "Internal transfer test",
-        // The bank account's balance in a fresh database may be below 30.
         "confirm_negative_balance": true
     });
 
@@ -327,9 +326,6 @@ async fn create_account(
     Uuid::parse_str(body["id"].as_str().unwrap()).unwrap()
 }
 
-/// A cash box never goes below zero (transfer, its reversal and a
-/// reconciliation outflow are refused); a bank account may, but only when the
-/// transfer is confirmed.
 #[tokio::test]
 async fn transfers_respect_the_source_balance() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -342,7 +338,6 @@ async fn transfers_respect_the_source_balance() {
     let today = gmed_server::app_time::today().to_string();
     let transfers = "/api/v1/company-financial-account-transfers";
 
-    // A role without the right gets 403 even for a malformed body.
     let sales = auth_header_for(seed_user(&ctx.pool, &tag, "sales").await, "sales");
     let (status, _) =
         request_json(&ctx.app, Method::POST, transfers, &sales, Some(json!({}))).await;
@@ -353,7 +348,6 @@ async fn transfers_respect_the_source_balance() {
     let other_bank =
         create_account(&ctx.app, &billing, format!("Bank 2 {tag}"), "bank", "0.00").await;
 
-    // Cash 50 -> 100 out: refused with the available balance.
     let (status, body) = request_json(
         &ctx.app,
         Method::POST,
@@ -373,7 +367,6 @@ async fn transfers_respect_the_source_balance() {
     assert_eq!(body["error"], "cash_account_insufficient_balance");
     assert_eq!(body["available_balance"], "50");
 
-    // The whole cash balance may leave.
     let (status, body) = request_json(
         &ctx.app,
         Method::POST,
@@ -390,7 +383,6 @@ async fn transfers_respect_the_source_balance() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body:?}");
 
-    // Bank 150 -> 200 out: needs the confirmation, then goes through.
     let overdraft = json!({
         "request_id": Uuid::new_v4(),
         "source_account_id": bank,
@@ -425,8 +417,6 @@ async fn transfers_respect_the_source_balance() {
     assert_eq!(account_balance(&accounts, bank), Decimal::from(-50));
     assert_eq!(account_balance(&accounts, other_bank), Decimal::from(200));
 
-    // Bank 2 -> cash 20, then the cash spends it: the reversal of the first
-    // transfer would take the cash box below zero.
     let (status, body) = request_json(
         &ctx.app,
         Method::POST,

@@ -28,7 +28,6 @@ describe("staff trusted person (owner 2026-11-18)", () => {
     expect(trustedPersonToSend(draft)).toEqual({
       name: "Maria Kontakt", relation: "spouse", contact: null, phone: "+49 30 5550111", birth_date: "1975-03-04", scope_codes: ["all"],
     });
-    // A relation the cabinet does not know is chosen again; without a scope nothing is sent.
     const unknown = trustedPersonDraftFromContact({ name: "Max", relation: "Nachbar", phone: "+49 30 5550112", email: "", birthDate: "1970-01-01" });
     expect(unknown.relation).toBe("");
     expect(trustedPersonToSend(unknown)).toBeNull();

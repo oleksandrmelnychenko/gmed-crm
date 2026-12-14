@@ -1288,15 +1288,6 @@ async fn prepare_direct_rules(
     Ok(prepared)
 }
 
-/// Whether an allow rule must be checked as if it opened a medical document.
-///
-/// An all-documents allow must be safe for the most sensitive matching
-/// document, so view/use/edit/download on `all` count as medical. Upload on
-/// `all` is the non-medical document upload grant (owner 2026-11-12, QA
-/// 2026-11-13 F-x2): it adds no access to stored documents, and every upload
-/// re-runs the absolute boundary with the new document's own medical
-/// classification, so a role without medical access can still never upload
-/// a medical paper.
 fn all_document_allow_reaches_medical(
     resource_type: ResourceType,
     scope_type: ScopeType,

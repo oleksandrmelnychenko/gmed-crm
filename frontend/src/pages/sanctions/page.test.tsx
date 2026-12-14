@@ -6,7 +6,6 @@ import { t } from "@/lib/i18n";
 import type { ListBirthDate, SanctionsHit } from "./api";
 import { HitCard } from "./page";
 
-// Rendered outside the browser, the staff language is Russian.
 const ru = t("ru");
 
 const subject = {
@@ -52,7 +51,6 @@ function hit(birthDates: ListBirthDate[], dob: SanctionsHit["match_details"]["do
   };
 }
 
-/** The card's text as copied or read aloud: tags gone, nothing added. */
 function cardText(value: SanctionsHit): string {
   return renderToStaticMarkup(<HitCard hit={value} onDecided={() => undefined} />).replace(/<[^>]*>/g, "");
 }
@@ -68,7 +66,6 @@ describe("sanctions hit card", () => {
   });
 
   it("shows the comparison alone, without a leading space, when the list has no birth date", () => {
-    // Label (dt) and value (dd) follow each other in the markup.
     expect(cardText(hit([], "unknown"))).toContain(`${ru.sanctions_field_dob}(нет даты для сравнения)`);
   });
 

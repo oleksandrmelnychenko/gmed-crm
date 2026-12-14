@@ -162,9 +162,6 @@ async fn list_projects(
     Json(projects).into_response()
 }
 
-/// A concierge reads a project of its team (owner decision 2026-11-12), but
-/// the project's patient only by the patient access rule of the rest of the
-/// code, like a task shared through a project (RBAC matrix, task manager).
 async fn hide_unopened_patient_name(
     state: &AppState,
     auth: &AuthUser,
@@ -199,10 +196,6 @@ async fn create_project(
         Ok(fields) => fields,
         Err(response) => return response,
     };
-    // A non-CEO creator may immediately transfer ownership to another staff
-    // member. Keep the creator in the project team so the successful create
-    // response remains readable and the project does not disappear from their
-    // workspace right after it is created.
     if fields.member_ids.binary_search(&auth.user_id).is_err() {
         if fields.member_ids.len() >= 100 {
             return err(StatusCode::UNPROCESSABLE_ENTITY, "Too many project members");
@@ -651,7 +644,6 @@ async fn delete_project(
     if !can_manage_project(&state, &auth, project_id).await {
         return err(StatusCode::FORBIDDEN, "You cannot delete this project");
     }
-    // Preserve task history and references; all project endpoints exclude archived rows.
     let result = sqlx::query(
         "UPDATE crm_projects SET archived_at = now(), updated_at = now()
          WHERE id = $1 AND archived_at IS NULL AND updated_at = $2",
@@ -983,9 +975,6 @@ async fn project_event_targets(
     project_id: Uuid,
     previous_members: &[Uuid],
 ) -> Vec<Uuid> {
-    // A concierge receives project payloads only for a project it reads: one
-    // it created or whose team it belongs to now (owner decision 2026-11-12);
-    // being only the owner or a former member is not enough.
     sqlx::query_scalar(
         "SELECT recipient.id FROM crm_projects project JOIN users recipient ON
            recipient.id = project.created_by OR recipient.id = project.owner_id
@@ -1076,14 +1065,10 @@ fn require_project_staff(auth: &AuthUser) -> Result<(), axum::response::Response
     }
 }
 
-/// Whether the role may create, change or delete projects and their
-/// workflow. The CEO assistant reads and changes nothing (owner decision
-/// 2026-09-20, RBAC matrix «CEO Assistant: тільки читання»).
 fn project_role_may_write(role: Role) -> bool {
     role != Role::CeoAssistant
 }
 
-/// Operational staff that may write projects (see `project_role_may_write`).
 #[allow(clippy::result_large_err)]
 fn require_project_writer(auth: &AuthUser) -> Result<(), axum::response::Response> {
     require_project_staff(auth)?;

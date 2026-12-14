@@ -1,10 +1,3 @@
-/**
- * Whether the wizard tab «Медицинская характеристика» has anything in it
- * (owner 2026-10-22): its tick shows only then, an empty tab stays neutral.
- * Nothing in the tab is required — the readiness for the conversion still
- * counts it as ready —, so this decides the tick of the tab bar only.
- */
-
 type TextRecord = Record<string, unknown> | null | undefined;
 
 export type MedicalStepContent = {
@@ -16,12 +9,10 @@ export type MedicalStepContent = {
   medications: readonly unknown[];
   allergies: readonly unknown[];
   caves: readonly unknown[];
-  /** "У клиента есть медицинские документы" is checked (or files are on file). */
   hasMedicalRecords: boolean;
   medicalDocumentCount: number;
 };
 
-/** The texts of the anamnesis a staff member writes (ids and flags are not content). */
 const NARRATIVE_TEXT_KEYS = [
   "anamnese_aktuelle",
   "anamnese_vorgeschichte",

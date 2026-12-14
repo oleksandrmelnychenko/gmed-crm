@@ -274,13 +274,10 @@ describe("formatRelatedPatientName", () => {
   });
 });
 
-
 describe("patient surface access helpers", () => {
   it("gives Concierge the service-side patient card without clinical or financial surfaces", () => {
     expect(canViewPatientOperationalSurface("concierge")).toBe(true);
     expect(canViewPatientAssignmentsSurface("concierge")).toBe(true);
-    // The server serves /patients/{id}/appointments to the concierge but
-    // refuses /orders and /timeline, so only the appointments tab shows.
     expect(canViewPatientAppointmentsSurface("concierge")).toBe(true);
     expect(canViewPatientCareHistorySurface("concierge")).toBe(false);
     expect(canViewPatientDocumentsSurface("concierge")).toBe(true);
@@ -291,13 +288,10 @@ describe("patient surface access helpers", () => {
   });
 
   it("shows the ceo assistant every tab of the card, read-only (owner decision 2026-10-11, QA B2-06)", () => {
-    // The server serves every read to the role: relations, workflow,
-    // curators, orders, appointments and the timeline included.
     expect(canViewPatientOperationalSurface("ceo_assistant")).toBe(true);
     expect(canViewPatientAssignmentsSurface("ceo_assistant")).toBe(true);
     expect(canViewPatientCareHistorySurface("ceo_assistant")).toBe(true);
     expect(canViewPatientAppointmentsSurface("ceo_assistant")).toBe(true);
-    // No staff picker: the assistant assigns nobody.
     expect(canLoadPatientAssignableStaff("ceo_assistant")).toBe(false);
     expect(canViewPatientDocumentsSurface("ceo_assistant")).toBe(true);
     expect(canOpenPatientDocumentsWorkspace("ceo_assistant")).toBe(true);
@@ -305,7 +299,6 @@ describe("patient surface access helpers", () => {
     expect(canViewPatientContractsSurface("ceo_assistant")).toBe(true);
     expect(canViewPatientInvoicesSurface("ceo_assistant")).toBe(true);
     expect(canManagePatientProfile("ceo_assistant")).toBe(false);
-    // The label prints the card read-only (fixb2 follow-up 2026-10-12).
     expect(canPrintPatientLabel("ceo_assistant")).toBe(true);
     expect(canPrintPatientLabel("ceo")).toBe(true);
     expect(canPrintPatientLabel("patient_manager")).toBe(true);
@@ -334,7 +327,6 @@ describe("patient surface access helpers", () => {
     ]) {
       expect(normalizePatientDetailTab(tab, access)).toBe(tab);
     }
-    // Every tab is read-only for the role.
     for (const tab of ["relations", "appointments", "orders", "workflow", "curators", "clinical", "documents"]) {
       expect(isPatientDetailTabReadOnly("ceo_assistant", tab)).toBe(true);
     }
@@ -583,7 +575,6 @@ describe("resolvePatientTimelineRoute", () => {
         access,
       ),
     ).toBe("/patients/patient-1?tab=workflow");
-    // Order checklist points are not in the patient's own list.
     expect(
       resolvePatientTimelineRoute(
         { entity_type: "workflow_task", entity_id: "item-2", category: "order_intake" },

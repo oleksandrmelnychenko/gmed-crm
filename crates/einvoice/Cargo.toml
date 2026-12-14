@@ -1,0 +1,12 @@
+[package]
+name = "gmed-einvoice"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4" }
+gmed-shared = { path = "../shared" }
+lopdf = { version = "0.47.0", default-features = false }
+rust_decimal = "1"
+serde_json = "1"

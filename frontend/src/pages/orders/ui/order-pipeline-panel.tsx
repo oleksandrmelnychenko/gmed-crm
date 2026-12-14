@@ -47,10 +47,8 @@ type OrderPipelinePanelProps = {
   lang: string;
   reloadNonce: number;
   appointmentsHref: string;
-  /** Opens the new-appointment form for this order; empty without the right to plan. */
   newAppointmentHref?: string;
   providersHref: string;
-  /** Patient invoices of this order; closure is settled there, not in the supplier invoices. */
   invoicesHref: string;
   onOpenSection: (section: OrderSectionKey) => void;
 };
@@ -258,7 +256,6 @@ export function OrderPipelinePanel({
             {medical.work_types.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {medical.work_types.map((workType) => {
-                  // One colour per specialization, as in the lead (owner 2026-11-28).
                   const specialization = de ? workType.specialization_de : workType.specialization_ru;
                   return (
                     <StatusChip
@@ -361,7 +358,6 @@ export function OrderPipelinePanel({
                     </StaffLink>
                     <div className="text-xs text-muted-foreground">
                       {[
-                        // A visit that ends on a later day reads with both days.
                         isMultiDayAppointment(appointment)
                           ? multiDayAppointmentLabel(appointment, formatDate)
                           : `${formatDate(appointment.date)}${appointment.time_start ? ` ${appointment.time_start}` : ""}`,

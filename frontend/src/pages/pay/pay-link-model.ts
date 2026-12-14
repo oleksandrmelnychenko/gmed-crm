@@ -1,12 +1,5 @@
 import { buildApiUrl } from "@/lib/api";
 
-/**
- * The pay link behind the QR code on an issued invoice (owner 2026-11-28):
- * a public page without an account that shows only the invoice number and
- * the amount to pay, and leaves for Mollie's checkout. Plain `fetch`:
- * `apiFetch` would add a staff token and send a 401 to the login page.
- */
-/** `processing`: back from Mollie, the payment is still being confirmed. */
 export type PayLinkBookingProblem =
   | "invoice_closed"
   | "currency_mismatch"
@@ -29,10 +22,8 @@ export type PayLinkInfo = {
   booking_problem?: PayLinkBookingProblem | string | null;
 };
 
-/** The page's languages; "uk" only for the texts written in it before (owner 2026-12-09, QA T9-15). */
 export type PayLang = "de" | "en" | "ru" | "uk";
 
-/** The first browser language the page offers (Ukrainian no longer); German otherwise. */
 export function payLangFrom(languages: readonly string[]): PayLang {
   for (const language of languages) {
     const code = language.toLowerCase().slice(0, 2);
@@ -41,7 +32,6 @@ export function payLangFrom(languages: readonly string[]): PayLang {
   return "de";
 }
 
-/** The page's own switch, like the payer page (QA 2026-12-08, T9-16); no Ukrainian (owner 2026-12-09, QA T9-15). */
 export const PAY_LANGS: readonly { value: PayLang; label: string; name: string }[] = [
   { value: "de", label: "DE", name: "Deutsch" },
   { value: "en", label: "EN", name: "English" },
@@ -52,23 +42,21 @@ const PAY_LANG_STORAGE_KEY = "gmed_pay_link_lang";
 
 type LangStorage = Pick<Storage, "getItem" | "setItem">;
 
-/** The language chosen on this page before; the browser's languages otherwise. */
 export function initialPayLang(storage: LangStorage | null, languages: readonly string[]): PayLang {
   try {
     const stored = storage?.getItem(PAY_LANG_STORAGE_KEY);
     if (PAY_LANGS.some((option) => option.value === stored)) return stored as PayLang;
   } catch {
-    // Blocked site data: the browser's languages decide.
+    void 0;
   }
   return payLangFrom(languages);
 }
 
-/** Remembers the choice; without storage it lasts for this visit. */
 export function storePayLang(storage: LangStorage | null, lang: PayLang): void {
   try {
     storage?.setItem(PAY_LANG_STORAGE_KEY, lang);
   } catch {
-    // The choice then lasts for this page only.
+    void 0;
   }
 }
 
@@ -97,7 +85,7 @@ async function call<T>(token: string, method: "GET" | "POST", query = ""): Promi
       const body = (await response.json()) as { code?: unknown };
       if (typeof body?.code === "string" && body.code.length > 0) code = body.code;
     } catch {
-      // Non-JSON error body: fall back to HTTP status alone.
+      void 0;
     }
     throw new PayLinkError(response.status, code);
   }
@@ -213,7 +201,6 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
   },
 };
 
-/** The message under the amount, or `null` when the pay button shows. */
 export function payLinkMessage(info: PayLinkInfo, lang: PayLang): string | null {
   const text = PAY_TEXT[lang];
   if (info.state === "paid") return text.paid;
@@ -224,7 +211,6 @@ export function payLinkMessage(info: PayLinkInfo, lang: PayLang): string | null 
   return null;
 }
 
-/** Localized message when starting a Mollie checkout fails (e.g. 404 or 409 conflict). */
 export function payLinkStartErrorMessage(error: unknown, lang: PayLang): string {
   const text = PAY_TEXT[lang];
   if (error instanceof PayLinkError) {

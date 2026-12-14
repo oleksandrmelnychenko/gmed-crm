@@ -20,14 +20,9 @@ function pathnameOnly(to: string): string {
 
 export type StaffLinkProps = Omit<LinkProps, "to"> & {
   to: string;
-  /** Applied to the non-interactive wrapper when access is denied. */
   deniedClassName?: string;
 };
 
-/**
- * In-app link that respects staff route rules: if the role cannot open `to`,
- * renders a non-navigating surrogate (optionally disables a single child element).
- */
 export function StaffLink({
   to,
   className,

@@ -1,11 +1,3 @@
-/** Datenschutzerklärung Formular GMED as supplied on 2026-10-12: the German original and its Russian version,
- * shown word for word (owner 2026-10-14: what is in the Word document is what the page shows). `lead` is the
- * bold beginning of a paragraph or item; section 1 opens with the controller's address lines as written.
- * The German text is authoritative. English and Ukrainian (owner 2026-11-10; QA finding 21: translated
- * headings above a German text) are translations of the German text made here, section by section, with
- * the same structure, references, names, addresses and periods — machine-drafted, not reviewed by a
- * lawyer; each opens with `FORM_PRIVACY_TRANSLATION_NOTE` (a convenience, the German version counts).
- */
 export type FormPrivacyText = { lead?: string; text: string };
 export type FormPrivacyBlock =
   | ({ kind: "paragraph" } & FormPrivacyText)
@@ -193,7 +185,6 @@ export const FORM_PRIVACY_SECTIONS: Record<FormPrivacyLanguage, readonly FormPri
     {
       number: 3,
       title: "Цели и правовые основания",
-      // lawyer review pending (2026-10-22): references as "ст. 6 абз. 1 лит. b DSGVO", like the cabinet and the payer link.
       blocks: [
         { kind: "list", items: [
           { lead: "Обработка Вашего запроса, проверка и подготовка сотрудничества, общение с Вами:", text: "ст. 6 абз. 1 лит. b DSGVO (предварительные меры по Вашему запросу)." },
@@ -309,7 +300,6 @@ export const FORM_PRIVACY_SECTIONS: Record<FormPrivacyLanguage, readonly FormPri
       ],
     },
   ],
-  // Machine-drafted translation of the German text, section by section (owner 2026-11-10); not reviewed by a lawyer.
   en: [
     {
       number: 1,
@@ -455,7 +445,6 @@ export const FORM_PRIVACY_SECTIONS: Record<FormPrivacyLanguage, readonly FormPri
       ],
     },
   ],
-  // Machine-drafted translation of the German text, section by section (owner 2026-11-10); not reviewed by a lawyer.
   uk: [
     {
       number: 1,
@@ -603,10 +592,6 @@ export const FORM_PRIVACY_SECTIONS: Record<FormPrivacyLanguage, readonly FormPri
   ],
 };
 
-/**
- * The sentence above a translation that the owner asked for without a supplied document
- * (2026-11-10): the translation is a convenience, the German text counts.
- */
 export const FORM_PRIVACY_TRANSLATION_NOTE: Partial<Record<FormPrivacyLanguage, string>> = {
   en: "This translation is provided for your convenience only. The German version is the authoritative one.",
   uk: "Цей переклад надано лише для Вашої зручності. Юридично обов’язковою є версія німецькою мовою.",

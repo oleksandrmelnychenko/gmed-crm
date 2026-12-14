@@ -36,7 +36,7 @@ export function useLocalStorage<T>(
     try {
       window.localStorage.setItem(key, effective.stringify(state));
     } catch {
-      /* quota exceeded or access denied; silent */
+      void 0;
     }
   }, [key, state, effective]);
 

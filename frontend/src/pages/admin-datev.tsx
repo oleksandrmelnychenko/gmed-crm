@@ -14,8 +14,6 @@ export function AdminDatevPage() {
   const { text } = useDatevText();
   const { user } = useAuth();
   const { staffGo, canStaffPath } = useStaffNavigate();
-  // Billing (`datev.read`) sees the connection, reads DATEV data and the
-  // history; connecting, keys and the company profile stay with `datev.admin`.
   const canAdmin = hasCapability(user, "datev.admin");
   return <div className="min-w-0 space-y-3" data-testid="admin-datev-page">
     <PageHeader title={text.connection} description={text.systemName} actions={canStaffPath("/invoices") ? <>

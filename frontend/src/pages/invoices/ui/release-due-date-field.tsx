@@ -21,13 +21,6 @@ type Props = {
 const pillButtonClass =
   "mt-1 inline-flex cursor-pointer rounded-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed";
 
-/**
- * «Оплатить до» of a draft: empty by default, the release then sets the
- * invoice date + payment term (shown under the field for a release today); a
- * typed date stays and is marked when it gives less than the term. A pill
- * sets that date itself (QA3: it opened the calendar, and the next click
- * picked another day).
- */
 export function ReleaseDueDateField({ value, onChange, termDays, ariaLabel, disabled, className }: Props) {
   const { lang } = useLang();
   const de = lang === "de";

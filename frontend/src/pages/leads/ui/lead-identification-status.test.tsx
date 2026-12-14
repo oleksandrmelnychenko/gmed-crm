@@ -39,7 +39,6 @@ function representative(patch: Partial<RepresentativeIdentification> & { id: str
   };
 }
 
-/** A minor with both parents: the mother signed and her payment is confirmed. */
 const MINOR: LeadIdentificationStatus = {
   contract_partner: { qes: null, own_account_payment: null },
   payer: null,
@@ -51,7 +50,6 @@ const MINOR: LeadIdentificationStatus = {
   acting_persons: [],
 };
 
-/** An adult with a representative who signed and a Betreuer without an e-mail. */
 const ADULT_REPRESENTED: LeadIdentificationStatus = {
   ...AWAITING,
   acting_persons: [
@@ -82,7 +80,6 @@ function render(
   );
 }
 
-/** The markup of one person's line, found by its test id. */
 function line(html: string, subject: string): string {
   const start = html.indexOf(`data-testid="lead-identification-${subject}"`);
   if (start < 0) return "";
@@ -100,11 +97,9 @@ describe("LeadIdentificationStatusView", () => {
     expect(patient).toContain('data-tone="warning"');
     expect(patient).toContain("Подтвердить платёж");
     expect(patient).not.toContain("Отменить");
-    // Nobody else pays: no payer line.
     expect(line(html, "payer")).toBe("");
     expect(html).toContain("Работу не блокирует.");
     expect(html).not.toContain('role="alert"');
-    // An adult: nothing about representatives.
     expect(html).not.toContain("lead-identification-minor");
     expect(html).not.toContain("lead-identification-no-representative");
   });
@@ -119,14 +114,11 @@ describe("LeadIdentificationStatusView", () => {
     expect(patient).toContain("Платёж с собственного счёта подтверждён · 05.10.2026 · Petra Manager");
     expect(patient).toContain("Отменить");
     expect(patient).not.toContain("Подтвердить платёж");
-    // The payer has a line and a confirmation of its own.
     const payer = line(html, "payer");
     expect(payer).toContain("Плательщик");
     expect(payer).toContain("Квалифицированной подписи ещё нет");
-    // A missing qualified signature is marked red since 2026-10-26 (owner).
     expect(payer).toContain('data-testid="lead-identification-qes-payer" data-tone="neutral"');
     expect(payer).toContain("Подтвердить платёж");
-    // Nobody signed and waits for a payment: the rule is a plain note.
     expect(html).toContain('data-pending="false"');
     expect(html).toContain("правило GMED, ориентир § 12 Abs. 1 GwG");
   });
@@ -182,14 +174,12 @@ describe("LeadIdentificationStatusView", () => {
     expect(ben).toContain("Квалифицированной подписи ещё нет");
     expect(ben).toContain("Ожидается платёж с собственного счёта");
     expect(ben).toContain("Подтвердить платёж — Ben Muster");
-    // His signature could not be attributed to him.
     expect(ben).toContain("нет e-mail — подпись не засчитается");
     expect(html).not.toContain("lead-identification-no-representative");
   });
 
   it("gives an adult's representative and Betreuer a line each below the patient's", () => {
     const html = render(ADULT_REPRESENTED);
-    // The adult keeps the own line; nothing about a minor.
     expect(line(html, "contract_partner")).toContain("Подтвердить платёж — Пациент");
     expect(html).not.toContain("lead-identification-minor");
     expect(html).not.toContain("lead-identification-no-representative");
@@ -198,7 +188,6 @@ describe("LeadIdentificationStatusView", () => {
     expect(agent).toContain("Ben Vertreter");
     expect(agent).toContain("уполномоченный представитель");
     expect(agent).toContain("Квалифицированная подпись · 05.10.2026");
-    // The representative signs for the patient; the patient pays (QA 2026-10-25, M F-13).
     expect(agent).toContain("Платёж с собственного счёта не ожидается");
     expect(agent).not.toContain("Подтвердить платёж — Ben Vertreter");
     expect(agent).not.toContain("нет e-mail");
@@ -209,7 +198,6 @@ describe("LeadIdentificationStatusView", () => {
     expect(guardian).toContain("Платёж с собственного счёта подтверждён · 05.10.2026 · Petra Manager");
     expect(guardian).toContain("Отменить — Mia Betreuerin");
     expect(guardian).toContain("нет e-mail — подпись не засчитается");
-    // The lines are in this order: patient, representative, Betreuer.
     expect(html.indexOf("lead-identification-contract_partner")).toBeLessThan(html.indexOf(`lead-identification-${BEN}`));
     expect(html.indexOf(`lead-identification-${BEN}`)).toBeLessThan(html.indexOf(`lead-identification-${ANNA}`));
 
@@ -223,7 +211,6 @@ describe("LeadIdentificationStatusView", () => {
 
   it("identifies a paying parent once; the other parent only signs (DEV 2026-10-22)", () => {
     const html = render({ ...MINOR, payer: { qes: null, own_account_payment: null, same_person_as: ANNA } });
-    // No second line for the payer.
     expect(line(html, "payer")).toBe("");
     const anna = line(html, ANNA);
     expect(anna).toContain("родитель · плательщик");
@@ -248,7 +235,6 @@ describe("LeadIdentificationStatusView", () => {
     for (const paymentRoute of [route({ payment_method: "cash" }), route({ payment_method: "crypto" }), route({ via_third_party: true })]) {
       const patient = line(render(AWAITING, { paymentRoute }), "contract_partner");
       expect(patient).toContain(HINT);
-      // QA 2026-10-10: the chip and the button agree with the hint.
       expect(patient).toContain("Платёж с собственного счёта не ожидается");
       expect(patient).not.toContain("Ожидается платёж с собственного счёта");
       expect(patient).not.toMatch(/<button\b/);
@@ -258,13 +244,10 @@ describe("LeadIdentificationStatusView", () => {
       "Keine Zahlung vom eigenen Konto angegeben (bar / über Dritte) – keine Zahlungsbestätigung zu erwarten",
     );
     expect(german).toContain("Keine Zahlung vom eigenen Konto zu erwarten");
-    // Without the route the payment is awaited and can be confirmed.
     expect(line(render(AWAITING), "contract_partner")).toContain("Подтвердить платёж — Пациент");
-    // A bank transfer from the own account, or no answer yet: no hint.
     expect(render(AWAITING, { paymentRoute: route({}) })).not.toContain("lead-identification-own-account-hint");
     expect(render(AWAITING)).not.toContain("lead-identification-own-account-hint");
 
-    // The third-party payer states the route: his line gets the hint, the patient's not.
     const thirdParty = render(
       { ...AWAITING, payer: { qes: null, own_account_payment: null, same_person_as: null } },
       { paymentRoute: route({ payment_route_by: "payer", payment_method: "cash" }) },
@@ -272,13 +255,11 @@ describe("LeadIdentificationStatusView", () => {
     expect(line(thirdParty, "payer")).toContain(HINT);
     expect(line(thirdParty, "contract_partner")).not.toContain(HINT);
 
-    // A paying parent: the parent's own line, not the repeating payer line.
     const parent = render(
       { ...MINOR, payer: { qes: null, own_account_payment: null, same_person_as: ANNA } },
       { paymentRoute: route({ via_third_party: true }) },
     );
     expect(line(parent, ANNA)).toContain(HINT);
-    // A confirmation made before stays and can be taken back.
     expect(line(parent, ANNA)).toContain("Платёж с собственного счёта подтверждён");
     expect(line(parent, ANNA)).toContain("Отменить — Anna Muster");
     expect(line(parent, BEN)).not.toContain(HINT);

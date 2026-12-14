@@ -12,9 +12,6 @@ import { OutdatedSignatureDocuments, signatureStatusText } from "@/pages/documen
 import type { DocumentItem } from "@/pages/documents/model/types";
 import { DocumentSignatureAction, SIGNING_ROLES } from "@/pages/documents/ui/document-signature-action";
 
-/** Opens the current unsigned source, or signed history. The composer loads
- * actual candidates from the server; this summary must not promise a fixed
- * package, because already signed companions can be excluded. */
 export function LeadSigningPackagePanel({
   leadId,
   contractDocument,
@@ -32,16 +29,10 @@ export function LeadSigningPackagePanel({
   inheritedContract: boolean;
   onDone: () => void;
   demoChecks?: readonly string[];
-  /** Every document of the lead with `terms_current: false`, for the dialog's list. */
   outdatedDocumentIds?: readonly string[];
 }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
-  // The entity may still say "signed" after a new, unsigned PDF version was
-  // created. Choose by the current documents' proof, and keep signed documents
-  // available for history once there is nothing left to sign.
-  // A signature on an outdated version names what no longer holds: «подписан»
-  // stood beside «Устарел» after a change of the paying parent (QA 2026-11-01, V4).
   const contractOutdated = contractDocument?.terms_current === false;
   const orderOutdated = orderDocument?.terms_current === false;
   const currentContractSigned = contractDocument ? Boolean(contractDocument.signed_at) && !contractOutdated : contractSigned;
@@ -120,7 +111,6 @@ export function LeadSigningPackagePanel({
   );
 }
 
-/** The document the lead's package is sent from: the unsigned contract, else the unsigned order, else the signed one for its history. */
 function leadSigningPackageSource(contractDocument: DocumentItem | null, orderDocument: DocumentItem | null): DocumentItem | null {
   return (contractDocument && !contractDocument.signed_at ? contractDocument : null)
     ?? (orderDocument && !orderDocument.signed_at ? orderDocument : null)
@@ -128,7 +118,6 @@ function leadSigningPackageSource(contractDocument: DocumentItem | null, orderDo
     ?? orderDocument;
 }
 
-/** «Отправить на электронную подпись» of the step-4 document set: the same package dialog as the panel. */
 export function LeadSigningPackageSendButton({
   leadId,
   contractDocument,
@@ -141,7 +130,6 @@ export function LeadSigningPackageSendButton({
   contractDocument: DocumentItem | null;
   orderDocument: DocumentItem | null;
   outdatedDocumentIds?: readonly string[];
-  /** Every package document is already signed (on paper): the button re-signs the copies. */
   paperCopies?: boolean;
   onDone: () => void;
 }) {
@@ -179,11 +167,6 @@ export function LeadSigningPackageSendButton({
   );
 }
 
-/**
- * The passive mark of a lead document that goes into the electronic signature
- * package (owner 2026-11-30): the package is sent as a whole, so the row shows
- * where the document stands instead of an own sending action.
- */
 export function LeadPackageSignatureMark({ document }: { document: DocumentItem }) {
   const { lang } = useLang();
   const { user } = useAuth();
@@ -192,10 +175,8 @@ export function LeadPackageSignatureMark({ document }: { document: DocumentItem 
   const demo = summary?.test_mode ? "DEMO · " : "";
   const mark = summary?.status === "completed"
     ? { state: "signed", label: `${demo}${tx("Подписан электронно", "Elektronisch unterschrieben")}`, className: "text-emerald-600 dark:text-emerald-400" }
-    // A declined or failed request is sent again with the package.
     : (summary ? isSignaturePending(summary.status) : document.signature_state === "sent")
       ? { state: "sent", label: `${demo}${tx("Отправлен на электронную подпись", "Zur elektronischen Signatur gesendet")}`, className: "text-amber-600 dark:text-amber-400" }
-      // Signed on paper: the row's paper signature status says so.
       : document.signed_at
         ? null
         : { state: "pending", label: tx("Будет отправлен на электронную подпись", "Wird zur elektronischen Signatur gesendet"), className: "text-muted-foreground" };

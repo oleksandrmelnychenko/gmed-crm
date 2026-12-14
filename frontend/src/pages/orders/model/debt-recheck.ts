@@ -2,12 +2,6 @@ import { formatMoneyAmount } from "@/lib/money";
 
 import type { OverdueInvoiceSummary } from "./types";
 
-/**
- * The debt line of the re-check before a new order, from one source: the
- * overdue invoices of the patient (QA D2-08). Debt never blocks a new order
- * (owner decision), so the panel names the overdue invoices — also those of a
- * third-party payer — instead of saying "no overdue debt" next to a count.
- */
 export function debtRecheckCopy(
   overdueCount: number,
   invoices: readonly OverdueInvoiceSummary[] | undefined,

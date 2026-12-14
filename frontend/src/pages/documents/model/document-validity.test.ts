@@ -34,7 +34,6 @@ describe("validityRenewalKind", () => {
     expect(needsValidityAttention(signed)).toBe(false);
     expect(validityRenewalKind(signed)).toBeNull();
     expect(validityStatusText(signed, (ru) => ru)).toBeNull();
-    // Another signed document keeps its date.
     expect(needsValidityAttention({ ...signed, generated_template_id: "single_order" })).toBe(true);
   });
 });

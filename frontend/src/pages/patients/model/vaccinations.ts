@@ -15,7 +15,6 @@ function pick(label: Label, lang: Lang) {
   return lang === "de" ? label.de : label.ru;
 }
 
-/** Target diseases in the server's order (`patient_vaccinations::DISEASES`), with common vaccines. */
 export const VACCINATION_DISEASES: { value: string; ru: string; de: string; en: string; es: string; vaccines: string[] }[] = [
   { value: "tetanus", ru: "Столбняк", de: "Tetanus", en: "Tetanus", es: "Tétanos", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis", "Td-pur", "Tetanol pur"] },
   { value: "diphtheria", ru: "Дифтерия", de: "Diphtherie", en: "Diphtheria", es: "Difteria", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis", "Td-pur"] },
@@ -93,7 +92,6 @@ export function vaccinationStatusLabel(status: string, lang: Lang) {
   return known ? pick(known, lang) : status;
 }
 
-/** Who vaccinated, as one line: the directory's doctor and provider, or the free texts. */
 export function vaccinationSiteLabel(item: {
   provider_name?: string | null;
   doctor_name?: string | null;
@@ -108,7 +106,6 @@ export function vaccinationSiteLabel(item: {
   return parts.filter(Boolean).join(", ") || null;
 }
 
-/** Basic-immunisation progress of a disease («2/3»), or «yearly» for seasonal vaccines. */
 export function vaccinationDoseProgress(
   row: Pick<VaccinationOverviewRow, "primary_done" | "required_doses" | "seasonal">,
   lang: Lang,
@@ -120,14 +117,12 @@ export function vaccinationDoseProgress(
 
 const VACCINATION_YEARLY = { ru: "Ежегодно", de: "Jährlich", en: "Yearly", es: "Anual" };
 
-/** A disease name in one of the portal languages. */
 export function vaccinationDiseaseName(disease: string, diseaseOther: string | null | undefined, lang: "ru" | "de" | "en" | "es") {
   if (disease === "other" && diseaseOther?.trim()) return diseaseOther.trim();
   const known = VACCINATION_DISEASES.find((item) => item.value === disease);
   return known ? known[lang] : disease;
 }
 
-/** A vaccination status in one of the portal languages. */
 export function vaccinationStatusName(status: string, lang: "ru" | "de" | "en" | "es") {
   const names: Record<string, Record<"ru" | "de" | "en" | "es", string>> = {
     vaccinated: { ru: "Привит", de: "Geimpft", en: "Vaccinated", es: "Vacunado" },
@@ -175,7 +170,6 @@ export function vaccinationInputOf(item: PatientVaccination): VaccinationInput {
     vaccinated_on: item.vaccinated_on,
     dose_type: item.dose_type,
     lot_number: item.lot_number,
-    // An older entry with only a free-text site stays «not from our directory».
     from_directory: Boolean(item.provider_id) || !(item.administered_by || item.administered_doctor),
     provider_id: item.provider_id ?? null,
     provider_name: item.provider_name ?? null,
@@ -193,7 +187,6 @@ export function vaccinationInputOf(item: PatientVaccination): VaccinationInput {
   };
 }
 
-/** Trims every text and turns blanks into null; `other` keeps its name, every other disease drops it. */
 export function cleanVaccinationInput(input: VaccinationInput): VaccinationInput {
   const text = (value: string | null) => {
     const trimmed = value?.trim() ?? "";
@@ -220,7 +213,6 @@ export function cleanVaccinationInput(input: VaccinationInput): VaccinationInput
 
 export type VaccinationInputProblem = "disease" | "disease_other" | "date" | "future" | "dose" | "booster_before_date";
 
-/** What blocks saving, in field order; empty when the entry can be saved. */
 export function vaccinationInputProblems(input: VaccinationInput, today: string): VaccinationInputProblem[] {
   const clean = cleanVaccinationInput(input);
   const problems: VaccinationInputProblem[] = [];

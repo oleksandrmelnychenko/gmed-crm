@@ -122,7 +122,6 @@ describe("buildEditAppointmentUpdatePayload", () => {
     expect(changed.payload).toEqual(
       expect.objectContaining({
         patient_plan_text: "Präoperative Untersuchung beim Kardiologen",
-        // A cleared note is sent as null so the server removes it.
         patient_preparation_note: null,
       }),
     );

@@ -1,9 +1,3 @@
-/**
- * The payer's signature package in the staff wizard (contract phase 3b,
- * section 6.1): the four documents, why the package cannot be prepared or
- * sent, why a prepared one is outdated, the status line, the error texts and
- * what may be done now.
- */
 import type { StatusTone } from "@/components/ui-shell";
 import { ApiRequestError } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
@@ -27,16 +21,10 @@ import type { PayerIdentificationStatus } from "./lead-payer-paper";
 
 export type { Tx };
 
-/**
- * Whether a `lead.portal_updated` change touches the package: prepared or
- * sent (`payer_package`), or the payer's own answers (`payer_link`), which
- * may make it outdated or unblock it.
- */
 export function payerPackageChanged(change: unknown): boolean {
   return change === "payer_package" || change === "payer_link";
 }
 
-/** The four rows of the panel. */
 export function payerPackageSlotLabel(slot: PayerPackageSlot, tx: Tx): string {
   switch (slot) {
     case "self_disclosure":
@@ -50,10 +38,6 @@ export function payerPackageSlotLabel(slot: PayerPackageSlot, tx: Tx): string {
   }
 }
 
-/**
- * One short line under each document: what it is for (owner decision
- * 2026-10-22), from the templates' purpose.
- */
 export function payerPackageSlotPurpose(slot: PayerPackageSlot, tx: Tx): string {
   switch (slot) {
     case "self_disclosure":
@@ -65,7 +49,6 @@ export function payerPackageSlotPurpose(slot: PayerPackageSlot, tx: Tx): string 
       return costCoveragePurpose(tx);
     case "patient_statement":
       return tx(
-        // The PDF is signed by the payer (QA 2026-10-31), not by the patient.
         "Плательщик подтверждает, что оплачивает расходы пациента как третье лицо",
         "Die zahlende Person bestätigt, dass sie die Kosten als Dritte trägt",
       );
@@ -77,7 +60,6 @@ export function payerPackageSlotPurpose(slot: PayerPackageSlot, tx: Tx): string 
   }
 }
 
-/** What the Kostenübernahmeerklärung is for; also under the standalone declaration of "Кто платит". */
 export function costCoveragePurpose(tx: Tx): string {
   return tx(
     "Плательщик обязуется оплатить расходы пациента",
@@ -85,14 +67,8 @@ export function costCoveragePurpose(tx: Tx): string {
   );
 }
 
-/** The payer's languages Skribble does not invite in: such a payer gets the English invitation. */
 const UNSUPPORTED_INVITATION_LANGUAGES = new Set(["ru", "uk", "ua"]);
 
-/**
- * The hint beside the invitation language when the payer prefers Russian or
- * Ukrainian (Skribble invites in DE / EN / FR / IT only, owner decision
- * 2026-10-22); `null` otherwise.
- */
 export function payerPackageLanguageHint(
   state: Pick<LeadPayerPackageState, "payer_language">,
   chosenLanguage: string,
@@ -111,13 +87,6 @@ export function payerPackageLanguageHint(
     );
 }
 
-/**
- * Each slot with its document of the package, in the bundle's order; `null`
- * before preparing. A slot the package has no document for shows the one
- * made outside it (`fallback`): the Kostenübernahmeerklärung created and
- * signed under «Порядок подписания» is the same document (QA 2026-10-25, R-7:
- * the package said «ещё не создан» beside the signed declaration).
- */
 export function payerPackageRows(
   pkg: Pick<PayerPackage, "documents"> | null | undefined,
   fallback: Partial<Record<PayerPackageSlot, PayerPackageDocument | null>> = {},
@@ -128,27 +97,14 @@ export function payerPackageRows(
   }));
 }
 
-/**
- * Whether the payer answered on paper (re-check V-A7): a signed Selbstauskunft
- * is on file although no statement came through the link — the scan of the
- * paper form staff recorded «Подписано на бумаге». The package then has no
- * questionnaire of its own, and «not sent» is no longer true (QA 2026-10-25,
- * F-F2).
- */
 export function payerAnsweredOnPaper(identification: PayerIdentificationStatus | null | undefined): boolean {
   return Boolean(identification && !identification.statement_sent && identification.self_disclosure_signed);
 }
 
-/**
- * The package still holds what the replaced payer signed (QA 2026-11-01, W2
- * N2): those papers stay on file as the record, but the new payer signed
- * nothing yet, so the package must not read as his signed one.
- */
 export function payerPackageOfPreviousPayer(pkg: Pick<PayerPackage, "outdated_reasons" | "documents"> | null | undefined): boolean {
   return Boolean(pkg?.outdated_reasons.includes("payer_changed") && pkg.documents.some((document) => document.signed_at));
 }
 
-/** The status of such a package, and the next step for the new payer. */
 export function payerPackagePreviousPayerLine(
   state: Pick<LeadPayerPackageState, "blocked_reason">,
   tx: Tx,
@@ -168,22 +124,12 @@ export function payerPackagePreviousPayerLine(
   };
 }
 
-/**
- * The Selbstauskunft row of the package when the payer answered on paper:
- * "Selbstauskunft на бумаге — подписана", or, for papers from before the payer
- * named now, the words of the Документы step (QA 2026-11-01, U-2).
- */
 export function payerPaperSelfDisclosureText(tx: Tx, identification?: PayerIdentificationStatus | null): string {
   return identification?.papers_predate_payer
     ? tx("Бумаги прежнего плательщика", "Papiere des früheren Zahlers")
     : tx("Selbstauskunft на бумаге — подписана", "Selbstauskunft auf Papier – unterschrieben");
 }
 
-/**
- * The blocked reason as shown: «not sent» is replaced when the payer answered
- * on paper — the electronic package is then not needed, the remaining
- * documents are signed on paper too.
- */
 export function payerPackageBlockedText(
   state: Pick<LeadPayerPackageState, "blocked_reason" | "missing">,
   identification: PayerIdentificationStatus | null | undefined,
@@ -205,7 +151,6 @@ export function payerPackageBlockedText(
   return payerPackageBlockedReasonText(state.blocked_reason, tx, state.missing);
 }
 
-/** Why the package cannot be prepared now, as a sentence; `missing` names the gaps of the declaration. */
 export function payerPackageBlockedReasonText(
   reason: string | null | undefined,
   tx: Tx,
@@ -246,7 +191,6 @@ export function payerPackageBlockedReasonText(
         "Сначала создайте смету к заказу (Kostenvoranschlag)",
         "Zuerst den Kostenvoranschlag zum Auftrag erstellen",
       );
-    // The reason stood only in a data attribute; staff read «сейчас подготовить нельзя» (QA 2026-11-10).
     case "cost_estimate_outdated":
       return tx(
         "Смета к заказу устарела: заказ или его условия изменились. Создайте новую версию сметы на шаге «Договор и смета», затем подготовьте документы",
@@ -275,7 +219,6 @@ export function payerPackageBlockedReasonText(
   }
 }
 
-/** Why a prepared package is outdated, as a list item. */
 export function payerPackageOutdatedReasonText(reason: string, tx: Tx): string {
   switch (reason) {
     case "payer_answers_changed":
@@ -300,7 +243,6 @@ export function payerPackageOutdatedReasonText(reason: string, tx: Tx): string {
   }
 }
 
-/** The heading of the outdated list: re-create before sending, or withdraw what was sent. */
 export function payerPackageOutdatedHeading(status: PayerPackageStatus, tx: Tx): string {
   return status === "sending" || status === "pending" || status === "needs_review"
     ? tx(
@@ -313,14 +255,12 @@ export function payerPackageOutdatedHeading(status: PayerPackageStatus, tx: Tx):
       );
 }
 
-/** Signed on paper, one row at a time (no signature request), with rows still open. */
 function partlySigned(pkg: PayerPackage) {
   return !pkg.request_id && pkg.documents.some((document) => !document.signed_at);
 }
 
 export type PayerPackageStatusLine = { tone: StatusTone; label: string; text: string };
 
-/** The badge and the sentence of the package's state (sent and signed with date and time). */
 export function payerPackageStatusLine(pkg: PayerPackage, tx: Tx): PayerPackageStatusLine {
   const at = (value: string | null | undefined) => (value ? formatAppDateTime(value) : "");
   const by = (name: string | null) => (name ? ` (${name})` : "");
@@ -354,8 +294,6 @@ export function payerPackageStatusLine(pkg: PayerPackage, tx: Tx): PayerPackageS
       facts = [sent || tx("отправлено", "gesendet"), tx("ждёт подписи плательщика", "wartet auf die Unterschrift des Zahlers")];
       break;
     case "signed":
-      // On paper the server counts the Kostenübernahmeerklärung as signed package;
-      // the header says so while other rows are open (QA 2026-10-31).
       label = partlySigned(pkg)
         ? tx("Подписано частично", "Teilweise unterschrieben")
         : tx("Подписано", "Unterschrieben");
@@ -398,10 +336,6 @@ export function payerPackageStatusLine(pkg: PayerPackage, tx: Tx): PayerPackageS
   return { tone, label, text: text.charAt(0).toUpperCase() + text.slice(1) };
 }
 
-/**
- * The package as one phrase for the payer link panel ("Пакет на подпись: …"),
- * from the payer declaration's status; `null` (none prepared) reads as such.
- */
 export function payerPackageSummaryText(summary: PayerPackageSummary | null, tx: Tx): string {
   if (!summary) return tx("ещё не подготовлен", "noch nicht erstellt");
   let text: string;
@@ -441,27 +375,15 @@ export function payerPackageSummaryText(summary: PayerPackageSummary | null, tx:
   return summary.outdated ? `${text}, ${tx("устарел", "veraltet")}` : text;
 }
 
-/** Statuses from which the package can go out (again). */
 const SENDABLE_STATUSES: readonly PayerPackageStatus[] = ["prepared", "declined", "withdrawn", "expired", "error"];
 
 export type PayerPackageActions = {
-  /** "Подготовить документы" (no package yet) or "Пересоздать документы". */
   prepare: "first" | "again" | null;
-  /** The send button is offered (enabled only with `sendEnabled`). */
   sendShown: boolean;
   sendEnabled: boolean;
-  /** The details of the sent request (withdraw, refresh, review, report). */
   details: boolean;
 };
 
-/**
- * What the panel offers now. The server decides by role and state
- * (`can_prepare`, `can_send`: CEO and Patient Manager); the wizard adds
- * `leads.edit`, as for the neighbouring blocks. A package that could go out
- * but is outdated, or while the signature is not connected, keeps a disabled
- * send button (the panel names the reason). The details exist once the
- * package was sent.
- */
 export function payerPackageActions(state: LeadPayerPackageState, canEdit: boolean): PayerPackageActions {
   const pkg = state.package;
   const prepare = canEdit && state.can_prepare ? (pkg ? "again" : "first") : null;
@@ -475,32 +397,22 @@ export function payerPackageActions(state: LeadPayerPackageState, canEdit: boole
   };
 }
 
-/**
- * Whether the wizard keeps its standalone "Kostenübernahmeerklärung
- * erstellen": without a package state (older server, no payer who signs a
- * package), and while the payer has sent no statement — a payer that staff
- * filled in is never asked (contract, open question 7).
- */
 export function standaloneCostAssumptionKept(state: Pick<LeadPayerPackageState, "mode" | "blocked_reason"> | null | undefined): boolean {
   if (!state?.mode) return true;
   return state.blocked_reason === "payer_not_submitted" || state.blocked_reason === "no_third_party";
 }
 
-/** "Электронная подпись отключена — используйте бумажную подпись". */
 export function payerPackageSignatureDisabledText(tx: Tx): string {
-  // Beside the disabled QES button: what is off and what to do instead (QA 2026-10-25).
   return tx(
     "Электронная подпись отключена — используйте бумажную подпись",
     "Elektronische Signatur ist deaktiviert – bitte die Unterschrift auf Papier verwenden",
   );
 }
 
-/** "TEST (DEMO): ohne Rechtswirkung": a package of Skribble's demo mode. */
 export function payerPackageTestModeLabel(tx: Tx): string {
   return tx("ТЕСТ (DEMO): без юридической силы", "TEST (DEMO): ohne Rechtswirkung");
 }
 
-/** "Viktor Zahler · viktor.zahler@example.com · für Beispiel GmbH"; "" without a name and an e-mail. */
 export function payerPackageSignerText(signer: PayerPackageSigner | null | undefined, tx: Tx): string {
   if (!signer) return "";
   const name = [signer.first_name, signer.last_name].filter(Boolean).join(" ");
@@ -511,7 +423,6 @@ export function payerPackageSignerText(signer: PayerPackageSigner | null | undef
   ].filter(Boolean).join(" · ");
 }
 
-/** The payer's identification by the qualified signature, from the package state (or on paper, `paper`). */
 export function payerPackageIdentificationText(
   identification: PayerPackageIdentification | null | undefined,
   tx: Tx,
@@ -520,7 +431,6 @@ export function payerPackageIdentificationText(
   if (!identification) return null;
   const prefix = tx("Идентификация плательщика (QES): ", "Identifizierung des Zahlers (QES): ");
   if (!identification.qes_signed_at && paper?.identified && payerAnsweredOnPaper(paper) && paper.papers_predate_payer) {
-    // The gate keeps counting them (owner decision 2026-11-01); they are not the new payer's.
     return {
       tone: "neutral",
       text: tx(
@@ -530,7 +440,6 @@ export function payerPackageIdentificationText(
     };
   }
   if (!identification.qes_signed_at && paper?.identified && payerAnsweredOnPaper(paper)) {
-    // Identified on paper (Selbstauskunft + Ausweis): no QES is waited for (QA 2026-10-25, F-F2).
     return {
       tone: "success",
       text: tx(
@@ -548,13 +457,11 @@ export function payerPackageIdentificationText(
     : { tone: "success", text: `${prefix}${signed}` };
 }
 
-/** The languages Skribble invites in, as offered by the server, else the four. */
 export function payerPackageLanguages(state: Pick<LeadPayerPackageState, "languages">): string[] {
   const offered = state.languages.filter((code) => (PAYER_PACKAGE_LANGUAGES as readonly string[]).includes(code));
   return offered.length > 0 ? offered : [...PAYER_PACKAGE_LANGUAGES];
 }
 
-/** The language the invitation starts in: the staff's choice, the package's, the suggestion, German. */
 export function payerPackageLanguageOf(
   state: Pick<LeadPayerPackageState, "languages" | "suggested_language" | "package">,
   chosen: string | null,
@@ -574,7 +481,6 @@ function errorCode(error: unknown): string | null {
   return typeof error.code === "string" ? error.code : null;
 }
 
-/** Errors of the signing module that pass through "send" (contract 4.3). */
 const SIGNATURE_ERROR_CODES = new Set([
   "signature_already_pending",
   "document_already_signed",
@@ -593,10 +499,6 @@ const SIGNATURE_ERROR_CODES = new Set([
   "electronic_form_excluded",
 ]);
 
-/**
- * The localized reason "prepare" or "send" failed; `null` for anything else
- * (the caller's fallback).
- */
 export function payerPackageErrorText(error: unknown, tx: Tx): string | null {
   const code = errorCode(error);
   if (!code) return null;

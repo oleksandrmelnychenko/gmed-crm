@@ -1,19 +1,3 @@
-//! Blocked-country policy (owner decision 2026-10-03).
-//!
-//! When any citizenship or the residence country of the patient, of a
-//! guardian of a minor patient, of the third-party payer or invoice recipient
-//! — on the patient side: of a relation that pays or receives the invoices or
-//! of a free-text payer contact of an order or invoice (2026-10-12) — is in
-//! the system setting [`BLOCKED_COUNTRIES_SETTING`] (default `["RU"]`), the
-//! lead cannot be qualified or converted and the agency cannot countersign
-//! its order. The CEO can lift the block for one lead or patient with a
-//! mandatory reason (the «Страны» tab lists both); the lift covers the
-//! countries blocked at that moment.
-//!
-//! Legal caveat: EU sanctions list persons and sectors; they do not forbid
-//! medical services to Russian citizens as such. Refusing by nationality is a
-//! business decision (AGG § 19, DSGVO Art. 22 risk) for the lawyer to review.
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -27,7 +11,6 @@ pub const BLOCKED_COUNTRIES_SETTING: &str = "blocked_countries";
 pub const DEFAULT_BLOCKED_COUNTRIES: &[&str] = &["RU"];
 const MAX_BLOCKED_COUNTRIES: usize = 250;
 
-/// Upper-case, unique, sorted ISO 3166-1 alpha-2 codes.
 pub fn normalize_country_list(values: &[String]) -> Result<Vec<String>, &'static str> {
     if values.len() > MAX_BLOCKED_COUNTRIES {
         return Err("Too many countries");
@@ -46,7 +29,6 @@ pub fn normalize_country_list(values: &[String]) -> Result<Vec<String>, &'static
     Ok(codes)
 }
 
-/// The blocked countries; the default when the setting is missing or broken.
 pub async fn blocked_countries(db: &gmed_db::DbPool) -> Result<Vec<String>, sqlx::Error> {
     let value: Option<Value> =
         sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1")
@@ -70,7 +52,6 @@ pub async fn blocked_countries(db: &gmed_db::DbPool) -> Result<Vec<String>, sqlx
     }))
 }
 
-/// Replaces the blocked countries (CEO), audited in the same transaction.
 pub async fn set_blocked_countries(
     state: &AppState,
     codes: &[String],
@@ -109,7 +90,6 @@ pub async fn set_blocked_countries(
     Ok(codes.to_vec())
 }
 
-/// A CEO's lift of the country block for one lead or patient.
 #[derive(Debug, Clone, Serialize)]
 pub struct CountryOverride {
     pub id: Uuid,
@@ -122,7 +102,6 @@ pub struct CountryOverride {
     pub lifted_at: DateTime<Utc>,
 }
 
-/// Active (not revoked) lifts for any of the leads or patients.
 pub async fn active_overrides(
     db: &gmed_db::DbPool,
     lead_ids: &[Uuid],
@@ -160,13 +139,9 @@ pub async fn active_overrides(
     Ok(overrides)
 }
 
-/// The blocked countries found among `countries`, and which of them a lift
-/// covers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CountryEvaluation {
-    /// Blocked codes present on the subjects.
     pub found: Vec<String>,
-    /// Of those, the codes no active lift covers.
     pub blocking: Vec<String>,
 }
 
@@ -202,8 +177,6 @@ pub enum OverrideError {
     Db(#[from] sqlx::Error),
 }
 
-/// Lifts the country block for a lead or a patient (CEO), audited in the
-/// same transaction. An earlier active lift is replaced.
 pub async fn lift_block(
     state: &AppState,
     lead_id: Option<Uuid>,
@@ -279,7 +252,6 @@ pub async fn lift_block(
     })
 }
 
-/// Withdraws a lift (CEO); the block applies again.
 pub async fn revoke_lift(
     state: &AppState,
     override_id: Uuid,
@@ -372,7 +344,6 @@ mod tests {
         let lifted = evaluate_countries(&codes(&["RU"]), &blocked, &[lift(&["RU"])]);
         assert_eq!(lifted.found, codes(&["RU"]));
         assert!(lifted.blocking.is_empty());
-        // A citizenship added after the lift blocks again.
         let later = evaluate_countries(&codes(&["RU", "BY"]), &blocked, &[lift(&["RU"])]);
         assert_eq!(later.blocking, codes(&["BY"]));
     }

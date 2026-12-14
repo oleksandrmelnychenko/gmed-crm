@@ -2,22 +2,10 @@ import { ApiRequestError, isLocalizedApiError } from "@/lib/api";
 import type { Translations } from "@/lib/i18n";
 import { hasAnyCapability, type Actor } from "@/lib/permissions";
 
-/**
- * Whether the user records and decides privacy requests and consents (CEO,
- * IT admin, patient manager). The CEO Assistant opens the register with
- * `compliance.view` only: everything is shown, no action is offered (owner
- * rule "reads everything, writes nothing", QA 2026-10-12 B3-11).
- */
 export function canWritePrivacyRegister(actor: Actor): boolean {
   return hasAnyCapability(actor, ["admin.compliance", "patients.medical.edit"]);
 }
 
-/**
- * Whether the review of an erasure offers the open-business hold (its
- * justification text and hint): only while the patient still has running
- * orders or invoices with an open amount, never for a patient without any
- * (QA 2026-10-12 B3-05). A request that already waits for them keeps it.
- */
 export function offersOpenBusinessHold(record: {
   request_type: string;
   hold_reason?: string | null;
@@ -27,13 +15,6 @@ export function offersOpenBusinessHold(record: {
   return record.patient_open_business === true || record.hold_reason === "open_business";
 }
 
-/**
- * The patient the register acts on is the patient the page has loaded, and
- * only once it is loaded: the picker selects and loads in one step, and every
- * action waits until the history of that patient is there (QA 2026-10-12
- * B3-02: a request was filed for the patient loaded before, not the one in
- * the picker).
- */
 export function registerPatientReady(state: {
   activePatientId: string;
   pickedPatientId: string;
@@ -46,12 +27,6 @@ export function registerPatientReady(state: {
 
 export type ConsentAction = "grant" | "revoke";
 
-/**
- * The DSGVO register refusals of `routes/admin_compliance.rs` (review,
- * steps, execution) carry only an English sentence and the HTTP reason; the
- * page shows them in the UI language (QA round 2, group E). Coded refusals
- * (`erasure_blocked_by_retention` …) are translated by `apiFetch` already.
- */
 const PRIVACY_REQUEST_ERROR_KEYS: Record<string, string> = {
   "Privacy request must be approved before execution": "compliance_error_not_approved",
   "Only CEO or IT admin can execute this privacy request type": "compliance_error_execute_role",
@@ -102,12 +77,6 @@ export function buildConsentFormPatchAfterSuccess(action: ConsentAction) {
   };
 }
 
-/**
- * The UI text key that says how a privacy request reached the register, or
- * null when the plain source label fits. A request the data subject made is
- * told apart by its channel: the patient portal, or staff who recorded it
- * from a letter, call or visit (QA B-23 c).
- */
 export function privacySourceUiKey(
   source: string,
   createdVia?: string | null,
@@ -122,12 +91,6 @@ export function privacySourceUiKey(
   return null;
 }
 
-/**
- * Roles the server lets produce the data export of Art. 15 — it contains the
- * clinical record: CEO and patient manager (`export_patient_data` in
- * `routes/admin_compliance.rs`). Everyone else, the IT admin included, gets
- * the hint instead of a button that answers 403 (QA E2-08).
- */
 const PATIENT_EXPORT_ROLES = new Set(["ceo", "patient_manager"]);
 
 export function canExportPatientData(role: string | null | undefined): boolean {
@@ -139,7 +102,6 @@ export type PatientLabelSource = {
   patient_name?: string | null;
 };
 
-/** "P-… - Name"; the number or the name alone when only one is known. */
 export function patientLabel(patientPid?: string | null, patientName?: string | null) {
   const normalizedName = patientName?.trim();
   const normalizedPid = patientPid?.trim();
@@ -149,11 +111,6 @@ export function patientLabel(patientPid?: string | null, patientName?: string | 
   return normalizedPid || normalizedName || "";
 }
 
-/**
- * The name and number of the patient the register is loaded for, never the
- * raw record id: from the patient picker, else from a request of the
- * patient, else from the loaded patient record (QA B-23 b).
- */
 export function resolveActivePatientLabel(
   patientId: string,
   options: ReadonlyArray<{ id: string; label: string }>,

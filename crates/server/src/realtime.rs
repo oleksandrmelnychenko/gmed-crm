@@ -404,7 +404,6 @@ pub async fn publish_document_event(
             .payload(payload),
     )
     .await;
-    // A translation request was sent from the portal or changed state.
     if event_type.starts_with("document.translation_") {
         publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
     }
@@ -559,19 +558,11 @@ pub async fn publish_feedback_event(
     .await;
 }
 
-/// The portal's view of an order event (F-029). An allow-list: the portal
-/// shows an order's number, status, phase and follow-up milestones, and its
-/// pages only reload on these events, so only they reach the patient's logins
-/// and only with these fields. Every other order event (services, planned
-/// costs, supplier invoices and their allocations, settlements, gates, debt
-/// management) is the staff's; `None` keeps it from the portal.
 pub fn portal_order_event_payload(event_type: &str, payload: &Value) -> Option<Value> {
     let fields: &[&str] = match event_type {
         "order.created" => &["order_number", "phase"],
         "order.status_changed" => &["from_status", "status", "phase"],
         "order.phase_changed" => &["from_phase", "phase"],
-        // Reload signals: the portal reads the milestones, its account
-        // statement and its invoices from `/me/...`.
         "order.followup_flow_updated"
         | "order.payment_status_changed"
         | "order.external_invoice_overdue" => &[],
@@ -588,9 +579,6 @@ pub fn portal_order_event_payload(event_type: &str, payload: &Value) -> Option<V
     Some(Value::Object(view))
 }
 
-/// Whether an overdue supplier invoice is part of the patient's account (a
-/// receivable the portal's account statement shows). One that is GMED's own
-/// cost stays with staff.
 async fn external_invoice_is_patient_receivable(state: &AppState, payload: &Value) -> bool {
     let Some(external_invoice_id) = payload
         .get("external_invoice_id")
@@ -650,9 +638,6 @@ pub async fn publish_order_event(
     .unwrap_or_default();
     target_user_ids.extend([actor_user_id, created_by].into_iter().flatten());
 
-    // The patient's logins never get the staff copy. They get their own copy
-    // of the portal's order events only, with the fields the portal shows:
-    // no staff note (QA 2026-10-31), no supplier amounts or margins (F-029).
     let patient_logins =
         load_active_patient_assignment_user_ids_for_roles(state, patient_id, &["patient"])
             .await
@@ -1167,9 +1152,6 @@ pub async fn publish_provider_event(
     .await;
 }
 
-/// A signature on one of a lead's documents (e.g. the DSGVO package sets the
-/// lead's compliance): the leads list re-reads the row (QA 2026-10-30: the
-/// row kept «Удаление через N дн» after the signature).
 pub async fn publish_lead_document_signed(
     state: &AppState,
     actor_user_id: Option<Uuid>,
@@ -1211,10 +1193,6 @@ pub async fn publish_lead_event(
             .flatten()
             .flatten();
     let mut targets: Vec<Uuid> = [actor_user_id, created_by].into_iter().flatten().collect();
-    // The cabinet's own logins (the lead's and the parents'): a second
-    // parent's open cabinet re-reads the request (owner decision 2026-10-23).
-    // Only this event, which carries what changed and never a value; the
-    // websocket checks the access again on delivery.
     if event_type == "lead.portal_updated" {
         let portal_users = sqlx::query_scalar::<_, Uuid>(
             r#"SELECT portal_user_id FROM leads WHERE id = $1 AND portal_user_id IS NOT NULL
@@ -1240,8 +1218,6 @@ pub async fn publish_lead_event(
     .await;
 }
 
-/// Periodically purges persisted `realtime_events` older than 48 hours so
-/// `?last_seq=0` replay tables cannot grow without bound.
 pub fn spawn_realtime_events_purger(state: AppState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
@@ -1283,12 +1259,6 @@ pub fn spawn_realtime_events_purger(state: AppState) {
     });
 }
 
-/// The cabinet logins of a lead lost the request behind their backs: the
-/// retention sweep deleted it (`lead_purged`) or the parents' access ended on
-/// the child's 18th birthday (`patient_came_of_age`). The caller names the
-/// users, read before the access ended: afterwards nothing links them to the
-/// lead any more. The payload carries the reason only; an open cabinet
-/// reloads its list and shows the closed state the server words.
 pub const LEAD_PORTAL_ACCESS_ENDED: &str = "lead.portal_access_ended";
 
 pub async fn publish_lead_portal_access_ended(
@@ -1346,10 +1316,6 @@ pub async fn publish_admin_event(
     .await;
 }
 
-/// The profile of `user_id` changed behind the user's back (a lead's login
-/// follows the lead's name). Users & Roles lists it, so the roles that see
-/// users get the event, and so do the user's own sessions: an open page
-/// reloads the profile instead of showing the old name until the next sign-in.
 pub async fn publish_user_profile_event(
     state: &AppState,
     actor_user_id: Option<Uuid>,
@@ -1560,9 +1526,6 @@ fn dedupe_uuids(values: Vec<Uuid>) -> Vec<Uuid> {
     out
 }
 
-/// An open portal request of a patient appeared, was withdrawn or handled
-/// (owner 2026-12-10): the patients list chip and the header count reload.
-/// Reaches the CEO and the patient's assigned staff.
 pub async fn publish_patient_portal_request_changed(
     state: &AppState,
     actor_user_id: Option<Uuid>,
@@ -1583,8 +1546,6 @@ pub async fn publish_patient_portal_request_changed(
     .await;
 }
 
-/// The lead counterpart: every patient manager hears about lead portal
-/// requests, so the event reaches the CEO and the managers.
 pub async fn publish_lead_portal_request_changed(
     state: &AppState,
     actor_user_id: Option<Uuid>,
@@ -1600,9 +1561,6 @@ pub async fn publish_lead_portal_request_changed(
     .await;
 }
 
-/// A task event of a task behind a portal request (the concierge task of a
-/// patient's service request, the task of a lead's package request) changes
-/// whether that request is open.
 async fn publish_portal_request_changed_for_task(
     state: &AppState,
     actor_user_id: Option<Uuid>,

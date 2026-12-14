@@ -79,7 +79,6 @@ describe("portalCredentialsMessage", () => {
     expect(message).toContain("Здравствуйте, Olena!");
     expect(message).toContain("Логин: olena@example.com");
     expect(message).toContain("Пароль: Kq7-mP2x");
-    // The lead keeps the issued password: nothing about a one-time password or a change.
     expect(message).not.toContain("Одноразов");
     expect(message).not.toContain("первого входа");
     expect(message).toContain("https://app.example/login");
@@ -94,7 +93,6 @@ describe("portalCredentialsMessage", () => {
     expect(portalCredentialsMessage({ ...base, language: "ru", audience: "parent" })).toContain("для вашего ребёнка");
     expect(portalCredentialsMessage({ ...base, language: "uk", audience: "parent" })).toContain("для вашої дитини");
     expect(portalCredentialsMessage({ ...base, language: "en", audience: "parent" })).toContain("your child's request");
-    // The patient's own login reads as before.
     expect(portalCredentialsMessage({ ...base, language: "de" })).toContain("Ihre persönlichen Daten");
     expect(portalCredentialsMessage({ ...base, language: "de", audience: "patient" })).toContain("Ihre persönlichen Daten");
   });
@@ -186,7 +184,6 @@ describe("loginEmailErrorMessage", () => {
 });
 
 describe("leadPortalMinor", () => {
-  // 22.10.2026 23:30 UTC is already 23.10.2026 in Berlin.
   const today = new Date("2026-10-22T23:30:00Z");
 
   it("takes the portal intake when it loaded", () => {
@@ -197,7 +194,6 @@ describe("leadPortalMinor", () => {
   it("falls back to the date of birth on the Berlin date when the intake did not load", () => {
     expect(leadPortalMinor(null, "2015-06-01", today)).toBe(true);
     expect(leadPortalMinor(undefined, "2015-06-01", today)).toBe(true);
-    // Turns 18 on 23.10.2026 (Berlin): an adult already, a minor the day before.
     expect(leadPortalMinor(null, "2008-10-23", today)).toBe(null);
     expect(leadPortalMinor(null, "2008-10-24", today)).toBe(true);
     expect(leadPortalMinor(null, "1980-01-01", today)).toBe(null);

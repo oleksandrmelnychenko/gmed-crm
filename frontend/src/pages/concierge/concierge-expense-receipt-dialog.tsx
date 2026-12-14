@@ -165,7 +165,6 @@ function todayInputValue() {
   return appDateKey();
 }
 
-/** "1.234,56 €" in every UI language (owner money format). */
 function formatMoney(value: string, currency: string) {
   const amount = Number(value);
   if (!Number.isFinite(amount)) return `${value} ${currency}`;
@@ -241,7 +240,6 @@ export function ConciergeExpenseReceiptDialog({
   const [vendor, setVendor] = useState("");
   const [vendorMode, setVendorMode] = useState<"suggestion" | "manual">("suggestion");
   const [expenseDate, setExpenseDate] = useState(todayInputValue);
-  // A typed future date is refused at the field, never replaced by today (QA T7-02).
   const [expenseDateRefused, setExpenseDateRefused] = useState(false);
   const [netInput, setNetInput] = useState("");
   const [grossInput, setGrossInput] = useState("");
@@ -352,7 +350,6 @@ export function ConciergeExpenseReceiptDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    // The field says why it did not take the typed date.
     if (expenseDateRefused) {
       setFormError("");
       return;
@@ -394,7 +391,7 @@ export function ConciergeExpenseReceiptDialog({
       setDocumentMissing(false);
       onOpenChange(false);
     } catch {
-      // Parent owns the API error. Keep every value and request_id for a safe retry.
+      void 0;
     }
   }
 

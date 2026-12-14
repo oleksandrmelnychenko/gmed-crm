@@ -1,7 +1,3 @@
-//! Integration tests for e-mailing a lead's sign-in data through eusend
-//! (owner decision 2026-10-05). A local stand-in for the eusend API records
-//! what would have been sent. Synthetic data only.
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -73,8 +69,6 @@ async fn json_request(
     )
 }
 
-/// What the stand-in eusend API received, the idempotency keys it knows and
-/// the delivery status it reports per message id.
 #[derive(Clone, Default)]
 struct FakeMailApi {
     received: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
@@ -176,7 +170,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         .as_str()
         .unwrap()
         .to_string();
-    // The wizard stores the language after creation.
     sqlx::query("UPDATE leads SET primary_language = 'ru' WHERE id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -191,7 +184,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(info["lead_language"], "ru");
     assert_eq!(info["sent"], json!([]));
 
-    // Sales creates leads but never handles the password.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -202,7 +194,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A password that is not the login's current one is not sent.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -214,7 +205,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "portal_password_outdated");
 
-    // A login of another lead is not reachable through this lead.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -226,7 +216,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(fake.received.lock().unwrap().is_empty());
 
-    // The lead's language (Russian) is used when the dialog sends none.
     let (status, sent) = json_request(
         &app,
         "POST",
@@ -255,7 +244,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         assert_eq!(message["subject"], "Ваш доступ в портал пациента GMED");
         for part in ["text", "html"] {
             let content = message[part].as_str().unwrap();
-            // The HTML part escapes the password (it may contain & or <).
             let shown = if part == "html" {
                 gmed_server::mail::templates::escape_html(&password)
             } else {
@@ -267,7 +255,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         }
     }
 
-    // A second click with the same password and language sends nothing new.
     let (status, again) = json_request(
         &app,
         "POST",
@@ -280,7 +267,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(again["replayed"], true);
     assert_eq!(again["message_id"], sent["message_id"]);
 
-    // In another language it is a new message.
     let (status, german) = json_request(
         &app,
         "POST",
@@ -315,7 +301,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         listed["portal_account"]["login_emailed_at"].is_string(),
         "{listed}"
     );
-    // Three sends (the first, its repeat, the German one), three audit rows.
     support::wait_until("audit rows", || {
         let pool = pool.clone();
         async move {
@@ -331,7 +316,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     })
     .await;
 
-    // Without the mail settings nothing is sent.
     let (status, body) = json_request(
         &suite.app,
         "POST",
@@ -343,7 +327,6 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["code"], "mail_not_configured");
 
-    // The log names addresses, so it goes with the purged lead.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -422,11 +405,9 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
             .clone()
     };
 
-    // Not checked yet: no status.
     let (_, list) = json_request(&app, "GET", "/api/v1/leads", &manager, None).await;
     assert!(lead_row(&list)["portal_account"]["login_email_delivery"].is_null());
 
-    // The receiving server asks to try later: shown, checked again later.
     fake.statuses.lock().unwrap().insert(
         message_id.clone(),
         json!({ "id": message_id, "status": "deferred", "smtp_code": "451" }),
@@ -436,14 +417,11 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
     let (_, info) = json_request(&app, "GET", &path, &manager, None).await;
     assert_eq!(info["sent"][0]["delivery_status"], "deferred", "{info}");
     assert!(info["sent"][0]["delivery_updated_at"].is_string());
-    // Checked a moment ago: not asked again in the same minute.
     assert_eq!(
         gmed_server::mail::delivery::sync_due(&state).await.checked,
         0
     );
 
-    // `sent` (the receiving server took it) is checked again for a day; a
-    // `sent` unchanged for a day is final (DEV audit 2026-10-23).
     fake.statuses.lock().unwrap().insert(
         message_id.clone(),
         json!({ "id": message_id, "status": "sent", "smtp_code": "250" }),
@@ -479,14 +457,12 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
         1
     );
     assert!(settled(pool.clone()).await);
-    // (The fixture goes on with a late bounce: reopen the check.)
     sqlx::query("UPDATE portal_login_emails SET delivery_final = false WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
         .await
         .unwrap();
 
-    // Then the address bounces for good.
     fake.statuses.lock().unwrap().insert(
         message_id.clone(),
         json!({ "id": message_id, "status": "bounced", "smtp_code": "550" }),
@@ -514,7 +490,6 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
     .unwrap();
     assert!(final_);
     assert_eq!(smtp_code.as_deref(), Some("550"));
-    // The manager who sent it is told once, without the address.
     let notices: Vec<(Uuid, Option<String>, Option<Value>)> = sqlx::query_as(
         "SELECT user_id, body, params FROM user_notifications
          WHERE kind = 'login_email_undelivered' AND entity_type = 'lead' AND entity_id = $1",
@@ -538,7 +513,6 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
         "{notices:?}"
     );
 
-    // A settled message is never asked about again.
     sqlx::query("UPDATE portal_login_emails SET delivery_checked_at = NULL WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -551,7 +525,6 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
     );
     assert_eq!(fake.status_requests.lock().unwrap().len(), asked);
 
-    // The bounce is audited (without the address).
     support::wait_until("undelivered audit row", || {
         let pool = pool.clone();
         async move {
@@ -567,7 +540,6 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
     })
     .await;
 
-    // A message the provider does not know is settled as unknown.
     let (status, again) = json_request(
         &app,
         "POST",
@@ -586,9 +558,6 @@ async fn the_delivery_status_is_read_back_from_the_provider_and_shown_with_the_l
     assert_eq!(info["sent"][0]["delivery_status"], "unknown", "{info}");
     assert_eq!(info["sent"][1]["delivery_status"], "bounced", "{info}");
 
-    // Every message records the provider it went through; a message of an
-    // earlier provider is never sent to the current one's status endpoint
-    // (migration 20261116150005).
     let providers: Vec<String> = sqlx::query_scalar(
         "SELECT provider FROM portal_login_emails WHERE lead_id = $1 ORDER BY created_at",
     )
@@ -634,7 +603,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
         SocketAddr::from(([127, 0, 0, 1], 41001)),
     )));
 
-    // Only the roles of the API connections page.
     let (status, _) = json_request(&app, "GET", "/api/v1/mail/connection", &manager, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -645,7 +613,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
     assert_eq!(info["sender"], "env@gmed-health.test");
     assert_eq!(info["key_hint"], "…0000");
 
-    // Without a saved key the key is required; a wrong key shape is refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -694,7 +661,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
         "the key is stored encrypted"
     );
 
-    // The test letter goes out with the saved key, to the signed-in user.
     let (status, sent) = json_request(
         &app,
         "POST",
@@ -714,7 +680,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
         assert_eq!(message["subject"], "GMED: тестовое письмо");
     }
 
-    // Changing only the sender keeps the saved key.
     let (status, info) = json_request(
         &app,
         "POST",
@@ -743,7 +708,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
         assert_eq!(message["to"], "someone@example.com");
     }
 
-    // Disconnecting switches e-mail off, also over the key in the environment.
     let (status, info) = json_request(
         &app,
         "POST",
@@ -768,7 +732,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
     assert_eq!(info["reason_code"], "mail_disconnected");
     assert_eq!(info["sender"], Value::Null);
 
-    // A key of the earlier provider is refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -780,8 +743,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["code"], "mail_api_key_invalid");
 
-    // The state the provider change left behind (migration 20261116150005):
-    // switched off without a key, sender and reply-to kept for the form.
     sqlx::query(
         "UPDATE mail_provider_connection
          SET enabled = false, sender = 'zugang@gmed-health.test',
@@ -826,10 +787,6 @@ async fn the_api_connections_page_saves_the_key_encrypted_over_the_environment()
     assert_eq!(info["key_hint"], "…CD34");
 }
 
-/// The provider took the first message but its answer was lost, so that try is on
-/// record as failed. The repeat click is a replay of the accepted message: it
-/// is logged as sent then, so staff see it went out and its delivery is
-/// followed. A replay of a message already on record stays a single row.
 #[tokio::test]
 async fn a_replay_of_a_message_logged_as_failed_is_logged_as_sent() {
     let Some(suite) = support::suite_context(TEST_SECRET).await else {
@@ -872,7 +829,6 @@ async fn a_replay_of_a_message_logged_as_failed_is_logged_as_sent() {
     let path = format!("/api/v1/leads/{lead_id}/portal-login-email");
     let (status, first) = json_request(&app, "POST", &path, &manager, Some(send.clone())).await;
     assert_eq!(status, StatusCode::OK, "{first}");
-    // As if the answer of that first try had been lost.
     sqlx::query(
         r#"UPDATE portal_login_emails
            SET status = 'failed', provider_message_id = NULL, error_code = 'mail_request'
@@ -907,10 +863,6 @@ async fn a_replay_of_a_message_logged_as_failed_is_logged_as_sent() {
     assert_eq!(rows.len(), 2, "{rows:?}");
 }
 
-/// The reminder to the lead three days before the 14-day deletion (owner
-/// decision 2026-10-24): once, in the lead's language, to the own login; for
-/// a minor to the parent with access in the parent's language; never for a
-/// lead the sweep would not delete; a bounce is told to the lead's staff.
 #[tokio::test]
 async fn the_lead_is_reminded_once_before_the_deletion() {
     let Some(suite) = support::suite_context(TEST_SECRET).await else {
@@ -969,7 +921,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
         .execute(pool)
         .await
         .unwrap();
-    // The minor's request: the mother has access and chose English.
     let contact_id = Uuid::new_v4();
     let parent_email = format!("mother.{tag}@example.com");
     sqlx::query(
@@ -1008,9 +959,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
     .await
     .unwrap();
     assert_eq!(report.reminded, 2, "{report:?}");
-    // The date in the e-mail is the day the sweep really deletes: created 12
-    // days ago, the lead was warned by this sweep, so three days after the
-    // warning — the same day the staff notice names (QA 2026-10-24, D-2).
     let day = gmed_server::app_time::date_of(
         sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
             "SELECT GREATEST(created_at + interval '14 days',
@@ -1047,7 +995,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
         "{text}"
     );
     assert!(text.contains("Olha Remindertest"), "{text}");
-    // The minor gets nothing; the mother gets it in English.
     assert!(to(&minor_email).is_empty(), "{sent:?}");
     let parent_mail = to(&parent_email);
     assert_eq!(parent_mail.len(), 1, "{sent:?}");
@@ -1058,7 +1005,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
             .unwrap()
             .contains("for your child")
     );
-    // Nothing for the signed request.
     let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
         "SELECT lead_id, audience, language, status FROM lead_retention_reminder_emails
          WHERE lead_id = ANY($1) ORDER BY audience",
@@ -1083,7 +1029,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
     .unwrap();
     assert_eq!(marked, 2);
 
-    // A second sweep sends nothing again.
     let before = fake.received.lock().unwrap().len();
     let again = gmed_server::routes::leads::purge_unqualified_leads(
         &state,
@@ -1096,7 +1041,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
     assert_eq!(again.reminded, 0);
     assert_eq!(fake.received.lock().unwrap().len(), before);
 
-    // The lead's reminder bounces: the lead's staff are told once.
     let message_id: String = sqlx::query_scalar(
         "SELECT provider_message_id FROM lead_retention_reminder_emails WHERE lead_id = $1",
     )
@@ -1132,8 +1076,6 @@ async fn the_lead_is_reminded_once_before_the_deletion() {
     assert!(told.contains(&manager_id), "{told:?}");
 }
 
-/// A parent's sign-in e-mail uses the parent's own language when known (the
-/// portal language the parent chose), else the child's request language.
 #[tokio::test]
 async fn a_parent_s_login_e_mail_defaults_to_the_parent_s_language() {
     let Some(suite) = support::suite_context(TEST_SECRET).await else {
@@ -1195,12 +1137,9 @@ async fn a_parent_s_login_e_mail_defaults_to_the_parent_s_language() {
     let path = format!("/api/v1/leads/{lead_id}/portal-login-email");
     let parent_path = format!("{path}?user_id={parent_id}");
 
-    // Nothing known about the parent: the request's language. A Ukrainian
-    // one stored before reads as none, so German (owner 2026-12-09, QA T9-15).
     let (_, info) = json_request(&app, "GET", &parent_path, &manager, None).await;
     assert_eq!(info["default_language"], "de", "{info}");
     assert_eq!(info["lead_language"], "de", "{info}");
-    // A Ukrainian portal language of the parent is none either.
     sqlx::query("UPDATE users SET preferred_language = 'uk' WHERE id = $1")
         .bind(parent_id)
         .execute(pool)
@@ -1209,7 +1148,6 @@ async fn a_parent_s_login_e_mail_defaults_to_the_parent_s_language() {
     let (_, info) = json_request(&app, "GET", &parent_path, &manager, None).await;
     assert_eq!(info["default_language"], "de", "{info}");
 
-    // The parent chose Russian for the portal: that is the default now.
     sqlx::query("UPDATE users SET preferred_language = 'ru' WHERE id = $1")
         .bind(parent_id)
         .execute(pool)
@@ -1218,14 +1156,12 @@ async fn a_parent_s_login_e_mail_defaults_to_the_parent_s_language() {
     let (_, info) = json_request(&app, "GET", &parent_path, &manager, None).await;
     assert_eq!(info["default_language"], "ru", "{info}");
     assert_eq!(info["lead_language"], "de", "{info}");
-    // Without the login, or for a login that is not a parent's: the request's.
     let (_, info) = json_request(&app, "GET", &path, &manager, None).await;
     assert_eq!(info["default_language"], "de", "{info}");
     let other_path = format!("{path}?user_id={manager_id}");
     let (_, info) = json_request(&app, "GET", &other_path, &manager, None).await;
     assert_eq!(info["default_language"], "de", "{info}");
 
-    // A send without a language goes out in the parent's.
     let (status, sent) = json_request(
         &app,
         "POST",

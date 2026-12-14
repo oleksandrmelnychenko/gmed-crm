@@ -4,10 +4,6 @@ import { getAccessToken } from "@/lib/api";
 
 const ACCESS_TOKEN_KEY = "gmed_access_token";
 const STORAGE_PREFIX = "gmed:secure";
-/**
- * Per-user view preferences (list filters, table columns and sort): no free
- * text, kept across sign-out so the next sign-in finds them (owner 2026-12-13).
- */
 const PREFERENCE_PREFIX = "gmed:prefs";
 
 type Wrapper<T> = {
@@ -68,11 +64,10 @@ function writeSnapshot<T>(storageKey: string, schemaVersion: number, value: T) {
       JSON.stringify({ v: schemaVersion, d: value } satisfies Wrapper<T>),
     );
   } catch {
-    // quota exceeded or storage disabled — silent
+    void 0;
   }
 }
 
-/** Reads the signed-in user's view preference for `scopeKey`, or null. */
 export function readUserPreference<T>(
   scopeKey: string,
   schemaVersion: number,
@@ -85,7 +80,6 @@ export function readUserPreference<T>(
   );
 }
 
-/** Stores a view preference for `scopeKey` under the signed-in user; null removes it. */
 export function writeUserPreference<T>(scopeKey: string, schemaVersion: number, value: T | null) {
   const storageKey = buildKey(scopeKey, currentUserScope(), schemaVersion, PREFERENCE_PREFIX);
   if (value === null) {
@@ -93,7 +87,7 @@ export function writeUserPreference<T>(scopeKey: string, schemaVersion: number, 
     try {
       window.localStorage.removeItem(storageKey);
     } catch {
-      // storage disabled — silent
+      void 0;
     }
     return;
   }
@@ -101,33 +95,12 @@ export function writeUserPreference<T>(scopeKey: string, schemaVersion: number, 
 }
 
 export type SecurePersistedOptions<T> = {
-  /** Bump when the shape changes; old data is dropped. */
   schemaVersion: number;
-  /**
-   * Hook to redact sensitive fields before persisting.
-   * Return the stripped value (e.g. drop free-text search/email).
-   */
   redact?: (value: T) => T;
-  /** Type-guard to validate shape of stored data on read. */
   validate?: (value: unknown) => value is T;
-  /**
-   * A view preference without free text (list filters): stored under
-   * `gmed:prefs`, which sign-out keeps.
-   */
   keepOnSignOut?: boolean;
 };
 
-/**
- * Per-user, schema-versioned localStorage state.
- *
- * - Key is namespaced with the current authenticated user id (decoded from
- *   the access token), so switching accounts on the same machine never
- *   surfaces another user's filters.
- * - Schema-versioned wrapper drops mismatched payloads on read.
- * - Optional `redact` strips sensitive fields before write (e.g. free-text
- *   search that may contain PII).
- * - Stored data is best-effort cache — never trust it as authoritative.
- */
 export function useSecurePersistedState<T>(
   scopeKey: string,
   initial: T,
@@ -151,7 +124,6 @@ export function useSecurePersistedState<T>(
     writeSnapshot(storageKey, schemaVersion, valueToPersist);
   }, [state, storageKey, schemaVersion, redact]);
 
-  // Re-hydrate when the user changes (e.g. logout + login on same tab).
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handler = (event: StorageEvent) => {
@@ -174,7 +146,6 @@ export function useSecurePersistedState<T>(
   return [state, update];
 }
 
-/** Wipe every securely persisted entry — call on explicit logout. View preferences (`gmed:prefs`) stay. */
 export function clearSecurePersistedState() {
   if (typeof window === "undefined") return;
   const keysToRemove: string[] = [];

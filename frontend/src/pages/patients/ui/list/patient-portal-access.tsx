@@ -54,11 +54,6 @@ function subscriptionPeriod(subscription: PatientSubscriptionSummary, de: boolea
   return status;
 }
 
-/**
- * Expanded row of the patients table: the patient's portal login and account
- * type (owner request 2026-10-05: the login row of the leads table, without
- * the GwG sheet, plus the subscription chosen in an order).
- */
 export function PatientPortalAccessDetail({
   patient,
   lang,
@@ -77,11 +72,8 @@ export function PatientPortalAccessDetail({
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [issued, setIssued] = useState<PatientPortalAccessIssued | null>(null);
-  // The password answers the client's «Passwort vergessen?»: it goes out by e-mail at once.
   const [issuedOnRequest, setIssuedOnRequest] = useState(false);
   const [emailNotice, setEmailNotice] = useState("");
-  // `busy` reaches the button a render later: a double click would issue two
-  // passwords, invalidating the first one before it is emailed or copied.
   const issuingRef = useRef(false);
 
   const loginEmail = account?.email ?? patient.email ?? null;
@@ -216,7 +208,6 @@ export function PatientPortalAccessDetail({
         </DialogContent>
       </Dialog>
 
-
       <PortalCredentialsDialog
         credentials={
           issued?.one_time_password
@@ -232,8 +223,6 @@ export function PatientPortalAccessDetail({
         }
         created={issued?.created ?? false}
         lang={lang}
-        // The dialog may have e-mailed the access: the row reloads to show it
-        // (QA T6-22: «ещё не отправлялся» stayed until the list was reloaded).
         onClose={() => {
           setIssued(null);
           setIssuedOnRequest(false);

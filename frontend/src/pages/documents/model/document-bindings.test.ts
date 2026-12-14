@@ -67,10 +67,8 @@ describe("template defaults from the patient's relations (QA 2026-10-12 B3-06, B
   it("lets an order's payer replace an untouched default payer", () => {
     const prefilled = { ...defaultPayerBindings(relations), order_sequence: "1" };
     expect(payerBindingsForOrder(prefilled, "order-1", relations)).toEqual({ order_sequence: "1" });
-    // A name the user typed stays.
     const typed = { ...prefilled, payer_name: "Viktor Zahler" };
     expect(payerBindingsForOrder(typed, "order-1", relations)).toMatchObject({ payer_name: "Viktor Zahler" });
-    // Without an order the default payer is back.
     expect(payerBindingsForOrder({ order_sequence: "1" }, "", relations)).toMatchObject({
       payer_name: "Beispiel GmbH",
     });
@@ -112,7 +110,6 @@ describe("child consent forms only for a minor (QA 2026-10-12 B2-05)", () => {
     for (const template of ["consent_data_release_child", "consent_data_release_single"]) {
       expect(isTemplateForPatientAge(template, "1988-05-12", "2026-10-12")).toBe(false);
       expect(isTemplateForPatientAge(template, "2016-05-01", "2026-10-12")).toBe(true);
-      // Without a birth date nothing is hidden; the server checks.
       expect(isTemplateForPatientAge(template, null, "2026-10-12")).toBe(true);
     }
     expect(isTemplateForPatientAge("privacy_consents", "1988-05-12", "2026-10-12")).toBe(true);
@@ -402,12 +399,10 @@ describe("document template binding payloads", () => {
       assetOriginEvidence: JSON.stringify(evidence),
     }) as { aml_enhanced_due_diligence: Record<string, unknown> };
     expect(payload.aml_enhanced_due_diligence.assetOriginEvidence).toEqual(evidence);
-    // Nothing attached: the key is left out.
     expect(
       buildBindingsPayload("enhanced_due_diligence", { riskTier: "pep", assetOriginEvidence: "" }),
     ).toEqual({ aml_enhanced_due_diligence: expect.not.objectContaining({ assetOriginEvidence: expect.anything() }) });
 
-    // The server adds the upload date; a new version starts from the same files.
     const hydrated = hydrateDocumentBindings(
       "enhanced_due_diligence",
       {
@@ -426,7 +421,6 @@ describe("document template binding payloads", () => {
   });
 
   it("ticks the internal risk analysis only for a check the rule requires", () => {
-    // Nothing is pre-ticked before the risk tier is chosen (QA 2026-10-11).
     expect(enhancedDueDiligenceBindingDefaults()).toMatchObject({
       internalRiskAnalysis: "false",
       individualReview: "false",
@@ -507,7 +501,6 @@ describe("document template binding payloads", () => {
     expect(
       formatDocumentGenerationError(new Error("Order context is required for this document"), "de"),
     ).toBe("Wählen Sie einen Auftrag für dieses Dokument aus.");
-    // The cost estimate and AML messages keep their own wording.
     expect(
       formatDocumentGenerationError(
         new Error("Select medical work types before creating the preliminary cost calculation"),
@@ -517,7 +510,6 @@ describe("document template binding payloads", () => {
     expect(
       formatDocumentGenerationError(new Error("Enhanced due diligence data is required"), "de"),
     ).toContain("AML-Prüfung");
-    // Unknown refusals get a localized lead-in; localized client errors stay.
     expect(formatDocumentGenerationError(new Error("Something new"), "ru")).toBe(
       "Не удалось создать документ. (Something new)",
     );
@@ -555,8 +547,6 @@ describe("document template binding payloads", () => {
     expect(isFixedLegalDocumentTemplate("privacy_information")).toBe(true);
     expect(isFixedLegalDocumentTemplate("privacy_consents")).toBe(true);
     expect(isFixedLegalDocumentTemplate("enhanced_due_diligence")).toBe(true);
-    // The payer's signature package (phase 3b).
-    // With the lead's patient form, filled by the server from the sent request.
     for (const templateId of ["payer_self_disclosure", "patient_payer_statement", "payer_cost_estimate", "lead_self_disclosure"]) {
       expect(isFixedLegalDocumentTemplate(templateId)).toBe(true);
       expect(isDesignedAgencyDocumentTemplate(templateId)).toBe(true);

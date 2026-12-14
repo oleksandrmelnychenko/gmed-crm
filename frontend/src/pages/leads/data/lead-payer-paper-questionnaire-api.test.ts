@@ -37,7 +37,6 @@ describe("staff's client of the payer questionnaire (owner 2026-10-30)", () => {
       ["/leads/lead-1/payer-questionnaire/submit", "POST"],
     ]);
     expect(JSON.parse(String(api.calls[3].init?.body))).toEqual({ declared_correct: true });
-    // The code step and the payer's own withdrawal do not exist for staff.
     await expect(client.verifyCode("123456")).rejects.toBeInstanceOf(PayerLinkError);
   });
 

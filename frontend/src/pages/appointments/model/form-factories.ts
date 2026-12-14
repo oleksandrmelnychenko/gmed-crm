@@ -88,11 +88,6 @@ export function blankAppointmentFormForCurrentUser(
   };
 }
 
-/**
- * Where a new appointment is started from: the calendar opened for a patient
- * (`?patient=`) or from an order workspace (`?order=&patient=`), optionally
- * preselecting type (`?type=non_medical`) and slot (`?date=&time=`).
- */
 export type AppointmentCreateContext = {
   patientId?: string | null;
   orderId?: string | null;
@@ -137,21 +132,11 @@ export function appointmentCreateContextFromSearch(
   };
 }
 
-/**
- * The order workspace a calendar opened from an order returns to
- * (`?return_to=`). Only a path inside the console counts.
- */
 export function appointmentReturnPath(searchParams: URLSearchParams): string {
   const path = searchParams.get("return_to")?.trim() ?? "";
   return path.startsWith("/") && !/^\/[/\\]/.test(path) ? path : "";
 }
 
-/**
- * The form for the next appointment of an order after one was saved: the
- * doctor, place and day stay, what belongs to the saved visit is cleared. The
- * interpreter is cleared too: booking one notifies them, and interpreters are
- * sorted onto the plan once it is agreed.
- */
 export function nextAppointmentForm(
   form: AppointmentFormState,
 ): AppointmentFormState {
@@ -176,11 +161,6 @@ export function nextAppointmentForm(
   };
 }
 
-/**
- * Preselects the patient and order of the calling context. An order is only
- * taken over together with its patient: the order select lists the orders of
- * the chosen patient, and an appointment always belongs to a patient.
- */
 export function applyAppointmentCreateContext(
   form: AppointmentFormState,
   context: AppointmentCreateContext,
@@ -338,11 +318,6 @@ export function restoreEditAppointmentRecurrenceFields(
   };
 }
 
-/**
- * The slot a follow-up visit is derived from. A follow-up is a visit of one
- * day: after a visit that ran over several days it takes the start time and
- * the usual length, not the end of the last day.
- */
 export function followUpSourceSlot(
   detail: Pick<AppointmentDetail, "date" | "end_date" | "time_start" | "time_end">,
 ): { date: string; timeStart: string | null; timeEnd: string | null } {
@@ -469,11 +444,6 @@ export function blankExternalHandoffForm(
   };
 }
 
-/**
- * The default recipient of follow-up reminders: the patient's manager, else
- * the appointment owner, else another assignee, each only if the server
- * accepts a reminder about this appointment for them.
- */
 export function resolveFollowUpDefaultAssignee(
   detail: AppointmentDetail,
   assignments: PatientAssignment[],

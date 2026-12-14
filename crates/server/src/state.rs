@@ -27,31 +27,20 @@ pub struct AppState {
     pub audit_sender: AuditSender,
     pub medication_ai: Arc<MedicationAiProvider>,
     pub machine_translation: Arc<MachineTranslator>,
-    /// Mailer from the `GMED_MAIL_*` environment. Senders use
-    /// [`crate::mail::connection::current_mailer`], which prefers the
-    /// connection saved on the API connections page.
     pub mailer: Arc<Mailer>,
-    /// The environment mail settings (API URL and console URL also apply to a
-    /// connection saved in the database).
     pub mail_config: Arc<MailConfig>,
     pub mail_connection_cache: Arc<crate::mail::connection::Cache>,
     pub document_signatures: Option<Arc<crate::document_signatures::provider::Provider>>,
     pub document_signature_cache: Arc<crate::document_signatures::connection::Cache>,
-    /// Mollie API base ([`crate::payments::mollie_client::MOLLIE_DEFAULT_API_URL`]
-    /// unless `GMED_MOLLIE_API_URL` overrides it, tests only).
     pub mollie_api_url: Arc<String>,
     pub mollie_connection_cache: Arc<crate::payments::mollie_connection::Cache>,
     pub cors_origin: Arc<String>,
     pub dev_demo_onboarding: bool,
     pub keyed_locks: Arc<KeyedAsyncLocks>,
-    /// Video calls; `None` while the `GMED_LIVEKIT_*` values are not set.
     pub video: Option<Arc<crate::video::VideoService>>,
 }
 
 impl AppState {
-    /// Test/legacy constructor — installs a single deterministic key and a
-    /// no-op audit sender. Tests that do not exercise the audit pipeline
-    /// continue to work without any changes.
     pub fn new(db: DbPool, jwt_secret: impl Into<String>, settings: SettingsCache) -> Self {
         let registry =
             KeyRegistry::from_pairs(vec![("test".to_string(), [0u8; 32])], "test".to_string())
@@ -106,8 +95,6 @@ impl AppState {
         self
     }
 
-    /// Install a live audit sender on an otherwise-constructed state.
-    /// `main` calls this once after [`crate::audit::spawn_writer`].
     pub fn with_audit_sender(mut self, sender: AuditSender) -> Self {
         self.audit_sender = sender;
         self
@@ -129,7 +116,6 @@ impl AppState {
         self
     }
 
-    /// Points the Mollie client elsewhere (a fake API in tests).
     pub fn with_mollie_api_url(mut self, api_url: Option<String>) -> Self {
         if let Some(api_url) = api_url.filter(|value| !value.trim().is_empty()) {
             self.mollie_api_url = Arc::new(api_url);
@@ -141,7 +127,6 @@ impl AppState {
         self.jwt_secret.expose_secret()
     }
 
-    /// The flag alone cannot enable test onboarding on a production origin.
     pub fn with_dev_demo_onboarding(mut self, enabled: bool) -> Self {
         self.dev_demo_onboarding = enabled
             && self.mail_config.console_url.as_deref()
@@ -157,29 +142,17 @@ impl AppState {
         self
     }
 
-    /// Turns video calls on with a LiveKit server; `None` keeps them off.
     pub fn with_video(mut self, config: Option<VideoConfig>) -> Self {
         self.video = config.map(|config| Arc::new(crate::video::VideoService::new(config)));
         self
     }
 }
 
-/// Bounds the number of long-lived WebSocket transports owned by one account.
-///
-/// Both chat and general realtime sockets share this registry so opening one
-/// transport reduces the remaining allowance for the other. The permit is
-/// RAII-backed and releases its slot even when a handler exits through an
-/// authentication, expiry, lag, or network-error path.
 #[derive(Debug, Default)]
 pub struct WebSocketConnectionRegistry {
     state: Mutex<WebSocketConnectionCounts>,
 }
 
-// Every open workspace tab owns one general realtime socket, while an active
-// chat tab owns a second chat-specific socket. Four connections made normal
-// multi-tab use exhaust the quota and caused both transports to enter a
-// reconnect loop. Keep the global bound below, but allow up to eight fully
-// active chat tabs for one authenticated account.
 pub const MAX_WEBSOCKET_CONNECTIONS_PER_USER: usize = 16;
 pub const MAX_WEBSOCKET_CONNECTIONS_GLOBAL: usize = 512;
 pub const MAX_WEBSOCKET_HANDSHAKES_PER_IP: usize = 8;
@@ -194,19 +167,10 @@ struct WebSocketConnectionCounts {
 }
 
 impl WebSocketConnectionRegistry {
-    /// Reserve one process-wide slot as soon as a WebSocket transport has
-    /// upgraded, before it starts waiting for the first authentication frame.
-    /// The returned permit can be bound to a user after authentication without
-    /// incrementing the global count a second time.
     pub fn try_acquire_handshake(self: &Arc<Self>) -> Option<WebSocketConnectionPermit> {
         self.try_acquire_handshake_inner(None, false)
     }
 
-    /// Like [`try_acquire_handshake`], while also bounding unauthenticated
-    /// handshakes globally ([`MAX_WEBSOCKET_HANDSHAKES_GLOBAL`]) and per source
-    /// IP ([`MAX_WEBSOCKET_HANDSHAKES_PER_IP`]) so pre-auth flooders cannot
-    /// exhaust the authenticated socket pool. The handshake slot is released as
-    /// soon as [`WebSocketConnectionPermit::try_bind_user`] succeeds.
     pub fn try_acquire_handshake_for_ip(
         self: &Arc<Self>,
         client_ip: Option<std::net::IpAddr>,
@@ -297,9 +261,6 @@ pub struct WebSocketConnectionPermit {
 }
 
 impl WebSocketConnectionPermit {
-    /// Promote an already-counted handshake slot to an authenticated user.
-    /// Failure leaves the permit unbound so dropping it still releases the
-    /// process-wide slot.
     pub fn try_bind_user(&mut self, user_id: uuid::Uuid) -> bool {
         if self.user_id.is_some() {
             return false;
@@ -374,19 +335,11 @@ impl Drop for WebSocketConnectionPermit {
     }
 }
 
-/// Per-key async serialization locks stored in memory on [`AppState`].
-///
-/// Used to serialize long-running workflows (PDF/DOCX generation, non-medical
-/// artifact bootstrap) per entity without holding a PostgreSQL transaction or
-/// pool connection `idle in transaction` across LibreOffice, rendering, disk
-/// I/O, or nested `&state.db` pool queries.
 #[derive(Debug, Default)]
 pub struct KeyedAsyncLocks {
     locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
 }
 
-/// RAII guard for a [`KeyedAsyncLocks`] entry. Dropping it releases the mutex
-/// immediately, even on cancellation or panic.
 pub struct KeyedAsyncLockGuard {
     _guard: tokio::sync::OwnedMutexGuard<()>,
 }
@@ -539,7 +492,6 @@ mod tests {
             acquired_clone.store(true, std::sync::atomic::Ordering::SeqCst);
         });
 
-        // Different keys never contend.
         let other = locks.lock("order-intake-pdf:2").await;
         tokio::task::yield_now().await;
         assert!(!acquired.load(std::sync::atomic::Ordering::SeqCst));

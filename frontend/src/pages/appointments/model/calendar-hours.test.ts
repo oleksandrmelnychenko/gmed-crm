@@ -18,7 +18,6 @@ describe("resolveTimeGridHours", () => {
         [
           { id: "night", start: "2027-03-28T01:30", end: "2027-03-28T03:30" },
           { id: "late", start: "2027-03-28T23:00", end: "2027-03-28T23:45" },
-          // Outside the shown week: ignored.
           { id: "other", start: "2027-04-06T00:15", end: "2027-04-06T00:45" },
         ],
         "2027-03-22",
@@ -53,12 +52,10 @@ describe("resolveTimeGridHours for a visit over midnight", () => {
   });
 
   it("counts only the part inside the shown period", () => {
-    // The day view of the first day: the evening only.
     expect(resolveTimeGridHours([overnight], "2027-04-06", "2027-04-07")).toEqual({
       slotMinTime: "06:00:00",
       slotMaxTime: "24:00:00",
     });
-    // The day view of the second day: from midnight; the visit began before the period.
     expect(resolveTimeGridHours([overnight], "2027-04-07", "2027-04-08")).toEqual({
       slotMinTime: "00:00:00",
       slotMaxTime: "22:00:00",

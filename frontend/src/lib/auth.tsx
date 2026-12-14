@@ -40,58 +40,34 @@ export interface User {
   email: string;
   name: string;
   role: string;
-  /** Capability wire names from `GET /me` (see `@/lib/permissions`). */
   capabilities?: string[];
   created_at: string;
   phone?: string | null;
-  /** RU/DE apply to the console; UA/EN come from the lead cabinet. */
   preferred_language?: Lang | "uk" | "en" | null;
-  /// Set after an admin-forced reset or password expiry: only /account/password-required is usable.
   password_change_required?: boolean;
-  /**
-   * Why the change is pending: `initial` — the one-time password of a new
-   * account, `reset` — an administrator reset it, `expired` — too old.
-   */
   password_change_reason?: "initial" | "reset" | "expired" | null;
-  /**
-   * The role must use a second factor (CEO, IT Admin, Patient Manager) and none
-   * is set up yet: the session reaches only the two-factor setup
-   * (`/account/two-factor-required`) until it is enrolled.
-   */
   totp_enrolment_required?: boolean;
-  /** The user is linked to an employee record: "my personnel file" is available. */
   has_personnel_file?: boolean;
-  /**
-   * Patient logins: `lead` while the login reaches only requests (the lead
-   * cabinet: request page, account, legal notice), `patient` otherwise.
-   */
   portal_mode?: "lead" | "patient" | null;
-  /** Requests (leads) this patient login fills in. */
   lead_portal?: { requests: number } | null;
-  /** Active patient records the portal account may explicitly select. */
   patients?: PortalPatient[];
-  /** Sign-out after this many minutes without input (CEO setting; 0 = off). */
   idle_logout_minutes?: number | null;
 }
 
-/** Why the last session ended in this tab (null: never signed out here). */
 export type SignOutReason = "explicit" | "idle" | "expired";
 
 export interface SignOut {
   reason: SignOutReason;
-  /** The account that was signed in; a later sign-in of another account does not get its last page. */
   userId: string | null;
 }
 
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  /** Set when the session ended (logout, idle timeout, expiry) until the next sign-in. */
   signOut?: SignOut | null;
   login: (email: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
   completeTotp: (challengeId: string, code: string) => Promise<User>;
-  /** Re-read /me (after a profile or password change). */
   refreshUser: () => Promise<User | null>;
   checkPending: (pendingId: string) => Promise<PendingLoginStatus>;
 }
@@ -108,13 +84,10 @@ interface AuthTokens {
 interface PendingLoginResponse {
   status: "mfa_pending";
   pending_id: string;
-  /** Redeems the approved sign-in; only this client holds it. */
   poll_secret?: string;
   message?: string;
 }
 
-// Poll secrets of the sign-ins waiting for an administrator, by pending id.
-// Kept in memory only: after a reload the person signs in again.
 const pendingPollSecrets = new Map<string, string>();
 
 function rememberPendingLogin(result: PendingLoginResponse) {
@@ -184,11 +157,6 @@ export function useAuth() {
   return ctx;
 }
 
-/**
- * The signed-in user, or `null` outside an `AuthProvider` (a component
- * rendered on its own, e.g. in an isolated test harness), where `useAuth`
- * would throw.
- */
 export function useOptionalAuthUser() {
   return use(AuthContext)?.user ?? null;
 }
@@ -203,11 +171,6 @@ async function saveTokens(tokens: AuthTokens) {
   clearApiCache();
 }
 
-/**
- * Drops what this tab holds of the signed-in account: cached reads, the
- * portal's patient choice, pending sign-ins, and the document tabs, blob URLs
- * and viewers opened in the session. Shared storage is left alone.
- */
 function clearTabSessionState() {
   markApiSessionEnded(true);
   pendingPollSecrets.clear();
@@ -221,9 +184,7 @@ async function clearTokens() {
   await clearPersistedAuthTokens();
   clearApiCache();
   clearSecurePersistedState();
-  // The next sign-in starts a fresh idle period.
   forgetLastActivity();
-  // Scrub any residual chat/E2E, realtime replay cursor, or portal cache keys on sign-out.
   try {
     for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
       const key = window.localStorage.key(i);
@@ -239,23 +200,21 @@ async function clearTokens() {
       }
     }
   } catch {
-    /* Storage unavailable */
+    void 0;
   }
   try {
     if (typeof indexedDB !== "undefined") {
       indexedDB.deleteDatabase("gmed-chat-e2e-v2");
     }
   } catch {
-    /* IndexedDB unavailable */
+    void 0;
   }
 }
 
-/** The idle limit of a session restored before `/me` has named it again. */
 function restoredSessionIdleLimit() {
   return rememberedIdleLogoutMinutes() ?? resolveIdleLogoutMinutes(import.meta.env.VITE_IDLE_LOGOUT_MINUTES);
 }
 
-/** Ends the session on the server (the access token, else the refresh cookie). */
 async function revokeServerSession(accessToken: string | null) {
   try {
     const response = await fetchWithApiTimeout(buildApiUrl("/auth/logout"), {
@@ -265,8 +224,6 @@ async function revokeServerSession(accessToken: string | null) {
         ? { Authorization: `Bearer ${accessToken}` }
         : undefined,
     });
-    // An expired access token is refused: the refresh cookie still names
-    // the session, so it is ended by that.
     if (!response.ok && usesCookieRefreshTransport()) {
       await fetchWithApiTimeout(buildApiUrl("/auth/logout-session"), {
         method: "POST",
@@ -274,7 +231,7 @@ async function revokeServerSession(accessToken: string | null) {
       });
     }
   } catch {
-    // Ignore network errors on logout and clear local session anyway.
+    void 0;
   }
 }
 
@@ -301,10 +258,6 @@ async function parseError(response: Response) {
   throw new AuthLoginError(message, body?.error);
 }
 
-/**
- * «Passwort vergessen?»: asks the CEO and the patient managers for new access
- * to a client login. The answer is the same for any address.
- */
 export async function requestPortalAccess(email: string): Promise<void> {
   await fetchJson<{ status: string }>("/auth/access-request", {
     method: "POST",
@@ -368,20 +321,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const { user, loading, signOut } = authState;
   const { setLang } = useLang();
-  // A newly signed-in user (a stored session, a sign-in in another tab) lifts
-  // the stop of session-only reads set at a sign-out in this tab. Noted while
-  // rendering (idempotent): the children's effects read before this
-  // provider's own effects would run.
   noteApiSessionUser(user?.id ?? null);
 
-  // The language saved on the profile wins over the browser default once the
-  // account is known; a later manual toggle is kept until the next sign-in.
   const applyPreferredLanguage = useCallback(
     (me: User | null) => {
       const preferred = me?.preferred_language;
-      // Runs after sign-in, not during render: it compares with the stored
-      // language of that moment, and a `lang` dependency would re-run the
-      // session bootstrap on every manual language switch.
       // eslint-disable-next-line gmed/no-bare-ui-text
       if ((preferred === "ru" || preferred === "de") && preferred !== getLang()) {
         setLang(preferred);
@@ -406,8 +350,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let nextUser: User | null = null;
       const storedUserId = getAccessTokenSubject(accessToken);
 
-      // A session left idle past the limit (the browser was closed, the
-      // computer slept) is not restored or refreshed: it ended (F-124).
       if (isStoredSessionIdleExpired(restoredSessionIdleLimit())) {
         await revokeServerSession(accessToken);
         await clearTokens();
@@ -438,7 +380,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!cancelled) {
         applyPreferredLanguage(nextUser);
-        // A stored session that no longer works ended while the tab was closed.
         dispatchAuthState({
           user: nextUser,
           loading: false,
@@ -482,10 +423,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleSessionExpired = () => {
       void clearTokens().catch(() => {
-        // The in-memory native session is already gone; keep the UI logged out.
       });
-      // Only a session that was in use expires; after an explicit sign-out the
-      // reason stays.
       dispatchAuthState((current) => ({
         user: null,
         loading: false,
@@ -552,8 +490,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async function refreshAndReschedule() {
       if (refreshing || cancelled) return;
-      // Waking up past the idle limit: the idle sign-out follows, a refresh
-      // would only extend the ended session.
       if (isStoredSessionIdleExpired(idleLimit)) return;
       refreshing = true;
       const nextAccessToken = await refreshAuthSession();
@@ -601,8 +537,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user]);
 
-  // A sign-out or another account's sign-in in another tab: this tab drops
-  // the shown account's data at once and the shell goes to the sign-in (F-038).
   const currentUserId = user?.id ?? null;
   useEffect(() => {
     if (!currentUserId) return undefined;
@@ -646,8 +580,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return me;
   };
 
-  // Second step of a sign-in: the authenticator code answers the challenge.
-  // An account with admin approval then still waits for an administrator.
   const completeTotp = async (challengeId: string, code: string) => {
     const result = await fetchJson<AuthTokens | PendingLoginResponse>("/auth/totp", {
       method: "POST",
@@ -670,15 +602,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!accessToken) return null;
     clearApiCache("/me");
     const me = await fetchMe(accessToken);
-    // Ignore a response from an account that signed out while /me was loading.
     if (getAccessTokenSubject(getAccessToken()) !== me.id) return null;
     dispatchAuthState({ user: me });
     return me;
   }, []);
 
-  // A patient login reads `/me` again on focus and every minute: the order
-  // subscription, and in the lead cabinet the conversion of the request into
-  // a patient record, which switches the account to the patient portal (H6).
   useEffect(() => {
     if (user?.role !== "patient"
       || user.password_change_required || user.totp_enrolment_required) return;
@@ -686,7 +614,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const refresh = () => {
       if (pending || document.visibilityState === "hidden") return;
       pending = true;
-      void refreshUser().catch(() => { /* Server authorization remains authoritative. */ })
+      void refreshUser().catch(() => {  })
         .finally(() => { pending = false; });
     };
     window.addEventListener("focus", refresh);
@@ -700,9 +628,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user?.id, user?.role, user?.portal_mode, user?.password_change_required, user?.totp_enrolment_required, refreshUser]);
 
   const checkPending = async (pendingId: string): Promise<PendingLoginStatus> => {
-    // The approved sign-in is redeemed with the secret this client got at
-    // sign-in (sent as a bearer header, never in the URL). Without it — a
-    // reload, another tab — the person signs in again.
     const pollSecret = pendingPollSecrets.get(pendingId);
     if (!pollSecret) return "rejected";
     try {
@@ -717,8 +642,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         credentials: usesCookieRefreshTransport() ? "include" : "same-origin",
         headers: pendingHeaders,
       });
-      // The sign-in endpoints share a tight request budget: a refused poll
-      // is not an answer, the next one asks again.
       if (response.status === 429) return "pending";
       if (response.status === 401) {
         pendingPollSecrets.delete(pendingId);
@@ -761,8 +684,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const endSession = async (reason: SignOutReason) => {
     const signedOutUserId = user?.id ?? null;
     const accessToken = getAccessToken();
-    // The portal and topbar stop polling now: their reads would only answer
-    // 401 while the server revokes the session (QA 2026-11-16 verify-D F3).
     markApiSessionEnded(true);
 
     try {
@@ -776,11 +697,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // Signing out on purpose forgets the page the session was on: the next
-  // person at this browser starts on their own dashboard (QA E-24).
   const logout = () => endSession("explicit");
 
-  // The server setting wins; the build-time value is the fallback for a server without it.
   const idle = useIdleLogout(
     Boolean(user),
     () => void endSession("idle"),

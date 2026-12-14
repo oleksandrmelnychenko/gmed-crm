@@ -65,9 +65,6 @@ pub struct ResourceAccessRequest {
     pub resource_type: ResourceType,
     pub resource_id: Uuid,
     pub capability: AccessCapability,
-    /// Medical sensitivity belongs to the record/content, not to the provider
-    /// organisation type. A medical provider directory entry therefore passes
-    /// `false`; a medical document passes `true`.
     pub is_medical: bool,
 }
 
@@ -100,9 +97,6 @@ impl ResourceAccessDecision {
     }
 }
 
-/// Absolute boundaries are evaluated before database grants. The resolver only
-/// supplies an explicit override; existing role, assignment, and field policy
-/// checks continue to apply when no rule exists.
 pub fn passes_absolute_resource_boundary(role: Role, request: &ResourceAccessRequest) -> bool {
     if role == Role::Ceo {
         return true;
@@ -112,8 +106,6 @@ pub fn passes_absolute_resource_boundary(role: Role, request: &ResourceAccessReq
         return false;
     }
 
-    // IT Admin is strictly a technical administrator (RBAC-03 / TOM): explicit
-    // resource grants may never open patient records or documents to it_admin.
     if role == Role::ItAdmin
         && matches!(
             request.resource_type,
@@ -123,9 +115,6 @@ pub fn passes_absolute_resource_boundary(role: Role, request: &ResourceAccessReq
         return false;
     }
 
-    // Provider directory metadata is not clinical content. Patient fields are
-    // still filtered separately by field_access_policies. Medical documents,
-    // however, remain unavailable to roles without medical-data visibility.
     !(request.resource_type == ResourceType::Document
         && request.is_medical
         && !role.can_see_medical_data())

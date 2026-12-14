@@ -1,48 +1,28 @@
 import type { ConsentFormChoices, ConsentRecipientRelation } from "./lead-request-api";
-import { asLeadCabinetLang } from "./lead-request-text";
+import { asLeadCabinetLang } from "./lead-cabinet-lang-helpers";
 
-/**
- * Texts of the cabinet block where the person chooses the options of the consent form
- * «Einverständniserklärung zur Datenübermittlung» (Anlage 1), 2026-10-12, in the cabinet's four
- * languages. The options follow the printed form; GMED never ticks anything for the person.
- *
- * A parent or guardian of a minor chooses for the child: the child is the data subject, the parent
- * declares and signs (QA 2026-10-12, A2-06), so the texts speak of the child's data.
- */
 export type ConsentFormText = {
   title: string;
   intro: string;
   options: Record<keyof ConsentFormChoices, string>;
   channelsTitle: string;
   channelsRisk: string;
-  /** Marks the three consents the service runs on: read by screen readers next to the `*`. */
   required: string;
-  /** Why the three are needed; shown while one of them is not ticked. */
-  /** The server refused a choice without the three (`consent_core_required`). */
   coreRequired: string;
-  /** At a required box that is not ticked, once the step was to be left with a partial choice (QA 2026-11-10, finding 5). */
   coreMissingBox: string;
-  /** A partial choice is not saved; `OrNone` while nothing was saved before: unticking everything decides later. */
   coreIncomplete: string;
   coreIncompleteOrNone: string;
   save: string;
   saving: string;
-  /** The choice the other parent or guardian saved (QA 2026-10-12, A3-01). */
   savedByOtherAt: (date: string) => string;
   savedByStaffAt: (date: string) => string;
   unsaved: string;
-  /**
-   * One line for the step-4 answer «Auskunft an Dritte» instead of repeating it (owner 2026-10-26, C3):
-   * «Auskunft an Dritte: Nein · ändern».
-   */
   disclosureLabel: string;
   disclosureNo: string;
   disclosureYes: (persons: number) => string;
   disclosureUnanswered: string;
   disclosureChange: string;
-  /** The own login of a minor: only a parent or the guardian chooses (QA 2026-10-12, A3-01). */
   byGuardianOnly: string;
-  /** The named recipients (owner 2026-10-12), shown while "named recipients" is ticked. */
   recipientsTitle: string;
   recipientName: string;
   recipientRelation: string;
@@ -50,15 +30,12 @@ export type ConsentFormText = {
   recipientRelations: Record<ConsentRecipientRelation, string>;
   addRecipient: string;
   removeRecipient: string;
-  /** "Named recipients" ticked, nobody named (`consent_recipients_required`). */
   recipientsRequired: string;
-  /** A recipient incomplete or too long, or more than five (`consent_recipients_invalid`). */
   recipientsInvalid: string;
 };
 
 type ChildTexts = Pick<ConsentFormText, "intro" | "options" | "channelsTitle">;
 
-/** Russian / Ukrainian plural: one, few (2–4), many. */
 function slavicPlural(count: number, one: string, few: string, many: string): string {
   const tens = count % 100;
   const units = count % 10;
@@ -330,7 +307,6 @@ const ruChild: ChildTexts = {
   channelsTitle: "Данные и документы моего ребёнка можно получать или передавать по этим каналам:",
 };
 
-/** The parents' child texts in the words of a guardian (Vormund): the longest phrase first. */
 const GUARDIANSHIP_WORDS: Record<"de" | "en" | "uk" | "ru", readonly (readonly [string, string])[]> = {
   de: [
     ["für Ihr Kind", "für das von Ihnen vertretene Kind"],
@@ -379,11 +355,6 @@ function guardianshipChildTexts(child: ChildTexts, lang: keyof typeof GUARDIANSH
   };
 }
 
-/**
- * The texts in the cabinet language; `forChild` when a parent or guardian chooses for a minor
- * (the child's data, the parent declares); `guardianship` when a guardian (Vormund) does: no
- * "my child", no parent (QA 2026-11-01, R2-E).
- */
 export function consentFormText(lang: string, forChild = false, guardianship = false): ConsentFormText {
   const cabinetLang = asLeadCabinetLang(lang) ?? "ru";
   const [base, child] = (() => {

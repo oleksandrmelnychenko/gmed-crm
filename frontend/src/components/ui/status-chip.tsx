@@ -11,7 +11,6 @@ const CHIP_TONES = {
 
 export type StatusChipTone = keyof typeof CHIP_TONES;
 
-/** Sentence-case status chip, matching the lead retention countdown. */
 export function StatusChip({ tone = "neutral", className, ...props }: ComponentProps<"span"> & { tone?: StatusChipTone }) {
   return <span {...props} className={cn(
     "inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium leading-5 [&>svg]:size-3.5 [&>svg]:shrink-0",

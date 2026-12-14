@@ -1,9 +1,3 @@
-//! `GET /me/email-check?email=…`: whether an address is well-formed and its
-//! domain accepts mail (`crate::email_domain`). Forms ask it when a field is
-//! left and cards ask it for stored addresses, so a domain DNS could not
-//! answer for at save time is checked again later. Any signed-in user may
-//! ask; the answer says nothing about who uses the address.
-
 use axum::{Json, Router, extract::Query, routing::get};
 use serde::Deserialize;
 use serde_json::{Value, json};

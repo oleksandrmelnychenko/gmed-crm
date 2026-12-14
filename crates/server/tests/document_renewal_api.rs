@@ -1,8 +1,3 @@
-//! Renewing expiring documents (QA 2026-11-16 S2-1, S2-2): a Kostenvoranschlag
-//! whose validity is its quote's is renewed through the quote («Продлить срок
-//! до …»), an identical new version is refused, and «Загрузить новый» uploads
-//! the next version of an expired scan.
-
 use crate::support;
 
 use axum::body::Body;
@@ -118,8 +113,6 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// A patient with a signed framework contract, an order and its open quote
-/// valid until `valid_until`.
 async fn seed_order_with_quote(
     pool: &PgPool,
     patient_id: Uuid,
@@ -245,7 +238,6 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
     let first_id = first["id"].as_str().unwrap().to_string();
     assert_eq!(document_valid_until(&pool, &first_id).await, Some(soon));
 
-    // Nothing changed: no identical second version.
     let (status, refused) = generate(Some(&first_id)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "no_changes");
@@ -257,7 +249,6 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
             .unwrap();
     assert_eq!(versions, 0);
 
-    // A past date is refused; the new date goes onto the quote, audited.
     let (status, past) = extend(&first_id, today - chrono::Days::new(1)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{past}");
     assert_eq!(past["error"], "quote_valid_until_past");
@@ -265,7 +256,6 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
     let (status, quote) = extend(&first_id, later).await;
     assert_eq!(status, StatusCode::OK, "{quote}");
     assert_eq!(quote["valid_until"], later.to_string());
-    // The same date again changes nothing (a retry after a failed second step).
     let (status, _) = extend(&first_id, later).await;
     assert_eq!(status, StatusCode::OK);
     let snapshots: i64 = sqlx::query_scalar(
@@ -289,7 +279,6 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
     .unwrap();
     assert_eq!(audited, 1);
 
-    // The estimate's new version takes the quote's new date.
     let (status, second) = generate(Some(&first_id)).await;
     assert_eq!(status, StatusCode::OK, "{second}");
     let second_id = second["id"].as_str().unwrap().to_string();
@@ -299,12 +288,10 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
     let (status, refused) = generate(Some(&second_id)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
 
-    // The superseded version is not extended any more.
     let (status, old) = extend(&first_id, later + chrono::Days::new(1)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{old}");
     assert_eq!(old["error"], "document_not_current");
 
-    // An expired quote is open again with the status it had.
     sqlx::query("UPDATE quotes SET status = 'expired' WHERE id = $1")
         .bind(quote_id)
         .execute(&pool)
@@ -314,8 +301,6 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
     assert_eq!(status, StatusCode::OK, "{reopened}");
     assert_eq!(reopened["status"], "sent");
 
-    // A newer quote of the order: the estimate printed the earlier one, which
-    // is not redated (its new version takes the current quote).
     sqlx::query(
         r#"INSERT INTO quotes (order_id, quote_number, total_net, total_vat, total_gross,
                                status, valid_until, line_items, created_by)
@@ -345,7 +330,6 @@ async fn an_estimate_is_renewed_through_its_quote_and_identical_versions_are_ref
             .unwrap();
     assert_eq!(before, after);
 
-    // Only roles that manage quotes extend one.
     let interpreter = seed_user(&pool, &tag, "interpreter").await;
     let (status, _) = json_request(
         &app,
@@ -403,7 +387,6 @@ async fn an_upload_replaces_an_expired_scan_as_its_next_version() {
     let first_id = first["id"].as_str().unwrap().to_string();
     assert_eq!(document_valid_until(&pool, &first_id).await, Some(expired));
 
-    // Another type is refused: the chain keeps the type.
     let (status, body) = multipart_upload(
         &app,
         &ceo,
@@ -451,7 +434,6 @@ async fn an_upload_replaces_an_expired_scan_as_its_next_version() {
             .unwrap();
     assert_eq!(patient_of_new, Some(patient_id));
 
-    // The expired one leaves the validity filter.
     let (status, attention) = json_request(
         &app,
         "GET",
@@ -463,13 +445,10 @@ async fn an_upload_replaces_an_expired_scan_as_its_next_version() {
     assert_eq!(status, StatusCode::OK, "{attention}");
     assert_eq!(attention.as_array().map(Vec::len), Some(0), "{attention}");
 
-    // The old version is history: it is not replaced a second time.
     let (status, body) =
         multipart_upload(&app, &ceo, &[("replaces_document_id", first_id.clone())]).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // A new version uploaded without a date does not inherit the old one's
-    // from the same (stale) record.
     let (status, third) = multipart_upload(&app, &ceo, &scan_fields()).await;
     assert_eq!(status, StatusCode::OK, "{third}");
     let third_id = third["id"].as_str().unwrap().to_string();
@@ -480,7 +459,6 @@ async fn an_upload_replaces_an_expired_scan_as_its_next_version() {
     let fourth_id = fourth["id"].as_str().unwrap().to_string();
     assert_eq!(document_valid_until(&pool, &fourth_id).await, None);
 
-    // Only CEO and patient managers upload a new version.
     let interpreter = seed_user(&pool, &tag, "interpreter").await;
     let (status, _) = multipart_upload(
         &app,
@@ -507,7 +485,6 @@ async fn pdf_text(app: &axum::Router, bearer: &str, id: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `1234.5` as the documents print it: `1.234,50`.
 fn money_de(value: Decimal) -> String {
     let fixed = format!("{:.2}", gmed_server::money::round_cents(value));
     let (whole, cents) = fixed.split_once('.').unwrap();
@@ -548,10 +525,6 @@ async fn add_service(
     .unwrap()
 }
 
-/// QA 2026-11-19 S1: the new version of an outdated Kostenvoranschlag and
-/// Einzelauftrag re-printed the quote of the old version (V02 954,25 € for an
-/// order of 1.044,69 €, new discount lines missing) and the «Устарел» mark
-/// went away. The new version prints the order of now, through a new quote.
 #[tokio::test]
 async fn a_new_version_of_an_outdated_estimate_prints_the_current_order() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -654,7 +627,6 @@ async fn a_new_version_of_an_outdated_estimate_prints_the_current_order() {
     let before = order_gross().await;
     let estimate_text = pdf_text(&app, &ceo, &estimate_id).await;
     assert!(estimate_text.contains(&money_de(before)), "{estimate_text}");
-    // An unchanged order keeps its quote.
     let open_quotes: Vec<String> = sqlx::query_scalar(
         "SELECT quote_number FROM quotes WHERE order_id = $1 AND status <> 'superseded'",
     )
@@ -664,7 +636,6 @@ async fn a_new_version_of_an_outdated_estimate_prints_the_current_order() {
     .unwrap();
     assert_eq!(open_quotes, vec![first_quote.clone()]);
 
-    // The order changes after the estimate: a discount and a new discounted line.
     sqlx::query("UPDATE order_leistungen SET discount_percent = 20 WHERE id = $1")
         .bind(coordination)
         .execute(&pool)
@@ -708,7 +679,6 @@ async fn a_new_version_of_an_outdated_estimate_prints_the_current_order() {
     .unwrap();
     assert_ne!(current_quote, first_quote);
     assert_eq!(current_gross, after);
-    // The new quote keeps the validity and the remark of the one it replaces.
     assert_eq!(current_valid_until, Some(valid_until));
     assert_eq!(current_notes.as_deref(), Some("Angebot"));
     assert_eq!(
@@ -721,7 +691,6 @@ async fn a_new_version_of_an_outdated_estimate_prints_the_current_order() {
     assert!(!renewed_text.contains(&money_de(before)), "{renewed_text}");
     assert_eq!(terms_current(renewed_id).await, Some(true));
 
-    // The Einzelauftrag's new version names the same, current quote.
     let (status, renewed_single) = generate("single_order", Some(single_id)).await;
     assert_eq!(status, StatusCode::OK, "{renewed_single}");
     let renewed_single_id = renewed_single["id"].as_str().unwrap().to_string();
@@ -732,6 +701,5 @@ async fn a_new_version_of_an_outdated_estimate_prints_the_current_order() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    // The seeded quote, the first API quote and the one the change needed.
     assert_eq!(quotes, 3);
 }

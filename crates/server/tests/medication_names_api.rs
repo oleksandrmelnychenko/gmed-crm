@@ -18,8 +18,6 @@ fn reviewed_pair(handelsname: &str, wirkstoff: &str) -> Value {
 
 async fn context() -> Option<(support::TestSuiteContext, Uuid, String)> {
     let suite = support::suite_context(SECRET).await?;
-    // Each suite owns a disposable database. Dictionary behavior is tested
-    // independently of medication pairs backfilled by demo-data migrations.
     sqlx::query("DELETE FROM medication_name_pairs")
         .execute(&suite.pool)
         .await
@@ -576,7 +574,6 @@ async fn successful_medication_save_remembers_normalized_pairs_in_both_direction
     .await;
     assert_eq!(body["items"], json!([]));
 
-    // Removing a patient medication does not erase the learned vocabulary.
     assert_eq!(
         request(
             &suite.app,
@@ -689,9 +686,6 @@ async fn medication_name_search_reports_truncation_escapes_wildcards_and_enforce
     );
 }
 
-/// Owner decision 2026-10-11: the patient manager enters medication and
-/// imports clinical documents, so it reads the name suggestions and the pair
-/// check; the catalogue page (list, create, edit, delete) stays with the CEO.
 #[tokio::test]
 async fn patient_manager_reads_name_suggestions_but_does_not_maintain_the_catalogue() {
     let Some((suite, _, _)) = context().await else {

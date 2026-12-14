@@ -22,7 +22,6 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
       lead_name: "Anna Muster",
       source: "manual",
     });
-    // The lead's channel, not the referral source (QA 2026-10-12).
     expect(notificationCopyFromFacts(item, "ru")).toEqual({
       title: "Новый лид: Anna Muster",
       body: "Канал: Вручную",
@@ -39,7 +38,6 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
       title: "Новый лид: Ben Muster",
       body: "Канал: Сайт",
     });
-    // An unknown source code is shown readable, never as "unknown value".
     expect(notificationCopyFromFacts(notice("new_lead", "New lead: Mia", "trade_fair"), "de")?.body)
       .toBe("Kanal: Trade fair");
     expect(notificationCopyFromFacts(notice("new_lead", "New lead: Mia", ""), "de")?.body).toBeNull();
@@ -61,7 +59,6 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
       body: "Откройте лид и проверьте оценку риска.",
     });
     expect(notificationCopyFromFacts(named, "de")?.title).toBe("Risikoprüfung erforderlich: Darius Testiran-QAA");
-    // A purged lead has no name any more: the notice keeps its plain title.
     const purged = notice("risk_review_required", "Risk review required", null, { lead_name: null });
     expect(notificationCopyFromFacts(purged, "ru")?.title).toBe("Требуется проверка риска");
   });
@@ -158,7 +155,6 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
       body: "Оцените риск. Срок сообщения в надзорный орган — 14.10.2026 20:59.",
     });
     expect(notificationCopyFromFacts(item, "de")?.title).toBe("Datenpanne INC-2026-0002: Laptop lost");
-    // The same row without params (written before the change).
     const legacy = { ...item, params: null };
     expect(notificationCopyFromFacts(legacy, "de")).toEqual({
       title: "Datenpanne INC-2026-0002: Laptop lost",
@@ -211,7 +207,6 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
       title: "Übersetzungsanfrage des Patienten: P-1 · Ivan",
       body: "Übersetzung eines Dokuments ins Russische.",
     });
-    // Rows written before the facts keep the general wording.
     expect(
       notificationCopyFromFacts(notice("translation_request", "Patient requested document translation", "x"), "ru")
         ?.title,
@@ -390,7 +385,6 @@ describe("timed lead and patient notices (owner request 2026-10-26)", () => {
       body: "Лид не был квалифицирован и не имел подписанного согласия до конца срока хранения. Он удалён вместе со всеми документами.",
     });
     expect(notificationCopyFromFacts(item, "de")?.title).toBe("Lead automatisch gelöscht");
-    // No link: nothing of the lead is left to open.
     const row: Notification = { ...item, id: "p", entity_type: null, entity_id: null, is_read: false, created_at: "" };
     expect(notificationHrefForRole(row, "patient_manager")).toBeNull();
   });
@@ -410,7 +404,6 @@ describe("timed lead and patient notices (owner request 2026-10-26)", () => {
       title: "Patient P-0007 · Mia Muster wird in 30 Tagen 18",
       body: "Am 25.11.2026 endet der Zugang der Eltern zur Patientenakte. Der Patient braucht einen eigenen Zugang – bitte in der Patiententabelle anlegen.",
     });
-    // A late date of birth: fewer days, the right plural.
     const soon = { ...item, params: { ...item.params, days_left: 1, turns_18_on: "2026-10-27" } };
     expect(notificationCopyFromFacts(soon, "ru")?.title).toBe("Пациенту P-0007 · Mia Muster через 1 день исполнится 18");
     expect(notificationCopyFromFacts(soon, "de")?.title).toBe("Patient P-0007 · Mia Muster wird in 1 Tag 18");
@@ -428,7 +421,6 @@ describe("timed lead and patient notices (owner request 2026-10-26)", () => {
       body: "17.11.2026 закончится доступ родителей к заявке. Нужен собственный вход лида — выдайте его в таблице лидов.",
     });
     expect(notificationCopyFromFacts(item, "de")?.title).toBe("Lead Finn Muster wird in 22 Tagen 18");
-    // The bell opens the lead.
     const row: Notification = { ...item, id: "l", entity_type: "lead", entity_id: "lead-1", is_read: false, created_at: "" };
     expect(notificationHrefForRole(row, "patient_manager")).toBe("/leads?lead=lead-1");
     expect(localizedNotificationCopy(row, "ru").title).toMatch(CYRILLIC);
@@ -499,7 +491,6 @@ describe("due reminders of a dated recommendation (owner 2026-11-28)", () => {
         created_at: "2027-02-09T08:00:00Z",
       };
       expect(notificationHrefForRole(notification, "patient")).toBe("/recommendations");
-      // The bell words it in the viewer's language, for the patient and the staff.
       const row = { ...notification, params: { title: "Гипс снять", due_date: "2027-02-12" } };
       expect(localizedNotificationCopy(row, "ru", "patient").title).toMatch(CYRILLIC);
       expect(localizedNotificationCopy(row, "de", "patient_manager").title).toMatch(/^Empfehlung /);

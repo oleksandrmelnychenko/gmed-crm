@@ -33,12 +33,10 @@ async function downloadStornoPdf(invoiceId: string, fileName: string) {
   saveBlob(await fetchStornoPdfBlob(invoiceId), fileName);
 }
 
-/** E-invoice XML (381) of the Stornorechnung (owner 2026-11-17). */
 async function downloadStornoZugferdXml(invoiceId: string, documentNumber: string) {
   saveBlob(await fetchStornoZugferdXmlBlob(invoiceId), `${documentNumber || "storno"}-factur-x.xml`);
 }
 
-/** The cancellation document (Stornorechnung) of a released, cancelled invoice. */
 export function StornoDocumentCard({ invoice }: { invoice: InvoiceItem }) {
   const { t, lang } = useLang();
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +106,6 @@ type DunningBlockPanelProps = {
   onChanged: () => void;
 };
 
-/** Dunning block (Mahnsperre): shows the active block and sets or clears it. */
 export function DunningBlockPanel({ invoice, canManage, onChanged }: DunningBlockPanelProps) {
   const { t, lang } = useLang();
   const locale = lang === "de" ? "de-DE" : "ru-RU";

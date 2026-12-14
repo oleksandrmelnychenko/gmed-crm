@@ -17,52 +17,29 @@ import type { PlanningDoctor } from "../model/order-planned-appointments";
 
 const PROVIDERS_CACHE_TTL_MS = 120_000;
 
-/**
- * A visit is booked with a medical provider: no non-medical providers and no
- * pharmacies or medical supply stores (taxonomy group, QA 2026-12-08 T2-28).
- * A clinic without listed doctors stays: the doctor is optional.
- */
 export const VISIT_PROVIDER_EXCLUDED_TAXONOMY = "medical_pharmacies_supply";
 const VISIT_PROVIDERS_PATH = `/providers?provider_type=medical&exclude_taxonomy_code=${VISIT_PROVIDER_EXCLUDED_TAXONOMY}`;
 
 type PlanningDoctorPickerProps = {
   lang: string;
   onAdd?: (doctor: PlanningDoctor) => void;
-  /**
-   * Built into a form (the calendar's quick create): always open, no
-   * «Добавить / Отмена»; every choice is reported through onChange.
-   */
   inline?: boolean;
   onChange?: (doctor: PlanningDoctor | null) => void;
-  /** In the planning grid's narrow doctor column: fields stacked, one per line. */
   stacked?: boolean;
-  /**
-   * Specialization codes the request asked for (a lead's «Специализации»):
-   * the picker starts on the first of them and lists them first.
-   */
   preferredSpecialtyCodes?: readonly string[];
-  /** Require choosing a specific doctor (not only a clinic). */
   requireDoctor?: boolean;
-  /** Optional doctor IDs to exclude from selection. */
   excludeDoctorIds?: readonly string[];
-  /** Custom label for the collapsed trigger button. */
   triggerLabel?: string;
 };
 
 type PickerProvider = Pick<ProviderSummary, "id" | "name" | "address_city">;
 
-/**
- * Specializations with the requested ones first, the rest alphabetically by
- * the name shown in the UI language (QA 2026-12-08 T2-27: the directory's
- * order follows the German names).
- */
 export function orderSpecializations(
   items: readonly SpecializationItem[],
   preferredCodes: readonly string[],
   lang = "ru",
 ): SpecializationItem[] {
   const rank = (item: SpecializationItem) => {
-    // The lead wizard stores the code, or the English name when a code is missing.
     const index = preferredCodes.findIndex((code) => code === item.code || code === item.name_en);
     return index < 0 ? preferredCodes.length : index;
   };
@@ -81,7 +58,6 @@ export function specializationName(item: SpecializationItem, lang: string) {
   return (lang === "de" ? item.name_de : item.name_ru) || item.name_de || item.name_en || item.code;
 }
 
-/** «Добавить врача»: a medical provider and, if it has them, one of its doctors. */
 export function PlanningDoctorPicker({
   lang,
   onAdd,
@@ -109,7 +85,9 @@ export function PlanningDoctorPicker({
   const [doctorId, setDoctorId] = useState("");
   const [error, setError] = useState("");
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   useEffect(() => {
     if (!open || providers) return;
@@ -137,10 +115,11 @@ export function PlanningDoctorPicker({
       .then((items) => {
         if (cancelled) return;
         const preferred = preferredKey ? preferredKey.split(",") : [];
+        const preferredSet = new Set(preferred);
         const ordered = orderSpecializations(items, preferred, lang);
         setSpecializations(ordered);
         const first = ordered.find(
-          (item) => preferred.includes(item.code) || preferred.includes(item.name_en),
+          (item) => preferredSet.has(item.code) || preferredSet.has(item.name_en),
         );
         if (first) setSpecializationId(first.id);
       })
@@ -209,7 +188,6 @@ export function PlanningDoctorPicker({
     );
   }
 
-  // A chosen specialization narrows the clinics to the ones that offer it.
   const shownProviders: PickerProvider[] | null = specializationId
     ? specializationProviders?.specializationId === specializationId
       ? specializationProviders.items
@@ -217,9 +195,11 @@ export function PlanningDoctorPicker({
     : providers;
   const provider = shownProviders?.find((item) => item.id === providerId) ?? null;
   const specializationLabel = tx("Специализация", "Fachrichtung");
-  const availableDoctors = excludeDoctorIds.length
-    ? doctors.filter((item) => !excludeDoctorIds.includes(item.id))
+  const excludedDoctorIdSet = excludeDoctorIds.length ? new Set(excludeDoctorIds) : null;
+  const availableDoctors = excludedDoctorIdSet
+    ? doctors.filter((item) => !excludedDoctorIdSet.has(item.id))
     : doctors;
+  const preferredSpecialtySet = new Set(preferredSpecialtyCodes);
   const doctor = availableDoctors.find((item) => item.id === doctorId) ?? null;
   const providerLabel = tx("Клиника / провайдер", "Klinik / Anbieter");
   const doctorFieldLabel = tx("Врач", "Arzt");
@@ -265,7 +245,7 @@ export function PlanningDoctorPicker({
           <option value="">{tx("Все специализации", "Alle Fachrichtungen")}</option>
           {(specializations ?? []).map((item) => (
             <option key={item.id} value={item.id}>
-              {preferredSpecialtyCodes.some((code) => code === item.code || code === item.name_en)
+              {preferredSpecialtySet.has(item.code) || preferredSpecialtySet.has(item.name_en)
                 ? `${specializationName(item, lang)} · ${tx("в запросе", "angefragt")}`
                 : specializationName(item, lang)}
             </option>

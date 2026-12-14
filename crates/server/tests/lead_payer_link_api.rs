@@ -1,12 +1,3 @@
-//! Integration tests for the payer's own link (owner spec "Patientenformular",
-//! section 10, phase 3a): sending, resending and revoking the link, the
-//! e-mail code and the session, the questionnaire with its validation, the
-//! payer's uploads, the check level, the submit with the adoption into the
-//! declaration, the resets and the purge. A local stand-in for the eusend
-//! API records what would have been sent. Every request carries a peer
-//! address of its own, so the tight limiter of the link never interferes.
-//! Synthetic data only.
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -43,7 +34,6 @@ const REGISTER_EXTRACT: &str = "/api/v1/public/payer-link/register-extract";
 
 static NEXT_PEER: AtomicU32 = AtomicU32::new(1);
 
-/// A peer address of its own for every request.
 fn peer() -> ConnectInfo<SocketAddr> {
     let n = NEXT_PEER.fetch_add(1, Ordering::Relaxed);
     ConnectInfo(SocketAddr::from((
@@ -57,13 +47,11 @@ fn bearer(user_id: Uuid, role: &str) -> String {
     format!("Bearer {token}")
 }
 
-/// What the stand-in eusend API received; `fail` answers 503.
 #[derive(Clone, Default)]
 struct FakeMailApi {
     received: Arc<Mutex<Vec<Value>>>,
     accepted: Arc<Mutex<HashMap<String, String>>>,
     fail: Arc<AtomicBool>,
-    /// The delivery status reported per message id (`GET /emails/{id}`).
     statuses: Arc<Mutex<HashMap<String, Value>>>,
 }
 
@@ -124,7 +112,6 @@ struct PayerApp {
     app: Router,
     fake: FakeMailApi,
     users: Vec<(&'static str, Uuid)>,
-    /// The state with the stand-in mailer, for the delivery sync.
     state: gmed_server::state::AppState,
 }
 
@@ -146,7 +133,6 @@ impl PayerApp {
         &self.suite.pool
     }
 
-    /// The text parts the stand-in received, oldest first.
     fn texts(&self) -> Vec<String> {
         self.fake
             .received
@@ -157,7 +143,6 @@ impl PayerApp {
             .collect()
     }
 
-    /// The token of the newest invitation.
     fn last_token(&self) -> String {
         let text = self
             .texts()
@@ -169,7 +154,6 @@ impl PayerApp {
         text[start..start + 64].to_string()
     }
 
-    /// The newest code.
     fn last_code(&self) -> String {
         self.texts()
             .into_iter()
@@ -241,7 +225,6 @@ async fn call(app: &PayerApp, request: Request<Body>) -> (StatusCode, HeaderMap,
     )
 }
 
-/// A request with a bearer (staff or a cabinet login).
 async fn with_login(
     app: &PayerApp,
     method: &str,
@@ -263,8 +246,6 @@ async fn with_login(
     (status, body)
 }
 
-/// A request of the payer: token and session in their headers, never in
-/// the URL.
 async fn as_payer(
     app: &PayerApp,
     method: &str,
@@ -336,8 +317,6 @@ fn viktor() -> Value {
     })
 }
 
-/// A lead whose request was sent, with its own login; returns the lead and
-/// the login's bearer.
 async fn lead(app: &PayerApp, tag: &str) -> (Uuid, String) {
     let (status, created) = with_login(
         app,
@@ -358,12 +337,10 @@ async fn lead(app: &PayerApp, tag: &str) -> (Uuid, String) {
         .unwrap()
         .parse()
         .unwrap();
-    // The lead fills the request in the cabinet and sends it.
     fill_mode(app, lead_id, "patient").await;
     (lead_id, bearer(user_id, "patient"))
 }
 
-/// Step 1 of the wizard: "the patient fills it in" or "Заполняю сам".
 async fn fill_mode(app: &PayerApp, lead_id: Uuid, mode: &str) {
     let (status, body) = with_login(
         app,
@@ -377,8 +354,6 @@ async fn fill_mode(app: &PayerApp, lead_id: Uuid, mode: &str) {
 }
 
 async fn submit_request(app: &PayerApp, lead_id: Uuid) {
-    // Sent after the consent it carries: a wall clock stepped back between
-    // the two must not make the consent look newer than the request.
     sqlx::query(
         r#"UPDATE leads
            SET portal_submitted_at = GREATEST(
@@ -392,9 +367,6 @@ async fn submit_request(app: &PayerApp, lead_id: Uuid) {
     .unwrap();
 }
 
-/// Names the payer from the cabinet. On a sent request that takes a request
-/// reopened for it (QA 2026-10-31: a sent form keeps the payer): the send
-/// stays recorded afterwards.
 async fn name_payer(app: &PayerApp, lead_id: Uuid, patient: &str, payer: Value) {
     let sent: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT portal_submitted_at FROM leads WHERE id = $1")
@@ -407,9 +379,6 @@ async fn name_payer(app: &PayerApp, lead_id: Uuid, patient: &str, payer: Value) 
         .execute(app.pool())
         .await
         .unwrap();
-    // Another payer in place of one with a link or answers is the person's
-    // confirmed choice, as the cabinet sends it after its dialog (release QA
-    // 2026-11-11, F2); the first naming ignores the key.
     let mut payer = payer;
     payer["payer_replacement_confirmed"] = json!(true);
     let (status, body) = with_login(
@@ -429,7 +398,6 @@ async fn name_payer(app: &PayerApp, lead_id: Uuid, patient: &str, payer: Value) 
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// A sent request whose third party is Viktor Zahler.
 async fn lead_with_payer(app: &PayerApp, tag: &str) -> (Uuid, String) {
     let (lead_id, patient) = lead(app, tag).await;
     name_payer(app, lead_id, &patient, viktor()).await;
@@ -450,7 +418,6 @@ async fn send_link(app: &PayerApp, lead_id: Uuid, body: Value) -> (String, Value
     (app.last_token(), sent)
 }
 
-/// Code and verification: the session secret.
 async fn open_session(app: &PayerApp, token: &str) -> String {
     let (status, body) = as_payer(app, "POST", CODE, &[("X-Payer-Link", token)], None).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
@@ -490,9 +457,6 @@ async fn patch(app: &PayerApp, token: &str, session: &str, body: Value) -> (Stat
     .await
 }
 
-/// Everything a person states for the submit except the files. The link
-/// prefills what the lead entered about the payer (owner 2026-10-10); what
-/// the payer states here replaces it.
 fn person_answers() -> Value {
     json!({
         "salutation": "mr",
@@ -556,7 +520,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     let (lead_id, patient) = lead(&app, "gate").await;
     let path = format!("/api/v1/leads/{lead_id}/payer-link");
 
-    // Nobody named yet, nothing sent.
     let (status, info) = with_login(&app, "GET", &path, &app.manager(), None).await;
     assert_eq!(status, StatusCode::OK, "{info}");
     assert!(info["mode"].is_null(), "{info}");
@@ -565,13 +528,11 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     assert_eq!(info["mail_available"], true);
     assert!(info["link"].is_null());
     assert!(info["questionnaire"].is_null());
-    // No amount asks for the proof of funds any more (owner rule 2026-10-07).
     assert!(info.get("funds_proof_threshold_eur").is_none(), "{info}");
     let (status, refused) = with_login(&app, "POST", &path, &app.manager(), Some(json!({}))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "request_not_submitted");
 
-    // The gate, reason by reason.
     submit_request(&app, lead_id).await;
     name_payer(
         &app,
@@ -599,8 +560,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     assert!(info["blocked_reason"].is_null(), "{info}");
     assert_eq!(info["can_send"], true, "{info}");
 
-    // Who may: everybody who works leads reads and sends; the CEO Assistant
-    // only reads; Billing and the concierge neither.
     for role in ["billing", "concierge"] {
         let (status, _) = with_login(&app, "GET", &path, &app.staff(role), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role}");
@@ -620,8 +579,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{write}");
     }
-    // The staff "expected total" is gone (T10/T11 retired; endpoint removed
-    // 2026-10-22).
     {
         let (status, _) = with_login(
             &app,
@@ -661,9 +618,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["field"], "language");
 
-    // Sent in English: the invitation names the patient, carries the link
-    // with the token in the fragment and the privacy notice, and records
-    // that the payer was informed.
     let (token, sent) = send_link(&app, lead_id, json!({ "language": "en" })).await;
     assert_eq!(sent["link"]["status"], "sent", "{sent}");
     assert_eq!(sent["link"]["email"], "viktor.zahler@example.com");
@@ -696,7 +650,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
         declaration["declaration"]["payer_informed_at"].is_string(),
         "{declaration}"
     );
-    // The token is in no audit row and no log table.
     let audited: Vec<String> = sqlx::query_scalar(
         "SELECT context::text FROM audit_log WHERE action LIKE 'payer_link%' AND entity_id = $1",
     )
@@ -719,7 +672,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     assert_eq!(stored.0, gmed_server::auth::tokens::hash_token(&token));
     assert_eq!(stored.1, 1);
 
-    // The payer opens it: the patient's name and the masked address only.
     let (status, opened) =
         as_payer(&app, "GET", OPEN, &[("X-Payer-Link", token.as_str())], None).await;
     assert_eq!(status, StatusCode::OK, "{opened}");
@@ -735,7 +687,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     let (_, info) = with_login(&app, "GET", &path, &app.manager(), None).await;
     assert_eq!(info["link"]["status"], "opened", "{info}");
 
-    // The token never works in the URL; a wrong or missing one is unknown.
     let (status, _) = as_payer(&app, "GET", &format!("{OPEN}/{token}"), &[], None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = as_payer(
@@ -763,7 +714,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 
-    // A resend revokes the first link.
     let (second, resent) = send_link(&app, lead_id, json!({ "language": "de" })).await;
     assert_ne!(second, token);
     assert_eq!(resent["link"]["language"], "de", "{resent}");
@@ -790,7 +740,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Staff revoke it.
     let (status, revoked) = with_login(
         &app,
         "POST",
@@ -812,7 +761,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     .await;
     assert_eq!(status, StatusCode::GONE);
 
-    // A failed invitation leaves no live link.
     app.fake.fail.store(true, Ordering::SeqCst);
     let (status, failed) = with_login(&app, "POST", &path, &app.manager(), Some(json!({}))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{failed}");
@@ -830,7 +778,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
         1
     );
 
-    // An expired link.
     let (third, _) = send_link(&app, lead_id, json!({})).await;
     sqlx::query(
         "UPDATE lead_payer_links SET expires_at = now() - interval '1 minute' WHERE lead_id = $1 AND revoked_at IS NULL",
@@ -847,9 +794,6 @@ async fn staff_send_the_link_only_through_the_gate_and_resend_or_revoke_it() {
     assert_eq!(info["link"]["status"], "expired", "{info}");
 }
 
-/// Walk-through 2026-10-24: in mode "Заполняю сам" nothing is sent from the
-/// cabinet, so the link could never be sent. Staff's entries stand for the
-/// request there; a lead who fills the cabinet still sends it first.
 #[tokio::test]
 async fn staff_who_fill_the_request_send_the_link_without_a_cabinet_request() {
     let Some(app) = payer_app().await else { return };
@@ -864,7 +808,6 @@ async fn staff_who_fill_the_request_send_the_link_without_a_cabinet_request() {
     assert_eq!(status, StatusCode::OK, "{info}");
     assert!(info["blocked_reason"].is_null(), "{info}");
     assert_eq!(info["can_send"], true, "{info}");
-    // The rest of the gate still applies.
     let mut without_email = viktor();
     without_email["email"] = Value::Null;
     name_payer(&app, lead_id, &patient, without_email).await;
@@ -875,7 +818,6 @@ async fn staff_who_fill_the_request_send_the_link_without_a_cabinet_request() {
     assert!(sent["link"].is_object(), "{sent}");
     assert_eq!(active_links(app.pool(), lead_id).await, 1);
 
-    // Back to the cabinet: the request is sent there first.
     fill_mode(&app, lead_id, "patient").await;
     let (_, info) = with_login(&app, "GET", &path, &app.manager(), None).await;
     assert_eq!(info["blocked_reason"], "request_not_submitted", "{info}");
@@ -890,7 +832,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let link = [("X-Payer-Link", token.as_str())];
 
-    // No code yet.
     let (status, body) = as_payer(
         &app,
         "POST",
@@ -920,10 +861,8 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     assert!(limited["retry_after_seconds"].as_i64().unwrap() > 0);
     let (_, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
     assert!(opened["code_sent_at"].is_string(), "{opened}");
-    // The mailed code can be entered: the page shows the code field.
     assert_eq!(opened["code_pending"], true, "{opened}");
 
-    // Five wrong tries void the code.
     let wrong = if code == "000000" { "111111" } else { "000000" };
     for left in [4, 3, 2, 1] {
         let (status, body) =
@@ -940,11 +879,9 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     let (_, body) = as_payer(&app, "POST", VERIFY, &link, Some(json!({ "code": code }))).await;
     assert_eq!(body["code"], "code_expired", "the right code is void too");
     assert_eq!(body["reason"], "too_many_attempts", "{body}");
-    // A code used up by wrong tries is no code to enter any more.
     let (_, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
     assert_eq!(opened["code_pending"], false, "{opened}");
 
-    // A new code; five more wrong tries make ten and lock the link.
     sqlx::query(
         "UPDATE lead_payer_links SET code_sent_at = now() - interval '2 minutes' WHERE lead_id = $1",
     )
@@ -973,7 +910,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     assert_eq!(locked.len(), 1);
     assert_eq!(locked[0].0, None, "the payer has no login");
 
-    // A new link: the right code yields the session.
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let link = [("X-Payer-Link", token.as_str())];
     let (status, _) = as_payer(&app, "POST", CODE, &link, None).await;
@@ -998,7 +934,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     );
     assert_eq!(questionnaire["answers"]["first_name"], "Viktor");
     assert!(questionnaire["answers"]["organisation_name"].is_null());
-    // A person chooses from the declaration's sources of funds.
     assert_eq!(
         questionnaire["funds_source_options"],
         json!([
@@ -1025,7 +960,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     ] {
         assert!(!questionnaire.to_string().contains(hidden), "{hidden}");
     }
-    // The code is used up.
     let (_, body) = as_payer(&app, "POST", VERIFY, &link, Some(json!({ "code": code }))).await;
     assert_eq!(body["code"], "code_expired");
     assert_eq!(body["reason"], "expired", "{body}");
@@ -1037,9 +971,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     let (_, opened) = as_payer(&app, "GET", OPEN, &with_session, None).await;
     assert_eq!(opened["state"], "active", "{opened}");
     assert_eq!(opened["session_valid"], true);
-    // QA 2026-11-10: the link opened again in another browser said "we have
-    // sent a code" for the code used before. When it was mailed stays known
-    // (the minute between two codes), but there is none to enter.
     let (_, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
     assert_eq!(opened["state"], "code_required", "{opened}");
     assert!(opened["code_sent_at"].is_string(), "{opened}");
@@ -1066,7 +997,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     let (_, info) = with_login(&app, "GET", &path, &app.manager(), None).await;
     assert_eq!(info["link"]["status"], "verified", "{info}");
 
-    // Five codes an hour at most.
     sqlx::query(
         r#"INSERT INTO lead_payer_link_emails
                (lead_id, link_id, kind, recipient, language, status, provider_message_id)
@@ -1088,7 +1018,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     let (status, body) = as_payer(&app, "POST", CODE, &link, None).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
 
-    // The session ends after an hour without a call.
     sqlx::query(
         "UPDATE lead_payer_links SET session_expires_at = now() - interval '1 minute' WHERE lead_id = $1",
     )
@@ -1101,10 +1030,6 @@ async fn the_code_yields_a_session_and_wrong_codes_lock_the_link() {
     assert_eq!(body["code"], "session_expired");
 }
 
-/// QA 2026-11-10: the code e-mail was German although the payer had switched
-/// the page to Russian. "Send the code" names the language of the page; the
-/// e-mail and its log follow it. Without one, or with one the page does not
-/// offer, the e-mail stays in the language the link was sent in.
 #[tokio::test]
 async fn the_code_email_follows_the_language_of_the_page() {
     let Some(app) = payer_app().await else { return };
@@ -1123,7 +1048,6 @@ async fn the_code_email_follows_the_language_of_the_page() {
         ),
         (None, "Ihr Bestätigungscode – GMED"),
     ] {
-        // Past the minute between two codes.
         sqlx::query(
             "UPDATE lead_payer_links SET code_sent_at = now() - interval '2 minutes' WHERE lead_id = $1",
         )
@@ -1145,15 +1069,10 @@ async fn the_code_email_follows_the_language_of_the_page() {
     .unwrap();
     logged.sort();
     assert_eq!(logged, ["de", "de", "ru"]);
-    // The link itself keeps the language it was sent in.
     let (_, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
     assert_eq!(opened["language"], "de", "{opened}");
 }
 
-/// Owner 2026-12-09, QA T9-15 («UA немає бути взагалі»): staff send no link,
-/// and the payer states and reads no notice, in Ukrainian any more. A link
-/// and an answer stored in Ukrainian before still open, save and resend; the
-/// mails then go out in another language.
 #[tokio::test]
 async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
     let Some(app) = payer_app().await else { return };
@@ -1171,7 +1090,6 @@ async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["field"], "language", "{refused}");
 
-    // A link sent in Ukrainian before.
     let (token, _) = send_link(&app, lead_id, json!({ "language": "de" })).await;
     sqlx::query("UPDATE lead_payer_links SET language = 'uk' WHERE lead_id = $1")
         .bind(lead_id)
@@ -1182,7 +1100,6 @@ async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
     let (status, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
     assert_eq!(status, StatusCode::OK, "{opened}");
     assert_eq!(opened["language"], "uk", "{opened}");
-    // Its code e-mail goes out in German.
     let session = open_session(&app, &token).await;
     assert_eq!(
         app.fake.received.lock().unwrap().last().unwrap()["subject"],
@@ -1192,8 +1109,6 @@ async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
         ("X-Payer-Link", token.as_str()),
         ("X-Payer-Session", session.as_str()),
     ];
-    // The notice read in Ukrainian is refused; without a language it is
-    // recorded without one, not as the link's Ukrainian.
     let (status, body) = as_payer(
         &app,
         "POST",
@@ -1212,11 +1127,9 @@ async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
             .unwrap();
     assert_eq!(privacy_language, None);
 
-    // The payer's language: Ukrainian is no answer any more.
     let (status, body) = patch(&app, &token, &session, json!({ "language": "uk" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["field"], "language", "{body}");
-    // An answer stored in Ukrainian before: the questionnaire loads and saves.
     sqlx::query("UPDATE lead_payer_statements SET language = 'uk' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -1227,7 +1140,6 @@ async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
     let (status, body) = patch(&app, &token, &session, json!({ "occupation": "Kaufmann" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A resend without a language skips the Ukrainian answer: the lead's.
     sqlx::query("UPDATE leads SET primary_language = 'ru' WHERE id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -1254,7 +1166,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         ("X-Payer-Session", session.as_str()),
     ];
 
-    // Nothing is writable before the privacy notice is acknowledged.
     let (status, body) = patch(&app, &token, &session, json!({ "occupation": "Kaufmann" })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "payer_consent_required");
@@ -1296,7 +1207,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     );
     assert_eq!(info["questionnaire"]["check_level"], 1);
 
-    // Validation per key and per payer type.
     for (body, field, code) in [
         (json!({ "nickname": "Vik" }), "nickname", "invalid_field"),
         (
@@ -1333,10 +1243,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         assert_eq!(refused["field"], field, "{refused}");
     }
 
-    // The answers, with section 8 on the declaration; the server clears what
-    // does not apply. Without the enhanced check the occupation is optional
-    // (owner rule 2026-10-07; QA 2026-10-24, C-3): the relationship stays
-    // required, and the answers are complete without the occupation.
     let mut without_occupation = person_answers();
     without_occupation
         .as_object_mut()
@@ -1383,8 +1289,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         declaration["declaration"]["place_of_birth"].is_null(),
         "the declaration waits for the submit: {declaration}"
     );
-    // An occupation given all the same is kept; the same values again change
-    // nothing.
     let (status, body) = patch(&app, &token, &session, json!({ "occupation": "Kaufmann" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["answers"]["occupation"], "Kaufmann", "{body}");
@@ -1397,12 +1301,9 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         2
     );
 
-    // The identity document; a second citizenship on the black list asks for the proof of funds (the
-    // enhanced check of the owner's rule 2026-10-07: check level 2).
     let (status, body) = payer_upload(&app, IDENTITY, &token, &session, "pass.pdf").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["identity_documents"][0]["can_delete"], true);
-    // A copy of the ID is no register extract.
     assert_eq!(body["identity_documents"][0]["register_extract"], false);
     assert_eq!(body["missing_for_submit"], json!([]), "{body}");
     let identity_document = body["identity_documents"][0]["id"]
@@ -1415,12 +1316,8 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         estimated.get("estimated_total_eur").is_none(),
         "{estimated}"
     );
-    // The amount is no trigger since 2026-10-12 (owner: GMED sets the order;
-    // T10 / T11 retired, staff no longer enter an expected total): a friend
-    // (T4 + T5) stays at level 1, without the proof of funds.
     assert_eq!(estimated["questionnaire"]["check_level"], 1, "{estimated}");
     assert_eq!(estimated["questionnaire"]["funds_proof_required"], false);
-    // A public office of the payer (a knock-out) keeps it so.
     let (status, body) = patch(
         &app,
         &token,
@@ -1456,7 +1353,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     let (_, body) = as_payer(&app, "GET", QUESTIONNAIRE, &headers, None).await;
     assert_eq!(body["funds_proof_required"], true, "{body}");
     assert_eq!(body["missing_for_submit"], json!(["funds_proof_upload"]));
-    // The payer never sees the estimate or why the proof is asked for.
     assert!(body.get("estimated_total_eur").is_none(), "{body}");
     assert!(body.get("check_reasons").is_none(), "{body}");
     assert!(!body.to_string().contains("blacklist"), "{body}");
@@ -1472,17 +1368,12 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     assert_eq!(body["code"], "questionnaire_incomplete");
     assert_eq!(body["missing"], json!(["funds_proof_upload"]));
 
-    // A proof, withdrawn and uploaded again.
     let (status, body) = payer_upload(&app, FUNDS, &token, &session, "konto.pdf").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let first_proof = body["funds_proof_documents"][0]["id"]
         .as_str()
         .unwrap()
         .to_string();
-    // The payer has the own identity copy read (a proposal for the form,
-    // nothing stored). The test file has no machine readable zone and a host
-    // may lack the OCR tools: the server says which. A proof of funds is no
-    // identity copy, and without the session nothing is read.
     let identity_copy = body["identity_documents"][0]["id"]
         .as_str()
         .unwrap()
@@ -1544,7 +1435,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         .parse()
         .unwrap();
 
-    // The payer's files: no uploader, not the lead's, invisible to the lead.
     let rows: Vec<(Option<Uuid>, String, Option<Uuid>)> = sqlx::query_as(
         r#"SELECT uploaded_by, access_kind, payer_link_id FROM lead_portal_uploads
            WHERE lead_id = $1 AND withdrawn_at IS NULL ORDER BY created_at"#,
@@ -1595,14 +1485,10 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "the lead cannot remove it");
 
-    // Submit: the confirmation first, then the adoption.
     let (status, body) = as_payer(&app, "POST", SUBMIT, &headers, Some(json!({}))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "declaration_required");
 
-    // A database error in the middle of the submit: the partial work rolls
-    // back to the savepoint, the session renewal is still committed (a
-    // transaction left aborted would have lost it).
     let suffix = lead_id.simple().to_string();
     sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"CREATE FUNCTION test_fail_payer_submit_{suffix}() RETURNS trigger
@@ -1701,8 +1587,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     assert_eq!(adopted["country"], "AT");
     assert_eq!(adopted["relationship_kind"], "other");
     assert_eq!(adopted["relationship"], "Onkel");
-    // One source per person (owner decision 2026-10-23): the payer's funds
-    // are the sent statement, never copied onto the declaration.
     assert!(adopted["source_of_funds"].is_null(), "{declaration}");
     assert!(adopted["source_of_funds_document_id"].is_null());
     let funds = &declaration["funds"];
@@ -1762,8 +1646,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     assert_eq!(info["link"]["status"], "submitted", "{info}");
     assert!(info["questionnaire"]["adopted_at"].is_string());
 
-    // The old token still opens, read-only. No signature package yet (phase
-    // 3b): the key is there and empty.
     let (status, opened) = as_payer(&app, "GET", OPEN, &headers, None).await;
     assert_eq!(status, StatusCode::OK, "{opened}");
     assert_eq!(opened["state"], "submitted");
@@ -1786,9 +1668,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // The lead's cabinet (QA 2026-10-06): the payer's own answers are not
-    // shown — name, type, relationship and the consent only — and the lead
-    // no longer changes the payer; the missing list stays as it was.
     let request_path = format!("/api/v1/me/lead-requests/{lead_id}");
     let (_, before) = with_login(&app, "GET", &request_path, &patient, None).await;
     let shown = &before["payer"];
@@ -1845,9 +1724,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         after["progress"]["missing_for_submit"], before["progress"]["missing_for_submit"],
         "{after}"
     );
-    // The consent to pass the cost estimate on to the payer stays the
-    // patient's own (phase 3b): given also while the payer's identity is the
-    // payer's answer, and it reveals nothing of that identity.
     assert!(
         after["progress"]["missing_for_submit"]
             .as_array()
@@ -1893,8 +1769,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     let (_, info) = with_login(&app, "GET", &path, &app.manager(), None).await;
     assert_eq!(info["link"]["status"], "submitted", "{info}");
 
-    // Follow-up block L still asks the patient's own economic interest: that
-    // answer alone is saved, the payer's statement stays (QA 2026-11-04 B S1).
     let (status, own) = with_login(
         &app,
         "POST",
@@ -1934,15 +1808,9 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         "{declaration}"
     );
 
-    // The public office was a draft «Ja» corrected before the submit: it left
-    // nothing (owner decision 2026-10-25 «Рахувати лише відправлене»), so no
-    // knock-out holds the link (the sent «Ja» is
-    // `a_submitted_payer_yes_is_sticky`).
     let (_, info) = with_login(&app, "GET", &path, &app.manager(), None).await;
     assert!(info["risk_hold"].is_null(), "{info}");
     assert_eq!(stored_payer_triggers(pool, lead_id, &["T14"]).await, vec![]);
-    // A resend needs "reopen", which keeps the answers; the payer corrects
-    // them, so the lead still sees nothing of them.
     let (status, refused) = with_login(&app, "POST", &path, &app.manager(), Some(json!({}))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "payer_already_submitted");
@@ -1955,7 +1823,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
         reopened["questionnaire"]["answers"]["occupation"],
         "Kaufmann"
     );
-    // The reopen has an audit row of its own, committed with it.
     let reopens: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM audit_log
            WHERE action = 'payer_questionnaire_reopened' AND entity_id = $1"#,
@@ -1970,8 +1837,6 @@ async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     assert!(request["payer"]["street"].is_null(), "{request}");
 }
 
-/// QA 2026-10-12 (round 3): an organisation whose contact person the lead
-/// named is greeted by that person — never by the organisation's name.
 #[tokio::test]
 async fn an_organisation_with_a_contact_person_is_greeted_by_that_person() {
     let Some(app) = payer_app().await else { return };
@@ -2032,8 +1897,6 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
     .await;
     submit_request(&app, lead_id).await;
     let (token, _) = send_link(&app, lead_id, json!({})).await;
-    // The invitation greets the company neutrally and names "your
-    // organisation" as the paying party (QA 2026-10-06, C7-b).
     let invitation = app
         .texts()
         .into_iter()
@@ -2053,8 +1916,6 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
     let (status, body) = patch(&app, &token, &session, json!({ "first_name": "Viktor" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["field"], "first_name");
-    // An organisation chooses from its own sources of funds; a person's
-    // source is refused.
     let (status, body) = patch(
         &app,
         &token,
@@ -2078,8 +1939,6 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
         json!(["business_revenue", "loan"]),
         "{body}"
     );
-    // The industry is asked only with the enhanced check (owner 2026-10-07,
-    // applied 2026-10-24); the seat in Germany keeps level 1.
     assert!(
         !body["missing_for_submit"]
             .as_array()
@@ -2142,18 +2001,13 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
         json!(40.0)
     );
     let missing = body["missing_for_submit"].as_array().unwrap();
-    // The seat in a black-list country opens block E of the risk
-    // assessment: the legal form and why the organisation pays are asked.
     assert_eq!(missing[0], "legal_form", "{body}");
     assert_eq!(missing[1], "street", "{body}");
     assert!(missing.contains(&json!("payment_reason")));
     assert!(missing.contains(&json!("register_court")));
-    // Level 2 now: the industry is asked.
     assert!(missing.contains(&json!("industry")), "{body}");
     assert!(!missing.contains(&json!("beneficial_owners")));
     assert!(!missing.contains(&json!("first_name")));
-    // Several citizenships of the representative and of each owner (client
-    // decision 2026-11-02), ISO codes only; optional.
     assert_eq!(answers["representative_citizenships"], json!([]), "{body}");
     assert!(!missing.contains(&json!("representative_citizenships")));
     let mut anna = owner("Anna", json!(60));
@@ -2206,7 +2060,6 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
         let (status, body) = patch(&app, &token, &session, refused).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
-    // A seat in a black-list country requires the enhanced check: level 2.
     let (_, info) = with_login(
         &app,
         "GET",
@@ -2221,9 +2074,6 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
         json!(["payer_residence_blacklist"])
     );
     assert_eq!(info["questionnaire"]["funds_proof_required"], true);
-    // The questionnaire asks by the payer's draft; the lead's stored check
-    // counts the seat once the payer sent it (owner decision 2026-10-25
-    // «Рахувати лише відправлене»).
     let (_, check) = with_login(
         &app,
         "GET",
@@ -2240,7 +2090,6 @@ async fn an_organisation_states_its_representative_and_beneficial_owners() {
         "{check}"
     );
     assert_eq!(check["countries"], json!([]), "{check}");
-    // "Nobody over 25 %" clears the list.
     let (status, body) = patch(
         &app,
         &token,
@@ -2270,9 +2119,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
         .parse()
         .unwrap();
 
-    // The same payer at another address: the link ends and — the holder of
-    // the new address may be somebody else (QA 2026-10-06) — the answers go
-    // and the files are withdrawn as for another payer.
     let mut moved = viktor();
     moved["email"] = json!("viktor.neu@example.com");
     name_payer(&app, lead_id, &patient, moved).await;
@@ -2301,8 +2147,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
     assert_eq!(resets.len(), 1);
     assert_eq!(resets[0].1["reason"], "email_changed", "{:?}", resets[0]);
 
-    // Another payer: the link ends, the answers go, the files are withdrawn
-    // (the documents stay with the lead for staff).
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let session = open_session(&app, &token).await;
     consent(&app, &token, &session).await;
@@ -2313,7 +2157,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
         .unwrap()
         .parse()
         .unwrap();
-    // The same file again in the same place is not stored twice.
     let (status, body) = payer_upload(&app, IDENTITY, &token, &session, "pass-neu.pdf").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "duplicate_document", "{body}");
@@ -2353,9 +2196,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
     let resets = audit_contexts(pool, "payer_questionnaire_reset", lead_id).await;
     assert_eq!(resets.len(), 2);
     assert_eq!(resets[1].1["reason"], "payer_changed", "{:?}", resets[1]);
-    // The previous payer's copy is archived as such: kept with the lead, not
-    // current (owner 2026-10-24); so is the copy of before the address
-    // change.
     let (status, name, file_kept): (String, String, bool) = sqlx::query_as(
         "SELECT status, auto_name, storage_key IS NOT NULL FROM documents WHERE id = $1",
     )
@@ -2385,8 +2225,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
         resets[0]
     );
 
-    // The newly named payer and contact consent need a freshly submitted
-    // request before another invitation can be issued.
     let (status, refused) = with_login(
         &app,
         "POST",
@@ -2398,7 +2236,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "request_not_submitted", "{refused}");
     submit_request(&app, lead_id).await;
-    // A converted lead's link stops working.
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let (status, _) = as_payer(&app, "GET", OPEN, &[("X-Payer-Link", token.as_str())], None).await;
     assert_eq!(status, StatusCode::OK);
@@ -2442,7 +2279,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
     .await;
     assert_eq!(status, StatusCode::OK, "staff still read it");
 
-    // The purge of an unconverted lead takes statement, links and e-mails.
     let (purged, _) = lead_with_payer(&app, "purge").await;
     let (token, _) = send_link(&app, purged, json!({})).await;
     let session = open_session(&app, &token).await;
@@ -2474,8 +2310,6 @@ async fn another_payer_or_address_ends_the_link_and_the_purge_removes_it() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// The answers of a payer that sent them through the link: everything of
-/// them the page could show, as text.
 const OLD_ANSWERS: [&str; 7] = [
     "P1234567",
     "Graz",
@@ -2486,8 +2320,6 @@ const OLD_ANSWERS: [&str; 7] = [
     "pass.pdf",
 ];
 
-/// The staff form of the declaration as the wizard sends it back: every key it
-/// edits, as stored.
 fn staff_form(current: &Value) -> serde_json::Map<String, Value> {
     let mut form = serde_json::Map::new();
     for key in [
@@ -2520,8 +2352,6 @@ fn staff_form(current: &Value) -> serde_json::Map<String, Value> {
     form
 }
 
-/// Staff save the declaration with `change` applied to the stored form;
-/// returns the saved declaration.
 async fn staff_save(
     app: &PayerApp,
     lead_id: Uuid,
@@ -2543,16 +2373,6 @@ async fn staff_save(
     saved["declaration"].clone()
 }
 
-/// QA 2026-10-06 (S1): the payer's address changes after the payer sent the
-/// answers. Whoever holds the new address opens a new link: it shows none of
-/// the old answers, no payment route, no files and no acknowledgement — and
-/// a link to a payer nobody answered for yet prefills what the lead entered
-/// about the payer (owner 2026-10-10), while a link after a payer's answers
-/// shows the name and the relationship only.
-///
-/// QA retest 2026-10-06 (R2-a): the declaration still holds the identity the
-/// old address's payer stated, so the lead's cabinet keeps hiding it and does
-/// not change the payer until staff name another payer.
 #[tokio::test]
 async fn a_new_address_gets_a_link_without_the_previous_answers() {
     let Some(app) = payer_app().await else { return };
@@ -2566,8 +2386,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     named["phone"] = json!("+49 30 5550100");
     name_payer(&app, lead_id, &patient, named).await;
     submit_request(&app, lead_id).await;
-    // A historic expected total (the column stays; nothing writes it since
-    // the endpoint was removed 2026-10-22).
     sqlx::query(
         "INSERT INTO lead_payer_statements (lead_id, source, estimated_total_eur)
          VALUES ($1, 'link', 500)
@@ -2578,8 +2396,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     .await
     .unwrap();
 
-    // A fresh link: what the lead entered about the payer, as editable
-    // defaults (owner 2026-10-10, QA C4-f); never an identity document.
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let session = open_session(&app, &token).await;
     let headers = [
@@ -2618,7 +2434,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     }
     assert!(missing.contains(&json!("birth_place")), "{fresh}");
 
-    // The payer answers, uploads the identity document and sends.
     consent(&app, &token, &session).await;
     let (status, body) = patch(&app, &token, &session, person_answers()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -2649,7 +2464,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
         "the current statement is never a previous one: {before}"
     );
 
-    // Staff change the payer's address: the same payer, another e-mail.
     let declaration_path = format!("/api/v1/leads/{lead_id}/payer-declaration");
     let (_, stored) = with_login(&app, "GET", &declaration_path, &app.manager(), None).await;
     let current = &stored["declaration"];
@@ -2724,9 +2538,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     for value in OLD_ANSWERS {
         assert!(!context.to_string().contains(value), "{value}: {context}");
     }
-    // The sent statement of before stays readable for staff (QA 2026-10-25,
-    // map item 95): who sent it, when, when it was superseded and its
-    // archived identity document — names and dates only, no answers.
     let archived_statement = context["archived_statement"].clone();
     assert!(archived_statement.is_string(), "{context}");
     let (status, after) = with_login(&app, "GET", &link_path, &app.manager(), None).await;
@@ -2774,10 +2585,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     assert_eq!(archived_name.as_deref(), Some("Viktor Zahler"));
     assert_eq!(archived_answers["id_document_number"], "P1234567");
     assert_eq!(archived_answers["occupation"], "Kaufmann");
-    // The statement is reset, but the declaration still holds the identity
-    // the payer stated (QA retest R2-a): the lead's cabinet shows the name,
-    // the type, the relationship and the own consent only, and does not
-    // change the payer.
     let request_path = format!("/api/v1/me/lead-requests/{lead_id}");
     let (_, request) = with_login(&app, "GET", &request_path, &patient, None).await;
     let shown = &request["payer"];
@@ -2820,7 +2627,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "payer_answered_by_payer");
-    // Another staff save for the same payer keeps the record.
     let saved = staff_save(&app, lead_id, |form| {
         form.insert("phone".into(), json!("+43 1 5550199"));
     })
@@ -2831,7 +2637,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     assert_eq!(request["payer"]["answered_by_payer"], true, "{request}");
     assert!(request["payer"]["phone"].is_null(), "{request}");
 
-    // The new address opens a new link: nothing of the old answers.
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     {
         let received = app.fake.received.lock().unwrap();
@@ -2899,8 +2704,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     assert_eq!(refused["code"], "payer_consent_required");
 
-    // Staff name another payer (another last name): the record goes, the
-    // lead's cabinet may name the payer again.
     let saved = staff_save(&app, lead_id, |form| {
         form.insert("last_name".into(), json!("Zahler-Neu"));
     })
@@ -2918,7 +2721,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     let (_, request) = with_login(&app, "GET", &request_path, &patient, None).await;
     assert_eq!(request["payer"]["answered_by_payer"], false, "{request}");
     assert_eq!(request["payer"]["last_name"], "Zahler-Neu", "{request}");
-    // The draft of the new address was never sent: nothing to keep of it.
     let (_, after_rename) = with_login(&app, "GET", &link_path, &app.manager(), None).await;
     assert_eq!(
         after_rename["previous_questionnaires"]
@@ -2930,9 +2732,6 @@ async fn a_new_address_gets_a_link_without_the_previous_answers() {
     );
     name_payer(&app, lead_id, &patient, viktor()).await;
 
-    // The payer answers once more and sends; then staff change the surname
-    // (another person): that statement is listed first, the older one after
-    // it (QA 2026-10-25, map item 95).
     submit_request(&app, lead_id).await;
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let session = open_session(&app, &token).await;
@@ -3025,7 +2824,6 @@ async fn issuing_a_paying_parent_cabinet_login_revokes_an_older_payer_link() {
     let mut payer = viktor();
     payer["email"] = json!(email);
     payer["relationship_kind"] = json!("parent");
-    // Named again before the send (the sent form is read-only, owner 2026-10-26).
     sqlx::query("UPDATE leads SET portal_submitted_at = NULL WHERE id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -3034,8 +2832,6 @@ async fn issuing_a_paying_parent_cabinet_login_revokes_an_older_payer_link() {
     name_payer(&app, lead_id, &patient, payer).await;
     submit_request(&app, lead_id).await;
     let (token, _) = send_link(&app, lead_id, json!({})).await;
-    // Correcting the lead's age and giving the named parent cabinet access
-    // changes how that same payer answers; the old independent link must close.
     sqlx::query("UPDATE leads SET date_of_birth = (CURRENT_DATE - INTERVAL '10 years')::date, trusted_contacts = $2 WHERE id = $1")
         .bind(lead_id)
         .bind(json!([{ "id": contact_id, "name": "Viktor Zahler", "relation": "father", "email": email }]))
@@ -3057,10 +2853,6 @@ async fn issuing_a_paying_parent_cabinet_login_revokes_an_older_payer_link() {
     assert_eq!(rejected["code"], "link_revoked", "{rejected}");
 }
 
-/// The payer's invitation and code are followed like the sign-in e-mails
-/// (owner request 2026-10-24): a bounce is stored and told once to the staff
-/// member who sent the link, also for the code the payer asked for, without
-/// the payer's address or name.
 #[tokio::test]
 async fn an_undelivered_payer_e_mail_is_told_once_to_who_sent_the_link() {
     let Some(app) = payer_app().await else { return };
@@ -3095,7 +2887,6 @@ async fn an_undelivered_payer_e_mail_is_told_once_to_who_sent_the_link() {
             json!({ "id": code, "status": "bounced", "smtp_code": "550" }),
         );
     }
-    // Other tests of this binary send e-mails too: sync until ours settled.
     for _ in 0..20 {
         gmed_server::mail::delivery::sync_due(&app.state).await;
         let open: i64 = sqlx::query_scalar(
@@ -3149,7 +2940,6 @@ async fn an_undelivered_payer_e_mail_is_told_once_to_who_sent_the_link() {
         notices[0].3,
         Some(json!({ "email": "code", "delivery_status": "bounced" }))
     );
-    // The wizard's payer panel shows both e-mails with their delivery.
     let (status, panel) = with_login(
         &app,
         "GET",
@@ -3172,7 +2962,6 @@ async fn an_undelivered_payer_e_mail_is_told_once_to_who_sent_the_link() {
         "{shown}"
     );
 
-    // A later problem word of the same message adds no second notice.
     sqlx::query(
         "UPDATE lead_payer_link_emails SET delivery_final = false, delivery_checked_at = NULL
          WHERE lead_id = $1 AND kind = 'code'",
@@ -3228,11 +3017,6 @@ async fn patient_consents(
     .unwrap()
 }
 
-/// QA 2026-10-25, F-G2 (S1): the lead names the payer in the cabinet without
-/// a date of birth (optional there) and gives both consents; staff complete
-/// the date of birth in the wizard. That completes the same payer: both
-/// consents, the payer's link and the record that the payer was informed
-/// stay. Only a date of birth already set and changed names another payer.
 #[tokio::test]
 async fn staff_completing_the_payers_date_of_birth_keep_consents_and_link() {
     let Some(app) = payer_app().await else { return };
@@ -3266,7 +3050,6 @@ async fn staff_completing_the_payers_date_of_birth_keep_consents_and_link() {
     .unwrap();
     assert!(informed.is_some(), "the invitation informs the payer");
 
-    // Staff add the date of birth: the same payer.
     let saved = staff_save(&app, lead_id, |form| {
         form.insert("date_of_birth".into(), json!("1958-03-14"));
     })
@@ -3305,7 +3088,6 @@ async fn staff_completing_the_payers_date_of_birth_keep_consents_and_link() {
         "{saves:?}"
     );
 
-    // Staff change the date of birth already set: another person.
     staff_save(&app, lead_id, |form| {
         form.insert("date_of_birth".into(), json!("1959-03-14"));
     })
@@ -3324,7 +3106,6 @@ async fn staff_completing_the_payers_date_of_birth_keep_consents_and_link() {
     assert_eq!(status, StatusCode::GONE, "{body}");
 }
 
-/// The payer's stored triggers (key, active) of `keys`.
 async fn stored_payer_triggers(pool: &PgPool, lead_id: Uuid, keys: &[&str]) -> Vec<(String, bool)> {
     let triggers: Option<Value> =
         sqlx::query_scalar("SELECT triggers FROM lead_risk_assessments WHERE lead_id = $1")
@@ -3360,11 +3141,6 @@ async fn assessment_started(pool: &PgPool, lead_id: Uuid) -> bool {
     .unwrap_or(false)
 }
 
-/// Owner decision 2026-10-25 «Рахувати лише відправлене» for the payer link:
-/// the payer's draft «Ja» (PEP, a black-list citizenship) fires no stored
-/// trigger — staff's enhanced check and the risk assessment do not see it —
-/// yet the payer's form asks the proof of funds by the draft; corrected to
-/// «Nein» before the submit, nothing is left.
 #[tokio::test]
 async fn a_payer_draft_counts_only_once_submitted() {
     let Some(app) = payer_app().await else { return };
@@ -3379,8 +3155,6 @@ async fn a_payer_draft_counts_only_once_submitted() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["funds_proof_required"], false, "{body}");
 
-    // A draft PEP «Ja» and a black-list citizenship: the form asks the proof
-    // of funds at once …
     let (status, body) = patch(
         &app,
         &token,
@@ -3401,7 +3175,6 @@ async fn a_payer_draft_counts_only_once_submitted() {
             .contains(&json!("funds_proof_upload")),
         "{body}"
     );
-    // … and staff's view of the questionnaire shows the level it asks by …
     let (_, info) = with_login(
         &app,
         "GET",
@@ -3414,7 +3187,6 @@ async fn a_payer_draft_counts_only_once_submitted() {
         info["questionnaire"]["check_level"].as_u64().unwrap() >= 2,
         "{info}"
     );
-    // … but nothing is stored: no trigger, no hold, no enhanced check.
     assert_eq!(
         stored_payer_triggers(pool, lead_id, &["T6", "T14", "T15"]).await,
         vec![]
@@ -3423,7 +3195,6 @@ async fn a_payer_draft_counts_only_once_submitted() {
     let (_, check) = with_login(&app, "GET", &check_path, &app.manager(), None).await;
     assert_eq!(check["required"], false, "{check}");
 
-    // Corrected to «Nein» before the submit: the form no longer asks for it.
     let (status, body) = patch(
         &app,
         &token,
@@ -3448,7 +3219,6 @@ async fn a_payer_draft_counts_only_once_submitted() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Nothing of the corrected draft is left — not even an inactive row.
     assert_eq!(
         stored_payer_triggers(pool, lead_id, &["T6", "T14", "T15"]).await,
         vec![]
@@ -3467,10 +3237,6 @@ async fn a_payer_draft_counts_only_once_submitted() {
     assert_eq!(check["required"], false, "{check}");
 }
 
-/// A sent «Ja» counts at once and stays (the ratchet): the PEP knock-out
-/// holds the link for the review; reopened for corrections, the draft
-/// «Nein» keeps the stored trigger as it was (pending), and the submitted
-/// «Nein» leaves it sticky, no longer active.
 #[tokio::test]
 async fn a_submitted_payer_yes_is_sticky() {
     let Some(app) = payer_app().await else { return };
@@ -3520,7 +3286,6 @@ async fn a_submitted_payer_yes_is_sticky() {
     .await;
     assert_eq!(check["required"], true, "{check}");
 
-    // Reopened (block D requested): the draft «Nein» withdraws nothing yet.
     let (status, requested) = with_login(
         &app,
         "POST",
@@ -3542,7 +3307,6 @@ async fn a_submitted_payer_yes_is_sticky() {
         stored_payer_triggers(pool, lead_id, &["T14"]).await,
         vec![("T14".to_string(), true)]
     );
-    // The form asks by the stored level, which the sent «Ja» keeps.
     assert_eq!(body["funds_proof_required"], true, "{body}");
     assert_eq!(body["missing_for_submit"], json!([]), "{body}");
     let (status, body) = as_payer(
@@ -3563,7 +3327,6 @@ async fn a_submitted_payer_yes_is_sticky() {
     );
 }
 
-/// Sends the payer's answers (`declared_correct`).
 async fn submit_answers(app: &PayerApp, token: &str, session: &str) -> (StatusCode, Value) {
     as_payer(
         app,
@@ -3575,7 +3338,6 @@ async fn submit_answers(app: &PayerApp, token: &str, session: &str) -> (StatusCo
     .await
 }
 
-/// Raised events of the payer's `key`.
 async fn payer_trigger_events(pool: &PgPool, lead_id: Uuid, key: &str) -> i64 {
     sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM lead_risk_events
@@ -3589,10 +3351,6 @@ async fn payer_trigger_events(pool: &PgPool, lead_id: Uuid, key: &str) -> i64 {
     .unwrap()
 }
 
-/// Owner decision 2026-10-26, extending «Рахувати лише відправлене» to the
-/// payment route of section 8: the payer's draft «cash» is kept on the
-/// declaration (the payer's form asks by it: the proof of funds) but fires no
-/// stored T9; changed to a bank transfer before the submit, nothing is left.
 #[tokio::test]
 async fn a_payer_draft_payment_route_counts_only_once_submitted() {
     let Some(app) = payer_app().await else { return };
@@ -3607,9 +3365,7 @@ async fn a_payer_draft_payment_route_counts_only_once_submitted() {
     let (status, body) = patch(&app, &token, &session, answers).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["payment_route"]["payment_method"], "cash", "{body}");
-    // The form asks by the draft: cash raises the level (T4 + T5 + T9) …
     assert_eq!(body["funds_proof_required"], true, "{body}");
-    // … but nothing is stored.
     assert_eq!(
         stored_payer_triggers(pool, lead_id, &["T8", "T9"]).await,
         vec![]
@@ -3627,7 +3383,6 @@ async fn a_payer_draft_payment_route_counts_only_once_submitted() {
         "{info}"
     );
 
-    // Changed to a bank transfer and sent: nothing of the cash is left.
     let (status, body) = patch(&app, &token, &session, bank_transfer()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["funds_proof_required"], false, "{body}");
@@ -3643,9 +3398,6 @@ async fn a_payer_draft_payment_route_counts_only_once_submitted() {
     assert_eq!(payer_trigger_events(pool, lead_id, "T9").await, 0);
 }
 
-/// A sent «cash» counts at once and stays (the ratchet): reopened for
-/// corrections, a draft bank transfer withdraws nothing; sent, T9 stays,
-/// no longer active.
 #[tokio::test]
 async fn a_submitted_payer_cash_is_sticky() {
     let Some(app) = payer_app().await else { return };
@@ -3671,7 +3423,6 @@ async fn a_submitted_payer_cash_is_sticky() {
         vec![("T9".to_string(), true)]
     );
 
-    // Reopened: the draft bank transfer withdraws nothing yet.
     let (token, _) = send_link(&app, lead_id, json!({ "reopen": true })).await;
     let session = open_session(&app, &token).await;
     let (status, body) = patch(&app, &token, &session, bank_transfer()).await;
@@ -3680,7 +3431,6 @@ async fn a_submitted_payer_cash_is_sticky() {
         stored_payer_triggers(pool, lead_id, &["T9"]).await,
         vec![("T9".to_string(), true)]
     );
-    // Sent: T9 stays (sticky), no longer active.
     let (status, body) = submit_answers(&app, &token, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
@@ -3689,18 +3439,11 @@ async fn a_submitted_payer_cash_is_sticky() {
     );
 }
 
-/// A payment route the link did not write counts at once, also while the
-/// payer's statement is a draft: staff's own route (set directly here, as a
-/// migration would; the wizard's endpoint is tested in
-/// `a_staff_payment_route_counts_at_once_while_the_payer_drafts`) fires T9 on
-/// the next evaluation; a route the payer wrote
-/// and staff changed afterwards is staff's.
 #[tokio::test]
 async fn a_payment_route_not_written_by_the_link_counts_at_once() {
     let Some(app) = payer_app().await else { return };
     let pool = app.pool();
     let (lead_id, _) = lead_with_payer(&app, "route-staff").await;
-    // Before any link: staff's cash fires at once.
     sqlx::query("UPDATE lead_payer_declarations SET payment_method = 'cash' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -3715,15 +3458,12 @@ async fn a_payment_route_not_written_by_the_link_counts_at_once() {
         "staff's cash counts although the payer's statement is a draft"
     );
 
-    // The payer drafts a bank transfer: the draft withdraws nothing …
     let (status, body) = patch(&app, &token, &session, person_answers()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         stored_payer_triggers(pool, lead_id, &["T9"]).await,
         vec![("T9".to_string(), true)]
     );
-    // … and staff changing that route (to a card) make it theirs: it counts
-    // on the next evaluation, the statement still unsent.
     sqlx::query("UPDATE lead_payer_declarations SET payment_method = 'card' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -3738,7 +3478,6 @@ async fn a_payment_route_not_written_by_the_link_counts_at_once() {
     );
 }
 
-/// Section 8 changed to a bank transfer (cash cleared the account fields).
 fn bank_transfer() -> Value {
     json!({
         "payment_method": "bank_transfer",
@@ -3748,7 +3487,6 @@ fn bank_transfer() -> Value {
     })
 }
 
-/// `POST /leads/{id}/payer-declaration/payment-route` as `bearer`.
 async fn staff_route(
     app: &PayerApp,
     lead_id: Uuid,
@@ -3765,9 +3503,6 @@ async fn staff_route(
     .await
 }
 
-/// Staff's payment route in the wizard (owner 2026-10-26) counts at once,
-/// also while the payer's own statement is a draft; the payer's later answer
-/// on the link replaces it (last writer wins) and waits for the submit again.
 #[tokio::test]
 async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
     let Some(app) = payer_app().await else { return };
@@ -3777,7 +3512,6 @@ async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
     let session = open_session(&app, &token).await;
     consent(&app, &token, &session).await;
     assert!(assessment_started(pool, lead_id).await);
-    // The payer drafts a bank transfer.
     let (status, body) = patch(&app, &token, &session, person_answers()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(stored_payer_triggers(pool, lead_id, &["T9"]).await, vec![]);
@@ -3788,7 +3522,6 @@ async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
         "{read}"
     );
 
-    // Read-only roles see it, write nothing.
     for role in ["ceo_assistant", "billing"] {
         let (status, body) = staff_route(
             &app,
@@ -3809,8 +3542,6 @@ async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Staff set cash: the route is staff's, T9 fires at once, the payer's
-    // statement still a draft.
     let (status, saved) = staff_route(
         &app,
         lead_id,
@@ -3847,7 +3578,6 @@ async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
         vec![("T9".to_string(), true)]
     );
 
-    // Staff change it to a bank transfer: T9 at once inactive.
     let (status, saved) = staff_route(
         &app,
         lead_id,
@@ -3866,8 +3596,6 @@ async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
         vec![("T9".to_string(), false)]
     );
 
-    // The payer answers section 8 again: the payer's route wins and is the
-    // payer's draft again — its cash waits for the submit.
     let (status, body) = patch(&app, &token, &session, json!({ "payment_method": "cash" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["payment_route"]["payment_method"], "cash", "{body}");
@@ -3886,7 +3614,6 @@ async fn a_staff_payment_route_counts_at_once_while_the_payer_drafts() {
 
 const PAPER: &str = "/payer-questionnaire";
 
-/// A staff upload of the paper path's questionnaire (multipart with a bearer).
 async fn staff_paper_upload(
     app: &PayerApp,
     lead_id: Uuid,
@@ -3915,12 +3642,6 @@ async fn staff_paper_upload(
     (status, body)
 }
 
-/// The paper path of a paying organisation (owner rule 2026-10-29, DEV QA
-/// 2026-10-30): staff enter the signed paper Selbstauskunft into the payer's
-/// own questionnaire — representative, identity document, beneficial owners,
-/// PEP, sanctions links, payment route — with the link's validation; the
-/// sent answers are staff's, end a link still out, identify the payer and
-/// complete the organisation's GwG sheet, all before any risk decision.
 #[tokio::test]
 async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     let Some(app) = payer_app().await else { return };
@@ -3942,7 +3663,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     )
     .await;
     submit_request(&app, lead_id).await;
-    // A link went out first; the organisation answers on paper instead.
     send_link(&app, lead_id, json!({})).await;
     assert_eq!(active_links(pool, lead_id).await, 1);
     let path = format!("/api/v1/leads/{lead_id}{PAPER}");
@@ -3957,7 +3677,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
         read["answers"]["organisation_name"], "Beispiel Logistik GmbH",
         "{read}"
     );
-    // Read-only roles look, write nothing.
     let (status, body) = with_login(
         &app,
         "POST",
@@ -3967,8 +3686,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // Staff transcribe in any order: the privacy notice the payer signed on
-    // paper stays missing until recorded.
     let (status, body) = with_login(
         &app,
         "POST",
@@ -3990,8 +3707,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["privacy"]["acknowledged_at"].is_string(), "{body}");
-    // The notice read on paper informs the payer: «Кто платит» needs no
-    // separate tick (DEV QA 2026-10-30).
     let informed: bool = sqlx::query_scalar(
         "SELECT payer_informed_at IS NOT NULL FROM lead_payer_declarations WHERE lead_id = $1",
     )
@@ -4001,7 +3716,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     .unwrap();
     assert!(informed);
 
-    // The link's validation: a person's key is refused for a company.
     let (status, body) = with_login(
         &app,
         "POST",
@@ -4052,7 +3766,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
         json!(["id_document_upload"]),
         "{body}"
     );
-    // The route staff transcribe is staff's and counts at once.
     let (route_by, marker): (Option<String>, Option<String>) = sqlx::query_as(
         r#"SELECT d.payment_route_entered_by, s.payment_route_marker
            FROM lead_payer_declarations d JOIN lead_payer_statements s USING (lead_id)
@@ -4065,7 +3778,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     assert_eq!(route_by.as_deref(), Some("staff"));
     assert_eq!(marker, None);
 
-    // The representative's identity document the organisation handed over.
     let (status, body) = staff_paper_upload(&app, lead_id, "identity-document", &manager).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["missing_for_submit"], json!([]), "{body}");
@@ -4079,7 +3791,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     assert_eq!(access_kind, "staff");
     assert!(uploaded_by.is_some());
 
-    // Staff confirm the paper form; without it nothing is sent.
     let (status, body) = with_login(&app, "POST", &format!("{path}/submit"), &manager, None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "declaration_required", "{body}");
@@ -4103,7 +3814,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     .unwrap();
     assert_eq!(source, "staff");
     assert!(answered_by.is_some());
-    // The link still out is over: the organisation answered on paper.
     assert_eq!(active_links(pool, lead_id).await, 0);
     let reason: Option<String> = sqlx::query_scalar(
         "SELECT revoked_reason FROM lead_payer_links WHERE lead_id = $1 ORDER BY created_at DESC LIMIT 1",
@@ -4119,8 +3829,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     assert_eq!(context["access_kind"], "staff", "{context}");
     assert_eq!(context["recorded_how"], "paper", "{context}");
 
-    // The payer counts as answered: identified with the document, and the
-    // wizard knows staff entered it.
     let (_, declaration) = with_login(
         &app,
         "GET",
@@ -4134,8 +3842,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     assert_eq!(identification["statement_by_staff"], true, "{declaration}");
     assert_eq!(identification["identity_document"], true, "{declaration}");
 
-    // The organisation's GwG sheet made now has everything the organisation
-    // states: its signature can be confirmed.
     let (status, sheet) = with_login(
         &app,
         "POST",
@@ -4165,7 +3871,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
         "{status} {signed}"
     );
 
-    // Sent answers change only after a reopen.
     let (status, body) = with_login(
         &app,
         "POST",
@@ -4190,7 +3895,6 @@ async fn staff_enter_an_organisations_paper_answers_like_the_link() {
     assert_eq!(body["answers"]["representative_role"], "Prokuristin");
 }
 
-/// Without a third party there is no paper questionnaire.
 #[tokio::test]
 async fn the_paper_questionnaire_is_only_for_a_third_party() {
     let Some(app) = payer_app().await else { return };
@@ -4207,9 +3911,6 @@ async fn the_paper_questionnaire_is_only_for_a_third_party() {
     assert_eq!(body["code"], "no_third_party", "{body}");
 }
 
-/// Owner decision 2026-11-10: a paying organisation uploads its commercial
-/// register extract on its own link; the extract is then on file (it lifts
-/// the representative's ID). A person payer has no register extract.
 #[tokio::test]
 async fn an_organisation_uploads_its_register_extract_on_the_link() {
     let Some(app) = payer_app().await else { return };
@@ -4233,7 +3934,6 @@ async fn an_organisation_uploads_its_register_extract_on_the_link() {
     submit_request(&app, lead_id).await;
     let (token, _) = send_link(&app, lead_id, json!({})).await;
     let session = open_session(&app, &token).await;
-    // Nothing is uploaded before the privacy notice.
     let (status, body) =
         payer_upload(&app, REGISTER_EXTRACT, &token, &session, "hr-auszug.pdf").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -4242,9 +3942,6 @@ async fn an_organisation_uploads_its_register_extract_on_the_link() {
         payer_upload(&app, REGISTER_EXTRACT, &token, &session, "hr-auszug.pdf").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["register_extract_on_file"], true, "{body}");
-    // QA 2026-11-10: the page listed the extract as a scan of the
-    // representative's ID and offered to read a passport from it. The file is
-    // named as the extract, and no identity document is read from it.
     assert_eq!(
         body["identity_documents"][0]["register_extract"], true,
         "{body}"
@@ -4274,8 +3971,6 @@ async fn an_organisation_uploads_its_register_extract_on_the_link() {
     .expect("the extract is filed with the lead");
     assert!(name.starts_with("Handelsregisterauszug"), "{name}");
     assert!(notes.unwrap_or_default().contains("über den Link"));
-    // qa-fix-117: the person payer's document-data gate leaves an
-    // organisation to its GwG sheet, also once its answers are sent.
     sqlx::query("UPDATE lead_payer_statements SET submitted_at = now() WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -4299,7 +3994,6 @@ async fn an_organisation_uploads_its_register_extract_on_the_link() {
         "Payer identity document data are not entered"
     ));
 
-    // A person payer is refused.
     let (person_lead, _) = lead_with_payer(&app, "register-extract-person").await;
     let (token, _) = send_link(&app, person_lead, json!({})).await;
     let session = open_session(&app, &token).await;
@@ -4309,11 +4003,6 @@ async fn an_organisation_uploads_its_register_extract_on_the_link() {
     assert_eq!(body["code"], "register_extract_organisation_only", "{body}");
 }
 
-/// Owner decision 2026-11-13 (release QA F-x3): a link handed over without
-/// e-mail informs the payer once the payer accepts the privacy notice in it.
-/// The declaration records the time and the link as the source (no staff
-/// member), «payer_not_informed» leaves the gate, and a staff save — with or
-/// without the tick — keeps that record.
 #[tokio::test]
 async fn the_payers_notice_accepted_in_a_manual_link_counts_as_informed() {
     let Some(app) = payer_app().await else { return };
@@ -4371,15 +4060,12 @@ async fn the_payers_notice_accepted_in_a_manual_link_counts_as_informed() {
     assert!(actor.is_none(), "{context}");
     assert_eq!(context["payer_informed_recorded"], true, "{context}");
 
-    // The second acknowledgement keeps the first record.
     consent(&app, &token, &session).await;
     let (_, again) = with_login(&app, "GET", &declaration_path, &app.manager(), None).await;
     assert_eq!(again["declaration"]["payer_informed_at"], informed_at);
     let consents = audit_contexts(pool, "payer_questionnaire_consent", lead_id).await;
     assert_eq!(consents.last().unwrap().1["payer_informed_recorded"], false);
 
-    // Staff save the same payer without the tick, then with it: the link's
-    // record stays, with its time and without an author.
     let saved = staff_save(&app, lead_id, |form| {
         form.insert("payer_informed".into(), json!(false));
     })
@@ -4392,8 +4078,6 @@ async fn the_payers_notice_accepted_in_a_manual_link_counts_as_informed() {
     assert_eq!(saved["payer_informed_via"], "link", "{saved}");
 }
 
-/// The CEO's manual code (owner decision 2026-11-16) as a raw call: the
-/// status, the headers and the body.
 async fn issue_manual_code(
     app: &PayerApp,
     lead_id: Uuid,
@@ -4423,7 +4107,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
         .map(|(_, id)| *id)
         .unwrap();
 
-    // The payer asked for an e-mail code (it may never arrive) and mistyped once.
     let (status, sent) = as_payer(&app, "POST", CODE, &link, None).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
     let mailed = app.last_code();
@@ -4435,7 +4118,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
     let (_, body) = as_payer(&app, "POST", VERIFY, &link, Some(json!({ "code": wrong }))).await;
     assert_eq!(body["attempts_left"], 4, "{body}");
 
-    // Everyone but the CEO is refused, the CEO's assistant too.
     for role in [
         "patient_manager",
         "sales",
@@ -4456,7 +4138,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
             .unwrap();
     assert_eq!(issued, 0);
 
-    // Within the minute of the e-mail code: the CEO is not held back by it.
     let (status, headers, body) = issue_manual_code(&app, lead_id, &app.staff("ceo")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(headers.get("cache-control").unwrap(), "no-store");
@@ -4471,7 +4152,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
     assert!((13..=15).contains(&minutes), "{minutes}");
     let link_id: Uuid = body["link_id"].as_str().unwrap().parse().unwrap();
 
-    // Not stored in plain text: the link holds a hash, attempts start over.
     let (stored, attempts): (String, i32) =
         sqlx::query_as("SELECT code_hash, code_attempts FROM lead_payer_links WHERE id = $1")
             .bind(link_id)
@@ -4481,12 +4161,10 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
     assert_ne!(stored, code);
     assert_eq!(attempts, 0);
 
-    // A second one within the minute waits.
     let (status, _, limited) = issue_manual_code(&app, lead_id, &app.staff("ceo")).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{limited}");
     assert_eq!(limited["code"], "code_rate_limited");
 
-    // The audit row names the link and the expiry, never the code.
     let audited = audit_contexts(pool, "payer_link_manual_code_issued", lead_id).await;
     assert_eq!(audited.len(), 1);
     assert_eq!(audited[0].0, Some(ceo_id));
@@ -4507,7 +4185,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
     .unwrap();
     assert_eq!(leaked, 0);
 
-    // Staff see the history line, the CEO the button; the code is not there.
     let path = format!("/api/v1/leads/{lead_id}/payer-link");
     let (status, state) = with_login(&app, "GET", &path, &app.staff("ceo"), None).await;
     assert_eq!(status, StatusCode::OK, "{state}");
@@ -4521,8 +4198,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
     assert_eq!(state["link"]["manual_codes"].as_array().unwrap().len(), 1);
     assert_eq!(state["link"]["can_issue_manual_code"], false, "{state}");
 
-    // The payer page shows the code field; the mailed code no longer works,
-    // the wrong try before the manual code is forgotten.
     let (_, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
     assert_eq!(opened["code_pending"], true, "{opened}");
     if mailed != code {
@@ -4537,7 +4212,6 @@ async fn only_the_ceo_issues_a_code_by_hand_and_the_payer_verifies_with_it() {
     assert_eq!(status, StatusCode::OK, "{verified}");
     assert!(verified["session"].is_string());
 
-    // A revoked link takes no code.
     let (status, _) = with_login(
         &app,
         "POST",
@@ -4559,13 +4233,11 @@ async fn no_manual_code_without_an_active_link() {
     let Some(app) = payer_app().await else { return };
     let pool = app.pool();
 
-    // No link yet.
     let (lead_id, _) = lead_with_payer(&app, "manual-none").await;
     let (status, _, body) = issue_manual_code(&app, lead_id, &app.staff("ceo")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["reason"], "none");
 
-    // An expired link.
     send_link(&app, lead_id, json!({})).await;
     sqlx::query(
         "UPDATE lead_payer_links SET expires_at = now() - interval '1 minute' WHERE lead_id = $1",
@@ -4578,7 +4250,6 @@ async fn no_manual_code_without_an_active_link() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["reason"], "expired");
 
-    // A locked link.
     let (other, _) = lead_with_payer(&app, "manual-locked").await;
     send_link(&app, other, json!({})).await;
     sqlx::query("UPDATE lead_payer_links SET locked_at = now() WHERE lead_id = $1")
@@ -4590,7 +4261,6 @@ async fn no_manual_code_without_an_active_link() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["reason"], "locked");
 
-    // An unknown lead.
     let (status, _, _) = issue_manual_code(&app, Uuid::new_v4(), &app.staff("ceo")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let issued: i64 = sqlx::query_scalar(
@@ -4605,9 +4275,6 @@ async fn no_manual_code_without_an_active_link() {
 
 const CODE_STATUS: &str = "/api/v1/public/payer-link/code-status";
 
-/// The page's poll whether a code waits (fix-86): a code the CEO issues by
-/// hand turns it true; it reads only — no `last_seen_at`, no audit — and
-/// refuses a revoked link like every other call.
 #[tokio::test]
 async fn the_code_status_poll_sees_a_manual_code_and_changes_nothing() {
     let Some(app) = payer_app().await else { return };
@@ -4649,10 +4316,8 @@ async fn the_code_status_poll_sees_a_manual_code_and_changes_nothing() {
     assert_eq!(headers.get("cache-control").unwrap(), "no-store");
     assert_eq!(body, json!({ "code_pending": false, "code_sent_at": null }));
 
-    // No query string, as on the other payer routes.
     let (status, _) = as_payer(&app, "GET", &format!("{CODE_STATUS}?x=1"), &link, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // Without the link: refused.
     let (status, body) = as_payer(&app, "GET", CODE_STATUS, &[], None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["code"], "link_invalid");
@@ -4665,8 +4330,6 @@ async fn the_code_status_poll_sees_a_manual_code_and_changes_nothing() {
     assert!(body["code_sent_at"].is_string(), "{body}");
     assert_eq!(body.as_object().unwrap().len(), 2, "{body}");
 
-    // Read only: the visit and the payer's audit trail stay as they were
-    // (the manual code is the CEO's row).
     let seen_after: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT last_seen_at FROM lead_payer_links WHERE lead_id = $1")
             .bind(lead_id)
@@ -4690,16 +4353,12 @@ async fn the_code_status_poll_sees_a_manual_code_and_changes_nothing() {
     assert_eq!(body["code"], "link_revoked");
 }
 
-/// Owner 2026-11-21: the payer's own link asks for the copy of the identity
-/// document only; type, number, authority, country and dates are staff's,
-/// entered from the copy — also after the payer sent the questionnaire.
 #[tokio::test]
 async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     let Some(app) = payer_app().await else { return };
     let pool = app.pool();
     let (lead_id, _) = lead_with_payer(&app, "iddata").await;
     let data_path = format!("/api/v1/leads/{lead_id}/payer-questionnaire/identity-document-data");
-    // Staff never start a statement here: the payer answers first.
     let (status, body) = with_login(
         &app,
         "PUT",
@@ -4726,7 +4385,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     }
     let (status, body) = patch(&app, &token, &session, answers).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The payer is asked for the copy only.
     assert_eq!(
         body["missing_for_submit"],
         json!(["id_document_upload"]),
@@ -4738,7 +4396,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     let (status, body) = submit_answers(&app, &token, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Staff's view keeps requiring the document's data.
     let path = format!("/api/v1/leads/{lead_id}/payer-link");
     let (_, staff) = with_login(&app, "GET", &path, &app.manager(), None).await;
     let missing = staff["questionnaire"]["missing_for_submit"]
@@ -4750,8 +4407,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     }
     assert!(!missing.contains(&json!("id_document_upload")), "{staff}");
 
-    // A read-only role and another answer are refused (an expired document
-    // is stored since qa-fix-117: see the next test).
     let (status, body) = with_login(
         &app,
         "PUT",
@@ -4772,7 +4427,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["field"], "occupation", "{body}");
 
-    // Staff enter the data after the send; the shared form's «unreadable» is ignored.
     let (status, body) = with_login(
         &app,
         "PUT",
@@ -4793,7 +4447,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     assert_eq!(body["answers"]["id_document_number"], "P1234567", "{body}");
     assert_eq!(body["answers"]["id_issuing_country"], "AT", "{body}");
     assert!(body["submitted_at"].is_string(), "still sent: {body}");
-    // The statement stays the payer's: staff added the document's data only.
     assert_eq!(body["entered_by_staff"], false, "{body}");
     let (source, answered_by): (Option<String>, Option<Uuid>) = sqlx::query_as(
         "SELECT source, answered_by_user FROM lead_payer_statements WHERE lead_id = $1",
@@ -4816,7 +4469,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
     assert!(user.is_some());
     assert_eq!(context["fields"].as_array().unwrap().len(), 6, "{context}");
     assert!(!context.to_string().contains("P1234567"), "{context}");
-    // The same values again change nothing.
     let (status, _) = with_login(
         &app,
         "PUT",
@@ -4832,7 +4484,6 @@ async fn the_payer_uploads_the_identity_copy_only_and_staff_enter_its_data() {
             .len(),
         1
     );
-    // Every other answer stays the payer's.
     let (status, body) = with_login(
         &app,
         "POST",
@@ -4857,8 +4508,6 @@ fn blocks_with(lead: &Value, reason: &str) -> bool {
         .is_some_and(|reasons| reasons.iter().any(|value| value == reason))
 }
 
-/// `POST /leads/{id}/convert` as the CEO; a risk hold is released first, so
-/// the answer names what else holds the conversion.
 async fn convert_refusal(app: &PayerApp, lead_id: Uuid) -> (StatusCode, Value) {
     let convert = format!("/api/v1/leads/{lead_id}/convert");
     let ceo = app.staff("ceo");
@@ -4878,10 +4527,6 @@ async fn convert_refusal(app: &PayerApp, lead_id: Uuid) -> (StatusCode, Value) {
     with_login(app, "POST", &convert, &ceo, None).await
 }
 
-/// qa-fix-117 (owner «дай валідатор»): a person who pays sent the copy of the
-/// ID only; until staff enter the document's data in «Документ плательщика»
-/// the conversion and the payer's GwG sheet are held. An expired document is
-/// stored (as the patient's) and holds them as expired.
 #[tokio::test]
 async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet() {
     let Some(app) = payer_app().await else { return };
@@ -4891,7 +4536,6 @@ async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet()
     let missing_reason = "Payer identity document data are not entered";
     let expired_reason = "Payer identity document has expired";
 
-    // Before the payer answers nothing is asked of staff here.
     let (status, lead) = with_login(&app, "GET", &lead_path, &app.manager(), None).await;
     assert_eq!(status, StatusCode::OK, "{lead}");
     assert_eq!(
@@ -4920,7 +4564,6 @@ async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet()
     let (status, body) = submit_answers(&app, &token, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The copy alone: blocked, named, compliance stage.
     let (_, lead) = with_login(&app, "GET", &lead_path, &app.manager(), None).await;
     let check = readiness_check(&lead, "payer_document_data_entered");
     assert_eq!(check["passed"], false, "{check}");
@@ -4932,7 +4575,6 @@ async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet()
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "payer_document_data_missing", "{refused}");
 
-    // The payer's GwG sheet is made, but its signature waits for the data.
     let (status, sheet) = with_login(
         &app,
         "POST",
@@ -4953,7 +4595,6 @@ async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet()
         "{sheet}"
     );
     let sheet_id = sheet["id"].as_str().unwrap().to_string();
-    // The unsigned payer sheet keeps «Комплаенс завершен» open.
     let (_, lead) = with_login(&app, "GET", &lead_path, &app.manager(), None).await;
     assert!(
         blocks_with(&lead, "Payer GwG sheet is not signed"),
@@ -4987,7 +4628,6 @@ async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet()
         assert!(missing.contains(&json!(key)), "{key}: {refused}");
     }
 
-    // An expired document is stored and named as expired.
     let (status, body) = with_login(
         &app,
         "PUT",
@@ -5031,7 +4671,6 @@ async fn a_person_payers_copy_without_document_data_holds_conversion_and_sheet()
         "{refused}"
     );
 
-    // A valid document: the payer's part is released.
     let (status, body) = with_login(
         &app,
         "PUT",

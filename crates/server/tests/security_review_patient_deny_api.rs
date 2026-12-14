@@ -1,9 +1,3 @@
-//! Security review 2026-12-11 (Codex report, priority 2): an explicit
-//! patient deny rule applies to dashboards, compliance lists and finance
-//! lists BEFORE counting, sorting and LIMIT, as on the patient card. Each
-//! test gives one staff user a record deny on patient B and checks that B
-//! is gone (or anonymous) where A still shows.
-
 use crate::support;
 
 use axum::body::Body;
@@ -73,7 +67,6 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// A patient whose last name is `Lastname{suffix}{tag}`: unique in the body.
 async fn seed_patient(pool: &PgPool, admin: Uuid, tag: &str, suffix: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (
@@ -205,7 +198,6 @@ async fn dashboard_lists_and_counts_leave_a_denied_patient_out() {
     }
     let token = bearer(manager, "patient_manager");
 
-    // Before the rule the manager sees both patients.
     let (status, body) = call(
         &app,
         "GET",
@@ -236,8 +228,6 @@ async fn dashboard_lists_and_counts_leave_a_denied_patient_out() {
     assert!(body.contains(&last_name(&tag, "A")), "{body}");
     assert!(!body.contains(&last_name(&tag, "B")), "{body}");
 
-    // Company-wide counts: an assistant with the deny counts one patient
-    // less than an assistant without it.
     let assistant = seed_user(&pool, &tag, "ceo_assistant").await;
     let other_assistant = seed_user(&pool, &tag, "ceo_assistant").await;
     deny(&pool, assistant, "ceo_assistant", b, admin).await;
@@ -278,7 +268,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     let number_b = format!("EXT-B-{tag}");
     seed_external_invoice(&pool, admin, a, Some(order_a), provider, &number_a).await;
     seed_external_invoice(&pool, admin, b, Some(order_b), provider, &number_b).await;
-    // A supplier invoice without an order needs its invoice document.
     let source_document = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -343,7 +332,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     let a_name = last_name(&tag, "A");
     let b_name = last_name(&tag, "B");
 
-    // F-042: incoming invoices — B's invoice is not listed, the total too.
     let (status, body) = call(
         &app,
         "GET",
@@ -359,7 +347,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     let payload: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(payload["total"], json!(1), "{body}");
 
-    // F-121: the debt queue.
     let (status, body) = call(
         &app,
         "GET",
@@ -372,7 +359,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     assert!(body.contains(&format!("DN-{tag}-A")), "{body}");
     assert!(!body.contains(&format!("DN-{tag}-B")), "{body}");
 
-    // F-177: company position — totals stay, B's identity is blanked.
     let (status, body) = call(
         &app,
         "GET",
@@ -385,7 +371,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     assert!(body.contains(&number_b), "{body}");
     assert!(body.contains(&a_name), "{body}");
     assert!(!body.contains(&b_name), "{body}");
-    // The search does not find B by name either.
     let (status, body) = call(
         &app,
         "GET",
@@ -397,7 +382,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains(&b_name), "{body}");
 
-    // F-215: the provider statement keeps B's movement without B.
     let (status, body) = call(
         &app,
         "GET",
@@ -410,7 +394,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
     assert!(body.contains(&number_b), "{body}");
     assert!(!body.contains(&b_name), "{body}");
 
-    // F-191: ledger and its export.
     let year = chrono::Utc::now().format("%Y").to_string();
     for path in [
         format!("/api/v1/invoices/accounting-ledger?year={year}&currency=EUR"),
@@ -422,8 +405,6 @@ async fn finance_lists_drop_or_blank_a_denied_patient() {
         assert!(!body.contains(&b_name), "{path}: {body}");
     }
 
-    // F-199: B's supplier invoice without an order is not there for this
-    // caller.
     let (status, body) = call(
         &app,
         "POST",
@@ -522,8 +503,6 @@ async fn compliance_export_consents_and_lookup_honour_a_deny() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The export needs `patients.edit`: a patient manager assigned to B with
-    // a deny on B gets no export.
     let manager = seed_user(&pool, &tag, "patient_manager").await;
     assign(&pool, b, manager, admin).await;
     deny(&pool, manager, "patient_manager", b, admin).await;
@@ -538,8 +517,6 @@ async fn compliance_export_consents_and_lookup_honour_a_deny() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// F-129: a parent's access to one converted child is revoked on that
-/// child's record; the same login keeps the other child.
 #[tokio::test]
 async fn guardian_access_is_revoked_for_one_child_only() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -597,7 +574,6 @@ async fn guardian_access_is_revoked_for_one_child_only() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // A role that does not issue portal access cannot take it away.
     let billing = seed_user(&pool, &tag, "billing").await;
     let (status, _) = call(
         &app,
@@ -611,8 +587,6 @@ async fn guardian_access_is_revoked_for_one_child_only() {
     assert!(active(second).await);
 }
 
-/// F-034/F-044/F-056: the assignee of a task on a denied patient no longer
-/// lists or opens it; the task of an allowed patient stays.
 #[tokio::test]
 async fn task_shortcuts_yield_to_a_patient_deny() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -657,8 +631,6 @@ async fn task_shortcuts_yield_to_a_patient_deny() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// F-018: a patient deny closes that patient's documents in the list and on
-/// open, for an assigned manager and for a role without assignments.
 #[tokio::test]
 async fn documents_of_a_denied_patient_are_closed() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -735,9 +707,6 @@ async fn documents_of_a_denied_patient_are_closed() {
     }
 }
 
-/// F-009: service-group writes follow the order's reads: a deny on the patient
-/// closes them for an assigned manager, and a lead-stage order is written only
-/// by the manager who owns it.
 #[tokio::test]
 async fn service_group_writes_honour_a_deny_and_the_lead_order_owner() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -809,8 +778,6 @@ async fn service_group_writes_honour_a_deny_and_the_lead_order_owner() {
     assert_ne!(status, StatusCode::FORBIDDEN, "{text}");
 }
 
-/// F-060, F-061: assigning a service package honours an edit deny on the
-/// patient and refuses a closed order.
 #[tokio::test]
 async fn package_assignment_honours_a_deny_and_a_closed_order() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -854,7 +821,6 @@ async fn package_assignment_honours_a_deny_and_a_closed_order() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{text}");
 
-    // An open order passes the checks; the unknown package is refused after.
     let (status, text) = call(
         &app,
         "POST",
@@ -893,10 +859,6 @@ async fn seed_appointment(
     .unwrap();
 }
 
-/// F-085: the provider's interaction history admits each visit by the
-/// appointment row scope in SQL, before the LIMIT. A Concierge task on a
-/// patient does not open that patient's visits, and a medical visit (a
-/// blocked slot for the Concierge) is not listed under the provider.
 #[tokio::test]
 async fn provider_interactions_follow_the_visit_scope_of_the_caller() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -976,8 +938,6 @@ async fn provider_interactions_follow_the_visit_scope_of_the_caller() {
     let interactions = body["interactions"].as_array().unwrap();
     assert_eq!(interactions.len(), 1, "{text}");
     assert_eq!(interactions[0]["title"], open_title);
-    // The linked patients count only the visits in the same scope: one
-    // non-medical visit of the assigned patient, none of the task patient.
     let count_of = |patient: Uuid| {
         body["linked_patients"]
             .as_array()
@@ -993,7 +953,6 @@ async fn provider_interactions_follow_the_visit_scope_of_the_caller() {
         assert!(!text.contains(hidden.as_str()), "{hidden} leaked: {text}");
     }
 
-    // The CEO keeps the whole history.
     let (status, text) = call(
         &app,
         "GET",
@@ -1031,9 +990,6 @@ async fn seed_hotel_task(
     .unwrap()
 }
 
-/// F-036: the hotel report leaves out a patient the caller is denied, and
-/// its room and breakfast details are not changed for a patient whose view
-/// or edit is denied.
 #[tokio::test]
 async fn hotel_report_honours_patient_denies_for_listing_and_details() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1160,9 +1116,6 @@ async fn seed_patient_document(pool: &PgPool, patient: Uuid, admin: Uuid, name: 
     id
 }
 
-/// F-197: the patient timeline lists exactly the documents the document list
-/// opens to the reader: a record deny on one document hides it for the patient
-/// manager and the CEO assistant; the CEO still sees both.
 #[tokio::test]
 async fn timeline_documents_follow_the_document_rules() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1206,9 +1159,6 @@ async fn timeline_documents_follow_the_document_rules() {
     assert!(body.contains(&closed_name), "{body}");
 }
 
-/// F-099/F-218: the clinical record and its PDFs follow the reader's patient
-/// field policy: hidden sections are blanked or left out, a PDF made only of
-/// hidden sections is refused. The CEO is unaffected.
 #[tokio::test]
 async fn clinical_record_and_pdfs_follow_the_field_policy() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1245,7 +1195,6 @@ async fn clinical_record_and_pdfs_follow_the_field_policy() {
     .execute(&pool)
     .await
     .unwrap();
-    // Each test runs on its own database: the role policy change stays here.
     sqlx::query(
         r#"UPDATE field_access_policies SET access_level = 'hidden', condition_type = NULL
            WHERE role = 'patient_manager' AND entity_type = 'patient'
@@ -1317,9 +1266,6 @@ async fn clinical_record_and_pdfs_follow_the_field_policy() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
-/// F-042: approving a supplier invoice and marking it paid by the patient
-/// refuse a caller with an explicit deny on the invoice's patient; the CEO
-/// and an allowed patient are unaffected.
 #[tokio::test]
 async fn external_invoice_writes_honour_a_patient_deny() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1426,7 +1372,6 @@ async fn external_invoice_writes_honour_a_patient_deny() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// The consent overview counts leave a denied patient out, as its lists do.
 #[tokio::test]
 async fn consent_overview_counts_leave_a_denied_patient_out() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1480,8 +1425,6 @@ async fn consent_overview_counts_leave_a_denied_patient_out() {
     assert!(value["total"].as_i64().unwrap() >= 2, "{body}");
 }
 
-/// F-099/F-218 rest: vital signs, laboratory values and the Art. 15 export
-/// follow the reader's clinical field policy.
 #[tokio::test]
 async fn vitals_lab_results_and_export_follow_the_field_policy() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1502,7 +1445,6 @@ async fn vitals_lab_results_and_export_follow_the_field_policy() {
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
 
-    // Each test runs on its own database: the role policy change stays here.
     sqlx::query(
         r#"UPDATE field_access_policies SET access_level = 'hidden', condition_type = NULL
            WHERE role = 'patient_manager' AND entity_type = 'patient'
@@ -1521,8 +1463,6 @@ async fn vitals_lab_results_and_export_follow_the_field_policy() {
     }
 }
 
-/// Client 2026-12-12: the document list sorts by the date on the document
-/// and marks a document whose data went into the clinical record.
 #[tokio::test]
 async fn documents_sort_by_document_date_and_mark_the_applied_import() {
     let Some((app, pool, admin)) = test_context().await else {
@@ -1530,7 +1470,6 @@ async fn documents_sort_by_document_date_and_mark_the_applied_import() {
     };
     let tag = tag();
     let patient = seed_patient(&pool, admin, &tag, "A").await;
-    // Uploaded first with the newer document date.
     let mut ids = Vec::new();
     for (name, date) in [("newer", "2026-11-20"), ("older", "2026-01-05")] {
         let id = Uuid::new_v4();

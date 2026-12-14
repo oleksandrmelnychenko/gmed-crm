@@ -11,7 +11,6 @@ import type { StepContext, UploadControl } from "./payer-link-fields";
 import type { IdDocumentType } from "./payer-link-model";
 import { fieldLabel } from "./payer-link-text";
 
-/** The scans tried in one run, newest first. */
 const MAX_SCANS_PER_RUN = 3;
 
 type DocumentField = "id_document_type" | "id_document_number" | "id_issuing_authority" | "id_issuing_country" | "id_issued_on" | "id_valid_until";
@@ -44,7 +43,6 @@ function rows(result: IdentityRecognition, context: StepContext): Row[] {
     id_document_number: result.document.number,
     id_issuing_country: result.document.country,
     id_valid_until: result.document.validUntil,
-    // Read from the printed part of the page, not from the zone.
     id_issuing_authority: result.document.authority,
     id_issued_on: result.document.issuedOn,
   };
@@ -87,13 +85,6 @@ function rows(result: IdentityRecognition, context: StepContext): Row[] {
   });
 }
 
-/**
- * «Read the data from the scan» under the payer's identity copies: the
- * server reads the machine readable zone of an uploaded copy and the values
- * show as a proposal. Nothing enters the form before «take over»; a field
- * that already holds another value is never ticked by itself, and nothing is
- * ticked when a check digit fails.
- */
 export function PayerIdentityRecognition({ context, uploads }: { context: StepContext; uploads: UploadControl }) {
   const text = context.text.recognition;
   const [state, setState] = useState<State>({ kind: "idle" });

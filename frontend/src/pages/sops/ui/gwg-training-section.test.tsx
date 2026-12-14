@@ -124,11 +124,9 @@ describe("GwG instruction table", () => {
     expect(html).toContain("подписано");
     expect(html.match(/Пора провести инструктаж/g)).toHaveLength(2);
     expect(html.match(/Провести инструктаж/g)).toHaveLength(3);
-    // The unsigned record offers the upload, the signed one its scan.
     expect(html.match(/Загрузить подписанный/g)).toHaveLength(1);
     expect(html.match(/Открыть подписанный/g)).toHaveLength(1);
     expect(html.match(/Открыть PDF/g)).toHaveLength(2);
-    // Only an employee with several records gets the history.
     expect(html.match(/История/g)).toHaveLength(1);
   });
 

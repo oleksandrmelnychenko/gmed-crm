@@ -144,11 +144,6 @@ export const CASE_WORKSPACE_SECTIONS: readonly CaseSectionDefinition[] = [
   },
 ];
 
-/**
- * Static entries shown in the case rail. Specialty entries are generated from
- * the patient's diagnoses, and patient-record sections live only in the
- * patient workspace now.
- */
 export const CASE_WORKSPACE_NAV_SECTIONS: readonly CaseSectionDefinition[] =
   CASE_WORKSPACE_SECTIONS.filter((item) =>
     ["overview", "symptoms", "pain", "history"].includes(item.key),
@@ -158,7 +153,6 @@ const CASE_SECTION_KEYS = new Set<CaseSectionKey>(
   CASE_WORKSPACE_SECTIONS.map((item) => item.key),
 );
 
-/** Sections whose clinical facts live on the patient record (projections). */
 export const CASE_RECORD_SECTION_KEYS: readonly CaseSectionKey[] =
   CASE_WORKSPACE_SECTIONS.filter((item) => item.group === "record").map(
     (item) => item.key,
@@ -166,10 +160,6 @@ export const CASE_RECORD_SECTION_KEYS: readonly CaseSectionKey[] =
 
 const DEFAULT_CASE_SECTION: CaseSectionKey = "overview";
 
-/**
- * Pre-Phase-4 deep links: the retired case-table sections map onto the
- * patient-record projection that replaced them.
- */
 const LEGACY_SECTION_ALIASES: Record<string, CaseSectionKey> = {
   preconditions: "diagnoses",
   surgeries: "procedures",

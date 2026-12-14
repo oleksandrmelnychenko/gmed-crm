@@ -99,7 +99,6 @@ type AppointmentDesktopDetailWorkspaceContentProps = {
   providersError?: string;
   taxonomyNodes: ProviderTaxonomyNode[];
   staff: StaffOption[];
-  /** Active assignees of the appointment's patient (reminder recipients). */
   patientAssigneeIds: ReadonlySet<string>;
   interpreters: InterpreterOption[];
   permissions: AppointmentPermissions;
@@ -365,10 +364,6 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
 
       {showOverviewDetails ? (
         <>
-          {/* The booking notification opens this tab: the booked interpreter
-              answers here, not only under "Workflow" (QA D-16); the CEO can
-              also accept or decline in another assigned interpreter's place on
-              an open visit. */}
           {permissions.canRespondToAssignment &&
           (isOwnInterpreterAssignment ||
             (canRespondOnBehalf && !isClosedAppointmentStatus(detail.status))) ? (

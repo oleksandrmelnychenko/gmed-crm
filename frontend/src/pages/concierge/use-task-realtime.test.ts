@@ -7,8 +7,6 @@ import {
   taskRealtimeBatchAffects,
 } from "./use-task-realtime";
 
-// QA C-33: focus or the socket connecting right after the page loaded loaded
-// every list a second time.
 describe("passive task refresh", () => {
   it("does not repeat a load that just happened", () => {
     expect(passiveRefreshDue(10_000, 10_000 + PASSIVE_REFRESH_MIN_GAP_MS - 1)).toBe(false);

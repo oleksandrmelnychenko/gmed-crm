@@ -1,4 +1,3 @@
-//! Exercise real transports: idle close must release shared account quotas.
 use crate::support;
 
 use std::time::Duration;
@@ -27,11 +26,6 @@ impl Drop for TestServer {
     }
 }
 
-/// A replay needs a cursor a client could really hold: `last_seq` counts only
-/// when positive, and a connection without one starts at the live head and
-/// replays nothing. A fresh test database has no event yet, so one is written
-/// before any test reads its cursor (`MAX(seq)`); it lies before every cursor
-/// and is never replayed itself.
 async fn seed_replay_cursor(state: &gmed_server::state::AppState, user_id: Uuid) {
     gmed_server::realtime::publish_user_profile_event(state, None, user_id, json!({})).await;
 }
@@ -49,7 +43,6 @@ impl TestServer {
         .unwrap();
         let token = jwt::issue_access_token(SECRET, user_id, "ceo", Uuid::new_v4()).unwrap();
         seed_replay_cursor(&suite.state, user_id).await;
-        // Exercise the real handlers without unrelated per-IP HTTP rate limits.
         let app = axum::Router::new()
             .merge(routes::messages::public_router())
             .merge(routes::realtime::public_router())
@@ -161,7 +154,6 @@ async fn idle_chat_and_realtime_send_periodic_pings() {
     };
     let check = async |path| {
         let mut client = server.connected(path).await;
-        // The authorization interval ticks immediately, then every 15 seconds.
         for _ in 0..2 {
             let frame = tokio::time::timeout(Duration::from_secs(20), client.next())
                 .await
@@ -169,7 +161,7 @@ async fn idle_chat_and_realtime_send_periodic_pings() {
                 .unwrap()
                 .unwrap();
             assert!(matches!(frame, Message::Ping(_)));
-            client.flush().await.unwrap(); // Flush the automatic pong response.
+            client.flush().await.unwrap();
         }
         client.close(None).await.unwrap();
     };
@@ -201,7 +193,6 @@ async fn seed_patient(pool: &sqlx::PgPool, created_by: Uuid) -> Uuid {
     .unwrap()
 }
 
-/// An internal, non-medical patient document filed on no appointment.
 async fn seed_internal_document(pool: &sqlx::PgPool, patient_id: Uuid, uploaded_by: Uuid) -> Uuid {
     let document_id = Uuid::new_v4();
     sqlx::query(
@@ -222,9 +213,6 @@ async fn seed_internal_document(pool: &sqlx::PgPool, patient_id: Uuid, uploaded_
     document_id
 }
 
-/// Owner decision 2026-09-28: an interpreter hears only about the documents
-/// opened to him, not about every document of a patient he is linked to — and
-/// a document shared to him reaches him without a patient link.
 #[tokio::test]
 async fn interpreter_realtime_carries_only_documents_opened_to_him() {
     let Some(server) = TestServer::start().await else {
@@ -280,7 +268,6 @@ async fn interpreter_realtime_carries_only_documents_opened_to_him() {
         json!({ "request_id": Uuid::new_v4(), "document_id": closed_id }),
     )
     .await;
-    // A patient event he does hear marks the end of the replay.
     gmed_server::realtime::publish_patient_event(
         state,
         Some(pm_id),
@@ -457,10 +444,6 @@ async fn patient_chat_requires_a_subscription_and_closes_before_sending_after_re
     .expect("revoked chat closes without delivering the queued message");
 }
 
-/// Owner request 2026-10-26: `lead.portal_access_ended` reaches only the
-/// cabinet logins it names — although their access to the request is gone,
-/// which is the point — and neither another login nor staff; the staff's lead
-/// events still stay with staff.
 #[tokio::test]
 async fn a_lost_request_reaches_only_the_cabinet_logins_named() {
     let Some(server) = TestServer::start().await else {
@@ -490,7 +473,6 @@ async fn a_lost_request_reaches_only_the_cabinet_logins_named() {
     )
     .await;
     gmed_server::realtime::publish_lead_event(state, None, "lead.purged", lead, json!({})).await;
-    // An event both hear marks the end of the replay.
     gmed_server::realtime::publish_user_profile_event(state, None, parent, json!({})).await;
 
     let server = &server;

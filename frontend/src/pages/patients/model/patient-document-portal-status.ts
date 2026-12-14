@@ -24,13 +24,6 @@ function tx(lang: string, ru: string, de: string) {
   return lang === "de" ? de : ru;
 }
 
-/**
- * Classifies how a patient document actually appears in the patient portal.
- *
- * `GET /me/documents` requires BOTH `visibility = 'patient_visible'` AND an
- * active `document_shares` row (`has_active_portal_release`), and `POST
- * /documents/{id}/portal-release` refuses `draft`/`archived` documents.
- */
 export function resolveDocumentPortalStatus(
   doc: PatientDocumentPortalMeta,
 ): PortalReleaseStatusKind {
@@ -104,11 +97,6 @@ export type PortalVisibilityHint = {
   text: string;
 };
 
-/**
- * Helper explanation shown next to the `visibility` selector in Upload / Edit
- * when `patient_visible` is selected, preventing the 2-step confusion where
- * staff sets visibility alone and expects the file to appear in the portal.
- */
 export function portalVisibilityHint(
   meta: PatientDocumentPortalMeta,
   lang: string,
@@ -185,10 +173,6 @@ export function immediatePortalReleaseLabel(lang: string): string {
   return tx(lang, "Сразу выпустить в портал", "Sofort im Portal freigeben");
 }
 
-/**
- * Formats a refusal from `POST /documents/{id}/portal-release` as a non-fatal
- * warning after the document itself has already been uploaded or saved.
- */
 export function formatPortalReleaseWarning(error: unknown, lang: string): string {
   const raw = error instanceof Error ? error.message.trim() : "";
   const lower = raw.toLowerCase();

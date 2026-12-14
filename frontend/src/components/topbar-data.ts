@@ -10,12 +10,9 @@ import { localizeTaskTitle } from "@/lib/task-labels";
 
 export interface Notification {
   id: string;
-  /** Stable code of the notification; the UI words it from `kind` + `params`. */
   kind: string;
-  /** English fallback for rows written before `params` existed. */
   title: string;
   body: string | null;
-  /** Facts of the notification (names, dates, counts, status codes). */
   params?: Record<string, unknown> | null;
   entity_type?: string | null;
   entity_id?: string | null;
@@ -26,7 +23,6 @@ export interface Notification {
 export function localizedNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
-  /** The viewer's role: the patient's portal words visit, service and money notices itself. */
   viewerRole?: string,
 ): Pick<Notification, "title" | "body"> {
   if (item.kind === "mollie_payment_attention") {
@@ -80,8 +76,6 @@ export function localizedNotificationCopy(
       const deadline = due ? ` · ${lang === "de" ? "Frist" : "Срок"}: ${due}` : "";
       const title = `${data.order_number ?? ""} · ${paymentStatusLabel(data.payment_status ?? "awaiting_payment", lang)}`;
       const received = `${lang === "de" ? "Erhalten" : "Получено"}: ${formatMoneyAmount(data.received_amount, data.currency)}`;
-      // "Offen" is what is left of the required prepayment, not of the
-      // invoices; without a required prepayment there is none (QA D2-11).
       if (data.payment_status === "not_required") {
         return { title, body: received };
       }
@@ -153,23 +147,15 @@ export function localizedNotificationCopy(
     const move = taskStatusMove(item, lang);
     return { title: taskTitle, body: move ? [body, move].filter(Boolean).join(" · ") : body };
   }
-  // Every other server notification (leads, risk review, incidents, DSGVO,
-  // appointments, signatures, documents, chat, SOP, ...): code + facts.
   const factsCopy = notificationCopyFromFacts(item, lang);
   if (factsCopy) return factsCopy;
-  // The patient's notices about a visit, a service, a payment or an invoice
-  // (owner decision 2026-11-10): placed by the words of their code, so a new
-  // code of these families reads in the portal's language too.
   if (viewerRole === "patient") {
     const patientCopy = patientEventNotificationCopy(item, lang);
     if (patientCopy) return patientCopy;
   }
-  // An unknown kind (or a text that matches no known template): as stored.
   return { title: item.title, body: item.body };
 }
 
-// Unqualified-lead deletion notices (crates/server/src/routes/leads.rs) are
-// stored in English; the deletion date is read back from the stored text.
 export function leadRetentionNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -211,7 +197,6 @@ export function leadRetentionNotificationCopy(
           body: `Срок хранения истёк${date ? `; удаление ${date}` : ""}. Все документы удаляются вместе с ним.`,
         };
   }
-  // Lead portal (crates/server/src/routes/lead_portal_intake.rs, 2026-10-03).
   if (item.kind === "lead_portal_submitted") {
     const params = item.params ?? {};
     const [legacyFilled, legacyTotal, legacyDocuments] = (item.body ?? "").match(/\d+/g) ?? [];
@@ -247,7 +232,6 @@ export function leadRetentionNotificationCopy(
           body: "В портале указана дата рождения младше 18 лет. У несовершеннолетних нет своего входа.",
         };
   }
-  // A minor patient turned 18 (crates/server/src/services/coming_of_age.rs, 2026-10-20).
   if (item.kind === "patient_came_of_age") {
     return lang === "de"
       ? {
@@ -259,7 +243,6 @@ export function leadRetentionNotificationCopy(
           body: "Доступ родителей к карте пациента закрыт в день 18-летия. Выдайте пациенту собственный вход в таблице пациентов.",
         };
   }
-  // A minor's request not converted yet turned 18 (crates/server/src/services/coming_of_age.rs, 2026-10-23).
   if (item.kind === "lead_came_of_age") {
     return lang === "de"
       ? {
@@ -275,7 +258,6 @@ export function leadRetentionNotificationCopy(
     const health = item.params?.consent
       ? item.params.consent === "health_data"
       : /health data/i.test(item.body ?? "");
-    // The server names the lead (`params.lead_name`) since 2026-11-10.
     const leadName =
       typeof item.params?.lead_name === "string" ? item.params.lead_name.trim() : "";
     return lang === "de"
@@ -316,8 +298,6 @@ const PERSONNEL_NOTIFICATION_TABS: Record<string, string> = {
   personnel_integrity_failed: "integrity",
 };
 
-// Personnel file notices (crates/server/src/routes/personnel/) are stored in
-// English; the counts and the month are read back from the stored text.
 export function personnelNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -362,9 +342,6 @@ type ComplianceDigestBody = {
   consents?: { expiring?: number; within_days?: number };
 };
 
-// The daily compliance deadline digest (crates/server/src/services/
-// compliance_digest.rs) stores its counts as JSON; the wording follows the
-// staff language and the date is the German calendar day.
 export function complianceDigestNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -401,8 +378,6 @@ export function complianceDigestNotificationCopy(
   return { title, body: lines.join(" · ") || null };
 }
 
-// The supplier-invoice overdue scheduler (crates/server/src/routes/orders.rs)
-// writes an English title and body; their facts are shown in RU/DE.
 function externalInvoiceOverdueNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -428,9 +403,6 @@ function externalInvoiceOverdueNotificationCopy(
   };
 }
 
-// A due appointment reminder, delivered by the server scheduler at its German
-// time; the reminder title (and possibly a generated follow-up template) is
-// shown with the visit it belongs to.
 function appointmentReminderNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -481,8 +453,6 @@ const CONCIERGE_EXPENSE_TITLES: Record<string, { de: string; ru: string }> = {
   },
 };
 
-// Receipt notifications carry vendor, amount and reason as JSON. Rows written
-// before that carry an English sentence; its facts are recovered for display.
 function conciergeExpenseNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -541,7 +511,6 @@ function conciergeServiceRequestNotificationCopy(
   }>(item.body);
   const patient = data?.patient_label
     ?? item.title.replace(/^Patient (?:service request|withdrew a service request):\s*/, "");
-  // The patient withdrew the request in the portal (concierge QA 2026-11-12 B S3-4).
   const requestHeading = lang === "de" ? "Serviceanfrage des Patienten" : "Запрос услуги от пациента";
   const withdrawnHeading = lang === "de"
     ? "Serviceanfrage vom Patienten zurückgezogen"
@@ -550,8 +519,6 @@ function conciergeServiceRequestNotificationCopy(
   if (!data) return { title, body: item.body };
   const slot = (data.starts_at ? formatAppDateTime(data.starts_at) : "")
     || (lang === "de" ? "ohne Wunschtermin" : "без желаемого времени");
-  // A restaurant or ticket request is the kind «other» with a category: the
-  // category says what is requested (release QA 2026-11-13, A6).
   const category = (lang === "de"
     ? data.taxonomy_name_de || data.taxonomy_name_ru
     : data.taxonomy_name_ru || data.taxonomy_name_de)?.trim();
@@ -562,8 +529,6 @@ function conciergeServiceRequestNotificationCopy(
   return { title, body: [kind, data.title, slot].filter(Boolean).join(" · ") };
 }
 
-// A partner booking whose appointment was cancelled is not cancelled
-// automatically; its concierge decides (keep the booking or cancel the service).
 function conciergeBookingDecisionNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -622,7 +587,6 @@ const INTERPRETER_WORK_TITLES: Record<string, { de: string; ru: string }> = {
     de: "Dolmetscher hat den Einsatz abgelehnt",
     ru: "Переводчик отказался от назначения",
   },
-  // Changes of the interpreter's own booking (sent to the interpreter).
   interpreter_booking_assigned: {
     de: "Sie wurden als Dolmetscher gebucht",
     ru: "Вас назначили переводчиком",
@@ -631,7 +595,6 @@ const INTERPRETER_WORK_TITLES: Record<string, { de: string; ru: string }> = {
     de: "Ihre Dolmetscherbuchung wurde aufgehoben",
     ru: "Вас сняли с назначения",
   },
-  // The CEO answered in the interpreter's place.
   interpreter_booking_accepted_by_staff: {
     de: "Ihr Einsatz wurde für Sie zugesagt",
     ru: "Назначение подтвердили за вас",
@@ -680,7 +643,6 @@ const AUTO_REJECTION_REASONS: Record<string, { de: string; ru: string }> = {
   interpreter_changed: { de: "anderer Dolmetscher gebucht", ru: "назначен другой переводчик" },
 };
 
-/** The booking-change lines of a notification sent to the interpreter. */
 function interpreterBookingNoticeParts(
   kind: string,
   data: InterpreterWorkNotificationBody,
@@ -714,7 +676,6 @@ function interpreterBookingNoticeParts(
   if (Number.isFinite(count) && count > 1) {
     parts.push(lang === "de" ? `Serie: ${count} Termine` : `Серия: ${count} приёмов`);
   }
-  // Several appointments of an order booked or released at once (one notice).
   const batchCount = Number(data.batch_count);
   if (Number.isFinite(batchCount) && batchCount > 1) {
     const until = data.batch_last_date ? formatAppDate(data.batch_last_date) : "";
@@ -727,8 +688,6 @@ function interpreterBookingNoticeParts(
   return parts;
 }
 
-// Interpreter report and clarification notifications store their facts as
-// JSON; the wording follows the staff language.
 function interpreterWorkNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
@@ -774,8 +733,6 @@ function interpreterWorkNotificationCopy(
   return { title: titles[lang], body: body || null };
 }
 
-// The server stores task notification titles as English templates; the body
-// carries the task title, which may itself be a generated checklist template.
 const TASK_NOTIFICATION_TITLES: Record<string, { de: string; ru: string }> = {
   "New task": { de: "Neue Aufgabe", ru: "Новая задача" },
   "Task updated": { de: "Aufgabe aktualisiert", ru: "Задача обновлена" },
@@ -787,13 +744,10 @@ const TASK_NOTIFICATION_TITLES: Record<string, { de: string; ru: string }> = {
   "Task deleted": { de: "Aufgabe gelöscht", ru: "Задача удалена" },
   "New task comment": { de: "Neuer Kommentar zur Aufgabe", ru: "Новый комментарий к задаче" },
   "Task reminder": { de: "Aufgabenerinnerung", ru: "Напоминание о задаче" },
-  // Review decisions of the author, sent to the assignee.
   "Task accepted": { de: "Aufgabe angenommen", ru: "Задача принята" },
   "Task returned for rework": { de: "Aufgabe zur Nacharbeit zurückgegeben", ru: "Задача возвращена на доработку" },
   "Task cancelled after review": { de: "Aufgabe nach Prüfung storniert", ru: "Задача отменена после проверки" },
-  // Any cancellation by someone else, sent to the assignee (QA C-25).
   "Task cancelled": { de: "Aufgabe storniert", ru: "Задача отменена" },
-  // The creator or a higher role reopened or paused the assignee's task.
   "Task reopened": { de: "Aufgabe wieder geöffnet", ru: "Задача снова в работе" },
   "Task paused": { de: "Aufgabe pausiert", ru: "Задача поставлена на паузу" },
 };
@@ -807,7 +761,6 @@ const TASK_STATUS_NAMES: Record<string, { de: string; ru: string }> = {
   cancelled: { de: "Storniert", ru: "Отменено" },
 };
 
-/** "Открыто → В работе" from the facts of a task status notice, or null. */
 function taskStatusMove(item: Notification, lang: "ru" | "de"): string | null {
   const previous = item.params?.previous_status;
   const current = item.params?.status;
@@ -835,33 +788,21 @@ export interface ActiveAnnouncement {
   title: string;
   message: string;
   variant: string;
-  /** False for an error announcement: it stays visible while it is active. */
   dismissible?: boolean;
 }
 
-/**
- * Whether the user may hide an announcement. An error announcement cannot be
- * dismissed while it is active (announcements.rs `is_dismissible`, owner
- * decision 2026-09-28); older servers do not send the flag.
- */
 export function isAnnouncementDismissible(
   announcement: Pick<ActiveAnnouncement, "variant" | "dismissible">,
 ): boolean {
   return announcement.dismissible ?? announcement.variant !== "error";
 }
 
-/**
- * Announcements that must not be missed: a warning (e.g. maintenance) or an
- * error stays in a banner under the top bar while it is active, not only in
- * the bell (QA 2026-11-12 system-A S3-3).
- */
 export function bannerAnnouncements(announcements: ActiveAnnouncement[]): ActiveAnnouncement[] {
   return announcements.filter(
     (announcement) => announcement.variant === "warning" || announcement.variant === "error",
   );
 }
 
-/** Active announcements the user has not yet seen in the bell. */
 export function unseenAnnouncementCount(
   announcements: Pick<ActiveAnnouncement, "id">[],
   seenIds: readonly string[],
@@ -872,11 +813,6 @@ export function unseenAnnouncementCount(
 
 const SEEN_ANNOUNCEMENTS_KEY = "gmed.topbar.seen-announcements";
 
-/**
- * Which announcements this browser already showed the user in the bell. A
- * per-viewer convenience only: without storage every active announcement
- * counts as new until the bell is opened in this page session.
- */
 export function readSeenAnnouncementIds(userId: string | undefined): string[] {
   if (!userId) return [];
   try {
@@ -893,25 +829,17 @@ export function writeSeenAnnouncementIds(userId: string | undefined, ids: readon
   try {
     window.localStorage.setItem(`${SEEN_ANNOUNCEMENTS_KEY}.${userId}`, JSON.stringify(ids.slice(0, 100)));
   } catch {
-    // Storage may be blocked; the badge then resets with the page.
+    void 0;
   }
 }
 
-/** One bell entry per chat: the newest notice of a conversation and how many it stands for. */
 export interface NotificationEntry {
   item: Notification;
-  /** Ids of all notices the entry stands for (unread first, for marking). */
   ids: string[];
   unreadIds: string[];
   count: number;
 }
 
-/**
- * Groups the chat notices (new message, new file) of one conversation into one
- * bell entry with a count; every other notice keeps its own entry. The list
- * arrives newest first, so the first notice of a peer is the representative
- * and the entry keeps its place (QA 2026-11-12 system-A S3-8).
- */
 export function groupNotificationEntries(notifications: Notification[]): NotificationEntry[] {
   const entries: NotificationEntry[] = [];
   const byPeer = new Map<string, NotificationEntry>();
@@ -1009,8 +937,6 @@ export function notificationHrefForRole(item: Notification, role: string) {
       case "feedback":
         return "/feedback";
       default:
-        // A notice of a new entity type or without one opens the page of its
-        // family: visit → visits, service → services, payment → invoices.
         return patientEventHref(item);
     }
   }
@@ -1025,25 +951,17 @@ export function notificationHrefForRole(item: Notification, role: string) {
   }
   if (!item.entity_type) return null;
 
-  // The daily deadline digest opens the DSGVO register (requests, consents,
-  // incidents are all reachable from there).
   if (item.entity_type === "compliance_digest") {
     return role === "ceo" || role === "it_admin" ? "/admin/compliance" : null;
   }
-  // Personnel file notices open the matching tab of the personnel files page.
   if (item.entity_type === "personnel" || item.entity_type === "personnel_integrity_run") {
     const tab = PERSONNEL_NOTIFICATION_TABS[item.kind];
     return tab ? `/personnel?tab=${tab}` : "/personnel";
   }
-  // A possible EU sanctions list match is reviewed by the CEO.
   if (item.entity_type === "sanctions_hit") return role === "ceo" ? "/sanctions" : null;
-  // A new patient feedback is stored against the patient, but the notice is
-  // about the answer: it opens the feedback list, not the patient preview
-  // (QA 2026-11-12 system-A S3-4).
   if (item.kind === "feedback") return "/feedback";
   if (!item.entity_id) return null;
   if (item.entity_type === "message_peer") return `/chat?peer=${item.entity_id}`;
-  // «Passwort vergessen?»: the row with the login and «Новый пароль», not the card.
   if (item.kind === "portal_access_requested" && item.entity_type === "lead") {
     return `/leads?access=${item.entity_id}`;
   }
@@ -1055,8 +973,6 @@ export function notificationHrefForRole(item: Notification, role: string) {
   if (item.entity_type === "patient" && item.kind.startsWith("medication_ai_")) {
     return `/patients/${item.entity_id}?tab=clinical`;
   }
-  // Privacy requests (also the ones the retention sweep raises) are decided
-  // in the DSGVO register; IT admin cannot open patient files.
   if (item.kind === "privacy_request" && (role === "ceo" || role === "it_admin")) {
     return "/admin/compliance";
   }
@@ -1065,7 +981,6 @@ export function notificationHrefForRole(item: Notification, role: string) {
   if (item.entity_type === "provider") return `/providers/${item.entity_id}`;
   if (item.entity_type === "order") return `/orders?order=${item.entity_id}`;
   if (item.entity_type === "appointment") return `/appointments?appointment=${item.entity_id}`;
-  // A new request opens the queue with the patients' requests (owner 2026-12-10).
   if (item.kind === "appointment_request") return "/appointments?queue=requests";
   if (item.entity_type === "appointment_request") return "/appointments";
   if (item.entity_type === "recommendation") {
@@ -1076,8 +991,6 @@ export function notificationHrefForRole(item: Notification, role: string) {
     if (patientId) return `/patients/${patientId}?tab=clinical`;
     return "/recommendations";
   }
-  // The service itself, for every staff role: the concierge's /concierge
-  // redirects to the task board, where a patient request is not (QA D-2).
   if (item.entity_type === "concierge_service") return `/services?service=${item.entity_id}`;
   if (item.entity_type === "concierge_task") {
     return [
@@ -1100,7 +1013,6 @@ export function notificationHrefForRole(item: Notification, role: string) {
     return role === "concierge" ? "/task-manager" : null;
   }
   if (item.entity_type === "document") return `/documents?document=${item.entity_id}`;
-  // A translation the patient asked for in the portal: the translation queue.
   if (item.entity_type === "translation_request") return "/documents/translation-requests";
   if (item.entity_type === "invoice") return `/invoices?invoice=${item.entity_id}`;
   if (item.entity_type === "external_invoice") {
@@ -1108,8 +1020,6 @@ export function notificationHrefForRole(item: Notification, role: string) {
   }
   if (item.entity_type === "privacy_request") return "/admin/compliance";
   if (item.entity_type === "feedback") return "/feedback";
-  // Review requests, review results and acknowledgement requests of a SOP
-  // open that SOP in the library (QA 2026-11-12 B-04).
   if (item.entity_type === "sop") return `/sops?sop=${item.entity_id}`;
   if (item.entity_type === "case") return "/patients";
   if (item.entity_type === "user") {
@@ -1194,11 +1104,6 @@ export function sendTopbarChatMessage(userId: string, message: string) {
   });
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useTopbarLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const TOPBAR_LANGUAGE_HELPERS = {
   localizedNotificationCopy,
 };

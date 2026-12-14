@@ -48,9 +48,6 @@ async fn list_provider_documents(
     if let Err(response) = require_provider_document_view_role(&auth) {
         return response;
     }
-    // The file list follows the provider record: a provider outside the
-    // caller's scope (record deny, Concierge and a medical provider) lists
-    // nothing, as its profile does.
     if let Err(response) =
         crate::routes::providers::ensure_provider_access(&state, &auth, provider_id, false).await
     {
@@ -104,11 +101,6 @@ async fn list_provider_documents(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load provider documents");
         }
     };
-    // A document tied to a patient, lead, order or appointment, or a medical
-    // one, is listed only when the caller may open it under the ordinary
-    // document rules (assignment, medical access, record ACLs). The provider
-    // page must not show patient names or medical files to roles without that
-    // access; general commercial files keep their provider-page contract.
     let assignments = match load_assignment_set(&state, &auth).await {
         Ok(value) => value,
         Err(response) => return response,
@@ -267,7 +259,6 @@ async fn upload_provider_document(
             },
         );
     }
-    // Medical documents need the medical edit capability (CEO, patient manager).
     if is_medical && !auth.can(Capability::PatientsMedicalEdit) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
@@ -287,9 +278,6 @@ async fn upload_provider_document(
         if !exists {
             return err(StatusCode::UNPROCESSABLE_ENTITY, "Patient not found");
         }
-        // Binding a file to a patient follows the patient rule: current
-        // access (assignment, explicit per-user rules; CEO passes), then the
-        // edit rule with the Art. 18 / Art. 17 DSGVO lock (423).
         match crate::routes::patients::has_patient_access(&state, &auth, patient_id).await {
             Ok(true) => {}
             Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
@@ -407,11 +395,6 @@ fn normalized(value: Option<String>, max: usize) -> Option<String> {
 
 #[allow(clippy::result_large_err)]
 fn require_provider_document_view_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    // IT Admin has no documents column in the RBAC matrix («Документи: Ні»)
-    // and no provider profile: it does not list provider files (QA C-04,
-    // 2026-11-12). The CEO Assistant reads what it may open (matrix
-    // «Читання лише дозволеного»); record-bound files still pass the
-    // document rules below. Interpreters never list provider files.
     auth.require_any_role(&[
         Role::Ceo,
         Role::CeoAssistant,
@@ -424,7 +407,6 @@ fn require_provider_document_view_role(auth: &AuthUser) -> Result<(), axum::resp
 
 #[allow(clippy::result_large_err)]
 fn require_provider_document_upload_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    // IT Admin has no documents or providers capabilities (RBAC-03 / TOM).
     auth.require_capability(Capability::ProvidersEdit)
 }
 
@@ -476,7 +458,6 @@ mod hotel_access_tests {
             Some(Uuid::nil()),
             true
         ));
-        // IT Admin must never upload provider documents (RBAC-03 / TOM).
         for (hotel, patient, medical) in [
             (false, None, false),
             (true, None, false),

@@ -2,20 +2,8 @@ import { parseMoneyInput, roundCents, toCents } from "@/lib/money";
 
 import type { InvoiceCreditableLine } from "./types";
 
-/**
- * Credit-note form: staff credit selected invoice lines (each in full or with
- * a gross amount) or an amount within one VAT rate. VAT follows the credited
- * lines, so a 0 % pass-through line credits no VAT. Mirrors the server plan in
- * `crates/server/src/routes/invoices/credit_notes.rs`.
- */
 export type CreditNoteMode = "lines" | "vat_rate" | "amount";
 
-/**
- * A credited line is «частично» when it took less than the invoice line. The
- * server leaves the quantity out also for a discounted line credited in full
- * (its amount is not quantity × price), which was labelled «частично» (QA
- * 2026-11-19), so the amount decides when the invoice line is known.
- */
 export function creditNoteLineIsPartial(
   line: { invoice_line_index: number; quantity: string | null; line_gross: string },
   invoiceLines?: ReadonlyArray<{ line_gross: string }> | null,
@@ -28,7 +16,6 @@ export function creditNoteLineIsPartial(
 
 export type CreditNoteLineDraft = {
   selected: boolean;
-  /** Gross amount to credit; empty = what is left of the line. */
   amount: string;
 };
 
@@ -47,21 +34,12 @@ export type CreditNoteSelectionError =
   | "vat_rate_exceeded"
   | "limit_exceeded";
 
-/**
- * The server's limit of a new credit note (`credit_note_limit_gross`, QA
- * D2-01): an advance cannot be credited below what a final invoice already
- * deducted. `null` when the server sent none (older responses).
- */
 export function creditNoteLimit(value: unknown): number | null {
   if (value === null || value === undefined || String(value).trim() === "") return null;
   const numeric = amount(value);
   return Number.isFinite(numeric) ? Math.max(roundCents(numeric), 0) : null;
 }
 
-/**
- * An invoice whose line snapshot carries no amounts (old format) has no
- * creditable lines but can still take a credit by amount (QA D-55/D-56).
- */
 export function creditsByAmount(
   lines: readonly InvoiceCreditableLine[] | undefined,
   limit: number | null,
@@ -69,10 +47,6 @@ export function creditsByAmount(
   return (lines ?? []).length === 0 && limit !== null && toCents(limit) > 0;
 }
 
-/**
- * The selection as the server reads it: an invoice without creditable lines
- * takes an amount, an invoice with lines never the plain amount.
- */
 export function effectiveCreditNoteSelection(
   lines: readonly InvoiceCreditableLine[] | undefined,
   limit: number | null,
@@ -84,7 +58,6 @@ export function effectiveCreditNoteSelection(
   return selection.mode === "amount" ? { ...selection, mode: "lines" } : selection;
 }
 
-/** What is left of a line, never more than the invoice's limit. */
 export function lineCreditable(line: InvoiceCreditableLine, limit: number | null) {
   const open = remaining(line);
   return limit === null ? open : Math.min(open, limit);
@@ -100,7 +73,6 @@ function remaining(line: InvoiceCreditableLine) {
   return Number.isFinite(value) ? value : 0;
 }
 
-/** VAT rate as the server compares it ("19.00" → "19"). */
 export function normalizeVatRate(value: unknown) {
   const numeric = amount(value);
   return Number.isFinite(numeric) ? String(roundCents(numeric)) : "";
@@ -110,7 +82,6 @@ export function openCreditableLines(lines: readonly InvoiceCreditableLine[] | un
   return (lines ?? []).filter((line) => toCents(remaining(line)) > 0);
 }
 
-/** Open VAT rates with what can still be credited in each, ascending. */
 export function creditableVatRates(lines: readonly InvoiceCreditableLine[] | undefined) {
   const byRate = new Map<string, number>();
   for (const line of openCreditableLines(lines)) {
@@ -122,11 +93,6 @@ export function creditableVatRates(lines: readonly InvoiceCreditableLine[] | und
     .sort((left, right) => Number(left.rate) - Number(right.rate));
 }
 
-/**
- * An empty amount of a credit by amount or by VAT rate is not wrong yet,
- * only missing: the form asks for it instead of «Сумма должна быть больше
- * нуля», also after a typed amount was cleared (QA T4-12).
- */
 export function creditNoteAmountUntouched(
   selection: Pick<CreditNoteSelectionDraft, "mode" | "amountGross">,
 ) {
@@ -146,7 +112,6 @@ export function emptyCreditNoteSelection(
   };
 }
 
-/** Gross amount a selected line credits: its entered amount or what is left. */
 export function selectedLineAmount(line: InvoiceCreditableLine, draft: CreditNoteLineDraft) {
   return draft.amount.trim() === "" ? remaining(line) : parseMoneyInput(draft.amount);
 }
@@ -166,15 +131,8 @@ export type CreditNotePreview = {
   error: CreditNoteSelectionError | null;
 };
 
-/**
- * Totals the server will book for the draft, and why it cannot be sent yet.
- * VAT-rate credits are previewed with the rate's gross-to-VAT ratio; the
- * server spreads them over the rate's lines and may differ by a cent.
- */
 export type CreditNotePreviewOptions = {
-  /** `credit_note_limit_gross` of the invoice. */
   limit?: number | null;
-  /** The invoice's VAT share of its gross (credits by amount). */
   vatRatio?: number;
 };
 
@@ -198,7 +156,6 @@ function previewSelection(
 ): CreditNotePreview {
   const all = lines ?? [];
   if (draft.mode === "amount") {
-    // The server keeps the invoice's own VAT split (`without_lines`).
     const gross = parseMoneyInput(draft.amountGross);
     if (!Number.isFinite(gross) || toCents(gross) <= 0) {
       return { gross: 0, vat: 0, net: 0, error: "invalid_amount" };
@@ -255,7 +212,6 @@ function previewSelection(
   return { gross, vat, net: roundCents(gross - vat), error };
 }
 
-/** Request body fields selecting what to credit. */
 export function creditNoteSelectionPayload(
   lines: readonly InvoiceCreditableLine[] | undefined,
   draft: CreditNoteSelectionDraft,
@@ -275,8 +231,6 @@ export function creditNoteSelectionPayload(
       .map((line) => {
         const lineDraft = draft.lines[line.line_index];
         const gross = selectedLineAmount(line, lineDraft);
-        // Crediting what is left of a line sends no amount, so the server
-        // credits the line exactly (and prints its quantity when whole).
         return toCents(gross) === toCents(remaining(line))
           ? { line_index: line.line_index }
           : { line_index: line.line_index, amount_gross: roundCents(gross).toFixed(2) };
@@ -284,12 +238,6 @@ export function creditNoteSelectionPayload(
   };
 }
 
-/**
- * What the selection credits on lines re-billing a supplier cost: the server
- * unbills that cost even when the rest of the invoice still covers the amount
- * (QA 2026-10-31). A credit within a VAT rate is spread over the rate's lines
- * by what is left of them, as on the server.
- */
 export function creditedSupplierCostGross(
   lines: readonly InvoiceCreditableLine[] | undefined,
   lineItems: readonly { source_external_invoice_id?: string | null }[] | undefined,

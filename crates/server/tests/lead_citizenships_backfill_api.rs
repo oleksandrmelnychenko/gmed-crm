@@ -1,8 +1,3 @@
-//! `leads.citizenships` is the one source of a lead's citizenships
-//! (2026-10-23): the migration moves a valid ISO code still standing only in
-//! the legacy `wizard_state.registration_country` into the list and leaves
-//! names, unknown codes and filled lists alone. It is re-runnable; this suite
-//! writes the rows the way an older client left them and runs it again.
 use crate::support;
 
 use sqlx::PgPool;

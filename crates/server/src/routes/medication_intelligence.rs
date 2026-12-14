@@ -31,8 +31,6 @@ use crate::services::medication_intelligence_sources::{
 };
 use crate::state::AppState;
 
-// Keep this read gate aligned with the patient clinical master record. Future
-// medical roles must be enabled deliberately in both workspaces.
 const MEDICATION_INTELLIGENCE_ROLES: &[Role] = &[Role::Ceo];
 const DEFAULT_EVIDENCE_PAGE_SIZE: i64 = 50;
 const MAX_EVIDENCE_PAGE_SIZE: i64 = 100;

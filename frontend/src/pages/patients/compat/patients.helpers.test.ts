@@ -99,11 +99,9 @@ describe("computeAge", () => {
     expect(computeAge(null, now)).toBeNull();
     expect(computeAge("", now)).toBeNull();
     expect(computeAge("not-a-date", now)).toBeNull();
-    // A future birth date has no age (and makes no minor).
     expect(computeAge("2099-01-01", now)).toBeNull();
   });
   it("turns a year older at Berlin midnight", () => {
-    // 27 Sep 23:30 in Berlin (28 Sep in Kyiv), then 28 Sep 00:30 in Berlin (27 Sep in UTC).
     expect(computeAge("1990-09-28", new Date("2026-09-27T21:30:00Z"))).toBe(35);
     expect(computeAge("1990-09-28", new Date("2026-09-27T22:30:00Z"))).toBe(36);
   });
@@ -141,7 +139,6 @@ describe("the title is not part of the name (QA T6-10)", () => {
     expect(patientTitleOptions("")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
     expect(patientTitleOptions("Dr.")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
     expect(patientTitleOptions("Frau")).toEqual(["Dr.", "Prof.", "Prof. Dr.", "Frau"]);
-    // The option is the stored text itself, so the select's value matches it.
     expect(patientTitleOptions(" Frau ")).toEqual(["Dr.", "Prof.", "Prof. Dr.", " Frau "]);
     expect(patientTitleOptions("   ")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
   });

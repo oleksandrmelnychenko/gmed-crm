@@ -4,11 +4,6 @@ import { encodeQr, qrSvgPath, type QrErrorCorrection } from "@/lib/qr-code";
 
 const QUIET_ZONE = 4;
 
-/**
- * A QR code drawn in the browser. Used for the authenticator enrolment: the
- * otpauth URI contains the shared secret and never leaves the page.
- * Always dark on white, also in the dark theme, so every camera reads it.
- */
 export function QrCodeImage({
   value,
   label,

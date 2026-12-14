@@ -262,8 +262,6 @@ async fn provider_settlements_are_partial_retry_safe_reversible_and_account_boun
             .fetch_one(&ctx.pool)
             .await
             .unwrap();
-    // A second invoice of the provider is still in review: listed apart,
-    // neither owed nor charged (owner 2026-12-09, QA T5-39).
     sqlx::query(
         r#"INSERT INTO external_invoices (
                order_id, patient_id, provider_id, external_invoice_number,
@@ -399,8 +397,6 @@ async fn provider_settlements_are_partial_retry_safe_reversible_and_account_boun
     );
 }
 
-/// A supplier payment from a cash account (Kasse) never takes it below zero,
-/// like transfers (QA 2026-10-11 follow-up).
 #[tokio::test]
 async fn provider_payment_from_a_cash_account_needs_the_cash() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -460,7 +456,6 @@ async fn provider_payment_from_a_cash_account_needs_the_cash() {
     .unwrap();
     assert_eq!(recorded, 0);
 
-    // The whole cash may leave, nothing more.
     let (status, paid) = request_json(
         &ctx.app,
         Method::POST,
@@ -490,8 +485,6 @@ async fn provider_payment_from_a_cash_account_needs_the_cash() {
     );
 }
 
-/// QA T7-23: a cancelled invoice whose payout was reversed in full leaves the
-/// provider statement with its payout rows; the closing balance stays.
 #[tokio::test]
 async fn statement_drops_the_reversed_payouts_of_a_cancelled_invoice() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -508,7 +501,6 @@ async fn statement_drops_the_reversed_payouts_of_a_cancelled_invoice() {
     .unwrap();
     let cancelled_invoice_id =
         seed_external_invoice(&ctx.pool, ctx.admin_id, &tag, "cancelled").await;
-    // A second, open invoice of the same provider.
     let provider_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO external_invoices (
                order_id, patient_id, provider_id, external_invoice_number,
@@ -556,7 +548,6 @@ async fn statement_drops_the_reversed_payouts_of_a_cancelled_invoice() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "reversal: {reversed:?}");
-    // As a reversed receipt posting does it (concierge_expenses.rs).
     sqlx::query(
         "UPDATE external_invoices SET status = 'cancelled', paid_by = 'unpaid', paid_at = NULL WHERE id = $1",
     )

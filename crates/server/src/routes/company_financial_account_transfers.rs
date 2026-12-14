@@ -46,14 +46,10 @@ struct CreateTransferRequest {
     effective_on: String,
     reference: Option<String>,
     note: Option<String>,
-    /// Confirms a transfer that takes a bank (or card/other) account below
-    /// zero; a cash account never goes below zero.
     #[serde(default)]
     confirm_negative_balance: bool,
 }
 
-/// Error code: the transfer takes a non-cash source account below zero and
-/// needs `confirm_negative_balance`.
 const NEGATIVE_BALANCE_CONFIRMATION_REQUIRED: &str =
     "account_negative_balance_confirmation_required";
 
@@ -278,9 +274,6 @@ async fn create_company_financial_account_transfer(
         );
     }
 
-    // The source balance after the transfer: a cash box never goes below
-    // zero; a bank account may (overdraft), but only when confirmed. Both
-    // rows are locked above, so no movement slips in between.
     let source_balance = match account_balance(&mut transaction, body.source_account_id).await {
         Ok(value) => value,
         Err(error) => {
@@ -541,9 +534,6 @@ async fn reverse_company_financial_account_transfer(
     let currency = original
         .try_get::<String, _>("currency")
         .unwrap_or_default();
-    // The reversal takes the amount back from the original target: a cash
-    // box that has spent it cannot give it back below zero. Lock both accounts
-    // in deterministic id order (matching transfer creation and the DB trigger).
     let accounts = match sqlx::query(
         r#"SELECT id, account_type
            FROM company_financial_accounts

@@ -1,18 +1,3 @@
-//! GwG instruction and reliability check of the staff (§ 6 Abs. 2 Nr. 5, 6
-//! GwG) in "SOP und Lernen", owner request 2026-10-05.
-//!
-//! One record per employee and instruction keeps the history; an employee is
-//! instructed again every twelve months. Saving a record generates the sheet
-//! "Dokumentation interner Sicherungsmaßnahmen" (template
-//! `gwg_staff_training`, GMED layout) and archives it in the employee's
-//! personnel file in the same transaction. The signed scan is archived as the
-//! next version of that document and marks the record signed.
-//!
-//! Only holders of the personnel capabilities (the CEO, owner decision R1 of
-//! the personnel files) see and manage the records; an employee with a linked
-//! personnel file reads their own. See
-//! `docs/architecture/gwg-staff-training_ua.md`.
-
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Multipart, Path, State},
@@ -49,11 +34,8 @@ use crate::{
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::personnel::extension_for_mime;
 
-/// Personnel file category of the sheet and of its signed scan.
 const CATEGORY: &str = "gwg_unterweisung";
-/// An instruction older than this is due again.
 const DUE_AFTER_MONTHS: u32 = 12;
-/// Correction reason of the signed scan, the next version of the sheet.
 const SIGNED_COPY_REASON: &str = "Unterschriebene Fassung";
 const MAX_TEXT: usize = 500;
 const MAX_LABEL: usize = 120;
@@ -69,11 +51,6 @@ pub fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_FILE_SIZE + 1024 * 1024))
 }
 
-// ---------------------------------------------------------------------------
-// Rules
-// ---------------------------------------------------------------------------
-
-/// "als" and "im Bereich" prefilled from the role of the linked account.
 fn default_position(role: Option<&str>) -> (&'static str, &'static str) {
     match role.unwrap_or_default() {
         "ceo" => ("Geschäftsführer/in", "Geschäftsleitung"),
@@ -89,15 +66,12 @@ fn default_position(role: Option<&str>) -> (&'static str, &'static str) {
     }
 }
 
-/// The day from which an instruction given on `instructed_on` is due again.
 fn next_due_on(instructed_on: NaiveDate) -> NaiveDate {
     instructed_on
         .checked_add_months(Months::new(DUE_AFTER_MONTHS))
         .unwrap_or(instructed_on)
 }
 
-/// Due when never instructed or when the last instruction is older than
-/// twelve months.
 fn is_due(last_instructed_on: Option<NaiveDate>, today: NaiveDate) -> bool {
     last_instructed_on.is_none_or(|date| today > next_due_on(date))
 }
@@ -117,7 +91,6 @@ struct CreateRecordRequest {
     #[serde(default)]
     form_other: bool,
     form_other_text: Option<String>,
-    /// All six instructions when omitted.
     instructions: Option<Vec<String>>,
     reliability: Option<String>,
     #[serde(default)]
@@ -129,7 +102,6 @@ struct CreateRecordRequest {
     reliability_other_text: Option<String>,
 }
 
-/// A checked record, ready to be stored and printed.
 #[derive(Debug, Clone, PartialEq)]
 struct ValidRecord {
     employee_id: Uuid,
@@ -150,8 +122,6 @@ fn clean_text(value: Option<&str>, max: usize) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Checks a new record. Free texts are required exactly where the sheet asks
-/// for "weitere Angaben"; the instructions keep the order of the sheet.
 fn validate_record(body: &CreateRecordRequest, today: NaiveDate) -> Result<ValidRecord, String> {
     let employee_id = body
         .employee_id
@@ -278,10 +248,6 @@ fn sheet_for(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Reading
-// ---------------------------------------------------------------------------
-
 const RECORD_SELECT: &str = r#"
     SELECT t.id, t.employee_id, t.instructed_on, t.position, t.department, t.delivered_by,
            t.delivered_by_other, t.form_oral, t.form_material, t.form_other, t.form_other_text,
@@ -363,8 +329,6 @@ async fn record_by_id(
     .await
 }
 
-/// Status, last date and due flag of one employee from their records (newest
-/// first).
 fn employee_summary(records: &[&PgRow], today: NaiveDate) -> Value {
     let last = records.first();
     let last_instructed_on: Option<NaiveDate> =
@@ -401,8 +365,6 @@ async fn user_name(state: &AppState, user_id: Uuid) -> Result<String, sqlx::Erro
         .map(Option::unwrap_or_default)
 }
 
-/// Active employees (the employment has not ended) with their instruction
-/// history, for the section in "SOP und Lernen".
 async fn overview(State(state): State<AppState>, Extension(auth): Extension<AuthUser>) -> Response {
     if let Err(response) = auth.require_capability(Capability::PersonnelView) {
         return response;
@@ -473,8 +435,6 @@ async fn overview(State(state): State<AppState>, Extension(auth): Extension<Auth
     .into_response()
 }
 
-/// The signed-in employee's own records (read-only). Without a personnel
-/// file the list is empty.
 async fn own_records(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -497,10 +457,6 @@ async fn own_records(
     Json(value).into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Writing
-// ---------------------------------------------------------------------------
-
 async fn load_employee_or_404(state: &AppState, employee_id: Uuid) -> Result<Employee, Response> {
     let mut conn = state
         .db
@@ -514,7 +470,6 @@ async fn load_employee_or_404(state: &AppState, employee_id: Uuid) -> Result<Emp
     }
 }
 
-/// The names of the stored fields, for the audit row (never their values).
 const RECORD_FIELDS: [&str; 16] = [
     "instructed_on",
     "position",
@@ -614,8 +569,6 @@ async fn create_record(
     }
 }
 
-/// Archives the sheet, stores the record and writes both audit rows in one
-/// transaction. The caller removes the blob when this fails.
 #[allow(clippy::too_many_arguments)]
 async fn store_new_record(
     state: &AppState,
@@ -733,7 +686,6 @@ async fn store_new_record(
     Ok(record_json(&row))
 }
 
-/// The newest version of the document chain that starts with `document_id`.
 async fn newest_version(state: &AppState, document_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar::<_, Uuid>(
         r#"SELECT d.id
@@ -748,9 +700,6 @@ async fn newest_version(state: &AppState, document_id: Uuid) -> Result<Option<Uu
     .await
 }
 
-/// Archives the signed scan (PDF or image) as the next version of the sheet
-/// and marks the record signed. A later scan replaces an earlier one the
-/// same way; every version stays in the personnel file.
 async fn upload_signed_copy(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1036,7 +985,6 @@ mod tests {
             })
             .is_err()
         );
-        // A new employee needs at least one check; "Sonstiges" needs its text.
         let new_employee = || CreateRecordRequest {
             reliability: Some("new_employee".into()),
             ..request()
@@ -1062,7 +1010,6 @@ mod tests {
                 other: None
             }
         );
-        // The checks of a new employee are ignored for a long-standing one.
         let long_standing = check(CreateRecordRequest {
             reliability_interview: true,
             ..request()

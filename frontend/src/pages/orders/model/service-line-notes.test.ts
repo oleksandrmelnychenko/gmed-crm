@@ -68,7 +68,6 @@ describe("readableServiceLineNotes", () => {
     expect(readableServiceLineNotes("Generated from multi-doctor service group", "de")).toBe(
       "Aus der Leistungsgruppe mit mehreren Ärzten erstellt",
     );
-    // Staff-written notes stay as typed in every language.
     expect(readableServiceLineNotes("Patient wünscht Einzelzimmer", "ru")).toBe("Patient wünscht Einzelzimmer");
   });
 

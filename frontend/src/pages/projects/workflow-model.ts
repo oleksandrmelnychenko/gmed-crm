@@ -11,7 +11,6 @@ export const WORKFLOW_STAGE_ORDER: ConciergeTaskStatus[] = [
   "cancelled",
 ];
 
-/** Stages shown only while a task is in them (a paused task stays on the canvas). */
 const OPTIONAL_WORKFLOW_STAGES = new Set<ConciergeTaskStatus>(["on_hold", "cancelled"]);
 
 export const WORKFLOW_NODE_WIDTH = 252;

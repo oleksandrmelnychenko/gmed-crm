@@ -1,15 +1,3 @@
-//! Concierge services billed at their sale price (screens QA 2026-11-12,
-//! F-C8; owner decisions 7 and 8 of the concierge QA).
-//!
-//! A concierge service whose task is completed is `ready` for billing. Billing
-//! picks it in the patient's billing tab next to quote lines and receipts; the
-//! draft gets one line per service (quantity × unit price net, VAT of GMED's
-//! default tax profile like the agency's own concierge lines) and
-//! `invoice_concierge_service_lines` names the service. A service is billed by
-//! at most one non-cancelled invoice. The release moves the service to
-//! `billed`; cancelling a released invoice moves it back to `ready`. A
-//! cancelled draft never moved it, so the service is simply billable again.
-
 use axum::http::StatusCode;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -20,35 +8,20 @@ use super::{coded_err, compute_invoice_line_parts, decimal_to_string, vat_source
 use crate::audit;
 use crate::money::CommercialRounding;
 
-/// The service is not (or no longer) ready for billing.
 pub(super) const SERVICE_NOT_READY: &str = "concierge_service_not_ready";
-/// The service has no sale price; it is set on the service first.
 pub(super) const SERVICE_WITHOUT_PRICE: &str = "concierge_service_without_price";
-/// Another non-cancelled invoice already bills the service.
 pub(super) const SERVICE_ALREADY_INVOICED: &str = "concierge_service_already_invoiced";
-/// The service belongs to another order than the invoice.
 pub(super) const SERVICE_OTHER_ORDER: &str = "concierge_service_other_order";
-/// The service is priced in another currency than the invoice.
 pub(super) const SERVICE_OTHER_CURRENCY: &str = "concierge_service_other_currency";
-/// No active default tax profile gives the VAT of the line.
 pub(super) const NO_DEFAULT_TAX_PROFILE: &str = "concierge_service_no_tax_profile";
-/// A live invoice already re-bills a receipt of the service at cost (QA D-02).
 pub(super) const SERVICE_BILLED_BY_RECEIPT: &str = "concierge_service_billed_by_receipt";
-/// The same draft would bill the service and re-bill its receipt (QA D-02).
 pub(super) const SERVICE_WITH_ITS_RECEIPT: &str = "concierge_service_with_its_receipt";
-/// A live invoice already bills the service of the receipt at its sale price.
 pub(super) const RECEIPT_SERVICE_BILLED: &str = "concierge_receipt_service_billed";
-/// The release is refused: the draft bills a concierge service both ways.
 pub(super) const RELEASE_BILLED_TWICE: &str = "invoice_bills_concierge_service_twice";
-/// Constraint name of the database guard (migration 20261115120000).
 pub(super) const BILLED_ONCE_CONSTRAINT: &str = "concierge_service_billed_once";
-/// The release is refused: a billed service changed after the draft was made.
 pub(super) const RELEASE_BLOCKED: &str = "invoice_bills_changed_concierge_service";
-/// Reversing a credit note is refused: a concierge service it freed was
-/// cancelled, waived, or already re-billed (at sale price or via its receipt).
 pub(super) const CREDIT_NOTE_CONCIERGE_REBILLED: &str = "credit_note_concierge_service_rebilled";
 
-/// One concierge line of a new draft, stored after the invoice row exists.
 pub(super) struct ConciergeLink {
     pub service_id: Uuid,
     pub line_index: usize,
@@ -60,7 +33,6 @@ pub(super) struct ConciergeLink {
     pub gross: Decimal,
 }
 
-/// The state of one service as the refusal check reads it.
 pub(super) struct ServiceFacts<'a> {
     pub status: &'a str,
     pub billing_status: &'a str,
@@ -69,13 +41,10 @@ pub(super) struct ServiceFacts<'a> {
     pub service_order_id: Option<Uuid>,
     pub service_currency: &'a str,
     pub already_invoiced: bool,
-    /// A live invoice re-bills a receipt of the service at cost.
     pub receipt_rebilled: bool,
-    /// A receipt of the service is chosen for the same draft.
     pub receipt_selected: bool,
 }
 
-/// Why a service cannot go on this draft, `None` when it can.
 pub(super) fn refusal(
     facts: &ServiceFacts<'_>,
     invoice_order_id: Option<Uuid>,
@@ -87,7 +56,6 @@ pub(super) fn refusal(
     if facts.already_invoiced {
         return Some(SERVICE_ALREADY_INVOICED);
     }
-    // One billing path per concierge cost (owner 2026-11-12, QA D-02).
     if facts.receipt_rebilled {
         return Some(SERVICE_BILLED_BY_RECEIPT);
     }
@@ -99,10 +67,6 @@ pub(super) fn refusal(
     {
         return Some(SERVICE_WITHOUT_PRICE);
     }
-    // When the invoice is anchored to a specific order, only concierge
-    // services of that order (or unassigned ones) belong on it. An orderless
-    // patient invoice may combine concierge services across orders of the
-    // same patient and currency.
     if let (Some(order), Some(invoice_order)) = (facts.service_order_id, invoice_order_id)
         && order != invoice_order
     {
@@ -145,8 +109,6 @@ fn refused(code: &'static str, title: &str) -> axum::response::Response {
     )
 }
 
-/// The receipt is not re-billed: a live invoice bills its concierge service
-/// at the sale price (QA D-02).
 pub(super) fn receipt_refused(title: &str) -> axum::response::Response {
     coded_err(
         StatusCode::CONFLICT,
@@ -156,7 +118,6 @@ pub(super) fn receipt_refused(title: &str) -> axum::response::Response {
     )
 }
 
-/// The database guard refused a second billing path of a concierge service.
 pub(super) fn is_billed_once_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
@@ -164,8 +125,6 @@ pub(super) fn is_billed_once_violation(error: &sqlx::Error) -> bool {
         == Some(BILLED_ONCE_CONSTRAINT)
 }
 
-/// A concierge service would be billed at its sale price and through its
-/// receipt; `services` names them when known.
 pub(super) fn billed_twice(services: &[String]) -> axum::response::Response {
     coded_err(
         StatusCode::CONFLICT,
@@ -183,8 +142,6 @@ fn failed(error: sqlx::Error, context: &str) -> axum::response::Response {
     )
 }
 
-/// GMED's default tax profile valid today: the VAT of a concierge sale price,
-/// as of the agency's own concierge catalogue lines (standard VAT).
 async fn default_tax_profile(
     conn: &mut PgConnection,
 ) -> Result<Option<(Uuid, String, String, Decimal)>, sqlx::Error> {
@@ -210,9 +167,6 @@ async fn default_tax_profile(
     }))
 }
 
-/// Locks the chosen services, checks each, and appends one invoice line per
-/// service. Fills the invoice currency from the first service when nothing
-/// else set it.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn append_lines(
     conn: &mut PgConnection,
@@ -264,8 +218,6 @@ pub(super) async fn append_lines(
                 "Selected concierge service not found",
             ));
         }
-        // Read after the row lock: a draft made meanwhile is committed.
-        // A 100%-credited invoice no longer counts as live billing.
         let already_invoiced = sqlx::query_scalar::<_, bool>(
             r#"SELECT EXISTS (
                    SELECT 1
@@ -280,8 +232,6 @@ pub(super) async fn append_lines(
         .fetch_one(&mut *conn)
         .await
         .map_err(|error| failed(error, "check concierge service invoices"))?;
-        // The other billing path of the same cost: a receipt of the service
-        // re-billed by a live invoice, or chosen for this draft (QA D-02).
         let (receipt_rebilled, receipt_selected) = sqlx::query_as::<_, (bool, bool)>(
             r#"SELECT COALESCE(BOOL_OR(EXISTS (
                        SELECT 1
@@ -389,7 +339,6 @@ pub(super) async fn append_lines(
     Ok(links)
 }
 
-/// Stores the links of a new draft.
 pub(super) async fn insert_links(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -419,10 +368,6 @@ pub(super) async fn insert_links(
     Ok(())
 }
 
-/// The concierge services the draft bills one way while a live invoice (this
-/// one or another) bills them the other way: the sale price next to a
-/// re-billed receipt of the same service (QA D-02). Data from before the
-/// database guard of 2026-11-15 can hold both; the release refuses it.
 pub(super) async fn billed_twice_on_draft(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -475,9 +420,6 @@ pub(super) async fn billed_twice_on_draft(
     .await
 }
 
-/// The services a draft bills that changed since it was made: no longer
-/// `ready` (reopened, waived, billed by hand, cancelled) or another quantity,
-/// unit price or currency. The rows are locked until the release commits.
 pub(super) async fn changed_services_on_draft(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -506,11 +448,6 @@ pub(super) async fn changed_services_on_draft(
         .collect())
 }
 
-/// Locks every concierge service linked to `invoice_id` and returns the titles
-/// of any that can no longer be billed by this invoice (cancelled, waived, or
-/// already billed by another live invoice at sale price or via its supplier
-/// receipt). Used before reversing a credit note so reactivating an invoice
-/// cannot double-bill a concierge service that a 100% credit note freed.
 pub(super) async fn conflicting_services_for_credit_note_reversal(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -572,7 +509,6 @@ pub(super) async fn conflicting_services_for_credit_note_reversal(
     Ok(blocked)
 }
 
-/// The release bills the draft's concierge services: `ready` → `billed`.
 pub(super) async fn mark_billed(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -620,9 +556,6 @@ pub(super) async fn mark_billed(
     Ok(())
 }
 
-/// A cancelled invoice no longer bills its concierge services: a service it
-/// had billed is `ready` again unless another live invoice bills it. A
-/// cancelled draft never moved its services, so nothing changes for it.
 pub(super) async fn reopen_after_cancellation(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -705,7 +638,6 @@ mod tests {
     fn a_ready_priced_service_goes_on_the_draft_of_its_order() {
         let order = Uuid::new_v4();
         assert_eq!(refusal(&ready(Some(order)), Some(order), Some("EUR")), None);
-        // Orderless patient invoice may combine concierge services across orders.
         assert_eq!(refusal(&ready(Some(order)), None, Some("EUR")), None);
         assert_eq!(refusal(&ready(None), None, None), None);
         assert_eq!(refusal(&ready(None), Some(order), Some("EUR")), None);

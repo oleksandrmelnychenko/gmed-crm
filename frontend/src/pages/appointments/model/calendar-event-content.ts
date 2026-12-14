@@ -41,12 +41,6 @@ function resolveCalendarEventDurationMinutes(arg: EventDisplayInfo): number {
   return diffMinutes > 0 ? diffMinutes : 30;
 }
 
-/**
- * The time line of a visit that ends on a later day, which the calendar
- * draws as one tile per day: «20:00 – 02.12.2026 10:00» on its first day,
- * «до 02.12.2026 10:00» on the days after (the calendar's own text would
- * read «00:00» there). Null for a visit of one day and for an all-day one.
- */
 function resolveMultiDayCalendarEventTimeText(arg: EventDisplayInfo): string | null {
   const { start, end, allDay } = arg.event;
   if (allDay || !(start instanceof Date) || !(end instanceof Date)) return null;
@@ -86,14 +80,9 @@ function resolveCalendarEventStatusOrTypeLabel(
   return appointmentText("appointments_appointment_2");
 }
 
-/** Marks the «⋯» button of an event tile that opens its quick-action menu. */
 export const CALENDAR_EVENT_MENU_BUTTON_ATTRIBUTE = "data-appointment-menu";
 
 export type CalendarEventContentOptions = {
-  /**
-   * Accessible name of the «⋯» button that opens the event's quick-action
-   * menu. Left out for roles that cannot change a status: no button then.
-   */
   quickActionsLabel?: string;
 };
 
@@ -106,13 +95,8 @@ export function renderStaticCalendarEventContent(
   const statusOrTypeLabel = resolveCalendarEventStatusOrTypeLabel(props, dictionary);
   const interpreterName = calendarText(props.interpreterName).trim();
   const quickActionsLabel = calendarText(options.quickActionsLabel).trim();
-  // FullCalendar 7 puts the content of a list view row in place of its time
-  // and title, so the tile draws the list's time column itself and the line
-  // below the title leaves the time out (as with FullCalendar 6).
   const isListView = Boolean(arg.view?.type?.startsWith("list"));
   const timeText = resolveMultiDayCalendarEventTimeText(arg) ?? arg.timeText;
-  // Doctor, provider, place or curator — whatever is known. A visit with none
-  // of them prints nothing there (the word «Приём» used to stand in).
   const secondaryLine = [
     isListView ? "" : timeText,
     props.patientName,
@@ -126,10 +110,6 @@ export function renderStaticCalendarEventContent(
     .join(" - ");
 
   const durationMinutes = resolveCalendarEventDurationMinutes(arg);
-  // A visit of 15 minutes or less gets one line in the week and day view:
-  // the start time (`data-event-time`, drawn by CSS) and the title, so the
-  // tile fits its 15 minutes and never runs under the next one (QA
-  // 2026-11-11, B-01/B-02).
   const compact = durationMinutes <= 15;
   const card = [
       `<div class="fc-apt-event-card group relative${compact ? " fc-apt-event-card-compact" : ""}" data-event-duration-minutes="${durationMinutes}">`,
@@ -138,8 +118,6 @@ export function renderStaticCalendarEventContent(
         ? `<div class="fc-apt-event-row-secondary">${escapeCalendarEventHtml(secondaryLine)}</div>`
         : "",
       `<div class="mt-auto pt-1"><div class="fc-apt-event-tag">${escapeCalendarEventHtml(statusOrTypeLabel)}</div></div>`,
-      // Sits in the tile's top right corner and takes no room of its own;
-      // the same menu opens on a right click.
       quickActionsLabel
         ? `<button type="button" class="fc-apt-event-menu-button" ${CALENDAR_EVENT_MENU_BUTTON_ATTRIBUTE} aria-haspopup="menu" aria-label="${escapeCalendarEventHtml(quickActionsLabel)}" title="${escapeCalendarEventHtml(quickActionsLabel)}"><span aria-hidden="true">⋯</span></button>`
         : "",
@@ -151,11 +129,6 @@ export function renderStaticCalendarEventContent(
   };
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useCalendarEventContent()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const CALENDAR_EVENT_LANGUAGE_HELPERS = {
   renderStaticCalendarEventContent,
 };

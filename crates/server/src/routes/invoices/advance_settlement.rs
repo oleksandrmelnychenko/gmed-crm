@@ -1,25 +1,3 @@
-//! An advance invoice settled by the final invoice (QA 2026-10-11, D-56/D-63/
-//! D-64).
-//!
-//! An advance invoice (Anzahlungsrechnung) asks for a prepayment; the final
-//! invoice (Schlussrechnung) bills the whole service and deducts only the
-//! advance money actually received (§ 14 Abs. 5 Satz 2 UStG). What the advance
-//! asked for beyond the money credited into the final invoice is therefore no
-//! longer owed as such: left open, the patient would be asked twice (the open
-//! advance plus the final invoice). Issued invoices are never edited (GoBD):
-//! that rest is closed by the documented correction, an ordinary credit note
-//! (`CN-…`, gapless number, VAT per rate in the advance's own split, archived
-//! PDF, audit) on the advance invoice, in the transaction that releases the
-//! final invoice. Cash the patient paid on the advance beyond what the final
-//! invoice used becomes a refundable credit balance of the advance.
-//!
-//! The same correction follows a credit note on a final invoice that brings it
-//! below the advance money credited into it (a service dropped after the
-//! patient prepaid): the excess allocation is released and the advance's rest
-//! is closed, so the money is refundable. A credit note on a patient invoice
-//! that re-bills a supplier cost reverses the part of the cost allocation the
-//! credit takes back: the cost is unbilled again, as after a Storno.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -46,9 +24,6 @@ use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
 
-/// Same quote, unless the final invoice settles the whole order (no quote,
-/// cancelled order) or the advance's quote was replaced or closed (SQL over
-/// `final_invoice` and `advance`).
 macro_rules! final_quote_covers_advance {
     () => {
         r#"(
@@ -69,17 +44,6 @@ macro_rules! final_quote_covers_advance {
     };
 }
 
-/// `final_invoice` settles `advance`: same order and patient, both issued
-/// and active, the advance released first, billed to the same recipient (or
-/// an advance billing confirmed by number at the final's release), and of the
-/// same quote unless the final invoice settles the whole order (no quote,
-/// cancelled order) or the advance's quote was replaced or closed.
-///
-/// "Released first" compares the release order (`release_sequence`, a
-/// database sequence taken at the release), not the clock: `issued_at` is the
-/// `now()` of two transactions and a clock that steps back between them left
-/// the advance unsettled (flaky `invoice_payer_api` test, 2026-10-12).
-/// Invoices released before the sequence existed fall back to `issued_at`.
 pub(crate) const FINAL_SETTLES_ADVANCE: &str = concat!(
     r#"
     final_invoice.order_id = advance.order_id
@@ -107,24 +71,15 @@ pub(crate) const FINAL_SETTLES_ADVANCE: &str = concat!(
     final_quote_covers_advance!()
 );
 
-/// The quote part of [`FINAL_SETTLES_ADVANCE`]: which advances a final
-/// invoice (also a draft about to be released) bills, whoever received them.
 pub(crate) const FINAL_QUOTE_COVERS_ADVANCE: &str = final_quote_covers_advance!();
 
-/// What an advance still asks for beyond the money credited from it into
-/// settlement invoices: its corrected total minus its allocations.
 pub(crate) fn advance_rest(total_gross: Decimal, credited: Decimal, allocated: Decimal) -> Decimal {
     (total_gross - credited - allocated).max(Decimal::ZERO)
 }
 
-/// Which rest of an advance a credit note closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdvanceRest {
-    /// What the patient has not paid: the request the final invoice replaces.
-    /// Paid money not credited yet stays available for the order's invoices.
     Unpaid,
-    /// Everything not credited into a settlement invoice: unpaid parts are
-    /// dropped, paid money becomes a refundable credit balance.
     Unused,
 }
 
@@ -143,7 +98,6 @@ impl AdvanceRest {
     }
 }
 
-/// The oldest released final invoice that settles the advance.
 pub(crate) struct SettlingFinal {
     pub id: Uuid,
     pub invoice_number: String,
@@ -196,7 +150,6 @@ async fn allocated_from_advance(
     .await
 }
 
-/// What was credited from the advance into one settlement invoice.
 async fn allocated_into(
     conn: &mut PgConnection,
     advance_invoice_id: Uuid,
@@ -213,12 +166,6 @@ async fn allocated_into(
     .await
 }
 
-/// The advance block of the invoice detail: which final invoice settles it,
-/// what it credited into that final (`applied_amount`) and into other
-/// invoices such as an interim one (`other_applied_amount`, QA 2026-12-08
-/// T4-05), and what rest a credit note would still close (0 once closed):
-/// `open_rest` everything not credited into a settlement invoice,
-/// `unpaid_rest` the part of it the patient never paid.
 pub(crate) async fn advance_settlement_json(
     conn: &mut PgConnection,
     advance_invoice_id: Uuid,
@@ -254,12 +201,6 @@ fn failed_response(error: sqlx::Error, invoice_id: Uuid, step: &str) -> axum::re
     )
 }
 
-/// Closes what the advance still asks for (`scope`) with a credit note,
-/// inside the caller's transaction. `None` when nothing is left. The caller
-/// discards the document when its commit fails and publishes the credit note
-/// after it. `freed_by_credit_note` is the number of the credit note on the
-/// final whose deduction release left this rest: the reason names it instead
-/// of the final's settlement (QA T4-11).
 pub(super) async fn close_advance_rest_tx(
     transaction: &mut Transaction<'_, Postgres>,
     advance_invoice_id: Uuid,
@@ -298,18 +239,11 @@ pub(super) async fn close_advance_rest_tx(
     let existing = credit_notes::load_active_credits(transaction, advance_invoice_id)
         .await
         .map_err(|error| failed_response(error, advance_invoice_id, "advance credits"))?;
-    // The rest comes from the invoice balance above. An advance whose line
-    // snapshot carries no amounts (seeded or early advances, QA D-55/D-56)
-    // has no creditable lines: its rest is credited by amount with the
-    // advance's own VAT split instead of being skipped.
     let creditable = credit_notes::creditable_lines_for_invoice(
         &context.line_items,
         &existing,
         context.total_gross,
     );
-    // A categorised advance closes, per VAT category, what each category
-    // has not paid (or deducted): its payments' splits are frozen, so a
-    // manual split leaves categories paid unevenly (QA 2026-11-16 S1-1).
     let by_category = category_rest(transaction, advance_invoice_id, scope)
         .await
         .map_err(|error| failed_response(error, advance_invoice_id, "advance rest by category"))?
@@ -366,9 +300,6 @@ pub(super) async fn close_advance_rest_tx(
     Ok(Some(issued))
 }
 
-/// The rest of a categorised advance per VAT category: what each category
-/// still asks beyond what it was paid (`Unpaid`, or deducted when that is
-/// more) or deducted (`Unused`). `None` for an advance without line amounts.
 async fn category_rest(
     conn: &mut PgConnection,
     advance_id: Uuid,
@@ -417,8 +348,6 @@ async fn category_rest(
     Ok(Some(rest))
 }
 
-/// A credit of `rest` per VAT category, each category shared over its own
-/// open lines; `None` when a category has no line to take it.
 fn category_rest_selection(
     creditable: &[credit_notes::CreditableLine],
     rest: &[super::document::VatBreakdownRow],
@@ -441,9 +370,6 @@ fn category_rest_selection(
     (!selected.is_empty()).then_some(credit_notes::CreditSelection::Lines(selected))
 }
 
-/// After a final invoice was released (and the paid advances were credited
-/// into it): closes what every advance it settles asked for and was not
-/// paid. Paid money not credited yet stays available to the order.
 pub(super) async fn close_settled_advances_tx(
     transaction: &mut Transaction<'_, Postgres>,
     final_invoice_id: Uuid,
@@ -492,7 +418,6 @@ pub(super) async fn close_settled_advances_tx(
     Ok(issued)
 }
 
-/// Paid advance money that a released final invoice took as a payment.
 pub(crate) struct AppliedAdvanceRest {
     pub advance_invoice_id: Uuid,
     pub advance_invoice_number: String,
@@ -501,13 +426,9 @@ pub(crate) struct AppliedAdvanceRest {
     pub payload: Value,
 }
 
-/// What the release of a final invoice did beyond deducting its advances.
 #[derive(Default)]
 pub(super) struct ReleaseRests {
-    /// Credit notes on the advances for the paid share no category of the
-    /// final takes (the VAT correction of that share).
     pub credit_notes: Vec<IssuedCreditNote>,
-    /// That money moved onto the final as a payment.
     pub transfers: Vec<AppliedAdvanceRest>,
 }
 
@@ -535,26 +456,6 @@ impl ReleaseRests {
     }
 }
 
-/// After the deductions of a released final invoice (owner 2026-11-17,
-/// verify2-A S2-1): an advance may hold paid money in a VAT category the
-/// final bills less of (own services came out lower, pass-through costs
-/// higher). The deduction stays per category (§ 14 Abs. 5 Satz 2 UStG); the
-/// rest is applied to the final anyway as a payment against what it still
-/// asks, so the patient pays one amount:
-///
-/// 1. a credit note on the advance closes its unused share per category
-///    (the advance's VAT on a service that is not rendered is corrected);
-/// 2. the paid money that share freed is moved onto the final by an ordinary
-///    credit transfer (refund leg on the advance, payment leg on the final).
-///
-/// Both name the final (`final_release_invoice_id`); its Storno reverses
-/// them. Nothing happens when the final asks for nothing more (the rest
-/// stays on the advance for the close-rest / refund path, fix-96) or the
-/// advance belongs to another recipient (credit never moves to another
-/// person, owner 2026-11-12). Advances in release order, oldest first.
-/// `freed_by_credit_note`: the credit note on the final that released the
-/// deductions, named by the advance credit notes (QA T4-11); `None` at the
-/// release.
 pub(super) async fn apply_advance_rests_tx(
     transaction: &mut Transaction<'_, Postgres>,
     final_invoice_id: Uuid,
@@ -704,8 +605,6 @@ pub(super) async fn apply_advance_rests_tx(
     Ok(done)
 }
 
-/// The paid advance money the release of `final_invoice_id` moved onto it
-/// and that is still there (not reversed): what its Storno gives back.
 pub(crate) async fn release_rest_transfers_gross(
     conn: &mut PgConnection,
     final_invoice_id: Uuid,
@@ -726,17 +625,11 @@ pub(crate) async fn release_rest_transfers_gross(
     .await
 }
 
-/// Storno of a final invoice, first step (verify2-A S2-3): the advance
-/// money its release moved onto it goes back to the advances (credit
-/// transfers reversed, newest first). Before the cash check of the Storno:
-/// that money is no payment of the patient on this invoice.
 pub(super) async fn reverse_release_transfers_tx(
     transaction: &mut Transaction<'_, Postgres>,
     final_invoice_id: Uuid,
     reason: &str,
     actor_id: Uuid,
-    // Only what one credit note of the final moved (same transaction time,
-    // QA3 B S1-3); `None`: everything the final's release moved.
     only_created_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<Vec<Value>, axum::response::Response> {
     let ids = sqlx::query_scalar::<_, Uuid>(
@@ -779,8 +672,6 @@ pub(super) async fn reverse_release_transfers_tx(
     Ok(payloads)
 }
 
-/// A credit note of an advance reversed together with the Storno of the
-/// final whose release issued it.
 pub(crate) struct ReversedReleaseCredit {
     pub advance_invoice_id: Uuid,
     pub credit_note_id: Uuid,
@@ -807,10 +698,6 @@ impl ReversedReleaseCredit {
     }
 }
 
-/// Storno of a final invoice, last step (verify2-A S2-3), after its
-/// deductions were released: the credit notes its release issued on the
-/// advances (unpaid rest, unused rest) are reversed (CNR-…, the fix-100
-/// reversal path), so each advance asks for what it asked before the final.
 pub(super) async fn reverse_release_credit_notes_tx(
     transaction: &mut Transaction<'_, Postgres>,
     final_invoice_id: Uuid,
@@ -872,19 +759,11 @@ pub(super) async fn reverse_release_credit_notes_tx(
     Ok(reversed)
 }
 
-/// What a credit note had to release so that the invoice keeps its rules:
-/// advance money credited into it and re-billed supplier costs.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct CreditRoom {
-    /// `(advance invoice, amount)` released from this invoice.
     pub released_prepayments: Vec<(Uuid, Decimal)>,
-    /// `(supplier invoice, amount)` no longer billed by this invoice.
     pub reversed_supplier_costs: Vec<(Uuid, Decimal)>,
-    /// `external_invoice_patient_invoice_allocations.id` rows reversed by this
-    /// credit note, linked to the credit note once stored.
     pub reversed_allocation_ids: Vec<Uuid>,
-    /// The released advance deductions per advance and VAT category, as the
-    /// credit-note document states them.
     pub(super) released_advances: Vec<DeductedAdvance>,
 }
 
@@ -915,10 +794,6 @@ impl CreditRoom {
     }
 }
 
-/// What a credit note planned as `plan` on the invoice would release:
-/// `(prepayment, supplier cost)` gross, by the rules of
-/// [`make_room_for_credit_tx`]. For the service-cancellation preview: it
-/// credits service lines, so no re-billing line adds to the cap.
 pub(super) async fn credit_room_needed(
     conn: &mut PgConnection,
     context: &InvoicePaymentContext,
@@ -967,17 +842,6 @@ async fn active_supplier_cost_allocations(
     .await
 }
 
-/// Prepares the invoice for a credit note of `credit_gross`, inside the
-/// caller's transaction (the invoice row is locked):
-///
-/// * an advance invoice cannot be credited below what was already credited
-///   from it into settlement invoices (409 `credit_note_below_applied_advance`:
-///   release it on that invoice first);
-/// * a settlement invoice releases the advance money credited into it beyond
-///   its corrected total (newest allocation first; a part is re-applied);
-/// * a patient invoice reverses the supplier-cost allocations of the credited
-///   lines that re-bill them, and those beyond its corrected total (newest
-///   first; a part is re-allocated): the cost is unbilled again.
 pub(super) async fn make_room_for_credit_tx(
     transaction: &mut Transaction<'_, Postgres>,
     context: &InvoicePaymentContext,
@@ -1114,9 +978,6 @@ pub(super) async fn make_room_for_credit_tx(
     Ok(room)
 }
 
-/// Stamps `reversed_by_credit_note_id` on allocations reversed by a credit note
-/// right after the credit note row has been inserted, so reversing that credit
-/// note can verify and restore the supplier-receipt linkage.
 pub(super) async fn link_reversed_allocations_to_credit_note_tx(
     transaction: &mut Transaction<'_, Postgres>,
     allocation_ids: &[Uuid],
@@ -1138,10 +999,6 @@ pub(super) async fn link_reversed_allocations_to_credit_note_tx(
     Ok(())
 }
 
-/// An advance allocation credited into a settlement invoice, with its rows
-/// per VAT category: stored (`stored`), or for allocations made before the
-/// rows were stored, the advance's pro rata share (the reading of the
-/// settlement invoice's document).
 struct TargetAllocation {
     id: Uuid,
     advance_id: Uuid,
@@ -1150,8 +1007,6 @@ struct TargetAllocation {
     rows: Vec<VatBreakdownRow>,
 }
 
-/// The allocations credited into `invoice_id`, oldest first; `lock` locks
-/// them for this transaction.
 async fn target_allocations(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -1198,8 +1053,6 @@ async fn target_allocations(
     Ok(allocations)
 }
 
-/// What the settlement invoice bills per VAT category once `credit` joins
-/// its active credit notes; `None` when its lines carry no amounts.
 async fn rows_after_credit(
     conn: &mut PgConnection,
     context: &InvoicePaymentContext,
@@ -1221,8 +1074,6 @@ fn plan_as_credit(plan: &credit_notes::CreditNotePlan) -> credit_notes::Existing
     }
 }
 
-/// `base` less `minus`, per category of `base`; categories left at zero are
-/// dropped.
 fn rows_less(base: &[VatBreakdownRow], minus: &[VatBreakdownRow]) -> Vec<VatBreakdownRow> {
     base.iter()
         .filter_map(|row| {
@@ -1244,11 +1095,6 @@ fn rows_less(base: &[VatBreakdownRow], minus: &[VatBreakdownRow]) -> Vec<VatBrea
         .collect()
 }
 
-/// What each allocation keeps (`None`: unchanged) when the settlement invoice
-/// bills `billed` per VAT category: never more in a category than the
-/// invoice still bills there beyond the older allocations, so the newest
-/// give way first. Allocations without stored rows keep their reading (the
-/// gross rule handles them) and take their room first.
 fn kept_allocation_rows(
     billed: &[VatBreakdownRow],
     allocations: &[(bool, Vec<VatBreakdownRow>)],
@@ -1269,8 +1115,6 @@ fn kept_allocation_rows(
         .collect()
 }
 
-/// The advance deductions a credit note released: what each advance
-/// deducted before less what it deducts after, per VAT category.
 fn released_advances(
     before: &[DeductedAdvance],
     after: &[DeductedAdvance],
@@ -1297,20 +1141,6 @@ fn released_advances(
         .collect()
 }
 
-/// Releases the advance money a credit note leaves the settlement invoice no
-/// longer billing (QA 2026-11-16, fix-81 open items):
-///
-/// 1. per VAT category: after the credit note no category deducts more gross
-///    or VAT than the invoice still bills there (the rule of the final
-///    release, `advance_rows::plan_allocation_rows`); the newest allocation
-///    gives way first, the rest is re-applied with its rows;
-/// 2. by gross, for invoices whose lines carry no amounts and allocations
-///    made before rows were stored: nothing beyond the corrected total
-///    (newest first, a part is re-applied pro rata).
-///
-/// Released allocations stay in the release history; each release is
-/// audited. `room` receives what was released, per advance and per category
-/// as the credit-note document prints it.
 async fn release_prepayments_for_credit(
     transaction: &mut Transaction<'_, Postgres>,
     context: &InvoicePaymentContext,
@@ -1350,8 +1180,6 @@ async fn release_prepayments_for_credit(
                 .await
                 .map_err(|error| failed(error, "release actor"))?;
             release_context_set = true;
-            // Every changed allocation is released before the kept parts are
-            // re-applied: each insert is checked against the categories.
             for (allocation, _) in &changes {
                 sqlx::query("DELETE FROM invoice_prepayment_allocations WHERE id = $1")
                     .bind(allocation.id)
@@ -1424,8 +1252,6 @@ async fn release_prepayments_for_credit(
                 break;
             }
             let take = allocation.amount.min(left);
-            // Allocations are immutable: release it (kept in the release
-            // history) and re-apply what stays.
             sqlx::query("DELETE FROM invoice_prepayment_allocations WHERE id = $1")
                 .bind(allocation.id)
                 .execute(&mut **transaction)
@@ -1433,7 +1259,6 @@ async fn release_prepayments_for_credit(
                 .map_err(|error| failed(error, "release prepayment allocation"))?;
             let keep = allocation.amount - take;
             if keep > Decimal::ZERO {
-                // The kept part keeps the VAT categories of the released one.
                 let kept_rows = allocation
                     .stored
                     .then(|| deducted_advance_rows(&allocation.rows, keep));
@@ -1498,8 +1323,6 @@ async fn set_release_context(
     Ok(())
 }
 
-/// Gross a credit note takes from the lines that re-bill a supplier cost, per
-/// supplier invoice.
 fn credited_supplier_costs(
     line_items: &Value,
     credited: &[credit_notes::CreditNoteLine],
@@ -1523,12 +1346,6 @@ fn credited_supplier_costs(
     costs
 }
 
-/// What a credit note takes from each active supplier-cost allocation
-/// (`(supplier invoice, amount)`, newest first): what it credits on the line
-/// re-billing that cost, even when the rest of a mixed invoice still covers
-/// the amount (QA 2026-10-31: the cost stayed "billed", so neither re-billing
-/// nor a waiver could take it), then whatever the corrected total
-/// (`remaining_total`) no longer covers.
 fn supplier_cost_takes(
     allocations: &[(Uuid, Decimal)],
     credited: &[(Uuid, Decimal)],
@@ -1561,9 +1378,6 @@ fn supplier_cost_takes(
     takes
 }
 
-/// `POST /invoices/{id}/advance-rest`: closes the rest of an advance invoice
-/// that a released final invoice settles (for advances released before this
-/// rule, or after an allocation was released by hand). CEO and Billing.
 pub(super) async fn close_advance_rest(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1673,9 +1487,6 @@ mod tests {
         }
     }
 
-    /// The fix-81 open item: a partial credit note removes the whole 19 %
-    /// category of a final while its total stays above the deductions. The
-    /// 19 % deduction is released in full, the 0 % one stays.
     #[test]
     fn a_credit_note_removing_a_category_releases_its_deduction() {
         let billed = vec![row(VatGroupKind::ZeroRated, "0", "0", "1000")];
@@ -1692,11 +1503,8 @@ mod tests {
         );
     }
 
-    /// Within a category: the newest allocation gives way first, gross and
-    /// VAT stay within what the category still bills.
     #[test]
     fn the_newest_allocation_gives_way_within_a_category() {
-        // 19 % billed after the credit note: 119,00 / VAT 19,00.
         let billed = vec![row(VatGroupKind::Taxed, "19", "19.00", "119.00")];
         let older = vec![row(VatGroupKind::Taxed, "19", "15.97", "100.00")];
         let newer = vec![row(VatGroupKind::Taxed, "19", "15.97", "100.00")];
@@ -1705,7 +1513,6 @@ mod tests {
         let newer_kept = kept[1].clone().expect("changed");
         assert_eq!(newer_kept[0].gross, Decimal::new(1900, 2));
         assert!(newer_kept[0].vat <= Decimal::new(303, 2), "{newer_kept:?}");
-        // Nothing changes when the category still bills enough.
         let kept = kept_allocation_rows(
             &[row(VatGroupKind::Taxed, "19", "38.00", "238.00")],
             &[(
@@ -1754,14 +1561,11 @@ mod tests {
     #[test]
     fn the_rest_of_an_advance_is_what_no_settlement_invoice_uses() {
         let dec = |value: i64| Decimal::from(value);
-        // D-56: 1000 asked, 600 paid and credited into the final invoice.
         assert_eq!(advance_rest(dec(1000), dec(0), dec(600)), dec(400));
         assert_eq!(
             AdvanceRest::Unpaid.amount(dec(1000), dec(0), dec(600), dec(600)),
             dec(400)
         );
-        // D-63: 300 prepaid, the final keeps 285.60 after a credit note: the
-        // unused 14.40 is closed (refundable), nothing was left unpaid.
         let kept = Decimal::new(28560, 2);
         assert_eq!(
             AdvanceRest::Unused.amount(dec(300), dec(0), dec(300), kept),
@@ -1771,8 +1575,6 @@ mod tests {
             AdvanceRest::Unpaid.amount(dec(300), dec(0), dec(300), kept),
             dec(0)
         );
-        // Paid but not credited yet (another open invoice of the order may
-        // still take it): the release of a final invoice leaves it alone.
         assert_eq!(
             AdvanceRest::Unpaid.amount(dec(700), dec(0), dec(700), dec(29)),
             dec(0)
@@ -1786,13 +1588,10 @@ mod tests {
         let dec = |value: i64| Decimal::from(value);
         let hotel = Uuid::from_u128(1);
         let clinic = Uuid::from_u128(2);
-        // Service 500 + hotel 100: crediting the hotel line leaves 500, which
-        // would still "cover" 100.
         assert_eq!(
             supplier_cost_takes(&[(hotel, dec(100))], &[(hotel, dec(100))], dec(500)),
             vec![dec(100)]
         );
-        // The credit stops at what is allocated; another cost stays billed.
         assert_eq!(
             supplier_cost_takes(
                 &[(clinic, dec(50)), (hotel, dec(80))],
@@ -1801,12 +1600,10 @@ mod tests {
             ),
             vec![dec(0), dec(80)]
         );
-        // A service credit below the costs reverses the newest first (D-64).
         assert_eq!(
             supplier_cost_takes(&[(clinic, dec(20)), (hotel, dec(100))], &[], dec(30)),
             vec![dec(20), dec(70)]
         );
-        // Both: the credited line first, then the cap.
         assert_eq!(
             supplier_cost_takes(
                 &[(clinic, dec(50)), (hotel, dec(100))],

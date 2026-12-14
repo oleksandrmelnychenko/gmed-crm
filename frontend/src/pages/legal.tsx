@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { t as translationsFor, useLang } from "@/lib/i18n";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { useLeadCabinetLang } from "./patient-lead/lead-cabinet-language";
-import { offeredLeadCabinetLang } from "./patient-lead/lead-request-text";
+import { offeredLeadCabinetLang } from "./patient-lead/lead-cabinet-lang-helpers";
 import { FormPrivacyNotice } from "./form-privacy-notice";
 
 type LegalNotice = Partial<Record<
@@ -46,18 +46,10 @@ function safeWebsiteHref(raw: string): string | null {
   return null;
 }
 
-/**
- * Impressum and Datenschutzerklärung, reachable without signing in (Art. 13
- * DSGVO, § 5 TMG). The controller details come from the agency settings so the
- * page never drifts from the contracts. A signed-in patient or lead sees the
- * same page inside the portal (see `LegalNoticeRoute`).
- */
 export function LegalNoticePage() {
   const { t, lang } = useLang();
   const { user } = useAuth();
   const { hash, search } = useLocation();
-  // A lead reads the page in the cabinet language, not in the staff UI language of the browser
-  // (QA round 14: the cabinet nav link opened in German); a `?lang=` of a link wins.
   const cabinetLang = useLeadCabinetLang(user, lang);
   const noticeLang = offeredLeadCabinetLang(new URLSearchParams(search).get("lang"))
     ?? (isLeadPortalUser(user) ? cabinetLang : lang);
@@ -76,9 +68,6 @@ export function LegalNoticePage() {
   const [notice, setNotice] = useState<LegalNotice | null>(null);
   const [failed, setFailed] = useState(false);
   const inPortal = user?.role === "patient" && !user.password_change_required;
-  // A parent can also have their own patient record. A link from the child's
-  // inquiry must still show the inquiry notice, regardless of the account's
-  // current/default patient context.
   const formNotice = new URLSearchParams(search).get("notice") === "form" || !inPortal || isLeadPortalUser(user);
 
   useEffect(() => {
@@ -96,8 +85,6 @@ export function LegalNoticePage() {
     };
   }, []);
 
-  // A link to "/legal#privacy" (the consent in the lead cabinet) opens at the privacy notice;
-  // "#form-privacy-section-9" (the deadline in the health consent) at its retention section.
   useEffect(() => {
     const target = hash.startsWith("#") ? hash.slice(1) : "";
     if ((target === "privacy" || target.startsWith("form-privacy-section-")) && (notice || failed)) {
@@ -157,7 +144,6 @@ export function LegalNoticePage() {
 
       <section id="privacy" className={`${cardClass} scroll-mt-4 [overflow-wrap:anywhere] leading-relaxed`} data-testid="legal-privacy">
         <h2 className={headingClass}><SectionHeading icon={ShieldCheck}>{l("legal_privacy_title")}</SectionHeading></h2>
-        {/* In the reader's language (QA 2026-11-10, finding 21: English and Ukrainian read German below translated headings). */}
         {formNotice ? <FormPrivacyNotice lang={noticeLang} agency={notice} /> : <>
         <p>
           <strong>{l("legal_privacy_controller")}:</strong> {name}
@@ -180,7 +166,6 @@ export function LegalNoticePage() {
     </>
   );
 
-  // Inside the portal the shell already provides <main> and the way back.
   if (inPortal) {
     return (
       <div className="mx-auto w-full min-w-0 max-w-5xl space-y-3 pb-4 text-sm text-foreground" data-testid="legal-notice">
@@ -195,8 +180,6 @@ export function LegalNoticePage() {
       <header className="space-y-3 pb-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <img src="/gmed-logo.png" alt="GMED" className="h-8 w-auto object-contain" />
-          {/* A signed-in user goes back to where they were, not to the sign-in page
-              (QA 2026-11-12, B S3-10: «Назад ко входу» bounced through /login). */}
           <a
             href={user ? "/" : "/login"}
             onClick={user ? (event) => {

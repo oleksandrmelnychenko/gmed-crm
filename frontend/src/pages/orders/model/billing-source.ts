@@ -18,12 +18,6 @@ function hoursLabel(hours: string, lang: Lang): string {
   return lang === "de" ? `${value} Std.` : `${value} ч`;
 }
 
-/**
- * "Источник начисления" of an order line as people read it (QA C3-11):
- * the completed visit or the interpreter report with its hours, the visit
- * title (for readers of medical data) and date — never the raw ids the line
- * stores.
- */
 export function billingSourceLabel(line: BillingSourceLine, lang: Lang): string {
   const tr = translationsFor(lang);
   const visit = [

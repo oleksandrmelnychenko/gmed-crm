@@ -71,7 +71,6 @@ describe("payer paper path (re-check V-A7)", () => {
     expect(form.get("source_person")).toBe("payer");
     expect(form.get("notes")).toBe("Reisepass Nr. P7654321, Ausstellungsstaat AT, gültig bis 31.12.2031");
     expect((form.get("file") as File).name).toBe("pass.pdf");
-    // Every ID field is optional: no notes without any.
     const bare = payerIdentityUploadForm("lead-1", file, "", EMPTY_PAYER_IDENTITY_FIELDS);
     expect(bare.get("notes")).toBeNull();
     expect(bare.get("auto_name")).toBe("Ausweisdokument – Zahler/in");
@@ -116,7 +115,6 @@ describe("payer paper path (re-check V-A7)", () => {
     const fields = payerReadinessReasonFields();
     expect(fields["Third-party payer is not identified"]).toBe(PAYER_PAPER_PATH_ID);
     expect(fields["Payer declaration is missing"]).toBe(PAYER_SECTION_ID);
-    // qa-fix-117: the person payer's document data go to «Документ плательщика».
     expect(fields["Payer identity document data are not entered"]).toBe(PAYER_ID_DATA_CARD_ID);
     expect(fields["Payer identity document has expired"]).toBe(PAYER_ID_DATA_CARD_ID);
     expect(payerReasonLabel("payer_document_data_missing", ru)).toBe(
@@ -136,7 +134,6 @@ describe("payer paper path (re-check V-A7)", () => {
     });
     expect(normalizePayerIdentification({ statement_sent: true, statement_by_staff: true })?.statement_by_staff).toBe(true);
     expect(normalizePayerIdentification(null)).toBeNull();
-    // Owner decision 2026-11-01: a hint beside the gate, absent on an older server.
     expect(normalizePayerIdentification({ papers_predate_payer: true })?.papers_predate_payer).toBe(true);
     expect(normalizePayerIdentification({})).not.toHaveProperty("papers_predate_payer");
     expect(payerPapersPredateText(ru)).toContain("до смены плательщика");
@@ -156,7 +153,6 @@ describe("payer paper path (re-check V-A7)", () => {
     expect(payerPaperPathDerived(none, 2, false)).toBe(true);
     expect(payerPaperPathDerived({ ...none, self_disclosure_signed: true }, 0, false)).toBe(true);
     expect(payerPaperPathDerived({ ...none, statement_sent: true, statement_by_staff: true }, 0, false)).toBe(true);
-    // The payer answered on the link: the link stays the default.
     expect(payerPaperPathDerived({ ...none, statement_sent: true }, 2, false)).toBe(false);
     expect(payerPaperPathDerived(none, 2, true)).toBe(false);
     expect(payerPaperPathDerived(null, 2, false)).toBe(false);
@@ -171,7 +167,6 @@ describe("payer paper path (re-check V-A7)", () => {
       "Handelsregisterauszug – Zahler/in Beispiel GmbH",
     );
     expect(payerIdentityDocumentName("Erika Zahler", fields)).toBe("Ausweisdokument – Zahler/in Erika Zahler");
-    // The type and number stay the first part: the GwG sheet reads them from there.
     expect(payerIdentityNotes(fields)).toBe("Personalausweis Nr. L01X00T47, Ausstellungsstaat DE, gültig bis 31.01.2031, Inhaber/in Vera Vertreter");
     expect(payerIdentityAnswersPatch(fields)).toEqual({
       id_document_type: "id_card",
@@ -184,7 +179,6 @@ describe("payer paper path (re-check V-A7)", () => {
   });
 });
 
-// Owner 2026-11-13: recognition wherever ID data are typed — the paper answers too.
 describe("withPaperIdentityCopies", () => {
   const linkCopy = { id: "link", file_name: "pass.jpg", size_bytes: 10, mime_type: "image/jpeg", uploaded_at: "2026-11-01T08:00:00Z", reviewed: false, can_delete: false };
 

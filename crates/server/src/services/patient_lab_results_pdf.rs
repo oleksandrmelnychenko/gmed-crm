@@ -1,5 +1,3 @@
-//! Branded, printable table of laboratory results saved in the patient record.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
@@ -31,12 +29,9 @@ const PAD: f32 = 1.3;
 
 #[derive(Clone, Default)]
 pub struct LabResultEntry {
-    /// Calendar day in the same timezone as the displayed measurement timestamp.
     pub measured_date: NaiveDate,
     pub source_document_id: Option<uuid::Uuid>,
     pub source_document_name: String,
-    /// Date/time, panel, laboratory (not printed), analyte, result, unit, reference,
-    /// flag, original comment. Source documents are kept separate from comments.
     pub cells: [String; 9],
     pub flag: LabResultFlag,
 }
@@ -89,14 +84,12 @@ struct MatrixRow {
     analyte: String,
     reference: String,
     unit: String,
-    /// Keep every measurement, including repeated tests on the same day.
     values: BTreeMap<NaiveDate, Vec<usize>>,
 }
 
 fn matrix_rows(entries: &[LabResultEntry]) -> Vec<MatrixRow> {
     let mut rows = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        // Do not equate different units, ranges or analyte names by inference.
         let key = [1, 3, 6, 5].map(|column| entry.cells[column].trim().to_owned());
         let row = rows.entry(key.clone()).or_insert_with(|| MatrixRow {
             panel: key[0].clone(),
@@ -156,7 +149,6 @@ fn flag_marker(entry: &LabResultEntry) -> &'static str {
     }
 }
 
-/// One legend entry per original document, not per laboratory, flag or page.
 fn source_references(entries: &[LabResultEntry]) -> (Vec<usize>, Vec<Option<usize>>) {
     let mut keys = BTreeMap::new();
     let mut sources = Vec::new();
@@ -556,8 +548,6 @@ impl Layout<'_> {
                         SOURCE_COL_WIDTH - PAD * 2.0,
                         false,
                     );
-                    // Keep each source beside its own measurement, even when
-                    // values wrap or the same date contains several results.
                     for line in 0..value_lines.len().max(source_lines.len()).max(1) {
                         lines.push(CellLine {
                             text: value_lines.get(line).cloned().unwrap_or_default(),
@@ -584,7 +574,6 @@ impl Layout<'_> {
         let total_lines = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
         let row_height = total_lines as f32 * LINE_HEIGHT + 2.0 * PAD;
         if self.active_panel.as_deref() != Some(&row.panel) {
-            // Keep each panel heading with at least the start of its first row.
             let panel_height = self
                 .wrap(&row.panel, 8.5, WIDTH - PAD * 2.0 - 2.0, true)
                 .len() as f32
@@ -1059,7 +1048,6 @@ mod tests {
         entries[1].cells[2] = "Different laboratory".into();
         entries[1].cells[7] = "Erhöht".into();
         entries[1].cells[8] = "Additional comment".into();
-        // Same filename does not merge two different original documents.
         entries[2].source_document_id = Some(uuid::Uuid::from_u128(2));
         let (sources, numbers) = source_references(&entries);
         assert_eq!(sources, vec![0, 2]);
@@ -1133,7 +1121,6 @@ mod tests {
             active_panel: None,
             source_numbers: source_references(&report.entries).1,
         };
-        // Two-digit legend references must fit, too.
         layout.source_numbers[2] = Some(12);
         let rows = matrix_rows(&report.entries);
         assert_eq!(rows.len(), 1);

@@ -35,7 +35,6 @@ describe("appointment reminder recipients", () => {
 
   it("offers an interpreter only while booked on the appointment", () => {
     expect(remindable("interpreter-1", "interpreter")).toBe(true);
-    // Linked to the patient through another visit, but not booked on this one.
     expect(remindable("interpreter-2", "interpreter")).toBe(false);
     expect(
       remindable("interpreter-1", "interpreter", {
@@ -57,15 +56,12 @@ describe("appointment reminder recipients", () => {
     expect(remindable("interpreter-1", "teamlead_interpreter")).toBe(true);
     expect(remindable("teamlead-9", "teamlead_interpreter")).toBe(false);
     expect(remindable("ceo-1", "ceo")).toBe(true);
-    // Billing is not a reminder recipient on any visit, not even as an
-    // assignee or owner: it cannot open appointments.
     expect(remindable("billing-1", "billing")).toBe(false);
     expect(
       remindable("billing-1", "billing", { ...visit, owner_user_id: "billing-1" }),
     ).toBe(false);
     expect(remindable("it-1", "it_admin")).toBe(false);
     expect(remindable("sales-1", "sales")).toBe(false);
-    // The read-only CEO assistant could never complete the reminder.
     expect(remindable("assistant-1", "ceo_assistant")).toBe(false);
   });
 });

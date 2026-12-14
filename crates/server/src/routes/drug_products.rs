@@ -538,9 +538,6 @@ async fn verify_patient_medication_drug_match(
             "Invalid verification status",
         );
     }
-    // Verified medication identity now requires a versioned candidate set,
-    // explicit staff acknowledgement, and an immutable decision audit. Keep
-    // this legacy endpoint for candidate/rejected projection maintenance only.
     if status == "verified" {
         return err(
             StatusCode::CONFLICT,
@@ -682,7 +679,6 @@ async fn ensure_patient_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    // Canonical rule: assignment plus the explicit per-user allow/deny rules.
     if crate::routes::patients::has_patient_access(state, auth, patient_id).await? {
         Ok(())
     } else {
@@ -690,8 +686,6 @@ async fn ensure_patient_access(
     }
 }
 
-/// Writes need current access first, then the canonical edit rule, which
-/// refuses a restricted or anonymised record (Art. 18 / Art. 17 DSGVO, 423).
 async fn ensure_patient_write_access(
     state: &AppState,
     auth: &AuthUser,

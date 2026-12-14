@@ -6,13 +6,9 @@ const AGENCY_SERVICE_NAME_LABEL_KEYS: Partial<Record<string, TranslationKey>> = 
   interpreter_hours: "revenue_agency_service_catalog_interpreter_hours",
   airport_transfer: "revenue_agency_service_catalog_airport_transfer",
   concierge_companion: "revenue_agency_service_catalog_concierge_companion",
-  // The pass-through estimate the lead wizard adds (QA 2026-11-19, S3-11).
   estimated_outlays: "revenue_estimated_outlays",
 };
 
-// Names the seeded catalogue items carry or carried (English demo texts, the
-// German catalogue names since 2026-10-11 and the UI labels): order, quote and
-// invoice lines keep the name they were created with.
 const AGENCY_SERVICE_NAME_TO_KEY: Partial<Record<string, string>> = {
   "treatment organization": "treatment_organization",
   "termin organization fee": "treatment_organization",
@@ -32,8 +28,6 @@ const AGENCY_SERVICE_NAME_TO_KEY: Partial<Record<string, string>> = {
   "предполагаемые расходы": "estimated_outlays",
 };
 
-// Descriptions of the seeded catalogue items in every language they were
-// stored in (see migration 20261011213000).
 const AGENCY_SERVICE_DESCRIPTION_TO_KEY: Partial<Record<string, string>> = {
   "agency coordination and treatment scheduling.": "treatment_organization",
   "agenturkoordination und behandlungsplanung.": "treatment_organization",
@@ -66,8 +60,6 @@ const AGENCY_SERVICE_UNIT_LABEL_KEYS: Partial<Record<string, TranslationKey>> = 
   hour: "revenue_unit_hour",
   hours: "revenue_unit_hour",
   stunde: "revenue_unit_hour",
-  // Package items keep the unit as typed, often in the plural (QA 2026-11-01,
-  // W1 B4: «2 Stunden» in the Russian staff UI).
   stunden: "revenue_unit_hour",
   "std.": "revenue_unit_hour",
   std: "revenue_unit_hour",
@@ -111,9 +103,6 @@ export function agencyServiceNameLabel(
   translations: Translations,
 ) {
   const normalizedServiceName = normalizedKey(serviceName);
-  // A key localizes only an empty or a seeded name: a catalog row that got
-  // the key later (`interpreter_hours` on the hourly interpreter service,
-  // owner 2026-12-10) keeps its own name.
   const seededName = !normalizedServiceName || normalizedServiceName in AGENCY_SERVICE_NAME_TO_KEY;
   const inferredServiceKey = seededName
     ? normalizedKey(serviceKey) || AGENCY_SERVICE_NAME_TO_KEY[normalizedServiceName] || ""
@@ -127,12 +116,6 @@ export function agencyServiceNameLabel(
   );
 }
 
-/**
- * The text stored on an order line (and copied to quotes, invoices and credit
- * notes) when a catalog service is picked: the catalog's own name, never the
- * label of the current UI language. A Russian UI must not put "Организация
- * лечения" on a German invoice; display code still localizes known names.
- */
 export function agencyServiceStoredName(
   serviceKey: string | null | undefined,
   serviceName: string | null | undefined,
@@ -169,8 +152,6 @@ export function agencyServiceUnitLabel(
   );
 }
 
-// Counted units ("2 поездки", "5 поездок"; "2 Fahrten"): the forms of the
-// translated unit labels above (QA C2-04: "2 поездка").
 const AGENCY_SERVICE_UNIT_PLURALS: Partial<Record<TranslationKey, PluralWords>> = {
   revenue_unit_package: { ru: ["пакет", "пакета", "пакетов"], de: ["Paket", "Pakete"] },
   revenue_unit_hour: { ru: ["час", "часа", "часов"], de: ["Stunde", "Stunden"] },
@@ -179,11 +160,6 @@ const AGENCY_SERVICE_UNIT_PLURALS: Partial<Record<TranslationKey, PluralWords>> 
   revenue_unit_appointment: { ru: ["приём", "приёма", "приёмов"], de: ["Termin", "Termine"] },
 };
 
-/**
- * A quantity with its unit in the UI language and the form the count needs
- * ("2 поездки", "1,5 часа", "3 Fahrten"); abbreviations ("шт.", "Stk.") and
- * units typed by staff stay as they are.
- */
 export function agencyServiceUnitCount(
   quantity: string | number | null | undefined,
   unitLabel: string | null | undefined,
@@ -207,11 +183,6 @@ const AGENCY_SERVICE_UNIT_SHORT: Partial<Record<TranslationKey, { ru: string; de
   revenue_unit_day: { ru: "дн.", de: "Tg." },
 };
 
-/**
- * A quantity with a short unit, the same for every line of one list (QA3:
- * «фактически 6 ч», «3 ч», «1 шт.» instead of «3 часа» next to «1 шт.»);
- * other units count like [`agencyServiceUnitCount`].
- */
 export function agencyServiceUnitShortCount(
   quantity: string | number | null | undefined,
   unitLabel: string | null | undefined,
@@ -233,11 +204,6 @@ type LocalizedCatalogItem = {
   description_ru?: string | null;
 };
 
-/**
- * A catalogue item's name in the UI language (QA 2026-10-11: the lead wizard
- * picker showed "INTERPRETER SUPPORT"): the Russian name the agency entered,
- * else the label of a seeded item, else the catalogue's own (German) name.
- */
 export function agencyCatalogItemName(
   service: LocalizedCatalogItem,
   translations: Translations,
@@ -248,7 +214,6 @@ export function agencyCatalogItemName(
   return agencyServiceNameLabel(service.service_key, service.service_name, translations);
 }
 
-/** A catalogue item's description in the UI language, like [`agencyCatalogItemName`]. */
 export function agencyCatalogItemDescription(
   service: LocalizedCatalogItem,
   translations: Translations,
@@ -259,12 +224,6 @@ export function agencyCatalogItemDescription(
   return agencyServiceLineDescription(service.service_key, service.description, translations);
 }
 
-/**
- * The name of an order, quote or invoice line in the UI language. The line
- * stores the catalogue's (German) name, or an English demo name for older
- * lines; a known name becomes the label of the UI language, text the staff
- * typed themselves stays as typed.
- */
 export function agencyServiceLineName(
   serviceKey: string | null | undefined,
   description: string | null | undefined,
@@ -276,7 +235,6 @@ export function agencyServiceLineName(
   return translatedValue(AGENCY_SERVICE_NAME_LABEL_KEYS[key], translations) ?? text;
 }
 
-/** A line's catalogue description in the UI language; own texts stay as they are. */
 export function agencyServiceLineDescription(
   serviceKey: string | null | undefined,
   description: string | null | undefined,
@@ -288,11 +246,6 @@ export function agencyServiceLineDescription(
   return translatedValue(AGENCY_SERVICE_DESCRIPTION_LABEL_KEYS[key], translations) ?? text;
 }
 
-/**
- * The UI name of a line picked from `service`: the item's name in the UI
- * language while the line still carries the catalogue's name, else the
- * line's own text (localized when it is a known catalogue name).
- */
 export function agencyServiceLineDisplayName(
   description: string | null | undefined,
   service: LocalizedCatalogItem | null | undefined,
@@ -306,12 +259,6 @@ export function agencyServiceLineDisplayName(
   return agencyServiceLineName(service?.service_key, text, translations);
 }
 
-/**
- * The UI description of a line picked from `service`: the item's Russian
- * description while the line still carries the catalogue's text, else
- * `resolvedText` (the line's description with its placeholders filled),
- * localized when it is a known catalogue description.
- */
 export function agencyServiceLineDisplayDescription(
   resolvedText: string,
   lineCatalogDescription: string | null | undefined,
@@ -343,11 +290,6 @@ const GERMAN_DOCUMENT_UNITS: Partial<Record<string, string>> = {
   appointment: "Termin", termin: "Termin", "приём": "Termin", "прием": "Termin",
 };
 
-/**
- * The German unit a document prints ("Stück", "Std."), whatever technical or
- * UI-language unit the catalogue stores; mirrors `german_unit_label` in
- * crates/server/src/order_document_texts.rs.
- */
 export function germanDocumentUnitLabel(unitLabel: string | null | undefined) {
   const trimmed = unitLabel?.trim() ?? "";
   return GERMAN_DOCUMENT_UNITS[trimmed.toLowerCase()] ?? trimmed;

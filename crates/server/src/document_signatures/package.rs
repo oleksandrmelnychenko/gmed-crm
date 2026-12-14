@@ -1,5 +1,3 @@
-//! Signing packages and informational attachments. Each remote mutation has a
-//! durable phase; ambiguous writes are reconciled, never blindly replayed.
 use super::*;
 use crate::routes::documents::{SIGNATURE_ANCHORS_BINDING_KEY, SignatureAnchor};
 
@@ -9,10 +7,6 @@ pub(super) fn companion(template: Option<&str>) -> Option<&'static str> {
 
 const MINOR_CONSENTS: &[&str] = &["consent_data_release_child", "consent_data_release_single"];
 
-/// The child's consent forms a stated custody allows (one rule for the
-/// generation, the onboarding manifest and the package): both parents sign
-/// under joint custody, the one parent or the guardian (Vormund) otherwise;
-/// while no custody is stated either form may be made and counts.
 pub(crate) fn consent_forms_for_custody(custody: Option<&str>) -> &'static [&'static str] {
     match custody.map(str::trim) {
         Some(crate::routes::lead_representatives::CUSTODY_JOINT) => &["consent_data_release_child"],
@@ -24,30 +18,16 @@ pub(crate) fn consent_forms_for_custody(custody: Option<&str>) -> &'static [&'st
     }
 }
 
-/// The lead's patient form ("Patientenformular – Angaben und Erklärungen",
-/// owner request 2026-10-08): signed by the patient side inside the lead's
-/// package. A new patient's first onboarding requires it, a repeat order may
-/// go without it (owner decision 2026-10-23, [`crate::lead_self_disclosure`]).
 const LEAD_SELF_DISCLOSURE: &str = crate::lead_self_disclosure::TEMPLATE;
 
-/// The consent form «Einverständniserklärung zur Datenübermittlung»: it goes
-/// into an electronic package only with the person's own choice of its
-/// options (2026-10-12, `crate::consent_choices`); without one it is signed
-/// on paper. An existing signature can satisfy initial completeness without
-/// resending the PDF; a missing form cannot. The same holds for the minor's
-/// forms ([`MINOR_CONSENTS`], the parent's or guardian's choice, QA
-/// 2026-10-12 A2-06).
 const PRIVACY_CONSENTS: &str = crate::consent_choices::TEMPLATE;
 
-/// Preset slots a package may leave empty. The patient form is optional only
-/// where [`crate::lead_self_disclosure::required`] says so.
 const OPTIONAL_SLOT_TEMPLATES: &[&str] = &[
     PRIVACY_CONSENTS,
     "consent_data_release_child",
     "consent_data_release_single",
 ];
 
-/// Whether a package may go without a document for this slot.
 fn optional_slot(slot: &[&str], self_disclosure_required: bool) -> bool {
     !slot.is_empty()
         && slot.iter().all(|template| {
@@ -56,15 +36,6 @@ fn optional_slot(slot: &[&str], self_disclosure_required: bool) -> bool {
         })
 }
 
-/// Documents suggested for signing together with the source, in bundle order
-/// (adult patient or lead). Each entry lists the templates that can fill it.
-///
-/// During lead intake the framework contract carries the whole onboarding
-/// package: the client gets one invitation for the contract, the order, the
-/// lead's patient form (once the lead sent the request) and the consents,
-/// signs first, and the agency is invited afterwards. These presets are
-/// suggestions for the composer; any eligible documents of the same patient
-/// or lead can be combined through `POST /signature-packages`.
 pub(super) fn signing_companions(
     template: Option<&str>,
     lead_intake: bool,
@@ -76,9 +47,6 @@ pub(super) fn signing_companions(
             "confidentiality_release",
             "privacy_consents",
         ],
-        // Without a new contract (a signed contract of the patient still
-        // applies, or none is generated yet) the order carries the patient
-        // form and the consents.
         Some("single_order") if lead_intake => &[
             LEAD_SELF_DISCLOSURE,
             "confidentiality_release",
@@ -89,9 +57,6 @@ pub(super) fn signing_companions(
     }
 }
 
-/// The preset slots, with the minors' variant: the legal representatives sign
-/// one combined declaration (DSGVO release and Schweigepflichtsentbindung) for
-/// the child instead of the two adult consents, and the child's patient form.
 pub(super) fn signing_slots(
     template: Option<&str>,
     lead_intake: bool,
@@ -118,13 +83,11 @@ pub(super) fn signing_slots(
     }
 }
 
-/// A lead's documents belong to no patient until the lead is converted.
 fn is_lead_intake(source: &PgRow) -> bool {
     source.get::<Option<Uuid>, _>("lead_id").is_some()
         && source.get::<Option<Uuid>, _>("patient_id").is_none()
 }
 
-/// Whether the patient or lead of this document is a minor.
 pub(super) async fn scope_is_minor(state: &AppState, source: &PgRow) -> Result<bool, Response> {
     let birth_date: Option<chrono::NaiveDate> = match (
         source.get::<Option<Uuid>, _>("patient_id"),
@@ -163,8 +126,6 @@ async fn source_slots(
     ))
 }
 
-/// Whether the source's package must carry the patient form: only the lead
-/// intake of a new patient ([`crate::lead_self_disclosure::required`]).
 async fn source_self_disclosure_required(
     state: &AppState,
     source: &PgRow,
@@ -232,8 +193,6 @@ pub(super) async fn options(
     Ok(json!({"template":template,"documents":choices}))
 }
 
-/// One entry per preset slot, in bundle order; an entry without documents
-/// tells the client which document still has to be created.
 pub(super) async fn signing_options(
     state: &AppState,
     auth: &AuthUser,
@@ -253,7 +212,6 @@ pub(super) async fn signing_options(
                 choices.push(json!({"id":id,"title":row.get::<String,_>("auto_name"),"version":row.get::<i32,_>("version_number"),"template":template_of(&row)}));
             }
         }
-        // A slot the package may leave empty is offered as optional.
         let required = !optional_slot(slot, self_disclosure_required);
         packages.push(
             json!({"template":slot[0],"templates":slot,"required":required,"documents":choices}),
@@ -262,9 +220,6 @@ pub(super) async fn signing_options(
     Ok(Value::Array(packages))
 }
 
-/// The cost estimate (Kostenvoranschlag, Anlage 1) of the order a single order
-/// document belongs to: the newest eligible one. It is signed in the same
-/// package, so the client gets one invitation for the order and its estimate.
 async fn order_cost_estimate_of(
     state: &AppState,
     auth: &AuthUser,
@@ -286,9 +241,6 @@ async fn order_cost_estimate_of(
     Ok(None)
 }
 
-/// The suggested companions of a source as document IDs (the newest eligible
-/// document per slot), used by the composer as its initial selection. A single
-/// order, as the source or as a companion, is followed by its cost estimate.
 pub(super) async fn preset_document_ids(
     state: &AppState,
     auth: &AuthUser,
@@ -320,11 +272,6 @@ pub(super) async fn preset_document_ids(
     Ok(ids)
 }
 
-/// Legacy `POST /documents/{id}/signature-requests`: the selected companions
-/// must fill the source's preset slots, one document per slot; an optional
-/// slot (a consent form without the person's choice, the patient form) may
-/// stay empty here. They are put into bundle order; the generic endpoint
-/// accepts any combination.
 pub(super) async fn legacy_signing_order(
     state: &AppState,
     auth: &AuthUser,
@@ -354,9 +301,6 @@ pub(super) async fn legacy_signing_order(
                 .as_deref()
                 .is_some_and(|template| slot.contains(&template))
         }) else {
-            // A new patient's first onboarding still needs the patient form:
-            // the onboarding manifest (same rule) refuses the request with
-            // the complete list of what is missing.
             if optional_slot(slot, false) {
                 continue;
             }
@@ -374,12 +318,8 @@ pub(super) async fn legacy_signing_order(
     Ok(ordered)
 }
 
-/// Facts about a PDF needed before sending it.
 pub(crate) struct PdfFacts {
-    /// `None` when the file cannot be parsed; a single unparseable PDF is sent
-    /// unchanged and positioned by the provider.
     pub(crate) pages: Option<usize>,
-    /// The PDF already carries a digital signature.
     pub(crate) signed: bool,
 }
 
@@ -407,11 +347,6 @@ pub(crate) fn inspect_pdf(bytes: &[u8]) -> PdfFacts {
     }
 }
 
-/// Merges at the PDF object level. The pages, their content streams and the
-/// embedded fonts are copied untouched: re-parsing and re-saving a generated PDF
-/// through printpdf drops the text's font mapping and the recipient sees glyph
-/// indices instead of letters. Form fields (AcroForm), the structure tree and
-/// PDF/A identification of the members are not carried into the bundle.
 pub(crate) fn merge_signing_pdfs(
     primary: &[u8],
     members: &[&[u8]],
@@ -440,8 +375,6 @@ pub(crate) fn merge_signing_pdfs(
         if pages.is_empty() {
             return Err("signature_bundle_invalid_pdf");
         }
-        // A page may inherit these from its parent `Pages` node, which is
-        // replaced below, so pin them on the page itself first.
         for page_id in pages.values() {
             let mut inherited = Vec::new();
             for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
@@ -477,8 +410,6 @@ pub(crate) fn merge_signing_pdfs(
                 .ok()
                 .and_then(|dict| dict.get(b"Type").ok())
                 .and_then(|value| value.as_name().ok());
-            // The bundle gets one fresh catalog and page tree; outlines would
-            // point into a tree that no longer exists.
             if matches!(
                 node_type,
                 Some(b"Catalog") | Some(b"Pages") | Some(b"Outlines") | Some(b"Outline")
@@ -547,9 +478,6 @@ where
         .map_err(|_| "signature_database_error")
 }
 
-/// Whether a stored document still has the context and bytes it was sent
-/// with. A storage read error is returned as an error (transient), not as a
-/// change.
 async fn unchanged(
     row: &PgRow,
     context_value: &Value,
@@ -650,15 +578,12 @@ pub(super) async fn signing_sources_current_in_transaction(
     Ok(true)
 }
 
-/// An informational attachment fixed before anyone is invited.
 pub(super) struct Prepared {
     pub(super) row: PgRow,
     pub(super) hash: String,
     pub(super) filename: String,
 }
 
-/// The cost calculation belongs to the order of the cost estimate it explains;
-/// the privacy information to the patient or lead.
 pub(super) fn attachment_scope_matches(template: &str, members: &[&PgRow], row: &PgRow) -> bool {
     let Some(first) = members.first() else {
         return false;
@@ -677,8 +602,6 @@ pub(super) fn attachment_scope_matches(template: &str, members: &[&PgRow], row: 
         })
 }
 
-/// Whether a current medical cost calculation exists for the order of a cost
-/// estimate in the package. Orders without medical work types have none.
 async fn cost_calculation_available(
     state: &AppState,
     auth: &AuthUser,
@@ -698,12 +621,6 @@ async fn cost_calculation_available(
     Ok(false)
 }
 
-/// The read-only companions a server-assembled package needs, chosen like a
-/// composer would: per companion template the members require, the newest
-/// eligible document of the same scope (for the medical cost calculation: of
-/// the order of the cost estimate). A cost calculation that does not exist is
-/// left out, as [`prepare_attachments`] allows; a missing privacy information
-/// is left to [`prepare_attachments`] to refuse.
 pub(super) async fn required_attachment_ids(
     state: &AppState,
     auth: &AuthUser,
@@ -735,11 +652,6 @@ pub(super) async fn required_attachment_ids(
     Ok(ids)
 }
 
-/// Validates the informational attachments of a request. Every companion the
-/// signed documents require must be attached (Art. 13/14 DSGVO information,
-/// the medical cost calculation); nothing else may be. The cost calculation is
-/// required whenever the order of the cost estimate has one; an order without
-/// medical work types has none, and its cost estimate is signed without it.
 pub(super) async fn prepare_attachments(
     state: &AppState,
     auth: &AuthUser,
@@ -784,7 +696,6 @@ pub(super) async fn prepare_attachments(
             .iter()
             .position(|row| template_of(row).as_deref() == Some(template))
         else {
-            // A document of another type was selected for this companion.
             if !rows.is_empty()
                 && rows.iter().all(|row| {
                     !template_of(row)
@@ -893,8 +804,6 @@ pub(super) async fn has_attachments(state: &AppState, id: Uuid) -> Result<bool, 
     .map_err(|_| "signature_database_error")
 }
 
-/// The provider's attachment ID for one of our files. The remote list may
-/// contain only our own attachments, each once.
 fn attachment_id(value: &Value, filename: &str) -> Result<Option<Uuid>, &'static str> {
     let Some(values) = value["attachments"].as_array() else {
         return Ok(None);
@@ -917,8 +826,6 @@ fn remote_attachment_count(value: &Value) -> usize {
     value["attachments"].as_array().map_or(0, Vec::len)
 }
 
-// Called only under the existing worker lease. Returns the fully invited state,
-// or a terminal empty-signers state that may safely be withdrawn.
 pub(super) async fn sync(
     state: &AppState,
     request: &PgRow,
@@ -1001,7 +908,6 @@ pub(super) async fn sync(
             let bytes = source_bytes(&source).await?;
             set_stage(state, id, document_id, "attaching", None).await?;
             value = provider.add_attachment(remote, &filename, &bytes).await?;
-            // Attachment endpoints may return a partial request; use an authoritative GET.
             let _ = value;
             value = provider.get(remote).await?;
             provider.validate_level(&value, id, &hash, Some(remote), &[], level)?;
@@ -1024,8 +930,6 @@ pub(super) async fn sync(
         {
             return Err("review_package_submission_unknown");
         }
-        // A manager may have replaced a PDF while preparation was running.
-        // Do not invite recipients to an obsolete or reassigned package.
         let primary = current_row(&state.db, request.get("source_document_id"), false).await?;
         if !signing_sources_current(state, request, &primary).await? {
             return Err("signing_document_changed");
@@ -1046,8 +950,6 @@ pub(super) async fn sync(
         for (document_id, attachment_id, _) in &attached_ids {
             set_stage(state, id, *document_id, "inviting", Some(*attachment_id)).await?;
         }
-        // A timeout here cannot be retried; subsequent GET must prove whether the
-        // recipients were added. Until then no Sent/Acknowledged status is inferred.
         value = provider.invite_in(remote, signers, &language).await?;
     }
     provider.validate_level(&value, id, &hash, Some(remote), signers, level)?;
@@ -1057,7 +959,6 @@ pub(super) async fn sync(
         .await
         .map_err(|_| "signature_database_error")?;
     for (document_id, attachment_id, _) in &attached_ids {
-        // Serialize manual acknowledgement with a new delivery of this same version.
         sqlx::query("SELECT id FROM documents WHERE id=$1 FOR UPDATE")
             .bind(document_id)
             .execute(&mut *tx)
@@ -1085,10 +986,6 @@ async fn set_stage(
     Ok(())
 }
 
-/// Fill each signer's Skribble visual-signature frames from the anchors of
-/// every document (recorded by the generator, or found in the PDF of an older
-/// generated document), translated to pages of the merged bundle (in bundle
-/// order). Documents without page count contribute no frames.
 pub(super) async fn assign_visual_positions(
     documents: &[(&PgRow, &[u8], Option<usize>)],
     signers: &mut [Signer],
@@ -1113,7 +1010,6 @@ pub(super) async fn assign_visual_positions(
     }
 }
 
-/// The anchors the generator recorded with the document.
 pub(super) fn recorded_anchors(row: &PgRow) -> Vec<SignatureAnchor> {
     row.try_get::<Option<Value>, _>("generated_bindings")
         .ok()
@@ -1124,9 +1020,6 @@ pub(super) fn recorded_anchors(row: &PgRow) -> Vec<SignatureAnchor> {
         .unwrap_or_default()
 }
 
-/// A generated document from before the generators recorded their anchors:
-/// its signature lines are found in the PDF itself. Uploaded PDFs are never
-/// searched; their signers place the signature themselves.
 fn needs_frame_detection(row: &PgRow) -> bool {
     recorded_anchors(row).is_empty()
         && row
@@ -1136,9 +1029,6 @@ fn needs_frame_detection(row: &PgRow) -> bool {
             .is_some()
 }
 
-/// The anchors recorded with the document, or, for an older generated
-/// document without a record, the signature places found in its PDF, so its
-/// signers do not have to place the signature by hand.
 pub(super) async fn signature_anchors_of(row: &PgRow, pdf: &[u8]) -> Vec<SignatureAnchor> {
     if !needs_frame_detection(row) {
         return recorded_anchors(row);
@@ -1153,27 +1043,12 @@ fn mm_to_pdf_points(value_mm: f32) -> i64 {
     (f64::from(value_mm) * 72.0 / 25.4).round() as i64
 }
 
-/// Skribble draws its visual signature 260 : 120 and takes the height from
-/// the width it is given: a 45 × 9 mm frame came back 45 × 20.8 mm and covered
-/// the text above the signature line (DEV, 2026-11-10). The frame sent is the
-/// largest one of that shape inside the reserved place, at its bottom-left
-/// corner, so the signature stays within the room the document left for it.
 fn provider_frame_size(width_mm: f32, height_mm: f32) -> (f32, f32) {
     const ASPECT: f32 = 260.0 / 120.0;
     let width = width_mm.min(height_mm * ASPECT);
     (width, width / ASPECT)
 }
 
-/// One list of frames per signer, in signer order; no frame is given to two
-/// signers. Per document, the first client signer takes the `client` frame;
-/// in a document without one (minors' consents) client signer N takes
-/// `guardian_N`, and where both exist, further client signers take the
-/// `guardian_N` frames. A numbered frame that records its person goes to that
-/// client signer alone, whatever the position: the child's consent form lists
-/// the parent who chose first, the contract the order of the representatives
-/// (QA 2026-10-31). The first agency signer takes the `agency` frame. A
-/// signer without a frame signs where the provider places the signature.
-/// `signers` are (role, e-mail) in signer order.
 pub(super) fn visual_positions(
     documents: &[(Vec<SignatureAnchor>, usize)],
     signers: &[(String, String)],
@@ -1222,9 +1097,6 @@ pub(super) fn visual_positions(
         .collect()
 }
 
-/// The frame roles a stored document provides, for the composer's warnings:
-/// recorded anchors, or frames found in the PDF of an older generated
-/// document (its file is read only in that case).
 pub(super) async fn frame_roles(row: &PgRow) -> Vec<String> {
     let anchors = if needs_frame_detection(row) {
         match source_bytes(row).await {
@@ -1265,9 +1137,6 @@ mod tests {
             ["privacy_consents"]
         );
         assert!(signing_companions(Some("privacy_consents"), true).is_empty());
-        // Lead intake sends the whole onboarding package from the contract,
-        // with the lead's patient form; an existing patient's contract or
-        // order is still signed on its own.
         assert_eq!(
             signing_companions(Some("framework_contract"), true),
             [
@@ -1278,8 +1147,6 @@ mod tests {
             ]
         );
         assert!(signing_companions(Some("framework_contract"), false).is_empty());
-        // Without a new contract the order carries the patient form and the
-        // consents of the lead.
         assert_eq!(
             signing_companions(Some("single_order"), true),
             [
@@ -1294,8 +1161,6 @@ mod tests {
             signing_slots(Some("single_order"), true, true),
             vec![&["lead_self_disclosure"][..], MINOR_CONSENTS]
         );
-        // A minor's onboarding package carries the child's patient form and
-        // the guardians' declaration.
         assert_eq!(
             signing_slots(Some("framework_contract"), true, true),
             vec![
@@ -1308,10 +1173,6 @@ mod tests {
             signing_slots(Some("framework_contract"), true, false).len(),
             4
         );
-        // A consent form without the own choice of the cabinet is signed on
-        // paper (2026-10-12, also the minor's): that slot may stay empty.
-        // The patient form is required in a new patient's first onboarding
-        // and optional for a repeat order (owner decision 2026-10-23).
         for self_disclosure_required in [true, false] {
             assert!(optional_slot(
                 &["privacy_consents"],
@@ -1439,7 +1300,6 @@ mod tests {
         let text = pdf_extract::extract_text_from_mem(&merged).unwrap();
         assert!(text.contains("Rahmenvertrag Müller"), "{text}");
         assert!(text.contains("Auftrag Приклад"), "{text}");
-        // Both members keep their own embedded font programs.
         let fonts = |bytes: &[u8]| bytes.windows(9).filter(|w| w == b"FontFile2").count();
         assert_eq!(fonts(&merged), fonts(&contract) + fonts(&order));
     }
@@ -1461,7 +1321,6 @@ mod visual_position_tests {
         }
     }
 
-    /// Signers known by their role only.
     fn visual_positions(
         documents: &[(Vec<SignatureAnchor>, usize)],
         roles: Vec<String>,
@@ -1479,8 +1338,6 @@ mod visual_position_tests {
             email: email.map(str::to_string),
             ..anchor(role, 0, 25.0, y_mm)
         };
-        // The contract in the order of the representatives, the child's
-        // consent form with the parent who chose first (QA 2026-10-31).
         let documents = vec![
             (
                 vec![
@@ -1516,15 +1373,12 @@ mod visual_position_tests {
             heights(&positions[1]),
             [mm_to_pdf_points(60.0), mm_to_pdf_points(40.0)]
         );
-        // Nobody else signs over a named person: no frame, the provider places it.
         let outsider = [("client".to_string(), "carla@example.org".to_string())];
         assert!(super::visual_positions(&documents, &outsider)[0].is_empty());
     }
 
     #[test]
     fn frames_follow_the_bundle_page_offsets_and_signer_roles() {
-        // Source: 2 pages, both parties sign on its last page. Member: 3 pages,
-        // client signs on page 1 of the member (bundle page 3).
         let documents = vec![
             (
                 vec![
@@ -1539,13 +1393,12 @@ mod visual_position_tests {
         assert_eq!(positions[0].len(), 2);
         assert_eq!(positions[0][0]["page"], "1");
         assert_eq!(positions[0][1]["page"], "2");
-        assert_eq!(positions[0][0]["x"], 71); // 25 mm
-        // 60 × 10.5 mm reserved: Skribble's 260 : 120 shape inside it.
-        assert_eq!(positions[0][0]["width"], 64); // 22.75 mm
-        assert_eq!(positions[0][0]["height"], 30); // 10.5 mm
+        assert_eq!(positions[0][0]["x"], 71);
+        assert_eq!(positions[0][0]["width"], 64);
+        assert_eq!(positions[0][0]["height"], 30);
         assert_eq!(positions[1].len(), 1);
         assert_eq!(positions[1][0]["page"], "1");
-        assert_eq!(positions[1][0]["x"], 312); // 110 mm
+        assert_eq!(positions[1][0]["x"], 312);
     }
 
     #[test]
@@ -1568,7 +1421,6 @@ mod visual_position_tests {
 
     #[test]
     fn no_two_signers_share_a_frame() {
-        // Contract with one client frame, then the guardians' declaration.
         let documents = vec![
             (
                 vec![
@@ -1595,10 +1447,8 @@ mod visual_position_tests {
                 "minor".into(),
             ],
         );
-        // First guardian: contract client frame and guardian_1 of the declaration.
         assert_eq!(positions[0].len(), 2);
         assert_eq!(positions[0][1]["page"], "1");
-        // Second guardian: only guardian_2, never the contract's client frame.
         assert_eq!(positions[1].len(), 1);
         assert_eq!(positions[1][0]["y"], mm_to_pdf_points(60.0));
         assert_eq!(positions[2].len(), 1);
@@ -1627,7 +1477,6 @@ mod visual_position_tests {
         let positions = visual_positions(&documents, vec!["payer".into(), "agency".into()]);
         assert_eq!(positions[0][0]["x"], mm_to_pdf_points(25.0));
         assert_eq!(positions[1][0]["x"], mm_to_pdf_points(110.0));
-        // A client signer never takes the payer frame.
         assert!(visual_positions(&documents, vec!["client".into()])[0].is_empty());
     }
 

@@ -3,8 +3,6 @@ use std::sync::OnceLock;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use tokio::sync::Semaphore;
 
-/// Bound concurrent CPU-intensive Argon2id operations so credential sprays
-/// cannot starve Tokio worker threads or exhaust memory.
 fn argon2_semaphore() -> &'static Semaphore {
     static SEM: OnceLock<Semaphore> = OnceLock::new();
     SEM.get_or_init(|| {
@@ -15,17 +13,11 @@ fn argon2_semaphore() -> &'static Semaphore {
     })
 }
 
-/// Hash a password with Argon2id (OWASP 2025 recommended).
-///
-/// Params: Argon2id, m=19456 KiB (19 MiB), t=2 iterations, p=1 parallelism.
-/// These match the OWASP minimum recommendation and balance security vs latency.
 pub fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
-    // Argon2id with safe defaults; the salt comes from the OS random source.
     let hash: PasswordHash = Argon2::default().hash_password(password.as_bytes())?;
     Ok(hash.to_string())
 }
 
-/// Verify a password against a stored Argon2id hash.
 pub fn verify_password(password: &str, hash: &str) -> Result<bool, argon2::password_hash::Error> {
     let parsed_hash = PasswordHash::new(hash)?;
     Ok(Argon2::default()
@@ -33,7 +25,6 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, argon2::passw
         .is_ok())
 }
 
-/// Async Argon2id hashing offloaded to Tokio's blocking pool with bounded concurrency.
 pub async fn hash_password_async(password: String) -> Result<String, argon2::password_hash::Error> {
     let _permit = argon2_semaphore()
         .acquire()
@@ -44,7 +35,6 @@ pub async fn hash_password_async(password: String) -> Result<String, argon2::pas
         .map_err(|_| argon2::password_hash::Error::Algorithm)?
 }
 
-/// Async Argon2id verification offloaded to Tokio's blocking pool with bounded concurrency.
 pub async fn verify_password_async(
     password: String,
     hash: String,
@@ -76,6 +66,6 @@ mod tests {
         let password = "same-password";
         let hash1 = hash_password(password).unwrap();
         let hash2 = hash_password(password).unwrap();
-        assert_ne!(hash1, hash2); // different salts
+        assert_ne!(hash1, hash2);
     }
 }

@@ -1,16 +1,3 @@
-//! The patient login in the patients table (owner request 2026-10-05: the
-//! same expandable login row as the leads table, without the GwG sheet).
-//!
-//! `POST /patients/{id}/portal-account` creates the patient's login with a
-//! generated password, or issues a new password for the linked login — the
-//! same rules as for a lead's login: CEO and patient managers only, the
-//! password is shown once and can be e-mailed from the dialog
-//! ([`crate::routes::lead_portal_login_email`]), the address is unique and a
-//! conflict names its owner, a minor gets no own login.
-//!
-//! A login a converted lead already had stays the patient's login
-//! ([`crate::routes::lead_portal_account::link_to_patient_in_tx`]).
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -49,7 +36,6 @@ fn internal(
     coded(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed")
 }
 
-/// SQL fragment: the patient's current portal login (alias `p` for patients).
 pub(crate) const PATIENT_PORTAL_LOGIN_SQL: &str = r#"
     SELECT u.id, u.email, u.is_active, u.password_reset_required, u.created_at,
            (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = u.id)
@@ -73,8 +59,6 @@ pub(crate) const PATIENT_PORTAL_LOGIN_SQL: &str = r#"
     ORDER BY pa.assigned_at DESC
     LIMIT 1"#;
 
-/// `POST /patients/{id}/portal-account`: creates the login or issues a new
-/// password. Response: `{user_id, email, created, one_time_password}`.
 async fn issue_patient_portal_access(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -154,9 +138,6 @@ async fn issue_patient_portal_access(
         .try_get::<Option<String>, _>("login_email")
         .ok()
         .flatten();
-    // A former minor's own login of the converted request (owner decision
-    // 2026-10-20): the login the child had as a lead becomes the patient's
-    // login instead of a conflict over its e-mail.
     let mut linked_request_login = false;
     if login_user.is_none()
         && let Some(email) = normalize_portal_email(
@@ -179,7 +160,6 @@ async fn issue_patient_portal_access(
         }
     }
 
-    // A linked login gets a new password.
     if let Some(user_id) = login_user {
         if let Err(response) =
             require_credential_management_scope(&state, &auth, user_id, Some(patient_id)).await
@@ -462,17 +442,6 @@ async fn issue_patient_portal_access(
     )
 }
 
-/// Links the own login of the patient's converted request
-/// (`leads.portal_user_id`) to the patient record once the patient is of age
-/// (owner decision 2026-10-20), as
-/// [`crate::routes::lead_portal_account::link_to_patient_in_tx`] does for an
-/// adult at the conversion: a minor's request kept that login closed, so the
-/// conversion did not link it. Only an active login with the patient's
-/// e-mail qualifies that was never a parent's or guardian's login and
-/// reaches no other patient. A login an administrator deactivated (and did
-/// not activate again since) stays closed: only the login the minor's request
-/// kept closed is opened here (security review F-127). The caller checked
-/// the age.
 async fn link_converted_request_login(
     state: &AppState,
     actor: Uuid,
@@ -560,9 +529,6 @@ async fn link_converted_request_login(
     .execute(&mut *tx)
     .await
     .map_err(|error| internal(error, patient_id, "link request consents"))?;
-    // The sign-in e-mails stay on the lead: a row names one subject
-    // (`portal_login_emails_one_subject`), and the patient's readers and the
-    // erasure reach them through the converted lead.
     audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(

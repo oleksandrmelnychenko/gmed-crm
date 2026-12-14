@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ConciergeBell, FilePlus2, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -30,10 +30,6 @@ function formatInitialDecimal(value: string | null | undefined, fallback = ""): 
   return String(parsed).replace(".", ",");
 }
 
-/**
- * Sets quantity & unit sale price on a ready Concierge service right inside
- * `/invoices?source=concierge` so staff never gets redirected away to `/services`.
- */
 export function ConciergeSetPriceDialog({
   item,
   onClose,
@@ -177,10 +173,6 @@ export function ConciergeSetPriceDialog({
   );
 }
 
-/**
- * Creates a patient draft invoice for a priced Concierge service right inside
- * `/invoices?source=concierge` and opens it in the Invoices detail sheet.
- */
 export function ConciergeBillDialog({
   item,
   onClose,
@@ -195,18 +187,14 @@ export function ConciergeBillDialog({
   const tx = (ru: string, deText: string) => (de ? deText : ru);
 
   const [dueDate, setDueDate] = useState("");
-  const [requestId, setRequestId] = useState("");
+  const requestIdRef = useRef("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!item) return;
     setDueDate("");
-    setRequestId(
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    );
+    requestIdRef.current = "";
     setError(null);
     setBusy(false);
   }, [item]);
@@ -214,6 +202,12 @@ export function ConciergeBillDialog({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!item || busy) return;
+    if (!requestIdRef.current) {
+      requestIdRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -222,7 +216,7 @@ export function ConciergeBillDialog({
         {
           method: "POST",
           body: JSON.stringify({
-            request_id: requestId,
+            request_id: requestIdRef.current,
             order_id: item.order_id ?? null,
             quote_id: null,
             currency: item.currency || "EUR",

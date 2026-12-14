@@ -15,9 +15,7 @@ export type InterpreterSuggestion = {
   total_report_hours: string;
   average_feedback_score: number | null;
   last_worked_at: string | null;
-  /** Booked on another visit at this time: never the recommendation. */
   is_busy?: boolean;
-  /** Declined this appointment: listed last, never the recommendation. */
   declined?: boolean;
   score: number;
   reasons: string[];
@@ -256,7 +254,6 @@ export function fetchOrderServiceGroupLinePreview(
 export function generateServiceGroupLines(
   serviceGroupId: string,
   overrideDuplicates = false,
-  /** Confirms that new lines on a signed order reset its signatures (QA C3-01). */
   confirmSignatureReset = false,
 ): Promise<{
   generated_count: number;

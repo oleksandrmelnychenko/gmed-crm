@@ -3,12 +3,6 @@ import type {
   ClinicalDocumentImportTarget,
 } from "./clinical-document-import";
 
-/**
- * Manual "constructor" for the clinical document import: typed forms that
- * build review candidates in exactly the shape the parser produces, so they
- * go through the same review and apply path as recognized blocks.
- */
-
 type Localized = { ru: string; de: string };
 
 export type ConstructorFieldKind = "text" | "textarea" | "date" | "number" | "select";
@@ -20,7 +14,6 @@ export type ConstructorFieldSpec = {
   required?: boolean;
   options?: { value: string; label: Localized }[];
   placeholder?: Localized;
-  /** Receives the text selected in the document when the form opens from a selection. */
   primary?: boolean;
 };
 
@@ -82,7 +75,6 @@ export const constructorFieldSpecs: Record<ClinicalDocumentImportTarget, Constru
     { key: "notes", label: { ru: "Примечание", de: "Hinweis" }, kind: "text", primary: true },
   ],
   medication: [
-    // The owner's term for the field everywhere (commit 0809211e; QA 2026-10-12 B3-04).
     { key: "wirkstoff", label: { ru: "ACT-значение", de: "ACT-Bedeutung" }, kind: "text", required: true, primary: true },
     { key: "handelsname", label: { ru: "Торговое название", de: "Handelsname" }, kind: "text" },
     { key: "staerke", label: { ru: "Дозировка", de: "Stärke" }, kind: "text", placeholder: { ru: "500 мг", de: "500 mg" } },
@@ -103,7 +95,6 @@ export const constructorFieldSpecs: Record<ClinicalDocumentImportTarget, Constru
 const LAB_SELECTION_RE =
   /^(?<analyte>[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9 .\-/()]*?)(?:-Wert)?\s*(?:von|:|=)?\s*(?<result>(?:<=|>=|<|>)?\s*\d+(?:[.,]\d+)?)\s*(?<unit>[A-Za-zµ%/][A-Za-zµ%/0-9.^]*)?\s*(?:\((?:Referenz|Norm|Ref\.?)?:?\s*(?<reference>[^)]+)\))?\.?$/;
 
-/** Fields of a new form; the selected document text goes into the primary field. */
 export function prefillConstructorFields(
   target: ClinicalDocumentImportTarget,
   selection: string,
@@ -115,7 +106,6 @@ export function prefillConstructorFields(
     fields.kind = "secondary";
   }
   if (!text) return fields;
-  // A single laboratory value is short; longer selections stay as one text.
   if (target === "lab_result" && text.length <= 160) {
     const match = LAB_SELECTION_RE.exec(text.replace(/\s+/g, " "));
     if (match?.groups) {
@@ -131,12 +121,10 @@ export function prefillConstructorFields(
   return fields;
 }
 
-/** Whether further selected text can be added to the main text of an open form. */
 export function constructorAcceptsMoreText(target: ClinicalDocumentImportTarget): boolean {
   return constructorFieldSpecs[target].some((spec) => spec.primary && spec.kind === "textarea");
 }
 
-/** Adds further selected document text (for example from another page) as a new line of the main text. */
 export function appendSelectionToConstructorFields(
   target: ClinicalDocumentImportTarget,
   fields: ConstructorFields,
@@ -190,7 +178,6 @@ export type ConstructorCandidateContext = {
   laboratoryPanel: string;
 };
 
-/** Builds a review candidate from a completed constructor form. */
 export function buildConstructorCandidate(
   target: ClinicalDocumentImportTarget,
   fields: ConstructorFields,
@@ -254,8 +241,6 @@ export function buildConstructorCandidate(
       break;
     }
     case "vital": {
-      // The import requires a non-empty value; without a note it summarizes
-      // the entered measurements.
       value = field("notes") || VITAL_FIELDS
         .filter(([key]) => field(key))
         .map(([key, label]) => `${label.de}: ${field(key)}`)
@@ -327,7 +312,6 @@ export function buildConstructorCandidate(
   };
 }
 
-/** Moves a block one step up or down among the blocks of the same type. */
 export function moveCandidate(
   candidates: ClinicalDocumentImportCandidate[],
   id: string,
@@ -351,7 +335,6 @@ export type CandidatePageGroup = {
   items: ClinicalDocumentImportCandidate[];
 };
 
-/** Blocks grouped by source page in page order; blocks without a page come last. */
 export function groupCandidatesByPage(
   candidates: ClinicalDocumentImportCandidate[],
 ): CandidatePageGroup[] {

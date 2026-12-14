@@ -54,7 +54,6 @@ describe("birth data GMED already knows (QA 2026-10-25, R-2)", () => {
     expect(withKnownBirth(empty, { birth_place: "Tehran", birth_country: "DE" })).toMatchObject({ birth_place: "Tehran", birth_country: "IR" });
     expect(withKnownBirth(representativeCountryDraft({ birth_place: "Shiraz" }), { birth_place: "Tehran" }).birth_place).toBe("Shiraz");
     expect(withKnownBirth(empty, undefined)).toEqual(empty);
-    // The prefilled place is then saved with the questionnaire.
     expect(representativeCountryPatch(empty, withKnownBirth(empty, { birth_place: "Tehran" }))).toEqual({ birth_place: "Tehran" });
   });
 });

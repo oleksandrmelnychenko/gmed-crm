@@ -127,7 +127,6 @@ function renderSection(section: CaseSectionKey) {
   }
 }
 
-/** Lead-backed cases have no patient record yet: record sections show a hint. */
 function RecordUnavailableHint() {
   const { t } = useLang();
   return (

@@ -90,7 +90,6 @@ import { localizeRelationNotes, relationCitizenshipsLabel } from "./patient-rela
 const loadPatientLegalStatusSheet = () => import("../sheets/patient-legal-status-sheet");
 const loadPatientNotesSheet = () => import("../sheets/patient-notes-sheet");
 
-// The generator of a missing consent or confidentiality release (owner decision 2026-10-12).
 const LazyPatientDocumentGenerateDialog = lazy(async () => {
   const mod = await import("../sheets/patient-document-generate-dialog");
   return { default: mod.PatientDocumentGenerateDialog };
@@ -129,7 +128,6 @@ function profileRecordString(record: Record<string, unknown>, key: string) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-// The predicate lives in the model (the profile editor reads the scans too).
 export { isPatientIdentityDocument };
 
 function useLivePatientRelations(patientId: string): LiveRelationsState {
@@ -168,12 +166,6 @@ function useLivePatientRelations(patientId: string): LiveRelationsState {
     : { patientId, status: "loading", items: [] };
 }
 
-/**
- * The specialisation catalogue, read only when the request names any: its
- * names are what the UI language shows («Allgemeinmedizin» stood in the RU
- * card although the catalogue has «Общая медицина», QA F-C7). Without access
- * the built-in names and the stored value stay.
- */
 function useSpecializationCatalog(needed: boolean) {
   const [items, setItems] = useState<SpecializationLabelItem[]>([]);
   useEffect(() => {
@@ -238,7 +230,6 @@ function selectedWorkTypeNumber(value: number, lang: "de" | "ru") {
   }).format(value);
 }
 
-/** The price range of a work type, "250,00 – 1.000,00 €" (owner money format). */
 function selectedWorkTypePriceRange(item: LeadOriginSelectedWorkType) {
   if (item.minPriceEur == null && item.maxPriceEur == null) return null;
   if (item.minPriceEur == null) return formatMoneyLabel(item.maxPriceEur);
@@ -536,19 +527,13 @@ type PatientProfileTabProps = {
   profileControls: {
     canCreateTasks: boolean;
     canEditPatientProfile: boolean;
-    /** Art. 18 restriction: the profile form stays closed, the server refuses its save. */
     profileLocked?: boolean;
     canExportPatientCompliance: boolean;
     canOpenComplianceWorkspace: boolean;
     canViewContracts: boolean;
     canViewDocuments: boolean;
     canViewInvoices: boolean;
-    /** `leads.view`: the source lead opens as a link; otherwise it is plain text. */
     canViewLeads?: boolean;
-    /**
-     * `documents.manage`: with `canEditPatientProfile`, the paper signature
-     * and the generator of DSGVO consent and the confidentiality release.
-     */
     canManageDocuments?: boolean;
   };
   complianceExportBusy: boolean;
@@ -619,7 +604,6 @@ function usePatientProfileTabContent({
     leadVisitTimingLabel,
   } = useLeadLabels();
   const { intakeDiscoverySourceLabel, intakeFlowDisplay } = useLanguageHelpers();
-  // Country names follow a live language switch (React Compiler).
   const { lang } = useLang();
   const { user } = useAuth();
   const readsLinkedTasksOnly = user?.role === "ceo_assistant";
@@ -636,17 +620,12 @@ function usePatientProfileTabContent({
     canManageDocuments = false,
   } = profileControls;
   const editAction = canEditPatientProfile && !profileLocked ? openProfileEditor : undefined;
-  // A pencil opens the dialog at its own field (QA T6-12), not at the top.
   const editAt = (focus: ProfileEditorFocus) => (editAction ? () => editAction(focus) : undefined);
-  // DSGVO consent and the confidentiality release follow signed documents
-  // only (owner decision 2026-10-12): read-only, with the paper signature or
-  // the generator for staff who may edit the card and manage its documents.
   const legalStatusEvidence = useMemo(
     () => normalizePatientLegalStatusEvidence(detail.legal_status_evidence, legalStatus),
     [detail.legal_status_evidence, legalStatus],
   );
   const canActOnLegalDocuments = canEditPatientProfile && canManageDocuments;
-  // Why "compliance completed" is off after a revocation.
   const complianceNote = complianceRevocationNote(detail.legal_status);
   const complianceNoteText =
     complianceNote && !legalStatus.complianceCompleted
@@ -746,8 +725,6 @@ function usePatientProfileTabContent({
   const automatedContactConsent = leadOrigin.boolean("consent_automated_contact");
   const healthcareConsent = leadOrigin.boolean("consent_healthcare");
   const privacyConsent = leadOrigin.boolean("consent_privacy_practices");
-  // How each consent came (owner 2026-10-30): «на бумаге» only for the paper toggle, a consent
-  // staff recorded in the client's form says so with the way the client gave it.
   const healthcareConsentWay = leadConsentWay(leadOrigin.value("consent_healthcare_way"));
   const privacyConsentWay = leadConsentWay(leadOrigin.value("consent_privacy_practices_way"));
   const consentOptOut = leadOrigin.boolean("consent_opt_out");
@@ -786,22 +763,17 @@ function usePatientProfileTabContent({
   const booleanValue = (value: boolean | null) => (
     value == null ? t.common_not_set : value ? l("patients_yes") : l("patients_no")
   );
-  /** «Есть · Записал сотрудник · лично» for a given consent with its way. */
   const consentValue = (value: boolean | null, way: LeadConsentWay | null) => {
     const wayLabel = value ? leadConsentWayLabel(way, (ru, de) => (profileLang === "de" ? de : ru)) : null;
     return wayLabel ? `${booleanValue(value)} · ${wayLabel}` : booleanValue(value);
   };
-  // Groups the server leaves out for this role read "hidden", never "not set"
-  // or a legal status that looks unstarted (QA B-14, 2026-10-11).
   const isHidden = (group: string) => patientFieldHidden(detail, group);
   const hiddenOr = (group: string, value: ReactNode) => (isHidden(group) ? t.access_hidden : value);
-  // An ID card or a residence permit is not labelled "passport".
   const identityLabels = identityDocumentLabels(detail.id_document_type, lang, t);
   const legalStatusHidden = isHidden("legal_status");
 
   return (
     <div className="space-y-5 mt-4 min-h-[400px]">
-      {/* The CEO assistant reads every task: it sees the patient's tasks without creating any here (concierge QA A F6). */}
       {(canCreateTasks || readsLinkedTasksOnly) && id ? (
         canCreateTasks ? (
           <WritableScope>
@@ -847,7 +819,6 @@ function usePatientProfileTabContent({
           />
           <ProfileSummaryLine
             label={t.patients_languages}
-            // Named as the language picker names them ("Немецкий (de)").
             value={hiddenOr("languages", fieldValue(
               detail.languages?.length
                 ? detail.languages.map((code) => languageLabel(code, lang)).join(", ")
@@ -1142,7 +1113,6 @@ function usePatientProfileTabContent({
             ) : null}
             {privacyConsent != null ? (
               <ProfileSummaryLine
-                // «(на бумаге)» only for the wizard's paper toggle (owner 2026-10-30).
                 label={privacyConsentWay?.via === "paper"
                   ? t.lead_consent_privacy_practices
                   : profileLang === "de" ? "Einwilligung zur Bearbeitung der Anfrage" : "Согласие на обработку запроса"}
@@ -1215,9 +1185,6 @@ function usePatientProfileTabContent({
           {canViewDocuments ? (
             <ProfileSummaryLine
               label={l("required_doc_passport_scan")}
-              // A role the passport is hidden from (the interpreter) reads
-              // "Hidden", not "not set": the scans exist but are closed to it
-              // (QA 2026-10-12 B2-13).
               value={isHidden("passport") ? t.access_hidden : identityDocuments == null ? (
                 <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label={t.common_loading} />
               ) : identityDocuments.length > 0 ? (
@@ -1240,8 +1207,6 @@ function usePatientProfileTabContent({
               )}
             />
           ) : null}
-          {/* The document read from the scan at the lead (type, authority,
-              country, issue date) next to its number and validity. */}
           {detail.id_document_type ? (
             <ProfileSummaryLine
               label={lang === "de" ? "Dokumentart" : "Вид документа"}
@@ -1522,7 +1487,6 @@ function usePatientProfileTabContent({
         </Suspense>
       ) : null}
 
-
       <PatientFormSection
         icon={NotebookPen}
         className="overflow-hidden shadow-xs"
@@ -1659,10 +1623,6 @@ function patientProfileContactRows(
   ];
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   intakeDiscoverySourceLabel,
   intakeFlowDisplay,

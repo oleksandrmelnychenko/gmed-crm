@@ -1,15 +1,3 @@
-//! «Passwort vergessen?» on the sign-in page (owner 2026-12-09).
-//!
-//! A lead, a patient or a parent who cannot sign in asks for new access with
-//! the e-mail of the login. The CEO and the patient managers get a
-//! notification on the lead or the patient and issue a new one-time password
-//! there (`POST /leads/{id}/portal-account`, `POST /patients/{id}/portal-account`,
-//! a parent's on the child's request); the dialog then e-mails it at once.
-//! A new password closes the request (trigger on `users.password_hash`).
-//! The answer is the same whether or not the address has a login, so the
-//! page tells nobody who is a client.
-//! Staff logins are never matched: staff ask the IT admin.
-
 use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::post};
 use serde::Deserialize;
 use serde_json::json;
@@ -21,10 +9,8 @@ use crate::routes::lead_portal_account::normalize_portal_email;
 use crate::routes::lead_portal_intake::OWN_LOGIN_CLOSED_SQL;
 use crate::state::AppState;
 
-/// Kind of the staff notification; the frontend words it.
 pub(crate) const ACCESS_REQUESTED_NOTICE: &str = "portal_access_requested";
 
-/// An open request newer than this gets no second round of notifications.
 const REPEAT_WINDOW_HOURS: i32 = 12;
 
 pub fn public_router() -> Router<AppState> {
@@ -36,19 +22,11 @@ struct AccessRequestBody {
     email: String,
 }
 
-/// Locks the matching active portal user row (never staff) using the
-/// expression of `idx_users_email_lower` (`lower(btrim(email))`).
 const USER_LOOKUP_SQL: &str = r#"
     SELECT id FROM users
     WHERE lower(btrim(email)) = $1 AND role = 'patient' AND is_active
     FOR UPDATE"#;
 
-/// Where a portal login's password is reset: its patient record, its own
-/// adult unconverted lead, or — for a parent — the child's request, also once
-/// converted (as long as the converted child patient is not deleted; the
-/// parents' passwords are reset on the request, `lead_portal_guardians`).
-/// `scope_patient_id` scopes recipient managers to the patient (including a
-/// converted child patient for a parent's login).
 fn access_targets_sql() -> String {
     format!(
         r#"
@@ -76,10 +54,6 @@ fn access_targets_sql() -> String {
     )
 }
 
-/// Who may issue the new password: every CEO, and the patient managers on
-/// the patient (`$1`, including a converted child patient for a parent's
-/// login; all patient managers for an unconverted lead or a patient without
-/// an assigned manager).
 const ACCESS_RECIPIENTS_SQL: &str = r#"
     WITH assigned AS (
         SELECT u.id FROM patient_assignments pa
@@ -92,8 +66,6 @@ const ACCESS_RECIPIENTS_SQL: &str = r#"
     UNION SELECT id FROM users
     WHERE is_active AND role = 'patient_manager' AND NOT EXISTS (SELECT 1 FROM assigned)"#;
 
-/// `POST /auth/access-request` `{email}`: always `202 {status: "received"}`
-/// for a well-formed address.
 async fn request_access(
     State(state): State<AppState>,
     Json(body): Json<AccessRequestBody>,
@@ -119,20 +91,17 @@ async fn request_access(
             }
         }
         Err(error) => {
-            // The requester learns nothing either way; staff see the log.
             tracing::error!(%error, "portal access request");
         }
     }
     (StatusCode::ACCEPTED, Json(json!({ "status": "received" }))).into_response()
 }
 
-/// Stores the request and the notifications; returns what to publish.
 async fn record_request(
     state: &AppState,
     email: &str,
 ) -> Result<Vec<(Uuid, Uuid, String, Uuid)>, sqlx::Error> {
     let mut tx = state.db.begin().await?;
-    // The row lock serialises two requests of the same login.
     let user_id: Option<Uuid> = sqlx::query_scalar(USER_LOOKUP_SQL)
         .bind(email)
         .fetch_optional(&mut *tx)
@@ -152,8 +121,6 @@ async fn record_request(
     if recent {
         return Ok(Vec::new());
     }
-    // `number`: the patient number (PT-…) the notice's link filters the list by.
-    // `scope_patient_id`: the patient whose assigned managers are notified.
     let targets: Vec<(String, Uuid, Option<String>, Option<Uuid>)> =
         sqlx::query_as(sqlx::AssertSqlSafe(access_targets_sql()))
             .bind(user_id)

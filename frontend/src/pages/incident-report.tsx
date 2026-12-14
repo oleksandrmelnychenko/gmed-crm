@@ -3,10 +3,6 @@ import { useLang } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui-shell";
 import { IncidentRegisterSection } from "@/pages/admin/ui/incident-register-section";
 
-/**
- * Every member of staff can report a data breach from here; the register with
- * the 72-hour decision stays with CEO and IT admin.
- */
 export function IncidentReportPage() {
   const { user } = useAuth();
   const { t } = useLang();

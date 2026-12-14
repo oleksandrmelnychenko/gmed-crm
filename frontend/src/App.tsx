@@ -90,6 +90,12 @@ const PatientMedicalRecordPage = lazy(() =>
   })),
 );
 
+const PatientLabResultsPage = lazy(() =>
+  import("@/pages/patients/portal-lab-results-page").then((module) => ({
+    default: module.PatientLabResultsPage,
+  })),
+);
+
 const PatientSubscriptionsPage = lazy(() =>
   import("@/pages/patients/portal-subscriptions-page").then((module) => ({
     default: module.PatientSubscriptionsPage,
@@ -388,7 +394,7 @@ function NotFoundPage() {
   };
 
   return (
-    <div className="flex min-h-[calc(100dvh-6rem)] items-center justify-center pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] py-6 sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]" data-testid="not-found-page">
+    <div className="flex min-h-full items-center justify-center pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] py-6 sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]" data-testid="not-found-page">
       <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-5 text-center shadow-sm sm:p-8">
         <p className="text-sm font-semibold text-muted-foreground">
           404
@@ -539,6 +545,7 @@ const appRoutes = createRoutesFromElements(
       <Route path="patients/:id" element={<PatientDetailPage />} />
       <Route path="recommendations" element={<PatientRecommendationsPage />} />
       <Route path="medical-record" element={<PatientMedicalRecordPage />} />
+      <Route path="lab-results" element={<PatientLabResultsPage />} />
       <Route path="subscriptions" element={<PatientSubscriptionsPage />} />
       <Route path="providers" element={<ProvidersPage />} />
       <Route path="providers/:id" element={<ProviderDetailPage />} />

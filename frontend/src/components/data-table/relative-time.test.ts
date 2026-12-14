@@ -27,7 +27,6 @@ describe("formatRelativeTime", () => {
     const long = new Date("2026-01-01T00:00:00Z");
     const out = formatRelativeTime(long, now);
     expect(out).not.toMatch(/ago/);
-    // 23:30Z on 31 Dec is already 1 January in Berlin.
     expect(formatRelativeTime(new Date("2025-12-31T23:30:00Z"), now)).toBe("01.01.2026");
   });
 });

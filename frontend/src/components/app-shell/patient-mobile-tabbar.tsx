@@ -96,15 +96,10 @@ export function subscribeVirtualKeyboardOpen(
 
   const handleViewportResize = () => {
     if (!vv) return;
-    // Ignore pinch-zoom (scale >= 1.05): zooming shrinks visualViewport.height
-    // without opening a virtual keyboard.
     if ((vv.scale ?? 1) >= PINCH_ZOOM_SCALE_THRESHOLD) {
       return;
     }
     cancelPendingBlur();
-    // Trust visualViewport on resize: when Android Back dismisses the keyboard
-    // without blurring the focused input, height returns within threshold and
-    // clears keyboardOpen even though activeElement stays on the input.
     onChange(env.getInnerHeight() - vv.height > KEYBOARD_SHRINK_THRESHOLD_PX);
   };
 
@@ -168,12 +163,6 @@ function useVirtualKeyboardOpen() {
   return keyboardOpen;
 }
 
-/**
- * Thumb-zone bottom bar for the full Patient Portal on phones/tablets (<lg).
- * Rendered inside AppShellFrame's flex column (never position:fixed overlapping
- * <main> or chat composers) and uses role="toolbar" (NOT <nav>) so existing
- * landmark selectors (`page.locator("nav")`) remain uniquely the sidebar.
- */
 export function PatientMobileTabbar({ hidden = false }: { hidden?: boolean }) {
   const { user } = useAuth();
   const { t } = useLang();

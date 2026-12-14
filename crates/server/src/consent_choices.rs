@@ -1,45 +1,3 @@
-//! The patient's own choice of the options of the consent form
-//! «Einverständniserklärung zur Datenübermittlung» (`privacy_consents`,
-//! Anlage 1), 2026-10-12.
-//!
-//! Since 2026-10-11 the form prints its boxes empty («[ ]», owner decision,
-//! Art. 4 Nr. 11 / Art. 7 DSGVO: an active consent, never a pre-ticked one);
-//! on paper the person ticks them by hand. With an electronic signature
-//! (Skribble QES/AES) nobody can tick a box, so the choice would be lost.
-//! The rule now:
-//!
-//! * The person chooses the options themselves in the lead cabinet
-//!   (`POST /me/lead-requests/{lead_id}/consent-choices`, the patient role
-//!   only — staff can neither set nor change a choice). Every save is a new
-//!   row of `consent_form_choices` (history; the newest counts). For a minor
-//!   the parent or guardian with access chooses for the child (QA 2026-10-12,
-//!   A2-06); only such a choice counts (A3-01): the lead's own login of a
-//!   minor saves nothing ([`BY_GUARDIAN`]), and a choice the lead's own login
-//!   saved while the person was under 18 (by the date of birth on file) is
-//!   ignored everywhere — the cabinet, the generated form, the electronic
-//!   signature ([`current_for`]).
-//! * A choice needs the three consents GMED's service runs on
-//!   ([`ConsentChoices::has_core`]: processing by GMED, the doctors' records
-//!   to GMED, storage in GMED's data system). An empty or partial "choice" is
-//!   no consent at all: the cabinet does not save it ([`CORE_REQUIRED`]) and a
-//!   form recording one is not signed electronically ([`INCOMPLETE`]). Who
-//!   does not consent simply saves nothing; the form then goes on paper
-//!   (QA 2026-10-12, A2-02).
-//! * A generated form prints «[x]» only for what was chosen and «[ ]» for the
-//!   rest and keeps who chose, when and the choice itself in its
-//!   `generated_bindings` ([`BINDING_KEY`]). The adult form
-//!   (`privacy_consents`) and the minor's forms ([`CHILD_TEMPLATES`], the
-//!   parents or the guardian declare for the child) use the same options.
-//! * A form without an own choice — or with a choice changed since — is not
-//!   offered for an electronic signature (`document_signatures`:
-//!   `consent_choice_missing` / `consent_choice_changed`); the paper
-//!   signature stays possible, the person ticks the boxes on the printed
-//!   copy.
-//! * The person who chose signs the form: an electronic package without that
-//!   person among the client signers is refused ([`CHOOSER_MUST_SIGN`]).
-//!
-//! See `docs/architecture/document-signatures-germany_ua.md`.
-
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -47,52 +5,25 @@ use uuid::Uuid;
 
 pub mod patient;
 
-/// The consent form whose options the person chooses; also the key of the
-/// option set in `consent_form_choices.template_id` (the minor's forms use
-/// the same options).
 pub const TEMPLATE: &str = "privacy_consents";
-/// The Einverständniserklärung for a minor (two holders of parental
-/// responsibility, or one alone / a guardian): the same options, chosen by a
-/// parent or the guardian in the cabinet.
 pub const CHILD_TEMPLATES: [&str; 2] =
     ["consent_data_release_child", "consent_data_release_single"];
-/// Key of the choice inside `documents.generated_bindings`.
 pub const BINDING_KEY: &str = "_own_consent_choice";
-/// Marks patient forms that reproduce the scoped disclosure (since 2026-10-16).
 pub const PATIENT_FORM_DISCLOSURE_KEY: &str = "_third_party_disclosure_recorded";
-/// Version of the option texts shown in the cabinet.
 pub const TEXT_VERSION: &str = "2026-10-12";
-/// Refusal of an electronic signature: no own choice in the document.
 pub const MISSING: &str = "consent_choice_missing";
-/// Refusal of an electronic signature: the person chose differently since the
-/// document was generated.
 pub const CHANGED: &str = "consent_choice_changed";
-/// Refusal of an electronic signature: the recorded choice lacks one of the
-/// three consents the service runs on (a choice saved before 2026-10-12's
-/// rule; [`ConsentChoices::has_core`]).
 pub const INCOMPLETE: &str = "consent_choice_incomplete";
-/// Refusal of a save in the cabinet: the three consents the service runs on
-/// are not all ticked.
 pub const CORE_REQUIRED: &str = "consent_core_required";
-/// Refusal of an electronic package: the person who chose the options is not
-/// among the client signers.
 pub const CHOOSER_MUST_SIGN: &str = "consent_chooser_must_sign";
-/// Refusal of a save in the cabinet: the lead's own login of a minor; a
-/// parent or the guardian chooses with their own access (QA 2026-10-12,
-/// A3-01).
 pub const BY_GUARDIAN: &str = "consent_choice_by_guardian";
 
-/// The options of the form, in the order it prints them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConsentChoices {
-    /// GMED and its staff collect, process, store and pass on the data.
     pub agency_processing: bool,
-    /// The treating doctors may send the records to GMED.
     pub doctors_to_agency: bool,
-    /// Storage and processing in GMED's data system.
     pub data_system: bool,
-    /// Transfer to the persons or institutions named in the form.
     pub named_recipients: bool,
     pub channel_email: bool,
     pub channel_threema: bool,
@@ -101,23 +32,14 @@ pub struct ConsentChoices {
 }
 
 impl ConsentChoices {
-    /// The box "über folgende Kommunikationsmedien": ticked when the person
-    /// chose at least one channel.
     pub fn any_channel(&self) -> bool {
         self.channel_email || self.channel_threema || self.channel_whatsapp || self.channel_telegram
     }
 
-    /// The three consents GMED's service runs on (owner decision 2026-10-11:
-    /// "the three consents the service runs on"): without them GMED can
-    /// neither obtain, keep nor pass on the records of the request. The other
-    /// options (named recipients, the channels) stay free.
     pub fn has_core(&self) -> bool {
         self.agency_processing && self.doctors_to_agency && self.data_system
     }
 
-    /// Whether this choice only withdraws options of `before` (or repeats
-    /// it): nothing is ticked that was not ticked. After the request is sent
-    /// the cabinet saves only such a choice (owner 2026-10-26).
     pub fn only_withdraws(&self, before: &Self) -> bool {
         let ticked = |choice: &Self| {
             [
@@ -138,8 +60,6 @@ impl ConsentChoices {
     }
 }
 
-/// Who a named recipient (a trusted person of the cabinet) is to the person,
-/// in the order the cabinet offers it; `friend` since 2026-10-14.
 pub const RECIPIENT_RELATIONS: [&str; 7] = [
     "spouse",
     "child",
@@ -149,27 +69,13 @@ pub const RECIPIENT_RELATIONS: [&str; 7] = [
     "clinic",
     "other",
 ];
-/// At most this many recipients per choice (and trusted persons per lead).
 pub const MAX_RECIPIENTS: usize = 5;
 const RECIPIENT_TEXT_MAX: usize = 120;
-/// Refusal of a save in the cabinet: "named recipients" is ticked, but nobody
-/// is named.
 pub const RECIPIENTS_REQUIRED: &str = "consent_recipients_required";
-/// Refusal of a save in the cabinet: a recipient is incomplete, too long, of
-/// an unknown kind, or there are more than [`MAX_RECIPIENTS`].
 pub const RECIPIENTS_INVALID: &str = "consent_recipients_invalid";
-/// What a trusted person may be told (owner 2026-10-19), in the order the
-/// cabinet offers it; `all` covers the other three.
 pub const RECIPIENT_SCOPES: [&str; 4] = ["all", "medical", "organisational", "financial"];
-/// Refusal of a save: a scope code outside [`RECIPIENT_SCOPES`]; the route
-/// names the field `scope_codes` ([`persons_error_field`]).
 pub const RECIPIENT_SCOPE_INVALID: &str = "invalid_field";
 
-/// Whether the optional contact of a trusted person is a phone number (digits
-/// with `+ - ( ) / .` and spaces, at least six digits) or an e-mail address.
-/// The cabinet applies the same rule (`contactValid`). Checked when the lead
-/// saves the persons, not in [`clean_persons`]: a stored older free text
-/// must not block re-saving the consent choice.
 pub fn recipient_contact_valid(contact: &str) -> bool {
     let value = contact.trim();
     if value.is_empty() {
@@ -184,8 +90,6 @@ pub fn recipient_contact_valid(contact: &str) -> bool {
         && value.chars().filter(char::is_ascii_digit).count() >= 6
 }
 
-/// The request field a refusal of [`clean_persons`] concerns: `scope_codes`
-/// for an unknown scope code, otherwise `fallback` (the list itself).
 pub fn persons_error_field(code: &str, fallback: &'static str) -> &'static str {
     if code == RECIPIENT_SCOPE_INVALID {
         "scope_codes"
@@ -196,8 +100,6 @@ pub fn persons_error_field(code: &str, fallback: &'static str) -> &'static str {
 pub const DISCLOSURE_VERSION: &str = "2026-10-14";
 pub const DISCLOSURE_REQUIRED: &str = "disclosure_consent_required";
 
-/// Evidence of the independent disclosure decision. The original actor/time
-/// survive later changes of unrelated consent options.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisclosureDecision {
     pub allow_disclosure: bool,
@@ -214,10 +116,6 @@ pub struct DisclosureDecision {
 }
 
 impl DisclosureDecision {
-    /// What an unanswered "Auskunft an Dritte" counts as (owner decision
-    /// 2026-10-22): no information to third parties. Not a recorded
-    /// decision — nobody chose, so no time, chooser or consent text — and
-    /// never stored as one; summaries and forms print "Nein" from it.
     pub fn default_no(access_kind: &str) -> Self {
         Self {
             allow_disclosure: false,
@@ -234,13 +132,6 @@ impl DisclosureDecision {
     }
 }
 
-/// Whose data the disclosure consent is about, and who declares it: the
-/// person's own; a minor's, declared by one parent with sole custody
-/// ("meines Kindes"), by both parents together under joint custody ("Wir …
-/// unseres Kindes", the form of both parents) or by the child's guardian,
-/// Vormund ("des von mir vertretenen Kindes"); or an adult's represented by a
-/// legal representative. One table for the recorded consent of the cabinet
-/// and the printed Anlage 1, so both say the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisclosureSubject {
     Own,
@@ -251,19 +142,10 @@ pub enum DisclosureSubject {
 }
 
 impl DisclosureSubject {
-    /// From the chooser's access kind and whether the subject is a minor,
-    /// without the custody: a minor's is the one parent's wording.
     pub fn of(access_kind: &str, minor: bool) -> Self {
         Self::for_custody(access_kind, minor, None)
     }
 
-    /// [`DisclosureSubject::of`] with the minor's stated custody
-    /// (`lead_representatives::Answers::custody`): joint custody is the form
-    /// of both parents, a guardian (Vormund) declares for the child they
-    /// represent, a sole parent and an unstated custody as the one parent.
-    /// Staff who record a minor's decision for the client read and store the
-    /// parents' wording, as the cabinet shows it to them (owner 2026-10-30);
-    /// staff on an adult's form keep the adult's own.
     pub fn for_custody(access_kind: &str, minor: bool, custody: Option<&str>) -> Self {
         match (access_kind, minor) {
             ("guardian" | "staff", true) => match custody.map(str::trim) {
@@ -281,14 +163,10 @@ impl DisclosureSubject {
     }
 }
 
-/// The person's own disclosure consent ("meine personenbezogenen Daten").
 pub fn disclosure_consent_text(language: &str, company: &str) -> String {
     disclosure_consent_text_for(language, company, DisclosureSubject::Own)
 }
 
-/// The disclosure consent in the wording for whose data it is: a parent
-/// consents for "die Daten meines Kindes", never for "meine Daten"; both
-/// parents declare together ("Wir … unseres Kindes").
 pub fn disclosure_consent_text_for(
     language: &str,
     company: &str,
@@ -362,9 +240,6 @@ pub fn disclosure_consent_text_for(
     }
 }
 
-/// The disclosure consent of both parents under joint custody: the whole
-/// declaration says "Wir … unseres Kindes" (owner 2026-10-24), in the
-/// cabinet's language; the German is the original.
 fn both_parents_disclosure_consent_text(language: &str, company: &str) -> String {
     let text = match language {
         "ru" => {
@@ -401,51 +276,26 @@ fn own_disclosure_consent_text(language: &str, company: &str) -> String {
     text.replace("[company]", company)
 }
 
-/// A person or institution the person names for the option
-/// [`ConsentChoices::named_recipients`] (owner decision 2026-10-12): who they
-/// are, how to reach them and the explicitly permitted scope. Part of the choice, so the form
-/// prints exactly the list the person chose; not sanctions-screened (owner
-/// decision 2026-10-12).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConsentRecipient {
-    /// The person's name or the institution's name.
     pub name: String,
-    /// One of [`RECIPIENT_RELATIONS`].
     pub relation: String,
-    /// The phone number or e-mail address of a person named before
-    /// 2026-10-26; kept (read-only in the cabinet) until the person is edited,
-    /// then replaced by [`Self::phone`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
-    /// The phone number this person calls GMED from (owner 2026-10-26):
-    /// GMED tells on the phone only a caller from this number who also
-    /// names the date of birth. Required for every person or institution
-    /// named or edited since ([`missing_person_field`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone: Option<String>,
-    /// The person's date of birth (owner 2026-10-26); never of an
-    /// institution ([`is_institution`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub birth_date: Option<NaiveDate>,
-    /// The person's citizenships as ISO 3166-1 alpha-2 codes, optional
-    /// (client decision 2026-11-02: several may be entered); never of an
-    /// institution. Never sanctions-screened (owner decision 2026-10-12).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub citizenships: Vec<String>,
-    /// The free-text scope of persons named before 2026-10-19; printed as
-    /// typed while no [`Self::scope_codes`] are chosen, dropped once they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
-    /// What may be disclosed, as codes of [`RECIPIENT_SCOPES`] (owner
-    /// 2026-10-19); `["all"]` when everything is permitted. Empty only in
-    /// legacy persons.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scope_codes: Vec<String>,
 }
 
 impl ConsentRecipient {
-    /// The relation as the German form names it.
     fn relation_label(&self) -> &'static str {
         match self.relation.as_str() {
             "spouse" => "Ehe-/Lebenspartner/in",
@@ -458,10 +308,6 @@ impl ConsentRecipient {
         }
     }
 
-    /// The line the form prints: name, relationship, date of birth, the
-    /// phone the person calls from (a legacy contact as typed) and the
-    /// disclosure scope — «Name (Beziehung), geb. DD.MM.YYYY, Tel. …; Umfang
-    /// der Auskunft: …» (owner 2026-10-26).
     pub fn printed_line(&self) -> String {
         let mut line = format!("{} ({})", self.name.trim(), self.relation_label());
         if let Some(birth_date) = self.birth_date {
@@ -500,9 +346,6 @@ impl ConsentRecipient {
         line
     }
 
-    /// The scope as the German form words it: "alle Informationen",
-    /// "medizinische und organisatorische Informationen"; a legacy free text
-    /// as typed. `None` when nothing is stated.
     pub fn printed_scope(&self) -> Option<String> {
         if !self.scope_codes.is_empty() {
             return Some(scope_codes_label(&self.scope_codes));
@@ -515,7 +358,6 @@ impl ConsentRecipient {
     }
 }
 
-/// German wording of scope codes, joined naturally ("a, b und c").
 pub(crate) fn scope_codes_label(codes: &[String]) -> String {
     if codes.iter().any(|code| code == "all") {
         return "alle Informationen".into();
@@ -538,8 +380,6 @@ pub(crate) fn scope_codes_label(codes: &[String]) -> String {
     format!("{joined} Informationen")
 }
 
-/// Scope codes as they are stored: known codes only, in the order of
-/// [`RECIPIENT_SCOPES`], without repeats; `["all"]` when `all` is among them.
 pub(crate) fn clean_scope_codes(codes: &[String]) -> Result<Vec<String>, &'static str> {
     let mut chosen = Vec::new();
     for code in codes {
@@ -559,15 +399,6 @@ pub(crate) fn clean_scope_codes(codes: &[String]) -> Result<Vec<String>, &'stati
         .collect())
 }
 
-/// Persons as they are stored — the trusted persons of the cabinet
-/// (`leads.portal_trusted_persons`, 2026-10-14) and the recipients of a
-/// choice: the name trimmed with inner spaces collapsed, the relation
-/// trimmed, blank contacts dropped, scope codes canonical
-/// ([`clean_scope_codes`]; a legacy free-text scope is kept only without
-/// codes). `Err` with [`RECIPIENTS_INVALID`] for an empty name, an unknown
-/// relation, a text over 120 characters or more than [`MAX_RECIPIENTS`];
-/// [`RECIPIENT_SCOPE_INVALID`] for an unknown scope code. An empty list is
-/// valid (nobody named).
 pub fn clean_persons(
     persons: Vec<ConsentRecipient>,
 ) -> Result<Vec<ConsentRecipient>, &'static str> {
@@ -587,9 +418,7 @@ pub fn clean_persons(
             .as_deref()
             .map(crate::services::person_fields::one_line)
             .filter(|phone| !phone.is_empty());
-        // An institution has no date of birth.
         let birth_date = person.birth_date.filter(|_| !is_institution(&relation));
-        // Nor citizenships.
         let citizenships = if is_institution(&relation) {
             Vec::new()
         } else {
@@ -628,10 +457,6 @@ pub fn clean_persons(
     Ok(cleaned)
 }
 
-/// The name of a trusted person as one person is matched (owner
-/// 2026-11-18): «Kurz, Inga» and «inga  KURZ» are the same person — case,
-/// commas and the order of the name parts do not count. The wizard matches
-/// by the same rule (`personNameKey` in `frontend/…/lead-people.ts`).
 pub fn person_name_key(name: &str) -> String {
     let mut parts: Vec<String> = name
         .to_lowercase()
@@ -643,19 +468,10 @@ pub fn person_name_key(name: &str) -> String {
     parts.join(" ")
 }
 
-/// Whether a trusted person of this relation is an institution (the family
-/// doctor's practice, a clinic): it gets no date of birth.
 pub fn is_institution(relation: &str) -> bool {
     matches!(relation.trim(), "family_doctor" | "clinic")
 }
 
-/// The field a trusted person named or edited since 2026-10-26 still
-/// misses (owner decision): `phone` — the number the person calls GMED
-/// from, required and a valid phone number ([`crate::services::person_fields::is_valid_phone`]);
-/// `birth_date` — required for a person (not an institution), not in the
-/// future and not before 1900; `scope_codes` — at least one scope. `None`
-/// when complete. A person saved before and unchanged is not checked (its
-/// legacy `contact` stays until it is edited).
 pub fn missing_person_field(person: &ConsentRecipient, today: NaiveDate) -> Option<&'static str> {
     if !person
         .phone
@@ -679,14 +495,10 @@ pub fn missing_person_field(person: &ConsentRecipient, today: NaiveDate) -> Opti
     None
 }
 
-/// The recipients of a choice as they are stored ([`clean_persons`]); with
-/// [`RECIPIENTS_REQUIRED`] when "named recipients" is ticked and nobody is
-/// named.
 pub fn clean_recipients(
     choices: &ConsentChoices,
     recipients: Vec<ConsentRecipient>,
 ) -> Result<Vec<ConsentRecipient>, &'static str> {
-    // Without the consent to pass data on, no third party's data is kept.
     if !choices.named_recipients {
         return Ok(Vec::new());
     }
@@ -697,52 +509,35 @@ pub fn clean_recipients(
     Ok(cleaned)
 }
 
-/// A saved choice as a generated form records it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OwnConsentChoice {
     pub id: Uuid,
     pub choices: ConsentChoices,
-    /// The persons or institutions named for "named recipients"; printed only
-    /// while that option is chosen. Empty in documents generated before
-    /// 2026-10-12's recipients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recipients: Vec<ConsentRecipient>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disclosure: Option<DisclosureDecision>,
     pub chosen_at: DateTime<Utc>,
-    /// Where the person chose: `lead_portal`.
     pub source: String,
-    /// `self` (the lead's own login) or `guardian` (a parent, guardian or
-    /// representative with access); absent in documents generated before
-    /// 2026-10-12's QA round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_kind: Option<String>,
-    /// The login that chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_by: Option<Uuid>,
-    /// The chooser's name, resolved when the form is generated and kept as evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_by_name: Option<String>,
-    /// The chooser's role ("Personensorgeberechtigte/r"), kept as evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_by_role: Option<String>,
-    /// The chooser's e-mail addresses (login and contact, lower case): one of
-    /// them must sign an electronic package ([`CHOOSER_MUST_SIGN`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_by_emails: Vec<String>,
-    /// The lead the choice was saved for; not recorded in the document.
     #[serde(skip)]
     pub lead_id: Option<Uuid>,
 }
 
 impl OwnConsentChoice {
-    /// The value kept under [`BINDING_KEY`].
     pub fn binding(&self) -> Value {
         json!(self)
     }
 
-    /// The lines the form prints under "an folgende Personen oder
-    /// Institutionen": the named recipients while that option is chosen.
     pub fn recipient_lines(&self) -> Vec<String> {
         if !self.choices.named_recipients {
             return Vec::new();
@@ -753,7 +548,6 @@ impl OwnConsentChoice {
             .collect()
     }
 
-    /// The choice a generated document recorded, if any.
     pub fn from_bindings(bindings: Option<&Value>) -> Option<Self> {
         bindings
             .and_then(|bindings| bindings.get(BINDING_KEY))
@@ -761,9 +555,6 @@ impl OwnConsentChoice {
             .and_then(|value| serde_json::from_value(value).ok())
     }
 
-    /// Whether one of `signer_emails` is the person who chose. `true` when
-    /// the document does not know the chooser's addresses (older documents,
-    /// a choice without a login).
     pub fn signed_by_chooser<'a>(&self, signer_emails: impl IntoIterator<Item = &'a str>) -> bool {
         if self.chosen_by_emails.is_empty() {
             return true;
@@ -774,23 +565,14 @@ impl OwnConsentChoice {
     }
 }
 
-/// Whether a document needs the person's own choice for an electronic
-/// signature: the generated consent form, for an adult or for a minor.
 pub fn needs_own_choice(template: Option<&str>) -> bool {
     template.is_some_and(|template| template == TEMPLATE || CHILD_TEMPLATES.contains(&template))
 }
 
-/// Whether the form is the minor's ([`CHILD_TEMPLATES`]).
 pub fn is_child_form(template: Option<&str>) -> bool {
     template.is_some_and(|template| CHILD_TEMPLATES.contains(&template))
 }
 
-/// Why the document cannot be signed electronically as it is, read from the
-/// document alone: a consent form generated without the person's own choice,
-/// or with a choice that lacks a consent the service runs on. The minor's
-/// form counts only a parent's or the guardian's choice: one the lead's own
-/// login saved (`access_kind = self`, generated before 2026-10-12's QA round
-/// A3-01) counts as none ([`MISSING`]).
 pub fn electronic_signing_refusal(
     template: Option<&str>,
     bindings: Option<&Value>,
@@ -800,7 +582,6 @@ pub fn electronic_signing_refusal(
     }
     match OwnConsentChoice::from_bindings(bindings) {
         None => Some(MISSING),
-        // Older records without `access_kind` are not judged by it.
         Some(choice)
             if is_child_form(template) && choice.access_kind.as_deref() == Some("self") =>
         {
@@ -811,12 +592,6 @@ pub fn electronic_signing_refusal(
     }
 }
 
-/// The newest choice that counts. A choice of the lead's own login made while
-/// the person was a minor — under 18 on the day of the choice (German time) by
-/// the date of birth on file now — is ignored (QA 2026-10-12, A3-01): only a
-/// parent's or the guardian's choice counts for a minor, and a child's old
-/// choice never comes back as the parent's. A corrected date of birth
-/// re-judges it.
 const CURRENT_SQL: &str = r#"
     SELECT c.id, c.choices, c.chosen_at, c.source, c.access_kind, c.chosen_by, c.lead_id,
            c.recipients, c.disclosure
@@ -836,10 +611,6 @@ const CURRENT_SQL: &str = r#"
     ORDER BY c.seq DESC
     LIMIT 1"#;
 
-/// The newest own choice of a lead or patient: the lead's, the patient's, or
-/// that of a lead the patient came from (a choice made in the cabinet stays
-/// with the patient after the conversion). A minor's own choice does not
-/// count (see [`CURRENT_SQL`]).
 pub async fn current_for<'e, E>(
     executor: E,
     lead_id: Option<Uuid>,
@@ -897,12 +668,6 @@ where
     ))
 }
 
-/// The person who chose, as the generated form records it: for the lead's own
-/// login the person the form is about (`subject_name`, `subject_email`); for
-/// a parent's, guardian's or representative's login the representative the
-/// login belongs to, with the role the form gives them. Fills
-/// `chosen_by_name`, `chosen_by_role` and `chosen_by_emails`; a choice
-/// without a login stays unnamed (the older wording).
 pub async fn describe_chooser(
     db: &gmed_db::DbPool,
     choice: &mut OwnConsentChoice,
@@ -979,7 +744,6 @@ pub async fn describe_chooser(
     Ok(())
 }
 
-/// The role of a representative as the consent forms call it.
 fn representative_role_label(minor: bool, role: &str, guardian_of_minor: bool) -> &'static str {
     use crate::routes::lead_representatives::{
         ROLE_AUTHORISED_REPRESENTATIVE, ROLE_LEGAL_GUARDIAN,
@@ -998,9 +762,6 @@ fn representative_role_label(minor: bool, role: &str, guardian_of_minor: bool) -
     }
 }
 
-/// Why a consent form with an own choice cannot be signed electronically
-/// any more: the person chose differently after it was generated
-/// ([`CHANGED`]). `None` for other documents and an unchanged choice.
 pub async fn changed_since_generation(
     db: &gmed_db::DbPool,
     template: Option<&str>,
@@ -1009,8 +770,6 @@ pub async fn changed_since_generation(
     patient_id: Option<Uuid>,
 ) -> Result<Option<&'static str>, sqlx::Error> {
     if template == Some("lead_self_disclosure") {
-        // Existing signed patient forms predate the disclosure section.
-        // Preserve their evidence; only new forms promise this snapshot.
         if bindings.and_then(|value| value.get(PATIENT_FORM_DISCLOSURE_KEY))
             != Some(&Value::Bool(true))
         {
@@ -1030,7 +789,6 @@ pub async fn changed_since_generation(
     Ok((current.map(|choice| choice.id) != Some(recorded.id)).then_some(CHANGED))
 }
 
-/// The patient form reproduces the disclosure, not unrelated channel choices.
 fn disclosure_changed(
     recorded: Option<&OwnConsentChoice>,
     current: Option<&OwnConsentChoice>,
@@ -1049,8 +807,6 @@ fn disclosure_changed(
     snapshot(recorded) != snapshot(current)
 }
 
-/// The consent forms of a package whose chooser is not among the client
-/// signers ([`CHOOSER_MUST_SIGN`]): the first such document, if any.
 pub fn chooser_missing_from_signers<'a>(
     documents: impl IntoIterator<Item = (Uuid, Option<&'a str>, Option<&'a Value>)>,
     client_emails: &[&str],
@@ -1169,9 +925,6 @@ mod tests {
 
     #[test]
     fn the_recorded_consent_follows_the_custody_like_the_printed_form() {
-        // Joint custody: the form of both parents ("Wir … unseres Kindes");
-        // a guardian (Vormund) declares for the child they represent; a sole
-        // parent and an unstated custody keep the one parent's wording.
         assert_eq!(
             DisclosureSubject::for_custody("guardian", true, Some("joint")),
             DisclosureSubject::ChildOfBothParents
@@ -1188,8 +941,6 @@ mod tests {
             DisclosureSubject::for_custody("guardian", true, None),
             DisclosureSubject::Child
         );
-        // Staff record a minor's decision in the parents' wording, also on
-        // the printed form; an adult's stays the adult's own (owner 2026-10-30).
         assert_eq!(
             DisclosureSubject::for_custody("staff", true, Some("joint")),
             DisclosureSubject::ChildOfBothParents
@@ -1348,7 +1099,6 @@ mod tests {
                 "{missing}"
             );
         }
-        // Recipients and channels stay free.
         assert!(
             ConsentChoices {
                 named_recipients: false,
@@ -1432,9 +1182,6 @@ mod tests {
         assert_eq!(restored, recorded);
     }
 
-    /// The trusted persons of the cabinet (owner 2026-10-14): the same rules
-    /// as the recipients, but an empty list is valid and nothing depends on a
-    /// choice.
     #[test]
     fn trusted_persons_are_cleaned_like_recipients_and_may_be_empty() {
         let person = |name: &str, relation: &str, contact: Option<&str>| ConsentRecipient {
@@ -1475,13 +1222,11 @@ mod tests {
                 .map(|list| list.len()),
             Ok(MAX_RECIPIENTS)
         );
-        // The new relation is offered and printed.
         assert!(RECIPIENT_RELATIONS.contains(&"friend"));
         assert_eq!(
             person("Max Freund", "friend", None).printed_line(),
             "Max Freund (Freund/in / Bekannte/r)"
         );
-        // A choice with "named recipients" still needs somebody.
         let named = ConsentChoices {
             named_recipients: true,
             ..core()
@@ -1496,8 +1241,6 @@ mod tests {
         );
     }
 
-    /// The scope is chosen from fixed options since 2026-10-19 (owner):
-    /// codes are validated and stored canonically, printed in German words.
     #[test]
     fn scope_codes_are_validated_stored_canonically_and_printed_in_words() {
         let person = |codes: &[&str], scope: Option<&str>| ConsentRecipient {
@@ -1513,7 +1256,6 @@ mod tests {
         let cleaned = |codes: &[&str], scope: Option<&str>| {
             clean_persons(vec![person(codes, scope)]).map(|mut list| list.remove(0))
         };
-        // Order, repeats and spaces do not matter; `all` covers the rest.
         assert_eq!(
             cleaned(&[" financial", "medical", "medical "], None),
             Ok(person(&["medical", "financial"], None))
@@ -1522,7 +1264,6 @@ mod tests {
             cleaned(&["medical", "all", "financial"], None),
             Ok(person(&["all"], None))
         );
-        // Codes replace a legacy free text.
         assert_eq!(
             cleaned(&["organisational"], Some("medizin")),
             Ok(person(&["organisational"], None))
@@ -1556,7 +1297,6 @@ mod tests {
         ] {
             assert_eq!(line(codes, None), format!("{prefix}{scope}"), "{codes:?}");
         }
-        // A legacy free text prints as typed while no codes are chosen.
         assert_eq!(line(&[], Some(" medizin ")), format!("{prefix}medizin"));
         assert_eq!(
             line(&["financial"], Some("medizin")),
@@ -1566,7 +1306,6 @@ mod tests {
             line(&[], None),
             "Max Muster (Freund/in / Bekannte/r), max@example.test"
         );
-        // Legacy JSON without codes still reads.
         let legacy: ConsentRecipient = serde_json::from_value(
             json!({ "name": "Max Muster", "relation": "friend", "scope": "medizin" }),
         )
@@ -1575,9 +1314,6 @@ mod tests {
         assert_eq!(legacy.printed_scope().as_deref(), Some("medizin"));
     }
 
-    /// Client decision 2026-11-02: a trusted person may give several
-    /// citizenships (optional, ISO codes); printed after the date of birth,
-    /// dropped for an institution.
     #[test]
     fn trusted_persons_may_give_several_citizenships() {
         let person = ConsentRecipient {
@@ -1610,14 +1346,11 @@ mod tests {
                 .citizenships
                 .is_empty()
         );
-        // Stored persons without the key still read.
         let stored: ConsentRecipient =
             serde_json::from_value(json!({ "name": "Max Muster", "relation": "friend" })).unwrap();
         assert!(stored.citizenships.is_empty());
     }
 
-    /// Owner 2026-10-26: a trusted person gives the phone number they call
-    /// from and (unless an institution) the date of birth; both are printed.
     #[test]
     fn trusted_persons_name_the_phone_they_call_from_and_their_birth_date() {
         let today = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
@@ -1674,7 +1407,6 @@ mod tests {
         ] {
             assert_eq!(missing_person_field(&changed, today), Some(field));
         }
-        // An institution has no date of birth: not asked, dropped when sent.
         let clinic = ConsentRecipient {
             name: "Klinik Nord".into(),
             relation: "clinic".into(),
@@ -1688,13 +1420,11 @@ mod tests {
             cleaned.printed_line(),
             "Klinik Nord (Klinik/Einrichtung), Tel. +49 151 000000; Umfang der Auskunft: alle Informationen"
         );
-        // The phone is cleaned like every person's phone.
         let spaced = ConsentRecipient {
             phone: Some("  +49   151 000000 ".into()),
             ..person.clone()
         };
         assert_eq!(clean_persons(vec![spaced]).unwrap()[0], person);
-        // A legacy person: the contact prints as typed, without a phone.
         let legacy: ConsentRecipient = serde_json::from_value(json!({
             "name": "Max Muster", "relation": "friend", "contact": "max@example.test",
             "scope_codes": ["medical"]
@@ -1709,7 +1439,6 @@ mod tests {
         assert_eq!(missing_person_field(&legacy, today), Some("phone"));
     }
 
-    /// After the send the cabinet saves only a withdrawal (owner 2026-10-26).
     #[test]
     fn only_a_withdrawal_unticks_without_ticking_anything_new() {
         let before = ConsentChoices {
@@ -1751,7 +1480,6 @@ mod tests {
         assert!(recorded.choices.any_channel());
         assert!(!ConsentChoices::default().any_channel());
         assert_eq!(bindings[BINDING_KEY]["chosen_at"], "2026-10-12T08:05:00Z");
-        // An unknown option is no valid choice.
         let tampered = json!({ BINDING_KEY: {
             "id": Uuid::nil(), "chosen_at": "2026-10-12T08:05:00Z", "source": "lead_portal",
             "choices": { "agency_processing": true, "staff_ticked": true }
@@ -1780,7 +1508,6 @@ mod tests {
         assert!(parent.signed_by_chooser(["Maria.Parent@example.com "]));
         assert!(!parent.signed_by_chooser(["other.parent@example.com"]));
         assert!(!parent.signed_by_chooser(std::iter::empty::<&str>()));
-        // Unknown addresses (older documents): no check.
         assert!(choice().signed_by_chooser(["anybody@example.com"]));
 
         let id = Uuid::new_v4();
@@ -1805,8 +1532,6 @@ mod tests {
         );
     }
 
-    /// QA 2026-10-12, A3-01: the minor's form records only a parent's or the
-    /// guardian's choice; one the child's own login saved counts as none.
     #[test]
     fn a_childs_own_choice_never_makes_the_minors_form_signable() {
         let mut own = choice();
@@ -1826,7 +1551,6 @@ mod tests {
                 None,
                 "{template}"
             );
-            // A record without `access_kind` (older documents) is not judged by it.
             let older = json!({ BINDING_KEY: choice().binding() });
             assert_eq!(
                 electronic_signing_refusal(Some(template), Some(&older)),
@@ -1834,7 +1558,6 @@ mod tests {
                 "{template}"
             );
         }
-        // The adult's own choice stays the adult's.
         assert_eq!(
             electronic_signing_refusal(Some(TEMPLATE), Some(&own_bindings)),
             None

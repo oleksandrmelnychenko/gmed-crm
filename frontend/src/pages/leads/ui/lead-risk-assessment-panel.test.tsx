@@ -96,12 +96,10 @@ describe("LeadRiskAssessmentPanel", () => {
     expect(html).toContain("5 (большее из: пациент 4 · плательщик 5)");
     expect(html).toContain("Гражданство пациента в списке стран");
     expect(html).toContain("список 1");
-    // A fired trigger stays after the data changed (sticky).
     expect(html).toMatch(/data-testid="lead-risk-trigger-T2" data-active="false"/);
     expect(html).toContain("зафиксирован (данные изменились)");
     expect(html).toContain("07.10.2026");
     expect(html).toContain("Способ и путь оплаты");
-    // The missing answers stand in a note of their own, starting with a capital (owner polish 2026-10-29).
     expect(html).toContain("Не хватает: способ оплаты");
     expect(html).toContain("запрошено");
     for (const testId of ["lead-risk-decide-release", "lead-risk-decide-request_more", "lead-risk-decide-reject"]) {
@@ -125,7 +123,6 @@ describe("LeadRiskAssessmentPanel", () => {
     expect(html).toContain("Stufe 3");
     expect(html).toContain("lead-risk-knockout");
     expect(html).toContain("PEP: Antwort „ja“");
-    // Four-eyes removed (owner 2026-10-25): no proposal wording, no second-reviewer warning.
     expect(html).toContain("lead-risk-level3-stop");
     expect(html).toContain("K.o.: Stufe 3 unabhängig von den Punkten");
     expect(html).toContain(">Freigeben<");
@@ -145,19 +142,15 @@ describe("LeadRiskAssessmentPanel", () => {
     expect(reviewer).not.toContain("четырёх глаз");
     expect(reviewer).toContain(">Подтвердить<");
     expect(reviewer).toContain(">Отозвать<");
-    // No new decision while the proposal waits.
     expect(reviewer).not.toContain("lead-risk-decide-");
-    // The server may refuse one of them.
     const confirmOnly = render(assessment({ level: 3, status: "proposed", pending_proposal: proposal, can_confirm: true, can_withdraw: false }));
     expect(confirmOnly).toContain(">Подтвердить<");
     expect(confirmOnly).not.toContain(">Отозвать<");
-    // The proposal in the list of decisions, with its state.
     const listed = render(
       assessment({
         decisions: [{ id: "d1", kind: "proposal", proposal_state: "withdrawn", decision: "reject", reason: "Mittelherkunft unklar", level: 3, decided_by_name: "Test CEO", decided_at: "2026-10-07T10:00:00Z" }],
       }),
     );
-    // The state is a chip next to the decision since 2026-10-26 (owner).
     expect(listed).toContain(">предложение · отозвано<");
   });
 
@@ -184,8 +177,6 @@ describe("LeadRiskAssessmentPanel", () => {
   });
 
   it("names the parent a representative trigger concerns", () => {
-    // QA 2026-10-24, B-6: the row said "представитель" only; the trigger now carries the
-    // representative's id, and the one the assessment does not list comes with its name.
     const html = render(assessment({
       triggers: [
         { key: "T1", subject: "representative", variant: "list_1", points: 2, active: true, first_fired_at: "2026-10-07T08:00:00Z", blocks: ["R"], representative_id: "rep-1" },
@@ -213,7 +204,6 @@ describe("LeadRiskAssessmentPanel", () => {
         L: { open: true, party: "cabinet", answered: false, missing: ["pep_self", "sanctions_links"] },
       },
       requested_blocks: [], decisions: [], history: [], can_decide: false, can_restart: false,
-      // A stale historical timestamp must not turn a draft preview into a sent answer.
       follow_up_answered_at: "2026-10-07T08:00:00Z",
     });
     const html = render(value);

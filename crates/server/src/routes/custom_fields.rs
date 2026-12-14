@@ -110,8 +110,6 @@ struct UpsertField {
     options: Option<serde_json::Value>,
     is_required: Option<bool>,
     sort_order: Option<i32>,
-    /// «Медицинское поле»: the values are medical data (security review
-    /// 2026-11-13, final-D S3-1). Absent on an update keeps the stored flag.
     is_medical: Option<bool>,
 }
 
@@ -122,11 +120,8 @@ const MAX_LABEL_LEN: usize = 120;
 const MAX_OPTIONS: usize = 100;
 const MAX_OPTION_LEN: usize = 200;
 
-/// A refusal with a stable code the page translates (screens QA 2026-11-12,
-/// E F8/F9: English text and a 500 "Failed" for an unknown type).
 type FieldRefusal = (StatusCode, &'static str, &'static str);
 
-/// `[a-z][a-z0-9_]*`, at most 63 characters (E F9: «Bad Key! ä» was saved).
 fn valid_field_key(key: &str) -> bool {
     let mut chars = key.chars();
     matches!(chars.next(), Some(first) if first.is_ascii_lowercase())
@@ -134,8 +129,6 @@ fn valid_field_key(key: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
-/// The checked definition: trimmed label, known type, and for a list the
-/// trimmed, non-empty, unique options (other types keep no options).
 fn validated_definition(
     body: &UpsertField,
 ) -> Result<(String, &'static str, Option<serde_json::Value>), FieldRefusal> {
@@ -230,9 +223,6 @@ async fn create_field(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    // A deleted field keeps its row (and the values stored under it); its
-    // key is renamed so the key can be used again (E F7). The new field
-    // starts empty, nothing of the old one comes back.
     if let Err(e) = sqlx::query(
         "UPDATE custom_fields
             SET field_key = field_key || '~deleted~' || left(id::text, 8)
@@ -305,8 +295,6 @@ async fn create_field(
     Json(serde_json::json!({"ok": true, "id": id})).into_response()
 }
 
-/// Label, type, options, «Обязательное» and order of an active field. Entity
-/// and key stay as created; a deleted field is not brought back by an edit.
 async fn update_field(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -322,9 +310,6 @@ async fn update_field(
         Err((status, code, message)) => return coded_err(status, code, message),
     };
 
-    // Making a field medical narrows who reads it; making a medical field
-    // ordinary again opens its values to every reader of the card, so only a
-    // role with medical edit rights (the CEO among the field admins) may.
     if body.is_medical == Some(false) && !auth.can(Capability::PatientsMedicalEdit) {
         match sqlx::query_scalar::<_, bool>(
             "SELECT is_medical FROM custom_fields WHERE id = $1 AND is_active = true",
@@ -444,11 +429,6 @@ async fn delete_field(
     Json(serde_json::json!({"ok": true})).into_response()
 }
 
-/// Every active field of the entity's type with its stored value (`null`
-/// when none), for the «Дополнительные поля» section of the staff lead card
-/// and patient card (owner decision 2026-11-12, screens QA item 3).
-/// «Обязательное» is only reported, never enforced. `can_edit` tells the card
-/// whether this user may change the values now (the rule of the write).
 async fn get_values(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -497,9 +477,6 @@ async fn get_values(
     .await
     {
         Ok(rows) => {
-            // A medical field is left out for a reader without medical
-            // access (final-D S3-1), the rule of the lead's
-            // `medical_fields_hidden` and the patient's clinical record.
             let fields: Vec<serde_json::Value> = rows
                 .into_iter()
                 .filter(|row| medical_visible || !row.7)
@@ -551,11 +528,6 @@ struct FieldValue {
 
 const MAX_VALUE_LEN: usize = 2000;
 
-/// The stored form of one value, checked against its field. Empty (or only
-/// spaces) clears the value. A date is stored as `YYYY-MM-DD` (the card shows
-/// DD.MM.YYYY, which is accepted too), a checkbox as `true`/`false`, a number
-/// with a decimal point (a decimal comma is accepted), a list value must be
-/// one of the field's options. «Обязательное» is not checked here.
 fn normalized_value(
     field_type: &str,
     options: Option<&serde_json::Value>,
@@ -600,7 +572,6 @@ fn normalized_value(
     }
 }
 
-/// A refused value with its code and the field it belongs to.
 fn value_refusal(code: &str, field_id: Uuid) -> axum::response::Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -629,7 +600,6 @@ async fn set_values(
         return Json(serde_json::json!({"ok": true})).into_response();
     }
 
-    // Only active fields defined for this entity type may carry its values.
     let field_ids: Vec<Uuid> = body
         .values
         .iter()
@@ -668,8 +638,6 @@ async fn set_values(
         }
     };
 
-    // A medical field is written only with medical edit rights (final-D S3-1);
-    // a reader without medical access does not even see it.
     let medical_writable = custom_field_medical_access(auth.role).1;
     if !medical_writable && definitions.iter().any(|definition| definition.4) {
         return coded_err(
@@ -733,7 +701,6 @@ async fn set_values(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
 
-    // Field ids and keys only: the values may be personal data.
     let field_keys: Vec<&str> = checked.iter().map(|(_, key, _)| *key).collect();
     state.audit_sender.try_send(audit::domain_event(
         "set_custom_field_values",
@@ -746,21 +713,11 @@ async fn set_values(
     Json(serde_json::json!({"ok": true})).into_response()
 }
 
-/// The entity a value request names, as resolved by [`authorize_values_access`].
 struct ValuesScope {
     entity_type: &'static str,
-    /// Set for a lead that became a patient (its values are frozen).
     converted_patient_id: Option<Uuid>,
 }
 
-/// Object scope of custom field VALUES: the rule of the card they sit on.
-/// A patient is read with `patients.view` and the canonical patient access
-/// rule (as `GET /patients/{id}`), written with `patients.edit` and the edit
-/// rule with the Art. 18 / Art. 17 DSGVO lock. A lead is read with
-/// `leads.view` (as `GET /leads/{id}`), written with `leads.edit`; a converted
-/// lead is frozen (409 `lead_converted`). `admin.custom_fields` manages field
-/// definitions only and opens no values; client accounts hold none of these
-/// capabilities. Any other entity is refused with 404.
 async fn authorize_values_access(
     state: &AppState,
     auth: &AuthUser,
@@ -820,20 +777,12 @@ async fn authorize_values_access(
     }
 }
 
-/// (read, write) of the values of a medical custom field for a role. Read: the
-/// medical access of the card — `patients.medical.view` as the lead's
-/// `medical_fields_hidden`, without the interpreters, who never get the
-/// clinical record (owner decision 2026-09-28). Write: in addition
-/// `patients.medical.edit`. Sales, Concierge, Billing and the interpreters
-/// neither read nor write them; CEO and PM do both; the CEO Assistant reads.
 fn custom_field_medical_access(role: Role) -> (bool, bool) {
     let read = role.can(Capability::PatientsMedicalView)
         && !matches!(role, Role::Interpreter | Role::TeamleadInterpreter);
     (read, read && role.can(Capability::PatientsMedicalEdit))
 }
 
-/// The (patient, lead) capabilities a read or a write of values needs: the
-/// capabilities of reading or editing the card itself.
 fn values_capabilities(write: bool) -> (Capability, Capability) {
     if write {
         (Capability::PatientsEdit, Capability::LeadsEdit)
@@ -933,7 +882,6 @@ mod tests {
         let options = json!(["Charité", "Vivantes"]);
         let check =
             |field_type: &str, raw: Option<&str>| normalized_value(field_type, Some(&options), raw);
-        // Empty clears; «Обязательное» never blocks.
         assert_eq!(check("text", None), Ok(None));
         assert_eq!(check("number", Some("   ")), Ok(None));
         assert_eq!(
@@ -1002,8 +950,6 @@ mod tests {
             values_capabilities(true),
             (Capability::PatientsEdit, Capability::LeadsEdit)
         );
-        // Read-only roles read the values of the cards they open, and only
-        // those; a client account opens none.
         let reads = |role: Role| {
             let (patient, lead) = values_capabilities(false);
             (role.can(patient), role.can(lead))

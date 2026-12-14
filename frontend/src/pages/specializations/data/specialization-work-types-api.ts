@@ -138,7 +138,6 @@ export function fetchProvidersBySpecializations(
   const query = new URLSearchParams({
     specialization_ids: uniqueIds.join(","),
   });
-  // Leaves out a taxonomy group, e.g. pharmacies for a visit (QA T2-28).
   if (options.excludeTaxonomyCode) query.set("exclude_taxonomy_code", options.excludeTaxonomyCode);
   return apiFetch<SpecializationLinkedProvider[]>(
     `/providers/by-specializations?${query.toString()}`,

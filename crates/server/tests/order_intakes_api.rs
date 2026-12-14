@@ -78,9 +78,6 @@ async fn returning_patient_intake_preserves_history_and_guards_every_transition(
         initial["facts"]["pep_contract_partner"].is_null(),
         "Unknown must not become No"
     );
-    // A patient without an address supplement has no such fact: the stored
-    // copies (facts, drafts, document contexts) are compared with the current
-    // facts as JSON, and those saved before the field existed have no key.
     assert!(
         initial["facts"].get("address_supplement").is_none(),
         "{initial}"
@@ -175,8 +172,6 @@ async fn returning_patient_intake_preserves_history_and_guards_every_transition(
     let (status, next) = save(&ctx.app, &token, &ws, &draft, "prepare").await;
     assert_eq!(status, StatusCode::OK, "{next}");
     ws = next;
-    // The framework contract runs for an unlimited term: legacy validity dates
-    // that end before the order do not block it.
     assert!(
         !ws["checks"]
             .as_array()
@@ -250,8 +245,6 @@ async fn returning_patient_intake_preserves_history_and_guards_every_transition(
             .await
             .unwrap();
     assert_eq!(stored["data"]["facts"]["insurance_provider"], "New insurer");
-    // The VKS lists medical work types only; the agency's coordination line
-    // must not stand in for them.
     let (status, estimate) = request(
         &ctx.app,
         &token,
@@ -278,8 +271,6 @@ async fn returning_patient_intake_preserves_history_and_guards_every_transition(
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{blocked}");
     let (status, next) = save(&ctx.app, &token, &ws, &draft, "prepare").await;
     assert_eq!(status, StatusCode::OK, "{next}");
-    // The order document is signed only with proof (owner decision
-    // 2026-10-12, QA C2-14): no one-click confirmation, the signed scan.
     let (status, refused) = request(
         &ctx.app,
         &token,

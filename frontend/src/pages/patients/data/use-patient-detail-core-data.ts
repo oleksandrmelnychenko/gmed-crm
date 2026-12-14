@@ -10,9 +10,7 @@ import type {
 } from "../model/list-model";
 
 type UsePatientDetailCoreDataArgs = {
-  /** Only roles the server admits to `/patients/{id}/assignments`. */
   canViewAssignments: boolean;
-  /** `/users` requires `users.view`; other roles would only get a 403. */
   canLoadAssignableStaff: boolean;
   id: string | undefined;
   version: number;
@@ -157,9 +155,6 @@ export function usePatientDetailCoreData({
             type: "error",
             requestKey,
             patientId: id,
-            // A refused, missing or malformed card reads in the user's language,
-            // not the server's "Insufficient permissions" / "Patient not found"
-            // (QA 2026-11-01 T2-10, QA 2026-11-12 B S3-2).
             message: recordLoadErrorText(error),
           });
         });

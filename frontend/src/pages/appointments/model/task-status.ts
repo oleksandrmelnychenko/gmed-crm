@@ -18,13 +18,6 @@ function isKnownStatus(value: string): value is ConciergeTaskStatus {
   return (KNOWN_STATUSES as readonly string[]).includes(value);
 }
 
-/**
- * Statuses an actor may pick for an appointment task. Appointment tasks follow
- * the work-center rules (`POST /concierge-operational-items/{id}/status`): the
- * assignee moves the task to review, and the creator or a higher role closes
- * it. The current status is always first. An archived task is restored in the
- * work center before its status changes, so it offers only its own status.
- */
 export function appointmentTaskStatusOptions(
   task: Pick<
     TaskEntry,
@@ -46,7 +39,6 @@ export function appointmentTaskStatusOptions(
   );
 }
 
-/** Work-center status endpoint with the optimistic-lock token of the task. */
 export function appointmentTaskStatusRequest(task: Pick<TaskEntry, "id" | "updated_at">, status: string) {
   return {
     path: `/concierge-operational-items/${task.id}/status`,

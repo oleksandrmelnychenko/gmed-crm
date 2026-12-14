@@ -193,7 +193,6 @@ async fn partial_interims_allocate_quantities_and_final_consumes_only_remaining(
         .await;
         assert_eq!(status, StatusCode::CREATED, "interim response: {body:?}");
     }
-    // Drafts only reserve the services; they are billed once released.
     let drafts: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM invoices WHERE quote_id = $1 AND status = 'draft' ORDER BY created_at, id",
     )
@@ -290,7 +289,6 @@ async fn partial_interims_allocate_quantities_and_final_consumes_only_remaining(
     .collect();
     assert_eq!(allocated[0].1, rust_decimal::Decimal::new(3, 0));
     assert_eq!(allocated[1].1, rust_decimal::Decimal::new(2, 0));
-    // Drafts only reserve the services; they are billed once released.
     let drafts: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM invoices WHERE quote_id = $1 AND status = 'draft' ORDER BY created_at, id",
     )
@@ -335,7 +333,6 @@ async fn partial_interims_allocate_quantities_and_final_consumes_only_remaining(
             .all(|item| item["billing_status"] == "awaiting_payment")
     );
 
-    // All three invoices were released (and numbered) before payment.
     let released_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM invoices WHERE quote_id = $1 AND released_at IS NOT NULL",
     )
@@ -663,8 +660,6 @@ async fn clinic_expense_payer_controls_receivable_liability_and_cash_ledger() {
     ];
     let mut ids = Vec::new();
     for (number, status_value, paid_by, delivered, amount) in cases {
-        // Approving a supplier invoice or recording it as paid is a finance
-        // decision (billing, CEO).
         let (status, body) = json_request(
             &app,
             "POST",
@@ -683,7 +678,6 @@ async fn clinic_expense_payer_controls_receivable_liability_and_cash_ledger() {
         .await;
         assert_eq!(status, StatusCode::CREATED, "expense response: {body:?}");
         let external_invoice_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
-        // A new supplier invoice is in review until approved (QA T5-40).
         if paid_by != "patient" {
             let (status, approved) = json_request(
                 &app,
@@ -800,9 +794,6 @@ async fn clinic_expense_payer_controls_receivable_liability_and_cash_ledger() {
     assert!(direct_invalid.is_err());
 }
 
-/// QA D3-07: an order service whose invoice is credited reads "credited", not
-/// "paid": the payment state comes from the invoices that still bill the
-/// service after credit notes, never from a credited invoice's stored status.
 #[tokio::test]
 async fn credited_service_lines_are_not_shown_as_billed_or_paid() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -859,8 +850,6 @@ async fn credited_service_lines_are_not_shown_as_billed_or_paid() {
     };
     let today = gmed_server::app_time::today().to_string();
 
-    // Credit only the transfer line: the transfer is credited, the
-    // interpreter hours stay billed and unpaid.
     let (status, credited) = json_request(
         &app,
         "POST",
@@ -894,8 +883,6 @@ async fn credited_service_lines_are_not_shown_as_billed_or_paid() {
     );
     assert_eq!(interpreter["invoice_references"][0]["line_credited"], false);
 
-    // Crediting the rest closes the invoice: neither line is billed or paid,
-    // although the invoice's balance is 0.
     let (status, credited) = json_request(
         &app,
         "POST",
@@ -997,11 +984,6 @@ async fn set_prepayment(pool: &PgPool, order_id: Uuid, amount: i64) {
     .unwrap();
 }
 
-/// Money QA 2026-11-15 (money-B S1-1, S1-2, S2-2): a raised prepayment is
-/// billed as the difference on the same quote, own services are never billed
-/// twice, the final invoice deducts per VAT category no more than it bills,
-/// and an advance deducted on the issued final is released only by its
-/// Storno.
 #[tokio::test]
 async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_vat_category() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1018,7 +1000,6 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
     let billing = auth_header_for(billing_id, "billing");
     let quote = create_quote(&app, &manager, order_id).await;
     let quote_id = quote["id"].as_str().unwrap().to_string();
-    // A mixed estimate: own services at 19 % and 0 %, pass-through costs.
     sqlx::query(
         r#"UPDATE quotes
            SET line_items = $2, total_net = 350, total_vat = 19, total_gross = 369
@@ -1041,12 +1022,10 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
     let first = create_prepayment_advance(&app, &billing, &quote_id, StatusCode::CREATED).await;
     assert_eq!(dec(&first["total_gross"]), dec(&json!("100")));
     let first_id = first["id"].as_str().unwrap().to_string();
-    // A second advance while the first is a draft is refused.
     create_prepayment_advance(&app, &billing, &quote_id, StatusCode::CONFLICT).await;
     release(&app, &billing, &first_id).await;
     pay(&app, &billing, &first_id, "100").await;
 
-    // Raised to 300: the preview and the advance ask for the 200 missing.
     set_prepayment(&pool, order_id, 300).await;
     let (status, preview) = json_request(
         &app,
@@ -1061,8 +1040,6 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
     let second = create_prepayment_advance(&app, &billing, &quote_id, StatusCode::CREATED).await;
     assert_eq!(dec(&second["total_gross"]), dec(&json!("200")));
     assert_eq!(dec(&preview["total_vat"]), dec(&second["total_vat"]));
-    // Own services first, counting what the first advance holds: both
-    // advances together bill the 19 % group at most once (119).
     let own_19: rust_decimal::Decimal = [&first, &second]
         .iter()
         .flat_map(|invoice| invoice["line_items"].as_array().unwrap().clone())
@@ -1076,12 +1053,9 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
     let second_id = second["id"].as_str().unwrap().to_string();
     release(&app, &billing, &second_id).await;
     pay(&app, &billing, &second_id, "200").await;
-    // Billed in full now: no third advance.
     let refused = create_prepayment_advance(&app, &billing, &quote_id, StatusCode::CONFLICT).await;
     assert_eq!(refused["error"], "advance_prepayment_already_billed");
 
-    // The final invoice bills the whole quote and deducts the 300 per VAT
-    // category: never more VAT than it bills.
     let (status, final_draft) = json_request(
         &app,
         "POST",
@@ -1123,8 +1097,6 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
     assert_eq!(deducted_vat, dec(&json!("19")));
     assert_eq!(deducted_19, dec(&json!("119")));
 
-    // The deduction is part of the issued final: no release by one click,
-    // no Storno of the advance, not even directly in the database.
     let allocation_id = released["prepayment_allocations"][0]["id"]
         .as_str()
         .unwrap()
@@ -1154,7 +1126,6 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
         .await;
     assert!(deleted.is_err(), "the database refuses it as well");
 
-    // The Storno of the final releases its deductions.
     let (status, cancelled) = json_request(
         &app,
         "POST",

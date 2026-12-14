@@ -57,8 +57,6 @@ async fn list_my_next_actions(
         Err(resp) => return resp,
     }
 
-    // A closed cabinet (owner decision 2026-11-30) asks only about kept
-    // items; a tariff's question follows its order (filtered above).
     let gate = match crate::routes::patient_portal_closure::gate_for(&state, patient_id).await {
         Ok(gate) => gate,
         Err(resp) => return resp,
@@ -217,11 +215,6 @@ async fn load_appointment_actions(
         .collect())
 }
 
-/// When an upcoming appointment is due. Its date and start time are Berlin
-/// wall-clock values, so the due time is sent as that instant in RFC 3339
-/// like every other timed `due_at`; a naive "YYYY-MM-DDTHH:MM" would be read
-/// as the browser's local time and shift the visit outside Germany. An
-/// appointment without a start time is due on its calendar date.
 fn appointment_due_at(date: chrono::NaiveDate, time_start: Option<chrono::NaiveTime>) -> String {
     match time_start {
         Some(time) => crate::app_time::from_local(date.and_time(time)).to_rfc3339(),
@@ -288,9 +281,6 @@ async fn load_document_actions(
         .collect())
 }
 
-/// Open invoices the signed-in login is asked to pay. A third party's
-/// (Kostenübernehmer) invoice and, for a parent's login, the other parent's
-/// are not the viewer's to pay (owner decisions 2026-11-12 #7, 2026-11-13).
 async fn load_invoice_actions(
     state: &AppState,
     patient_id: Uuid,
@@ -541,20 +531,16 @@ mod tests {
     #[test]
     fn appointment_due_at_is_the_berlin_visit_time_as_an_instant() {
         let nine = NaiveTime::from_hms_opt(9, 0, 0);
-        // 09:00 CEST is 07:00 UTC, so a browser in Kyiv or New York still
-        // shows 09:00 German time.
         let summer = NaiveDate::from_ymd_opt(2026, 9, 28).unwrap();
         assert_eq!(
             appointment_due_at(summer, nine),
             "2026-09-28T07:00:00+00:00"
         );
-        // 09:00 CET is 08:00 UTC.
         let winter = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         assert_eq!(
             appointment_due_at(winter, nine),
             "2026-12-01T08:00:00+00:00"
         );
-        // Without a start time the visit is due on its calendar date.
         assert_eq!(appointment_due_at(summer, None), "2026-09-28");
     }
 }

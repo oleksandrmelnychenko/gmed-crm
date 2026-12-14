@@ -1,7 +1,7 @@
 // Run: node scripts/test-hotel-statistics-sql.mjs /absolute/path/to/@electric-sql/pglite/dist/index.js
 // Executes the production PostgreSQL query against disposable, fictional records in PGlite.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 const { PGlite } = await import(pathToFileURL(process.argv[2]).href);
 const db = new PGlite();
@@ -124,7 +124,12 @@ try {
   // Exercise the exact SQL projection used by the real document download route.
   await db.exec(`CREATE TABLE documents (id uuid PRIMARY KEY, patient_id uuid, lead_id uuid, order_id uuid, appointment_id uuid, is_medical boolean DEFAULT false, art text DEFAULT 'provider_document');
     CREATE TABLE provider_document_links (document_id uuid, provider_id uuid);`);
-  const documentRoute = await readFile(new URL('../crates/server/src/routes/documents.rs', import.meta.url), 'utf8');
+  const documentsDirUrl = new URL('../crates/server/src/routes/documents/', import.meta.url);
+  const documentParts = [await readFile(new URL('../crates/server/src/routes/documents.rs', import.meta.url), 'utf8')];
+  for (const name of (await readdir(documentsDirUrl)).filter(f => f.endsWith('.rs') && f !== 'tests.rs').sort()) {
+    documentParts.push(await readFile(new URL(name, documentsDirUrl), 'utf8'));
+  }
+  const documentRoute = documentParts.join('\n');
   const generalProjection = documentRoute.match(/\(d\.patient_id IS NULL AND d\.lead_id IS NULL AND d\.order_id IS NULL[\s\S]*?AS general_provider_document/)[0];
   for (let n = 800; n < 808; n++) await db.query('INSERT INTO documents (id) VALUES ($1)', [id(n)]);
   for (let n = 800; n < 807; n++) await db.query('INSERT INTO provider_document_links VALUES ($1,$2)', [id(n),id(2)]);

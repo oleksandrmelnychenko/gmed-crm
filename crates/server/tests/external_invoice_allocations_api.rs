@@ -193,8 +193,6 @@ async fn external_receivable_allocations_are_explicit_reversible_and_balance_saf
             .iter()
             .any(|candidate| candidate["id"] == invoice_id.to_string())
     );
-    // QA3 C S3-6: an invoice that bills no pass-through or clinic cost (an
-    // interpreter-only interim) is no target for a supplier invoice.
     let interpreter_only: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
                order_id, patient_id, invoice_number, invoice_type, status,
@@ -453,9 +451,6 @@ fn money(value: &Value) -> Decimal {
     value.as_str().unwrap().parse::<Decimal>().unwrap()
 }
 
-/// QA 2026-10-31: crediting the re-billing line of a mixed invoice unbills the
-/// cost although the service line still "covers" the amount: it was neither
-/// re-billable nor waivable, the receivable stayed at zero.
 #[tokio::test]
 async fn crediting_the_rebilling_line_of_a_mixed_invoice_unbills_the_cost() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -561,7 +556,6 @@ async fn crediting_the_rebilling_line_of_a_mixed_invoice_unbills_the_cost() {
         .unwrap()
     };
 
-    // Part of the line: that part is unbilled, the rest stays allocated.
     let (status, credit) = request_json(
         &ctx.app,
         "POST",
@@ -574,7 +568,6 @@ async fn crediting_the_rebilling_line_of_a_mixed_invoice_unbills_the_cost() {
     assert_eq!(credit["reversed_supplier_cost_gross"], "30");
     assert_eq!(receivable(ctx.pool.clone()).await, Decimal::new(30, 0));
 
-    // The rest of the line.
     let (status, credit) = request_json(
         &ctx.app,
         "POST",
@@ -596,7 +589,6 @@ async fn crediting_the_rebilling_line_of_a_mixed_invoice_unbills_the_cost() {
     .unwrap();
     assert_eq!(active, 0);
 
-    // Unbilled again: billing can drop it from re-billing.
     let (status, waiver) = request_json(
         &ctx.app,
         "POST",
@@ -609,9 +601,6 @@ async fn crediting_the_rebilling_line_of_a_mixed_invoice_unbills_the_cost() {
     assert_eq!(money(&waiver["amount_gross"]), Decimal::new(100, 0));
 }
 
-/// A re-billed supplier cost that is not (or no longer) on a patient invoice
-/// can be dropped from re-billing: GMED bears it, with a reason, audited and
-/// reversible; it leaves the patient's debt everywhere (owner 2026-10-12).
 #[tokio::test]
 async fn unbilled_supplier_cost_can_be_absorbed_by_gmed_and_put_back() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -670,8 +659,6 @@ async fn unbilled_supplier_cost_can_be_absorbed_by_gmed_and_put_back() {
     let billing = auth_header_for(billing_id, "billing");
     let allocations =
         format!("/api/v1/orders/{order_id}/external-invoices/{external_invoice_id}/allocations");
-    // 40 of the 100 stay re-billed (e.g. after a credit note reversed the
-    // rest of the allocation, QA D-64); 60 are patient debt again.
     let (status, allocation) = request_json(
         &ctx.app,
         "POST",
@@ -751,8 +738,6 @@ async fn unbilled_supplier_cost_can_be_absorbed_by_gmed_and_put_back() {
     assert_eq!(status, StatusCode::CONFLICT, "{nothing}");
     assert_eq!(nothing["error"], "rebilling_waiver_nothing_to_waive");
 
-    // The cost is no patient debt any more: statement, re-billing list and
-    // the manual allocation bound agree.
     let (status, after) = request_json(&ctx.app, "GET", &statement_path, &billing, None).await;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(
@@ -838,7 +823,6 @@ async fn unbilled_supplier_cost_can_be_absorbed_by_gmed_and_put_back() {
     .await
     .unwrap();
     assert_eq!(audited, 1);
-    // Append-only: a waiver is reversed, never edited or deleted.
     let waiver_uuid = Uuid::parse_str(&waiver_id).unwrap();
     assert!(
         sqlx::query("DELETE FROM external_invoice_rebilling_waivers WHERE id = $1")
@@ -855,7 +839,6 @@ async fn unbilled_supplier_cost_can_be_absorbed_by_gmed_and_put_back() {
             .is_err()
     );
 
-    // Reversed with a reason, the 60 are patient debt again.
     let reversal = format!("{waivers}/{waiver_id}/reversal");
     let (status, reversed) = request_json(
         &ctx.app,
@@ -986,7 +969,6 @@ async fn supplier_invoice_with_active_allocations_cannot_be_cancelled() {
         "Reverse the patient-invoice allocations of this supplier invoice before cancelling it"
     );
 
-    // The database refuses it as well, whatever the caller.
     let direct = sqlx::query("UPDATE external_invoices SET status = 'cancelled' WHERE id = $1")
         .bind(external_invoice_id)
         .execute(&ctx.pool)

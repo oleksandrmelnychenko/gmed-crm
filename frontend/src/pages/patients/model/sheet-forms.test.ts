@@ -122,7 +122,6 @@ describe("relation organisation box (sanctions screening, 2026-10-12)", () => {
     const person = relationToForm(relation({ is_organisation: false }));
     expect(person.isOrganisation).toBe(false);
     expect(relationFormToPayload(person, person.relatedName)).toMatchObject({ is_organisation: false });
-    // An older server says nothing: a person until staff tick the box.
     expect(relationToForm(relation()).isOrganisation).toBe(false);
     expect(blankRelationForm().isOrganisation).toBe(false);
   });
@@ -142,7 +141,6 @@ describe("relation organisation box (sanctions screening, 2026-10-12)", () => {
     for (const name of ["Beispiel GmbH", "Polartek Shipping LLC", "ООО Полартек", "Beispiel GmbH & Co. KG", "Muster AG"]) {
       expect(relationNameSuggestsOrganisation(name), name).toBe(true);
     }
-    // Banks, savings banks, insurers and foundations without a legal form (QA 2026-10-12).
     for (const name of [
       "Testgrad Commerce Bank", "Banque Beispiel", "Kreissparkasse Beispielstadt", "Beispiel Commerzbank",
       "Сбербанк", "Альфа-Банк", "Beispiel Versicherung", "Stiftung Beispielhilfe",

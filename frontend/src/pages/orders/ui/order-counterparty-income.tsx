@@ -3,11 +3,6 @@ import type { Lang } from "@/lib/i18n";
 import { counterpartyIncomeView } from "../model/order-counterparty-income";
 import type { OrderEconomics } from "../model/types";
 
-/**
- * Issued invoices to clinics and other counterparties that name the order
- * (owner 2026-12-07): the amount counted in the margin and the invoices
- * behind it.
- */
 export function OrderCounterpartyIncome({ economics, lang, formatMoney }: {
   economics: OrderEconomics;
   lang: Lang;

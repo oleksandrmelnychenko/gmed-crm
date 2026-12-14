@@ -167,7 +167,6 @@ export function PatientPortalHeaderActions({
   const showActiveChip = canManagePortalAccount && portalAccountIsActive;
   const showActivateButton =
     canManagePortalAccount && hasEligiblePortalPackage && !portalAccountIsActive;
-  // Own login or a parent's access: the cabinet can be closed.
   const showClosureControl =
     canManagePortalAccount &&
     assignments.some((item) => item.user_role === "patient" && !item.revoked_at);

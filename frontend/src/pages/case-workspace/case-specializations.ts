@@ -13,11 +13,6 @@ export function diagnosesForCase(
   return diagnoses.filter((diagnosis) => diagnosis.case_id === caseId);
 }
 
-/**
- * Build the case-workspace specialization navigation from the patient's
- * diagnoses. A specialization can be assigned to many diagnoses, but it is
- * shown only once in the rail.
- */
 export function collectDiagnosisSpecializations(
   diagnoses: readonly ClinicalDiagnosis[],
 ): SpecializationItem[] {

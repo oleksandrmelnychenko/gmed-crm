@@ -21,10 +21,8 @@ export function OrderEconomicsTable({ economics, lang, formatMoney }: {
       const value = service[id];
       return value === null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
     },
-    // A cancelled line has no planned figures: a dash, not «cannot be calculated» (QA T2-21).
     render: service => <span className={`whitespace-nowrap font-mono tabular-nums ${strong ? "font-semibold" : ""}`}>{service.cancelled && (service[id] === null || service[id] === "") ? "—" : formatMoney(service[id], economics.currency)}</span>,
   });
-  // A pass-through service is re-billed at cost: it has no agency margin.
   const passthroughLabel = de ? "Durchlaufposten" : "Транзит";
   const passthroughHint = de
     ? "Durchlaufposten: zum Einstandspreis weiterberechnet, nicht in der Agenturmarge."

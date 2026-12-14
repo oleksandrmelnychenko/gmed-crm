@@ -64,7 +64,6 @@ import type { ProviderTaxonomyNode, ServiceItem } from "@/pages/providers/model/
 import { ProviderSelectWithTaxonomyFilter } from "@/pages/providers/ui/provider-select-with-taxonomy-filter";
 import { autoFilledCostEstimate } from "@/pages/services.model";
 
-/** The patient and order the form opens with (an order's planning, a deep link). */
 export type CreateConciergeServiceInitial = {
   patientId?: string;
   orderId?: string;
@@ -74,7 +73,6 @@ type CreateConciergeServiceDialogProps = {
   open: boolean;
   initial?: CreateConciergeServiceInitial | null;
   onClose: () => void;
-  /** The server's new service; the caller closes the dialog. */
   onCreated: (created: StaffConciergeService) => void;
 };
 
@@ -94,10 +92,6 @@ const EMPTY_LOOKUPS: ServiceLookups = {
 
 const DIALOG_LANGUAGE_HELPERS = { providerServiceOptionLabel };
 
-/**
- * «Добавить консьерж-сервис»: the services page's create form, also opened
- * right on an order's planning (owner 2026-11-30: «чому РЕДІРЕКТ?»).
- */
 export function CreateConciergeServiceDialog({
   open,
   initial,
@@ -107,8 +101,6 @@ export function CreateConciergeServiceDialog({
   const { providerServiceOptionLabel } = useLanguageBound(DIALOG_LANGUAGE_HELPERS);
   const { lang, t } = useLang();
   const { user } = useAuth();
-  // A concierge creates services for itself; others pick the concierge
-  // explicitly instead of getting the first one of the list.
   const defaultConciergeId = user?.role === "concierge" ? user.id : "";
   const [form, setForm] = useState<CreateServiceFormState>(() =>
     blankCreateServiceForm(defaultConciergeId),
@@ -121,19 +113,14 @@ export function CreateConciergeServiceDialog({
   const [providerServices, setProviderServices] = useState<ServiceItem[]>([]);
   const [providerServicesLoading, setProviderServicesLoading] = useState(false);
   const [providerServicesError, setProviderServicesError] = useState("");
-  // The open orders of the patient: a service linked to one counts for its
-  // «non-medical services» gate (QA 2026-11-11 L1).
   const [patientOrders, setPatientOrders] = useState<ServiceOrderOption[]>([]);
   const lastAutoTitleRef = useRef<string>("");
-  // The estimate the catalogue item filled in last: a catalogue change
-  // replaces only that value or an empty field, never a typed one (QA D-4).
   const lastAutoCostEstimateRef = useRef<string>("");
   const orderFieldLabel = lang === "de" ? "Auftrag" : "Заказ";
   const noOrderLabel = lang === "de" ? "Ohne Auftrag" : "Без заказа";
 
   const initialPatientId = initial?.patientId?.trim() ?? "";
   const initialOrderId = initial?.orderId?.trim() ?? "";
-  // Every opening starts a clean form with the given patient and order.
   useEffect(() => {
     if (!open) return;
     setError("");
@@ -246,7 +233,6 @@ export function CreateConciergeServiceDialog({
     () => patients.find((patient) => patient.id === form.patientId) ?? null,
     [form.patientId, patients],
   );
-  // The own fields follow the service kind (rides) or the chosen category.
   const detailsKind = serviceDetailsKind(
     form.serviceKind,
     taxonomyCodeOf(form.taxonomyNodeId, taxonomyNodes),
@@ -301,14 +287,12 @@ export function CreateConciergeServiceDialog({
 
     const calculatedCostEstimate =
       selectedProviderServiceTotal === null ? null : roundCents(selectedProviderServiceTotal);
-    // A typed estimate wins; the catalogue total only fills an empty field (D-4).
     const costEstimate = optionalMoney(form.costEstimate) ?? calculatedCostEstimate;
     const actualCost = optionalMoney(form.actualCost);
     if (Number.isNaN(costEstimate) || Number.isNaN(actualCost)) {
       setError(t.staff_services_cost_invalid);
       return;
     }
-    // Never negative, like the server (D-1).
     if ((costEstimate ?? 0) < 0 || (actualCost ?? 0) < 0) {
       setError(moneyInputMessage("negative", lang));
       return;
@@ -394,7 +378,6 @@ export function CreateConciergeServiceDialog({
                   ) : null}
 
                   <AdminFormSection icon={ContactRound} title={t.staff_services_create_section_service}>
-                    {/* One column never wider than the form: a long patient name no longer scrolls the form sideways on a phone (QA 2026-11-11, B-19). */}
                     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
                       <label className="space-y-1.5 text-sm">
                         <span className="text-xs font-medium text-muted-foreground">
@@ -483,7 +466,6 @@ export function CreateConciergeServiceDialog({
                   </AdminFormSection>
 
                   <AdminFormSection icon={UserRoundCheck} title={t.staff_services_create_section_assignment}>
-                    {/* minmax(0, 1fr) columns and min-w-0: a long name stays inside the 390 px dialog (QA D-10). */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="min-w-0 space-y-1.5 text-sm">
                         <span className="text-xs font-medium text-muted-foreground">

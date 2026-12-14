@@ -2,18 +2,6 @@ import { ApiRequestError } from "@/lib/api";
 
 import type { PayerDeclaration, Tx } from "./lead-payer";
 
-/**
- * Staff's entry of a third-party payer's payment route (section 8 of the
- * owner's form) in the wizard's payer section (owner 2026-10-26,
- * `POST /leads/{id}/payer-declaration/payment-route`). The keys, the choices
- * and the rules are the payer link's (`lead_payer.rs`, `PortalBillingPatch`):
- * the server validates and clears what belongs to another answer; this model
- * only mirrors it so the form shows the right fields and errors before the
- * save. Staff's route counts for the risk at once; the payer's later answer
- * on the link replaces it (last writer wins).
- */
-
-/** The seven keys of section 8, in form order (API keys = column names). */
 export const PAYMENT_ROUTE_FIELDS = [
   "payment_method",
   "payment_method_details",
@@ -26,26 +14,17 @@ export const PAYMENT_ROUTE_FIELDS = [
 
 export type PaymentRouteField = (typeof PAYMENT_ROUTE_FIELDS)[number];
 
-/**
- * The methods staff choose from: those the server accepts. Cryptocurrency is
- * no longer offered (owner 2026-10-12), neither is "other" (owner 2026-11-10);
- * an older answer is shown and kept while staff leave the method alone.
- */
 export const STAFF_PAYMENT_METHODS = ["bank_transfer", "card", "cash"] as const;
 
-/** Who gave the stored route (`declaration.payment_route_source`). */
 export type PaymentRouteSource = "payer" | "staff" | "lead";
 
-/** Section 8 as staff type it: texts, the yes/no answer as "yes", "no" or "". */
 export type PaymentRouteDraft = Record<PaymentRouteField, string>;
 
-/** The server's limits (`SHORT_TEXT_MAX`, `LONG_TEXT_MAX`). */
 const SHORT_TEXT_MAX = 200;
 const LONG_TEXT_MAX = 2000;
 
 const ACCOUNT_FIELDS: readonly PaymentRouteField[] = ["account_country", "account_holder", "bank_name"];
 
-/** The method is a bank transfer or a card payment: the account is asked for. */
 export function routeAsksAccount(method: string): boolean {
   return method === "bank_transfer" || method === "card";
 }
@@ -63,7 +42,6 @@ export function paymentRouteDraft(declaration: PayerDeclaration | null | undefin
   };
 }
 
-/** Whether the form shows a field: details with "other", the account with a transfer or a card, the description with "yes". */
 export function paymentRouteFieldShown(field: PaymentRouteField, draft: PaymentRouteDraft): boolean {
   if (field === "payment_method_details") return draft.payment_method === "other";
   if (ACCOUNT_FIELDS.includes(field)) return routeAsksAccount(draft.payment_method);
@@ -71,7 +49,6 @@ export function paymentRouteFieldShown(field: PaymentRouteField, draft: PaymentR
   return true;
 }
 
-/** The draft after another method: what belongs to another answer goes, as on the server. */
 export function withRouteMethod(draft: PaymentRouteDraft, method: string): PaymentRouteDraft {
   const next = { ...draft, payment_method: method };
   if (method !== "other") next.payment_method_details = "";
@@ -79,12 +56,10 @@ export function withRouteMethod(draft: PaymentRouteDraft, method: string): Payme
   return next;
 }
 
-/** The draft after "through a third person or a payment service provider?". */
 export function withRouteViaThirdParty(draft: PaymentRouteDraft, answer: string): PaymentRouteDraft {
   return { ...draft, via_third_party: answer, via_third_party_details: answer === "yes" ? draft.via_third_party_details : "" };
 }
 
-/** What would be stored, as text: single lines collapsed, the description only trimmed. */
 function routeValue(field: PaymentRouteField, draft: PaymentRouteDraft): string {
   const value = (draft[field] ?? "").trim();
   return field === "via_third_party_details" ? value.replace(/\r\n?/g, "\n") : value.replace(/\s+/g, " ");
@@ -95,7 +70,6 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_MULTILINE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 
-/** The errors the server would answer, by field (empty when the draft can be saved). */
 export function paymentRouteErrors(draft: PaymentRouteDraft, tx: Tx): Partial<Record<PaymentRouteField, string>> {
   const errors: Partial<Record<PaymentRouteField, string>> = {};
   const method = routeValue("payment_method", draft);
@@ -120,11 +94,6 @@ export function paymentRouteErrors(draft: PaymentRouteDraft, tx: Tx): Partial<Re
   return errors;
 }
 
-/**
- * The body of the save: only the keys whose value differs from `saved` (a
- * cleared text as `null`, the yes/no answer as `true`, `false` or `null`).
- * An untouched older answer (cryptocurrency) is never sent back.
- */
 export function paymentRoutePatch(draft: PaymentRouteDraft, saved: PaymentRouteDraft): Record<string, string | boolean | null> {
   const patch: Record<string, string | boolean | null> = {};
   for (const field of PAYMENT_ROUTE_FIELDS) {
@@ -137,7 +106,6 @@ export function paymentRoutePatch(draft: PaymentRouteDraft, saved: PaymentRouteD
   return patch;
 }
 
-/** The stored route's author as the block says it; "" without a route. */
 export function paymentRouteSourceLabel(source: PaymentRouteSource | string | null | undefined, tx: Tx): string {
   switch (source) {
     case "payer":
@@ -151,7 +119,6 @@ export function paymentRouteSourceLabel(source: PaymentRouteSource | string | nu
   }
 }
 
-/** The field a refused save names (422 `invalid_field`), with the server's message; null for another error. */
 export function paymentRouteServerError(error: unknown): { field: string; message: string } | null {
   if (!(error instanceof ApiRequestError) || error.status !== 422) return null;
   const body = error.body;

@@ -17,7 +17,6 @@ import { usePersonnelLabels } from "./personnel-ui";
 
 const MONTHS_BACK = 120;
 
-/** ZIP export for an auditor (Betriebsprüfung) or the tax adviser. */
 export function ExportTab() {
   const { errorMessage } = usePersonnelLabels();
   const { t } = useLang();

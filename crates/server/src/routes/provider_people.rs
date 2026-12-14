@@ -523,9 +523,6 @@ async fn load_doctor_people(
             )
         })
         .collect();
-    // The same patient scope as the provider detail page: only patients the
-    // caller may see, and no aggregate metric when some are hidden
-    // (QA 2026-11-12 system-D F6: the list showed 3/3, the clinic page 0/0).
     let linked_patient_scope = super::providers::load_linked_patient_scope(state, auth).await?;
     let linked_patients_by_doctor =
         load_doctor_linked_patients_map(state, auth, &linked_patient_scope, &doctor_keys).await?;
@@ -537,8 +534,6 @@ async fn load_doctor_people(
             let provider_id = row.try_get::<Uuid, _>("provider_id").unwrap_or_default();
             let linked = linked_patients_by_doctor.get(&(provider_id, doctor_id));
             let linked_patients = linked.map(|value| value.items.clone()).unwrap_or_default();
-            // Hidden patients (or a scope that sees none of them) hide the
-            // appointment total as well, exactly as on the provider page.
             let metrics_restricted = linked_patient_scope.none
                 || linked_patient_scope.finance_only
                 || linked.is_some_and(|value| value.restricted);
@@ -614,19 +609,12 @@ async fn load_doctor_people(
         .collect())
 }
 
-/// The linked patients of one doctor at one provider within the caller's scope.
 #[derive(Default)]
 struct DoctorLinkedPatients {
     items: Vec<Value>,
-    /// Some linked patients are outside the caller's scope.
     restricted: bool,
 }
 
-/// Linked patients per (provider, doctor), scoped like
-/// `providers::load_provider_patients_json` (the provider detail page): the
-/// same links, the same visibility rule inside the query, the same per-patient
-/// check afterwards, and a finance-only caller sees order-line links alone,
-/// as name + PID.
 async fn load_doctor_linked_patients_map(
     state: &AppState,
     auth: &AuthUser,
@@ -846,8 +834,6 @@ async fn load_doctor_linked_patients_map(
     })?;
 
     let mut patients_by_doctor: HashMap<(Uuid, Uuid), DoctorLinkedPatients> = HashMap::new();
-    // The per-patient check is the authoritative one (as on the provider
-    // page); a patient linked to several doctors is checked once.
     let mut access_by_patient: HashMap<Uuid, bool> = HashMap::new();
     for row in rows {
         let provider_id = row.try_get::<Uuid, _>("provider_id").unwrap_or_default();
@@ -855,8 +841,6 @@ async fn load_doctor_linked_patients_map(
         let entry = patients_by_doctor
             .entry((provider_id, doctor_id))
             .or_default();
-        // A finance-only caller sees a part of the links, so aggregate
-        // metrics over all of them stay hidden.
         if scope.finance_only {
             entry.restricted = true;
         }
@@ -881,7 +865,6 @@ async fn load_doctor_linked_patients_map(
             entry.restricted = true;
             continue;
         }
-        // Finance only: name + PID, no address.
         let address = |column: &str| -> Option<String> {
             if scope.finance_only {
                 None

@@ -20,7 +20,6 @@ describe("activity log: what an account change changed (QA 2026-11-10, E F-7)", 
     expect(activityChangeEntries(before, after, ru)).toEqual([
       { key: "change:name", label: "Имя", value: "QA-E Manager Eins → QA-E Manager Eins edited" },
     ]);
-    // The table line starts with the change; "—" was all it showed before.
     expect(activityContextSummary({}, ru, activityChangeEntries(before, after, ru))).toBe(
       "Имя: QA-E Manager Eins → QA-E Manager Eins edited",
     );

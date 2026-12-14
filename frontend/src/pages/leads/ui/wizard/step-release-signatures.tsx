@@ -11,7 +11,6 @@ export type ReleaseSignatureItem = {
   key: "client" | "payer" | "agency";
   label: string;
   state: "done" | "demo" | "pending" | "blocked";
-  /** Jumps to the place where this signature is recorded. */
   onOpen?: () => void;
 };
 
@@ -22,10 +21,6 @@ const STATE_TONE: Record<ReleaseSignatureItem["state"], StatusChipTone> = {
   blocked: "neutral",
 };
 
-/**
- * Step 5: the signing order as one line of status chips. An open signature
- * leads to its document row in step 4; nothing is signed or sent here.
- */
 export function WizardReleaseSignatures({
   items,
   packageDocumentId,
@@ -34,7 +29,6 @@ export function WizardReleaseSignatures({
   onOpenPackage,
 }: {
   items: readonly ReleaseSignatureItem[];
-  /** The document the e-signature package is sent from: its request status is one more chip. */
   packageDocumentId?: string;
   disabled: boolean;
   tx: Tx;

@@ -268,8 +268,6 @@ export function ProjectsPage() {
           role: user.role,
           is_active: true,
         }] : []),
-        // A role without patient access (Sales) gets no patient picker and no
-        // 403 in the console (QA E2-04).
         hasCapability(user, "patients.view")
           ? apiFetch<PatientSummary[]>("/patients?active_only=true", { cacheTtlMs: 30_000, forceFresh }).catch(() => [])
           : Promise.resolve<PatientSummary[]>([]),
@@ -277,8 +275,6 @@ export function ProjectsPage() {
       setAssignees(userRows);
       setPatients(patientRows);
       if (projectResult.error || !projectResult.value) throw projectResult.error;
-      // The server scopes the list: a concierge gets the projects it created
-      // and those whose team it belongs to (owner decision 2026-11-12).
       setProjects((current) => projectResult.value.map((project) => ({
         ...project,
         members: current.find((entry) => entry.id === project.id)?.members,
@@ -378,7 +374,6 @@ export function ProjectsPage() {
   function openCreateTask() {
     if (!selected) return;
     setTaskDialogError("");
-    // Background project refreshes must not reinitialize an open task draft.
     setTaskDraftDefaults({ assignees: taskAssignees, projectId: selected.id, patientId: selected.patient_id });
     createTaskRequestIdRef.current = crypto.randomUUID();
     setTaskDialogOpen(true);
@@ -645,6 +640,7 @@ function ProjectDialog({ open, editing, assignees, patients, lang, saving, error
   const [ownerId, setOwnerId] = useState(""); const [patientId, setPatientId] = useState("");
   const [startsOn, setStartsOn] = useState(""); const [dueOn, setDueOn] = useState(""); const [memberIds, setMemberIds] = useState<string[]>([]);
   const [rangeError, setRangeError] = useState(false); const [memberQuery, setMemberQuery] = useState("");
+  const memberIdSet = new Set(memberIds);
   const visibleMembers = filterProjectMemberOptions(assignees, memberQuery, [...memberIds, ownerId]);
   useEffect(() => { if (!open) return; setName(editing?.name ?? ""); setDescription(editing?.description ?? ""); setStatus(editing?.status ?? "planned"); setPriority(editing?.priority ?? "normal"); setOwnerId(editing?.owner_id ?? currentUserId); setPatientId(editing?.patient_id ?? ""); setStartsOn(editing?.starts_on ?? ""); setDueOn(editing?.due_on ?? ""); setMemberIds(editing?.members?.map((member) => member.id) ?? [editing?.owner_id ?? currentUserId].filter(Boolean)); setRangeError(false); setMemberQuery(""); }, [currentUserId, editing, open]);
   async function submit(event: FormEvent) { event.preventDefault(); if (startsOn && dueOn && dueOn < startsOn) { setRangeError(true); return; } setRangeError(false); await onSave({ name: name.trim(), description: description.trim() || null, status, priority, owner_id: ownerId, patient_id: patientId || null, starts_on: startsOn || null, due_on: dueOn || null, member_ids: Array.from(new Set([...memberIds, ownerId])) }); }
@@ -657,7 +653,7 @@ function ProjectDialog({ open, editing, assignees, patients, lang, saving, error
     <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.status}<NativeComboboxSelect className="h-9 rounded-md border bg-field px-3 text-base lg:text-sm pointer-coarse:text-base" value={status} onChange={(event) => setStatus(event.target.value as ProjectStatus)}>{statusOrder.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></label><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.priority}<NativeComboboxSelect className="h-9 rounded-md border bg-field px-3 text-base lg:text-sm pointer-coarse:text-base" value={priority} onChange={(event) => setPriority(event.target.value as ProjectPriority)}>{(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></label></div>
     <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.starts}<Input type="date" value={startsOn} onChange={(event) => { setStartsOn(event.target.value); setRangeError(false); }} /></label><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.due}<Input type="date" value={dueOn} aria-invalid={rangeError || undefined} aria-describedby={rangeError ? "project-range-error" : undefined} onChange={(event) => { setDueOn(event.target.value); setRangeError(false); }} /></label></div>
     {rangeError ? <p id="project-range-error" role="alert" className="text-sm text-destructive">{labels.rangeError}</p> : null}
-    <fieldset className="min-w-0 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">{labels.members}</legend>{assignees.length > PROJECT_MEMBER_SEARCH_FROM ? <div className="relative mb-2"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input type="search" className="pl-8" value={memberQuery} placeholder={labels.memberSearch} aria-label={labels.memberSearch} onChange={(event) => setMemberQuery(event.target.value)} /></div> : null}<div className="grid max-h-40 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">{visibleMembers.length === 0 ? <p className="px-2 py-1.5 text-sm text-muted-foreground">{labels.noMemberMatches}</p> : null}{visibleMembers.map((assignee) => <label key={assignee.id} className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50" title={staffDisplayName(assignee)}><input type="checkbox" className="size-4 accent-primary" checked={memberIds.includes(assignee.id) || ownerId === assignee.id} disabled={ownerId === assignee.id} onChange={(event) => setMemberIds((current) => event.target.checked ? [...current, assignee.id] : current.filter((id) => id !== assignee.id))} /><span className="truncate">{staffDisplayName(assignee)}</span></label>)}</div></fieldset>
+    <fieldset className="min-w-0 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">{labels.members}</legend>{assignees.length > PROJECT_MEMBER_SEARCH_FROM ? <div className="relative mb-2"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input type="search" className="pl-8" value={memberQuery} placeholder={labels.memberSearch} aria-label={labels.memberSearch} onChange={(event) => setMemberQuery(event.target.value)} /></div> : null}<div className="grid max-h-40 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">{visibleMembers.length === 0 ? <p className="px-2 py-1.5 text-sm text-muted-foreground">{labels.noMemberMatches}</p> : null}{visibleMembers.map((assignee) => <label key={assignee.id} className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50" title={staffDisplayName(assignee)}><input type="checkbox" className="size-4 accent-primary" checked={memberIdSet.has(assignee.id) || ownerId === assignee.id} disabled={ownerId === assignee.id} onChange={(event) => setMemberIds((current) => event.target.checked ? [...current, assignee.id] : current.filter((id) => id !== assignee.id))} /><span className="truncate">{staffDisplayName(assignee)}</span></label>)}</div></fieldset>
     </div>
     <DialogFooter className="mx-0 mb-0 shrink-0 border-t border-border/70 bg-card px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5"><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{labels.cancel}</Button><Button type="submit" disabled={saving || !name.trim() || !ownerId}>{saving ? <LoaderCircle className="animate-spin" /> : null}{labels.save}</Button></DialogFooter>
   </form></DialogContent></Dialog>;

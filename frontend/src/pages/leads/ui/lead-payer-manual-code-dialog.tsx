@@ -10,10 +10,6 @@ import { copyText } from "@/lib/copy-text";
 import type { PayerLinkIssuedCode } from "../data/lead-payer-link-api";
 import type { Tx } from "../model/lead-payer-link";
 
-/**
- * The code the CEO issued by hand (2026-11-16), shown once: closing the
- * dialog drops it; the server keeps only its hash.
- */
 export function LeadPayerManualCodeDialog({ issued, tx, onClose }: { issued: PayerLinkIssuedCode; tx: Tx; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);

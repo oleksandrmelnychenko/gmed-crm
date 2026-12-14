@@ -45,9 +45,6 @@ async fn concierge_projects_are_creator_managed_member_readable_and_ceo_can_dele
     assert_eq!(own["created_by"], creator.to_string());
     assert_eq!(own["owner_id"], peer.to_string());
     let own_id = own["id"].as_str().unwrap();
-    // Manager membership and ownership are not substitutes for authorship:
-    // a concierge team member reads the project (owner decision 2026-11-12,
-    // C-11) but never manages it; a concierge outside the team sees nothing.
     sqlx::query("UPDATE crm_project_members SET member_role = 'manager' WHERE project_id = $1 AND user_id = $2")
         .bind(Uuid::parse_str(own_id).unwrap()).bind(peer).execute(&ctx.pool).await.unwrap();
     for path in [
@@ -400,7 +397,6 @@ async fn work_center_intervals_hold_and_children_are_persisted_and_authorized() 
             .iter()
             .any(|entry| entry["payload"]["status"] == "on_hold")
     );
-    // Database guard also protects non-Work-Center mutation routes.
     assert!(
         sqlx::query("UPDATE tasks SET parent_task_id = id WHERE id = $1")
             .bind(Uuid::parse_str(&id).unwrap())
@@ -527,8 +523,6 @@ async fn concierge_creators_can_delete_own_worked_tasks_but_not_foreign_tasks_or
            FROM tasks task WHERE task.id = $1"#,
     ).bind(child_id).bind(owner).fetch_one(&ctx.pool).await.unwrap();
     assert_eq!(retained, (true, true, 1, 1, 1, 1));
-    // The legacy general-task endpoints must not expose or mutate a task
-    // deleted through Work Center either.
     let legacy_path = format!("/api/v1/tasks/{child_id}");
     assert_eq!(
         json_request(&ctx.app, "GET", &legacy_path, &bearer, None)
@@ -536,8 +530,6 @@ async fn concierge_creators_can_delete_own_worked_tasks_but_not_foreign_tasks_or
             .0,
         StatusCode::NOT_FOUND
     );
-    // The legacy status path is the work-center handler and needs the
-    // optimistic-lock token like every status change.
     assert_eq!(
         json_request(
             &ctx.app,
@@ -564,8 +556,6 @@ async fn concierge_creators_can_delete_own_worked_tasks_but_not_foreign_tasks_or
     let (_, detail) = json_request(&ctx.app, "GET", &manager_path, &bearer, None).await;
     assert_eq!(detail["item"]["child_count"], 0);
 
-    // A regular task is owned by its creator, not its assignee. Owning the
-    // parent does not grant concierge rights to delete somebody else's child.
     let (status, own_parent) = json_request(&ctx.app, "POST", path, &bearer, Some(json!({
         "request_id": Uuid::new_v4(), "kind": "task", "title": "Concierge's regular task", "assigned_to": peer,
     }))).await;
@@ -849,8 +839,6 @@ async fn operational_staff_only_see_their_scope_and_same_rank_cannot_edit_anothe
     assert_eq!(task["note"], "Call before pickup");
     assert_eq!(task["concierge_service_id"], service_id.to_string());
     assert!(task["patient_id"].is_null());
-    // Items name the order they belong to (generated order work links back to
-    // it); a service task has none. The appointment link stays internal.
     assert!(task["order_id"].is_null());
     assert!(task.get("appointment_id").is_none());
     assert!(task.get("description").is_none());
@@ -919,8 +907,6 @@ async fn operational_staff_only_see_their_scope_and_same_rank_cannot_edit_anothe
     assert_eq!(status, StatusCode::OK, "{other_list}");
     assert!(other_list.as_array().expect("other list").is_empty());
 
-    // Billing sees only its own tasks: a concierge's work is not opened by
-    // rank (owner decision 2026-09-28); the CEO sees everything.
     let (status, billing_list) = json_request(
         &ctx.app,
         "GET",
@@ -1420,7 +1406,6 @@ async fn operational_item_create_is_idempotent_for_replay_drift_and_concurrency(
         .unwrap();
     let (mutable_replay_status, mutable_replay) =
         json_request(&ctx.app, "POST", path, &bearer, Some(body.clone())).await;
-    // A disabled account must not bypass authentication, even for a replay.
     assert_eq!(
         mutable_replay_status,
         StatusCode::UNAUTHORIZED,
@@ -1715,8 +1700,6 @@ async fn patient_manager_can_access_and_create_operational_items() {
     .await;
     assert_eq!(files_status, StatusCode::OK, "{files}");
 
-    // Patient managers belong to the release workspace, so the patients
-    // surface is open to them as well.
     let (patients_status, patients) =
         json_request(&ctx.release_app, "GET", "/api/v1/patients", &bearer, None).await;
     assert_eq!(patients_status, StatusCode::OK, "{patients}");
@@ -2103,7 +2086,6 @@ async fn operational_task_attachments_follow_visibility_hierarchy_and_storage_ru
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{spoofed}");
-    // A stable code the UI translates; the English text stays for logs (QA T3-08).
     assert_eq!(spoofed["error"], "upload_content_mismatch", "{spoofed}");
 
     let (status, invalid_extension) = multipart_file_request(
@@ -2255,8 +2237,6 @@ async fn operational_task_attachments_follow_visibility_hierarchy_and_storage_ru
     .unwrap();
     assert_eq!(correction_notifications, 1);
 
-    // The assignee documents its work: it attaches files to its own task and
-    // removes only its own uploads; the creator is notified.
     let (status, own_upload) = multipart_file_request(
         &ctx.app,
         &attachment_path,
@@ -2777,7 +2757,6 @@ async fn reassigned_task_notifies_its_new_assignee() {
         notifications(second_id, "operational_task_assigned").await,
         1
     );
-    // The creator gets one "new task" notice, not a second "task updated" one.
     assert_eq!(
         notifications(creator_id, "operational_task_assigned").await,
         1
@@ -3154,8 +3133,6 @@ async fn assigned_concierge_task_grants_non_clinical_patient_access_only() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{clinical}");
 
-    // The patient card's appointment list is open to the concierge (medical
-    // appointments as blocked slots); the rest of the care history is not.
     let (status, appointments) = json_request(
         &ctx.app,
         "GET",
@@ -3467,9 +3444,6 @@ async fn work_center_reads_general_and_legacy_tasks_without_expanding_patient_sc
             .any(|item| item["id"] == legacy_task_id.to_string())
     );
 
-    // A concierge assigned to the same patient does not see a task that is
-    // neither assigned to it, created by it nor shared through a project: the
-    // executor roles work on their own tasks ("W (свої)").
     let (status, patient_items) =
         json_request(&ctx.app, "GET", base_path, &patient_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{patient_items}");
@@ -3523,8 +3497,6 @@ async fn work_center_reads_general_and_legacy_tasks_without_expanding_patient_sc
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{denied_status}");
 
-    // The same holds for an interpreter linked to the patient, while the
-    // patient manager of that patient keeps the patient-wide task view.
     let interpreter_id = seed_user(&ctx.pool, "interpreter", &format!("work-interp-{tag}")).await;
     let manager_id = seed_user(&ctx.pool, "patient_manager", &format!("work-pm-{tag}")).await;
     for user_id in [interpreter_id, manager_id] {
@@ -3705,7 +3677,6 @@ async fn closing_a_parent_can_close_its_open_subtasks_and_reports_child_progress
     assert_eq!(detail["item"]["child_completed_count"], 2, "{detail}");
     assert_eq!(detail["item"]["child_open_count"], 0, "{detail}");
 
-    // Nothing left to close: the call is a no-op.
     let (status, closed) = json_request(
         &ctx.app,
         "POST",
@@ -3776,11 +3747,6 @@ async fn count_task_files(app: &axum::Router, bearer: &str, file_name: &str) -> 
     files.as_array().map(Vec::len).unwrap_or_default()
 }
 
-/// Owner decision 2026-09-28 ("limit to the pool"): a rank over the concierge
-/// does not open its tasks. The patient manager sees and manages concierge
-/// work only for the patients of its pool, billing and sales see only their
-/// own tasks, the CEO sees everything and the CEO assistant reads everything
-/// without changing it.
 #[tokio::test]
 async fn managers_see_concierge_tasks_only_within_their_pool() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -3797,8 +3763,6 @@ async fn managers_see_concierge_tasks_only_within_their_pool() {
     let foreign_patient_id =
         seed_patient(&ctx.pool, ctx.admin_id, &format!("pool-foreign-{tag}")).await;
     seed_patient_assignment(&ctx.pool, own_patient_id, manager_id, ctx.admin_id).await;
-    // The concierge works for both patients (a task names only a patient its
-    // author may open).
     for patient_id in [own_patient_id, foreign_patient_id] {
         seed_patient_assignment(&ctx.pool, patient_id, concierge_id, ctx.admin_id).await;
     }
@@ -3842,7 +3806,6 @@ async fn managers_see_concierge_tasks_only_within_their_pool() {
     let billing_task_id = billing_task["id"].as_str().unwrap().to_owned();
     let sales_task_id = sales_task["id"].as_str().unwrap().to_owned();
 
-    // A file on the foreign task must not surface in the file lists either.
     let file_name = format!("foreign-{tag}.pdf");
     let (status, attachment) = multipart_file_request(
         &ctx.app,
@@ -3855,7 +3818,6 @@ async fn managers_see_concierge_tasks_only_within_their_pool() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{attachment}");
 
-    // Patient manager: the concierge task of its own patient, not the others.
     let manager_list = list_work_center(&ctx.app, &manager).await;
     let manager_ids = listed_ids(&manager_list);
     assert!(manager_ids.contains(&own_id));
@@ -3881,7 +3843,6 @@ async fn managers_see_concierge_tasks_only_within_their_pool() {
             "{path}: {body}"
         );
     }
-    // The legacy status path runs the same handler.
     for path in [
         format!("{base_path}/{foreign_id}/status"),
         format!("/api/v1/tasks/{foreign_id}/status"),
@@ -3931,7 +3892,6 @@ async fn managers_see_concierge_tasks_only_within_their_pool() {
     .await;
     assert_eq!(status, StatusCode::OK, "{started}");
 
-    // Billing and sales: only their own tasks.
     for (bearer, own_task_id, other_task_id) in [
         (&billing, &billing_task_id, &sales_task_id),
         (&sales, &sales_task_id, &billing_task_id),
@@ -3965,7 +3925,6 @@ async fn managers_see_concierge_tasks_only_within_their_pool() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     }
 
-    // CEO and CEO assistant see every task; only the CEO changes them.
     for bearer in [&ceo, &assistant] {
         let ids = listed_ids(&list_work_center(&ctx.app, bearer).await);
         for visible in [
@@ -4081,10 +4040,6 @@ fn update_body(task: &Value, patient_id: Option<Uuid>) -> Value {
     })
 }
 
-/// A task names only a patient its author may open (`patients.view` and the
-/// shared patient access rule), and a task visible without its patient (for
-/// example shared through a project) shows neither the patient's name nor
-/// the birth date: otherwise knowing a patient UUID would reveal the person.
 #[tokio::test]
 async fn tasks_name_only_patients_their_author_may_open() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -4125,8 +4080,6 @@ async fn tasks_name_only_patients_their_author_may_open() {
     let ceo = auth_header_for(ctx.admin_id, "ceo");
     let base_path = "/api/v1/concierge-operational-items";
 
-    // Creating: sales (no patients.view) and a patient manager outside the
-    // pool are refused and no task is stored; an unknown patient is 422.
     for (bearer, title) in [
         (&sales, format!("Sales probe {tag}")),
         (&other_pm, format!("Foreign PM probe {tag}")),
@@ -4149,8 +4102,6 @@ async fn tasks_name_only_patients_their_author_may_open() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The patient manager of the patient, billing (basic patient data), the
-    // CEO assistant and the CEO may name the patient.
     let mut pm_task = Value::Null;
     for bearer in [&assigned_pm, &billing, &assistant, &ceo] {
         let (status, task) = post_task(
@@ -4167,7 +4118,6 @@ async fn tasks_name_only_patients_their_author_may_open() {
         }
     }
 
-    // Sub-tasks and edits follow the same rule.
     let (status, sales_task) = post_task(
         &ctx.app,
         &sales,
@@ -4208,8 +4158,6 @@ async fn tasks_name_only_patients_their_author_may_open() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // A kept link stays editable after the assignment ends, but the patient's
-    // data is no longer shown to the former manager.
     sqlx::query(
         "UPDATE patient_assignments SET revoked_at = now() WHERE patient_id = $1 AND user_id = $2",
     )
@@ -4231,8 +4179,6 @@ async fn tasks_name_only_patients_their_author_may_open() {
     assert!(kept["patient_name"].is_null(), "{kept}");
     assert!(kept["patient_birth_date"].is_null(), "{kept}");
 
-    // A project shares a patient task with members who may not open the
-    // patient: they see the task, not the patient's name or birth date.
     let (status, project) = json_request(
         &ctx.app,
         "POST",
@@ -4299,10 +4245,8 @@ async fn tasks_name_only_patients_their_author_may_open() {
         assert_eq!(status, StatusCode::OK, "{files}");
         assert_eq!(files.as_array().map(Vec::len), Some(1), "{files}");
         assert!(files[0]["patient_name"].is_null(), "{files}");
-        // Searching by the patient's name does not reveal the hidden patient.
         assert_eq!(count_task_files(&ctx.app, bearer, &hidden_name).await, 0);
     }
-    // Those who may open the patient keep its data.
     for bearer in [&concierge, &assistant, &ceo] {
         let (status, detail) = json_request(
             &ctx.app,
@@ -4340,9 +4284,6 @@ async fn add_checklist_step(
     step["id"].as_str().unwrap().to_string()
 }
 
-/// Owner decision 2026-11-12 (concierge QA A F2): the assignee ticks every
-/// checklist step but edits or deletes only the steps it added itself; the
-/// creator and a higher role keep full control.
 #[tokio::test]
 async fn assignee_ticks_but_cannot_edit_or_delete_the_creators_checklist_steps() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -4379,7 +4320,6 @@ async fn assignee_ticks_but_cannot_edit_or_delete_the_creators_checklist_steps()
     )
     .await;
 
-    // The assignee neither renames nor deletes the creator's step...
     let (status, renamed) = json_request(
         &ctx.app,
         "POST",
@@ -4398,7 +4338,6 @@ async fn assignee_ticks_but_cannot_edit_or_delete_the_creators_checklist_steps()
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{deleted}");
-    // ...but ticks it.
     let (status, ticked) = json_request(
         &ctx.app,
         "POST",
@@ -4410,7 +4349,6 @@ async fn assignee_ticks_but_cannot_edit_or_delete_the_creators_checklist_steps()
     assert_eq!(status, StatusCode::OK, "{ticked}");
     assert_eq!(ticked["is_completed"], true);
 
-    // Its own step stays fully editable; the creator edits any step.
     let (status, renamed_own) = json_request(
         &ctx.app,
         "POST",
@@ -4450,10 +4388,6 @@ async fn assignee_ticks_but_cannot_edit_or_delete_the_creators_checklist_steps()
     assert_eq!(labels, vec!["Creator step".to_string()]);
 }
 
-/// Concierge QA A F1/F3/F4/F5/F7: own work gives no "new task" notice; a
-/// reopen or pause by the creator notifies the assignee with the old and new
-/// status; the history names what changed; a comment on an archived task is
-/// refused as a conflict, not as a missing task.
 #[tokio::test]
 async fn task_history_and_notices_name_the_change_and_archived_tasks_refuse_comments() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -4568,7 +4502,6 @@ async fn task_history_and_notices_name_the_change_and_archived_tasks_refuse_comm
     assert!(moves.contains(&("on_hold".to_string(), "in_progress".to_string())));
     assert!(moves.contains(&("completed".to_string(), "in_progress".to_string())));
 
-    // A recorded creation is listed once, without the system entry.
     let created: Vec<&Value> = detail["history"]
         .as_array()
         .unwrap()

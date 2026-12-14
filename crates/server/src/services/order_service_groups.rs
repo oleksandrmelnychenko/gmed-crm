@@ -62,22 +62,14 @@ struct ServiceGroupParticipant {
     description_override: Option<String>,
 }
 
-/// German note of a line generated from a multi-doctor service group; the
-/// notes travel to the order documents (UI: `service-line-notes.ts`).
 pub const SERVICE_GROUP_LINE_NOTE: &str = "Aus der Leistungsgruppe mit mehreren Ärzten erstellt";
 
-/// Why generating the lines of a service group stopped.
 #[derive(Debug)]
 pub enum ServiceGroupLinesError {
     Database(sqlx::Error),
-    /// The lines would change the terms of an order the client signed and
-    /// the reset of the signature was not confirmed (409, QA C3-01).
     SignedTermsChange(axum::response::Response),
-    /// A completed or cancelled order takes no new planned work (409).
     OrderClosed,
-    /// A paused order takes no new planned work either (409, QA T2-34).
     OrderPaused,
-    /// Amounts of the group outside the rules of a service line (422).
     InvalidLine(&'static str),
 }
 
@@ -87,9 +79,6 @@ impl From<sqlx::Error> for ServiceGroupLinesError {
     }
 }
 
-/// The amounts of a line generated from a service group, under the rules and
-/// rounding of a line added by hand (`add_leistung`, QA 2026-10-31). The
-/// message says what is wrong.
 pub fn service_line_amounts(
     quantity: Decimal,
     unit_price: Decimal,
@@ -150,10 +139,6 @@ pub async fn generate_order_service_group_lines(
     }
 }
 
-/// Generates the lines of a service group. New or rewritten lines change the
-/// terms of the order: on an order the client signed they need
-/// `confirm_signature_reset`, which resets the order signatures
-/// (`routes/orders/client_terms.rs`).
 pub async fn generate_order_service_group_lines_checked(
     pool: &gmed_db::DbPool,
     group_id: Uuid,
@@ -198,7 +183,6 @@ pub async fn generate_order_service_group_lines_checked(
     let terms_before = client_terms::lock_before(&mut tx, group.order_id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
-    // Read under the row lock: a cancellation running now is seen.
     let order_status: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
         .bind(group.order_id)
         .fetch_one(&mut *tx)
@@ -304,9 +288,6 @@ pub async fn generate_order_service_group_lines_checked(
                 continue;
             }
 
-            // Only a still planned line takes the regenerated terms; a
-            // delivered, approved, invoiced or cancelled line keeps the terms
-            // it was delivered and billed on and counts as a skipped duplicate.
             let rewritten = sqlx::query(
                 r#"UPDATE order_leistungen
                    SET description = $2,

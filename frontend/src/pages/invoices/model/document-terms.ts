@@ -1,10 +1,3 @@
-/**
- * What staff note on a new or draft invoice for its issued document (owner
- * 2026-11-17): money that arrived before the invoice (day, amount, method;
- * Billing/CEO only) and the service period. The release records the payment
- * with its day and prints both. The server checks everything again.
- */
-
 import { normalizeMoneyInput, parseMoneyInput, roundCents, sameCents } from "@/lib/money";
 
 import { INVOICE_PAYMENT_METHODS } from "./payment-correction";
@@ -12,7 +5,6 @@ import { INVOICE_PAYMENT_METHODS } from "./payment-correction";
 export type ReceivedPaymentForm = {
   enabled: boolean;
   receivedOn: string;
-  /** Empty = what is left to pay at the release («К оплате», after advances). */
   amount: string;
   method: string;
 };
@@ -48,14 +40,12 @@ export function receivedPaymentFormFrom(payload: ReceivedPaymentPayload | null |
   };
 }
 
-/** «2.144,91»: the German money format the dialogs show. */
 export function formatMoneyInput(amount: number): string {
   return amount.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 export type ReceivedPaymentProblem = "missing_date" | "future_date" | "invalid_amount" | "invalid_method";
 
-/** The amount staff typed, else what is due («К оплате»). */
 export function receivedAmount(form: ReceivedPaymentForm, dueGross: number): number {
   if (form.amount.trim() === "") return roundCents(dueGross);
   return parseMoneyInput(form.amount);
@@ -69,7 +59,6 @@ export function receivedPaymentProblem(
   if (!form.enabled) return null;
   if (!form.receivedOn) return "missing_date";
   if (form.receivedOn > today) return "future_date";
-  // Left empty: the server takes what is due at the release.
   if (form.amount.trim() === "") return (INVOICE_PAYMENT_METHODS as readonly string[]).includes(form.method) ? null : "invalid_method";
   const amount = receivedAmount(form, dueGross);
   if (!Number.isFinite(amount) || amount <= 0 || !sameCents(amount, roundCents(amount))) return "invalid_amount";
@@ -77,10 +66,6 @@ export function receivedPaymentProblem(
   return null;
 }
 
-/**
- * A typed amount above what is due: the excess becomes the patient's credit
- * (the release asks to confirm it). 0 when nothing is typed or nothing exceeds.
- */
 export function receivedPaymentExcess(form: ReceivedPaymentForm, dueGross: number | null): number {
   if (!form.enabled || form.amount.trim() === "" || dueGross == null || !Number.isFinite(dueGross)) return 0;
   const amount = parseMoneyInput(form.amount);
@@ -88,7 +73,6 @@ export function receivedPaymentExcess(form: ReceivedPaymentForm, dueGross: numbe
   return Math.max(0, roundCents(amount - roundCents(dueGross)));
 }
 
-/** The body part; an empty amount is sent as null = what is due at the release (the server knows it). */
 export function receivedPaymentPayload(form: ReceivedPaymentForm): ReceivedPaymentPayload | null {
   if (!form.enabled) return null;
   return {
@@ -98,14 +82,12 @@ export function receivedPaymentPayload(form: ReceivedPaymentForm): ReceivedPayme
   };
 }
 
-/** Something is left to pay after the received money: a part payment. */
 export function receivedPaymentIsPartial(form: ReceivedPaymentForm, dueGross: number): boolean {
   if (!form.enabled) return false;
   const amount = receivedAmount(form, dueGross);
   return Number.isFinite(amount) && roundCents(amount) < roundCents(dueGross);
 }
 
-/** The service period is invalid when the end is missing or before the start. */
 export function servicePeriodProblem(form: ServicePeriodForm): "missing_end" | "end_before_start" | null {
   if (!form.from && !form.to) return null;
   if (!form.to) return "missing_end";
@@ -113,10 +95,6 @@ export function servicePeriodProblem(form: ServicePeriodForm): "missing_end" | "
   return null;
 }
 
-/**
- * The period to send: only one that differs from the default (the period
- * of the lines and the order); null = keep the default.
- */
 export function servicePeriodPayload(form: ServicePeriodForm, defaults: ServicePeriodForm): ServicePeriodPayload | null {
   if (!form.to || servicePeriodProblem(form)) return null;
   if (form.from === defaults.from && form.to === defaults.to) return null;
@@ -152,7 +130,6 @@ export function receivedPaymentProblemText(problem: ReceivedPaymentProblem, de: 
   }
 }
 
-/** Amber warning beside a typed amount above what is due (QA verify2 B-5). */
 export function receivedPaymentExcessText(due: string, excessText: string, de: boolean): string {
   return de
     ? `Mehr als der offene Betrag (${due}): ${excessText} werden Guthaben des Patienten.`
@@ -178,7 +155,6 @@ export function paymentMethodLabel(method: string, de: boolean): string {
   return label ? label[de ? 0 : 1] : method;
 }
 
-/** The period the dialog proposes: the order's planned one. */
 export function quotePeriodDefaults(
   quote: { order_period_from?: string | null; order_period_to?: string | null } | null | undefined,
 ): ServicePeriodForm {
@@ -187,12 +163,6 @@ export function quotePeriodDefaults(
 
 export type PeriodSuggestion = { kind: "programme" | "visits"; edge: "from" | "to"; date: string };
 
-/**
- * The pills under the empty period fields of «Новый счёт»: the programme set
- * on the order («Начало программы» / «Окончание»), and the first and last
- * visit when they are other days («Первый приём» / «Последний приём»). The
- * programme pills showed the visits before (QA 2026-11-19 S2).
- */
 export function periodSuggestions(
   quote: {
     order_programme_from?: string | null;
@@ -223,13 +193,6 @@ export function periodSuggestionLabel(suggestion: PeriodSuggestion, de: boolean)
 
 export type DocumentTermsBody = { payment_received?: ReceivedPaymentPayload; service_period?: ServicePeriodPayload };
 
-/**
- * What a new invoice sends beside its lines: the received payment and the
- * period staff entered. The fields start empty, so whatever they hold was
- * chosen by staff and is sent — also when it equals a suggestion: an interim
- * whose period was taken from the pills was stored without one and printed
- * the day of its lines (QA 2026-11-19 S2).
- */
 export function createDocumentTermsPayload(
   form: { receivedPayment: ReceivedPaymentForm; servicePeriod: ServicePeriodForm | null },
 ): DocumentTermsBody {

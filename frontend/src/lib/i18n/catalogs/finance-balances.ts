@@ -1,8 +1,3 @@
-/**
- * Texts of invoice corrections and patient balances: line-level credit notes
- * and their documents, overpayments and credit transfers, advances applied to
- * settlement invoices and termination settlement figures.
- */
 export interface FinanceBalancesTranslations {
   finance_credit_note_section_title: string;
   finance_credit_note_mode_lines: string;
@@ -25,11 +20,9 @@ export interface FinanceBalancesTranslations {
   finance_credit_note_error_line_exceeded: string;
   finance_credit_note_error_vat_rate_missing: string;
   finance_credit_note_error_vat_rate_exceeded: string;
-  /** The server's limit of a new credit note (QA D2-01). */
   finance_credit_note_limit: string;
   finance_credit_note_limit_applied_advance: string;
   finance_credit_note_error_limit_exceeded: string;
-  /** Invoices whose line snapshot carries no amounts take credits by amount (QA D-55). */
   finance_credit_note_empty: string;
   finance_credit_note_visible_in_portal: string;
   finance_credit_note_staff_only: string;
@@ -64,7 +57,6 @@ export interface FinanceBalancesTranslations {
   finance_credit_transfer_reversal_reason: string;
   finance_credit_transfer_reversed: string;
   finance_payment_overpayment_notice: string;
-  /** Counterparty invoices (clinic, doctor, contact): no patient behind the credit (QA T5-07). */
   finance_credit_balance_amount_recipient: string;
   finance_credit_transfer_no_targets_recipient: string;
   finance_credit_transfer_error_exceeds_credit_recipient: string;
@@ -82,15 +74,12 @@ export interface FinanceBalancesTranslations {
   finance_settlement_in_drafts: string;
   finance_settlement_billable_now: string;
   finance_settlement_unmatched_lines: string;
-  /** Quote notes: printed on the cost estimate and copied into its invoices. */
   finance_quote_printed_notes: string;
-  /** Staff-only note of a quote or an invoice: never printed or shown to the patient/payer. */
   finance_internal_note: string;
   finance_internal_note_save: string;
   finance_internal_note_saved: string;
   finance_internal_note_too_long: string;
   finance_internal_note_empty: string;
-  /** Invoice money columns (list and patient card, QA D-33). */
   finance_invoice_settled_column: string;
   finance_invoice_prepayment_part: string;
   finance_invoice_overpaid: string;

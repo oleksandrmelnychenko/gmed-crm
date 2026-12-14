@@ -102,7 +102,6 @@ type AppointmentFollowUpVisitSectionProps = {
   staff: StaffOption[];
   interpreters: InterpreterOption[];
   defaultReminderUserId: string;
-  /** Active assignees of the patient: the reminder goes to someone who can work on the new visit. */
   patientAssigneeIds: ReadonlySet<string>;
   currentUserId?: string;
   currentUserRole?: string;
@@ -199,8 +198,6 @@ function useAppointmentFollowUpVisitSectionContent({
     }),
   );
   const { form, doctors, conflicts, error, busy } = sectionState;
-  // Mirrors the server: the reminder recipient must be able to work on the
-  // new visit (an interpreter only when booked on it).
   const reminderRecipients = staff.filter((member) =>
     canRemindAboutAppointment(
       member,

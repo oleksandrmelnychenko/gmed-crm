@@ -48,8 +48,6 @@ describe("imported agency templates", () => {
     expect(documentTemplateSupportsAppointmentContext(IMPORTED_ID)).toBe(true);
   });
 
-  // The server fills the template text: a text typed for another template
-  // earlier in the dialog must never replace it.
   it("never send free text, title or notes fields of the dialog", () => {
     expect(isDesignedAgencyDocumentTemplate(IMPORTED_ID)).toBe(true);
     const payload = buildGenerateDocumentPayload({

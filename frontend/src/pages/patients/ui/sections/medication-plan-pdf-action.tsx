@@ -55,7 +55,6 @@ export function MedicationPlanPdfAction({ patientId, lang, disabled = false, cla
         });
       }).catch(() => {
         if (active && request === latestRequest) {
-          // A failed availability check must not permanently block a PDF retry.
           setAvailability({ patientId, version, status: "unknown" });
         }
       });

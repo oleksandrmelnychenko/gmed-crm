@@ -24,15 +24,12 @@ pub fn public_router() -> Router<AppState> {
         .route("/e2e/jobs/run", post(run_job))
 }
 
-/// The gate of every route here: 404 unless `ENABLE_E2E_SUPPORT` is set and
-/// `E2E_SUPPORT_SECRET` is configured, 401 unless `x-e2e-secret` matches it.
 #[allow(clippy::result_large_err)]
 fn check_e2e_access(headers: &HeaderMap) -> Result<(), axum::response::Response> {
     if !e2e_support_enabled() {
         return Err(err(StatusCode::NOT_FOUND, "Not found"));
     }
 
-    // An empty secret is no secret: a request without the header would match.
     let Some(secret) = std::env::var("E2E_SUPPORT_SECRET")
         .ok()
         .filter(|secret| !secret.trim().is_empty())
@@ -51,11 +48,6 @@ fn check_e2e_access(headers: &HeaderMap) -> Result<(), axum::response::Response>
     Ok(())
 }
 
-/// `POST /e2e/jobs/run {"job": "lead_retention" | "coming_of_age"}`: runs a
-/// background job now, as its scheduler would, for live tests of the
-/// signals it sends (owner request 2026-10-26). Same gate as the bootstrap:
-/// never reachable without `ENABLE_E2E_SUPPORT` and the secret. The body is
-/// read only after the gate, so a disabled server answers 404 to anything.
 async fn run_job(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -139,7 +131,6 @@ async fn bootstrap_scenario(
     }
 }
 
-/// Compares the provided secret in constant time without leaking length or mismatch position.
 fn secret_matches(provided: &str, expected: &str) -> bool {
     use sha2::{Digest, Sha256};
     use subtle::ConstantTimeEq;
@@ -702,8 +693,6 @@ async fn create_portal_subscription(
     order_id: Uuid,
     tag: &str,
 ) -> Result<(), String> {
-    // Paid-module smoke scenarios need the same order-backed entitlement as
-    // real patients. A patient assignment alone only grants basic access.
     sqlx::query(
         r#"WITH package AS (
                INSERT INTO service_packages (package_key, name)
@@ -755,8 +744,6 @@ async fn create_agency_service_catalog_item(
     )
     .bind(service_key)
     .bind(service_name)
-    // The description is printed in Einzelauftrag § I as the public scope of
-    // the service: keep it client-facing, never an internal note.
     .bind(format!(
         "{service_name}: Organisation und Begleitung der medizinischen Leistung durch GMED."
     ))
@@ -856,8 +843,6 @@ async fn create_appointment(
 ) -> Result<SeededAppointment, String> {
     let id = Uuid::new_v4();
     let title = format!("Clinic follow-up {tag}");
-    // Today in the business timezone: live staff specs complete this
-    // appointment, and completion only opens on the appointment date.
     let date = Utc::now()
         .with_timezone(&chrono_tz::Europe::Berlin)
         .date_naive()
@@ -1073,8 +1058,6 @@ async fn create_lead(
     let first_name = label.to_string();
     let last_name = format!("Lead {}", &tag[tag.len().saturating_sub(6)..]);
     let email = format!("{}.{}@example.com", label.to_lowercase(), tag);
-    // Every seeded lead needs its own number: lead edits reject a phone that
-    // already belongs to another person.
     let phone = synthetic_lead_phone(id);
 
     sqlx::query(
@@ -1125,7 +1108,6 @@ async fn create_lead(
     })
 }
 
-/// Synthetic medical work type chosen for the seeded VKS; readiness only checks the choice.
 const E2E_LEAD_WORK_TYPE_ID: &str = "7a3c9e21-5b64-4f0d-9c2e-1d8b6a4f3e70";
 
 async fn seed_complete_lead_onboarding(
@@ -1165,8 +1147,6 @@ async fn seed_complete_lead_onboarding(
     .await
     .map_err(|error| format!("prepare lead onboarding fixture: {error}"))?;
 
-    // Match POST /cases {lead_id}: a lead-bound case also records the lead as
-    // its provenance (source_lead_id), which the wizard's prospect step reuses.
     sqlx::query(
         r#"INSERT INTO cases (
                 case_id, lead_id, source_lead_id, manager_id, status, hauptanfragegrund,
@@ -1221,8 +1201,6 @@ async fn seed_complete_lead_onboarding(
         .await
         .map_err(|error| format!("insert lead compliance fixture: {error}"))?;
     }
-    // A new patient's first onboarding needs the signed patient form (owner
-    // decision 2026-10-23).
     let self_disclosure_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -1290,8 +1268,6 @@ async fn seed_complete_lead_onboarding(
     .await
     .map_err(|error| format!("insert lead order service fixture: {error}"))?;
 
-    // Conversion readiness compares the accepted quote's line items with the
-    // order services, so the quote carries the same single line.
     let quote_line_items = serde_json::json!([{
         "source_order_leistung_id": service_id,
         "description": "Initial cardiology coordination",
@@ -1340,7 +1316,6 @@ async fn seed_complete_lead_onboarding(
         )
         .await
         .map_err(|error| format!("write lead commercial document fixture: {error}"))?;
-        // A VKS records the medical work types it lists; lead readiness requires it.
         let generated_bindings = (template_id == "cost_estimate").then(
             || serde_json::json!({ "_cost_estimate_work_type_ids": [E2E_LEAD_WORK_TYPE_ID] }),
         );
@@ -1417,8 +1392,6 @@ async fn create_feedback(
     Ok(SeededFeedback { id, comments })
 }
 
-/// A synthetic Berlin number derived from the lead id (eight digits after the
-/// area code), so repeated bootstraps do not seed the same phone twice.
 fn synthetic_lead_phone(lead_id: Uuid) -> String {
     format!("+49 30 {:08}", lead_id.as_u128() % 100_000_000)
 }

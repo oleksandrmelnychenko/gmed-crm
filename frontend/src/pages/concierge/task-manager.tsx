@@ -346,7 +346,6 @@ function TaskCard({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
         <button type="button" title={conciergeTaskCode(task)} onClick={() => onOpen(task)}><Badge variant="outline" className="rounded-full font-mono text-[10px] text-muted-foreground">{conciergeTaskCode(task)}</Badge></button>
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {/* No write control the server would refuse (`can_manage`). */}
         {!canModify ? null : archived ? (
           <Button type="button" size="sm" variant="ghost" className="rounded-md px-2 text-xs" disabled={!canModify || archiving} title={canModify ? labels.restore : labels.noPermission} onClick={() => onRestore(task)}><ArchiveRestore /><span className={cn(!compact && "sr-only")}>{labels.restore}</span></Button>
         ) : terminal ? (
@@ -419,8 +418,6 @@ function TaskCard({
               ))}
             </div>
           </div>
-          {/* The deactivated-account note wraps below the name on a phone
-              instead of running out of the card (QA T8-01). */}
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <UsersRound className="size-3.5 shrink-0" />
             <Badge
@@ -436,9 +433,6 @@ function TaskCard({
                 className="h-auto min-w-0 max-w-full whitespace-normal break-words rounded-full border-red-200 bg-red-50 text-left text-[10px] font-medium text-red-700"
                 data-testid="task-assignee-deactivated"
               >
-                {/* Pass `lang`: the React Compiler caches a call without
-                    reactive inputs, so a bare uiText(key) kept the language
-                    of the first render (QA 2026-10-11). */}
                 {uiText("tasks_assignee_deactivated", lang)}
               </Badge>
             ) : null}
@@ -557,11 +551,7 @@ export function ConciergeTaskManager({
     () => new Set(),
   );
   const [clock, setClock] = useState(() => Date.now());
-  // Phone width: the team list (dozens of people) stays folded so the tasks
-  // come first (QA 2026-10-11). From `md` up it is always shown.
   const [teamExpanded, setTeamExpanded] = useState(false);
-  // People without any active task are folded behind one count, so the board
-  // is not pushed below ~90 empty names (QA 2026-11-12 system-D F8).
   const [idleTeamShown, setIdleTeamShown] = useState(false);
   const [filters, setFilters] = useState<ConciergeTaskFilters>(() => ({
     query: "",
@@ -623,7 +613,6 @@ export function ConciergeTaskManager({
   const calendarWeeks = useMemo(() => taskCalendarWeeks(days), [days]);
   const calendarLocale = lang === "de" ? "de-DE" : "ru-RU";
   const weekdayLabels = useMemo(() => {
-    // 5 Jan 2026 is a Monday; noon UTC is the same day in Berlin.
     return Array.from({ length: 7 }, (_, index) => appDateTimeFormat(calendarLocale, { weekday: "short" }).format(new Date(Date.UTC(2026, 0, 5 + index, 12))));
   }, [calendarLocale]);
   const visibleStatuses = filters.archive === "archived"

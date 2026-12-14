@@ -1,17 +1,3 @@
-//! Renders every document GMED generates for a lead, for realistic synthetic
-//! leads, and writes the PDFs to `$GMED_LEAD_DOCS_DIR/<scenario>/` so a person
-//! can look at each page (owner request 2026-10-24: "перевір всі документи на
-//! лідах"). Without that variable the test does nothing: CI never writes
-//! files. Every step goes through the HTTP API the way the cabinet, the payer
-//! link and the staff wizard call it; refusals of a generation are written to
-//! `_results.txt` of the scenario instead of failing the run, only a server
-//! error (5xx) fails it. Synthetic data only.
-//!
-//! ```text
-//! GMED_LEAD_DOCS_DIR=$HOME/lead-docs cargo test -p gmed-server \
-//!     --test lead_documents_render_api -- --nocapture
-//! ```
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -105,7 +91,6 @@ struct Scn {
     work_types: Vec<String>,
 }
 
-/// The findings of one scenario: what each step and generation answered.
 struct Notes {
     dir: PathBuf,
     text: String,
@@ -164,7 +149,6 @@ impl Scn {
         });
         let app = gmed_server::build_app_for_role_contract_tests(state);
         std::fs::create_dir_all(&out).unwrap();
-        // Two work types of the catalog for the preliminary cost calculation.
         let code = format!("render_{}", Uuid::new_v4().simple());
         let specialization: Uuid = sqlx::query_scalar(
             r#"INSERT INTO medical_specializations (code, name_en, name_de, name_ru)
@@ -284,15 +268,12 @@ impl Scn {
             .await
     }
 
-    /// A step the scenario needs: anything but 2xx fails the run.
     async fn ok(&self, method: &str, path: &str, auth: &str, body: Option<Value>) -> Value {
         let (status, value) = self.call(method, path, auth, body).await;
         assert!(status.is_success(), "{method} {path}: {status} {value}");
         value
     }
 
-    /// A step whose refusal is a finding: written to the notes, never fatal
-    /// unless the server fails (5xx).
     async fn soft(
         &self,
         notes: &mut Notes,
@@ -406,7 +387,6 @@ impl Scn {
             .expect("a code e-mail")
     }
 
-    /// Staff send the payer's link; the payer verifies; (token, session).
     async fn payer_opens_link(&self, lead: Uuid) -> (String, String) {
         self.ok(
             "POST",
@@ -448,7 +428,6 @@ impl Scn {
         (token, session)
     }
 
-    /// The payer answers, uploads the identity document and sends.
     async fn payer_answers(&self, notes: &mut Notes, lead: Uuid, answers: Value) {
         let (token, session) = self.payer_opens_link(lead).await;
         let headers = [
@@ -511,7 +490,6 @@ impl Scn {
         .await;
     }
 
-    /// The consent form's choices and the trusted persons of the cabinet.
     async fn consent_choices(&self, notes: &mut Notes, lead: Uuid, auth: &str) {
         self.soft(
             notes,
@@ -547,8 +525,6 @@ impl Scn {
         .await;
     }
 
-    /// The framework contract, the order with two services and its accepted
-    /// quote, as the wizard's commercial step leaves them; the order.
     async fn commercial(&self, lead: Uuid) -> (Uuid, String) {
         let pool = self.pool();
         let tag = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
@@ -574,7 +550,6 @@ impl Scn {
         .fetch_one(pool)
         .await
         .unwrap();
-        // Some steps (the payer's answers) may already have opened the order.
         let (order, number): (Uuid, String) = sqlx::query_as(
             r#"INSERT INTO orders (order_number, contract_id, source_lead_id, needs_description,
                                    prepayment_required, prepayment_amount, total_estimated, created_by)
@@ -606,7 +581,6 @@ impl Scn {
             .await
             .unwrap();
         }
-        // The quote of the order's services, as the wizard creates it.
         self.ok(
             "POST",
             &format!("/orders/{order}/quotes"),
@@ -617,7 +591,6 @@ impl Scn {
         (order, number)
     }
 
-    /// Generates one document and writes its PDF; the document id.
     async fn render(
         &self,
         notes: &mut Notes,
@@ -676,7 +649,6 @@ impl Scn {
         std::fs::write(&path, &bytes).unwrap();
     }
 
-    /// Every lead template; `gwg` the subjects of the identification sheet.
     async fn render_all(
         &self,
         notes: &mut Notes,
@@ -688,8 +660,6 @@ impl Scn {
     ) {
         let order_id = order.as_ref().map(|(id, _)| *id);
         let order_number = order.as_ref().map(|(_, number)| number.clone());
-        // The wizard sends the lead's own city as `party_city`; without it the
-        // server reads the lead's address itself.
         let base = json!({ "order_number": order_number });
         for (name, subject) in gwg {
             let mut bindings = base.clone();
@@ -805,7 +775,6 @@ impl Scn {
             )
             .await;
         }
-        // The payer's signature package, the way staff prepare it.
         let (status, prepared) = self
             .soft(
                 notes,
@@ -836,8 +805,6 @@ impl Scn {
         }
     }
 }
-
-// ---------------------------------------------------------------- fixtures
 
 fn long_address() -> Value {
     json!({
@@ -882,7 +849,6 @@ fn bank(holder: &str) -> Value {
             "via_third_party": false })
 }
 
-/// An adult lead with its own login; (lead, bearer).
 async fn adult_lead(app: &Scn, first: &str, last: &str, birth: &str) -> (Uuid, String) {
     let created = app
         .ok(
@@ -902,8 +868,6 @@ async fn adult_lead(app: &Scn, first: &str, last: &str, birth: &str) -> (Uuid, S
     (lead, bearer(user, "patient"))
 }
 
-/// The adult cabinet up to the payer: personal data, identification, the
-/// identity document, consents and the consent form's choices.
 async fn adult_cabinet(
     app: &Scn,
     notes: &mut Notes,
@@ -991,7 +955,6 @@ async fn mark_sent(app: &Scn, lead: Uuid) {
     .unwrap();
 }
 
-/// The client's Kostenvoranschlag the payer's copy is made from.
 async fn client_estimate_consent(app: &Scn, notes: &mut Notes, lead: Uuid, auth: &str) {
     app.soft(
         notes,
@@ -1002,8 +965,6 @@ async fn client_estimate_consent(app: &Scn, notes: &mut Notes, lead: Uuid, auth:
     )
     .await;
 }
-
-// ---------------------------------------------------------------- scenarios
 
 #[tokio::test]
 async fn render_lead_documents_for_review() {
@@ -1103,7 +1064,6 @@ async fn scenario_b_third_party_person_payer(app: &Scn) {
         .await;
     app.identity_data(lead, None, "FB7654321").await;
     let order = app.commercial(lead).await;
-    // The client's estimate first: the payer's copy is made from it.
     app.render(
         &mut notes,
         "order_cost_estimate_client",
@@ -1232,7 +1192,6 @@ async fn scenario_c_organisation_payer(app: &Scn) {
     notes.save();
 }
 
-/// A minor lead with the trusted contacts staff named.
 async fn minor_lead(app: &Scn, first: &str, last: &str, birth: &str, contacts: Value) -> Uuid {
     let created = app
         .ok(
@@ -1337,7 +1296,6 @@ async fn scenario_d_joint_custody_enhanced(app: &Scn) {
     )
     .await;
     app.consent_choices(&mut notes, lead, &anna).await;
-    // The father's block R; the mother's own PEP answer is "yes".
     app.soft(
         &mut notes,
         "POST",
@@ -1361,7 +1319,6 @@ async fn scenario_d_joint_custody_enhanced(app: &Scn) {
             "sanctions_links": false })),
     )
     .await;
-    // The follow-up blocks the enhanced check asks before sending.
     app.soft(
         &mut notes,
         "POST",
@@ -1378,8 +1335,6 @@ async fn scenario_d_joint_custody_enhanced(app: &Scn) {
         Some(json!({ "residence_since": "2015", "stay_reason": "family" })),
     )
     .await;
-    // Block L, as the cabinet sends it: the answer of the payer section
-    // (`acts_on_own_account` with the payer), not a statement.
     app.soft(
         &mut notes,
         "POST",
@@ -1406,7 +1361,6 @@ async fn scenario_d_joint_custody_enhanced(app: &Scn) {
         Some(json!({ "declared_correct": true })),
     )
     .await;
-    // The father answers the payer questions with the source of funds.
     let ben = app.guardian_access(lead, father).await;
     let section = format!("{base}/payer-questionnaire");
     app.soft(
@@ -1452,8 +1406,6 @@ async fn scenario_d_joint_custody_enhanced(app: &Scn) {
         Some(json!({ "declared_correct": true })),
     )
     .await;
-    // The father completed his own data after the mother sent: she sends
-    // the changed request again, as the cabinet asks.
     app.submit(&mut notes, lead, &anna).await;
     app.identity_data(lead, Some(mother), "C01X00T47").await;
     app.identity_data(lead, Some(father), "C02X00T48").await;

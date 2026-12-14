@@ -78,7 +78,6 @@ describe("FloatingDocumentViewer viewport helpers", () => {
   it("re-clamps floating position on tablet/browser orientation and resize changes", () => {
     const panel = { width: 672, headerHeight: 52 };
 
-    // Dragged near right edge in landscape (1024x768), then rotated to portrait (768x1024).
     const landscapePos = clampFloatingPosition({ x: 344, y: 200 }, panel, { width: 1024, height: 768 });
     expect(landscapePos.x).toBe(344);
 
@@ -86,7 +85,6 @@ describe("FloatingDocumentViewer viewport helpers", () => {
     expect(afterPortraitRotate.x).toBe(768 - 672 - FLOATING_VIEWPORT_MARGIN);
     expect(afterPortraitRotate.x + panel.width).toBeLessThanOrEqual(768 - FLOATING_VIEWPORT_MARGIN);
 
-    // Dragged near bottom in portrait (768x1024), then rotated to landscape (1024x768).
     const portraitLowPos = clampFloatingPosition({ x: 40, y: 940 }, panel, { width: 768, height: 1024 });
     expect(portraitLowPos.y).toBe(940);
 
@@ -137,7 +135,6 @@ describe("FloatingDocumentViewerPanel markup", () => {
     expect(html).toContain("cursor-move");
     expect(html).toContain("overscroll-contain [-webkit-overflow-scrolling:touch]");
 
-    // Prev, Next, and Close buttons all expose 40px / 44px touch targets with desktop fine-pointer compaction.
     const touchButtonMatches = html.match(
       /min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0/g,
     );

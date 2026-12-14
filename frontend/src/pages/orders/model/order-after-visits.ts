@@ -1,6 +1,5 @@
 import type { OrderPipelineAppointment } from "./order-pipeline";
 
-/** A document of the order as `GET /documents?order_id=` returns it (the fields used here). */
 export type AfterVisitDocument = {
   id: string;
   appointment_id: string | null;
@@ -9,18 +8,14 @@ export type AfterVisitDocument = {
   is_medical: boolean;
   status: string;
   created_at: string;
-  /** "outgoing" for GMED's own papers (contracts, the plan PDF). */
   document_direction?: string | null;
-  /** "template:<id>" for a document GMED generated. */
   ursprung?: string | null;
 };
 
-/** A paper GMED made itself (plan PDF, contract), not one that came back from a visit. */
 function isGmedOwnPaper(document: AfterVisitDocument) {
   return document.document_direction === "outgoing" || (document.ursprung ?? "").startsWith("template:");
 }
 
-/** A clinic invoice of the order with the visits it covers (`GET /orders/{id}/visit-invoices`). */
 export type VisitInvoice = {
   id: string;
   external_invoice_number: string;
@@ -39,11 +34,6 @@ export type InterpreterState =
   | { kind: "unassigned" }
   | { kind: "not_needed" };
 
-/**
- * Visits the patient has been to, or should have been to: «после приёмов»
- * starts on the visit day (Europe/Berlin date key), a cancelled visit has
- * nothing to collect.
- */
 export function visitsToCollect(
   appointments: readonly OrderPipelineAppointment[],
   today: string,
@@ -56,10 +46,6 @@ export function visitsToCollect(
     );
 }
 
-/**
- * The interpreter side of a visit. A visit without its own mark follows the
- * order's planning («Переводчик требуется»), as on the server.
- */
 export function interpreterState(
   appointment: OrderPipelineAppointment,
   orderRequiresInterpreter = false,
@@ -76,7 +62,6 @@ export function interpreterState(
   return needed ? { kind: "unassigned" } : { kind: "not_needed" };
 }
 
-/** The doctor's next visit in the order: same doctor, or the same provider when no doctor is named. */
 export function nextVisitAfter(
   appointment: OrderPipelineAppointment,
   appointments: readonly OrderPipelineAppointment[],
@@ -99,11 +84,6 @@ export function nextVisitAfter(
   );
 }
 
-/**
- * What a visit still misses. The doctor's papers always count; the
- * interpreter's report counts when an interpreter was booked or needed.
- * A clinic invoice is optional (owner 2026-11-13) and never missing.
- */
 export function missingAfterVisit(
   documents: readonly AfterVisitDocument[],
   interpreter: InterpreterState,
@@ -115,10 +95,6 @@ export function missingAfterVisit(
   return missing;
 }
 
-/**
- * Medical papers that came into the order and are not sorted under a visit
- * yet; archived ones and GMED's own papers (the plan PDF) stay out.
- */
 export function unsortedDocuments(documents: readonly AfterVisitDocument[]) {
   return documents.filter(
     (document) =>
@@ -145,23 +121,15 @@ export function invoicesOf(invoices: readonly VisitInvoice[], appointmentId: str
   );
 }
 
-/** Clinic invoices left with the order alone; a cancelled one needs no sorting. */
 export function unsortedInvoices(invoices: readonly VisitInvoice[]) {
   return invoices.filter((invoice) => invoice.appointment_ids.length === 0 && invoice.status !== "cancelled");
 }
 
-/** «2,5 ч» / «2,5 Std.» with the German decimal comma. */
 export function hoursLabel(hours: number, lang: string) {
   const value = hours.toLocaleString("de-DE", { maximumFractionDigits: 2 });
   return lang === "de" ? `${value} Std.` : `${value} ч`;
 }
 
-/**
- * The tile «Отчёты переводчика» of the execution section. «Не требуется»
- * only when no visit of the order had or needs an interpreter: a visit with a
- * booked interpreter waits for the report, as its card says, even when the
- * order's planning does not require an interpreter (QA T2-18).
- */
 export function interpreterReportsTile(flow: {
   interpreter_required: boolean;
   interpreter_completed: number;

@@ -20,7 +20,6 @@ import {
   toCents,
 } from "./money";
 
-// Owner 2026-11-11: German money format in every money field.
 describe("money fields: German format everywhere", () => {
   it("reads German thousands dots with comma decimals", () => {
     expect(parseMoneyInput("1.234,56")).toBe(1234.56);
@@ -103,7 +102,6 @@ describe("commercial money rounding", () => {
   });
 
   it("ignores binary floating point noise at a decimal tie", () => {
-    // 1.005 and 2.675 are stored as 1.00499… and 2.67499….
     expect(roundCents(1.005)).toBe(1.01);
     expect(roundCents(2.675)).toBe(2.68);
     expect(roundCents(-1.005)).toBe(-1.01);
@@ -143,10 +141,8 @@ describe("commercial money rounding", () => {
     expect(first).toEqual({ net: 22.22, vat: 4.22, gross: 26.44 });
     const last = moneyLinePartAmounts({ quantity: 2, unitPriceNet: 33.33, vatRatePercent: 19, discountPercent: 33.33,
       lineQuantity: 3, billedQuantity: 1, lineNet: line.net, lineGross: line.gross, billedNet: first.net, billedGross: first.gross });
-    // The nets add up to the line; each part's VAT is its own (QA 2026-11-19).
     expect(roundCents(first.net + last.net)).toBe(line.net);
     expect(last).toEqual({ net: 44.44, vat: 8.44, gross: 52.88 });
-    // 6 h × 95,00 at 10 %: the second 3 h are 256,50 + 48,74, not the rest 48,73.
     const hours = moneyLineAmounts(6, 95, 19, 10);
     const interim = moneyLineAmounts(3, 95, 19, 10);
     expect(moneyLinePartAmounts({ quantity: 3, unitPriceNet: 95, vatRatePercent: 19, discountPercent: 10,
@@ -174,7 +170,6 @@ describe("commercial money rounding", () => {
   });
 });
 
-// The owner money format: "1.234,56 €" in every UI language; U+00A0 before the sign.
 describe("money labels", () => {
   it("writes euros with the euro sign and keeps another currency code", () => {
     expect(formatMoneyLabel(1234.5)).toBe("1.234,50\u00a0€");

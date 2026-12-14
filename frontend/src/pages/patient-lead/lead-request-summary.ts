@@ -58,14 +58,12 @@ import {
   type LeadRequestText,
 } from "./lead-request-text";
 
-/** A representative's PEP and sanctions answers, as the cabinet asks them. */
 const REPRESENTATIVE_PEP_FIELDS = [
   "pep_self", "pep_related", "sanctions_links",
   "pep_office", "pep_country", "pep_period", "pep_relationship", "pep_wealth_origin",
   "sanctions_link_name", "sanctions_link_kind", "sanctions_link_since_extent",
 ] as const satisfies readonly RepresentativeCountryField[];
 
-/** One statement in the summary; a row without a label is an entry of a list (a file). */
 export type SummaryRow = { label: string; value: string };
 
 export type SummaryGroupId =
@@ -86,53 +84,31 @@ export type SummaryGroupId =
   | "disclosure"
   | "consent_form";
 
-/** A person inside a group: a representative with the own statements and files. */
 export type SummaryPart = { id: string; title: string; rows: SummaryRow[] };
 
 export type SummaryGroup = {
   id: SummaryGroupId;
   title: string;
   rows: SummaryRow[];
-  /** What the group says while nothing was entered. */
   empty: string;
-  /** The persons of the group, below its own rows. */
   parts?: SummaryPart[];
-  /** A remark below the rows, e.g. that the payer answered and only GMED changes it. */
   note?: string;
 };
 
 type Entry = [string, string | null | undefined];
 
-/** Only what was entered, trimmed. */
 function enteredRows(rows: Entry[]): SummaryRow[] {
   return rows.flatMap(([label, value]) => (value?.trim() ? [{ label, value: value.trim() }] : []));
 }
 
-/**
- * The consent that GMED sends the payer the cost estimate (phase 3b, 11.7),
- * as a row of "who pays": listed once given, like the consent to contact the
- * payer; while it is missing the list of what is still needed names it.
- */
 function costEstimateConsentRow(givenAt: string | null | undefined, text: LeadRequestText): Entry {
   return [text.payerCostEstimateConsentShort, givenAt ? text.consentGivenAt(formatPortalTimestamp(givenAt)) : ""];
 }
 
-/**
- * The payer answered on the own link (`answered_by_payer`): the lead cabinet
- * no longer changes "who pays" — only GMED does — and the server sends only
- * what the lead named. `false` for an older server, which does not say so.
- */
 export function payerAnsweredByPayer(request: Pick<LeadRequest, "payer">): boolean {
   return request.payer?.answered_by_payer === true;
 }
 
-/**
- * "Who pays" read-only, after the payer answered: what the lead named (the
- * answer, what the payer is, the name, the relationship, the consents to
- * contact the payer and to send it the cost estimate) and the own economic
- * interest. The lead cabinet shows
- * these rows in the block and in the summary of step "send".
- */
 export function answeredPayerRows(request: LeadRequest, text: LeadRequestText): SummaryRow[] {
   const guardian = request.access_kind === "guardian";
   const payer = request.payer;
@@ -170,13 +146,6 @@ function custodyOf(request: Pick<LeadRequest, "minor" | "representation">) {
   return request.minor ? (request.representation?.custody ?? "joint") : null;
 }
 
-/**
- * "Who pays" when a parent or legal representative pays (owner decision
- * 2026-10-19): the contracting representative, never a third party. The
- * summary names that person — "I (as a parent) – name" for the own login,
- * else the representative's heading with the name — instead of reading the
- * answer as "a private person". `null` for any other payer.
- */
 function representativePayerLabel(
   request: Pick<LeadRequest, "payer" | "payer_self_template" | "representation" | "minor">,
   text: LeadRequestText,
@@ -188,7 +157,6 @@ function representativePayerLabel(
   const name = [payer.first_name, payer.last_name].map((part) => part?.trim()).filter(Boolean).join(" ")
     || [person?.first_name, person?.last_name].map((part) => part?.trim()).filter(Boolean).join(" ");
   const mine = person ? person.mine : payerAnswer(payer, request.payer_self_template ?? null) === "guardian";
-  // A Vormund is no parent (QA 2026-11-01).
   const label = mine
     ? actsAsVormund(request) ? text.recipient.selfVormund : text.recipient.payerOptions.guardian
     : person?.slot
@@ -197,13 +165,7 @@ function representativePayerLabel(
   return name ? `${label} – ${name}` : label;
 }
 
-/**
- * What "send to the manager" sends, grouped like the form (step "send"). Only
- * what was entered is listed: what is still needed is the list of missing
- * fields. Groups an older server does not know are left out.
- */
 export function requestSummary(request: LeadRequest, text: LeadRequestText, lang: string): SummaryGroup[] {
-  // Staff on a minor's form read the summary as the parents do (owner 2026-10-30).
   const guardian = actsAsGuardian(request);
   const data = request.personal_data;
   const identification = request.identification;
@@ -225,8 +187,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
   };
   const fileNames = (documents: readonly { file_name: string | null }[] | null | undefined) =>
     (documents ?? []).map((document) => document.file_name ?? "—").join(", ");
-  // The data of an identity document typed next to its copy (owner 2026-11-10) are statements
-  // like any other: the review and "what we received" show them (QA 2026-11-10, finding 7).
   const idDocumentRows = (source: {
     id_document_type?: string | null;
     id_document_number?: string | null;
@@ -273,8 +233,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     ],
   ]);
 
-  // Who acts for the lead: the answers of an adult or the custody of a minor,
-  // then each person the form asks for, with the files (step 1, like the form).
   const representation = request.representation;
   if (representation) {
     const custody = custodyOf(request);
@@ -305,7 +263,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
             ),
             [representativeUploadLabel(text, slot, "identity"), fileNames(person.identity_documents)],
             ...idDocumentRows(person),
-            // The person's PEP and sanctions answers are part of the request (QA 2026-11-13, D-16).
             ...REPRESENTATIVE_PEP_FIELDS.map((field): [string, string | null | undefined] => {
               const value = person.country_questions?.[field];
               return [
@@ -315,7 +272,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
                     : field === "pep_country" ? country(value) : value,
               ];
             }),
-            // A proof is listed where the form asks for one.
             [
               proof ? text.representativeAuthority[proof.proof] : "",
               proof ? fileNames(person.authority_documents) : "",
@@ -329,11 +285,9 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
       title: request.minor ? text.sectionLegalRepresentatives : text.sectionRepresentation,
       rows: entered(
         custody
-          // Only an answer given: until then the server lists the custody as missing.
           ? [[text.custodyQuestion, representation.custody_stated ? text.custodyOptions[custody] : null]]
           : [
               [text.hasRepresentativeQuestion, yesNo(representation.has_representative)],
-              // Asked only after its "yes" (owner 2026-10-11).
               [text.underGuardianshipQuestion, yesNo(representation.under_guardianship)],
             ],
       ),
@@ -342,7 +296,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     });
   }
 
-  // The identity document, the step after the person: the copies, and the data typed next to them.
   if (identification) {
     group("identity", childSectionTitle(text, "identity", request.minor), [
       [request.minor ? text.childIdentityFiles : text.identityFiles, fileNames(request.identity_documents)],
@@ -362,8 +315,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
       : []),
   ]);
 
-  // Step 3 (owner spec 2026-10-11): who receives the invoice and whether that
-  // recipient pays, before who pays; the data of a recipient who pays are the payer's.
   const flowKnown = knowsRecipient(request);
   if (request.billing && flowKnown) {
     const billing = request.billing;
@@ -385,7 +336,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     group("billing", text.recipient.section, [
       [
         text.recipient.question,
-        // "One of the parents" when the other parent receives the invoice; that parent's name follows.
         billing.invoice_recipient ? recipientOptions(text, request, Boolean(invoiceParent && !invoiceParent.mine))[billing.invoice_recipient] : "",
       ],
       [text.recipient.typeQuestion, third && recipient?.type ? text.recipient.typeOptions[recipient.type] : ""],
@@ -407,7 +357,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
   }
 
   if (payer && payerAnsweredByPayer(request)) {
-    // The payer answered: the same read-only rows as the block, and why they are read-only.
     groups.push({
       id: "payer",
       title: text.sectionPayer,
@@ -417,11 +366,9 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     });
   } else if (payer !== undefined) {
     const thirdParty = payer?.payer_kind === "third_party" ? payer : null;
-    // A parent's own answer "I pay" is stored as a third party; it is shown as it was given.
     const answer = payerAnswer(payer, guardian ? request.payer_self_template : null);
     const payerLabel = (field: PayerField) => payerFieldLabel(text, field, guardian, thirdParty?.payer_type);
     const thirdPartyRows = (party: NonNullable<typeof thirdParty>): Array<[string, string | null | undefined]> => {
-      // A company, organisation or insurer has a name; a person has an identity.
       const named: Array<[string, string | null | undefined]> = organisationPayerType(party.payer_type)
         ? [
             [payerLabel("payer_organisation_name"), party.organisation_name],
@@ -435,19 +382,16 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
             [payerLabel("payer_date_of_birth"), formatAppDate(party.date_of_birth)],
             [payerLabel("payer_citizenships"), countries(party.citizenships)],
           ];
-      // In words for "other" and for a text stored before the list existed.
       const kind = option(text.payerRelationshipOptions, party.relationship_kind);
       const relationship =
         party.relationship_kind && party.relationship_kind !== "other" ? kind : party.relationship?.trim() || kind;
       const organisation = Boolean(organisationPayerType(party.payer_type));
       return [
-        // An older server does not know the type; it is then not shown. Step 3 names it in the first answer.
         [
           payerLabel("payer_type"),
           party.payer_type === undefined || flowKnown ? "" : text.payerTypeOptions[payerTypeOf(party)],
         ],
         ...named,
-        // An organisation states why the payment goes through it (owner 2026-10-11).
         [payerLabel("payer_relationship"), organisation && flowKnown ? "" : relationship],
         [text.recipient.paymentReason, organisation && flowKnown ? identification?.payment_background : ""],
         [payerLabel("payer_email"), party.email],
@@ -465,7 +409,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
         costEstimateConsentRow(party.cost_estimate_consent_at, text),
       ];
     };
-    // Step 3's one answer: the patient, the paying parent, a person or an organisation.
     const choice = payerChoiceOf(draftFromPayer(payer, guardian ? request.payer_self_template : null));
     const choiceLabel =
       choice === "self" && guardian ? text.recipient.payerSelfGuardian : choice ? text.recipient.payerOptions[choice] : "";
@@ -484,24 +427,17 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     ]);
   }
 
-  // Invoice recipient and payment route: the entered rows of section 7 and,
-  // when it is asked, of section 8; the payer's answer is named as such.
   const billing = request.billing;
   if (billing) {
     const label = (field: BillingField) => text.billingFields[field];
     const other = billing.invoice_to === "other";
     const routeAsked = asksPaymentRoute(billing.payment_route_by);
-    // The account is a question of follow-up block C, not of the base form
-    // (owner 2026-10-10): listed while block C is open or once the lead
-    // answered it — never only the account holder offered from the name (QA
-    // 2026-10-10).
     const blockCAsked =
       (followUpShown(request) && openFollowUpBlocks(request).includes("C"))
       || Boolean(billing.account_country?.trim())
       || Boolean(billing.bank_name?.trim())
       || (billing.via_third_party !== null && billing.via_third_party !== undefined);
     const account = asksAccount(billing.payment_method ?? "") && blockCAsked;
-    // Step 3 lists the recipient above; here only how the patient side pays.
     const section7: Array<[string, string | null | undefined]> = flowKnown
       ? []
       : [
@@ -517,7 +453,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
           [label("invoice_country"), other ? country(billing.invoice_country) : ""],
           [label("invoice_email"), billing.invoice_to === "payer" ? "" : billing.invoice_email],
         ];
-    // Nothing asked here: the one row sits under "invoice and payment", not under a heading it repeats (B7).
     group(flowKnown ? "payment" : "billing", flowKnown && routeAsked ? text.sectionPaymentRoute : text.sectionBillingSummary, [
       ...section7,
       ...(routeAsked
@@ -538,7 +473,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
           ] satisfies Array<[string, string | null | undefined]>)
         : [[
             text.paymentMethodRow,
-            // The other parent pays and answers it in the own access (owner 2026-10-23).
             guardian && request.payer?.payer_kind === "representative"
               ? actsAsVormund(request) ? text.paymentRouteByVormundShort : text.paymentRouteByOtherParentShort
               : text.paymentRouteByPayerShort,
@@ -546,8 +480,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     ]);
   }
 
-  // The declarations: yes or no only (the details are follow-up blocks). Asked
-  // only in block L since 2026-10-09: listed once answered (QA 2026-10-10).
   if (identification && LEGAL_QUESTIONS.some((question) => identification[question] !== null && identification[question] !== undefined)) {
     group(
       "legal",
@@ -556,7 +488,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     );
   }
 
-  // The follow-up blocks the server opened, answered (C, G and I are in their groups above).
   const blocks = openFollowUpBlocks(request);
   if (blocks.length > 0) {
     const rows: Array<[string, string | null | undefined]> = [];
@@ -579,7 +510,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
       if (asks.funds_proof) rows.push([text.extraFields.funds_proof, fileNames(request.follow_up?.funds_proof_documents)]);
     }
     if (blocks.includes("B")) {
-      // An organisation's reason stands with the payer (owner 2026-10-24: one place).
       if (!paymentReasonAskedWithPayer(request)) rows.push([identificationLabel("payment_background"), identification?.payment_background]);
       rows.push([identificationLabel("relationship_since"), identification?.relationship_since]);
       rows.push([text.relationshipProofTitle, fileNames(request.follow_up?.relationship_proof_documents)]);
@@ -618,12 +548,9 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
         }
       }
     }
-    // K and L are listed in their own groups: with nothing else answered there is no
-    // empty "follow-up" group (QA 2026-10-10).
     if (entered(rows).length > 0) group("follow_up", text.steps.follow_up, rows);
   }
 
-  // This explicit decision is independent of whether Anlage 1's core choices were saved.
   if (request.disclosure) {
     const disclosure = request.disclosure;
     const wording = trustedPersonsText(lang);
@@ -632,21 +559,16 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
       id: "disclosure", title: wording.title, empty: text.summaryEmpty,
       rows: entered([
         [wording.question, yesNo(disclosure.allow_disclosure)],
-        // The consent is asked only after "yes": after "no" there is nothing to consent to.
         [wording.consentHeading, disclosure.allow_disclosure ? [yesNo(disclosure.consent_given), disclosure.company_name].filter(Boolean).join(" · ") : ""],
-        // No "saved · time · author" row: save metadata is not part of the answer (labels audit 2026-10-26, A3).
       ]),
       parts: disclosure.allow_disclosure ? storedTrustedPersons(request).map((person, index) => ({
         id: `disclosure-person-${index}`, title: person.name,
-        // Date of birth and the phone the person calls from (owner 2026-10-26); a legacy contact while there is no phone.
         rows: entered([[wording.relation, relations[person.relation]], [wording.birthDate, formatBirthDate(person.birth_date)],
           [citizenshipFieldLabel(lang), countries(personCitizenships(person.citizenships))], [wording.phone, person.phone],
           [wording.contact, person.phone ? "" : person.contact], [wording.scope, personScope(person, lang)]]),
       })) : [],
     });
   } else if (disclosureDefaultsToNo(request)) {
-    // Not answered counts as "no" (owner decision 2026-10-22): no information to third parties;
-    // printed as the default, not as an answer the person gave (QA 2026-10-24, A-1).
     const wording = trustedPersonsText(lang);
     groups.push({
       id: "disclosure", title: wording.title, empty: text.summaryEmpty,
@@ -655,7 +577,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     });
   }
 
-  // The reason of the request (13.1), from a server that knows it.
   if (identification && "request_reason" in identification) {
     group("request", text.sectionRequest, [[identificationLabel("request_reason"), identification.request_reason]]);
   }
@@ -678,8 +599,6 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
     ]);
   }
 
-  // The choices of Anlage 1, the last part of step "documents", in the order of
-  // the form (the server's JSON keys come in any order); the channels as one row.
   const consent = request.consent_form;
   if (consent?.choices) {
     const choices = consent.choices;
@@ -693,12 +612,9 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
         : ""],
       ...(!request.disclosure && choices.named_recipients ? storedTrustedPersons(request).map((person): Entry =>
         [wording.recipientsTitle, [person.name, wording.recipientRelations[person.relation], formatBirthDate(person.birth_date), person.phone || person.contact, personScope(person, lang)].filter(Boolean).join(" · ")]) : []),
-      // No save time of the own choice (labels audit 2026-10-26, A3); only the other parent's choice is named.
       [text.saved, consent.chosen_at && consent.chosen_by_me === false ? (consent.chosen_by_staff ? wording.savedByStaffAt : wording.savedByOtherAt)(formatPortalTimestamp(consent.chosen_at)) : ""],
     ]);
   }
 
-  // Only what was entered (QA 2026-10-10): a group without a statement, a
-  // person or a remark is left out instead of saying "nothing yet".
   return groups.filter((item) => item.rows.length > 0 || Boolean(item.parts?.length) || Boolean(item.note));
 }

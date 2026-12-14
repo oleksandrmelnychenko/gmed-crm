@@ -91,7 +91,6 @@ describe("live check possible match (QA 2026-10-11 N-14, A-39b)", () => {
     expect(livePossibleMatch("new_lead", null, de).text).toBe(
       "Möglicher Treffer – nach dem Anlegen des Leads prüft ihn der CEO",
     );
-    // Unsaved screened data: the stored screening is about the old data.
     expect(livePossibleMatch("unsaved", "clear", ru).text).toBe(
       "Возможное совпадение — после сохранения изменений CEO проверит его",
     );
@@ -113,7 +112,6 @@ describe("live check possible match (QA 2026-10-11 N-14, A-39b)", () => {
     expect(livePossibleMatch("saved", "review_pending", de).text).toBe(
       "Möglicher Treffer – wartet auf die Entscheidung des CEO",
     );
-    // A false positive leaves the stored screening clear.
     expect(livePossibleMatch("saved", "clear", ru)).toEqual({
       text: "Совпадение проверено CEO: ложное совпадение",
       tone: "cleared",
@@ -124,7 +122,6 @@ describe("live check possible match (QA 2026-10-11 N-14, A-39b)", () => {
       tone: "confirmed",
     });
     expect(livePossibleMatch("saved", "confirmed", de).text).toBe("Treffer vom CEO bestätigt");
-    // Unknown stored state: neutral wording.
     expect(livePossibleMatch("saved", null, ru).text).toBe(ru.sanctions_live_possible);
     expect(livePossibleMatch("saved", "not_screened", de).text).toBe(de.sanctions_live_possible);
   });
@@ -168,7 +165,6 @@ describe("hit subject labels", () => {
     expect(subjectKindLabel("lead_bank", de, "payer-bank")).toBe("Bank des Zahlers");
     expect(subjectKindLabel("lead_bank", ru, "patient-bank")).toBe("Банк пациента");
     expect(subjectKindLabel("lead_bank", de, "patient-bank")).toBe("Bank des Patienten");
-    // An unknown or missing reference is the patient's own bank.
     expect(subjectKindLabel("lead_bank", ru)).toBe("Банк пациента");
     expect(PAYER_BANK_REF).toBe("payer-bank");
   });
@@ -189,7 +185,6 @@ describe("hit subject labels", () => {
     expect(subjectKindLabel("patient_relation", de, ref, "legal_representative")).toBe(
       "Elternteil / Vormund des Patienten",
     );
-    // An unknown role still names a relation of the patient.
     expect(subjectKindLabel("patient_relation", ru, ref, null)).toBe("Связь пациента");
     expect(subjectKindLabel("patient_relation", de)).toBe("Bezugsperson des Patienten");
     expect([...PATIENT_RELATION_ROLES]).toEqual(["default_payer", "invoice_payer", "legal_representative"]);
@@ -236,11 +231,9 @@ describe("list entry display", () => {
     );
     expect(safeLegalActUrl("javascript:alert(1)")).toBeNull();
     expect(safeLegalActUrl("https://example.com/x")).toBeNull();
-    // Older acts in the EU list use plain HTTP: the link is upgraded.
     expect(safeLegalActUrl("http://eur-lex.europa.eu/LexUriServ/LexUriServ.do?uri=OJ:L:2099:001:0001:0002:EN:PDF")).toBe(
       "https://eur-lex.europa.eu/LexUriServ/LexUriServ.do?uri=OJ:L:2099:001:0001:0002:EN:PDF",
     );
-    // No other europa.eu host, no look-alike, no credentials or foreign port.
     expect(safeLegalActUrl("https://evil.europa.eu/x")).toBeNull();
     expect(safeLegalActUrl("https://webgate.ec.europa.eu/fsd/fsf")).toBeNull();
     expect(safeLegalActUrl("https://eur-lex.europa.eu.example.com/x")).toBeNull();
@@ -353,10 +346,8 @@ describe("lead banners and badges", () => {
     for (const code of ["list_empty", "list_size", "list_suspicious", "file_required", "invalid_upload", "list_storage"]) {
       expect(listUploadErrorText({ code }, ru, "fallback"), code).toMatch(/[А-Яа-я]/);
     }
-    // Anything else keeps the server's message, or the fallback without one.
     expect(listUploadErrorText(Object.assign(new Error("Failed"), { code: "sanctions_database_error" }), ru, "fallback")).toBe("Failed");
     expect(listUploadErrorText(null, ru, "fallback")).toBe("fallback");
-    // A code that only looks like an object key is not a list code.
     expect(listUploadErrorText({ code: "toString" }, ru, "fallback")).toBe("fallback");
   });
 });

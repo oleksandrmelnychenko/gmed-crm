@@ -1,10 +1,3 @@
-//! Completeness and timeliness of monthly personnel documents.
-//!
-//! Categories marked `expected_monthly` (timesheets, payslips) are expected
-//! for every month an employee was employed. A month is `open` until the
-//! late threshold after its end has passed, then `missing` if nothing was
-//! archived; a document that arrived after the threshold is `late`.
-
 use std::collections::HashMap;
 
 use axum::{
@@ -24,7 +17,6 @@ use crate::{auth::middleware::AuthUser, state::AppState};
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::personnel::{ArchivePeriod, archived_late};
 
-/// State of one expected document in one month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellStatus {
     NotEmployed,
@@ -60,8 +52,6 @@ fn employed_in(employee: &Employee, month: NaiveDate) -> bool {
         && employee.employment_end.is_none_or(|end| end >= month)
 }
 
-/// The status of one cell. `first_arrival` is the earliest receipt or
-/// archive date of a document for that month and category.
 pub(crate) fn cell_status(
     employed: bool,
     month: NaiveDate,
@@ -83,8 +73,6 @@ pub(crate) fn cell_status(
     }
 }
 
-/// First arrival per (employee, category, month) for monthly documents in
-/// `[from, to]`, deleted tombstones included (they were archived).
 async fn first_arrivals(
     state: &AppState,
     from: NaiveDate,
@@ -135,10 +123,8 @@ async fn expected_categories(state: &AppState) -> Result<Vec<(String, String)>, 
         .collect())
 }
 
-/// Missing documents of the previous month.
 pub(crate) struct MissingReport {
     pub month: NaiveDate,
-    /// `(employee_id, category code)`; empty while the month is still open.
     pub missing: Vec<(Uuid, String)>,
 }
 
@@ -263,9 +249,6 @@ pub(crate) async fn get_completeness(
     .into_response()
 }
 
-/// Once the grace period of a month has passed, tells every CEO which
-/// monthly documents are missing for it. Runs daily; sends at most one
-/// reminder per month.
 pub(crate) async fn send_monthly_reminder(state: &AppState) -> Result<u64, sqlx::Error> {
     let report = missing_for_previous_month(state).await?;
     if report.missing.is_empty() {

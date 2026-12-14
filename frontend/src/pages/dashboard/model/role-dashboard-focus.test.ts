@@ -65,12 +65,10 @@ describe("role dashboard focus", () => {
       task({ id: "undated", priority: "low" }),
     ], now);
 
-    // Concierge QA 2026-11-12 D-9: «Фокус на сегодня» is today's work only.
     expect(result.map((item) => item.id)).toEqual(["overdue", "today", "undated"]);
   });
 
   it("leaves a task due after Berlin midnight for tomorrow, even one hour away", () => {
-    // 16 Nov 23:16 in Berlin: «in one hour» is already 17 Nov (fix-101).
     const lateEvening = new Date("2026-11-16T22:16:00.000Z");
     const result = roleDashboardFocusTasks([
       task({ id: "after-midnight", priority: "urgent", due_at: "2026-11-16T23:16:00.000Z" }),
@@ -112,9 +110,7 @@ describe("role dashboard focus", () => {
   });
 
   it("decides 'due today' by the Berlin calendar day, whatever the browser zone", () => {
-    // 27 Sep 23:30 in Berlin, already 28 Sep in Kyiv.
     const lateEvening = new Date("2026-09-27T21:30:00Z");
-    // 27 Sep 00:30 in Berlin (26 Sep in UTC) and 28 Sep 00:30 in Berlin (27 Sep in UTC).
     expect(isConciergeTaskDueToday(task({ due_at: "2026-09-26T22:30:00Z" }), lateEvening)).toBe(true);
     expect(isConciergeTaskDueToday(task({ due_at: "2026-09-27T22:30:00Z" }), lateEvening)).toBe(false);
   });

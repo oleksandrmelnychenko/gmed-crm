@@ -12,14 +12,10 @@ import {
   taskCalendarWeeks,
 } from "./task-calendar";
 
-// Calendar days are Berlin days. Instants are built from UTC strings so the
-// tests behave the same in any machine time zone (CI runs in UTC, staff
-// machines in Europe/Kyiv).
 const keys = (days: Date[]) => days.map((day) => appDateKey(day));
 
 describe("task manager ISO calendar", () => {
   it("starts a week containing Sunday on the preceding Monday", () => {
-    // Sunday 23 Aug 2026, 15:30 in Berlin.
     const sunday = new Date("2026-08-23T13:30:00Z");
     const monday = startOfIsoWeek(sunday);
 
@@ -28,9 +24,7 @@ describe("task manager ISO calendar", () => {
   });
 
   it("reads the week from the Berlin day, not the browser's", () => {
-    // Sunday 27 Sep 23:30 in Berlin, already Monday 28 Sep in Kyiv.
     expect(startOfIsoWeek(new Date("2026-09-27T21:30:00Z")).toISOString()).toBe("2026-09-20T22:00:00.000Z");
-    // Monday 28 Sep 00:30 in Berlin, still Sunday 27 Sep in UTC.
     expect(startOfIsoWeek(new Date("2026-09-27T22:30:00Z")).toISOString()).toBe("2026-09-27T22:00:00.000Z");
   });
 
@@ -44,7 +38,6 @@ describe("task manager ISO calendar", () => {
   });
 
   it("keeps Berlin midnights across the autumn clock change", () => {
-    // 25 Oct 2026: Berlin switches from CEST to CET.
     const days = taskCalendarDays("week", new Date("2026-10-22T10:00:00Z"));
 
     expect(keys(days)).toEqual(["2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22", "2026-10-23", "2026-10-24", "2026-10-25"]);
@@ -57,7 +50,6 @@ describe("task manager ISO calendar", () => {
     expect(isoWeekNumber(new Date("2026-12-31T12:00:00Z"))).toBe(53);
     expect(isoWeekNumber(new Date("2027-01-01T12:00:00Z"))).toBe(53);
     expect(isoWeekNumber(new Date("2027-01-04T12:00:00Z"))).toBe(1);
-    // Sunday 3 Jan 23:30 in Berlin (Monday in Kyiv) and Monday 4 Jan 00:30 in Berlin (Sunday in UTC).
     expect(isoWeekNumber(new Date("2027-01-03T22:30:00Z"))).toBe(53);
     expect(isoWeekNumber(new Date("2027-01-03T23:30:00Z"))).toBe(1);
   });
@@ -72,21 +64,16 @@ describe("task manager ISO calendar", () => {
   });
 
   it("picks the month grid from the Berlin date of the focus", () => {
-    // 30 Sep 23:30 in Berlin (1 Oct in Kyiv): September grid starting Monday 31 Aug.
     expect(appDateKey(taskCalendarDays("month", new Date("2026-09-30T21:30:00Z"))[0])).toBe("2026-08-31");
-    // 1 Oct 00:30 in Berlin (30 Sep in UTC): October grid starting Monday 28 Sep.
     expect(appDateKey(taskCalendarDays("month", new Date("2026-09-30T22:30:00Z"))[0])).toBe("2026-09-28");
   });
 
   it("moves the focus by Berlin months, days and weeks", () => {
-    // 31 Jan 10:00 in Berlin: next month clamps to 28 Feb.
     const focus = new Date("2026-01-31T09:00:00Z");
     expect(appDateKey(shiftTaskCalendarFocus(focus, "month", 1))).toBe("2026-02-28");
     expect(appDateKey(shiftTaskCalendarFocus(focus, "month", -1))).toBe("2025-12-31");
     expect(shiftTaskCalendarFocus(focus, "week", 1).toISOString()).toBe("2026-02-07T09:00:00.000Z");
-    // Sunday 27 Sep 23:30 in Berlin: the next day is Monday 28 Sep, same wall time.
     expect(shiftTaskCalendarFocus(new Date("2026-09-27T21:30:00Z"), "day", 1).toISOString()).toBe("2026-09-28T21:30:00.000Z");
-    // Across the autumn clock change the Berlin wall time stays 12:00.
     expect(shiftTaskCalendarFocus(new Date("2026-10-24T10:00:00Z"), "day", 1).toISOString()).toBe("2026-10-25T11:00:00.000Z");
   });
 

@@ -1,8 +1,3 @@
-/**
- * The payer's own link in the staff wizard (contract phase 3a, section 6):
- * the status line, what may be done now and why not, the error texts, the
- * check level and the payer's answers as rows of "Данные от пациента".
- */
 import { countryNameForDisplay } from "@/components/ui/country-select";
 import { ApiRequestError } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
@@ -44,23 +39,16 @@ import {
 
 export type { Tx };
 
-/**
- * Whether a `lead.portal_updated` change touches the payer link: the payer's
- * own writes (`payer_link`), the lead's submit (the link may be sent now) and
- * "who pays" (another payer revokes the link).
- */
 export function payerLinkChanged(change: unknown): boolean {
   return change === "payer_link" || change === "submitted" || change === "payer";
 }
 
-/** Statuses of a link the payer can still open: it can be resent or revoked. */
 const ACTIVE_STATUSES: readonly string[] = ["prepared", "sent", "opened", "verified", "locked", "submitted"];
 
 export function payerLinkActive(link: PayerLinkInfo | null | undefined): boolean {
   return Boolean(link && ACTIVE_STATUSES.includes(link.status));
 }
 
-/** Why a link was revoked, as the status line says it. */
 export function payerLinkRevokeReasonLabel(reason: string | null | undefined, tx: Tx): string {
   switch (reason) {
     case "resent":
@@ -85,10 +73,8 @@ export function payerLinkRevokeReasonLabel(reason: string | null | undefined, tx
 }
 
 export type PayerLinkStatusLine = {
-  /** The badge: what the link is now. */
   label: string;
   tone: "info" | "success" | "neutral" | "error" | "warning";
-  /** The facts with their times, DD.MM.YYYY HH:mm (Berlin). */
   text: string;
 };
 
@@ -96,12 +82,6 @@ function capitalised(value: string): string {
   return value ? value.charAt(0).toLocaleUpperCase() + value.slice(1) : value;
 }
 
-/**
- * The status of the newest link: the state as a badge, and one line with
- * when it was sent to which address (and by whom), opened, confirmed,
- * answered, until when it is valid, or why it was revoked. `submittedAt` is
- * the time the payer sent the answers (from the questionnaire).
- */
 export function payerLinkStatusLine(
   link: PayerLinkInfo,
   submittedAt: string | null | undefined,
@@ -192,7 +172,6 @@ export function payerLinkStatusLine(
       ];
       break;
   }
-  // The e-mail that failed is the reason of an `email_failed` revocation already.
   if (link.last_email_status === "failed" && link.revoked_reason !== "email_failed") {
     facts.push(tx("последнее письмо не доставлено", "letzte E-Mail nicht zugestellt"));
     if (tone !== "error") tone = "warning";
@@ -216,10 +195,6 @@ const DELIVERY_LABELS: Record<PayerLinkDeliveryStatus, [string, string]> = {
 
 const PROBLEM_DELIVERY: readonly PayerLinkDeliveryStatus[] = ["bounced", "failed", "suppressed", "complained"];
 
-/**
- * One line per e-mail of the link (invitation, code): what the mail provider reported
- * and when (owner request 2026-10-24). `problem` marks a line to highlight.
- */
 export function payerLinkEmailLines(
   emails: readonly PayerLinkEmail[],
   tx: Tx,
@@ -237,14 +212,12 @@ export function payerLinkEmailLines(
   });
 }
 
-/** The newest code the CEO issued by hand: «Код выдан вручную DD.MM.YYYY HH:MM (CEO)» (2026-11-16). */
 export function payerLinkManualCodeLine(codes: readonly PayerLinkManualCode[] | undefined, tx: Tx): string | null {
   const newest = codes?.[0];
   if (!newest) return null;
   return `${tx("Код выдан вручную", "Code manuell ausgegeben")} ${formatAppDateTime(newest.issued_at)} (CEO)`;
 }
 
-/** Why the link cannot be sent now, as a sentence. */
 export function payerLinkBlockedReasonText(reason: string | null | undefined, tx: Tx): string {
   switch (reason) {
     case "request_not_submitted":
@@ -281,7 +254,6 @@ export function payerLinkBlockedReasonText(reason: string | null | undefined, tx
   }
 }
 
-/** The note for a paying parent with a cabinet login: the questionnaire is in that cabinet. */
 export function payerLinkCabinetNote(tx: Tx): string {
   return tx(
     "Плательщик — родитель с доступом в кабинет: анкета в его кабинете",
@@ -289,10 +261,6 @@ export function payerLinkCabinetNote(tx: Tx): string {
   );
 }
 
-/**
- * A minor's parent or legal representative pays: the contracting party, who
- * gets no payer's link, package or Kostenübernahmeerklärung (2026-10-19).
- */
 export function payerRepresentativeNote(tx: Tx): string {
   return tx(
     "Платит родитель / законный представитель ребёнка — он сторона договора: ссылка плательщика и заявление о принятии расходов не нужны",
@@ -300,10 +268,6 @@ export function payerRepresentativeNote(tx: Tx): string {
   );
 }
 
-/**
- * E-mail sending is not set up: the wording of the lead row's "send access by
- * e-mail" dialog, without its hint to pass the access on by message.
- */
 export function payerLinkMailMissingText(tx: Tx): string {
   return tx(
     "Отправка e-mail не настроена. eusend подключается в разделе «API-подключения» → «E-Mail».",
@@ -319,11 +283,6 @@ function errorCode(error: unknown): string | null {
   return typeof error.code === "string" ? error.code : null;
 }
 
-/**
- * The localized reason a write of the payer link failed: a 409 with a
- * blocked reason, a submitted questionnaire without "reopen", a refused
- * amount, a mail error. `null` for anything else (the caller's fallback).
- */
 export function payerLinkErrorText(error: unknown, tx: Tx): string | null {
   const code = errorCode(error);
   if (!code) return null;
@@ -347,7 +306,6 @@ export function payerLinkErrorText(error: unknown, tx: Tx): string | null {
       return tx("Ссылка не активна: код выдать нельзя.", "Der Link ist nicht aktiv: Es kann kein Code ausgegeben werden.");
     case "code_rate_limited":
       return tx("Код уже выдан. Повторите через минуту.", "Der Code wurde bereits ausgegeben. Bitte in einer Minute erneut versuchen.");
-    // Level 3 holds the link until block D is requested (QA 2026-10-10: staff were not told the way out).
     case "risk_review_required":
       return payerLinkRiskHoldText(
         error instanceof ApiRequestError && error.body?.rejected === true ? "rejected" : "review",
@@ -358,11 +316,6 @@ export function payerLinkErrorText(error: unknown, tx: Tx): string | null {
   }
 }
 
-/**
- * Why the risk assessment holds the link: level 3 until a decision or a
- * request of block D (named with the button's own label, QA 2026-10-10), or
- * the lead was rejected.
- */
 export function payerLinkRiskHoldText(hold: PayerLinkRiskHold, tx: Tx): string {
   if (hold === "rejected") {
     return tx(
@@ -376,25 +329,14 @@ export function payerLinkRiskHoldText(hold: PayerLinkRiskHold, tx: Tx): string {
   );
 }
 
-/** What the panel offers now, and why a button is disabled. */
 export type PayerLinkActions = {
-  /**
-   * No link for this payer, a note instead: the paying parent answers in the
-   * cabinet, or the payer is a parent / legal representative (the contracting
-   * party; also a third-party row of before that names one).
-   */
   cabinet: boolean;
-  /** The note shown instead of the controls while `cabinet`; null otherwise. */
   note: string | null;
-  /** "Send" for the first link (or after the last one ended), "send again" while one is active. */
   sendKind: "send" | "resend";
   sendEnabled: boolean;
-  /** The readable reason the send button is disabled; null while it is enabled. */
   sendBlockedText: string | null;
-  /** The payer sent the answers: a new link needs "reopen for correction". */
   reopenOffered: boolean;
   revokeEnabled: boolean;
-  /** The lead's request is in and no link went out yet: the button stands out. */
   highlight: boolean;
 };
 
@@ -403,11 +345,8 @@ export function payerLinkActions(
     Partial<Pick<LeadPayerLinkState, "risk_hold">>,
   reopen: boolean,
   tx: Tx,
-  /** The lead has sent the request (`submitted_at` of the cabinet intake); the "now send the link" note waits for it. */
   leadSubmitted = true,
 ): PayerLinkActions {
-  // A paying parent (also one stored as a third party before) gets no link:
-  // the note alone, no language buttons and no disabled send button (DEV 2026-10-24).
   const representative = state.blocked_reason === "payer_is_representative";
   const cabinet = state.mode === "cabinet" || state.blocked_reason === "payer_has_cabinet_login" || representative;
   const note = representative ? payerRepresentativeNote(tx) : cabinet ? payerLinkCabinetNote(tx) : null;
@@ -416,9 +355,7 @@ export function payerLinkActions(
   const riskHold = state.risk_hold ?? null;
   const reopenOffered = !cabinet && submitted && !state.blocked_reason && !riskHold;
   let sendBlockedText: string | null = null;
-  // The server's `can_send` is false for a blocked reason, without e-mail sending, and without leads.edit.
   if (state.blocked_reason) sendBlockedText = payerLinkBlockedReasonText(state.blocked_reason, tx);
-  // The risk gate would refuse the send: say so instead of "can be sent now" (QA 2026-10-10).
   else if (riskHold) sendBlockedText = payerLinkRiskHoldText(riskHold, tx);
   else if (!state.mail_available) sendBlockedText = payerLinkMailMissingText(tx);
   else if (!state.can_send) sendBlockedText = payerLinkBlockedReasonText(null, tx);
@@ -440,16 +377,10 @@ export function payerLinkActions(
   };
 }
 
-/**
- * "Send again" while the payer has the link open (`opened`) or confirmed the
- * code (`verified`): the payer is filling in the questionnaire, and the new
- * link ends the old one and its session — staff are asked first.
- */
 export function payerLinkResendAsksFirst(link: Pick<PayerLinkInfo, "status"> | null | undefined): boolean {
   return link?.status === "opened" || link?.status === "verified";
 }
 
-/** The question before such a resend. */
 export function payerLinkResendQuestion(tx: Tx): string {
   return tx(
     "Плательщик сейчас заполняет анкету — старая ссылка перестанет работать. Отправить новую?",
@@ -457,27 +388,14 @@ export function payerLinkResendQuestion(tx: Tx): string {
   );
 }
 
-/** "10 000" (RU) / "10.000" (DE): a number with the language's grouping (the owners' shares). */
 function amountLabel(value: number, tx: Tx): string {
   return value.toLocaleString(tx("ru-RU", "de-DE"), { maximumFractionDigits: 2 });
 }
 
-/**
- * Why the check level is what it is, as a short label: the keys of the
- * enhanced check (owner rule 2026-10-07) — a black-list residence or
- * citizenship of the patient or the payer, a confirmed sanctions match, and
- * an open match as information.
- */
 export function payerCheckReasonLabel(reason: string, tx: Tx): string {
   return enhancedCheckReasonLabel(reason, tx);
 }
 
-/**
- * "Prüfstufe: 2 — Wohnsitzland des Zahlers auf der Blacklist"; "" while the
- * server sends no level. Level 2 means the enhanced check is required and the
- * payer proves the source of funds; an open sanctions match is named on
- * either level.
- */
 export function payerCheckLevelLine(
   level: number | null | undefined,
   reasons: readonly string[],
@@ -488,7 +406,6 @@ export function payerCheckLevelLine(
   return `${tx("Уровень проверки: ", "Prüfstufe: ")}${level}${labels.length > 0 ? ` — ${labels.join(", ")}` : ""}`;
 }
 
-/** Level 2 needs a proof of the source of funds; none is uploaded. */
 export function fundsProofMissing(
   questionnaire: Pick<StaffPayerQuestionnaire, "check_level" | "funds_proof_required" | "funds_proof_documents"> | null | undefined,
 ): boolean {
@@ -497,7 +414,6 @@ export function fundsProofMissing(
   return required && questionnaire.funds_proof_documents.length === 0;
 }
 
-/** A language of the payer, by its code. */
 export function payerLanguageLabel(code: string | null | undefined, tx: Tx): string {
   switch (code) {
     case "de":
@@ -516,16 +432,13 @@ export function payerLanguageLabel(code: string | null | undefined, tx: Tx): str
 const isPayerType = (value: string): value is PayerType =>
   value === "person" || value === "company" || value === "organisation" || value === "insurance";
 
-/** One answer of the payer: label, value ("" for a dash), details, amber when staff must look at it. */
 export type PayerStatementRow = {
   key: string;
   label: string;
   value: string;
   details: string;
   warning: boolean;
-  /** Uploaded files of the row, by name. */
   documents?: PayerQuestionnaireDocument[];
-  /** A row as wide as the group. */
   wide?: boolean;
 };
 
@@ -555,7 +468,6 @@ function row(
 const joined = (...parts: Array<string | null | undefined>) =>
   parts.map((part) => part?.trim()).filter(Boolean).join(", ");
 
-/** "Viktor Zahler · 02.03.1970, Wien · Musterweg 1, 1010 Wien, Австрия · 30 %". */
 export function beneficialOwnerLine(owner: PayerBeneficialOwner, tx: Tx, lang: string): string {
   const name = [owner.first_name, owner.last_name].map((part) => part?.trim()).filter(Boolean).join(" ");
   const birth = joined(formatAppDate(owner.date_of_birth), owner.birth_place);
@@ -566,11 +478,6 @@ export function beneficialOwnerLine(owner: PayerBeneficialOwner, tx: Tx, lang: s
   return [name, birth, citizenships, address, share].filter(Boolean).join(" · ");
 }
 
-/**
- * A source of funds the payer chose on the link: a person's from the
- * declaration's list, a company's, organisation's or insurer's from its own
- * list (QA 2026-10-06); an unknown value as it came.
- */
 export function payerFundsSourceLabel(source: string, tx: Tx): string {
   if ((SOURCE_OF_FUNDS as readonly string[]).includes(source)) {
     return sourceOfFundsLabel(source as (typeof SOURCE_OF_FUNDS)[number], tx);
@@ -585,13 +492,6 @@ export function payerFundsSourceLabel(source: string, tx: Tx): string {
   return organisation[source] ?? source;
 }
 
-/**
- * The payer's answers as the group "Angaben des Zahlers" shows them, by
- * payer type: a person with the personal data, an organisation with name,
- * seat, register and representative and — for a company, organisation or
- * insurer — the beneficial owners; then the identity document, relationship
- * and source of funds, and the legal questions (amber on a "yes").
- */
 export function payerQuestionnaireGroups(
   questionnaire: StaffPayerQuestionnaire,
   tx: Tx,
@@ -739,7 +639,6 @@ export function payerQuestionnaireGroups(
   return groups;
 }
 
-/** "Подтверждено 06.10.2026 12:10 · версия … · IP …"; "" while the payer has not acknowledged the notice. */
 export function payerPrivacyLine(questionnaire: Pick<StaffPayerQuestionnaire, "privacy" | "entered_by_staff">, tx: Tx): string {
   const privacy = questionnaire.privacy;
   if (!privacy.acknowledged_at) return "";
@@ -756,15 +655,11 @@ export function payerPrivacyLine(questionnaire: Pick<StaffPayerQuestionnaire, "p
 }
 
 export type PreviousQuestionnaireSummary = {
-  /** The collapsed line: "Предыдущий плательщик: Viktor Zahler — анкета от 06.10.2026". */
   title: string;
-  /** The expanded facts: payer kind, when it was sent, when and why it was superseded. */
   details: string[];
-  /** The label of the button that opens the archived identity document; null without one. */
   documentLabel: string | null;
 };
 
-/** Why the previous payer's statement was superseded, in words. */
 function previousQuestionnaireReason(reason: PayerPreviousQuestionnaire["archived_reason"], tx: Tx): string {
   switch (reason) {
     case "payer_changed":
@@ -776,11 +671,6 @@ function previousQuestionnaireReason(reason: PayerPreviousQuestionnaire["archive
   }
 }
 
-/**
- * One archived statement of a previous payer (QA 2026-10-25, map item 95) as
- * the panel shows it: a collapsed line with the name and the date the payer
- * sent it, and the facts behind it. A nameless entry is "a previous payer".
- */
 export function previousQuestionnaireSummary(entry: PayerPreviousQuestionnaire, tx: Tx): PreviousQuestionnaireSummary {
   const name = entry.payer_name ?? tx("имя не указано", "Name nicht angegeben");
   const submitted = entry.submitted_at ? formatAppDate(entry.submitted_at) : "";

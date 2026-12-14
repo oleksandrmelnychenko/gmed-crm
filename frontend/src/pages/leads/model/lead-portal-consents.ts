@@ -10,32 +10,24 @@ export const PORTAL_CONSENT_CHANNELS = [
 ] as const;
 export type PortalConsentChoiceKey = typeof PORTAL_CONSENT_OPTIONS[number] | typeof PORTAL_CONSENT_CHANNELS[number];
 
-/** Who a named recipient is to the person (owner 2026-10-12); not sanctions-screened. */
 export const CONSENT_RECIPIENT_RELATIONS = ["spouse", "child", "relative", "friend", "family_doctor", "clinic", "other"] as const;
 export type ConsentRecipientRelation = (typeof CONSENT_RECIPIENT_RELATIONS)[number];
 
-/** A person or institution the person named for "named recipients". */
 export type LeadPortalConsentRecipient = {
   name: string; relation: string; contact: string | null;
-  /** The phone the person calls GMED from and the date of birth ("YYYY-MM-DD"): staff check a caller by both (owner 2026-10-26). */
   phone?: string | null;
   birth_date?: string | null;
-  /** ISO codes, optional (client decision 2026-11-02); never of an institution, never sanctions-screened. */
   citizenships?: string[] | null;
-  /** Free text of persons named before 2026-10-19. */
   scope?: string | null;
-  /** The chosen scope (owner 2026-10-19); absent for legacy persons. */
   scope_codes?: ConsentRecipientScope[];
 };
 
-/** What the person may be told, in the staff language ("медицинская, финансовая"); a legacy free text as typed. */
 export function recipientScopeLabel(recipient: Pick<LeadPortalConsentRecipient, "scope" | "scope_codes">, lang: string): string | null {
   const codes = normalizeScopeCodes(recipient.scope_codes);
   if (codes.length > 0) return staffScopeSummary(codes, lang);
   return recipient.scope?.trim() || null;
 }
 
-/** Independent disclosure receipt; legacy records without one remain unanswered. */
 export type LeadPortalDisclosure = {
   allow_disclosure: boolean | null;
   consent_given: boolean | null;
@@ -51,7 +43,6 @@ export type LeadPortalDisclosure = {
   recorded_note: string | null;
 };
 
-/** The current choice made in the cabinet; absent answers are never inferred. */
 export type LeadPortalConsentForm = {
   version: string | null;
   choices: Record<PortalConsentChoiceKey, boolean | null> | null;
@@ -72,10 +63,6 @@ const STAFF_CONSENT_CHANNEL_LABELS: Record<string, [string, string]> = {
   paper: ["на бумаге", "auf Papier"],
 };
 
-/**
- * «Записал сотрудник · по телефону · примечание» for a consent staff recorded for the client
- * (owner 2026-10-29), or null for the client's own.
- */
 export function staffRecordedLabel(
   record: { recorded_how?: string | null; recorded_note?: string | null } | null | undefined,
   tx: (ru: string, de: string) => string,
@@ -88,7 +75,6 @@ export function staffRecordedLabel(
     .filter(Boolean).join(" · ");
 }
 
-/** The latest grant is authoritative, including its later revocation. */
 export function latestPortalConsent(consents: readonly LeadPortalConsent[], type: string): LeadPortalConsent | null {
   const time = (consent: LeadPortalConsent) => {
     const parsed = Date.parse(consent.given_at ?? consent.revoked_at ?? "");
@@ -98,7 +84,6 @@ export function latestPortalConsent(consents: readonly LeadPortalConsent[], type
     .reduce<LeadPortalConsent | null>((latest, consent) => !latest || time(consent) >= time(latest) ? consent : latest, null);
 }
 
-/** The named recipients of a stored choice; entries without a name are dropped. */
 export function normalizeConsentRecipients(value: unknown): LeadPortalConsentRecipient[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -111,7 +96,6 @@ export function normalizeConsentRecipients(value: unknown): LeadPortalConsentRec
     const scopeCodes = normalizeScopeCodes(raw.scope_codes);
     const phone = typeof raw.phone === "string" && raw.phone.trim() ? raw.phone.trim() : null;
     const birthDate = typeof raw.birth_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.birth_date.trim()) ? raw.birth_date.trim() : null;
-    // Kept as stored: staff corrections send the person back and the server compares it (QA round 14).
     const citizenships = Array.isArray(raw.citizenships)
       ? normalizeCitizenships(raw.citizenships.filter((code): code is string => typeof code === "string")) : [];
     return [{

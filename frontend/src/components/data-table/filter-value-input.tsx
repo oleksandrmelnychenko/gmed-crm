@@ -73,7 +73,6 @@ export function FilterValueInput<T>({
 
   const fieldType: FilterFieldType = column.filterType ?? "text";
 
-  // An amount range takes amounts, not dates (QA T2-24).
   if (operatorExpectsDateRange(operator) && fieldType === "number") {
     const range = (value ?? {}) as { from?: string; to?: string };
     return (
@@ -238,8 +237,9 @@ function MultiSelect({ options, selected, onChange, translations }: MultiSelectP
     );
   }, [options, query]);
 
+  const selectedSet = new Set(selected);
   const toggle = (v: string) => {
-    if (selected.includes(v)) onChange(selected.filter((s) => s !== v));
+    if (selectedSet.has(v)) onChange(selected.filter((s) => s !== v));
     else onChange([...selected, v]);
   };
 
@@ -271,7 +271,7 @@ function MultiSelect({ options, selected, onChange, translations }: MultiSelectP
           </div>
         ) : (
           filtered.map((opt) => {
-            const isOn = selected.includes(opt.value);
+            const isOn = selectedSet.has(opt.value);
             return (
               <button
                 key={opt.value}

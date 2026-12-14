@@ -41,8 +41,6 @@ pub fn router() -> Router<AppState> {
         .route("/admin/mfa/user/{user_id}/toggle", post(toggle_mfa))
 }
 
-// ── Settings ────────────────────────────────────────────────
-
 async fn list_settings(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -65,9 +63,6 @@ struct UpdateSettingRequest {
     value: String,
 }
 
-/// Business and legal settings (agency profile and bank account, tax data,
-/// retention and access periods, document rules) belong to the CEO; the IT
-/// admin changes the technical ones (`settings::TECHNICAL_SETTING_KEYS`).
 fn can_change_business_settings(auth: &AuthUser) -> bool {
     auth.role.has_full_access()
 }
@@ -114,7 +109,6 @@ async fn update_setting(
     .await
     {
         Ok(()) => {
-            // Reload cached settings
             state.settings.reload(&state.db).await;
             tracing::info!(by = %auth.user_id, key = %key, value = %body.value, "Setting updated");
             crate::realtime::publish_admin_event(
@@ -142,20 +136,11 @@ async fn update_setting(
     }
 }
 
-// ── Session management (admin force-logout) ─────────────────
-
-/// What an "active session" is, the one definition behind /admin/health, the
-/// sessions tab of /admin/settings and the IT admin dashboard (QA 2026-11-12
-/// S3-4: they showed 500, 200 and 242): a sign-in (token family) that is not
-/// revoked — the session sweeper revokes idle and expired ones. Portal logins
-/// of patients and leads count only for a reader who sees patients, as in
-/// the session list. `$1` is that permission.
 const ACTIVE_SESSIONS_FROM_WHERE: &str = r#"FROM token_families tf
            JOIN users u ON u.id = tf.user_id
            WHERE NOT tf.is_revoked
              AND ($1::bool OR u.role <> 'patient')"#;
 
-/// The number of active sessions (see `ACTIVE_SESSIONS_FROM_WHERE`).
 pub(crate) async fn count_active_sessions(
     db: &gmed_db::DbPool,
     include_portal_accounts: bool,
@@ -174,13 +159,9 @@ struct SessionsQuery {
     limit: Option<i64>,
 }
 
-/// Rows of one page of the active sessions list when the caller names none.
 const SESSIONS_PAGE_DEFAULT: i64 = 50;
-/// The largest page of the active sessions list.
 const SESSIONS_PAGE_MAX: i64 = 200;
 
-/// `(offset, limit)` of a sessions page: offset at least 0, limit 1..=200
-/// (50 when absent).
 fn sessions_page(query: &SessionsQuery) -> (i64, i64) {
     (
         query.offset.unwrap_or(0).max(0),
@@ -200,12 +181,7 @@ async fn list_all_sessions(
         return e;
     }
 
-    // Sessions of patient and lead portal logins are patient data: only a role
-    // that sees patients lists them (QA E-05).
     let include_portal_accounts = super::users::can_see_portal_accounts(&auth);
-    // One page with the total (security review 2026-11-13, final-D S3-4: the
-    // whole list grew without bound with the portal logins). The total is
-    // the number of /admin/health (QA 2026-11-12 S3-4).
     let (offset, limit) = sessions_page(&query);
     let total = match count_active_sessions(&state.db, include_portal_accounts).await {
         Ok(total) => total,
@@ -310,9 +286,6 @@ async fn revoke_all_sessions(
         return e;
     }
 
-    // CEO sessions end only for a caller who may manage CEO accounts
-    // (`users.manage_ceo`); portal sessions end only for a caller who may
-    // manage portal accounts (CEO).
     let include_ceo = auth.can(Capability::UsersManageCeo);
     let include_portal = super::users::can_manage_portal_accounts(&auth);
     tokens::revoke_all_users(
@@ -348,22 +321,14 @@ async fn revoke_all_sessions(
     .into_response()
 }
 
-// ── Activity / audit log ─────────────────────────────────────
-
 #[derive(Deserialize)]
 struct ActivityQuery {
     user_id: Option<Uuid>,
     action: Option<String>,
     view: Option<String>,
-    /// `access`: only account, role and permission changes (see
-    /// [`ACCESS_AUDIT_ACTIONS`]). Absent: no extra restriction.
     category: Option<String>,
     search: Option<String>,
-    /// Comma-separated action codes whose translated label matches the
-    /// search text (the UI knows the labels, QA E3-01): the search also
-    /// finds these rows, not only the raw codes.
     search_actions: Option<String>,
-    /// Comma-separated entity types whose translated label matches.
     search_entities: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
@@ -371,11 +336,6 @@ struct ActivityQuery {
     date_to: Option<String>,
 }
 
-/// Codes from a comma-separated list: trimmed, non-empty, plain code
-/// characters only, at most 300 of them. `None` without any code.
-/// The `action` filter: one stored code or several comma-separated ones.
-/// Unlike [`activity_code_list`] nothing is dropped silently, so an unknown
-/// code finds no rows instead of lifting the filter.
 fn activity_action_filter(raw: Option<&str>) -> Option<Vec<String>> {
     let codes: Vec<String> = raw
         .unwrap_or_default()
@@ -406,8 +366,6 @@ fn activity_code_list(raw: Option<&str>) -> Option<Vec<String>> {
     (!codes.is_empty()).then_some(codes)
 }
 
-/// Audit actions that change who can sign in and what they may do: the
-/// "access and roles" stream CEO and IT Admin review.
 pub const ACCESS_AUDIT_ACTIONS: &[&str] = &[
     "create_user",
     "update_user",
@@ -426,11 +384,6 @@ pub const ACCESS_AUDIT_ACTIONS: &[&str] = &[
     "update_staff_user_access",
 ];
 
-/// Entity types whose audit context is technical (accounts, sessions,
-/// settings, integrations, incidents). For a reader without full access (the
-/// IT admin) every other context is redacted: it can carry patient, lead,
-/// medical, financial or AML details — e-mails of leads, sanctions decisions
-/// with their reasons (QA E-45, 2026-10-11). The CEO sees everything.
 pub const TECHNICAL_AUDIT_ENTITY_TYPES: &[&str] = &[
     "http",
     "auth",
@@ -456,8 +409,6 @@ pub const TECHNICAL_AUDIT_ENTITY_TYPES: &[&str] = &[
     "security_incident",
 ];
 
-/// The audit context a reader gets: unchanged with full access, otherwise
-/// only for technical entity types and never for a portal account.
 pub(crate) fn visible_activity_context(
     full_access: bool,
     entity_type: Option<&str>,
@@ -475,12 +426,6 @@ pub(crate) fn visible_activity_context(
     }
 }
 
-/// The record id a reader gets: unchanged with full access, otherwise only
-/// for technical entity types and never for a portal account. A business
-/// record (patient, lead, document, invoice, conversation) is named by no id:
-/// the IT admin resolves patient ids in the DSGVO lookup, so the id would tie
-/// anonymised portal activity to a named patient (QA final-C S2-C7
-/// 2026-11-13, like /admin/audit-analytics).
 pub(crate) fn visible_activity_entity_id(
     full_access: bool,
     entity_type: Option<&str>,
@@ -506,8 +451,6 @@ fn normalize_activity_view(value: Option<String>) -> Result<String, &'static str
     }
 }
 
-/// Maps the optional `category` parameter to the action allow-list it stands
-/// for; `None` keeps the unrestricted behaviour.
 fn activity_category_actions(value: Option<&str>) -> Result<Option<Vec<String>>, &'static str> {
     match value.map(str::trim).filter(|value| !value.is_empty()) {
         None => Ok(None),
@@ -565,12 +508,6 @@ fn parse_activity_date_to_exclusive(
     Ok(Some(crate::app_time::from_local(naive)))
 }
 
-/// The audit rows the activity page counts as data changes (KPI
-/// "Datenänderungen 24 h", QA E-14): every meaningful row that writes. A row
-/// upgraded from an HTTP request keeps its method; a domain event
-/// (`update_lead`, `create_invoice`, ...) has none and counts unless it is a
-/// read, a view, an export, a download or a sign-in/session event. A SQL
-/// predicate over `action`, `entity_type` and `context` of `audit_log`.
 pub const ACTIVITY_DATA_CHANGE_FILTER: &str = r#"(
     action NOT IN ('http_request', 'noop')
     AND entity_type NOT IN ('auth', 'security', 'session', 'token_family')
@@ -581,10 +518,6 @@ pub const ACTIVITY_DATA_CHANGE_FILTER: &str = r#"(
         END
 )"#;
 
-/// The action codes the log really holds, for the «Действие» filter (screens
-/// QA 2026-11-12, E F2: the list offered names nothing was stored under).
-/// A loose index scan over `idx_audit_action`, so the large technical stream
-/// is not read row by row.
 async fn list_activity_actions(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -635,8 +568,6 @@ async fn list_activity(
         date_from,
         date_to,
     } = q;
-    // One code, or several comma-separated codes that share one label in
-    // the filter list (screens QA 2026-11-12, E F2/F11).
     let action = activity_action_filter(action.as_deref());
     let view = match normalize_activity_view(view) {
         Ok(value) => value,
@@ -677,8 +608,6 @@ async fn list_activity(
         );
     }
 
-    // Without full access the search must not find what the reader cannot
-    // see: redacted contexts and the names of patient and lead logins.
     let full_access = auth.role.has_full_access();
     let technical_entity_types: Vec<String> = TECHNICAL_AUDIT_ENTITY_TYPES
         .iter()
@@ -763,10 +692,6 @@ async fn list_activity(
     };
 
     match sqlx::query(
-        // The affected account by name, and the before/after values of an
-        // account change (`domain_diff_event` keeps them outside `context`):
-        // "user changed" without the changed field and with an id fragment
-        // as the object told the reader nothing (QA 2026-11-10, E F-7).
         r#"SELECT al.id, al.user_id, u.name AS user_name, u.email AS user_email,
                   u.role AS actor_role, COALESCE(target.role = 'patient', false) AS target_is_portal,
                   target.name AS target_name, target.email AS target_email,
@@ -906,8 +831,6 @@ async fn list_activity(
                     let entity_type: Option<String> =
                         r.try_get("entity_type").unwrap_or_default();
                     let actor_role: Option<String> = r.try_get("actor_role").unwrap_or_default();
-                    // A patient or lead login acting in its portal stays
-                    // anonymous for a reader without patient access.
                     let actor_hidden = !full_access && actor_role.as_deref() == Some("patient");
                     let target_is_portal =
                         r.try_get::<bool, _>("target_is_portal").unwrap_or(false);
@@ -918,8 +841,6 @@ async fn list_activity(
                         r.try_get::<Option<serde_json::Value>, _>("context")
                             .unwrap_or_default(),
                     );
-                    // A patient or lead login stays unnamed for a reader
-                    // without patient access, like its context.
                     let target_hidden = !full_access && target_is_portal;
                     let target_name: Option<String> = if target_hidden {
                         None
@@ -1059,11 +980,6 @@ async fn approve_pending(
         );
     }
 
-    // A pending forced password change does not block the approval: the
-    // session created on redemption is confined to the password-change
-    // endpoints (`TokenPair::password_change_required`). Refusing it here left
-    // an account with admin approval and a forced change unable to sign in at
-    // all (owner decision 2026-09-28, Q12).
     match sqlx::query(
         "UPDATE pending_logins pl SET status = 'approved', approved_by = $2, resolved_at = now()
          FROM users u
@@ -1163,9 +1079,6 @@ async fn reject_pending(
     }
 }
 
-/// A pending login is decided for its account: an existing CEO's sign-in is
-/// approved or rejected only by a CEO (`users.manage_ceo`), like every other
-/// change to the CEO account.
 async fn ensure_can_resolve_pending_login(
     state: &AppState,
     auth: &AuthUser,
@@ -1281,7 +1194,6 @@ mod tests {
     };
     use serde_json::json;
 
-    /// final-D S3-4: the active sessions list is paged, never unbounded.
     #[test]
     fn sessions_pages_are_bounded() {
         let page = |offset: Option<i64>, limit: Option<i64>| {
@@ -1308,7 +1220,6 @@ mod tests {
                 "login_failed".to_string()
             ])
         );
-        // An unknown code stays a filter (no rows), it never lifts it.
         assert_eq!(
             activity_action_filter(Some("Bad code!")),
             Some(vec!["Bad code!".to_string()])
@@ -1334,7 +1245,6 @@ mod tests {
             visible_activity_context(false, Some("auth"), false, Some(login.clone())),
             Some(login.clone())
         );
-        // An account event about a patient or lead login is patient data.
         assert_eq!(
             visible_activity_context(false, Some("user"), true, Some(login.clone())),
             Some(json!({ "redacted": true }))

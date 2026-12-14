@@ -36,7 +36,6 @@ describe("ZoomableImage gesture helpers", () => {
   });
 
   it("computes 2-finger pinch zoom anchored to the pinch midpoint and clamps bounds", () => {
-    // Spread fingers to 2x distance around point (150, 100) from scale=1, scroll=(0, 0).
     const zoomedIn = computePinchZoom({
       initialScale: 1,
       initialDistance: 100,
@@ -48,7 +47,6 @@ describe("ZoomableImage gesture helpers", () => {
     });
     expect(zoomedIn).toEqual({ scale: 2, scrollLeft: 150, scrollTop: 100 });
 
-    // Simultaneous 2-finger pan right by 30px and down by 20px shifts scroll accordingly.
     const pannedPinch = computePinchZoom({
       initialScale: 1,
       initialDistance: 100,
@@ -60,7 +58,6 @@ describe("ZoomableImage gesture helpers", () => {
     });
     expect(pannedPinch).toEqual({ scale: 2, scrollLeft: 120, scrollTop: 80 });
 
-    // Clamps at MAX_ZOOM_SCALE.
     const clampedMax = computePinchZoom({
       initialScale: 4,
       initialDistance: 50,
@@ -72,7 +69,6 @@ describe("ZoomableImage gesture helpers", () => {
     });
     expect(clampedMax.scale).toBe(MAX_ZOOM_SCALE);
 
-    // Pinches inward below 1x clamp cleanly to 1x and reset scroll offsets to 0.
     const clampedMin = computePinchZoom({
       initialScale: 1.5,
       initialDistance: 200,
@@ -84,7 +80,6 @@ describe("ZoomableImage gesture helpers", () => {
     });
     expect(clampedMin).toEqual({ scale: MIN_ZOOM_SCALE, scrollLeft: 0, scrollTop: 0 });
 
-    // Zero initial distance safely preserves initial scale without NaN.
     const zeroDist = computePinchZoom({
       initialScale: 2,
       initialDistance: 0,
@@ -151,7 +146,6 @@ describe("ZoomableImage markup", () => {
     expect(html).toContain("overscroll-contain");
     expect(html).toContain(">100%<");
 
-    // Minus, Plus, and Fit-to-window buttons all expose 40px / 44px touch targets with desktop fine-pointer compaction.
     const touchButtonMatches = html.match(
       /min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0/g,
     );

@@ -1,4 +1,3 @@
-//! Durable signing workflow. Remote mutations are never retried automatically.
 pub mod closure;
 pub mod connection;
 mod create;
@@ -6,7 +5,7 @@ pub(crate) mod defaults;
 pub(crate) mod demo_onboarding;
 mod effects;
 pub(crate) mod frames;
-mod legal;
+use gmed_shared::signature_legal as legal;
 mod onboarding;
 pub(crate) mod package;
 mod paper;
@@ -46,10 +45,6 @@ use crate::{
 };
 use provider::{Level, MAX_PDF, Signer, VerifiedRequest, sha256};
 
-/// `$1` = order: a Kostenübernahmeerklärung belongs to the order and none of
-/// its versions is signed yet. GMED's signature on the Einzelauftrag waits
-/// for it then (owner decision 2026-11-12; the KÜE says GMED confirms only
-/// afterwards).
 pub(crate) const ORDER_COST_COVERAGE_PENDING_SQL: &str = r#"SELECT EXISTS (
            SELECT 1 FROM documents d
            WHERE d.order_id = $1
@@ -97,7 +92,6 @@ pub fn router() -> Router<AppState> {
 fn error(status: StatusCode, code: &str) -> Response {
     (status, Json(json!({"error":code}))).into_response()
 }
-/// An error about one document of a package, so the composer can mark it.
 fn document_error(status: StatusCode, code: &str, document_id: Uuid) -> Response {
     (
         status,
@@ -168,11 +162,6 @@ fn eligibility_with_paper(row: &PgRow, paper_resign: bool) -> Option<&'static st
     {
         return Some("pdf_required");
     }
-    // The consent form needs the person's own choice of its options: with an
-    // electronic signature nobody can tick a box (2026-10-12). Paper stays
-    // possible (`paper::refusal` does not ask for it).
-    // The explicitly selected scan already contains the person's paper
-    // declaration. Send those exact bytes; never fill in consent choices.
     if signed_paper {
         return None;
     }
@@ -182,8 +171,6 @@ fn eligibility_with_paper(row: &PgRow, paper_resign: bool) -> Option<&'static st
     )
 }
 
-/// [`eligibility`], and for a consent form also whether the person chose
-/// differently since it was generated (`consent_choice_changed`).
 async fn current_eligibility(
     state: &AppState,
     row: &PgRow,
@@ -197,9 +184,6 @@ async fn current_eligibility_with_paper(
     paper_resign: bool,
 ) -> Result<Option<&'static str>, Response> {
     if let Some(reason) = eligibility_with_paper(row, paper_resign) {
-        // A form generated before the choice was recorded (DEV QA 2026-10-30:
-        // staff recorded the options after creating the form) needs a new
-        // version, not a choice: say "changed", never "not chosen yet".
         if reason == crate::consent_choices::MISSING
             && crate::consent_choices::current_for(
                 &state.db,
@@ -215,10 +199,6 @@ async fn current_eligibility_with_paper(
         return Ok(Some(reason));
     }
     if !paper_resign && let Ok(id) = row.try_get::<Uuid, _>("id") {
-        // An order document, estimate or Rahmenvertrag older than the last
-        // change of what it prints, and a one-parent document that names
-        // another parent than the one who signs it now (owner 2026-11-18):
-        // a new version is sent, so neither is offered nor preset.
         let mut conn = state.db.acquire().await.map_err(db_error)?;
         let current: Option<bool> = sqlx::query_scalar("SELECT document_terms_current($1)")
             .bind(id)
@@ -254,7 +234,6 @@ fn template_of(row: &PgRow) -> Option<String> {
     row.get::<Option<String>, _>("generated_template_id")
 }
 
-/// The statute that excludes this document from electronic signing, if any.
 fn electronic_form_excluded(row: &PgRow) -> Option<&'static str> {
     legal::electronic_form_excluded(template_of(row).as_deref(), &row.get::<String, _>("art"))
 }
@@ -269,13 +248,7 @@ enum SignerPolicy {
     ClientOnly,
     AgencyOnly,
     BothParties,
-    /// Kostenübernahmeerklärung: the payer (Kostenübernehmer) and GMED.
     PayerAndAgency,
-    /// The payer's own documents (phase 3b, D4): the payer's self-disclosure,
-    /// the patient's statement about the payer and the payer's copy of the
-    /// cost estimate. The payer and GMED sign; the patient side never does —
-    /// the self-disclosure holds the payer's identity data, which must not
-    /// reach the patient.
     PayerPackage,
 }
 
@@ -291,10 +264,6 @@ impl SignerPolicy {
         }
     }
 
-    /// The patient side is the client (or every legal representative) plus,
-    /// optionally, a minor patient who co-signs; a minor never signs alone.
-    /// The payer signs only a cost coverage declaration or the payer's own
-    /// documents, which nobody of the patient side signs.
     fn validate(self, signers: &[Signer]) -> Result<(), &'static str> {
         let has = |role: &str| signers.iter().any(|signer| signer.role == role);
         let (has_client, has_agency, has_payer) = (has("client"), has("agency"), has("payer"));
@@ -310,9 +279,6 @@ impl SignerPolicy {
         }
         match self {
             Self::PayerPackage => Err("payer_package_signers_required"),
-            // Everything else stays with the patient side and GMED: an order
-            // estimate would bring the payer the client's lines and the
-            // medical cost calculation (owner rule 2026-10-06, QA 2026-10-31).
             Self::Flexible | Self::BothParties if has_payer => Err("signature_policy_conflict"),
             Self::Flexible => Ok(()),
             Self::ClientOnly
@@ -333,13 +299,6 @@ impl SignerPolicy {
         }
     }
 
-    /// One merged PDF has one set of signers, so a package needs what its
-    /// strictest member needs. An internal agency-only document is never sent
-    /// together with documents for the patient side. Everybody invited reads
-    /// the whole PDF: the payer's documents (the cost coverage declaration
-    /// among them) therefore go out only with each other, never with a
-    /// document of the patient side or any other document (owner rule
-    /// 2026-10-06, QA 2026-10-31).
     fn combine(policies: impl IntoIterator<Item = Self>) -> Result<Self, &'static str> {
         let policies: Vec<Self> = policies.into_iter().collect();
         if policies.contains(&Self::AgencyOnly) {
@@ -387,13 +346,11 @@ fn signer_policy_for_parts(
     {
         return SignerPolicy::PayerAndAgency;
     }
-    // The payer's own documents of its signature package (phase 3b).
     if generated_template_id.is_some_and(is_payer_package_template)
         || is_payer_package_template(art)
     {
         return SignerPolicy::PayerPackage;
     }
-    // Internal GwG records: only the GMED staff member who filled them signs.
     if matches!(
         generated_template_id,
         Some("enhanced_due_diligence" | "gwg_identification")
@@ -403,8 +360,6 @@ fn signer_policy_for_parts(
     {
         return SignerPolicy::AgencyOnly;
     }
-    // Consents and the lead's patient form (a declaration of the client
-    // alone, owner request 2026-10-08): only the patient side signs.
     if matches!(
         generated_template_id,
         Some(
@@ -429,9 +384,6 @@ fn signer_policy_for_parts(
     SignerPolicy::Flexible
 }
 
-/// Only the patient side signs the document (consents, the lead's patient
-/// form): a signature on it is never the agency's countersignature. The
-/// sanctions gate reads it for paper signatures.
 pub(crate) fn signed_by_patient_side_only(
     generated_template_id: Option<&str>,
     compliance_kind: Option<&str>,
@@ -440,10 +392,6 @@ pub(crate) fn signed_by_patient_side_only(
     signer_policy_for_parts(generated_template_id, compliance_kind, art) == SignerPolicy::ClientOnly
 }
 
-/// Refuses a signature while the representatives' data the document needs are
-/// incomplete: for a contract the contracting representatives, for a
-/// person's own document (a parent's GwG sheet) only that person
-/// (DEV 2026-10-19). `row` is the document with its `generated_bindings`.
 pub(crate) async fn signature_details_check(
     conn: &mut sqlx::PgConnection,
     row: &PgRow,
@@ -486,9 +434,6 @@ fn signer_policy(row: &PgRow) -> SignerPolicy {
     )
 }
 
-/// The templates (and document types) only the payer and GMED sign: the
-/// payer's self-disclosure, the patient's statement about the payer and the
-/// payer's copy of the cost estimate.
 pub(crate) fn is_payer_package_template(template: &str) -> bool {
     matches!(
         template,
@@ -496,15 +441,10 @@ pub(crate) fn is_payer_package_template(template: &str) -> bool {
     )
 }
 
-/// The invitation languages the provider supports.
 pub(crate) fn invitation_languages() -> &'static [&'static str] {
     &provider::LANGUAGES
 }
 
-/// A package the server assembles itself (the payer's four documents, phase
-/// 3b): the documents in bundle order and the signers of the other side; the
-/// server adds GMED's default signers, the required read-only companions, the
-/// level QES and a deadline of 30 days unless one is given.
 pub(crate) struct FixedPackage {
     pub(crate) document_ids: Vec<Uuid>,
     pub(crate) signers: Vec<Signer>,
@@ -513,13 +453,8 @@ pub(crate) struct FixedPackage {
     pub(crate) expires_at: Option<DateTime<Utc>>,
 }
 
-/// How long the invitation of a server-assembled package stays open.
 const FIXED_PACKAGE_EXPIRY_DAYS: i64 = 30;
 
-/// Creates the signature request of a server-assembled package. Every check
-/// of `POST /signature-packages` applies; its errors pass through unchanged
-/// (`{ "error": code }`). Without a default GMED signer the package cannot
-/// be sent (422 `agency_signer_missing`).
 pub(crate) async fn create_fixed_package(
     state: &AppState,
     auth: &AuthUser,
@@ -568,7 +503,6 @@ fn request_level(row: &PgRow) -> Level {
         .unwrap_or_default()
 }
 
-/// Documents of a request in bundle order: the source first, then the members.
 pub(super) struct BundleEntry {
     pub(super) document_id: Uuid,
     pub(super) position: i16,
@@ -616,8 +550,6 @@ where
     Ok(entries)
 }
 
-/// Request details for the signature panel. Documents of a package that the
-/// viewer may not open are listed without their title.
 async fn public_request(
     state: &AppState,
     auth: &AuthUser,
@@ -729,7 +661,6 @@ async fn list(
         .await
         .is_ok();
     let signer_policy = signer_policy(&source);
-    // A signed version displays the history of its source as well.
     let rows = sqlx::query("SELECT r.* FROM document_signature_requests r WHERE source_document_id=$1 OR result_document_id=$1 OR EXISTS(SELECT 1 FROM document_signature_members m WHERE m.request_id=r.id AND (m.document_id=$1 OR m.result_document_id=$1)) ORDER BY created_at DESC LIMIT 30")
         .bind(id).fetch_all(&state.db).await.map_err(db_error)?;
     let provider = connection::current_provider(&state)
@@ -745,7 +676,6 @@ async fn list(
     } else {
         Value::Null
     };
-    // One entry per document signed together with this one, in bundle order.
     let signing_packages = if can_send {
         package::signing_options(&state, &auth, &source).await?
     } else {
@@ -780,9 +710,6 @@ async fn list(
         "electronic_form_excluded":electronic_form_excluded(&source),
         "can_sign_on_paper":can_send && paper::possible(&source),
         "paper_resign_available":paper_resign_available,
-        // An informational document (privacy information, cost estimate) is
-        // attached for acknowledgement and never signed itself: saying so
-        // here keeps the client from offering a composer that cannot send.
         "ineligible_reason":source_eligibility
             .or_else(|| electronic_form_excluded(&source).map(|_| "electronic_form_excluded"))
             .or_else(|| legal::informational(template_of(&source).as_deref()).then_some("informational_document_not_signable")),
@@ -802,7 +729,6 @@ struct CreateRequest {
     language: Option<String>,
 }
 
-/// Reads a stored source PDF for sending.
 async fn source_bytes(row: &PgRow) -> Result<Vec<u8>, &'static str> {
     current_source_bytes(row)
         .await?
@@ -816,9 +742,6 @@ async fn source_bytes(row: &PgRow) -> Result<Vec<u8>, &'static str> {
         })
 }
 
-/// The stored bytes of a source, `None` when the document has no usable
-/// stored file any more, and an error when storage could not be read; a read
-/// error is transient and must be retried, never treated as a changed source.
 async fn current_source_bytes(row: &PgRow) -> Result<Option<Vec<u8>>, &'static str> {
     let Some(key) = row.get::<Option<String>, _>("storage_key") else {
         return Ok(None);
@@ -833,8 +756,6 @@ async fn current_source_bytes(row: &PgRow) -> Result<Option<Vec<u8>>, &'static s
         .map_err(|_| "signature_storage_read_error")
 }
 
-/// Legacy endpoint: the document itself plus its preset companions. The
-/// generic composer uses `POST /signature-packages`.
 async fn create(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -864,8 +785,6 @@ async fn create(
     Ok((StatusCode::ACCEPTED, Json(json!({"id":request_id}))))
 }
 
-/// A request is visible only to whoever may open every document it covers;
-/// mutating it needs edit rights on every document in the bundle.
 async fn authorized_request(
     state: &AppState,
     auth: &AuthUser,
@@ -888,8 +807,6 @@ async fn authorized_request(
     Ok(row)
 }
 
-/// A newer choice invalidates still-open invitations. Clearing the lease
-/// prevents a worker holding an older snapshot from publishing its result.
 pub(crate) async fn invalidate_consent_choices(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -929,9 +846,6 @@ pub(crate) async fn invalidate_consent_choices(
     Ok((count, remote))
 }
 
-/// An existing patient changed the consent choice (owner request
-/// 2026-11-16): the still-open invitations of the patient's consent forms
-/// stop, as [`invalidate_consent_choices`] does for a lead.
 pub(crate) async fn invalidate_patient_consent_choices(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
@@ -969,8 +883,6 @@ pub(crate) async fn invalidate_patient_consent_choices(
     Ok((count, remote))
 }
 
-/// The people entitled to sign changed. Stop every still-open invitation for
-/// this inquiry, including order packages; signed evidence stays immutable.
 pub(crate) async fn invalidate_representative_identity(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -1009,9 +921,6 @@ pub(crate) async fn invalidate_representative_identity(
     Ok((count, remote))
 }
 
-/// The patient withdrew the consent that the payer receives the cost estimate
-/// (Art. 7 Abs. 3 DSGVO, QA 2026-10-31): every still-open invitation with the
-/// payer's copy stops, so that it does not reach the payer afterwards.
 pub(crate) async fn invalidate_cost_estimate_consent(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -1049,8 +958,6 @@ pub(crate) async fn invalidate_cost_estimate_consent(
     Ok((count, remote))
 }
 
-/// Local invalidation is already committed; a provider outage must not let
-/// an old consent acquire legal effects while remote withdrawal is attempted.
 pub(crate) async fn withdraw_invalidated_consents(state: &AppState, requests: &[(Uuid, String)]) {
     let Ok(Some(provider)) = connection::current_provider(state).await else {
         return;
@@ -1114,8 +1021,6 @@ async fn withdraw(
         .withdraw(remote)
         .await
         .map_err(|e| error(StatusCode::BAD_GATEWAY, e))?;
-    // Withdrawing a signing invitation is a legally relevant remote action:
-    // one audit row per document of the request, written together.
     let mut tx = state.db.begin().await.map_err(db_error)?;
     let entries = bundle_entries(&mut *tx, &row).await.map_err(db_error)?;
     for entry in &entries {
@@ -1136,7 +1041,6 @@ async fn withdraw(
         .await
         .map_err(db_error)?;
     }
-    // Poll authoritative status: the last signer may have completed concurrently.
     sqlx::query("UPDATE document_signature_requests SET next_poll_at=now() WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
@@ -1181,7 +1085,6 @@ pub fn spawn_worker(state: AppState) {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {
             interval.tick().await;
-            // Requests the provider cannot resolve do not stay active forever.
             match closure::close_stuck_requests(&state).await {
                 Ok(0) => {}
                 Ok(closed) => tracing::info!(closed, "Closed untrackable signature requests"),
@@ -1213,8 +1116,6 @@ pub fn spawn_worker(state: AppState) {
     });
 }
 
-/// Synchronises one request with the provider now. Integration tests drive
-/// the worker step by step with it.
 #[doc(hidden)]
 pub async fn poll_request_now(state: &AppState, id: Uuid) -> Result<bool, &'static str> {
     sqlx::query("UPDATE document_signature_requests SET next_poll_at=now() WHERE id=$1")
@@ -1339,10 +1240,6 @@ async fn sync_claim(state: &AppState, row: &PgRow, token: Uuid) -> Result<(), &'
             "EXPIRED" => "expired",
             _ => "error",
         };
-        // The deadline is enforced here, not by the provider: a request still
-        // open after `expires_at` is withdrawn there and closed as expired. A
-        // failed withdrawal (the last signer may just have signed) is retried
-        // with the next poll, which then sees the provider's final status.
         let deadline: Option<DateTime<Utc>> = row.get("expires_at");
         if status == "pending" && deadline.is_some_and(|deadline| deadline <= Utc::now()) {
             provider.withdraw(verified.id).await?;
@@ -1354,12 +1251,6 @@ async fn sync_claim(state: &AppState, row: &PgRow, token: Uuid) -> Result<(), &'
             .begin()
             .await
             .map_err(|_| "signature_database_error")?;
-        // Backoff (DEV audit 2026-10-23: an open request was asked every
-        // minute for days): the next poll waits as long as the request has
-        // stood unchanged, between 1 minute and 1 hour, and a poll that
-        // learns nothing new leaves `updated_at` alone. A webhook or a staff
-        // refresh sets `next_poll_at` to now as before. (SET reads the old
-        // row, so the comparisons see the stored values.)
         let updated = sqlx::query(
             r#"UPDATE document_signature_requests
                SET status = $3,
@@ -1391,8 +1282,6 @@ async fn sync_claim(state: &AppState, row: &PgRow, token: Uuid) -> Result<(), &'
         .execute(&mut *tx)
         .await
         .map_err(|_| "signature_database_error")?;
-        // The provider decided (declined, withdrawn, expired, error): record the
-        // status change for every document of the request, with the update.
         let terminal = updated.rows_affected() > 0 && previous != status && status != "pending";
         if terminal {
             let entries = bundle_entries(&mut *tx, row)
@@ -1429,7 +1318,6 @@ async fn archive(
     pdf: &[u8],
     report: &[u8],
 ) -> Result<(), &'static str> {
-    // The signed PDF is stored once, byte for byte as the provider returned it.
     let (_, pdf_key, _) = documents::store_document_blob(pdf, "signed.pdf")
         .await
         .map_err(|_| "signature_storage_error")?;
@@ -1451,8 +1339,6 @@ async fn archive(
         &report_key,
     )
     .await;
-    // A failed COMMIT can have succeeded on PostgreSQL. Keep blobs on any database
-    // failure; a retry sees the durable row and cannot delete committed evidence.
     match outcome {
         Ok(ArchiveOutcome::Committed { status, result_id }) => {
             closure::notify_archived(state, row, status, result_id).await;
@@ -1478,9 +1364,7 @@ enum ArchiveOutcome {
         status: &'static str,
         result_id: Uuid,
     },
-    /// Another worker archived the request already; nothing was written.
     Skipped,
-    /// Rolled back before anything was written; retry later.
     Retry(&'static str),
 }
 
@@ -1509,8 +1393,6 @@ async fn archive_transaction(
     };
     let source=sqlx::query("SELECT *, NOT EXISTS(SELECT 1 FROM documents v WHERE v.replaces_document_id=d.id) AS is_latest_version FROM documents d WHERE id=$1 FOR UPDATE")
         .bind(source_id).fetch_one(&mut *tx).await.map_err(|_|"signature_database_error")?;
-    // A storage read error says nothing about the source: roll back and retry
-    // instead of parking a valid signature in review.
     let current = match package::signing_sources_current_in_transaction(&mut tx, row, &source).await
     {
         Ok(current) => current,
@@ -1576,8 +1458,6 @@ async fn archive_transaction(
           FROM documents WHERE id=$1"#)
             .bind(source_id).bind(result_id).bind(prefix).bind(publish).bind(pdf.len() as i64).bind(pdf_key).bind(row.get::<Uuid,_>("requested_by"))
             .bind(verified.signed_at).execute(&mut *tx).await.map_err(|_|"signature_database_error")?;
-        // Keep a verified live version in the provider cards that hold its source.
-        // Test and stale evidence remains separate from those operational documents.
         if publish {
             sqlx::query("INSERT INTO provider_document_links(provider_id,document_id,linked_by) SELECT provider_id,$2,linked_by FROM provider_document_links WHERE document_id=$1 ON CONFLICT DO NOTHING")
                 .bind(source_id).bind(result_id).execute(&mut *tx).await.map_err(|_|"signature_database_error")?;
@@ -1585,14 +1465,11 @@ async fn archive_transaction(
                 .await
                 .map_err(|_| "signature_database_error")?;
         }
-        // Preserve record-level restrictions on the newly archived version.
         sqlx::query("INSERT INTO staff_user_access_rules(user_id,granted_for_role,resource_type,scope_type,resource_id,capability,effect,reason,granted_by,valid_from,valid_until) SELECT user_id,granted_for_role,resource_type,scope_type,$2,capability,effect,reason,granted_by,valid_from,valid_until FROM staff_user_access_rules WHERE resource_type='document' AND resource_id=$1 AND revoked_at IS NULL")
             .bind(source_id).bind(result_id).execute(&mut *tx).await.map_err(|_|"signature_database_error")?;
         sqlx::query("INSERT INTO staff_access_profile_rules(profile_id,resource_type,scope_type,resource_id,capability,effect,created_by) SELECT profile_id,resource_type,scope_type,$2,capability,effect,created_by FROM staff_access_profile_rules WHERE resource_type='document' AND resource_id=$1")
             .bind(source_id).bind(result_id).execute(&mut *tx).await.map_err(|_|"signature_database_error")?;
     }
-    // A signature gives nobody new access: release remains explicit, and only
-    // a portal release the source already had moves to the signed version.
     let status = if current { "completed" } else { "needs_review" };
     sqlx::query("UPDATE document_signature_requests SET status=$3,result_document_id=$4,report_storage_key=$5,report_sha256=$6,signed_sha256=$7,evidence=$8,last_error=$9,signed_at=$10,lease_until=NULL,lease_token=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2")
         .bind(id).bind(token).bind(status).bind(result_id).bind(report_key).bind(sha256(report)).bind(sha256(pdf)).bind(&verified.evidence)
@@ -1611,9 +1488,6 @@ async fn archive_transaction(
     )
     .await
     .map_err(|_| "signature_database_error")?;
-    // Legal effects (contract signed, consents, order signatures) only for a
-    // live, verified and current signature. Test results and documents that
-    // changed during signing never create them; a review decision may later.
     if publish {
         effects::apply(
             &mut tx,

@@ -7,9 +7,7 @@ describe("the rows «Завершить приём» saves", () => {
 
   it("keep the record's version of a row changed or removed since the wizard read it", () => {
     const readByWizard = [allergy("a", "Penicillin"), allergy("b", "Latex"), allergy("c", "Nuts")];
-    // Someone renamed "b" and deleted "c" on the patient card meanwhile.
     const latest = [allergy("a", "Penicillin"), allergy("b", "Latex (Handschuhe)")];
-    // The wizard edited "a", kept stale copies of "b" and "c", and added a new row.
     const local = [allergy("a", "Penicillin, schwer"), allergy("b", "Latex"), allergy("c", "Nuts"), allergy(null, "Pollen")];
     expect(withoutOutdatedRows(local, readByWizard, latest)).toEqual([
       allergy("a", "Penicillin, schwer"),

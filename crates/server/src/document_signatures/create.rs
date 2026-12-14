@@ -1,16 +1,8 @@
-//! Composing and sending a signature request: one document or a package of
-//! documents of one patient or one lead, merged into one PDF that is signed
-//! once. Every document is checked like a single request (edit rights, current
-//! version, PDF, not already signed or out for signature, electronic form
-//! allowed); the package takes the strictest signer policy and the highest
-//! minimum signature level of its documents.
 use super::*;
 use axum::extract::Query;
 use provider::{InvitationOptions, MAX_SIGNING_BUNDLE};
 
-/// At most this many documents are signed in one package.
 pub(super) const MAX_PACKAGE_DOCUMENTS: usize = 10;
-/// How far ahead an invitation may expire.
 const MAX_EXPIRY_DAYS: i64 = 180;
 
 pub(super) struct Plan {
@@ -39,7 +31,6 @@ pub(super) struct CreatePackageRequest {
     language: Option<String>,
 }
 
-/// `POST /signature-packages`
 pub(super) async fn create_package(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -63,8 +54,6 @@ pub(super) async fn create_package(
     Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))))
 }
 
-/// Patient or lead of a package. A package never mixes subjects; documents
-/// without a subject can only be signed alone.
 fn package_scope(rows: &[PgRow]) -> Result<(), Response> {
     if rows.len() < 2 {
         return Ok(());
@@ -114,7 +103,6 @@ fn normalized_language(language: Option<&str>) -> Result<Option<String>, Respons
     }
 }
 
-/// Languages recorded for the patient or lead of the document.
 async fn scope_languages(state: &AppState, row: &PgRow) -> Result<Vec<String>, Response> {
     match (
         row.get::<Option<Uuid>, _>("patient_id"),
@@ -140,8 +128,6 @@ async fn scope_languages(state: &AppState, row: &PgRow) -> Result<Vec<String>, R
     }
 }
 
-/// Client signers of a minor must be exactly the legal representatives
-/// required by custody. A payer/agency role cannot substitute for a parent.
 fn minor_clients_valid(required: &[String], expected: usize, clients: &[&str]) -> bool {
     let normalize = |value: &str| value.trim().to_ascii_lowercase();
     let required: std::collections::BTreeSet<String> = required
@@ -159,7 +145,6 @@ async fn validate_minor_clients(
     rows: &[PgRow],
     signers: &[Signer],
 ) -> Result<(), Response> {
-    // Payer-only and agency-only packages do not sign on the patient's behalf.
     if !signers
         .iter()
         .any(|signer| matches!(signer.role.as_str(), "client" | "minor"))
@@ -197,12 +182,6 @@ async fn validate_minor_clients(
             .iter()
             .filter(|person| person.slot.is_some())
             .collect::<Vec<_>>();
-        // Each document's own signers (owner rule 2026-11-18,
-        // `defaults::minor_signers`): the consents every custody parent, a
-        // contract document its party — one parent: the paying one (map item
-        // 94), else the one with access to the form (owner 2026-11-18) — and
-        // any other document the parent with access to the form. The package
-        // needs the union; the custody's count only while a consent is in it.
         let paying_parent = crate::routes::documents::paying_parent_contact(&mut conn, lead_id)
             .await
             .map_err(db_error)?;
@@ -273,10 +252,6 @@ async fn validate_minor_clients(
                 .ok()
                 .flatten()
                 .unwrap_or(Value::Null);
-            // The representatives who contract (owner decision 2026-10-19):
-            // the order's choice, else the relations the conversion stored on
-            // the patient, else every recorded parent; the trusted contacts
-            // of the profile only for old patients without relations.
             let party = crate::services::contracting_party::resolve(
                 &mut conn,
                 patient_id,
@@ -286,10 +261,6 @@ async fn validate_minor_clients(
             )
             .await
             .map_err(db_error)?;
-            // Without a lead nobody holds a form login: a package without a
-            // consent needs one parent, the first who can be invited, for
-            // its documents of the form parent's rule (owner rule
-            // 2026-11-18), as `defaults::suggested` names them.
             let kinds = rows
                 .iter()
                 .map(|row| {
@@ -401,7 +372,6 @@ pub(super) async fn create_request(
         ));
     }
 
-    // Edit rights on every document: sending exports it and changes its state.
     let mut rows = Vec::with_capacity(plan.document_ids.len());
     for id in &plan.document_ids {
         rows.push(signature_document_access(state, auth, *id, true).await?);
@@ -420,9 +390,6 @@ pub(super) async fn create_request(
         {
             return Err(document_error(StatusCode::CONFLICT, reason, id));
         }
-        // An order document or cost estimate older than the order's last
-        // change of terms is not sent out for a signature either, as the
-        // paper signature refuses it (paper.rs, QA 2026-10-30).
         if !paper_ids.contains(&id) {
             let (current, template): (Option<bool>, Option<String>) = sqlx::query_as(
                 "SELECT document_terms_current(d.id), d.generated_template_id FROM documents d WHERE d.id = $1",
@@ -506,9 +473,6 @@ pub(super) async fn create_request(
             ));
         }
     }
-    // The consent form declares the choice of the person who made it in the
-    // cabinet (for a minor the parent or guardian, QA 2026-10-12 A2-06): that
-    // person signs it.
     let client_emails: Vec<&str> = signers
         .iter()
         .filter(|signer| signer.role == "client")
@@ -536,8 +500,6 @@ pub(super) async fn create_request(
             id,
         ));
     }
-    // GMED countersigns a lead's contract or order only once the payer
-    // declaration is complete (third party: cost assumption signed first).
     crate::routes::lead_payer::check_signature_request(
         &state.db,
         &rows
@@ -556,7 +518,6 @@ pub(super) async fn create_request(
     )
     .await?;
 
-    // § 126a BGB: the level never falls below the strictest document.
     let minimum = rows.iter().map(minimum_level).max().unwrap_or_default();
     let level = plan.level.unwrap_or(Level::Qes);
     if level < minimum {
@@ -590,8 +551,6 @@ pub(super) async fn create_request(
             .await
             .map_err(|e| document_error(StatusCode::UNPROCESSABLE_ENTITY, e, id))?;
         let facts = package::inspect_pdf(&bytes);
-        // A PDF that already carries a signature would lose it in the bundle
-        // and confuse the provider's validation; it is sent on its own merits.
         if facts.signed {
             return Err(document_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -652,7 +611,6 @@ pub(super) async fn create_request(
     let source_id: Uuid = members[0].row.get("id");
     let source_hash = sha256(&bytes);
     let is_package = members.len() > 1;
-    // Transparency: every signer sees the complete set, in order, with pages.
     let mut page = 1;
     let index: Vec<legal::IndexEntry> = members
         .iter()
@@ -684,11 +642,7 @@ pub(super) async fn create_request(
     let message = legal::invitation_message(&index, &attachment_labels, note.as_deref(), &language);
     let title = legal::invitation_title(request_id);
 
-    // Hold the documents while committing the outbox; confirm none changed
-    // during reading/scanning and none went out for signature meanwhile.
     let mut tx = state.db.begin().await.map_err(db_error)?;
-    // Serialize creating an invitation with saving a newer own choice. The
-    // cabinet locks the lead first and then invalidates open requests.
     let scope_leads: Vec<Uuid> = members
         .iter()
         .filter_map(|member| member.row.get::<Option<Uuid>, _>("lead_id"))
@@ -703,9 +657,6 @@ pub(super) async fn create_request(
         .collect();
     sqlx::query("SELECT id FROM leads WHERE id = ANY($1) OR prospect_patient_id = ANY($2) OR converted_patient_id = ANY($2) OR id IN (SELECT source_lead_id FROM orders WHERE id = ANY($3)) ORDER BY id FOR UPDATE")
         .bind(&scope_leads).bind(&scope_patients).bind(&scope_orders).fetch_all(&mut *tx).await.map_err(db_error)?;
-    // The payer receives the cost estimate only with the patient's own consent
-    // (owner decision 2026-10-06), however the request is made (QA 2026-10-31).
-    // Read under the lead's lock: withdrawing the consent takes it first.
     for member in &members {
         let row = &member.row;
         if template_of(row).as_deref().unwrap_or(row.get("art")) == "payer_cost_estimate"
@@ -724,9 +675,6 @@ pub(super) async fn create_request(
             ));
         }
     }
-    // Lock the complete manifest, including documents whose paper/electronic
-    // signature already satisfies a required slot. A concurrent version insert
-    // must not make an old proof silently satisfy initial onboarding.
     let mut locked_ids = unique.clone();
     if let Some(manifest) = &onboarding_manifest {
         locked_ids.extend(manifest.items.iter().filter_map(|item| item.document_id));
@@ -845,8 +793,6 @@ pub(super) async fn create_request(
     for (index, attachment) in attachments.iter().enumerate() {
         package::persist(&mut tx, request_id, attachment, index as i16 + 1).await?;
     }
-    // Requesting a signature sends the documents to the provider: one audit
-    // row per document, committed together with the request.
     for (position, id) in document_ids
         .iter()
         .map(|id| ("signing", *id))
@@ -882,7 +828,6 @@ pub(super) async fn create_request(
     };
     let has_attachments = !attachments.is_empty();
     let state = state.clone();
-    // Persist first and respond immediately; a browser disconnect cannot trigger a second invitation.
     tokio::spawn(async move {
         let initial_signers = if has_attachments {
             &[][..]
@@ -923,8 +868,6 @@ pub(super) async fn create_request(
             .bind(request_id).bind(remote).bind(status).bind(reason).execute(&state.db).await {
             Err(e) => tracing::error!(error=%e,request_id=%request_id,"Could not persist signature submission outcome"),
             Ok(updated) if updated.rows_affected() == 0 => {
-                // Consent may have changed during the provider call. The local
-                // request stays invalid; withdraw the invitation just created.
                 if let Some(remote) = remote {
                     let invalidated: bool = sqlx::query_scalar("SELECT last_error IN ('consent_choice_changed','representative_changed','cost_estimate_consent_withdrawn') FROM document_signature_requests WHERE id=$1")
                         .bind(request_id).fetch_optional(&state.db).await.ok().flatten().unwrap_or(false);
@@ -944,10 +887,6 @@ pub(super) struct CandidateQuery {
     lead_id: Option<Uuid>,
 }
 
-/// `GET /signature-packages/candidates?document_id=|patient_id=|lead_id=` —
-/// the PDFs of one patient or lead that the caller may send, with what the
-/// composer needs to warn early: signer policy, minimum level, signature
-/// frames, size and whether a document is already out for signature.
 pub(super) async fn candidates(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -968,8 +907,6 @@ pub(super) async fn candidates(
         ),
         None => (query.patient_id, query.lead_id),
     };
-    // A patient's package draws on the patient's documents; a lead's on the
-    // lead's documents that do not belong to a patient yet.
     let ids: Vec<Uuid> = if patient_id.is_some() || lead_id.is_some() {
         sqlx::query_scalar(
             "SELECT d.id FROM documents d
@@ -1076,8 +1013,6 @@ pub(super) async fn candidates(
         None => None,
     };
     if let Some(manifest) = &onboarding_manifest {
-        // Initial defaults contain all current unsigned forms, never paper
-        // copies. Missing/blocked forms remain visible in the manifest.
         presets = manifest
             .items
             .iter()
@@ -1090,10 +1025,6 @@ pub(super) async fn candidates(
             })
             .collect();
     }
-    // The package suggests the signers of every preset document, the first
-    // document's first (`defaults::suggested_for_package`): a package started
-    // from a minor's contract still suggests the second custody parent, who
-    // signs the child's consents in it but not the contract.
     let first_id = first_row.map(|row| row.get::<Uuid, _>("id"));
     let mut package_rows: Vec<&PgRow> = first_row.into_iter().collect();
     for id in &presets {

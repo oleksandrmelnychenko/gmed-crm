@@ -5,9 +5,6 @@ import { draftFromPayer, otherParentOf, payerChoiceOf, payerInput, withPayerChoi
 import { payerPartyOf } from "./lead-request-recipient-model";
 import { leadRequestText, submitFieldLabel } from "./lead-request-text";
 
-// QA 2026-10-22: a parent on a phone must see whose field is meant (the child's, the own, the other
-// parent's), and the other parent of joint custody pays as a representative, never as a third party.
-
 const ru = leadRequestText("ru");
 
 function parent(id: string, slot: "rep1" | "rep2", mine: boolean, firstName: string): LeadRequestRepresentative {
@@ -34,7 +31,6 @@ describe("the missing list of a parent's login", () => {
   it("names the child's fields as the child's", () => {
     expect(submitFieldLabel(ru, "date_of_birth", true, null, true)).toBe("Личные данные ребёнка: Дата рождения");
     expect(submitFieldLabel(ru, "city", true, null, true)).toBe("Адрес ребёнка: Город");
-    // An adult's own request keeps the bare field name.
     expect(submitFieldLabel(ru, "date_of_birth")).toBe("Дата рождения");
   });
 
@@ -42,7 +38,6 @@ describe("the missing list of a parent's login", () => {
     const who = { mineSlot: "rep1" as const, custody: "joint" as const };
     expect(submitFieldLabel(ru, "rep1_citizenships", true, null, true, who)).toBe("Вы: Гражданство (если несколько — укажите все)");
     expect(submitFieldLabel(ru, "rep2_first_name", true, null, true, who)).toBe("Второй родитель: Имя");
-    // Without a login among the parents: no place numbers either (labels audit 2026-10-26, B5).
     expect(submitFieldLabel(ru, "rep2_first_name", true, null, true, { mineSlot: null, custody: "joint" })).toBe("Другой родитель: Имя");
   });
 });

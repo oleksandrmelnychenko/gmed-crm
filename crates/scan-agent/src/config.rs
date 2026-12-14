@@ -1,11 +1,3 @@
-//! Per-user state of the scan station: settings, the signed-in session and
-//! the outbox for scans that could not be uploaded yet.
-//!
-//! The session holds a rotating GMED refresh token. The server treats reuse
-//! of a spent refresh token as theft and revokes every session of the user,
-//! so all token refreshes run under an exclusive file lock and re-read the
-//! session first: two `gmed-scan` processes never refresh the same token.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,7 +13,6 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// `GMED_SCAN_HOME` or the platform's per-user configuration directory.
     pub fn resolve() -> Result<Self> {
         if let Some(dir) = std::env::var_os("GMED_SCAN_HOME").filter(|value| !value.is_empty()) {
             return Ok(Self::at(dir));
@@ -104,7 +95,6 @@ impl Paths {
         }
     }
 
-    /// Exclusive lock around session refreshes; released when dropped.
     pub fn lock_session(&self) -> Result<SessionLock> {
         self.ensure_dir()?;
         let mut options = OpenOptions::new();
@@ -128,13 +118,8 @@ pub struct SessionLock {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
-    /// GMED address, e.g. `https://gmed.example.de`.
     pub server: Option<String>,
-    /// Default scanner (eSCL root URL).
     pub scanner: Option<String>,
-    /// The default scanner's Bonjour identity (UUID or service name), used
-    /// to find it again when its address changes. `None` for an address
-    /// typed by hand.
     pub scanner_id: Option<String>,
 }
 
@@ -144,7 +129,6 @@ pub struct Session {
     pub email: String,
     pub access_token: String,
     pub refresh_token: String,
-    /// Unix seconds.
     pub access_expires_at: i64,
 }
 
@@ -158,8 +142,6 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
     }
 }
 
-/// Write through a temporary file and rename, so a crash never leaves a
-/// half-written session; the file is private to the user on Unix.
 fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let temporary = path.with_extension("json.tmp");
     let mut options = OpenOptions::new();

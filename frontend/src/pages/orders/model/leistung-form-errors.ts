@@ -1,16 +1,9 @@
-/**
- * Texts of the "add service" dialog of an order (QA 2026-11-10, D-07 and
- * D-08): each refusal names its own rule — a negative price is not "must be
- * a number" — and the server's English messages are shown in the UI language.
- */
-
 import { parseMoneyInput } from "@/lib/money";
 
 function tx(lang: string, ru: string, de: string) {
   return lang === "de" ? de : ru;
 }
 
-/** Why the typed unit price is refused, or null when it can be sent. */
 export function leistungUnitPriceProblem(raw: string, lang: string): string | null {
   const typed = raw.trim().replace(/\s/gu, "");
   if (!typed) {
@@ -21,7 +14,6 @@ export function leistungUnitPriceProblem(raw: string, lang: string): string | nu
     "Цена за единицу не может быть отрицательной.",
     "Der Einzelpreis darf nicht negativ sein.",
   );
-  // What the money parser takes ("95", "333,33", "1.250,00") is a number.
   const price = parseMoneyInput(raw);
   if (Number.isFinite(price)) return price < 0 ? negative : null;
   if (/^-\d/u.test(typed)) return negative;
@@ -35,7 +27,6 @@ export function leistungUnitPriceProblem(raw: string, lang: string): string | nu
   return tx(lang, "Цена за единицу должна быть числом.", "Einzelpreis muss numerisch sein.");
 }
 
-/** Why the typed VAT rate is refused, or null when it can be sent. */
 export function leistungVatRateProblem(raw: string, lang: string): string | null {
   const typed = raw.trim();
   const rate = Number(typed.replace(",", "."));
@@ -75,10 +66,6 @@ const SERVER_MESSAGES: Record<string, [ru: string, de: string]> = {
   ],
 };
 
-/**
- * The server's refusal of a service line in the UI language; any other
- * message is shown as sent.
- */
 export function localizeLeistungServerError(message: string, lang: string): string {
   const known = SERVER_MESSAGES[message.trim().replace(/\.$/u, "").toLowerCase()];
   return known ? tx(lang, known[0], known[1]) : message;

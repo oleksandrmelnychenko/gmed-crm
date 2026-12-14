@@ -13,11 +13,6 @@ export function fetchRepeatIntakes(patientId: string) {
   });
 }
 
-/**
- * Draft deletion is intentionally implemented as an audited archive. The
- * linked draft order is cancelled by the repeat-intake integrity trigger, so
- * no clinical or commercial history is physically erased.
- */
 export function discardRepeatIntake(leadId: string) {
   return apiFetch<void>(`/leads/${leadId}/failed-flow`, {
     method: "POST",

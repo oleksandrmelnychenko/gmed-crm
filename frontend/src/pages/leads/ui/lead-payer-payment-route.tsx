@@ -38,13 +38,6 @@ function RouteField({ label, error, children, className }: { label: string; erro
   );
 }
 
-/**
- * «Способ оплаты плательщика» in the wizard's payer section (owner
- * 2026-10-26): a third-party payer's payment route, prefilled with what is
- * stored and who gave it. Staff with leads.edit enter or correct it (counts
- * for the risk at once); everyone else reads it. The payer's later answer on
- * its link replaces staff's (last writer wins).
- */
 export function LeadPayerPaymentRoute({
   leadId,
   declaration,
@@ -62,7 +55,6 @@ export function LeadPayerPaymentRoute({
   lang: string;
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** The saved declaration; the section reloads what depends on it. */
   onSaved?: (saved: PayerDeclarationResponse | null) => void;
 }) {
   const stored = paymentRouteDraft(declaration);
@@ -74,12 +66,13 @@ export function LeadPayerPaymentRoute({
   const [serverError, setServerError] = useState<{ field: string; message: string } | null>(null);
   const loadedFor = useRef(`${leadId}:${storedKey}`);
   const activeLead = useRef(leadId);
-  activeLead.current = leadId;
+  useEffect(() => {
+    activeLead.current = leadId;
+  }, [leadId]);
 
   const patch = paymentRoutePatch(draft, saved);
   const dirty = Object.keys(patch).length > 0;
 
-  // Take the stored route unless staff are editing it (another lead always).
   useEffect(() => {
     const key = `${leadId}:${storedKey}`;
     if (loadedFor.current === key) return;
@@ -168,7 +161,6 @@ export function LeadPayerPaymentRoute({
   }
 
   const methods: string[] = [...STAFF_PAYMENT_METHODS];
-  // An older answer (cryptocurrency) stays selectable until staff change it.
   if (saved.payment_method && !methods.includes(saved.payment_method)) methods.push(saved.payment_method);
   const invalid = Object.keys(errors).length > 0;
 

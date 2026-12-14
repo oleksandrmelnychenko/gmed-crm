@@ -4,12 +4,14 @@ import {
   getLang,
   t as translateCatalog,
   uiText,
+  type Lang,
   type UiTextValues,
   type TranslationKey,
   type Translations,
   useLanguageBound,
 } from "@/lib/i18n";
 import { pluralWord } from "@/lib/i18n/plural";
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { formatRoleLabel } from "@/lib/role-labels";
 import { doctorSpecialtyLabel, type SpecializationLabelLang } from "@/pages/providers/model/specialization-labels";
 import type {
@@ -205,12 +207,10 @@ const INTERPRETER_LANGUAGE_STATUS_LABEL_KEYS = {
   "language match": "appointment_interpreter_language_status_match",
   "language missing": "appointment_interpreter_language_status_missing",
   "missing language": "appointment_interpreter_language_status_missing",
-  // The interpreter lists languages, none of them the patient's.
   "language listed": "appointment_interpreter_language_status_listed",
   "patient language unknown": "appointment_interpreter_language_status_patient_unknown",
 } satisfies LabelKeyMap;
 
-/** Reasons `interpreter_suggestions.rs` sends (English, fixed texts). */
 const INTERPRETER_REASON_LABEL_KEYS = {
   "preferred for this patient": "appointment_interpreter_reason_preferred_patient",
   "worked before": "appointment_interpreter_reason_worked_before",
@@ -221,7 +221,6 @@ const INTERPRETER_REASON_LABEL_KEYS = {
   "available interpreter": "appointment_interpreter_reason_available",
 } satisfies LabelKeyMap;
 
-/** The server appends the count: "worked before (2 appointments)". */
 const WORKED_BEFORE_REASON = /^worked before \((\d+) appointments?\)$/;
 
 function runtimeTranslations() {
@@ -252,14 +251,15 @@ export function appointmentText(
   return uiText(key, getLang(), values);
 }
 
-/**
- * Interpreter report hours in the UI language: "1,5 ч" / "1,5 Std." instead of
- * the API's "1.5" (QA 2026-10-11 C-17).
- */
+const PLURAL_RULES_BY_LANG: Record<Lang, Intl.PluralRules> = {
+  de: new Intl.PluralRules("de"),
+  ru: new Intl.PluralRules("ru"),
+};
+
 export function reportHoursText(hours: unknown) {
   const value = Number(String(hours ?? "").replace(",", "."));
   const formatted = Number.isFinite(value)
-    ? new Intl.NumberFormat(getLang() === "de" ? "de-DE" : "ru-RU", {
+    ? cachedNumberFormat(getLang() === "de" ? "de-DE" : "ru-RU", {
         maximumFractionDigits: 2,
       }).format(value)
     : String(hours ?? "");
@@ -272,7 +272,7 @@ export function appointmentPluralText(
   values?: UiTextValues,
 ) {
   const mergedValues = { ...values, count };
-  const category = new Intl.PluralRules(getLang()).select(count);
+  const category = PLURAL_RULES_BY_LANG[getLang()].select(count);
   const pluralKey = `${key}_${category}`;
   const pluralized = appointmentText(pluralKey, mergedValues);
   return pluralized === pluralKey
@@ -354,7 +354,6 @@ export function checklistPhaseLabel(phase: string | null | undefined) {
   }
 }
 
-/** «1 открытый пункт», «2 открытых пункта», «5 открытых пунктов». */
 export function attentionIssueLabel(count: number) {
   const one = appointmentText("appointments_open_issue");
   const few = appointmentText("appointments_open_issues");
@@ -583,11 +582,6 @@ export function interpreterSuggestionReasonLabel(value: string) {
   return labelKey ? tr[labelKey] : value;
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useAppointmentLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const APPOINTMENT_LABEL_LANGUAGE_HELPERS = {
   appointmentPluralText,
   appointmentText,

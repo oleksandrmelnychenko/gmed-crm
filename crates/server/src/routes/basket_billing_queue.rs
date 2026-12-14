@@ -1,18 +1,3 @@
-//! Billing work list of order baskets with services not yet invoiced (owner
-//! 2026-12-03).
-//!
-//! The basket of an order («Корзина», 2026-12-01) collects what was actually
-//! delivered: basket items, approved interpreter-report lines, completed
-//! visits and GMED's paid outlays (Kostenübernahme). `GET
-//! /basket-billing-queue` lists, one row per order, the basket items the
-//! patient is billed for that no active invoice bills yet, with their count,
-//! the service and outlay sums and the first and last day, so Billing sees
-//! which orders wait for an invoice without opening every order. Concierge
-//! services keep their own queue (`/concierge-billing-queue`). Read only:
-//! Billing, CEO and CEO assistant see every patient, a patient manager only
-//! the patients assigned to them. Cancelled orders are settled on
-//! termination and stay out.
-
 use std::collections::HashMap;
 
 use axum::{
@@ -36,7 +21,6 @@ use crate::{auth::middleware::AuthUser, money, money::CommercialRounding, state:
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
-/// Most orders one answer carries; `truncated` says when there are more.
 const QUEUE_LIMIT: usize = 500;
 
 pub fn router() -> Router<AppState> {
@@ -59,8 +43,6 @@ fn err(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// Which rows a role reads: `Some(false)` every patient, `Some(true)` only
-/// patients assigned to the caller, `None` no access.
 fn assigned_patients_only(role: Role) -> Option<bool> {
     match role {
         Role::Ceo | Role::CeoAssistant | Role::Billing => Some(false),
@@ -98,12 +80,6 @@ async fn list_open_baskets(
         return response;
     }
 
-    // The same open items the order's «Корзина» offers for an invoice:
-    // delivered or approved, not waived, billed to the patient and on no
-    // active invoice (draft included), or the rest of an estimate line an
-    // interim billed in part.
-    // Explicit patient deny rules apply before grouping and the limit
-    // (security review F-148).
     let not_denied = match crate::routes::patients::patient_not_denied_sql(
         &state,
         &auth,
@@ -217,7 +193,6 @@ async fn list_open_baskets(
         }
     }
 
-    // Longest waiting first: the oldest open day leads.
     let mut baskets = baskets.into_values().collect::<Vec<_>>();
     baskets.sort_by(|left, right| {
         left.first_day

@@ -1,27 +1,3 @@
-//! HTTP request tracing that never puts PII into logs.
-//!
-//! Two things are exported from this module:
-//!
-//! 1. [`init_subscriber`] — installs the global `tracing` subscriber from
-//!    the environment. `RUST_LOG` controls the level filter (default
-//!    `info`) and `LOG_FORMAT` controls the output format: unset or any
-//!    non-`json` value produces the human-friendly text format suitable
-//!    for local development, while `LOG_FORMAT=json` produces newline-
-//!    delimited JSON suitable for CloudWatch / Loki ingestion.
-//!
-//! 2. [`http_trace_layer`] — returns a [`TraceLayer`] configured with a
-//!    PII-safe [`MakeSpan`] implementation. The span's `route` field is
-//!    drawn from axum's [`MatchedPath`] extension (the literal route
-//!    pattern, e.g. `/api/v1/patients/{id}`), **not** from the raw URI.
-//!    Routes like `/api/v1/patients/<uuid>/cases/<uuid>` would otherwise
-//!    leak patient and case identifiers into CloudWatch retention, which
-//!    is a GDPR Art. 4(1) / ISO 27001 A.8.12 concern for health data.
-//!
-//! The positive path — a matched route rendering as `/api/v1/patients/{id}`
-//! — is tested through the integration-test harness that builds the real
-//! router. This module unit-tests the unmatched fallback and confirms that
-//! the extraction helper does not observe the raw URI.
-
 use axum::extract::MatchedPath;
 use axum::http::Request;
 use tower_http::trace::{MakeSpan, TraceLayer};
@@ -32,8 +8,6 @@ const LOG_FORMAT_ENV: &str = "LOG_FORMAT";
 const LOG_FORMAT_JSON: &str = "json";
 const ROUTE_UNMATCHED: &str = "<unmatched>";
 
-/// Install the global tracing subscriber. Must be called exactly once from
-/// `main` before any other tracing happens.
 pub fn init_subscriber() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
@@ -56,12 +30,6 @@ fn wants_json_format() -> bool {
         .unwrap_or(false)
 }
 
-/// Extract the log-safe route label for a request: the matched route
-/// pattern when axum has resolved one, otherwise a literal fallback.
-///
-/// The raw URI path and query string are never observed. This is the only
-/// logic path that decides what ends up in the `route` span field, so
-/// auditing PII posture reduces to auditing this function.
 fn route_label_for<B>(request: &Request<B>) -> &str {
     request
         .extensions()
@@ -70,8 +38,6 @@ fn route_label_for<B>(request: &Request<B>) -> &str {
         .unwrap_or(ROUTE_UNMATCHED)
 }
 
-/// Custom [`MakeSpan`] that records only the HTTP method and the matched
-/// route pattern.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PiiSafeMakeSpan;
 
@@ -85,10 +51,6 @@ impl<B> MakeSpan<B> for PiiSafeMakeSpan {
     }
 }
 
-/// Build the HTTP trace layer used by the server. The default
-/// `OnRequest` / `OnResponse` implementations from `tower_http` log
-/// only the method, status and latency — no request or response bodies,
-/// no headers — so wiring them through here is safe by construction.
 pub fn http_trace_layer() -> TraceLayer<
     tower_http::classify::SharedClassifier<tower_http::classify::ServerErrorsAsFailures>,
     PiiSafeMakeSpan,
@@ -104,9 +66,6 @@ mod tests {
 
     #[test]
     fn unmatched_request_uses_the_literal_fallback() {
-        // A request that never passed through axum's router has no
-        // MatchedPath extension. The helper must not fall back to the raw
-        // URI — that would defeat the whole point of this module.
         let request = Request::builder()
             .method(Method::GET)
             .uri("/api/v1/patients/11111111-2222-3333-4444-555555555555")
@@ -119,9 +78,6 @@ mod tests {
     #[test]
     fn wants_json_format_reads_env_var_case_insensitively() {
         // SAFETY: tests run single-threaded within this test harness entry
-        // because they mutate the process environment. If any other test
-        // in this crate touches LOG_FORMAT concurrently, add a Mutex.
-        // Safe wrappers (`unsafe` is required on edition 2024 for env).
         unsafe {
             std::env::remove_var(LOG_FORMAT_ENV);
         }

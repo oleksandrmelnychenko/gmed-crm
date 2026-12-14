@@ -53,7 +53,6 @@ describe("GwG identification sheet", () => {
   it("knows the sheet of a legal representative by the binding", () => {
     expect(ANNA).toBe(`representative:${ANNA_ID}`);
     expect(gwgSheetSubject(sheetOf(ANNA))).toBe(ANNA);
-    // A binding without an id is nobody's: it counts as the patient's, like other foreign documents.
     expect(gwgSheetSubject(sheetOf("representative:"))).toBe("contract_partner");
     expect(gwgSheetSubject(sheetOf("guardian"))).toBe("contract_partner");
   });
@@ -77,7 +76,6 @@ describe("GwG identification sheet", () => {
       sheetOf(ANNA, { id: "anna-old", created_at: "2026-10-04T10:00:00Z" }),
       sheetOf(ANNA, { id: "anna-new", created_at: "2026-10-05T12:00:00Z" }),
       sheetOf(BEN, { id: "ben" }),
-      // Made for the child before minors had sheets per representative.
       sheet({ id: "child" }),
     ];
     expect(currentGwgSheet(documents, ANNA)?.id).toBe("anna-new");
@@ -95,7 +93,6 @@ describe("GwG identification sheet", () => {
       status: "active",
       bindings: { gwg_identification: { subject: "contract_partner" } },
     });
-    // The server names the sheet after the person on it.
     expect(gwgSheetRequest({ leadId: "lead-1", subject: "contract_partner" })).not.toHaveProperty("auto_name");
     const payer = gwgSheetRequest({
       leadId: "lead-1",
@@ -113,7 +110,6 @@ describe("GwG identification sheet", () => {
   });
 
   it("keeps the order context of the sheet it replaces, whoever made it", () => {
-    // Made in the wizard with an order, replaced from the lead row without one.
     const fromRow = gwgSheetRequest({
       leadId: "lead-1",
       subject: "contract_partner",
@@ -121,7 +117,6 @@ describe("GwG identification sheet", () => {
     });
     expect(fromRow).toMatchObject({ order_id: "order-1", replace_document_id: "doc-wizard" });
     expect((fromRow.bindings as Record<string, unknown>).order_number).toBeUndefined();
-    // Made from the lead row without an order, replaced in the wizard of an order.
     const fromWizard = gwgSheetRequest({
       leadId: "lead-1",
       subject: "contract_partner",
@@ -132,7 +127,6 @@ describe("GwG identification sheet", () => {
     expect(fromWizard.order_id).toBeUndefined();
     expect(fromWizard.replace_document_id).toBe("doc-row");
     expect((fromWizard.bindings as Record<string, unknown>).order_number).toBeUndefined();
-    // A first sheet takes the wizard's order.
     expect(gwgSheetRequest({ leadId: "lead-1", subject: "contract_partner", orderId: "order-1" }).order_id).toBe("order-1");
   });
 
@@ -148,7 +142,6 @@ describe("GwG identification sheet", () => {
       replace_document_id: "anna-new",
       bindings: { gwg_identification: { subject: `representative:${ANNA_ID}` } },
     });
-    // The server names the document after the representative.
     expect(request).not.toHaveProperty("auto_name");
     expect(gwgSheetRequest({ leadId: "lead-1", subject: BEN })).not.toHaveProperty("auto_name");
   });
@@ -170,7 +163,6 @@ describe("uploads for a person who acts for the lead", () => {
     for (const art of ["identity", "passport", "aml_asset_origin_evidence", "", null, undefined]) {
       expect(isOtherPersonUploadArt(art)).toBe(false);
     }
-    // The payer's files are not a representative's.
     expect(isRepresentativeUploadArt("payer_identity")).toBe(false);
   });
 });
@@ -192,22 +184,18 @@ describe("which sheets the wizard offers", () => {
     expect(gwgSheetPlan({ minor: false, representatives: [], payer: { payer_kind: "self" } }).buttons).toEqual([
       { subject: "contract_partner", personName: "" },
     ]);
-    // A declaration stored before the payer type existed is a private person.
     for (const payer of [person, { payer_kind: "third_party" }, { payer_kind: "third_party", payer_type: null }]) {
       expect(gwgSheetPlan({ minor: false, representatives: [], payer }).buttons).toEqual([
         { subject: "contract_partner", personName: "" },
         { subject: "payer", personName: "" },
       ]);
     }
-    // A minor's list of representatives is not read for an adult.
     expect(gwgSheetPlan({ minor: false, representatives: parents, payer: null }).buttons).toEqual([
       { subject: "contract_partner", personName: "" },
     ]);
   });
 
   it("offers an adult's representative and legal guardian an own sheet beside the adult's", () => {
-    // Owner decision 2026-10-10: each person who acts for the adult gets one,
-    // next to the patient's own and before the payer's.
     const plan = gwgSheetPlan({ minor: false, representatives: [], actingPersons: parents, payer: person });
     expect(plan.buttons).toEqual([
       { subject: "contract_partner", personName: "" },
@@ -216,7 +204,6 @@ describe("which sheets the wizard offers", () => {
       { subject: "payer", personName: "" },
     ]);
     expect(plan.lacksRepresentative).toBe(false);
-    // A minor's sheets are the legal representatives' only.
     expect(gwgSheetPlan({ minor: true, representatives: [], actingPersons: parents, payer: null }).buttons).toEqual([]);
   });
 
@@ -226,7 +213,6 @@ describe("which sheets the wizard offers", () => {
       { id: "g", slot: "guardian" },
       { id: "r1", slot: "rep1" },
       { id: "r2", slot: "rep2" },
-      // On file, but the lead answered "no" to the question.
       { id: "x", slot: null },
     ];
     expect(adultActingPersons(people).map((item) => item.id)).toEqual(["a", "g"]);
@@ -235,8 +221,6 @@ describe("which sheets the wizard offers", () => {
   });
 
   it("offers a paying organisation the sheet for legal entities", () => {
-    // Owner decision 2026-10-22: the same subject `payer`, the server makes
-    // the form for legal entities.
     for (const payerType of ["company", "organisation", "insurance"]) {
       const plan = gwgSheetPlan({
         minor: false,
@@ -249,7 +233,6 @@ describe("which sheets the wizard offers", () => {
       ]);
       expect(plan.payerIsOrganisation).toBe(true);
     }
-    // A minor's paying organisation is never one of the parents: no waiting.
     expect(
       gwgSheetPlan({
         minor: true,
@@ -261,7 +244,6 @@ describe("which sheets the wizard offers", () => {
       { subject: ANNA, personName: "Anna Muster" },
       { subject: "payer", personName: "", organisation: true },
     ]);
-    // The type of a payer that is no longer a third party does not matter.
     expect(gwgSheetPlan({ minor: false, representatives: [], payer: { payer_kind: "self", payer_type: "company" } }).payerIsOrganisation)
       .toBe(false);
   });
@@ -290,7 +272,6 @@ describe("which sheets the wizard offers", () => {
     });
     expect(plan.buttons.map((button) => button.subject)).toEqual([ANNA, BEN]);
     expect(plan.payerSamePersonName).toBe("Anna Muster");
-    // "The same person" exists for a private payer of a minor only.
     expect(gwgSheetPlan({ minor: false, representatives: [], payer: person, payerSamePersonName: "Anna Muster" }).buttons)
       .toEqual([
         { subject: "contract_partner", personName: "" },
@@ -309,9 +290,7 @@ describe("which sheets the wizard offers", () => {
   it("holds the payer's sheet of a minor back until it is known whether the payer is a representative", () => {
     const loading = gwgSheetPlan({ minor: true, representatives: parents, payer: person, payerSamePersonUnknown: true });
     expect(loading.buttons.map((button) => button.subject)).toEqual([ANNA, BEN]);
-    // Nothing is claimed about the payer meanwhile.
     expect(loading.payerSamePersonName).toBeNull();
-    // An adult's payer is never a representative: nothing to wait for.
     expect(
       gwgSheetPlan({ minor: false, representatives: [], payer: person, payerSamePersonUnknown: true }).buttons.map(
         (button) => button.subject,
@@ -323,7 +302,6 @@ describe("which sheets the wizard offers", () => {
     const plan = gwgSheetPlan({ minor: true, representatives: [], payer: null });
     expect(plan.buttons).toEqual([]);
     expect(plan.lacksRepresentative).toBe(true);
-    // The payer can still get a sheet.
     expect(gwgSheetPlan({ minor: true, representatives: [], payer: person }).buttons).toEqual([
       { subject: "payer", personName: "" },
     ]);

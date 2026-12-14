@@ -1,9 +1,3 @@
-//! Owner decisions 2026-09-28 on the DSGVO package: request decisions and
-//! identity checks, the retention sweep, the deadline digest, breach closing
-//! and reopening, the Art. 18 restriction scope, consent revocation acting on
-//! shares, manual revocation of patient links and staff deactivation.
-//! Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -188,7 +182,6 @@ async fn rejecting_needs_a_reason_the_patient_sees_and_approved_requests_can_be_
     let objection = body["id"].as_str().unwrap().to_string();
     let review = format!("/api/v1/admin/compliance/privacy-requests/{objection}/review");
 
-    // Art. 12 Abs. 4: no rejection without a reason for the data subject.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -220,7 +213,6 @@ async fn rejecting_needs_a_reason_the_patient_sees_and_approved_requests_can_be_
     assert_eq!(body["status"], "rejected");
     assert_eq!(body["decision_reason"], reason);
 
-    // The portal shows the reason, never the internal note.
     let (status, body) =
         json_request(&app, "GET", "/api/v1/me/privacy-requests", &patient, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -234,8 +226,6 @@ async fn rejecting_needs_a_reason_the_patient_sees_and_approved_requests_can_be_
     assert_eq!(mine["decision_reason"], reason);
     assert!(mine.get("review_note").is_none());
 
-    // An approved request: a patient manager cannot revise it; CEO / IT can,
-    // with a reason. Identity is verified before a patient's erasure runs.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -354,7 +344,6 @@ async fn retention_sweep_respects_rejections_and_clinical_retention() {
         "clinical retention not expired"
     );
 
-    // A rejected sweep request is not raised again for the same inactive period.
     let request_id: Uuid =
         sqlx::query_scalar("SELECT id FROM patient_privacy_requests WHERE patient_id = $1")
             .bind(expired)
@@ -373,7 +362,6 @@ async fn retention_sweep_respects_rejections_and_clinical_retention() {
     sweep().await.unwrap();
     assert_eq!(raised(expired).await, 1);
 
-    // Reactivated and closed again later: a new inactive period, a new request.
     sqlx::query(
         "UPDATE patient_privacy_requests SET reviewed_at = now() - interval '3500 days' WHERE id = $1",
     )
@@ -390,11 +378,6 @@ async fn retention_sweep_respects_rejections_and_clinical_retention() {
     assert_eq!(raised(expired).await, 2);
 }
 
-/// An erasure put on hold until the retention of the medical documentation
-/// ends returns to the queue on that date: requested again with a new
-/// deadline and the step in its history, audited, and CEO and IT admin are
-/// told. A hold whose patient's retention was moved on by a later clinical
-/// entry follows the new date instead.
 #[tokio::test]
 async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -446,8 +429,6 @@ async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
         requests.push(request_id);
     }
     let (ended_request, running_request) = (requests[0], requests[1]);
-    // Any request type can be held until a date: a restriction request of the
-    // second patient, held for 30 days.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -478,11 +459,8 @@ async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
     assert_eq!(body["status"], "retention_hold");
     let requeue = || gmed_server::routes::retention::requeue_expired_retention_holds(&ctx.state);
 
-    // Nothing comes back before the date.
     assert_eq!(requeue().await.unwrap(), 0);
 
-    // The date passes. The first file's documentation may go now; the second
-    // got a clinical entry meanwhile, which moved its retention on.
     sqlx::query(
         "UPDATE patient_privacy_requests SET retention_until = now() - interval '1 hour' WHERE id = ANY($1)",
     )
@@ -500,8 +478,6 @@ async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
     let report = gmed_server::routes::retention::flag_expired_patient_files(&ctx.state)
         .await
         .unwrap();
-    // The ended erasure and the restriction (its date does not depend on the
-    // medical documentation); not the erasure whose retention moved on.
     assert_eq!(report.requeued, 2);
     let restriction_status: String =
         sqlx::query_scalar("SELECT status FROM patient_privacy_requests WHERE id = $1")
@@ -542,7 +518,6 @@ async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
     assert_eq!(last["action"], "requeue");
     assert_eq!(last["from_status"], "retention_hold");
     assert_eq!(last["to_status"], "requested");
-    // The processing stays restricted until the erasure is executed.
     let restricted: Value = sqlx::query_scalar("SELECT legal_status FROM patients WHERE id = $1")
         .bind(ended)
         .fetch_one(&pool)
@@ -566,7 +541,6 @@ async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
     assert_eq!(notice["request_type"], "erasure");
     assert!(notice["due_date"].is_string(), "{notice}");
 
-    // Back in the queue it is decided as usual: now it can be approved.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -578,7 +552,6 @@ async fn an_erasure_hold_returns_to_the_queue_when_the_retention_ends() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "approved");
 
-    // The other hold follows the moved retention and the restriction with it.
     let (status, held_until): (String, Option<chrono::DateTime<Utc>>) = sqlx::query_as(
         "SELECT status, retention_until FROM patient_privacy_requests WHERE id = $1",
     )
@@ -627,7 +600,6 @@ async fn incident_reopening_needs_a_reason_and_high_risk_needs_subject_notice() 
     let incident_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
     let path = format!("/api/v1/admin/compliance/incidents/{incident_id}");
 
-    // Reported after 72 hours: flagged as late.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -717,7 +689,6 @@ async fn deadline_digest_goes_to_ceo_and_it_once_per_german_day() {
     .await
     .unwrap();
 
-    // 05:00 in Berlin is before the send hour; 08:00 sends; later runs do not.
     assert_eq!(
         run_compliance_digest_at(&ctx.state, at("2030-03-04T04:00:00Z"))
             .await
@@ -836,7 +807,6 @@ async fn restricted_patient_blocks_new_work_and_disclosure_but_can_be_deactivate
     .await;
     assert_eq!(status, StatusCode::LOCKED, "{body}");
 
-    // Closing the file stays possible while restricted.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -929,7 +899,6 @@ async fn revoking_a_consent_revokes_its_shares_and_blocks_provider_shares() {
     assert_eq!(body["third_party_sharing_revoked"], true);
     assert_eq!(open_shares("secure_email").await, 0);
 
-    // No new provider share until the patient consents again.
     let share = json!({
         "shared_with_provider_id": provider_id,
         "channel": "email",
@@ -1026,7 +995,6 @@ async fn deactivating_staff_revokes_patient_links_and_lists_open_work() {
     .unwrap();
     assert_eq!(audit["reason"], "user_deactivated");
 
-    // The owned visit is flagged in the attention list; nothing is reassigned.
     let owner: Uuid = sqlx::query_scalar("SELECT owner_user_id FROM appointments WHERE id = $1")
         .bind(appointment_id)
         .fetch_one(&pool)
@@ -1058,10 +1026,6 @@ async fn deactivating_staff_revokes_patient_links_and_lists_open_work() {
     );
 }
 
-/// QA 2026-10-12 B2-10: an erasure that only waits for an open order is held
-/// without a date and without an Art. 18 restriction (unless the handler asks
-/// for one), the patient reads a neutral "waits for running orders", and the
-/// sweep returns the request to the queue once nothing is open any more.
 #[tokio::test]
 async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1139,11 +1103,9 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
         }
     };
 
-    // No date and no restriction by default.
     let (request_id, body) = hold(patient_id, None).await;
     assert_eq!(body["status"], "retention_hold", "{body}");
     assert_eq!(body["hold_reason"], "open_business", "{body}");
-    // The register says the patient has open business (QA 2026-10-12 B3-05).
     assert_eq!(body["patient_open_business"], true, "{body}");
     assert_eq!(body["retention_until"], Value::Null, "{body}");
     assert_eq!(
@@ -1151,13 +1113,10 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
         json!([format!("A-{t}-a")]),
         "{body}"
     );
-    // The register names the patient's languages: the reason the patient
-    // reads is written in one of them (QA 2026-10-12 B2-08).
     assert!(body["patient_languages"].is_array(), "{body}");
     let status = legal_status(patient_id).await;
     assert_ne!(status["processing_restricted"], true, "{status}");
 
-    // The patient reads that the request waits for the running orders.
     let (status, body) =
         json_request(&app, "GET", "/api/v1/me/privacy-requests", &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1171,7 +1130,6 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
     assert_eq!(mine["status"], "retention_hold", "{mine}");
     assert_eq!(mine["hold_reason"], "open_business", "{mine}");
 
-    // A restriction only when the handler asks for it.
     let (_, body) = hold(restricted_patient, Some(true)).await;
     assert_eq!(body["hold_reason"], "open_business", "{body}");
     let status = legal_status(restricted_patient).await;
@@ -1181,7 +1139,6 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
         "{status}"
     );
 
-    // While the order is open the request stays on hold.
     gmed_server::routes::retention::requeue_closed_business_holds(&ctx.state)
         .await
         .unwrap();
@@ -1199,7 +1156,6 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
     };
     assert_eq!(request_status().await.0, "retention_hold");
 
-    // The order is done: the request is due again, without a hold reason.
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
         .bind(orders[0])
         .execute(&pool)
@@ -1215,7 +1171,6 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
         audit_count(&pool, "privacy_request_requeued", patient_id, 1).await,
         1
     );
-    // Nothing is open any more: the review no longer offers to wait for it.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1235,8 +1190,6 @@ async fn an_erasure_held_for_open_business_waits_for_the_orders_not_ten_years() 
     assert_eq!(row["patient_open_business"], false, "{row}");
 }
 
-/// QA 2026-10-12 B3-05: a patient without orders or invoices is not offered
-/// the "waits for open orders" hold — the register says nothing is open.
 #[tokio::test]
 async fn an_erasure_without_orders_or_invoices_reports_no_open_business() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {

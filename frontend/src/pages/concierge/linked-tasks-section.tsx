@@ -91,7 +91,6 @@ const copy = {
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
-/** Create failures from a profile card use the work-center wording, not the load error. */
 export function linkedTaskCreateErrorMessage(error: unknown, lang: Lang) {
   return conciergeTaskErrorMessage(error, lang, copy[lang].createFailed);
 }
@@ -168,7 +167,6 @@ export function LinkedTasksSection({
   providerId?: string;
   leadId?: string;
   className?: string;
-  /** Lists and opens the tasks without the create action (CEO assistant). */
   readOnly?: boolean;
 }) {
   const { lang } = useLang();

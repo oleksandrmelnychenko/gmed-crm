@@ -4,10 +4,6 @@ import { MessageCircle } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-/**
- * What the interpreter asked or why they declined, in full: a quiet speech
- * line with the app's own surface colours (owner 2026-11-28: no yellow bar).
- */
 export function InterpreterComment({
   as: Tag = "p",
   children,

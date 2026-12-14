@@ -38,7 +38,6 @@ describe("isAppointmentCompletionTooEarly", () => {
 
   it("uses the Berlin calendar day by default", () => {
     vi.useFakeTimers();
-    // 23:30 UTC on 24 Sep is already 25 Sep in Berlin (UTC+2).
     vi.setSystemTime(new Date("2026-09-24T23:30:00Z"));
 
     expect(isAppointmentCompletionTooEarly("2026-09-25")).toBe(false);

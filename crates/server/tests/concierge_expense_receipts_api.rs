@@ -169,7 +169,6 @@ async fn seed_financial_fixture(
            ) VALUES ($1, 'non_medical', 'Berlin', 'Germany', true)
            RETURNING id"#,
     )
-    // The partner is the vendor the fixture receipts name (`submission_fields`).
     .bind("Berlin Driver GmbH")
     .fetch_one(pool)
     .await
@@ -403,8 +402,6 @@ async fn task_expense_endpoints_use_task_context_and_owner_permissions() {
     .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert_eq!(listed["items"].as_array().map(Vec::len), Some(1));
-    // The service's own list names the receipt sent from its task as well
-    // (release QA 2026-11-13, F-B3: the posted-receipts hint stayed empty).
     let (status, service_listed) = json_request(
         &context.app,
         "GET",
@@ -544,12 +541,6 @@ async fn finance_can_post_and_reverse_a_task_native_expense() {
     assert_eq!(reversed["item"]["status"], "reversed");
 }
 
-/// QA 2026-12-08 (T7-03): a receipt of another vendor, typed by the concierge
-/// on the task of a service that has a partner, was booked as the partner's
-/// supplier invoice (hotel owed 473,80 instead of 450,00). The supplier
-/// invoice belongs to the vendor the receipt names; only a receipt naming the
-/// partner is the partner's, and an unpaid one of an unregistered vendor is
-/// refused as on a task without a partner.
 #[tokio::test]
 async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -628,12 +619,6 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
     assert_eq!(partner_invoices, 1);
 }
 
-/// QA 2026-12-08 (T7-04): the concierge changed the actual cost of a service
-/// and cancelled it after accounting had approved, paid and re-billed its
-/// receipt. An approved receipt locks the costs and the cancellation for the
-/// concierge (409 `concierge_service_receipt_posted`, on the service form and
-/// through the task); unchanged amounts still save, the CEO keeps the path,
-/// and a reversal by accounting opens the service again.
 #[tokio::test]
 async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concierge() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -645,7 +630,6 @@ async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concie
     let (patient_id, _provider_id, service_id, _order_id, _order_leistung_id) =
         seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
     let task_id = linked_task_id(&context.pool, service_id).await;
-    // The concierge authored the task: cancelling it is the concierge's step.
     sqlx::query("UPDATE tasks SET assigned_by = $2 WHERE id = $1")
         .bind(task_id)
         .bind(concierge_id)
@@ -688,7 +672,6 @@ async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concie
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let expense_id = Uuid::parse_str(created["item"]["id"].as_str().unwrap()).unwrap();
-    // A pending receipt locks nothing yet.
     let (status, pending) = json_request(
         &context.app,
         "POST",
@@ -768,7 +751,6 @@ async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concie
     assert_eq!(service_status, "planned");
     assert_eq!(actual_cost, Some(Decimal::new(90, 0)));
 
-    // The form resends unchanged amounts with every save.
     let (status, saved) = json_request(
         &context.app,
         "POST",
@@ -778,7 +760,6 @@ async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concie
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // The CEO is not locked out.
     let (status, ceo_saved) = json_request(
         &context.app,
         "POST",
@@ -789,7 +770,6 @@ async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concie
     .await;
     assert_eq!(status, StatusCode::OK, "{ceo_saved}");
 
-    // Accounting reverses the receipt: the concierge may change and cancel again.
     let (status, reversed) = json_request(
         &context.app,
         "POST",
@@ -1278,9 +1258,6 @@ async fn finance_posting_preserves_all_payer_and_delivery_balance_semantics() {
         assert_eq!(status, StatusCode::OK, "{posted}");
         assert_eq!(posted["item"]["status"], "posted");
         assert_eq!(posted["item"]["service_delivered"], delivered);
-        // A receipt mapped to the order service the patient is billed for is
-        // GMED's cost of that service: the payer-based receivable stays on the
-        // external invoice, the patient owes nothing on top of the service.
         assert_eq!(
             posted["item"]["balance_consequence"]["order_service_billed"],
             !without_order
@@ -1456,7 +1433,6 @@ async fn finance_posting_preserves_all_payer_and_delivery_balance_semantics() {
             .await
             .unwrap();
             assert_eq!(order_ids, vec![None, None]);
-            // The orderless lifecycle is already reversed; do not reverse its payment twice.
             continue;
         }
 
@@ -1496,7 +1472,6 @@ async fn finance_posting_preserves_all_payer_and_delivery_balance_semantics() {
                 .find(|item| item["id"] == expense_id.to_string())
                 .unwrap();
             assert_eq!(updated["external_invoice"]["service_delivered"], true);
-            // Delivered, but the mapped order service is what the patient pays.
             assert_eq!(
                 updated["balance_consequence"]["patient_receivable_gross"],
                 "0"
@@ -2077,8 +2052,6 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
     let billing_id = seed_user(&context.pool, "billing", &format!("vendor-review-{tag}")).await;
     let (patient_id, _provider_id, service_id, order_id, _order_leistung_id) =
         seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
-    // A restaurant booking of the order's appointment, with a vendor that is
-    // no registered partner.
     let appointment_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                patient_id, order_id, appointment_type, title, date, status, created_by
@@ -2123,8 +2096,6 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
     let billing = auth_header(billing_id, "billing");
     let expense_date = gmed_server::app_time::today() - Duration::days(1);
 
-    // The review dialog proposes the order of the service's appointment
-    // (QA 2026-11-12 C-1), for the service and its task alike.
     let (status, service_context) = json_request(
         &context.app,
         "GET",
@@ -2155,8 +2126,6 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
         "{task_context}"
     );
 
-    // A receipt dated in the future is refused, not booked for today
-    // (QA 2026-12-08 T7-02).
     let (status, future) = submit_fixture_expense(
         &context.app,
         &concierge,
@@ -2185,7 +2154,6 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
     assert_eq!(created["item"]["order_id"], json!(order_id), "{created}");
     let expense_id = Uuid::parse_str(created["item"]["id"].as_str().unwrap()).unwrap();
 
-    // The finance notification carries the receipt facts for the staff UI.
     let body: String = sqlx::query_scalar(
         r#"SELECT body FROM user_notifications
            WHERE user_id = $1 AND kind = 'concierge_expense_submitted' AND entity_id = $2"#,
@@ -2226,12 +2194,8 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
             .await
             .unwrap();
     assert!(provider_id.is_none());
-    // Without a partner the receipt's vendor is the supplier of the payable.
     assert_eq!(supplier_name.as_deref(), Some("Berlin Driver GmbH"));
 
-    // Re-billed to the patient, the line is named after the Concierge
-    // service, not supplier + CON-<id> (QA 2026-11-12 C-4): Billing sees that
-    // default text and may write its own (QA 2026-12-08 T7-06).
     let (status, workspace) = json_request(
         &context.app,
         "GET",
@@ -2289,8 +2253,6 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
             .unwrap();
     assert_eq!(description.as_deref(), Some("Transfer zum Flughafen"));
 
-    // A receipt nobody has paid yet stays owed to a partner, so it needs one;
-    // its patient share is the full amount, booked once delivered.
     let (status, unpaid) = submit_fixture_expense(
         &context.app,
         &concierge,
@@ -2323,8 +2285,6 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
 }
 
-/// An agency-paid expense booked on a cash account (Kasse) never takes it
-/// below zero, like transfers and supplier payments.
 #[tokio::test]
 async fn agency_paid_expense_from_a_cash_account_needs_the_cash() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -2385,7 +2345,6 @@ async fn agency_paid_expense_from_a_cash_account_needs_the_cash() {
         })
     };
 
-    // 119,00 € from a Kasse holding 100,00 €: refused, nothing posted.
     let (status, refused) = json_request(
         &context.app,
         "POST",
@@ -2424,11 +2383,6 @@ async fn agency_paid_expense_from_a_cash_account_needs_the_cash() {
     assert_eq!(status, StatusCode::OK, "{posted}");
 }
 
-/// Money QA 2026-11-15 D-02 (owner 2026-11-12, concierge decisions 1 and 7):
-/// a concierge service is billed one way only — at its sale price or through
-/// its receipt re-billed at cost. Both in one draft, or one while a live
-/// invoice bills the other, is refused; cancelling one frees the other; the
-/// database refuses a second path written past the API.
 #[tokio::test]
 async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_both() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -2439,7 +2393,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     let billing_id = seed_user(&context.pool, "billing", &format!("once-review-{tag}")).await;
     let (patient_id, _provider_id, service_id, order_id, _order_leistung_id) =
         seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
-    // A released invoice needs the recipient's postal address.
     sqlx::query(
         r#"UPDATE patients
            SET address_street = 'Teststraße 1', address_zip = '10115',
@@ -2450,7 +2403,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     .execute(&context.pool)
     .await
     .unwrap();
-    // The service follows its task: the task is completed first.
     sqlx::query(
         "UPDATE tasks SET provider_id = NULL, status = 'completed' WHERE concierge_service_id = $1",
     )
@@ -2529,7 +2481,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
         })
     };
 
-    // Both paths in one draft: refused.
     let (status, body) = json_request(
         &context.app,
         "POST",
@@ -2541,7 +2492,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "concierge_service_with_its_receipt");
 
-    // The sale price on a draft: the receipt is no longer offered.
     let (status, sale_draft) = json_request(
         &context.app,
         "POST",
@@ -2577,7 +2527,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "concierge_receipt_service_billed");
 
-    // Cancelling the sale-price draft frees the receipt.
     let (status, body) = json_request(
         &context.app,
         "POST",
@@ -2598,7 +2547,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     assert_eq!(status, StatusCode::CREATED, "{receipt_draft}");
     let receipt_draft_id = Uuid::parse_str(receipt_draft["id"].as_str().unwrap()).unwrap();
 
-    // The receipt re-billed: the sale price is not offered, nor accepted.
     let (status, listed) = json_request(&context.app, "GET", &workspace_path, &billing, None).await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     let service = listed["concierge_services"]
@@ -2622,7 +2570,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "concierge_service_billed_by_receipt");
 
-    // Past the API the database refuses the second path as well.
     let error = sqlx::query(
         r#"INSERT INTO invoice_concierge_service_lines (
                invoice_id, concierge_service_id, invoice_line_index, quantity,
@@ -2643,9 +2590,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
         "{error}"
     );
 
-    // QA T7-11: the order no longer offers the sale price as «готово к
-    // выставлению счёта»; the billing list shows «По чеку» while the
-    // re-billing invoice is a draft and drops the service once it is issued.
     let (status, economics) = json_request(
         &context.app,
         "GET",
@@ -2695,11 +2639,6 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     );
 }
 
-/// Owner 2026-11-30: a Concierge receipt posted onto an order with
-/// pass-through lines names the order service it pays, as
-/// `POST /orders/{id}/external-invoices` requires (422
-/// `external_invoice_service_required`); nothing of the refused posting
-/// stays. A cancelled pass-through line or no order needs no service.
 #[tokio::test]
 async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -2764,7 +2703,6 @@ async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service()
         .unwrap()
     };
 
-    // The order has a pass-through line: no service named, nothing posted.
     let expense_id = submit().await;
     let (status, refused) = post(
         expense_id,
@@ -2791,7 +2729,6 @@ async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service()
     .unwrap();
     assert_eq!(reviews, 0, "the refused posting reviews nothing");
 
-    // With the order service named, the same receipt posts.
     let (status, posted) = post(
         expense_id,
         json!({
@@ -2812,13 +2749,11 @@ async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service()
     .unwrap();
     assert_eq!(linked, Some(order_leistung_id));
 
-    // Without an order the receipt needs no order service.
     let expense_id = submit().await;
     let (status, posted) = post(expense_id, json!({ "request_id": Uuid::new_v4() })).await;
     assert_eq!(status, StatusCode::OK, "{posted}");
     assert_eq!(invoices_of(expense_id).await, 1);
 
-    // A cancelled pass-through line no longer asks for one.
     sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
         .bind(pass_through)
         .execute(pool)
@@ -2834,12 +2769,6 @@ async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service()
     assert_eq!(invoices_of(expense_id).await, 1);
 }
 
-/// QA T7-17: posting a Concierge expense links its receipt onto
-/// `external_invoices.source_document_id` (even when submitted without an order
-/// and mapped to an order at posting time), exposes the document to authorized
-/// supplier-invoice viewers, keeps receipt provenance immutable, and allows
-/// paying and reversing a patient invoice that re-bills the receipt without
-/// tripping the receipt immutability trigger.
 #[tokio::test]
 async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_reversal() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -2856,7 +2785,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         seed_user(pool, "patient_manager", &format!("t717-pm-other-{tag}")).await;
     let (patient_id, _provider_id, service_id, order_id, _order_leistung_id) =
         seed_financial_fixture(pool, context.admin_id, concierge_id, &tag).await;
-    // A released invoice needs the recipient's postal address.
     sqlx::query(
         r#"UPDATE patients
            SET address_street = 'Teststraße 1', address_zip = '10115',
@@ -2904,7 +2832,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
     let today = gmed_server::app_time::today();
     let expense_date = today - Duration::days(1);
 
-    // 1. Submit an agency-paid delivered receipt WITHOUT order_id (documents.order_id IS NULL).
     let (status, created) = submit_fixture_expense(
         &context.app,
         &concierge,
@@ -2941,7 +2868,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         }
     };
 
-    // Before posting, assigned Patient Manager and another Concierge cannot open the receipt.
     assert_eq!(download_document(&manager).await.0, StatusCode::FORBIDDEN);
     assert_eq!(
         download_document(&other_concierge).await.0,
@@ -2949,7 +2875,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
     );
     assert_eq!(download_document(&ceo_assistant).await.0, StatusCode::OK);
 
-    // 2. Post the receipt WITH order_id mapped at review time: succeeds and links source_document_id.
     let (status, posted) = json_request(
         &context.app,
         "POST",
@@ -2981,7 +2906,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
             .unwrap();
     assert_eq!(stored_source_doc, Some(receipt_document_id));
 
-    // Supplier invoice listings and order details surface source_document_id.
     let (status, incoming_list) = json_request(
         &context.app,
         "GET",
@@ -3003,7 +2927,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         "{listed_row}"
     );
 
-    // Authorized supplier-invoice viewers can open the linked receipt; unauthorized roles stay blocked.
     for bearer in [&billing, &ceo_assistant, &manager] {
         let (status, bytes) = download_document(bearer).await;
         assert_eq!(status, StatusCode::OK);
@@ -3018,7 +2941,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         StatusCode::FORBIDDEN
     );
 
-    // 3. Receipt provenance remains immutable against staff edits, raw tampering, and deletion.
     let (status, edit_refused) = json_request(
         &context.app,
         "POST",
@@ -3053,7 +2975,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         "clearing source_document_id on posted concierge external invoice must fail"
     );
 
-    // 4. Re-bill the posted receipt onto a patient invoice, release it, and pay it in full.
     let (status, rebilled) = json_request(
         &context.app,
         "POST",
@@ -3110,7 +3031,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
     assert_eq!(paid["invoice"]["status"], "paid", "{paid}");
     let payment_id = Uuid::parse_str(paid["payment_transaction_id"].as_str().unwrap()).unwrap();
 
-    // Paying the patient invoice cleanly marks the receipt reimbursed (no trigger crash).
     let (receipt_status, receipt_pay_date, receipt_pay_method): (
         Option<String>,
         Option<chrono::NaiveDate>,
@@ -3126,7 +3046,6 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
     assert!(receipt_pay_date.is_some());
     assert_eq!(receipt_pay_method.as_deref(), Some("bank_transfer"));
 
-    // 5. Reversing the patient invoice payment cleanly restores the receipt to open.
     let (status, reversed) = json_request(
         &context.app,
         "POST",

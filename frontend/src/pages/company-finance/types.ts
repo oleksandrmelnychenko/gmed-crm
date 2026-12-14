@@ -1,6 +1,5 @@
 export type CompanyBalanceSide = "debit" | "credit" | "settled";
 export type CompanyCashMovementKind = "inflow" | "outflow";
-/** `in_review`: received, not approved yet; not a debt (owner 2026-12-09, QA T5-39). */
 export type CompanyLiabilityKind = "payable" | "in_review" | "expected" | "settled";
 export type CompanyProviderSettlementStatus =
   | "unpaid"
@@ -10,20 +9,14 @@ export type CompanyProviderSettlementStatus =
 
 export type CompanyFinancialSummary = {
   patient_receivables_calculated: string;
-  /** Open on invoices third-party payers pay; not in the patients' debt. */
   payer_receivables_calculated?: string;
   patient_credits: string;
-  /** Advances and overpayments of third-party payers; not in `patient_credits`. */
   payer_credits?: string;
-  /** Open on released invoices to clinics, doctors and other counterparties. */
   counterparty_receivables_calculated?: string;
-  /** Cash counterparties paid above their invoices. */
   counterparty_credits?: string;
   counterparty_overdue?: string;
-  /** Approved supplier invoices only. */
   provider_payables: string;
   expected_provider_costs: string;
-  /** Supplier invoices still in review: neither payable nor in the position. */
   provider_in_review?: string;
   unreconciled_external_receivables: string;
   reconciliation_required: boolean;
@@ -33,9 +26,7 @@ export type CompanyFinancialSummary = {
   cash_inflow: string;
   cash_outflow: string;
   net_cash_flow: string;
-  /** Open amounts of released advance invoices: requests, not receivables. */
   open_advance_requests?: string;
-  /** Overpayments moved between invoices in the period: no money moved. */
   non_cash_offsets?: string;
 };
 
@@ -45,20 +36,17 @@ export type CompanyPatientPosition = {
   patient_name: string;
   is_active: boolean;
   invoice_due: string;
-  /** Open on invoices a third-party payer pays; not in `calculated_balance`. */
   payer_due?: string;
   payer_names?: string | null;
   external_receivable: string;
   manual_balance: string;
   available_prepayment: string;
-  /** Cash above what the patient's invoices ask for (overpayment). */
   invoice_cash_credit: string;
   calculated_balance: string;
   balance_side: CompanyBalanceSide;
   reconciliation_required: boolean;
 };
 
-/** Balance of one invoice recipient that is not a patient (QA 2026-12-08 T5-03). */
 export type CompanyCounterpartyBalance = {
   recipient_identity: string;
   recipient_name: string | null;
@@ -166,7 +154,6 @@ export type CompanyProviderStatementMovement = {
   amount_charged: string;
   amount_paid: string;
   running_balance: string;
-  /** Null for a company invoice or a patient invoice without an order. */
   order_id: string | null;
   order_number: string;
   patient_id: string | null;
@@ -187,7 +174,6 @@ export type CompanyProviderStatement = {
     paid_gross: string;
     reversed_gross: string;
     expected_gross: string;
-    /** Invoices in review: not charged until approved. */
     in_review_gross?: string;
     closing_balance: string;
   };
@@ -385,9 +371,7 @@ export type CompanyConciergeExpenseItem = {
     company_paid_gross: string;
     provider_liability_gross: string;
     intended_patient_receivable_gross: string;
-    /** A not yet paid receipt: the patient share is booked on delivery. */
     patient_receivable_after_delivery?: boolean;
-    /** Receipt of an order service billed to the patient: a GMED cost, no receivable. */
     order_service_billed?: boolean;
     intended_company_paid_gross: string;
     intended_provider_liability_gross: string;
@@ -404,7 +388,6 @@ export type CompanyConciergeExpenseOrderService = {
   name: string;
   description: string | null;
   provider_id: string | null;
-  /** A transit line (pass-through) that may bill the same costs. */
   is_cost_passthrough?: boolean;
 };
 

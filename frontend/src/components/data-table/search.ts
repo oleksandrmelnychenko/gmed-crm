@@ -4,12 +4,6 @@ export type SearchContext<T> = {
   fields: readonly FieldAccessor<T>[];
 };
 
-/**
- * German-aware fold: lowercases and substitutes umlauts/eszett with their standard
- * digraphs (ä→ae, ö→oe, ü→ue, ß→ss) so a query typed without a German keyboard matches
- * stored umlauts. Mirrors the SQL `de_normalize()` used by the list endpoints, so
- * client-side filtering of server results stays consistent with server-side search.
- */
 export function deNormalize(value: string): string {
   return value
     .toLowerCase()
@@ -29,8 +23,6 @@ function digitsOnly(value: string): string {
   return value.replace(/\D/g, "");
 }
 
-// Substring match against the (already de_normalize'd) blob, plus a digit-only fallback
-// for phone format tolerance. `digitBlob` is the precomputed digit-only form of `blob`.
 function blobContainsToken(blob: string, digitBlob: string, token: string) {
   const folded = deNormalize(token);
   if (blob.includes(folded)) return true;
@@ -85,8 +77,6 @@ export function searchWithIndex<T>(
 ): T[] {
   const tokens = tokenize(query);
   if (tokens.length === 0) return index.map((entry) => entry.row);
-  // Tokens from tokenize() are already de_normalize'd; precompute each token's digit form
-  // once (not per row) so filtering stays cheap on large lists.
   const prepared = tokens.map((text) => {
     const digits = digitsOnly(text);
     return { text, digits: digits.length >= 3 ? digits : "" };

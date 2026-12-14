@@ -133,7 +133,6 @@ describe("LeadPayerSignatureFlow", () => {
   });
 });
 
-/** A self-payer on a server that stores sections 7–8; the lead chose "to me". */
 const selfPayer: PayerDeclaration = {
   payer_kind: "self",
   acts_on_own_account: true,
@@ -173,7 +172,6 @@ const selfPayer: PayerDeclaration = {
   updated_at: "2026-10-06T09:15:00Z",
 };
 
-/** The same self-payer on an older server: no section 7, no staff fields. */
 const olderSelfPayer: PayerDeclaration = Object.fromEntries(
   Object.entries(selfPayer).filter(([key]) => !key.startsWith("invoice_")),
 ) as PayerDeclaration;
@@ -185,7 +183,6 @@ function renderSection(
   portalIntake: LeadPortalIntake | null = null,
 ) {
   return renderToStaticMarkup(
-    // A third party has a date of birth: the date field needs the pickers' adapter.
     <LocalizationProvider dateAdapter={AdapterDayjs}>
       <LeadPayerDeclarationSection
         leadId="lead-1"
@@ -204,7 +201,6 @@ function renderSection(
   );
 }
 
-/** The markup of the invoice recipient block, found by its test id. */
 function recipientBlock(html: string): string {
   const start = html.indexOf('data-testid="lead-payer-invoice-recipient"');
   if (start < 0) return "";
@@ -292,21 +288,17 @@ describe("LeadPayerDeclarationSection: invoice recipient (section 7)", () => {
     expect(block).toContain("Steuernummer получателя счёта");
     expect(block).toMatch(/<input[^>]*value="DE123456789"/);
     expect(block.match(/<input\b/g)).toHaveLength(2);
-    // Nothing of the lead's choice can be edited.
     expect(block).not.toMatch(/<(select|input[^>]*type="radio")/);
   });
 
   it("says where the invoice goes when only the answer of before step 3 is stored; nothing while unanswered", () => {
-    // Without the cabinet's step-3 rows, "Счёт направляется" is the only line naming the recipient.
     const other = renderSection({ ...selfPayer, invoice_to: "other", invoice_name: "Beispiel GmbH" });
     expect(recipientBlock(other)).toContain("Beispiel GmbH");
     expect(recipientBlock(other)).toContain("Счёт направляется");
     expect(recipientBlock(other)).toContain("по другому адресу");
-    // Unanswered: no block with an empty e-mail row, no tax inputs for a recipient nobody named.
     const open = renderSection({ ...selfPayer, invoice_to: null, invoice_vat_id: null });
     expect(open).not.toContain("lead-payer-invoice-recipient");
     expect(open).not.toContain("выбирает пациент в кабинете");
-    // Stored tax numbers stay editable even then.
     const taxed = renderSection({ ...selfPayer, invoice_to: null, invoice_vat_id: "DE123456789" });
     expect(recipientBlock(taxed)).toContain("USt-IdNr. получателя счёта");
   });
@@ -336,7 +328,6 @@ describe("LeadPayerDeclarationSection: invoice recipient (section 7)", () => {
 });
 
 describe("LeadPayerDeclarationSection: badge and contact consent", () => {
-  /** A parent of a minor who pays and holds a cabinet login. */
   const payingParent: PayerDeclaration = {
     ...selfPayer,
     payer_kind: "third_party",
@@ -347,7 +338,6 @@ describe("LeadPayerDeclarationSection: badge and contact consent", () => {
     contact_consent_at: null,
   };
 
-  /** The markup of the consent line. */
   const consentLine = (html: string) => {
     const start = html.indexOf('data-testid="lead-payer-contact-consent"');
     return start < 0 ? "" : html.slice(start, html.indexOf("</p>", start));
@@ -360,7 +350,6 @@ describe("LeadPayerDeclarationSection: badge and contact consent", () => {
     expect(consentLine(renderSection(payingParent, de, { contact_consent_required: false }))).toContain(
       "Einwilligung zur Kontaktweitergabe: nicht nötig (Elternteil zahlt)",
     );
-    // Any other payer, and an older server without the key: as before.
     expect(consentLine(renderSection(payingParent, tx, { contact_consent_required: true }))).toContain("ещё не дано");
     expect(consentLine(renderSection(payingParent))).toContain("ещё не дано");
   });
@@ -383,7 +372,6 @@ describe("LeadPayerDeclarationSection: badge and contact consent", () => {
 });
 
 describe("LeadPayerDeclarationSection: the self-payer's source of funds from the cabinet's extra step", () => {
-  /** The lead chose "other" with words in the cabinet; staff chose nothing. */
   const stated: PayerDeclaration = {
     ...selfPayer,
     source_of_funds: null,
@@ -439,14 +427,12 @@ describe("LeadPayerDeclarationSection: the self-payer's source of funds from the
     );
   }
 
-  /** The markup of the read-only block. */
   function block(html: string): string {
     const start = html.indexOf('data-testid="lead-payer-self-funds"');
     if (start < 0) return "";
     return html.slice(start, html.indexOf('data-testid="lead-payer-invoice-recipient"', start));
   }
 
-  /** The markup of the patient's own record. */
   function ownFunds(html: string): string {
     const start = html.indexOf('data-testid="lead-payer-own-funds"');
     if (start < 0) return "";
@@ -468,7 +454,6 @@ describe("LeadPayerDeclarationSection: the self-payer's source of funds from the
     expect(own).toContain('value="other"');
     expect(own).toContain(">Другое<");
     expect(own).toContain("Stipendium der Stiftung");
-    // One field: staff's own choice of the source is not offered for the patient.
     expect(html).not.toContain('aria-label="Источник средств"');
     const byStaff = ownFunds(renderWithDetails(
       { ...stated, self_funds_entered_by: "staff" },
@@ -529,12 +514,9 @@ describe("LeadPayerDeclarationSection: the self-payer's source of funds from the
     expect(html).not.toContain('aria-label="Источник средств"');
     expect(html).toContain('data-testid="lead-payer-funds-patient-statement"');
     expect(html).toContain("Со слов пациента");
-    // Until the payer answered, staff's entry stands in.
     const open = renderWithDetails(viktor, null, tx, { ...funds, payer: personFunds({ person: "payer" }) });
     expect(open).toContain('aria-label="Источник средств"');
     expect(open).toContain("пока плательщик не ответил");
-    // The payer answered on paper (identified by the signed Selbstauskunft):
-    // staff transcribe the funds, the label no longer waits (QA 2026-10-25, F-F4).
     const paper = renderWithDetails(viktor, null, tx, { ...funds, payer: personFunds({ person: "payer" }) }, {
       identification: { required: true, identified: true, statement_sent: false, self_disclosure_signed: true, identity_document: true },
     });
@@ -548,11 +530,9 @@ describe("LeadPayerDeclarationSection: the self-payer's source of funds from the
     expect(withoutIntake).toBe("");
     const thirdParty = renderWithDetails({ ...stated, payer_kind: "third_party", self_funds_source: null }, details());
     expect(thirdParty).not.toContain('data-testid="lead-payer-self-funds"');
-    // Nothing stated and no proof asked: no block, no "not stated yet" label (owner 2026-10-19).
     const empty = renderWithDetails({ ...stated, self_funds_source: null, self_funds_description: null }, details({ funds_proof_documents: [] }, { funds_source: null, funds_description: null }));
     expect(empty).not.toContain('data-testid="lead-payer-self-funds"');
     expect(empty).not.toContain("ещё не указаны");
-    // An older server knows nothing of it.
     expect(renderSection(selfPayer)).not.toContain('data-testid="lead-payer-self-funds"');
   });
 });
@@ -649,13 +629,11 @@ describe("LeadPayerDeclarationSection: a minor's parent or legal representative 
     expect(html).toContain("Платит третье лицо");
     expect(html).not.toContain("Пациент платит сам");
     expect(html).toContain('checked="" value="representative"');
-    // The parent chosen among the minor's representatives, by name.
     const select = html.slice(html.indexOf('data-testid="lead-payer-representative"'));
     expect(select).toContain('aria-label="Кто из родителей / представителей платит"');
     expect(select).toContain('value="rep-anna"');
     const german = renderSection(representativePays, de, minorStatus);
     expect(german).toContain("Ein Elternteil / gesetzlicher Vertreter zahlt");
-    // An adult keeps "the patient pays".
     expect(renderSection(selfPayer)).toContain("Пациент платит сам");
   });
 
@@ -669,7 +647,6 @@ describe("LeadPayerDeclarationSection: a minor's parent or legal representative 
     expect(card).toContain("Musterweg 1");
     expect(card).toContain("10115");
     expect(card).toContain("Berlin");
-    // No third-party form, no "paying parent" note of the old third-party rows.
     expect(html).not.toContain("Плательщик (третье лицо)");
     expect(html).not.toContain('data-testid="lead-payer-paying-parent"');
   });
@@ -681,11 +658,9 @@ describe("LeadPayerDeclarationSection: a minor's parent or legal representative 
     expect(body.payer_representative_id).toBe("rep-anna");
     expect(body.first_name).toBeNull();
     expect(body.street).toBeNull();
-    // Not "the third party's details": the parent is to be chosen.
     expect(payerFormMissing({ ...form, representativeId: "" })).toEqual(["payer_representative_missing"]);
     expect(payerReasonLabel("payer_representative_missing", tx)).toBe("Выберите, кто из родителей / законных представителей платит");
     expect(payerReasonLabel("payer_representative_missing", de)).not.toContain("Zahler/in");
-    // Without a trigger the source of funds is not asked (2026-10-19).
     expect(payerFormMissing({ ...form, sourceOfFunds: "" }, false)).not.toContain("payer_source_of_funds_missing");
     expect(chosenPayerRepresentative({ kind: "representative", representativeId: "rep-ben" }, minorStatus)?.name).toBe("Ben Muster");
     expect(payerKindOptions(true, "self", tx).map(([kind]) => kind)).toEqual(["representative", "third_party", "self"]);
@@ -714,7 +689,6 @@ describe("LeadPayerDeclarationSection: a minor's parent or legal representative 
     expect(html).not.toContain('data-testid="lead-payer-contact-consent"');
     expect(payerFormMissing(payerDeclarationToForm(parentRow), true, true)).not.toContain("payer_not_informed");
     expect(payerFormMissing(payerDeclarationToForm(parentRow), true, false)).toContain("payer_not_informed");
-    // The matched parent is offered as "the parent pays" in one click.
     const matched = renderSection(parentRow, tx, { minor: true, paying_parent: true, representatives: [anna, ben], payer_representative: anna, cost_assumption: { required: false, document_id: null, current: false, signed: false, signed_at: null } });
     expect(matched).toContain('data-testid="lead-payer-paying-parent-convert"');
     expect(matched).toContain("Записать как «Платит родитель»: Anna Muster");

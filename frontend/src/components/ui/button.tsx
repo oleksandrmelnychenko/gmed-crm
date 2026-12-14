@@ -52,7 +52,6 @@ function Button({
 }: ButtonPrimitive.Props &
   VariantProps<typeof buttonVariants> & {
     requireChanges?: boolean
-    /** `write` marks a mutation trigger that a read-only scope disables. */
     "data-action"?: "write" | (string & {})
   }) {
   const saveDisabled = useOverlaySaveDisabled(requireChanges ?? (props.type === "submit" ? undefined : false))

@@ -64,11 +64,9 @@ describe("updateAppointmentSchedule", () => {
     await updateAppointmentSchedule({ ...base, endDate: "2026-12-04" });
     expect(sentBody(0)).toMatchObject({ date: "2026-12-03", end_date: "2026-12-04" });
 
-    // A visit resized back into its first day ends there: explicit null.
     await updateAppointmentSchedule({ ...base, timeEnd: "23:00", endDate: null });
     expect(sentBody(1)).toHaveProperty("end_date", null);
 
-    // Without a value the key is left out and the server keeps the length.
     await updateAppointmentSchedule(base);
     expect(sentBody(2)).not.toHaveProperty("end_date");
   });

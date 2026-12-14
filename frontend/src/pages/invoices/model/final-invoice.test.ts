@@ -16,7 +16,6 @@ import {
 import { invoiceLineSelectionPayload } from "./invoice-model";
 import type { CreateForm, DeliveredOrderService, InvoiceLineItem } from "./types";
 
-// 3 h interpreter at 60,00 net, 19 %: 180,00 / 34,20 / 214,20.
 function hours(overrides: Partial<InvoiceLineItem> = {}): InvoiceLineItem {
   return {
     description: "Dolmetscherstunden",
@@ -104,15 +103,11 @@ describe("final invoice proposal", () => {
     expect(below).toMatchObject({ difference: -1, differenceGross: -71.4, aboveEstimate: false });
     current.lineQuantities["1"] = "0";
     expect(finalLineComparison(lines[1], 1, current).notDelivered).toBe(true);
-    // The line at 0 is left out of the request.
     expect(invoiceLineSelectionPayload(current)).toEqual([{ line_index: 0, quantity: 2 }]);
     expect(finalInvoiceSummary({ line_items: lines }, current)).toEqual({ estimate: 333.2, actual: 142.8, difference: -190.4 });
   });
 
   it("bills delivered units on their own row and counts them against their estimate line", () => {
-    // The units keep their own row (QA 2026-11-19, B S2-2 / D S2-3: «фактически»
-    // beside the line's input stays its own part, or typing it in bills them
-    // twice); against the estimate they count (owner 2026-12-09, QA T4-10).
     const lines = [hours({ final_quantity: "0" })];
     const sibling = { ...extraVisit, unit_price: "60", quantity: "2", quote_line_index: 0 };
     const current = form(lines, [sibling]);
@@ -123,7 +118,6 @@ describe("final invoice proposal", () => {
   });
 
   it("counts every delivery day of a line against its estimate (QA T4-10)", () => {
-    // Dolmetscher 3 h estimated: 2 h on 07.12 on the line, 1 h on 08.12 on a row of its own.
     const lines = [hours({ final_quantity: "2" })];
     const secondDay = { ...extraVisit, order_leistung_id: "day-2", service_date: "2026-12-08", unit_price: "60", quantity: "1", quote_line_index: 0 };
     const added = { ...extraVisit, quote_line_index: null };
@@ -131,12 +125,10 @@ describe("final invoice proposal", () => {
     const current = form(lines, extras);
     const exact = finalLineComparison(lines[0], 0, current, extras);
     expect(exact).toMatchObject({ estimate: 3, actual: 3, ownActual: 2, difference: 0, notDelivered: false, aboveEstimate: false });
-    // A service outside the estimate is not part of the line; a day left out is.
     current.orderServiceQuantities = { "day-2": "0", "svc-1": "1" };
     expect(finalLineComparison(lines[0], 0, current, extras)).toMatchObject({ actual: 2, difference: -1, differenceGross: -71.4 });
     current.orderServiceQuantities = { "day-2": "2", "svc-1": "1" };
     expect(finalLineComparison(lines[0], 0, current, extras)).toMatchObject({ actual: 4, difference: 1, aboveEstimate: true });
-    // The amounts stay those of the rows: 2 h + 1 h + the added service.
     current.orderServiceQuantities = { "day-2": "1", "svc-1": "1" };
     expect(finalInvoiceTotals(lines, current, extras).gross).toBe(333.2);
   });
@@ -146,7 +138,6 @@ describe("final invoice proposal", () => {
     const thirdDay = { ...extraVisit, order_leistung_id: "day-3", quote_line_index: 0 };
     const otherLine = { ...extraVisit, order_leistung_id: "day-b", quote_line_index: 1 };
     const added = { ...extraVisit, quote_line_index: null };
-    // An index without its line (the estimate changed) is shown as added.
     const lost = { ...extraVisit, order_leistung_id: "day-x", quote_line_index: 5 };
     const grouped = groupDeliveredServicesByLine(2, [secondDay, added, otherLine, lost, thirdDay]);
     expect(grouped.daysOf(0).map((service) => service.order_leistung_id)).toEqual(["day-2", "day-3"]);
@@ -167,7 +158,6 @@ describe("final invoice proposal", () => {
   });
 
   it("prices hours beyond an interim invoice like the server", () => {
-    // 1 h billed by an interim invoice, 4 h more on the final.
     expect(moneyFinalLinePartAmounts({
       quantity: 4,
       unitPriceNet: 60,
@@ -184,7 +174,6 @@ describe("final invoice proposal", () => {
 
 describe("a legacy (seed) quote line", () => {
   it("is totalled with the VAT rate and amounts the quote API fills in (QA verify2 D-O1)", () => {
-    // As GET /quotes returns a seed line stored without vat_rate / line amounts.
     const seed = {
       description: "Treatment package",
       quantity: 1 as unknown as string,
@@ -204,7 +193,6 @@ describe("a legacy (seed) quote line", () => {
   });
 });
 
-// verify2-A S3-9: the budget projection of a final counts its own services outside the estimate.
 describe("finalOwnExtrasGross", () => {
   it("counts own services outside the estimate and leaves pass-through costs out", () => {
     const clinic: DeliveredOrderService = { ...extraVisit, order_leistung_id: "svc-2", unit_price: "2000", vat_rate: "0", is_cost_passthrough: true };
@@ -215,7 +203,6 @@ describe("finalOwnExtrasGross", () => {
   });
 
   it("prices the difference pill as one line, like the invoice line (QA 2026-11-19)", () => {
-    // 3 h × 95,00 at 10 %: 256,50 + 48,74 = 305,24, not 3 × 101,75 = 305,25.
     const line = hours({ quantity: "6", unit_price: "95", discount_percent: "10", line_net: "513", line_vat: "97.47", line_gross: "610.47", final_quantity: "3" });
     const current = form([line]);
     expect(finalLineComparison(line, 0, current).differenceGross).toBe(-305.24);

@@ -101,7 +101,6 @@ describe("known patient-side people for a hand-added legal representative (QA 20
   it("offers the people not yet among the signers, once each, never the agency", () => {
     const known = knownClientSigners([[stefan, agency], representativeSigners(portal)], [stefan, agency]);
     expect(known.map(person => person.first_name)).toEqual(["Maria", "Olga"]);
-    // Present by name when no e-mail is on file.
     expect(knownClientSigners([representativeSigners(portal)], [{ ...stefan, email: "" }, { first_name: "Olga", last_name: "Beispiel", email: "", role: "client" }])
       .map(person => person.first_name)).toEqual(["Maria"]);
     expect(knownClientSigners([undefined, null], [])).toEqual([]);

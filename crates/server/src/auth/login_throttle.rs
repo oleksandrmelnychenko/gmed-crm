@@ -1,18 +1,3 @@
-//! Throttling of failed sign-ins (QA E-19, 2026-10-11).
-//!
-//! Failures count per account and client address (`login_attempt_throttle`):
-//! after `max_failed_login_attempts` failures that pair is held for
-//! `lockout_duration_minutes`, doubling with every further lock up to a day.
-//! Another address keeps signing in, so nobody can lock out the CEO (or anyone
-//! else) with a handful of anonymous requests. The account-wide lock
-//! (`users.locked_until`) only follows [`ACCOUNT_LOCK_FACTOR`] times as many
-//! failures without a success — guessing spread over many addresses — and
-//! expires on its own; the CEO and the IT admin can lift both.
-//!
-//! The sign-in answer is the same for an unknown e-mail, a wrong password and
-//! a held account (401 `unauthorized`), so the answer reveals neither which
-//! addresses exist nor which are held.
-
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -20,22 +5,14 @@ use sqlx::{PgPool, Row};
 
 use crate::crypto::{Domain, derive_hkdf_sha256};
 
-/// The account-wide lock needs this many times `max_failed_login_attempts`
-/// failures in a row (from any address).
 pub const ACCOUNT_LOCK_FACTOR: i32 = 10;
 
-/// Longest hold of one account and address.
 const MAX_LOCK_MINUTES: i64 = 24 * 60;
 
-/// A hold level older than this starts over at the base duration.
 const LOCK_LEVEL_DECAY_HOURS: i64 = 24;
 
-/// Default salt matching `AuditSender::noop()` so legacy unit/integration tests
-/// that construct `AppState::new` without `spawn_writer` stay deterministic.
 const NOOP_THROTTLE_SALT: &str = "noop-salt";
 
-/// Keyed HMAC-SHA256 pseudonymous key of the e-mail address (resists offline
-/// dictionary/rainbow attacks against leaked `login_attempt_throttle` rows).
 pub fn subject_hash_with_salt(email: &str, salt: &str) -> String {
     let normalized = email.trim().to_lowercase();
     let key = derive_hkdf_sha256(salt.as_bytes(), Domain::LoginThrottle.kdf_info());
@@ -44,14 +21,10 @@ pub fn subject_hash_with_salt(email: &str, salt: &str) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-/// Deterministic fallback for tests using `AuditSender::noop()`. Production
-/// handlers MUST call `state.audit_sender.hash_login_subject(email)`.
 pub fn subject_hash(email: &str) -> String {
     subject_hash_with_salt(email, NOOP_THROTTLE_SALT)
 }
 
-/// Duration of the `lock_level`-th hold (1 = first): the base doubled for
-/// every further hold, at most a day.
 pub fn lock_minutes(base_minutes: i64, lock_level: i32) -> i64 {
     let base = base_minutes.clamp(1, MAX_LOCK_MINUTES);
     let doublings = u32::try_from(lock_level.saturating_sub(1).clamp(0, 16)).unwrap_or(0);
@@ -59,7 +32,6 @@ pub fn lock_minutes(base_minutes: i64, lock_level: i32) -> i64 {
         .min(MAX_LOCK_MINUTES)
 }
 
-/// Whether the account and address are held right now.
 pub async fn is_held(pool: &PgPool, subject: &str, ip_hash: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS(
@@ -73,8 +45,6 @@ pub async fn is_held(pool: &PgPool, subject: &str, ip_hash: &str) -> Result<bool
     .await
 }
 
-/// Counts one failed sign-in of the account and address. Returns the end of
-/// the hold when this failure started one.
 pub async fn record_failure(
     pool: &PgPool,
     subject: &str,
@@ -133,7 +103,6 @@ pub async fn record_failure(
     Ok(Some(until))
 }
 
-/// A successful sign-in clears the account's count for this address.
 pub async fn clear_pair(pool: &PgPool, subject: &str, ip_hash: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM login_attempt_throttle WHERE subject_hash = $1 AND ip_hash = $2")
         .bind(subject)
@@ -143,7 +112,6 @@ pub async fn clear_pair(pool: &PgPool, subject: &str, ip_hash: &str) -> Result<(
         .map(|_| ())
 }
 
-/// An administrator's unlock lifts every hold of the account (by pre-hashed subject).
 pub async fn clear_account_subject(pool: &PgPool, subject: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM login_attempt_throttle WHERE subject_hash = $1")
         .bind(subject)
@@ -152,12 +120,10 @@ pub async fn clear_account_subject(pool: &PgPool, subject: &str) -> Result<(), s
         .map(|_| ())
 }
 
-/// Legacy helper for unit tests using the noop salt.
 pub async fn clear_account(pool: &PgPool, email: &str) -> Result<(), sqlx::Error> {
     clear_account_subject(pool, &subject_hash(email)).await
 }
 
-/// Forgets counts and holds that ended long ago (session sweeper).
 pub async fn purge_stale(pool: &PgPool) -> Result<u64, sqlx::Error> {
     sqlx::query(
         "DELETE FROM login_attempt_throttle

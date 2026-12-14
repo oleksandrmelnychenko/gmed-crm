@@ -94,8 +94,6 @@ async fn active_ids(app: &axum::Router, bearer: &str) -> Vec<String> {
         .collect()
 }
 
-/// Owner decision 2026-09-28: announcements have an audience (staff,
-/// patients, all; `all` by default as before).
 #[tokio::test]
 async fn announcements_reach_only_their_audience() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -132,7 +130,6 @@ async fn announcements_reach_only_their_audience() {
     assert!(patient_view.contains(&patients));
     assert!(!patient_view.contains(&staff));
 
-    // A patient cannot dismiss what is not addressed to them.
     let (status, _) = json_request(
         &ctx.app,
         "POST",
@@ -168,8 +165,6 @@ async fn announcements_reach_only_their_audience() {
     assert_eq!(listed["audience"], "all");
 }
 
-/// Owner decision 2026-09-28: an error announcement cannot be dismissed while
-/// it is active; other levels can.
 #[tokio::test]
 async fn error_announcements_cannot_be_dismissed_while_active() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -228,7 +223,6 @@ async fn error_announcements_cannot_be_dismissed_while_active() {
     assert!(view.contains(&outage));
     assert!(!view.contains(&notice));
 
-    // Once switched off, the error announcement is gone and may be dismissed.
     let (status, body) = json_request(
         &ctx.app,
         "POST",

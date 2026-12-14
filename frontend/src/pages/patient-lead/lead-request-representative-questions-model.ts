@@ -1,10 +1,5 @@
 import type { LeadRequest, RepresentativeCountryAnswers, RepresentativeCountryPatch } from "./lead-request-api";
 
-/**
- * Whether a representative's own answers (birth, stay, public office, sanctions) are locked for the
- * login on screen: in a parent's cabinet, the other parent who has a login of their own answers them
- * there; only that person or GMED change them.
- */
 export function representativeAnswersLocked(
   request: Pick<LeadRequest, "access_kind" | "representation">,
   representativeId: string,
@@ -32,7 +27,6 @@ export function representativeCountryDraft(answers: Partial<RepresentativeCountr
   })) as RepresentativeCountryDraft;
 }
 
-/** Hide and clear details when their explicit answer no longer requires them. */
 export function updateRepresentativeCountryDraft(draft: RepresentativeCountryDraft, field: RepresentativeCountryField, value: string): RepresentativeCountryDraft {
   const next = { ...draft, [field]: value };
   if (next.stay_reason !== "other") next.stay_reason_details = "";
@@ -54,11 +48,6 @@ export function representativeCountryPatch(before: RepresentativeCountryDraft, a
   ]])) as RepresentativeCountryPatch;
 }
 
-/**
- * Birth place and country GMED already knows of the person (the representative's identity, as staff or the
- * person entered it) fill the empty answers of the questionnaire; the autosave then stores them for the
- * questionnaire as well (QA 2026-10-25, R-2: the birth country was prefilled, the birth place was not).
- */
 export function withKnownBirth(
   draft: RepresentativeCountryDraft,
   known: { birth_place?: string | null; birth_country?: string | null } | null | undefined,

@@ -104,9 +104,6 @@ fn can_manage_company_accounts(role: Role) -> bool {
     role.can(Capability::CompanyFinanceEdit)
 }
 
-/// The JSON body, read only after the permission check: a role without the
-/// right gets 403 even for a malformed request; a malformed body of an
-/// allowed role keeps axum's own rejection (422/400/415).
 #[allow(clippy::result_large_err)]
 pub(crate) fn read_body<T>(
     body: Result<Json<T>, JsonRejection>,
@@ -166,15 +163,8 @@ fn account_type_is_valid(value: &str) -> bool {
     matches!(value, "bank" | "cash" | "card" | "other")
 }
 
-/// Error code: a cash account (Kasse) would go below zero.
 pub(crate) const CASH_ACCOUNT_INSUFFICIENT_BALANCE: &str = "cash_account_insufficient_balance";
 
-/// The actual balance of one GMED account up to today, as the accounts page
-/// shows it: opening balance plus cash movements, reconciliation entries and
-/// internal transfers. Credit transfers between invoices move no money and
-/// are left out. Callers lock the account row first (`FOR UPDATE`), which
-/// also holds back new accounting entries on it (their trigger shares the
-/// row).
 pub(crate) async fn account_balance(
     conn: &mut sqlx::PgConnection,
     account_id: Uuid,
@@ -215,8 +205,6 @@ pub(crate) async fn account_balance(
     .await
 }
 
-/// The default active GMED account of a currency: invoice payments and
-/// refunds are booked on it (the accounting-entry trigger assigns it).
 pub(crate) async fn default_account_id(
     conn: &mut sqlx::PgConnection,
     currency: &str,
@@ -231,13 +219,6 @@ pub(crate) async fn default_account_id(
     .await
 }
 
-/// Cash accounts (Kasse) a booking may take money from, locked for the
-/// transaction with their balance before the booking. After the booking,
-/// [`CashAccountGuard::refused`] says whether it took one of them below zero
-/// (2026-10-12: refunds, payment reversals and corrections follow the same
-/// rule as transfers and supplier payments). Bank, card and other accounts
-/// are not checked. A cash account that was already negative is not blocked
-/// by a booking that does not lower it further.
 pub(crate) struct CashAccountGuard {
     accounts: Vec<(Uuid, Decimal)>,
 }
@@ -255,7 +236,6 @@ impl CashAccountGuard {
                 accounts: Vec::new(),
             });
         }
-        // Locked in id order, so two bookings never wait for each other's lock.
         let cash_ids = sqlx::query_scalar::<_, Uuid>(
             r#"SELECT id FROM company_financial_accounts
                WHERE id = ANY($1) AND account_type = 'cash'
@@ -272,8 +252,6 @@ impl CashAccountGuard {
         Ok(Self { accounts })
     }
 
-    /// The balance a cash account had before the booking, when the booking
-    /// took it below zero; `None` when every guarded cash account is fine.
     pub(crate) async fn refused(
         &self,
         conn: &mut sqlx::PgConnection,
@@ -288,7 +266,6 @@ impl CashAccountGuard {
     }
 }
 
-/// 422 for a cash account that would go below zero, with the balance it has.
 pub(crate) fn cash_account_insufficient_balance(available: Decimal) -> axum::response::Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -301,8 +278,6 @@ pub(crate) fn cash_account_insufficient_balance(available: Decimal) -> axum::res
         .into_response()
 }
 
-/// Maps the deferred DB cash-balance constraint trigger (`23514`) raised on
-/// `transaction.commit()` to a structured 422 response instead of HTTP 500.
 pub(crate) fn cash_account_insufficient_balance_response(
     error: &sqlx::Error,
 ) -> Option<axum::response::Response> {
@@ -400,14 +375,188 @@ fn transfer_row_payload(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
+struct AccountCurrencyData {
+    account_rows: Vec<sqlx::postgres::PgRow>,
+    adjustment_rows: Vec<sqlx::postgres::PgRow>,
+    transfer_rows: Vec<sqlx::postgres::PgRow>,
+    unassigned: sqlx::postgres::PgRow,
+}
+
+async fn load_company_financial_account_currency_data(
+    state: &AppState,
+    currency: &str,
+    include_inactive: bool,
+) -> Result<AccountCurrencyData, axum::response::Response> {
+    let account_rows_fut = async {
+        sqlx::query(
+            r#"SELECT account.id, account.name, account.account_type, account.currency,
+                      account.iban, account.opening_balance, account.opening_balance_on,
+                      account.is_default, account.is_active, account.created_at, account.updated_at,
+                      COALESCE((
+                          SELECT SUM(CASE WHEN entry.direction = 'income'
+                                          THEN entry.amount_gross ELSE -entry.amount_gross END)
+                          FROM accounting_entries entry
+                          WHERE entry.financial_account_id = account.id
+                            AND entry.entry_date >= account.opening_balance_on
+                            AND entry.entry_date <= CURRENT_DATE
+                            -- Credit transfers move no money (see account_balance).
+                            AND COALESCE(entry.metadata ->> 'payment_method', '') <> 'credit_transfer'
+                      ), 0) AS movement_balance,
+                      COALESCE((
+                          SELECT SUM(CASE WHEN adjustment.direction = 'inflow'
+                                          THEN adjustment.amount ELSE -adjustment.amount END)
+                          FROM company_financial_account_adjustments adjustment
+                          WHERE adjustment.financial_account_id = account.id
+                            AND adjustment.effective_on >= account.opening_balance_on
+                            AND adjustment.effective_on <= CURRENT_DATE
+                      ), 0) AS adjustment_balance,
+                      COALESCE((
+                          SELECT SUM(CASE WHEN transfer.source_account_id = account.id
+                                          THEN -transfer.amount ELSE transfer.amount END)
+                          FROM company_financial_account_transfers transfer
+                          WHERE (transfer.source_account_id = account.id
+                                 OR transfer.target_account_id = account.id)
+                            AND transfer.effective_on >= account.opening_balance_on
+                            AND transfer.effective_on <= CURRENT_DATE
+                      ), 0) AS transfer_balance,
+                      (SELECT COUNT(*) FROM accounting_entries entry
+                       WHERE entry.financial_account_id = account.id
+                         AND entry.entry_date >= account.opening_balance_on
+                         AND entry.entry_date <= CURRENT_DATE
+                         AND COALESCE(entry.metadata ->> 'payment_method', '') <> 'credit_transfer'
+                      )::bigint AS movement_count,
+                      (SELECT COUNT(*) FROM company_financial_account_transfers transfer
+                       WHERE (transfer.source_account_id = account.id
+                              OR transfer.target_account_id = account.id)
+                         AND transfer.effective_on >= account.opening_balance_on
+                         AND transfer.effective_on <= CURRENT_DATE)::bigint AS transfer_count,
+                      GREATEST(
+                          (SELECT MAX(entry.entry_date) FROM accounting_entries entry
+                           WHERE entry.financial_account_id = account.id),
+                          (SELECT MAX(adjustment.effective_on)
+                           FROM company_financial_account_adjustments adjustment
+                           WHERE adjustment.financial_account_id = account.id),
+                          (SELECT MAX(transfer.effective_on)
+                           FROM company_financial_account_transfers transfer
+                           WHERE transfer.source_account_id = account.id
+                              OR transfer.target_account_id = account.id)
+                      ) AS latest_movement_on
+               FROM company_financial_accounts account
+               WHERE account.currency = $1
+                 AND ($2 OR account.is_active)
+               ORDER BY account.is_default DESC, account.is_active DESC, lower(account.name)"#,
+        )
+        .bind(currency)
+        .bind(include_inactive)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, currency = %currency, "load company financial accounts");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load financial accounts",
+            )
+        })
+    };
+
+    let adjustment_rows_fut = async {
+        sqlx::query(
+            r#"SELECT adjustment.id, adjustment.financial_account_id,
+                      account.name AS account_name, account.currency,
+                      adjustment.transaction_type, adjustment.reverses_adjustment_id,
+                      adjustment.direction, adjustment.amount, adjustment.effective_on,
+                      adjustment.reason, adjustment.note, adjustment.created_by,
+                      users.name AS created_by_name, adjustment.created_at
+               FROM company_financial_account_adjustments adjustment
+               JOIN company_financial_accounts account ON account.id = adjustment.financial_account_id
+               JOIN users ON users.id = adjustment.created_by
+               WHERE account.currency = $1
+               ORDER BY adjustment.effective_on DESC, adjustment.created_at DESC
+               LIMIT 250"#,
+        )
+        .bind(currency)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, currency = %currency, "load company account adjustments");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load financial accounts",
+            )
+        })
+    };
+
+    let transfer_rows_fut = async {
+        sqlx::query(
+            r#"SELECT transfer.id, transfer.transaction_type,
+                      transfer.reverses_transfer_id,
+                      transfer.source_account_id, source.name AS source_account_name,
+                      transfer.target_account_id, target.name AS target_account_name,
+                      transfer.amount, transfer.currency, transfer.effective_on,
+                      transfer.reference, transfer.note, transfer.created_by,
+                      users.name AS created_by_name, transfer.created_at
+               FROM company_financial_account_transfers transfer
+               JOIN company_financial_accounts source ON source.id = transfer.source_account_id
+               JOIN company_financial_accounts target ON target.id = transfer.target_account_id
+               JOIN users ON users.id = transfer.created_by
+               WHERE transfer.currency = $1
+               ORDER BY transfer.effective_on DESC, transfer.created_at DESC
+               LIMIT 250"#,
+        )
+        .bind(currency)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, currency = %currency, "load company account transfers");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load financial accounts",
+            )
+        })
+    };
+
+    let unassigned_fut = async {
+        sqlx::query(
+            r#"SELECT COUNT(*)::bigint AS movement_count,
+                      COALESCE(SUM(CASE WHEN direction = 'income'
+                                        THEN amount_gross ELSE -amount_gross END), 0) AS signed_amount
+               FROM accounting_entries
+               WHERE financial_account_id IS NULL
+                 AND UPPER(currency) = $1
+                 AND COALESCE(metadata ->> 'payment_method', '') <> 'credit_transfer'"#,
+        )
+        .bind(currency)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, currency = %currency, "load unassigned company cash movements");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load financial accounts",
+            )
+        })
+    };
+
+    let (account_rows, adjustment_rows, transfer_rows, unassigned) = tokio::try_join!(
+        account_rows_fut,
+        adjustment_rows_fut,
+        transfer_rows_fut,
+        unassigned_fut,
+    )?;
+
+    Ok(AccountCurrencyData {
+        account_rows,
+        adjustment_rows,
+        transfer_rows,
+        unassigned,
+    })
+}
+
 async fn list_company_financial_accounts(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<AccountListQuery>,
 ) -> axum::response::Response {
-    // Reading the accounts belongs to company_finance.view: the company
-    // finance page loads them for every role that may open it (the CEO
-    // assistant reads, billing and the CEO also change them).
     if !auth.role.can(Capability::CompanyFinanceView) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
@@ -418,185 +567,62 @@ async fn list_company_financial_accounts(
         },
         None => None,
     };
+    let include_inactive = query.include_inactive.unwrap_or(false);
 
-    let available_currencies = match sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT currency FROM company_financial_accounts ORDER BY currency",
-    )
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
+    let available_currencies_fut = async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT currency FROM company_financial_accounts ORDER BY currency",
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
             tracing::error!(error = %error, "load company financial account currencies");
-            return err(
+            err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to load financial accounts",
-            );
-        }
+            )
+        })
     };
-    let currency = requested_currency.unwrap_or_else(|| {
-        if available_currencies.iter().any(|value| value == "EUR") {
+
+    let (
+        currency,
+        available_currencies,
+        AccountCurrencyData {
+            account_rows,
+            adjustment_rows,
+            transfer_rows,
+            unassigned,
+        },
+    ) = if let Some(currency) = requested_currency {
+        let (available_currencies, data) = match tokio::try_join!(
+            available_currencies_fut,
+            load_company_financial_account_currency_data(&state, &currency, include_inactive),
+        ) {
+            Ok(values) => values,
+            Err(response) => return response,
+        };
+        (currency, available_currencies, data)
+    } else {
+        let available_currencies = match available_currencies_fut.await {
+            Ok(rows) => rows,
+            Err(response) => return response,
+        };
+        let currency = if available_currencies.iter().any(|value| value == "EUR") {
             "EUR".to_string()
         } else {
             available_currencies
                 .first()
                 .cloned()
                 .unwrap_or_else(|| "EUR".to_string())
-        }
-    });
-
-    let account_rows = match sqlx::query(
-        r#"SELECT account.id, account.name, account.account_type, account.currency,
-                  account.iban, account.opening_balance, account.opening_balance_on,
-                  account.is_default, account.is_active, account.created_at, account.updated_at,
-                  COALESCE((
-                      SELECT SUM(CASE WHEN entry.direction = 'income'
-                                      THEN entry.amount_gross ELSE -entry.amount_gross END)
-                      FROM accounting_entries entry
-                      WHERE entry.financial_account_id = account.id
-                        AND entry.entry_date >= account.opening_balance_on
-                        AND entry.entry_date <= CURRENT_DATE
-                        -- Credit transfers move no money (see account_balance).
-                        AND COALESCE(entry.metadata ->> 'payment_method', '') <> 'credit_transfer'
-                  ), 0) AS movement_balance,
-                  COALESCE((
-                      SELECT SUM(CASE WHEN adjustment.direction = 'inflow'
-                                      THEN adjustment.amount ELSE -adjustment.amount END)
-                      FROM company_financial_account_adjustments adjustment
-                      WHERE adjustment.financial_account_id = account.id
-                        AND adjustment.effective_on >= account.opening_balance_on
-                        AND adjustment.effective_on <= CURRENT_DATE
-                  ), 0) AS adjustment_balance,
-                  COALESCE((
-                      SELECT SUM(CASE WHEN transfer.source_account_id = account.id
-                                      THEN -transfer.amount ELSE transfer.amount END)
-                      FROM company_financial_account_transfers transfer
-                      WHERE (transfer.source_account_id = account.id
-                             OR transfer.target_account_id = account.id)
-                        AND transfer.effective_on >= account.opening_balance_on
-                        AND transfer.effective_on <= CURRENT_DATE
-                  ), 0) AS transfer_balance,
-                  (SELECT COUNT(*) FROM accounting_entries entry
-                   WHERE entry.financial_account_id = account.id
-                     AND entry.entry_date >= account.opening_balance_on
-                     AND entry.entry_date <= CURRENT_DATE
-                     AND COALESCE(entry.metadata ->> 'payment_method', '') <> 'credit_transfer'
-                  )::bigint AS movement_count,
-                  (SELECT COUNT(*) FROM company_financial_account_transfers transfer
-                   WHERE (transfer.source_account_id = account.id
-                          OR transfer.target_account_id = account.id)
-                     AND transfer.effective_on >= account.opening_balance_on
-                     AND transfer.effective_on <= CURRENT_DATE)::bigint AS transfer_count,
-                  GREATEST(
-                      (SELECT MAX(entry.entry_date) FROM accounting_entries entry
-                       WHERE entry.financial_account_id = account.id),
-                      (SELECT MAX(adjustment.effective_on)
-                       FROM company_financial_account_adjustments adjustment
-                       WHERE adjustment.financial_account_id = account.id),
-                      (SELECT MAX(transfer.effective_on)
-                       FROM company_financial_account_transfers transfer
-                       WHERE transfer.source_account_id = account.id
-                          OR transfer.target_account_id = account.id)
-                  ) AS latest_movement_on
-           FROM company_financial_accounts account
-           WHERE account.currency = $1
-             AND ($2 OR account.is_active)
-           ORDER BY account.is_default DESC, account.is_active DESC, lower(account.name)"#,
-    )
-    .bind(&currency)
-    .bind(query.include_inactive.unwrap_or(false))
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(error = %error, currency = %currency, "load company financial accounts");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load financial accounts",
-            );
-        }
-    };
-
-    let adjustment_rows = match sqlx::query(
-        r#"SELECT adjustment.id, adjustment.financial_account_id,
-                  account.name AS account_name, account.currency,
-                  adjustment.transaction_type, adjustment.reverses_adjustment_id,
-                  adjustment.direction, adjustment.amount, adjustment.effective_on,
-                  adjustment.reason, adjustment.note, adjustment.created_by,
-                  users.name AS created_by_name, adjustment.created_at
-           FROM company_financial_account_adjustments adjustment
-           JOIN company_financial_accounts account ON account.id = adjustment.financial_account_id
-           JOIN users ON users.id = adjustment.created_by
-           WHERE account.currency = $1
-           ORDER BY adjustment.effective_on DESC, adjustment.created_at DESC
-           LIMIT 250"#,
-    )
-    .bind(&currency)
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(error = %error, currency = %currency, "load company account adjustments");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load financial accounts",
-            );
-        }
-    };
-
-    let transfer_rows = match sqlx::query(
-        r#"SELECT transfer.id, transfer.transaction_type,
-                  transfer.reverses_transfer_id,
-                  transfer.source_account_id, source.name AS source_account_name,
-                  transfer.target_account_id, target.name AS target_account_name,
-                  transfer.amount, transfer.currency, transfer.effective_on,
-                  transfer.reference, transfer.note, transfer.created_by,
-                  users.name AS created_by_name, transfer.created_at
-           FROM company_financial_account_transfers transfer
-           JOIN company_financial_accounts source ON source.id = transfer.source_account_id
-           JOIN company_financial_accounts target ON target.id = transfer.target_account_id
-           JOIN users ON users.id = transfer.created_by
-           WHERE transfer.currency = $1
-           ORDER BY transfer.effective_on DESC, transfer.created_at DESC
-           LIMIT 250"#,
-    )
-    .bind(&currency)
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(error = %error, currency = %currency, "load company account transfers");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load financial accounts",
-            );
-        }
-    };
-
-    let unassigned = match sqlx::query(
-        r#"SELECT COUNT(*)::bigint AS movement_count,
-                  COALESCE(SUM(CASE WHEN direction = 'income'
-                                    THEN amount_gross ELSE -amount_gross END), 0) AS signed_amount
-           FROM accounting_entries
-           WHERE financial_account_id IS NULL
-             AND UPPER(currency) = $1
-             AND COALESCE(metadata ->> 'payment_method', '') <> 'credit_transfer'"#,
-    )
-    .bind(&currency)
-    .fetch_one(&state.db)
-    .await
-    {
-        Ok(row) => row,
-        Err(error) => {
-            tracing::error!(error = %error, currency = %currency, "load unassigned company cash movements");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load financial accounts",
-            );
-        }
+        };
+        let data =
+            match load_company_financial_account_currency_data(&state, &currency, include_inactive)
+                .await
+            {
+                Ok(values) => values,
+                Err(response) => return response,
+            };
+        (currency, available_currencies, data)
     };
 
     Json(json!({
@@ -1003,8 +1029,6 @@ async fn update_company_financial_account(
     Json(json!({ "id": account_id })).into_response()
 }
 
-/// Removes an account that never carried a movement. Anything with history is
-/// deactivated instead, because ledger rows reference it (ON DELETE RESTRICT).
 async fn delete_company_financial_account(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1211,8 +1235,6 @@ async fn create_company_financial_account_adjustment(
             );
         }
     }
-    // A cash box never holds less than nothing: an outflow that would take a
-    // cash account below zero is refused.
     if direction == "outflow" {
         let account_type = match sqlx::query_scalar::<_, String>(
             "SELECT account_type FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
@@ -1571,8 +1593,6 @@ async fn assign_accounting_entry_financial_account(
             );
         }
     };
-    // Serialize account reassignment with cash reversals before locking ledger
-    // rows, in the same invoice-first lock order used by the payment routes.
     if let Err(error) = sqlx::query(
         "SELECT invoice.id FROM invoices invoice JOIN accounting_entries entry ON entry.source_invoice_id = invoice.id WHERE entry.id = $1 FOR UPDATE OF invoice",
     ).bind(entry_id).fetch_optional(&mut *transaction).await {

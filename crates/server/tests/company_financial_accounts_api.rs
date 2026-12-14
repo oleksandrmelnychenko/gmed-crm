@@ -198,8 +198,6 @@ async fn company_accounts_track_real_cash_and_keep_adjustments_auditable() {
     let (forbidden_status, _) = request_json(&ctx.app, Method::GET, list_path, &sales, None).await;
     assert_eq!(forbidden_status, StatusCode::FORBIDDEN);
 
-    // The CEO assistant reads the company finance page, accounts included,
-    // but cannot change them.
     let assistant_id = seed_user(&ctx.pool, &tag, "ceo_assistant").await;
     let assistant = auth_header_for(assistant_id, "ceo_assistant");
     let (assistant_status, assistant_accounts) =
@@ -399,9 +397,6 @@ async fn company_accounts_track_real_cash_and_keep_adjustments_auditable() {
     );
 }
 
-/// QA 2026-12-08 T5-02: a receipt of an outgoing invoice is booked on the
-/// GMED account billing names (a cash receipt on the cash box), not always
-/// on the default bank account; a correction keeps that account.
 #[tokio::test]
 async fn invoice_receipt_is_booked_on_the_chosen_account() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -543,7 +538,6 @@ async fn invoice_receipt_is_booked_on_the_chosen_account() {
         }
     };
 
-    // A cash receipt on the cash box.
     let cash_request = Uuid::new_v4();
     let cash_body = receipt(cash_request, "20.00", today.to_string(), Some(cash_id));
     let (paid_status, paid) = request_json(
@@ -565,7 +559,6 @@ async fn invoice_receipt_is_booked_on_the_chosen_account() {
     );
     assert_eq!(cash_balance().await, "20");
 
-    // A repeated request is a replay only with the same account.
     let (replay_status, replay) = request_json(
         &ctx.app,
         Method::POST,
@@ -591,7 +584,6 @@ async fn invoice_receipt_is_booked_on_the_chosen_account() {
     .await;
     assert_eq!(moved_status, StatusCode::CONFLICT);
 
-    // Accounts that cannot take the receipt are refused, nothing is booked.
     let yesterday = (today - chrono::Duration::days(1)).to_string();
     for (account, received_on, status, message) in [
         (
@@ -639,7 +631,6 @@ async fn invoice_receipt_is_booked_on_the_chosen_account() {
     .unwrap();
     assert_eq!(payment_count, 1);
 
-    // Without a choice the receipt goes to the default account, as before.
     let (default_status, default_paid) = request_json(
         &ctx.app,
         Method::POST,
@@ -660,7 +651,6 @@ async fn invoice_receipt_is_booked_on_the_chosen_account() {
         "{default_booked:?}"
     );
 
-    // A corrected cash receipt stays in the cash box.
     let (corrected_status, corrected) = request_json(
         &ctx.app,
         Method::POST,

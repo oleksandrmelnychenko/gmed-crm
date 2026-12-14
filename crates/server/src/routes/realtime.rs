@@ -110,9 +110,6 @@ async fn handle_events_ws(
     let expiry_check = tokio::time::sleep(expires_in);
     tokio::pin!(expiry_check);
     let mut last_pong = tokio::time::Instant::now();
-    // Fresh connections without a prior cursor start at the live head so they
-    // never trigger a 48h historical replay storm; broadcast subscription above
-    // ensures zero gap between reading the head and streaming new events.
     let should_replay = requested_last_seq.is_some();
     let mut cursor_seq = match requested_last_seq {
         Some(seq) => seq,
@@ -228,10 +225,6 @@ async fn handle_events_ws(
             cursor_seq = seq;
         }
 
-        // Fast in-memory pre-filter BEFORE hitting PostgreSQL to revalidate
-        // the user's session: avoids O(active_ws * events_per_sec) DB storms
-        // on unrelated traffic while still revalidating right before any
-        // event is authorized or sent (and every 15s on idle sockets).
         if !release_workspace_allows_realtime_event(auth.role, &event.event_type) {
             continue;
         }
@@ -390,8 +383,6 @@ fn project_event_for_role(
         }
         return std::borrow::Cow::Owned(cloned);
     }
-    // A portal login reads an order event only in the portal's view (F-029),
-    // also for a copy persisted before that view existed.
     if event.entity_type == "order" && role == Role::Patient {
         let mut cloned = event.clone();
         cloned.payload =
@@ -418,9 +409,6 @@ struct WireRealtimeEvent<'a> {
 }
 
 fn build_wire_event<'a>(event: &'a RealtimeEvent, auth: &AuthUser) -> WireRealtimeEvent<'a> {
-    // Strip internal routing metadata (`target_user_ids`, `role_names`) from
-    // every WebSocket frame. For portal logins, also redact staff actor UUIDs
-    // while keeping self-actor so multi-tab own-edit suppression still works.
     let actor_user_id = if auth.role == Role::Patient {
         event.actor_user_id.filter(|actor| *actor == auth.user_id)
     } else {
@@ -483,18 +471,9 @@ async fn can_receive_event(
     if !release_workspace_allows_realtime_event(auth.role, &event.event_type) {
         return Ok(false);
     }
-    // The cabinet logins that just lost a request (deleted by the retention
-    // sweep, or the parents' access ended at 18): only the logins named, and
-    // without the access check below, which by now fails by design. It
-    // carries the reason only, never a value; staff have their own events.
     if event.event_type == crate::realtime::LEAD_PORTAL_ACCESS_ENDED {
         return Ok(auth.role == Role::Patient && event.target_user_ids.contains(&auth.user_id));
     }
-    // The lead cabinet: `lead.portal_updated` (metadata only: what changed,
-    // never a value) reaches the lead's and the parents' logins it names
-    // while the login still reaches the request, so a second parent's open
-    // cabinet re-reads what the other one saved (owner decision 2026-10-23).
-    // Every other lead event stays with staff.
     if auth.role == Role::Patient && event.entity_type == "lead" {
         if event.event_type != "lead.portal_updated"
             || !event.target_user_ids.contains(&auth.user_id)
@@ -513,20 +492,10 @@ async fn can_receive_event(
             .any(|(lead_id, _)| *lead_id == event.entity_id));
     }
 
-    // Live updates of the own orders need no tariff, like the HTTP reads
-    // (owner decision 9, 2026-11-13): the portal allow-list below decides,
-    // and it checks the event's patient against the login's own patients.
-
-    // A portal login hears only what the portal itself shows: an allow-list,
-    // so a staff event of the login's own patient (the staff copy of an order
-    // event, a case, a task, a hidden invoice) never reaches it.
     if auth.role == Role::Patient {
         return can_receive_portal_event(state, auth, event).await;
     }
 
-    // Patient-scoped persisted events must always be checked against current
-    // access. A historical direct target or role target must not resurrect an
-    // event after an assignment has been revoked.
     if !requires_current_entity_authorization(event) {
         if event.target_user_ids.contains(&auth.user_id) {
             return Ok(true);
@@ -540,13 +509,6 @@ async fn can_receive_event(
         }
     }
 
-    // A document event reaches only who may open the document (as
-    // `GET /documents/{id}`): Billing, the concierge and the team lead hear
-    // nothing about a paper closed to them. An interpreter sees only the
-    // documents opened to him, not every document of a patient he is linked
-    // to (owner decision 2026-09-28), so for him the document rule replaces
-    // the patient link — both ways: a document shared to him reaches him
-    // without a patient link. The other roles need the patient too.
     if event.entity_type == "document" && auth.role != Role::Ceo {
         if auth.role != Role::Interpreter {
             let Some(patient_id) = event.patient_id else {
@@ -593,15 +555,10 @@ async fn can_receive_event(
             }
         }
         "task" => can_receive_task_event(state, auth, event).await,
-        // Checklist and reminder events belong to one appointment: they follow
-        // the appointment row scope, not the patient scope.
         "appointment_checklist" | "reminder" if payload_appointment_id(event).is_some() => {
             let appointment_id = payload_appointment_id(event).unwrap_or_default();
             can_receive_appointment_row_event(state, auth, appointment_id).await
         }
-        // An order checklist item is part of the order pipeline: closed to
-        // the concierge's and the team lead's order projection and to roles
-        // without `orders.view`, as `GET /orders/{id}/workflow-checklist`.
         "workflow_checklist_item" if is_order_checklist_event(event) => {
             if !crate::routes::orders::reads_full_orders(auth) {
                 return Ok(false);
@@ -706,27 +663,16 @@ fn requires_current_entity_authorization(event: &RealtimeEvent) -> bool {
     )
 }
 
-/// How a portal (patient) login's right to an event is decided. An allow-list:
-/// what is not named in [`portal_event_rule`] stays with staff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PortalEventRule {
     Never,
-    /// Sent to the login itself or to every patient login (no entity scope).
     Addressed,
-    /// Of the login's own patient.
     OwnPatient,
-    /// Names the login (the copy without the staff's notes) and is of its
-    /// own patient.
     AddressedOwnPatient,
-    /// A released appointment of the own patient.
     Appointment,
-    /// A portal-visible recommendation of the own patient.
     Recommendation,
-    /// A portal-visible service package of the own patient.
     ServicePackage,
-    /// An invoice `/me/invoices` shows with its amounts.
     Invoice,
-    /// A document `/me/documents` shows.
     Document,
 }
 
@@ -736,17 +682,11 @@ fn portal_event_rule(event: &RealtimeEvent) -> PortalEventRule {
     }
     let event_type = event.event_type.as_str();
     match event.entity_type.as_str() {
-        // Of the patient events the portal shows recommendations and service
-        // packages (when marked `portal_visible = true`), and `patient.updated`
-        // carries no payload; clinical, assignment, balance and consent events
-        // are the staff's.
         "patient" if event_type == "patient.updated" => PortalEventRule::OwnPatient,
         "patient" if event_type.starts_with("recommendation.") => PortalEventRule::Recommendation,
         "patient" if event_type.starts_with("service_package.") => PortalEventRule::ServicePackage,
         "appointment" => PortalEventRule::Appointment,
         "appointment_request" | "privacy_request" | "feedback" => PortalEventRule::OwnPatient,
-        // The portal's service list; expenses, partner contacts, keys and
-        // cost estimates stay with staff.
         "concierge_service"
             if matches!(
                 event_type,
@@ -759,10 +699,6 @@ fn portal_event_rule(event: &RealtimeEvent) -> PortalEventRule {
         {
             PortalEventRule::OwnPatient
         }
-        // Only the copy `publish_order_event` addresses to the patient's
-        // logins, never the staff copy, and only of an order event the portal
-        // has a view of (F-029): supplier invoices, costs and settlements stay
-        // with staff.
         "order"
             if crate::realtime::portal_order_event_payload(
                 event_type,
@@ -774,20 +710,14 @@ fn portal_event_rule(event: &RealtimeEvent) -> PortalEventRule {
         }
         "invoice" => PortalEventRule::Invoice,
         "document" => PortalEventRule::Document,
-        // Cases, quotes, framework contracts, tasks, checklists and reminders
-        // have no portal view.
         _ => PortalEventRule::Never,
     }
 }
 
-/// A document the portal no longer lists after the event: the login hears of
-/// it when the document was shared to it before.
 fn is_portal_document_withdrawal(event_type: &str) -> bool {
     matches!(event_type, "document.portal_revoked" | "document.deleted")
 }
 
-/// The login's own upload in the portal (a payment proof), which
-/// `/me/documents` lists only once staff release it.
 fn is_portal_document_upload(event_type: &str) -> bool {
     matches!(
         event_type,
@@ -800,11 +730,6 @@ async fn can_receive_portal_event(
     auth: &AuthUser,
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
-    // A cabinet staff closed (owner decision 2026-11-30) hears only of the
-    // patient's own privacy requests and feedback, of calls addressed to them
-    // (the server addresses a closed cabinet only after
-    // `cabinet_allows_direct_call`) and of announcements; the pages of kept
-    // items show their state on the next load.
     if !matches!(
         event.entity_type.as_str(),
         "privacy_request" | "feedback" | "video_call"
@@ -933,8 +858,6 @@ async fn can_receive_portal_event(
             let Some(patient_id) = super::me::resolve_linked_patient_id(state, auth).await? else {
                 return Ok(false);
             };
-            // As `GET /me/invoices`; an invoice whose amounts are hidden from
-            // the patient is not announced (its events carry amounts).
             sqlx::query_scalar::<_, bool>(
                 r#"SELECT EXISTS(
                        SELECT 1
@@ -959,8 +882,6 @@ async fn can_receive_portal_event(
             let Some(patient_id) = super::me::resolve_linked_patient_id(state, auth).await? else {
                 return Ok(false);
             };
-            // As `GET /me/documents`: released, current and shared to the
-            // login.
             sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
                 r#"SELECT EXISTS(
                        SELECT 1
@@ -1007,8 +928,6 @@ async fn can_receive_patient_event(
         Role::Patient => crate::routes::me::resolve_linked_patient_id(state, auth)
             .await
             .map(|linked_patient_id| linked_patient_id == Some(patient_id)),
-        // As the patient API: the role's baseline (assignment, a concierge's
-        // open task) and the per-user access rules, an explicit deny included.
         Role::CeoAssistant
         | Role::Billing
         | Role::PatientManager
@@ -1065,13 +984,6 @@ async fn can_receive_task_event(
     auth: &AuthUser,
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
-    // As in the task lists: the CEO sees every task; the CEO assistant sees
-    // every task unless explicitly denied on the patient; only the patient
-    // manager and the interpreter team lead see the tasks of their patients.
-    // Executors (concierge, interpreter), billing and sales hear only about
-    // their own tasks (owner decision 2026-09-28), still honoring explicit
-    // patient DENY rules. Recommendation-derived tasks stay restricted to
-    // CEO, CEO Assistant, and Patient Manager.
     if auth.role == Role::Ceo {
         return Ok(true);
     }
@@ -1114,9 +1026,6 @@ async fn can_receive_task_event(
         return can_receive_patient_event(state, auth, patient_id).await;
     }
 
-    // Reassignment clears `assigned_to` in the DB before broadcast; still let
-    // the former assignee receive the event (subject to explicit patient DENY)
-    // so their open Work Center board removes the reassigned task live.
     let was_previous_assignee = payload_uuid(event, "previous_assigned_to") == Some(auth.user_id);
 
     let is_teamlead = auth.role == Role::TeamleadInterpreter;
@@ -1175,11 +1084,6 @@ async fn can_receive_task_event(
     Ok(true)
 }
 
-/// The part of the appointment-event decision that depends on the role alone:
-/// `Some` decides, `None` leaves it to the appointment row scope. Billing holds
-/// no `appointments.view` and cannot open an appointment, so it hears nothing
-/// about one either: neither its reminders nor its checklist (which reach this
-/// check through the `patients.view` event gate).
 fn appointment_event_role_decision(role: Role) -> Option<bool> {
     match role {
         Role::Ceo => Some(true),
@@ -1273,8 +1177,6 @@ async fn can_receive_appointment_row_event(
     })?;
 
     if auth.role == Role::Patient {
-        // The portal hears nothing about a planned appointment that is not
-        // released to the patient yet (owner decision 2026-11-02).
         let portal_released: bool = row.try_get("portal_released").unwrap_or(false);
         if !portal_released {
             return Ok(false);
@@ -1288,8 +1190,6 @@ async fn can_receive_appointment_row_event(
         return Ok(false);
     }
 
-    // Same row scope as the appointment API: an interpreter hears only about
-    // the visits it runs or owns, not about the patient's other appointments.
     access::can_view_appointment_row(
         &state.db,
         access::AppointmentRow {
@@ -1340,8 +1240,6 @@ async fn can_receive_concierge_service_event(
         )
     })?;
 
-    // Always evaluate patient access (including explicit DENY rules), even for
-    // Billing or an assigned concierge.
     can_receive_patient_event(state, auth, patient_id).await
 }
 
@@ -1353,9 +1251,6 @@ async fn can_receive_order_event(
     if auth.role == Role::Ceo {
         return Ok(true);
     }
-    // The concierge and the interpreter team lead read only a projection of
-    // an order (`GET /orders`); order events can carry commercial payloads
-    // and are not delivered to them.
     if matches!(auth.role, Role::Concierge | Role::TeamleadInterpreter) {
         return Ok(false);
     }
@@ -1365,7 +1260,6 @@ async fn can_receive_order_event(
             None => Ok(true),
         };
     }
-    // A portal login gets its own copy (`can_receive_portal_event`).
     if !access::requires_patient_assignment(auth.role) {
         return Ok(false);
     }
@@ -1391,7 +1285,6 @@ async fn can_receive_contract_event(
             None => Ok(true),
         };
     }
-    // The portal has no contract or quote view: nothing for a portal login.
     if auth.role != Role::PatientManager {
         return Ok(false);
     }
@@ -1411,7 +1304,6 @@ async fn can_receive_case_event(
     if auth.role == Role::Ceo {
         return Ok(true);
     }
-    // The portal has no case view: nothing for a portal login.
     if auth.role != Role::PatientManager {
         return Ok(false);
     }
@@ -1439,8 +1331,6 @@ async fn can_receive_case_event(
         )
     })?;
 
-    // Always route through patient access so explicit DENY rules cannot be
-    // bypassed by a stale `cases.manager_id`.
     can_receive_patient_event(state, auth, patient_id).await
 }
 
@@ -1521,13 +1411,10 @@ mod tests {
 
     #[test]
     fn a_portal_login_never_gets_the_staff_copy_of_an_order_event() {
-        // Being the patient is not enough: the event must name the login,
-        // which only the copy without the staff's notes does.
         assert_eq!(
             portal_rule("order.phase_changed", "order"),
             PortalEventRule::AddressedOwnPatient
         );
-        // Staff-only order events have no portal view at all (F-029).
         for event_type in [
             "order.debt_management_updated",
             "order.external_invoice_created",

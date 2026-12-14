@@ -1,4 +1,4 @@
-import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { createContext, use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 interface NavStateValue {
   collapsed: boolean;
@@ -39,6 +39,7 @@ export function useNavState() {
 export function NavStateProvider({ children }: { children: ReactNode }) {
   const [compactViewport, setCompactViewport] = useState(matchesCompactViewport);
   const [collapsed, setCollapsed] = useState(readInitialCollapsedState);
+  const collapsedRef = useRef(collapsed);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia?.(COMPACT_NAV_QUERY);
@@ -46,8 +47,10 @@ export function NavStateProvider({ children }: { children: ReactNode }) {
 
     const syncViewportState = () => {
       const compact = mediaQuery.matches;
+      const nextCollapsed = compact ? true : readDesktopCollapsedPreference();
+      collapsedRef.current = nextCollapsed;
       setCompactViewport(compact);
-      setCollapsed(compact ? true : readDesktopCollapsedPreference());
+      setCollapsed(nextCollapsed);
     };
     syncViewportState();
     mediaQuery.addEventListener("change", syncViewportState);
@@ -55,22 +58,20 @@ export function NavStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggle = useCallback(() => {
-    setCollapsed((current) => {
-      const next = !current;
-      // Only persist the desktop sidebar rail state; opening/closing the mobile
-      // slide-over drawer must not overwrite the desktop preference.
-      if (!matchesCompactViewport()) {
-        try {
-          localStorage.setItem("gmed_nav_collapsed", String(next));
-        } catch {
-          // Ignore private-mode storage restrictions.
-        }
+    const next = !collapsedRef.current;
+    collapsedRef.current = next;
+    setCollapsed(next);
+    if (!matchesCompactViewport()) {
+      try {
+        localStorage.setItem("gmed_nav_collapsed", String(next));
+      } catch {
+        void 0;
       }
-      return next;
-    });
+    }
   }, []);
 
   const close = useCallback(() => {
+    collapsedRef.current = true;
     setCollapsed(true);
   }, []);
 

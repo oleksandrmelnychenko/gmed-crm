@@ -23,7 +23,6 @@ describe("risk assessment configuration", () => {
     const config = normalizeRiskConfig({ version: 4, list_1: ["ru", "ru", "sy"], points: { T1: 3, T9: "5" }, level_3_from: 10 });
     expect(config.version).toBe(4);
     expect(config.list_1).toEqual(["RU", "SY"]);
-    // A single number for a list trigger counts for both lists.
     expect(config.points.T1).toEqual([3, 3]);
     expect(config.points.T9).toBe(5);
     expect(config.points.T2).toEqual([2, 4]);

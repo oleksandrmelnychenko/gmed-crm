@@ -1,8 +1,3 @@
-//! Consolidated integration test binary: `documents_clinical_suite`.
-//! Groups domain test modules into one executable to avoid linking 130
-//! separate binaries against `gmed_server` while preserving per-test
-//! process isolation under `cargo-nextest`.
-
 mod agent3_clinical_services;
 mod bmp_import_api;
 mod clinical_redesign_api;

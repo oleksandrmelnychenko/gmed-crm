@@ -92,12 +92,6 @@ export function fetchAllowedPeers(searchTerm: string) {
   return apiFetch<UserItem[]>(query);
 }
 
-/**
- * One person the user may chat with, by id (a `/chat?peer=` deep link before
- * any conversation exists). `null` when the server does not offer this person:
- * the user may not chat with them. The result is filtered here too, so an
- * older server that ignores `id` still answers correctly.
- */
 export async function fetchAllowedPeer(peerId: string) {
   const peers = await apiFetch<UserItem[]>(
     `/messages/allowed-peers?id=${encodeURIComponent(peerId)}`,
@@ -128,9 +122,6 @@ export async function uploadPeerAttachment(peerId: string, formData: FormData) {
   return { ...receipt, attachment_key: rawReceipt.attachment_key };
 }
 
-/** Hands the decrypted text of an old end-to-end message back to the server once,
- * together with the per-message AES-256-GCM key (`e2eKey`) so the server can
- * cryptographically verify the stored ciphertext before replacing it. */
 export async function convertMessageFromE2E(messageId: string, text: string, e2eKey: string) {
   await apiFetch(`/messages/${encodeURIComponent(messageId)}/convert-from-e2e`, {
     method: "POST",
@@ -138,8 +129,6 @@ export async function convertMessageFromE2E(messageId: string, text: string, e2e
   });
 }
 
-/** Hands the decrypted bytes of an old end-to-end attachment back to the server once,
- * together with the per-message AES-256-GCM key (`e2eKey`) for cryptographic verification. */
 export async function convertAttachmentFromE2E(
   messageId: string,
   bytes: Uint8Array,

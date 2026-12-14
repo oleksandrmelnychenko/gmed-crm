@@ -239,28 +239,23 @@ describe("Concierge expense finance review model", () => {
     const linked = { ...context, mapped_order: context.eligible_orders[0] };
     expect(proposedExpenseOrderId(expense(), linked)).toBe("order-eur");
     expect(proposedExpenseOrderId(expense(), context)).toBe("");
-    // The order captured with the receipt wins; an order in another currency is not proposed.
     expect(proposedExpenseOrderId(expense({ order_id: "order-x" }), linked)).toBe("order-x");
     expect(proposedExpenseOrderId(expense(), { ...context, mapped_order: context.eligible_orders[1] })).toBe("");
   });
 
   it("proposes the patient's only active order for a standalone task receipt (QA 2026-12-08 T7-20)", () => {
-    // The task has no service and no order: the patient's only active order is proposed.
     const oneActive: CompanyConciergeExpenseContext = {
       ...context,
       eligible_orders: [context.eligible_orders[0], { ...context.eligible_orders[1], status: "completed" }],
     };
     expect(proposedExpenseOrderId(expense(), oneActive)).toBe("order-eur");
-    // Two active orders (the base context has a USD one too) or none: nothing is guessed.
     expect(proposedExpenseOrderId(expense(), context)).toBe("");
     const paused = {
       ...oneActive,
       eligible_orders: oneActive.eligible_orders.map((order) => ({ ...order, status: "paused" })),
     };
     expect(proposedExpenseOrderId(expense(), paused)).toBe("");
-    // The only active order in another currency cannot take the receipt.
     expect(proposedExpenseOrderId(expense({ currency: "USD" }), oneActive)).toBe("");
-    // A receipt of a service without an order is not guessed.
     const serviceContext: CompanyConciergeExpenseContext = {
       ...oneActive,
       service: { id: "service-1", title: "Transfer", currency: "EUR", provider_id: null },
@@ -310,7 +305,6 @@ describe("Concierge expense finance review model", () => {
       .toContain("order_service_required");
     expect(validateExpensePostForm(expense(), withTransit, [account], { ...form, orderLeistungId: "line-match" }, "2026-08-20"))
       .not.toContain("order_service_required");
-    // Without pass-through lines, or without an order, no service is needed.
     expect(validateExpensePostForm(expense(), context, [account], form, "2026-08-20"))
       .not.toContain("order_service_required");
     expect(validateExpensePostForm(expense(), withTransit, [account], { ...form, orderId: "" }, "2026-08-20"))

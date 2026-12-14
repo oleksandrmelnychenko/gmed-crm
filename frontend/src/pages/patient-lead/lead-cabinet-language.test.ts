@@ -5,12 +5,6 @@ import { consentFormText } from "./lead-request-consent-form-text";
 import { leadRequestText } from "./lead-request-text";
 import { trustedPersonsText } from "./lead-trusted-persons-text";
 
-/**
- * The language check of every text a lead, a parent or a payer reads (QA 2026-10-23): the lead
- * cabinet, its "Auskunft an Dritte" and consent-form blocks and the payer's own link, in DE, EN,
- * UA and RU. Each dictionary is flattened to "path → string"; functions are called with sample
- * arguments. Every test lists all offenders at once.
- */
 const LANGS = ["de", "en", "uk", "ru"] as const;
 type CabinetLang = (typeof LANGS)[number];
 
@@ -35,7 +29,6 @@ const DICTIONARIES: Record<string, (lang: CabinetLang) => Record<string, string>
   payerLink: (lang) => flatten(PAYER_LINK_TEXTS[lang]),
 };
 
-/** Every text of the languages as "dictionary lang path: text" lines that match `bad`. */
 function offenders(langs: readonly CabinetLang[], bad: (text: string, path: string, lang: CabinetLang) => boolean): string[] {
   const found: string[] = [];
   for (const [name, dictionary] of Object.entries(DICTIONARIES)) {
@@ -48,19 +41,15 @@ function offenders(langs: readonly CabinetLang[], bad: (text: string, path: stri
   return found;
 }
 
-/** Names, brands, codes and German legal terms that stay as they are in every language. */
 const KEPT_WORDS = new Set([
   "GMED", "Mia", "Muster", "E-mail", "e-mail", "WhatsApp", "Threema", "Telegram", "Skribble", "PDF", "JPG", "PNG", "HEIC", "iPhone",
   "ID", "IBAN", "USt-IdNr", "DSGVO", "GDPR", "Betreuer", "Betreuerausweis", "Auskunft", "an", "Dritte", "Anna",
   "Ivanova", "Hanna", "Ivanenko", "name", "example", "de", "EUR",
-  // The agency's name, kept in German in every language (owner 2026-10-26).
   "Agentur", "für", "Patientenbetreuung",
 ]);
 
-/** The agency's own name keeps its German dash in every language. */
 const AGENCY_NAME = "GMED – Agentur für Patientenbetreuung";
 
-/** Words that tell a lead or payer about an internal check (tipping-off): never in their texts. */
 const TIPPING_OFF =
   /risik|risk|ризик|риск|verstärkt|enhanced|посилен|усилен|blacklist|schwarze liste|чорн\S* спис|черн\S* спис|geldwäsch|laundering|відмиван|отмыван|\bgwg\b|verdacht|suspic|підозр|подозр|sanktionsliste|sanctions? list|санкційн\S* спис|санкционн\S* спис|hochrisiko|high-risk|trigger|тригер|триггер|score|screening|скринінг|скрининг|\bpep\b|\bedd\b|due diligence|abgleich|збіг|совпаден/i;
 
@@ -82,12 +71,9 @@ describe("lead cabinet and payer link: language", () => {
         for (const [path, text] of Object.entries(dictionary(lang))) {
           const where = `${name} ${lang} ${path}: ${text}`;
           if (!text.trim() || (lang !== "en" && text === path)) found.push(where);
-          // Longer than one word and the same as German (or as English in UA/RU): forgotten.
-          // "Person 1" of a beneficial owner reads the same in German and English.
           if (/\s/.test(text.trim()) && text === german[name][path] && path !== "ownerHeading()") found.push(`${where} (German)`);
           if (lang !== "en" && /\s/.test(text.trim()) && text === english[name][path]) found.push(`${where} (English)`);
           if (lang !== "en") {
-            // Single letters stay: "lit. b und f", "A–Z".
             const latin = (text.match(/[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*/g) ?? []).filter(
               (word) => word.length > 1 && !KEPT_WORDS.has(word),
             );
@@ -141,13 +127,10 @@ describe("lead cabinet and payer link: language", () => {
       ru: /(^|[^\p{L}])(ты|тебя|тебе|твой|твоя|твои|твоего)(?!\p{L})/iu,
     };
     expect(offenders(LANGS, (text, _path, lang) => informal[lang]?.test(text) ?? false)).toEqual([]);
-    // A capital "Вы/Ваш" after a word (not at the start of a sentence) mixes two styles of address.
     expect(offenders(["uk", "ru"], (text) => /[\p{L},]\s+(Ви|Вас|Вам|Вами|Ваш\p{L}*|Вы)(?!\p{L})/u.test(text))).toEqual([]);
   });
 
   it("never tells a lead, a parent or a payer about an internal check (no tipping-off)", () => {
-    // `channelsRisk` names the risk of e-mail and messengers for sensitive data, not a check.
-    // `followUpBeforeSubmitIntro`: owner wording 2026-10-29: a general statement for every order, no personal assessment.
     const exempt = new Set(["channelsRisk", "followUpBeforeSubmitIntro"]);
     expect(offenders(LANGS, (text, path) => !exempt.has(path) && TIPPING_OFF.test(text))).toEqual([]);
   });

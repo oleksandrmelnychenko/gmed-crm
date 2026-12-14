@@ -1,8 +1,3 @@
-//! Integration tests for the identification of a lead's contract partners by
-//! qualified electronic signature (§ 12 Abs. 1 GwG): the status of the patient
-//! and of a third-party payer, and staff's confirmation of the payment from
-//! the person's own account. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -38,7 +33,6 @@ impl TestApp {
     }
 }
 
-/// The name a test user of that role is created with.
 fn staff_name(role: &str) -> String {
     format!("{role} ident test")
 }
@@ -106,8 +100,6 @@ async fn seed_lead(pool: &PgPool) -> Uuid {
                    'Teststr. 5', 'Berlin', '10115', 'DE', 'qualified', 'signed', 'staff_wizard')
            RETURNING id"#,
     )
-    // The patient signs with the own address (owner decision 2026-10-10): the
-    // address `signer("client", …)` uses.
     .bind("client.signer@example.com")
     .fetch_one(pool)
     .await
@@ -133,7 +125,6 @@ fn third_party_payer() -> Value {
     })
 }
 
-/// A stored document; of the lead when `lead_id` is given.
 async fn seed_document(app: &TestApp, lead_id: Option<Uuid>) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
@@ -151,7 +142,6 @@ async fn seed_document(app: &TestApp, lead_id: Option<Uuid>) -> Uuid {
     id
 }
 
-/// One signer of a signature request as the provider evidence records it.
 fn signer(role: &str, quality: &str, signed_at: DateTime<Utc>) -> Value {
     json!({
         "email": if role == "payer" { "viktor.zahler@example.com".to_string() } else { format!("{role}.signer@example.com") },
@@ -164,8 +154,6 @@ fn signer(role: &str, quality: &str, signed_at: DateTime<Utc>) -> Value {
     })
 }
 
-/// A signature request for `source` as the signing flow leaves it; a completed
-/// one carries its result and report like the table requires.
 async fn seed_signature_request(
     app: &TestApp,
     source: Uuid,
@@ -201,7 +189,6 @@ async fn seed_signature_request(
     id
 }
 
-/// A minor lead (Mia Muster) with the given trusted contacts.
 async fn seed_minor_lead(pool: &PgPool, trusted_contacts: Value) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, email, date_of_birth, legal_sex,
@@ -221,15 +208,12 @@ async fn seed_minor_lead(pool: &PgPool, trusted_contacts: Value) -> Uuid {
     .unwrap()
 }
 
-/// One signature as the provider evidence records it, made with `email`.
 fn signature_by(role: &str, email: &str, signed_at: DateTime<Utc>) -> Value {
     let mut entry = signer(role, "QES", signed_at);
     entry["email"] = json!(email);
     entry
 }
 
-/// A completed live QES request whose `signers` name the persons who signed
-/// (`first name`, `last name`, `email`, `role`).
 async fn seed_named_signature_request(
     app: &TestApp,
     source: Uuid,
@@ -246,7 +230,6 @@ async fn seed_named_signature_request(
     id
 }
 
-/// The line of one representative in the identification status.
 fn representative_line(status: &Value, id: Uuid) -> Value {
     status["representatives"]
         .as_array()
@@ -281,7 +264,6 @@ async fn the_status_reports_the_qualified_signature_of_the_patient() {
     let path = format!("/api/v1/leads/{lead_id}/identification-status");
     let sales = app.bearer("sales");
 
-    // The same readers as the payer declaration.
     for role in ["concierge", "billing"] {
         let (status, _) = json_request(&app, "GET", &path, &app.bearer(role), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} must not read");
@@ -300,10 +282,8 @@ async fn the_status_reports_the_qualified_signature_of_the_patient() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Nothing signed, nothing confirmed, nobody else pays.
     let (status, empty) = json_request(&app, "GET", &path, &sales, None).await;
     assert_eq!(status, StatusCode::OK, "{empty}");
-    // An adult: no legal representatives to identify.
     assert_eq!(
         empty,
         json!({
@@ -316,9 +296,6 @@ async fn the_status_reports_the_qualified_signature_of_the_patient() {
     );
 
     let signed_at = Utc::now() - Duration::hours(3);
-    // None of these is a qualified signature of the patient: an advanced
-    // signature, a request that is still open, a request only GMED signed,
-    // and the qualified signature on another lead's document.
     let advanced = seed_document(&app, Some(lead_id)).await;
     seed_signature_request(
         &app,
@@ -366,7 +343,6 @@ async fn the_status_reports_the_qualified_signature_of_the_patient() {
         "{status_body}"
     );
 
-    // A test signature of the demo account is reported as a test.
     let demo = seed_document(&app, Some(lead_id)).await;
     let demo_signed_at = Utc::now() - Duration::hours(1);
     seed_signature_request(
@@ -386,9 +362,6 @@ async fn the_status_reports_the_qualified_signature_of_the_patient() {
         demo_signed_at.timestamp()
     );
 
-    // The completed qualified signature of the patient counts — also when the
-    // lead's document is one member of a signed package — and stands before
-    // the later test signature. GMED's own signature is not the patient's.
     let package_primary = seed_document(&app, None).await;
     let member = seed_document(&app, Some(lead_id)).await;
     let package = seed_signature_request(
@@ -439,7 +412,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
     let pm = app.bearer("patient_manager");
     let confirm = || Some(json!({ "confirmed": true }));
 
-    // Roles without leads.edit do not confirm; the CEO Assistant only reads.
     for role in ["concierge", "billing", "ceo_assistant"] {
         let (status, _) = json_request(&app, "POST", &path, &app.bearer(role), confirm()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} must not confirm");
@@ -481,7 +453,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
         0
     );
 
-    // Sales works the lead (leads.edit) and confirms, with a note.
     let (status, confirmed) = json_request(
         &app,
         "POST",
@@ -502,8 +473,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
         1
     );
 
-    // Confirming again changes nothing: the first confirmation keeps its time
-    // and author, and nothing new is audited.
     let (status, again) = json_request(&app, "POST", &path, &pm, confirm()).await;
     assert_eq!(status, StatusCode::OK, "{again}");
     assert_eq!(again, confirmed);
@@ -511,7 +480,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
         audit_count(pool, "confirm_lead_own_account_payment", lead_id).await,
         1
     );
-    // A later note replaces the note only.
     let (status, noted) = json_request(
         &app,
         "POST",
@@ -539,7 +507,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
     .await;
     assert_eq!(read, noted);
 
-    // Taking the confirmation back removes the mark.
     let (status, revoked) = json_request(
         &app,
         "POST",
@@ -568,7 +535,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
         "taking back what is not confirmed is not an event"
     );
 
-    // The audit events name the person's role in the lead, never the note.
     let (subjects, with_note): (i64, i64) = sqlx::query_as(
         r#"SELECT count(*) FILTER (WHERE context ->> 'subject' = 'contract_partner'),
                   count(*) FILTER (WHERE context::text ILIKE '%Kontoauszug%'
@@ -586,7 +552,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
     assert_eq!(subjects, 3);
     assert_eq!(with_note, 0);
 
-    // After a removal the next confirmation is a new one.
     let (status, renewed) = json_request(&app, "POST", &path, &pm, confirm()).await;
     assert_eq!(status, StatusCode::OK, "{renewed}");
     let payment = &renewed["contract_partner"]["own_account_payment"];
@@ -594,8 +559,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
     assert!(payment["note"].is_null(), "{renewed}");
     assert!(instant(&payment["confirmed_at"]) >= first_confirmed_at);
 
-    // A deleted lead is closed for changes, like its payer declaration; the
-    // status can still be read.
     sqlx::query("UPDATE leads SET qualification_status = 'deleted' WHERE id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -622,9 +585,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
     assert_eq!(status, StatusCode::OK, "{kept}");
     assert_eq!(kept, renewed);
 
-    // A converted lead stays open for the mark: the payment usually arrives
-    // after the conversion (owner default 2026-10-06), and the patient card
-    // reads the status of the converted lead.
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, nationality, created_by)
            VALUES ($1, 'Anna', 'Muster', DATE '1985-02-03', 'female', 'German', $2) RETURNING id"#,
@@ -682,7 +642,6 @@ async fn staff_confirm_and_take_back_the_own_account_payment() {
     assert_eq!(kept, confirmed);
 }
 
-/// A patient record the converted lead became.
 async fn seed_patient(app: &TestApp, first_name: &str, birth_date: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
@@ -697,9 +656,6 @@ async fn seed_patient(app: &TestApp, first_name: &str, birth_date: &str) -> Uuid
     .unwrap()
 }
 
-/// Converts a lead the way the conversion does for what the identification
-/// reads: the lead's documents move to the patient (`lead_id` cleared), the
-/// lead is marked converted at `converted_at`.
 async fn convert_by_sql(
     app: &TestApp,
     lead_id: Uuid,
@@ -737,8 +693,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
     let pm = app.bearer("patient_manager");
     let status_of = |lead_id: Uuid| format!("/api/v1/leads/{lead_id}/identification-status");
 
-    // The adult signed the framework contract; the conversion moved the
-    // document to the patient. The signature still counts for the lead.
     let lead_id = seed_lead(pool).await;
     let contract = seed_document(&app, Some(lead_id)).await;
     let client_signed_at = Utc::now() - Duration::days(3);
@@ -760,7 +714,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
         client_signed_at.timestamp(),
         "{converted}"
     );
-    // A signature on a document of one of the patient's orders counts too.
     let order_id: Uuid = sqlx::query_scalar(
         "INSERT INTO orders (order_number, patient_id, created_by) VALUES ($1, $2, $3) RETURNING id",
     )
@@ -794,9 +747,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
         "{with_order}"
     );
 
-    // A second request of the same patient names another payer: what the
-    // first payer signed does not count for the second (named later), what
-    // the second signs on a document of the patient does.
     let first_payer_signed_at = Utc::now() - Duration::hours(10);
     let (status, _) = json_request(
         &app,
@@ -824,8 +774,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // The first payer's signature, dated before the second payer was named,
-    // sits on a document of the patient now.
     let earlier_cost_assumption = seed_document(&app, None).await;
     sqlx::query("UPDATE documents SET patient_id = $2 WHERE id = $1")
         .bind(earlier_cost_assumption)
@@ -891,8 +839,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
         "{second}"
     );
 
-    // A minor who turned 18 since the conversion: the lead is read as of
-    // the conversion day, so the parents stay the persons to identify.
     let (anna, ben) = (Uuid::new_v4(), Uuid::new_v4());
     let eighteen_today = gmed_server::app_time::today()
         .checked_sub_months(chrono::Months::new(18 * 12))
@@ -929,7 +875,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
         2,
         "{as_of_conversion}"
     );
-    // The parents' marks are still confirmed on the converted lead.
     let (status, confirmed) = json_request(
         &app,
         "POST",
@@ -945,9 +890,6 @@ async fn a_converted_lead_keeps_its_signatures_and_its_representatives() {
         representative_line(&confirmed, anna)["own_account_payment"].is_object(),
         "{confirmed}"
     );
-    // Nothing moves the status date of a converted lead: the status
-    // transitions and the failed-lead flow refuse it, so the conversion day
-    // stays the day the minor is judged on.
     for (path, body) in [
         (
             format!("/api/v1/leads/{grown_up}/qualify"),
@@ -984,13 +926,10 @@ async fn the_payer_is_a_person_of_its_own_only_while_a_third_party_pays() {
     let declaration_path = format!("/api/v1/leads/{lead_id}/payer-declaration");
     let confirm = || Some(json!({ "confirmed": true }));
 
-    // Without a third-party payer there is no payer to confirm anything for.
     let (status, error) = json_request(&app, "POST", &payer_path, &pm, confirm()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
     assert_eq!(error["error"], "payer_declaration_not_third_party");
 
-    // A payer signature from before the payer was named belongs to nobody
-    // the declaration names.
     let earlier = seed_document(&app, Some(lead_id)).await;
     seed_signature_request(
         &app,
@@ -1012,15 +951,12 @@ async fn the_payer_is_a_person_of_its_own_only_while_a_third_party_pays() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     let (status, named) = json_request(&app, "GET", &status_path, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{named}");
-    // (An adult's payer is never one of the lead's representatives.)
     assert_eq!(
         named["payer"],
         json!({ "qes": null, "own_account_payment": null, "same_person_as": null }),
         "{named}"
     );
 
-    // The payer signs the cost assumption after being named: the signature is
-    // the payer's, not the patient's.
     let named_at: DateTime<Utc> = sqlx::query_scalar(
         "SELECT identity_changed_at FROM lead_payer_declarations WHERE lead_id = $1",
     )
@@ -1047,7 +983,6 @@ async fn the_payer_is_a_person_of_its_own_only_while_a_third_party_pays() {
     );
     assert!(signed["contract_partner"]["qes"].is_null(), "{signed}");
 
-    // Each person has a confirmation of its own.
     let (status, confirmed) = json_request(&app, "POST", &payer_path, &pm, confirm()).await;
     assert_eq!(status, StatusCode::OK, "{confirmed}");
     assert_eq!(
@@ -1069,8 +1004,6 @@ async fn the_payer_is_a_person_of_its_own_only_while_a_third_party_pays() {
     .unwrap();
     assert_eq!(payer_audits, 1);
 
-    // Somebody else pays now: the signature and the confirmation of the
-    // earlier payer do not count for the new one.
     let mut other = third_party_payer();
     other["last_name"] = json!("Anders");
     let (status, changed) = json_request(&app, "POST", &declaration_path, &pm, Some(other)).await;
@@ -1081,7 +1014,6 @@ async fn the_payer_is_a_person_of_its_own_only_while_a_third_party_pays() {
         json!({ "qes": null, "own_account_payment": null, "same_person_as": null }),
         "{replaced}"
     );
-    // The new payer's payment is confirmed anew, by whoever confirms it.
     let (status, reconfirmed) =
         json_request(&app, "POST", &payer_path, &app.bearer("sales"), confirm()).await;
     assert_eq!(status, StatusCode::OK, "{reconfirmed}");
@@ -1090,7 +1022,6 @@ async fn the_payer_is_a_person_of_its_own_only_while_a_third_party_pays() {
         staff_name("sales")
     );
 
-    // The patient pays after all: no payer line and nothing to confirm.
     let (status, own) = json_request(
         &app,
         "POST",
@@ -1123,8 +1054,6 @@ async fn the_identification_sheet_generates_with_the_signature_and_the_marks_go_
         }))
     };
 
-    // The patient signed with a qualified signature and the payment is
-    // confirmed; a third party pays and has neither yet.
     let contract = seed_document(&app, Some(lead_id)).await;
     seed_signature_request(
         &app,
@@ -1167,9 +1096,6 @@ async fn the_identification_sheet_generates_with_the_signature_and_the_marks_go_
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{subject}: {generated}");
-        // The generation names what confirming the signature still misses
-        // (DEV audit 2026-10-23): the patient has no identity document data
-        // yet; the payer's sheet needs no data of the client side.
         let missing = generated["signature_details"]["missing"]
             .as_array()
             .cloned()
@@ -1189,7 +1115,6 @@ async fn the_identification_sheet_generates_with_the_signature_and_the_marks_go_
         assert_eq!(template.as_deref(), Some("gwg_identification"));
     }
 
-    // Deleting a lead removes its confirmations with it.
     let discarded = seed_lead(pool).await;
     let (status, body) = json_request(
         &app,
@@ -1249,8 +1174,6 @@ async fn each_parent_of_a_minor_is_identified_by_the_own_signature() {
     };
     let confirm = || Some(json!({ "confirmed": true }));
 
-    // Nothing signed: the parents are the persons to identify, the child and
-    // the aunt are not.
     let (status, empty) = json_request(&app, "GET", &status_path, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{empty}");
     assert_eq!(
@@ -1267,13 +1190,10 @@ async fn each_parent_of_a_minor_is_identified_by_the_own_signature() {
                   "relation": "father", "has_email": true, "qes": null,
                   "own_account_payment": null },
             ],
-            // Only an adult has acting persons of its own.
             "acting_persons": [],
         })
     );
 
-    // One request, signed by both parents as `client` and by GMED: each
-    // parent has the own time, and nothing counts for the child.
     let anna_signed_at = Utc::now() - Duration::hours(5);
     let ben_signed_at = Utc::now() - Duration::hours(3);
     let contract = seed_document(&app, Some(lead_id)).await;
@@ -1303,8 +1223,6 @@ async fn each_parent_of_a_minor_is_identified_by_the_own_signature() {
         ben_signed_at.timestamp()
     );
 
-    // A parent who signed with another address is found by the name the
-    // request gave that signer; a stranger's signature is nobody's.
     let later = Utc::now() - Duration::hours(1);
     let order = seed_document(&app, Some(lead_id)).await;
     seed_named_signature_request(
@@ -1335,7 +1253,6 @@ async fn each_parent_of_a_minor_is_identified_by_the_own_signature() {
     );
     assert!(renamed["contract_partner"]["qes"].is_null(), "{renamed}");
 
-    // The payment is confirmed per parent; for the child there is none.
     let (status, error) = json_request(
         &app,
         "POST",
@@ -1397,8 +1314,6 @@ async fn each_parent_of_a_minor_is_identified_by_the_own_signature() {
             .unwrap();
     assert_eq!(subjects, vec![format!("representative:{anna}")]);
 
-    // An adult has no representatives to confirm anything for, and the
-    // adult's own line works as before.
     let adult = seed_lead(pool).await;
     let (status, error) = json_request(
         &app,
@@ -1420,7 +1335,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
     let pool = app.pool();
     let pm = app.bearer("patient_manager");
     let (anna, ben) = (Uuid::new_v4(), Uuid::new_v4());
-    // The mother has an address; the father has none, but a date of birth.
     let lead_id = seed_minor_lead(
         pool,
         json!([
@@ -1445,7 +1359,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
         payer
     };
 
-    // "I pay (as a parent)": the payer has the mother's address.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -1471,10 +1384,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
         "{named}"
     );
 
-    // She is the paying representative — the contracting party, no separate
-    // payer (owner decision 2026-10-19) — and signs the order as `client`
-    // with her address: it is her signature on both lines, and the father's
-    // line stays empty.
     let signed_at = Utc::now() - Duration::hours(2);
     let order_document = seed_document(&app, Some(lead_id)).await;
     seed_named_signature_request(
@@ -1498,7 +1407,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
     );
     assert!(signed["contract_partner"]["qes"].is_null(), "{signed}");
 
-    // The payment confirmed on the payer's line is the mother's mark.
     let (status, confirmed) = json_request(
         &app,
         "POST",
@@ -1522,7 +1430,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
             .await
             .unwrap();
     assert_eq!(subjects, vec![format!("representative:{anna}")]);
-    // Taking it back on the payer's line removes that one mark.
     let (status, revoked) = json_request(
         &app,
         "POST",
@@ -1537,9 +1444,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
         "{revoked}"
     );
 
-    // The father pays instead. His contact has no address, so name and date
-    // of birth say that he is the paying representative; what he signs under
-    // his name is his signature on both lines.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -1566,8 +1470,6 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
     seed_named_signature_request(
         &app,
         second,
-        // His contact has no address: the signer's name says it is his
-        // `client` signature as the paying representative.
         vec![signature_by(
             "client",
             "ben.zahlt@example.com",
@@ -1591,14 +1493,12 @@ async fn a_parent_who_pays_is_one_person_with_the_payer() {
             "{father}"
         );
     }
-    // The mother's signature stays hers.
     assert_eq!(
         instant(&representative_line(&father, anna)["qes"]["signed_at"]).timestamp(),
         signed_at.timestamp(),
         "{father}"
     );
 
-    // Somebody else pays: a person of its own again, with nothing yet.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -1663,7 +1563,6 @@ async fn a_minor_has_one_identification_sheet_per_legal_representative() {
         Some(body)
     };
 
-    // The child has no sheet of its own: the parents are identified.
     for subject in [None, Some("contract_partner")] {
         let (status, refused) = json_request(
             &app,
@@ -1683,7 +1582,6 @@ async fn a_minor_has_one_identification_sheet_per_legal_representative() {
             "{refused}"
         );
     }
-    // Only a legal representative has one.
     for subject in [
         format!("representative:{aunt}"),
         format!("representative:{}", Uuid::new_v4()),
@@ -1713,8 +1611,6 @@ async fn a_minor_has_one_identification_sheet_per_legal_representative() {
         );
     }
 
-    // The mother also pays: one person, and her sheet says so. Each parent
-    // gets an own sheet, named in the stored binding.
     let mut payer = third_party_payer();
     payer["first_name"] = json!("Anna");
     payer["last_name"] = json!("Muster");
@@ -1754,7 +1650,6 @@ async fn a_minor_has_one_identification_sheet_per_legal_representative() {
             "{binding:?}"
         );
     }
-    // A paying parent uses the representative sheet; direct API must agree.
     let (status, generated) = json_request(
         &app,
         "POST",
@@ -1766,8 +1661,6 @@ async fn a_minor_has_one_identification_sheet_per_legal_representative() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{generated}");
     assert_eq!(generated["code"], "payer_is_representative");
 
-    // An adult's sheet is the adult's own; nobody has a sheet as the adult's
-    // representative.
     let adult = seed_lead(pool).await;
     let (status, refused) = json_request(
         &app,
@@ -1793,7 +1686,6 @@ async fn a_minor_has_one_identification_sheet_per_legal_representative() {
     assert_eq!(status, StatusCode::OK, "{generated}");
 }
 
-/// The line of one of an adult's acting persons in the identification status.
 fn acting_person_line(status: &Value, id: Uuid) -> Value {
     status["acting_persons"]
         .as_array()
@@ -1804,10 +1696,6 @@ fn acting_person_line(status: &Value, id: Uuid) -> Value {
         .unwrap_or_else(|| panic!("no line of {id}: {status}"))
 }
 
-/// Owner decision 2026-10-10: an adult's representative (slot `agent`) and
-/// legal guardian (slot `guardian`) are persons of their own. The status lists
-/// them in `acting_persons` beside the patient's line, each with the own QES
-/// and the own-account payment staff confirm and take back.
 #[tokio::test]
 async fn an_adults_representative_and_legal_guardian_each_have_an_identification_line() {
     let Some(app) = test_app().await else { return };
@@ -1854,8 +1742,6 @@ async fn an_adults_representative_and_legal_guardian_each_have_an_identification
     };
     let confirm = |confirmed: bool| Some(json!({ "confirmed": confirmed }));
 
-    // Nothing signed: the patient keeps the own line, and both acting persons
-    // have one of their own; the aunt is nobody to identify.
     let (status, empty) = json_request(&app, "GET", &status_path, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{empty}");
     assert_eq!(empty["minor"], false, "{empty}");
@@ -1875,8 +1761,6 @@ async fn an_adults_representative_and_legal_guardian_each_have_an_identification
         "{empty}"
     );
 
-    // The representative signs as `client` with the own address: it counts
-    // for him, the patient's own signature (own address) for the patient.
     sqlx::query("UPDATE leads SET email = 'Anna.Muster@example.com' WHERE id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -1905,16 +1789,12 @@ async fn an_adults_representative_and_legal_guardian_each_have_an_identification
         acting_person_line(&signed, guardian)["qes"].is_null(),
         "{signed}"
     );
-    // The representative signed later; the patient keeps the own signature
-    // (owner decision 2026-10-10).
     assert_eq!(
         instant(&signed["contract_partner"]["qes"]["signed_at"]).timestamp(),
         patient_signed_at.timestamp(),
         "{signed}"
     );
 
-    // Staff confirm the own-account payment of the legal guardian: only his
-    // line carries it, and the mark is audited.
     let (status, confirmed) = json_request(
         &app,
         "POST",
@@ -1942,7 +1822,6 @@ async fn an_adults_representative_and_legal_guardian_each_have_an_identification
         1
     );
 
-    // Unknown persons and the aunt are refused; nothing else is stored.
     for stranger in [aunt, Uuid::new_v4()] {
         let (status, error) = json_request(
             &app,
@@ -1963,7 +1842,6 @@ async fn an_adults_representative_and_legal_guardian_each_have_an_identification
             .unwrap();
     assert_eq!(subjects, vec![format!("representative:{guardian}")]);
 
-    // Taken back: the line awaits the payment again.
     let (status, revoked) = json_request(
         &app,
         "POST",
@@ -1982,8 +1860,6 @@ async fn an_adults_representative_and_legal_guardian_each_have_an_identification
         1
     );
 
-    // "Nobody acts for me": the representative has no line any more and his
-    // payment cannot be confirmed; the legal guardian keeps his.
     sqlx::query("UPDATE lead_gwg_declarations SET has_representative = false WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)

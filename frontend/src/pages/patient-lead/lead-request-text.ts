@@ -1,5 +1,22 @@
 import { CITIZENSHIP_FIELD_LABELS } from "@/lib/citizenship-field-label";
 import type { Lang } from "@/lib/i18n";
+import {
+  asLeadCabinetLang,
+  isRetiredLeadLang,
+  LEAD_CABINET_LANGS,
+  offeredLeadCabinetLang,
+  resolveLeadCabinetLang,
+  type LeadCabinetLang,
+} from "./lead-cabinet-lang-helpers";
+
+export {
+  asLeadCabinetLang,
+  isRetiredLeadLang,
+  LEAD_CABINET_LANGS,
+  offeredLeadCabinetLang,
+  resolveLeadCabinetLang,
+  type LeadCabinetLang,
+};
 
 import type {
   Custody,
@@ -49,10 +66,6 @@ import {
   type RepresentativeField,
 } from "./lead-request-representation-model";
 
-/**
- * Texts of the lead cabinet in DE, EN, UA and RU (the rest of the patient
- * portal speaks DE and RU; owner request 2026-10-04 for UA and EN).
- */
 export type LeadRequestText = {
   title: string;
   titleGuardian: string;
@@ -60,26 +73,16 @@ export type LeadRequestText = {
   fillChildForm: string;
   openChildForm: string;
   representedPatient: string;
-  /** The same in the login of a minor's guardian (Vormund): not "your child" (QA 2026-10-24). */
   titleVormund: string;
-  /** The account label of a parent's login in the side bar, instead of "Patient". */
   accountLabelGuardian: string;
-  /** A Vormund / Pfleger is no parent (QA 2026-11-01, R2-E). */
   accountLabelVormund: string;
   deadline: (date: string) => string;
-  /** After sending: the same deletion date until the data protection consent is signed (QA 2026-10-25, R-11). */
   deadlineSent: (date: string) => string;
-  /**
-   * The cabinet as a stepper of short tabs (trigger flow 2026-10-07): the
-   * name of each step, the badge of what it still misses, and the list of
-   * those keys in the step.
-   */
   steps: Record<StepId, string>;
   stepsLabel: string;
   stepPending: string;
   stepMissingBadge: (count: number) => string;
   stepComplete: string;
-  /** The send step once the request is sent (screen readers; labels audit 2026-10-26, B15). */
   stepSent: string;
   stepMissingTitle: string;
   fields: Record<PersonalField, string>;
@@ -91,23 +94,14 @@ export type LeadRequestText = {
   saved: string;
   notSaved: string;
   invalidField: string;
-  /** What the server code of a refused document number means (the payer link says the same). */
   idDocumentRules: Record<string, string>;
-  /** An e-mail address that is not name@domain.tld. */
   invalidEmail: string;
-  /** A phone number with fewer than six digits or other characters than + ( ) - / and spaces. */
   invalidPhone: string;
-  /** A German address whose postal code is not five digits (QA 2026-11-10, finding 10). */
   invalidGermanZip: string;
-  /** A payer named as parent or grandparent who is not older than the patient. */
   payerBornAfterPatient: string;
-  /** The payer's consents were unticked because the payer's name or date of birth changed (finding 11). */
   payerConsentAskedAgain: string;
-  /** The recipient who pays was renamed: what was entered about the payer stays, the consents are asked again. */
   payerRenamedHint: string;
-  /** The fields of the step whose entry could not be saved, above the form (findings 8, 23). */
   stepInvalidTitle: string;
-  /** The missing passport spelling of the name, as an item of the list (finding 8). */
   nameLatinMissing: string;
   dobStaffOnly: string;
   healthConsentRequired: string;
@@ -124,25 +118,18 @@ export type LeadRequestText = {
   documentsIntro: string;
   healthConsentTitle: string;
   healthConsentLabel: string;
-  /** Lead-in of the GMED contact line under the health consent (e-mail and phone follow). */
   healthConsentContact: string;
   uploadButton: string;
   uploading: string;
   fileTooLarge: (name: string) => string;
-  /** A file of 0 bytes (QA 2026-11-10, finding 10). */
   fileEmpty: (name: string) => string;
   noDocuments: string;
   removeDocument: string;
   documentTakenOver: string;
-  /** A copy taken over from an earlier request (owner 2026-11-13). */
   documentFromEarlierRequest: string;
-  /** Reused from another active request of this login (e.g. parent's own request ↔ child's request). */
   documentFromOtherRequest: string;
-  /** The same for a document of another person (the other parent's own request) or read by staff. */
   documentFromOtherPersonRequest: string;
-  /** Reused from an existing patient record at GMED. */
   documentFromPatientRecord: string;
-  /** Step 2 status badges and reused-document guidance. */
   identityDocumentUploadedBadge: string;
   identityDocumentReusedBadge: string;
   identityDocumentRequiredBadge: string;
@@ -151,76 +138,48 @@ export type LeadRequestText = {
   identityDocumentReusedOtherHint: string;
   identityDocumentReplaceButton: string;
   identityDocumentAddFileButton: string;
-  /** An identity copy GMED could not use: block I asks a new one (QA 2026-10-25, G F-G4). Never "abgelehnt" (reads as the request refused). */
   documentRefused: string;
-  /** Per reason of the server (`follow_up.refused_identity_documents[].reason`); about the document only. */
   documentRefusedReasons: Record<RefusedIdentityReason, string>;
   maxDocuments: (count: number) => string;
-  /** The server refused an upload over its limit (`too_many_documents` with `max_documents`). */
   tooManyDocuments: (count: number) => string;
   sendTitle: string;
   missingTitle: string;
   inquiryConsentMissing: string;
-  /** In the summary of step "send" while the health consent is missing or withdrawn (owner 2026-11-14). */
   healthConsentMissing: string;
-  /** Under the consent checkbox when Next is pressed without it (owner 2026-10-29). */
   inquiryConsentRequired: string;
   sendButton: string;
   sending: string;
   sentTitle: string;
   sentBody: (dateTime: string) => string;
-  /**
-   * After sending: what the person can expect, in order; then that nothing
-   * is needed meanwhile (not while follow-up blocks are open) and what to do
-   * after a change.
-   */
   sentSummaryTitle: string;
   sendAgain: string;
   editData: string;
   addDocuments: string;
-  /** After the send (owner 2026-10-26): the form is read-only; changes go through the contact at GMED. */
   sentLockedHint: string;
-  /** A change the server refused because the request is already sent (QA 2026-11-10, A-1). */
   sentChangeRefused: string;
-  /** Under a consent given before the send: how it is withdrawn now (QA 2026-11-10, finding 9). */
   consentWithdrawAfterSend: string;
-  /** The health-data consent after the send: its own withdrawal in the cabinet (owner 2026-11-10). */
   healthConsentWithdrawHint: string;
   healthConsentWithdraw: string;
-  /** Asked before that withdrawal: what follows from it. */
   healthConsentWithdrawConfirm: string;
-  /** The consent was given by the other parent or representative: only that person or GMED withdraws it. */
   consentWithdrawNotYours: string;
   consentWithdrawnAt: (date: string) => string;
-  /** «Dokumente nachreichen»: documents added to the sent request. */
   addDocumentsAfterSend: string;
   addedAfterSend: string;
   addedAfterSendNote: string;
-  /** The primary button of the sent screen; the login page then thanks once. */
   finishAndSignOut: string;
   signedOutThanks: string;
   loadFailed: string;
   retry: string;
   saveBeforeLeaving: string;
   noRequest: string;
-  /**
-   * A login with the patient portal and no open request, e.g. a parent whose
-   * request staff just took over as a patient record: where to go instead.
-   */
   noRequestPortal: string;
   openPatientPortal: string;
-  /** The own login of a minor whose parents have access (QA 2026-10-12, A3-01): neutral, no reason. */
   guardianOnly: string;
-  /** A parent's login after the child came of age: the access ended (QA 2026-10-23). */
   guardianAccessEnded: string;
-  /** A parent's access ended for another reason (a custody change, removed by staff …): neutral, names nothing (owner 2026-10-23). */
   guardianAccessEndedNeutral: string;
-  /** GMED archived the login's request (QA 2026-11-30, A-18/B-2). */
   requestArchived: string;
-  /** The only action left on that page (QA 2026-10-24, B-2). */
   signOut: string;
   requestFor: string;
-  /** Family / multi-request switcher above the request card. */
   requestSwitcher: {
     headingSelfAndChild: string;
     headingChildren: string;
@@ -234,13 +193,11 @@ export type LeadRequestText = {
   language: string;
   sectionPerson: string;
   childSections: Record<"person" | "address" | "contact" | "identity" | "insurance" | "request" | "upload", string>;
-  /** The phone field in a parent's login: the child's own number, optional. */
   childPhone: string;
   childIdentityFiles: string;
   childIdentityUploadButton: string;
   namePassportHint: string;
   namePassportCorrection: string;
-  /** "{name}": the suggested passport spelling. */
   namePassportSuggestion: string;
   namePassportApply: string;
   sectionAddress: string;
@@ -252,118 +209,64 @@ export type LeadRequestText = {
   notStated: string;
   insuranceAnswerOptions: { yes: string; no: string };
   insuranceTypeOptions: { private: string; public: string; foreign: string };
-  /** The self-payer type staff may set with an insurance (not offered in the cabinet): its name in the list. */
   insuranceTypeSelfPay: string;
   insuranceCoverageOptions: { yes: string; no: string; not_sure: string };
-  /** After sending, when the request was changed: why to send again. */
   changedAfterSend: string;
-  /** On every other step while the request changed since sending: the way to step "send" (QA 2026-10-24). */
   changedAfterSendGo: string;
-  /** The payer section of step 3 (no own "who pays" step since 2026-10-11). */
   sectionPayer: string;
   payerQuestion: string;
   payerOptions: { self: string; third_party: string };
-  /**
-   * The same answers when a parent fills in the request of a child; `guardian`
-   * ("I pay") is offered when the parent's own data are on file.
-   */
   payerOptionsGuardian: { self: string; guardian: string; third_party: string };
-  /** Prefix of a payer field in the list of what is still missing. */
   payerPerson: string;
-  /** What the third party is, and the name of one that is not a natural person. */
   payerTypeQuestion: string;
   payerTypeOptions: Record<PayerType, string>;
   payerOrganisationName: Record<OrganisationPayerType, string>;
   payerRelationship: string;
-  /** The same asked of the patient in the own login: the payer's relationship to "you" (labels audit 2026-10-26, B13). */
   payerRelationshipToYou: string;
   payerRelationshipOptions: Record<RelationshipKind, string>;
-  /** The relationship in words, asked with "other". */
   payerRelationshipOther: string;
   payerRelationshipOtherToYou: string;
-  /** Address labels of a company, organisation or insurer: its seat. */
   payerSeatStreet: string;
   payerSeatCountry: string;
   payerEmail: string;
-  /** The consent that GMED contacts the payer and tells them the patient's name. */
   payerConsentLabel: string;
-  /** The same when a parent fills in the request of a child: the name is the child's. */
   payerConsentLabelGuardian: string;
-  /** The consent in the summary and in the list of what is still missing. */
   payerConsentShort: string;
-  /**
-   * The consent that GMED sends the payer the cost estimate (contract phase
-   * 3b, 11.7): saved at once and on its own, also once the payer answered.
-   */
   payerCostEstimateConsentLabel: string;
-  /** The same consent in the summary and in the list of what is still missing. */
   payerCostEstimateConsentShort: string;
-  /** The payer answered on the own link: "who pays" is read-only, only GMED changes it. */
   payerAnsweredByPayer: string;
-  /** Own economic interest (GwG), part of "who pays". */
   ownAccountQuestion: string;
   beneficialOwner: string;
-  /** The same two when a parent fills in the request of a child. */
   ownAccountQuestionGuardian: string;
   beneficialOwnerGuardian: string;
-  /**
-   * The payer's messenger number, the box that copies the phone, and the
-   * heading of the address: a person's residence, an organisation's seat.
-   */
   payerMessenger: string;
   payerMessengerSameAsPhone: string;
   payerResidence: string;
   payerSeat: string;
-  /** The cards of the payer step (owner 2026-10-09). */
   payerBlockPerson: string;
   payerBlockContact: string;
   payerBlockConsent: string;
-  /** "Do you have health insurance?" for a parent: asked about the patient. */
   hasInsuranceGuardian: string;
-  /** The same for a minor's guardian (Vormund): "the child", not "your child". */
   hasInsuranceVormund: string;
-  /**
-   * Step 3 (owner spec 2026-10-11): the invoice recipient first — the patient
-   * side or a third party (a person or an organisation) with its data —,
-   * whether that recipient pays, and only then who pays.
-   */
-  /** Heading of a representative's own PEP and sanctions questions (owner 2026-11-03). */
   representativePepLegend: string;
   recipient: {
     section: string;
-    /** Another tab, staff or the other parent changed who receives the invoice (QA 2026-11-03, F2). */
     changedMeanwhile: string;
     parentQuestion: string;
-    /** A minor's guardian (Vormund) is no parent (QA 2026-10-31, B-4). */
     parentQuestionVormund: string;
     vormundSelf: string;
     isPayerVormund: string;
     confirmPayerChange: string;
-    /** Under the disabled confirmation: why it cannot be pressed yet. */
     confirmPayerNeedsFields: string;
-    /**
-     * Asked before the invoice (and with it the payment) moves from one parent to the other
-     * (owner 2026-11-10): who receives and pays from now on, and that what the other parent
-     * entered as payer is asked again.
-     */
     parentChangeConfirm: (from: string, to: string, pays: boolean) => string;
     replacePayerHint: string;
-    /**
-     * Asked before a third party on file as payer is replaced (release QA 2026-11-11, F2): who
-     * pays now and what is archived with the change (the payer's answers, GwG sheet, papers).
-     */
     payerReplaceConfirm: (name: string) => string;
-    /** The server kept the payer on file: the change was not saved. */
     payerReplaceKept: string;
     question: string;
     options: Record<InvoiceRecipient, string>;
-    /** A parent's login of a minor: the parent is the recipient. */
     optionsGuardian: Record<InvoiceRecipient, string>;
-    /** "Me" of a minor's guardian (Vormund): no parent. */
     selfVormund: string;
-    /** The same when the other parent receives the invoice: "one of the parents", the name below (QA 2026-10-24). */
     optionsOtherParent: Record<InvoiceRecipient, string>;
-    /** A representative's login of an adult patient: the patient is the recipient, through the representative (owner 2026-10-22). */
     optionsRepresentative: Record<InvoiceRecipient, string>;
     typeQuestion: string;
     typeOptions: Record<RecipientType, string>;
@@ -375,68 +278,39 @@ export type LeadRequestText = {
     paymentReason: string;
     email: string;
     phone: string;
-    /** The box "the invoice recipient is also the payer", ticked by default (owner 2026-10-11). */
     isPayer: string;
-    /** The same box in words of the person (labels audit 2026-10-26, B3): "I pay myself" / "this person also pays". */
     isPayerSelf: string;
     isPayerThirdParty: string;
-    /** The same box for an organisation as recipient (DEV QA 2026-10-30: "this person" named a GmbH). */
     isPayerOrganisation: string;
-    /** The parent named as recipient by somebody else (staff, or the other parent's login) also pays. */
     isPayerOtherParent: string;
-    /**
-     * Unticked with a third-party recipient: the patient pays, or another
-     * person or organisation (owner 2026-10-11). A parent's login reads the
-     * first answer as "I pay (as a parent)". With the patient side as
-     * recipient only the second is left, shown as a note.
-     */
     payerParty: Record<PayerParty, string>;
     payerPartyGuardian: Record<PayerParty, string>;
-    /** Staff on a minor's form (owner 2026-10-30): "one of the parents" pays, then which one. */
     payerPartyParents: Record<PayerParty, string>;
     parentPayerQuestion: string;
-    /** "The payer is" a private person or an organisation: the payer's data follow. */
     payerTypeQuestion: string;
-    /** "Who pays" when the recipient does not: one answer of a list. */
     payerSection: string;
     payerQuestion: string;
     payerOptions: Record<PayerChoice, string>;
-    /** "The patient himself" read by a parent who fills in a child's request (an older request only). */
     payerSelfGuardian: string;
-    /** The recipient who pays: what GMED needs of the payer besides the recipient's data. */
     payerExtrasBlock: string;
-    /** Prefix of a recipient field in the list of what is still missing. */
     missingPrefix: string;
   };
-  /**
-   * "Ergänzende Angaben" (trigger flow, contract 3.1 and 6): the intro, the
-   * title of each block, and sending the answers. Never why the blocks are
-   * asked (no points, level or reason).
-   */
-  /** A parent or guardian fills in another person's details: whom the step is about (owner 2026-10-27). */
   followUpAboutPerson: (name: string) => string;
-  /** Under «since when … in the country of residence»: what to write when unsure (owner 2026-10-27). */
   residenceSinceHint: string;
   followUpBeforeSubmitIntro: string;
   representativeQuestionsIntro: string;
-  /** Block R of an adult patient: the persons are the patient's representatives, not parents (no child). */
   representativeQuestionsIntroAdult: string;
   followUpBlockRAdult: string;
-  /** Block B while nobody else pays: nothing is asked there. */
   followUpNothingNeeded: string;
   followUpBlocks: Record<FollowUpBlock, string>;
-  /** Block A while it asks only the profession and the sector (no source of funds, owner 2026-10-19). */
   followUpBlockAWork: string;
   followUpSubmit: string;
   followUpSending: string;
   followUpIncomplete: string;
   followUpAnsweredAt: (dateTime: string) => string;
-  /** GMED asked for more after an answer (`follow_up.requested_at`, the answer cleared): check and send again. */
   followUpRequestedAgain: (date: string) => string;
-  /** In step "send" while blocks are open: a pointer to the step. */
   followUpOpen: string;
   followUpGo: string;
-  /** Block A: the source of funds (one source chosen from a list, then the words). */
   extraFields: Record<
     | "payer_funds_source"
     | "payer_funds_description"
@@ -447,36 +321,20 @@ export type LeadRequestText = {
     | "funds_proof",
     string
   >;
-  /**
-   * Block A's profession and sector in a representative's login (owner
-   * 2026-10-22): they are the patient's statements (stored with the
-   * patient's GwG statements and printed on the patient's sheet), so they
-   * name the child, or the adult patient, never "Ihr".
-   */
   extraWorkFields: Record<"child" | "patient", Record<"occupation" | "sector", string>>;
   extraPayerStatesFunds: string;
   extraChoosePayer: (step: string) => string;
-  /** The paying parent states the profession in the own payer section. */
   extraOccupationElsewhere: string;
   selfFundsProofHint: string;
-  /**
-   * Block B: the proof of the relationship to the payer; the example fits the
-   * relationship (a certificate for family, any document or an explanation
-   * otherwise).
-   */
   relationshipProofTitle: string;
   relationshipProofHint: string;
   relationshipProofHintOther: string;
   noRelationshipProof: string;
-  /** Block F: why the patient lives in the country; block J: the kind of link. */
   stayReasonOptions: Record<(typeof STAY_REASONS)[number], string>;
   sanctionsLinkKindOptions: Record<(typeof SANCTIONS_LINK_KINDS)[number], string>;
-  /** Block C: through whom the payment goes and the expected total. */
   billingExtrasFields: Record<BillingExtrasField, string>;
   viaThirdPartyKindOptions: Record<(typeof VIA_THIRD_PARTY_KINDS)[number], string>;
-  /** Block I: a new copy of the identity document. */
   identityRenewIntro: string;
-  /** «Read the data from the scan»: the proposal of the machine readable zone. */
   recognition: {
     run: string;
     again: string;
@@ -491,27 +349,18 @@ export type LeadRequestText = {
     apply: string;
     dismiss: string;
     applied: string;
-    /** «Файл», before the name of the file a line is about. */
     file: string;
-    /** Above the list of several files: the person says which one to read. */
     choose: string;
-    /** The button of one file in that list. */
     read: string;
   };
-  /** Step "Anliegen & Unterlagen" (13.1): the reason of the request. */
   sectionRequest: string;
-  /** The organisation mask of "who pays". */
   payerLegalForm: string;
   payerRegisterNumber: string;
   payerContactName: string;
   payerEmailOrPhone: string;
-  /** The statements for the GwG identification (owner spec 2026-10-05) and the follow-up blocks. */
   identificationFields: Record<IdentificationField, string>;
-  /** Questions that say "you", for a parent who fills in the request of a child. */
   identificationFieldsGuardian: Partial<Record<IdentificationField, string>>;
-  /** Questions about another named person (a parent answering for the other parent, QA 2026-10-25 M F-14). */
   identificationFieldsOther: (name: string) => Partial<Record<IdentificationField, string>>;
-  /** Short names of the legal questions for the list of what is still missing. */
   legalTopics: Record<LegalQuestion, string>;
   yesNo: { yes: string; no: string };
   salutationOptions: { mr: string; ms: string; none: string };
@@ -522,108 +371,70 @@ export type LeadRequestText = {
   identityUploadHint: string;
   identityUploadNeedsConsent: string;
   noIdentityDocuments: string;
-  /** The uploaded copies in the summary and, when none is there, in the missing list. */
   identityFiles: string;
   idDocumentExpired: string;
-  /** Who acts for the lead (owner spec section 3): an adult's representative and legal guardian. */
   sectionRepresentation: string;
   hasRepresentativeQuestion: string;
   underGuardianshipQuestion: string;
-  /** The same block for a minor: the legal representatives. */
   sectionLegalRepresentatives: string;
   parentShortForm: string;
   parentDocumentDetails: string;
   custodyQuestion: string;
-  /** Under the custody GMED staff stated (read-only, owner 2026-10-22). */
   custodySetByStaffHint: string;
-  /** The second parent's answer would end that parent's own access (QA 2026-10-31, B-1). */
   custodyEndsOwnAccess: string;
   custodyOtherParentActive: string;
-  /** The parent who would lose the custody pays or receives the invoices (owner 2026-11-30). */
   custodyChangePayerRole: string;
-  /** One line above the legal representatives for every greyed-out field (labels audit 2026-10-26, B6). */
   representativeLockedByGmed: string;
-  /** A contact GMED marked as guardian (Vormund) keeps the custody "guardian" (owner 2026-10-22). */
   custodyGuardianContact: string;
   custodyOptions: Record<Custody, string>;
-  /** A person of the block: the heading of the form, and the prefix in the list of what is still missing. */
   representativeCaptions: Record<RepresentativeSlot, string>;
-  /** Added to the caption: the person who fills in the form, and the other parent. */
   representativeYou: string;
   representativeOtherParent: string;
-  /** The first person of a minor whom a guardian (Vormund / Pfleger) represents. */
   representativeGuardianOfChild: string;
-  /** A person with custody on file at GMED whom the form does not ask for. */
   representativeOnFile: (name: string) => string;
-  /** The same while a guardian represents the child: not "the other parent". */
   representativeOnFileGuardian: (name: string) => string;
   copyChildAddress: string;
   representativeRemove: string;
-  /** `who` is the person's name, or the caption while there is none. */
   representativeRemoveConfirm: (who: string) => string;
-  /** The uploads of a person: the copy of a guardian's identity document, and the proofs of authority. */
   representativeGuardianIdentity: string;
   representativeAuthority: Record<AuthorityProof, string>;
   noAuthorityDocuments: string;
   representativeUploadNeedsPerson: string;
-  /** What the server refuses about a person. */
   representativeInUse: string;
   representativeLimit: string;
   representativeEmailLocked: string;
-  /** The address of the other parent GMED entered: read-only in the cabinet (owner 2026-10-23). */
   representativeEmailStaff: string;
-  /** A representative's document data staff saved: read-only in the cabinet. */
   representativeIdDataStaff: string;
-  /** At a field the other parent changed while this one typed in it (owner 2026-10-23); `serverChangedField` for a cabinet without a second parent. */
   serverChangedByParent: string;
   serverChangedField: string;
-  /** Name and date of birth of another person with a login or entered by GMED (representative_not_yours). */
   representativeIdentityLocked: string;
-  /** A minor's parent: the mother or the father (owner 2026-10-30), so staff need not state it. */
   parentRelationLabel: string;
   parentRelationOptions: Record<ParentRelation, string>;
   representativeEmailDuplicate: string;
-  /** A representative must be of full age (the server refuses a younger one). */
   representativeMinor: string;
-  /** Invoice recipient and payment route (owner spec sections 7 and 8, contract phase 2). */
   sectionBilling: string;
   sectionPaymentRoute: string;
-  /** The two sections as one group of the summary. */
   sectionBillingSummary: string;
   billingFields: Record<BillingField, string>;
-  /** Where the invoice goes; a parent reads the first answer about the patient. */
   invoiceToOptions: Record<InvoiceTo, string>;
   invoiceToOptionsGuardian: Record<InvoiceTo, string>;
-  /** The answer "to the payer" when the parent who fills in the form is the one who pays. */
   invoiceToMeAsPayer: string;
   paymentMethodOptions: Record<PaymentMethod, string>;
-  /** Section 8 when the payer answers it: nothing is asked here. */
   paymentRouteByPayer: string;
-  /** The same in the summary, as the value of the row "payment method". */
   paymentRouteByPayerShort: string;
-  /** The row of the summary that holds it (labels audit 2026-10-26, B7). */
   paymentMethodRow: string;
-  /** Section 8 when the other parent pays and answers it in the own access (owner 2026-10-23); it does not hold back sending. */
   paymentRouteByOtherParent: string;
   paymentRouteByOtherParentShort: string;
   paymentRouteByVormundShort: string;
   sectionLegal: string;
-  /** Prefix of a legal question in the list of what is still missing. */
   legalShort: string;
-  /** Step "send": what will be sent, and the confirmation. */
   summaryEmpty: string;
   declarationTitle: string;
   declarationLabel: string;
   declarationRequired: string;
   declarationGivenAt: (dateTime: string) => string;
-  /**
-   * The paying parent's own questionnaire (contract phase 3a, 5.2): the
-   * questions only a payer is asked, after the payment route. `section` is the
-   * title of the block with the parent's name, address and identity document.
-   */
   payerQuestionnaireTitle: string;
   payerQuestionnaireIntro: (section: string) => string;
-  /** The payer notice (Art. 13/14 DSGVO), the same content as the payer's invitation e-mail. */
   payerNoticeTitle: string;
   payerNotice: string;
   payerNoticeAck: string;
@@ -631,10 +442,8 @@ export type LeadRequestText = {
   payerNoticeFirst: string;
   payerContactChannels: string;
   payerQuestionnaireFields: Record<"language" | "occupation" | "funds_sources" | "funds_description", string>;
-  /** The paying parent's own legal questions with their details (phase 3a, unchanged by the trigger flow). */
   payerLegalFields: Record<PayerLegalQuestion | (typeof PAYER_LEGAL_DETAILS)[PayerLegalQuestion], string>;
   fundsSourceOptions: Record<FundsSource, string>;
-  /** Block A's single choice of the source of funds. */
   statedFundsSourceOptions: Record<StatedFundsSource, string>;
   payerFundsProofTitle: string;
   payerFundsProofRequired: string;
@@ -642,27 +451,20 @@ export type LeadRequestText = {
   payerFundsProofHint: string;
   payerFundsProofUpload: string;
   noPayerFundsProof: string;
-  /** Where a missing key is answered instead: "Please add in the section „…“:". */
   payerElsewhere: (section: string) => string;
-  /** The button of such a box: to the section it names. */
   goToSection: (section: string) => string;
-  /** Step "Document" of a parent's login for a minor: the child's copy and the parent's own (owner report 2026-10-21). */
   childDocumentTitle: string;
   ownRepresentativeDocumentTitle: string;
   ownRepresentativeDocumentTitleVormund: string;
-  /** The parent is not yet a representative of the request: the own copy waits for that section. */
   ownRepresentativeDocumentNeedsPerson: (section: string) => string;
-  /** The other parent's identity copy on step "Document" (QA 2026-10-22): uploaded by the signed-in parent. */
   otherParentDocumentTitle: (name: string) => string;
   otherParentDocumentNeedsPerson: (section: string) => string;
-  /** Staff on a minor's form (owner 2026-10-30): each parent's identity copy, uploaded by staff. */
   parentDocumentTitle: (name: string) => string;
   parentDocumentNeedsPerson: (section: string) => string;
   payerOwnMissingTitle: string;
   payerNoticeMissing: string;
   payerDeclarationLabel: string;
   payerDeclarationRequired: string;
-  /** Next to "send" of the payer's statement: what it still waits for (QA 2026-10-25, R-1). */
   payerSendNeeds: string;
   payerDeclarationMissing: string;
   payerSubmitButton: string;
@@ -670,27 +472,16 @@ export type LeadRequestText = {
   payerSubmittedNote: string;
   payerQuestionnaireLoadFailed: string;
   payerQuestionnaireLocked: string;
-  /**
-   * The paying parent's signature package (contract phase 3b, 6.3): sent to
-   * Skribble, or signed and back at GMED. `date` is "DD.MM.YYYY", or "" when
-   * the server does not say when.
-   */
   payerSignatureSent: (date: string) => string;
   payerSignatureSigned: (date: string) => string;
 };
 
-/**
- * A key of the paying parent's questionnaire in the lists of what is still
- * missing (contract 3.5): the parent's own questions, the notice and the
- * proof of funds, and the keys answered elsewhere with the labels of there.
- */
 export function payerQuestionnaireFieldLabel(text: LeadRequestText, field: string): string {
   switch (field) {
     case "privacy_ack":
       return text.payerNoticeMissing;
     case "funds_proof_upload":
       return text.payerFundsProofTitle;
-    // The paying parent's own copy, not the child's (owner report 2026-10-21).
     case "id_document_upload":
       return text.ownRepresentativeDocumentTitle;
     case "language":
@@ -712,7 +503,6 @@ export function payerQuestionnaireFieldLabel(text: LeadRequestText, field: strin
       return text.payerRelationship;
     case "relationship":
       return `${text.payerRelationship} – ${text.payerRelationshipOther}`;
-    // The paying parent's own legal questions keep their details (phase 3a).
     case "pep_self_details":
     case "pep_related_details":
     case "sanctions_links_details":
@@ -722,10 +512,6 @@ export function payerQuestionnaireFieldLabel(text: LeadRequestText, field: strin
   }
 }
 
-/**
- * What "send" of the paying parent's statement still waits for, in the order of the section: the
- * notice, every key of the server's list, the confirmation (QA 2026-10-25, R-1). Empty: ready.
- */
 export function payerSendNeeds(
   text: LeadRequestText,
   state: { acknowledged: boolean; declared: boolean; missing: readonly string[] },
@@ -736,11 +522,6 @@ export function payerSendNeeds(
   return [...new Set(items)];
 }
 
-/**
- * Label of a payer field; identity and address reuse the patient's labels.
- * `payerType` is what the third party is: a company, organisation or insurer
- * has a name of its kind and a seat instead of a residence.
- */
 export function payerFieldLabel(
   text: LeadRequestText,
   field: PayerField,
@@ -792,12 +573,10 @@ export function payerFieldLabel(
       return text.payerEmail;
     case "payer_messenger":
       return text.payerMessenger;
-    // The name passed on is the patient's: a parent reads it so.
     case "payer_contact_consent":
       return guardian ? text.payerConsentLabelGuardian : text.payerConsentLabel;
     case "payer_cost_estimate_consent":
       return text.payerCostEstimateConsentLabel;
-    // The own economic interest is asked about the patient: a parent reads it so.
     case "payer_own_account":
       return guardian ? text.ownAccountQuestionGuardian : text.ownAccountQuestion;
     case "payer_beneficial_owner":
@@ -805,11 +584,6 @@ export function payerFieldLabel(
   }
 }
 
-/**
- * Label of a field of a third-party invoice recipient (step 3); address and names reuse the patient's labels.
- * `guardian`: a parent or representative answers for the patient; the patient in the own login reads
- * the relationship "to you" (labels audit 2026-10-26, B13).
- */
 export function recipientFieldLabel(text: LeadRequestText, field: keyof RecipientDraft, guardian = false): string {
   switch (field) {
     case "representative_id":
@@ -851,16 +625,11 @@ export function recipientFieldLabel(text: LeadRequestText, field: keyof Recipien
   }
 }
 
-/**
- * Label of a statement for the identification. A parent who fills in the
- * request of a child reads the questions about the patient, not about "you".
- */
 export function identificationFieldLabel(text: LeadRequestText, field: IdentificationField, guardian = false): string {
   const forGuardian: Partial<Record<IdentificationField, string>> = text.identificationFieldsGuardian;
   return (guardian ? forGuardian[field] : undefined) ?? text.identificationFields[field];
 }
 
-/** Label of a field of a representative: the labels of the patient's own fields. */
 export function representativeFieldLabel(text: LeadRequestText, field: RepresentativeField): string {
   switch (field) {
     case "first_name":
@@ -884,11 +653,6 @@ export function representativeFieldLabel(text: LeadRequestText, field: Represent
   }
 }
 
-/**
- * Heading of a person's form. The parent who fills in the form reads "you";
- * the second representative of a minor is the other parent. While a guardian
- * (Vormund / Pfleger) represents the child, the first person is named so.
- */
 export function representativeHeading(
   text: LeadRequestText,
   slot: RepresentativeSlot,
@@ -897,7 +661,6 @@ export function representativeHeading(
 ): string {
   const guardianOfChild = slot === "rep1" && custody === "guardian";
   const caption = guardianOfChild ? text.representativeGuardianOfChild : text.representativeCaptions[slot];
-  // A parent reads "You" and "Other parent", not the place numbers (labels audit 2026-10-26, B5).
   if (mine && (slot === "rep1" || slot === "rep2") && !guardianOfChild) {
     return text.representativeYou.charAt(0).toLocaleUpperCase() + text.representativeYou.slice(1);
   }
@@ -905,16 +668,10 @@ export function representativeHeading(
   return caption;
 }
 
-/** The note on a person with custody on file whom the form does not ask for, by the custody chosen. */
 export function representativeOnFileNote(text: LeadRequestText, name: string, custody: Custody | null | undefined): string {
   return custody === "guardian" ? text.representativeOnFileGuardian(name) : text.representativeOnFile(name);
 }
 
-/**
- * Label of an upload of a person: the copy of the identity document, or the
- * proof of authority that the person's place in the form (and, for a minor,
- * the custody) asks for.
- */
 export function representativeUploadLabel(
   text: LeadRequestText,
   slot: RepresentativeSlot,
@@ -922,15 +679,9 @@ export function representativeUploadLabel(
   custody: Custody | null | undefined = null,
 ): string {
   if (kind === "identity") return slot === "guardian" ? text.representativeGuardianIdentity : text.identityFiles;
-  // Without a custody the first representative is named the proof the request needs: a guardian's.
   return text.representativeAuthority[authorityProofOf(slot, custody ?? "guardian")?.proof ?? "power_of_attorney"];
 }
 
-/**
- * An answer to "where does the invoice go" as the form offers it. A parent
- * reads "to me" as "to the patient"; a parent who pays reads "to the payer"
- * as "to me (I pay)".
- */
 export function invoiceToLabel(
   text: LeadRequestText,
   target: InvoiceTo,
@@ -941,14 +692,8 @@ export function invoiceToLabel(
   return (guardian ? text.invoiceToOptionsGuardian : text.invoiceToOptions)[target];
 }
 
-/** The three questions of the two billing sections: they stand alone in the list of what is still missing. */
 const BILLING_QUESTIONS: readonly BillingField[] = ["invoice_to", "payment_method", "via_third_party"];
 
-/**
- * A billing field in the list of what is still missing: the questions stand
- * alone, the other fields carry their section (an "Ort" alone would be the
- * address's). The details of "other" name that answer.
- */
 function billingSubmitLabel(text: LeadRequestText, field: BillingField): string {
   const label = text.billingFields[field];
   if (BILLING_QUESTIONS.includes(field)) return label;
@@ -962,22 +707,11 @@ const LEGAL_TOPIC_OF: Partial<Record<SubmitField, LegalQuestion>> = {
   sanctions_links: "sanctions_links",
 };
 
-/**
- * A key of a follow-up block in its list of what is still missing: block A's
- * questions, block B's proof, block C's extras and the payment route, block
- * G's persons, block I's copy, the statements of F, B, H and J. The block's
- * own title is the heading of the list, so no prefix is added. An unknown key
- * is shown as it is.
- */
 export function childSectionTitle(text: LeadRequestText, key: keyof LeadRequestText["childSections"], minor: boolean): string {
   const defaults = { person: text.sectionPerson, address: text.sectionAddress, contact: text.sectionContact, identity: text.sectionIdentity, insurance: text.sectionInsurance, request: text.sectionRequest, upload: text.sectionUpload };
   return minor ? text.childSections[key] : defaults[key];
 }
 
-/**
- * The login of a minor's guardian (Vormund / Pfleger): custody "guardian". Its
- * texts name "the child you represent", never "your child" or the parents (QA 2026-10-24).
- */
 export function actsAsVormund(request: {
   access_kind?: string | null;
   minor?: boolean | null;
@@ -986,13 +720,11 @@ export function actsAsVormund(request: {
   return actsAsGuardian(request) && request.minor === true && request.representation?.custody === "guardian";
 }
 
-/** "Do you have health insurance?" by login: the own, a parent's child's, or the child a guardian represents. */
 export function hasInsuranceLabel(text: LeadRequestText, request: Parameters<typeof actsAsVormund>[0]): string {
   if (!actsAsGuardian(request)) return text.fields.has_insurance;
   return actsAsVormund(request) ? text.hasInsuranceVormund : text.hasInsuranceGuardian;
 }
 
-/** The heading of a representative's cabinet: the own child, the child a guardian represents, or an adult. */
 export function guardianCabinetTitle(
   text: LeadRequestText,
   request: Parameters<typeof actsAsVormund>[0],
@@ -1002,14 +734,6 @@ export function guardianCabinetTitle(
   return `${actsAsVormund(request) ? text.titleVormund : text.titleGuardian}: ${patientName}`;
 }
 
-/**
- * The invoice recipient's options by login: the patient's own, a parent's of
- * a minor ("Ich (als Elternteil …)"), or a representative's of an adult
- * patient ("Die Patientin / der Patient (über mich als Vertretung)").
- * `otherParentReceives`: the chosen parent is not the signed-in one (or the
- * login is none of the parents), so the patient side reads "one of the
- * parents", not "I" (QA 2026-10-24); the name of the parent follows below.
- */
 export function recipientOptions(
   text: LeadRequestText,
   request: Parameters<typeof actsAsVormund>[0],
@@ -1018,14 +742,11 @@ export function recipientOptions(
   if (!actsAsGuardian(request)) return text.recipient.options;
   if (!request.minor) return text.recipient.optionsRepresentative;
   if (otherParentReceives) {
-    // A Vormund is no parent, also in the staff's view of the form (QA 2026-11-01, Y1 bug 3).
     return actsAsVormund(request) ? { ...text.recipient.optionsOtherParent, self: text.recipient.vormundSelf } : text.recipient.optionsOtherParent;
   }
-  // A Vormund is no parent (QA 2026-11-01, R2-E).
   return actsAsVormund(request) ? { ...text.recipient.optionsGuardian, self: text.recipient.selfVormund } : text.recipient.optionsGuardian;
 }
 
-/** Whose profession and sector block A asks: the signed-in patient's, a minor child's, or an adult patient's (representative's login). */
 export type ExtraWorkSubject = "self" | "child" | "patient";
 
 export function extraWorkSubject(request: { access_kind?: string | null; minor?: boolean | null }): ExtraWorkSubject {
@@ -1033,7 +754,6 @@ export function extraWorkSubject(request: { access_kind?: string | null; minor?:
   return request.minor ? "child" : "patient";
 }
 
-/** Label of a block A field; profession and sector name the patient in a representative's login. */
 export function extraFieldLabel(
   text: LeadRequestText,
   field: keyof LeadRequestText["extraFields"],
@@ -1067,7 +787,6 @@ export function followUpFieldLabel(
   return key;
 }
 
-/** The child's section a personal field is asked in (a parent's login). */
 const CHILD_SECTION_OF: Partial<Record<PersonalField, keyof LeadRequestText["childSections"]>> = {
   first_name: "person",
   last_name: "person",
@@ -1088,33 +807,23 @@ const CHILD_SECTION_OF: Partial<Record<PersonalField, keyof LeadRequestText["chi
   insurance_covers_germany: "insurance",
 };
 
-/**
- * A field in the list of what is still missing before sending. Fields of a
- * section whose labels do not speak for themselves carry the section's name.
- * `payerType` is what the stated third-party payer is (see `payerFieldLabel`).
- * `minor`: the request is a child's — its identity copy is named as in the
- * step and the summary ("the child's document").
- */
 export function submitFieldLabel(
   text: LeadRequestText,
   field: SubmitField,
   guardian = false,
   payerType: string | null | undefined = null,
   minor = false,
-  /** The place of the parent whose login reads the list, and the custody: "1st representative – you". */
   who: { mineSlot?: RepresentativeSlot | null; custody?: Custody | null } = {},
 ): string {
   if (field === "id_document_upload" && minor) return text.childIdentityFiles;
   if (field === "has_insurance" && guardian) {
     return minor && who.custody === "guardian" ? text.hasInsuranceVormund : text.hasInsuranceGuardian;
   }
-  // A parent reads the child's fields next to the own ones: "Date of birth" alone does not say whose.
   if (field in text.fields && minor) {
     const section = CHILD_SECTION_OF[field as PersonalField];
     if (section) return `${text.childSections[section]}: ${text.fields[field as PersonalField]}`;
   }
   if (field in text.fields) return text.fields[field as PersonalField];
-  // Step 3: the two questions stand alone, a field of the third party carries the recipient.
   if (field === "invoice_recipient") return text.recipient.question;
   if (field === "invoice_recipient_is_payer") return text.recipient.isPayer;
   const recipientField = recipientFieldOf(field);
@@ -1122,7 +831,6 @@ export function submitFieldLabel(
   if (field === "payer_kind" || field === "payer_own_account" || field === "payer_beneficial_owner") {
     return payerFieldLabel(text, field, guardian);
   }
-  // The consent is a sentence: the list names it. "Other" still needs the relationship in words.
   if (field === "payer_contact_consent") return `${text.payerPerson}: ${text.payerConsentShort}`;
   if (field === "payer_cost_estimate_consent") return `${text.payerPerson}: ${text.payerCostEstimateConsentShort}`;
   if (field === "payer_relationship") {
@@ -1133,13 +841,11 @@ export function submitFieldLabel(
   }
   if (field === "id_document_upload") return `${text.sectionIdentity}: ${text.identityFiles}`;
   if (field === "request_reason") return text.identificationFields.request_reason;
-  // The list names the field; the sentence "Latin letters only" stays at the field itself (QA 2026-11-10, finding 8).
   if (field === "name_latin") return text.nameLatinMissing;
   if (field === "custody") return text.custodyQuestion;
   if (field === "has_representative") return text.hasRepresentativeQuestion;
   if (field === "under_guardianship") return text.underGuardianshipQuestion;
   if ((BILLING_SUBMIT_FIELDS as readonly string[]).includes(field)) return billingSubmitLabel(text, field as BillingField);
-  // A field or an upload of a representative carries the caption of that person.
   const person = representativeSubmitPart(field);
   if (person) {
     const label =
@@ -1151,12 +857,9 @@ export function submitFieldLabel(
             ? text.nameLatinMissing
             : isRepresentativePepPart(person.part)
               ? person.part === "pep_self" || person.part === "pep_related" || person.part === "sanctions_links"
-                // "Do you hold …" only to the person who reads the list; about anybody else the topic
-                // is named (QA 2026-11-10, finding 16: "Other parent: do you hold a high office").
                 ? who.mineSlot && person.slot === who.mineSlot ? text.payerLegalFields[person.part] : text.legalTopics[person.part]
                 : followUpFieldLabel(text, person.part)
               : representativeFieldLabel(text, person.part);
-    // A parent's login: "You: …" and "Other parent: …" instead of the place numbers (QA 2026-10-22).
     const parents = ["rep1", "rep2"];
     const capital = (value: string) => value.charAt(0).toLocaleUpperCase() + value.slice(1);
     const caption =
@@ -1167,10 +870,8 @@ export function submitFieldLabel(
           : text.representativeCaptions[person.slot];
     return `${caption}: ${label}`;
   }
-  // A missing answer names the question in short.
   const topic = LEGAL_TOPIC_OF[field];
   if (topic) return `${text.legalShort}: ${text.legalTopics[topic]}`;
-  // A key of an older or newer server the cabinet has no words for is shown as it is.
   return text.identificationFields[field as IdentificationField] ?? field;
 }
 
@@ -1455,7 +1156,6 @@ const de: LeadRequestText = {
       third_party: "Eine andere Person oder Organisation",
     },
     typeQuestion: "Rechnungsempfänger ist",
-    // List options, written like the payer's list (QA 2026-10-11 N-12).
     typeOptions: { person: "Eine Privatperson", organisation: "Eine Organisation" },
     dataBlock: "Angaben zum Rechnungsempfänger",
     organisationName: "Name der Organisation",
@@ -1530,7 +1230,6 @@ const de: LeadRequestText = {
     payer_funds_description: "Bitte beschreiben Sie die Herkunft der Mittel der zahlenden Person",
     funds_source: "Herkunft der Mittel",
     funds_description: "Bitte beschreiben Sie die Herkunft der Mittel",
-    // Whose: the patient's own, also when a third party pays (QA 2026-10-10).
     occupation: "Ihr Beruf",
     sector: "Branche / Sektor Ihrer Tätigkeit",
     funds_proof: "Nachweise zur Herkunft der Mittel",
@@ -1764,20 +1463,16 @@ const de: LeadRequestText = {
   paymentRouteByOtherParentShort: "gibt der andere Elternteil an",
   paymentRouteByVormundShort: "gibt der Vormund / Pfleger an",
   sectionLegal: "Weitere Fragen",
-  // lawyer review pending (2026-10-22)
   legalShort: "Weitere Fragen",
   summaryEmpty: "Noch keine Angaben",
   declarationTitle: "Erklärung",
-  // lawyer review pending (2026-10-22)
   declarationLabel:
     "Ich versichere, dass ich die vorstehenden Angaben nach bestem Wissen und Gewissen gemacht habe und dass sie richtig und vollständig sind. Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden.",
   declarationRequired: "Bitte bestätigen Sie Ihre Angaben, bevor Sie die Anfrage senden.",
   declarationGivenAt: (dateTime) => `Bestätigt am ${dateTime}`,
   payerQuestionnaireTitle: "Angaben als zahlende Person",
-  // lawyer review pending (2026-10-22)
   payerQuestionnaireIntro: (section) => `Name, Anschrift und Ausweis geben Sie im Abschnitt „${section}“ an.`,
   payerNoticeTitle: "Datenschutzhinweis für die zahlende Person",
-  // lawyer review pending (2026-10-22)
   payerNotice:
     "Verantwortlich für die Verarbeitung ist GMED. Ihre Angaben als zahlende Person erhalten wir von Ihnen und aus der Anfrage der Patientin / des Patienten. Wir verarbeiten sie, um die Zahlung abzuwickeln, um Rechnungen zu stellen und um Ihre Identität und die Herkunft der Zahlung zu prüfen; diese Prüfung nimmt GMED freiwillig nach ihren eigenen Compliance-Regeln vor. Rechtsgrundlage ist Art. 6 Abs. 1 lit. b und f DSGVO. Wir speichern die Angaben nach den Regeln von GMED fünf Jahre nach dem Ende der Geschäftsbeziehung. Sie haben das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung und Widerspruch sowie das Recht, sich bei einer Datenschutzaufsichtsbehörde zu beschweren.",
   payerNoticeAck: "Ich habe die Datenschutzhinweise gelesen.",
@@ -2431,19 +2126,15 @@ const ru: LeadRequestText = {
   paymentRouteByOtherParentShort: "указывает второй родитель",
   paymentRouteByVormundShort: "указывает опекун / попечитель",
   sectionLegal: "Дополнительные вопросы",
-  // lawyer review pending (2026-10-22)
   legalShort: "Дополнительные вопросы",
   summaryEmpty: "Пока ничего не указано",
   declarationTitle: "Заявление",
-  // lawyer review pending (2026-10-22)
   declarationLabel: "Я заверяю, что указал(а) приведённые выше сведения добросовестно и в меру своих знаний и что они верны и полны. Я подтверждаю, что средства для оплаты имеют законное происхождение. Мне известно, что GMED – Agentur für Patientenbetreuung вправе отказать в сотрудничестве или прекратить его, если сведения не предоставлены или предоставлены не в полном объёме.",
   declarationRequired: "Пожалуйста, подтвердите свои данные перед отправкой заявки.",
   declarationGivenAt: (dateTime) => `Подтверждено ${dateTime}`,
   payerQuestionnaireTitle: "Ваши данные как плательщика",
-  // lawyer review pending (2026-10-22)
   payerQuestionnaireIntro: (section) => `Имя, адрес и документ, удостоверяющий личность, вы указываете в разделе «${section}».`,
   payerNoticeTitle: "Уведомление о защите данных для плательщика",
-  // lawyer review pending (2026-10-22)
   payerNotice:
     "Ответственным за обработку является GMED. Ваши данные как плательщика мы получаем от вас и из заявки пациента. Мы обрабатываем их, чтобы провести оплату, выставлять счета и проверить вашу личность и происхождение оплаты; эту проверку GMED проводит добровольно по собственным правилам комплаенса. Правовое основание — ст. 6 абз. 1 лит. b и f DSGVO (GDPR). По правилам GMED мы храним данные пять лет после окончания деловых отношений. Вы вправе получить информацию о своих данных, потребовать их исправления, удаления или ограничения обработки, возразить против обработки, а также подать жалобу в надзорный орган по защите данных.",
   payerNoticeAck: "Я ознакомился(-ась) с информацией о защите данных.",
@@ -3097,19 +2788,15 @@ const uk: LeadRequestText = {
   paymentRouteByOtherParentShort: "вказує другий з батьків",
   paymentRouteByVormundShort: "вказує опікун / піклувальник",
   sectionLegal: "Додаткові запитання",
-  // lawyer review pending (2026-10-22)
   legalShort: "Додаткові запитання",
   summaryEmpty: "Ще нічого не вказано",
   declarationTitle: "Заява",
-  // lawyer review pending (2026-10-22)
   declarationLabel: "Я запевняю, що вказав(-ла) наведені вище відомості сумлінно та наскільки мені відомо і що вони правильні й повні. Я підтверджую, що кошти для оплати мають законне походження. Мені відомо, що GMED – Agentur für Patientenbetreuung має право відмовити у співпраці або припинити її, якщо відомості не надано або надано не в повному обсязі.",
   declarationRequired: "Будь ласка, підтвердьте свої дані перед надсиланням заявки.",
   declarationGivenAt: (dateTime) => `Підтверджено ${dateTime}`,
   payerQuestionnaireTitle: "Ваші дані як платника",
-  // lawyer review pending (2026-10-22)
   payerQuestionnaireIntro: (section) => `Ім’я, адресу та документ, що посвідчує особу, ви вказуєте в розділі «${section}».`,
   payerNoticeTitle: "Повідомлення про захист даних для платника",
-  // lawyer review pending (2026-10-22)
   payerNotice:
     "Відповідальним за обробку є GMED. Ваші дані як платника ми отримуємо від вас і із запиту пацієнта. Ми обробляємо їх, щоб провести оплату, виставляти рахунки та перевірити вашу особу й походження оплати; цю перевірку GMED проводить добровільно за власними правилами комплаєнсу. Правова підстава — ст. 6 абз. 1 літ. b і f DSGVO (GDPR). За правилами GMED ми зберігаємо дані п’ять років після завершення ділових відносин. Ви маєте право на доступ до своїх даних, їх виправлення, видалення або обмеження обробки, право заперечити проти обробки, а також право подати скаргу до наглядового органу із захисту даних.",
   payerNoticeAck: "Я ознайомився(-лася) з інформацією про захист даних.",
@@ -3756,19 +3443,15 @@ const en: LeadRequestText = {
   paymentRouteByOtherParentShort: "stated by the other parent",
   paymentRouteByVormundShort: "stated by the guardian",
   sectionLegal: "Further questions",
-  // lawyer review pending (2026-10-22)
   legalShort: "Further questions",
   summaryEmpty: "Nothing entered yet",
   declarationTitle: "Declaration",
-  // lawyer review pending (2026-10-22)
   declarationLabel: "I declare that I have given the above information to the best of my knowledge and belief and that it is correct and complete. I confirm that the funds used for payment are of lawful origin. I am aware that GMED – Agentur für Patientenbetreuung is entitled to refuse or end the cooperation if the information is not provided or is provided only insufficiently.",
   declarationRequired: "Please confirm your details before you send the request.",
   declarationGivenAt: (dateTime) => `Confirmed on ${dateTime}`,
   payerQuestionnaireTitle: "Your details as the paying person",
-  // lawyer review pending (2026-10-22)
   payerQuestionnaireIntro: (section) => `You enter your name, address and identity document in the section “${section}”.`,
   payerNoticeTitle: "Privacy notice for the paying person",
-  // lawyer review pending (2026-10-22)
   payerNotice:
     "GMED is the controller. We receive your details as the paying person from you and from the patient's request. We process them to handle the payment, to issue invoices and to check your identity and the origin of the payment; GMED carries out this check voluntarily under its own compliance rules. The legal basis is Art. 6(1)(b) and (f) GDPR. Under GMED's rules we keep the details for five years after the end of the business relationship. You have the right of access, rectification, erasure, restriction of processing and objection, and the right to lodge a complaint with a data protection supervisory authority.",
   payerNoticeAck: "I have read the privacy information.",
@@ -3835,59 +3518,6 @@ const en: LeadRequestText = {
     `Documents for signature: ${date ? `On ${date} we` : "We"} sent you the documents to sign with a qualified electronic signature. The invitation comes by e-mail from our partner Skribble; there you also confirm your identity.`,
   payerSignatureSigned: (date) => `Thank you – GMED received the signed documents${date ? ` on ${date}` : ""}.`,
 };
-
-/**
- * Languages of the lead cabinet: the portal's DE/RU plus EN. Ukrainian is no
- * longer offered (owner 2026-12-09, QA T9-15); "uk" stays in the type only for
- * the texts written in it before, no choice resolves to it.
- */
-export type LeadCabinetLang = "de" | "en" | "uk" | "ru";
-
-export const LEAD_CABINET_LANGS: readonly { value: LeadCabinetLang; label: string; name: string }[] = [
-  { value: "de", label: "DE", name: "Deutsch" },
-  { value: "en", label: "EN", name: "English" },
-  { value: "ru", label: "RU", name: "Русский" },
-];
-
-/** A language code as a cabinet language whose texts exist, if it is one. */
-export function asLeadCabinetLang(value: string | null | undefined): LeadCabinetLang | null {
-  const code = (value ?? "").trim().toLowerCase().split(/[-_]/)[0];
-  if (code === "ua") return "uk";
-  return code === "de" || code === "en" || code === "uk" || code === "ru" ? code : null;
-}
-
-/** Ukrainian ("uk", "ua", "uk-UA"), no longer offered (owner 2026-12-09, QA T9-15). */
-export function isRetiredLeadLang(value: string | null | undefined): boolean {
-  return asLeadCabinetLang(value) === "uk";
-}
-
-/**
- * A stored, preferred, linked or browser language as the cabinet's choice: one of
- * [`LEAD_CABINET_LANGS`], else none. A Ukrainian saved before counts as no choice.
- */
-export function offeredLeadCabinetLang(value: string | null | undefined): LeadCabinetLang | null {
-  const lang = asLeadCabinetLang(value);
-  return lang === "uk" ? null : lang;
-}
-
-/**
- * The language the cabinet shows. EN exists only here, so it stays until the
- * person picks another one. DE and RU are the portal's languages: the cabinet
- * then follows the portal, so its language button in the top bar and the
- * switch above the title never disagree. Without a choice the language of the
- * request applies if it is EN; a DE/RU request language is taken over into the
- * portal once, for an account without a language of its own (see
- * `LeadRequestPage`). A Ukrainian choice of before counts as none.
- */
-export function resolveLeadCabinetLang(
-  chosen: LeadCabinetLang | null,
-  requestLang: LeadCabinetLang | null,
-  portalLang: Lang,
-): LeadCabinetLang {
-  if (chosen === "en") return chosen;
-  if (chosen && chosen !== "uk") return portalLang;
-  return requestLang === "en" ? requestLang : portalLang;
-}
 
 export function leadRequestText(lang: Lang | LeadCabinetLang | string): LeadRequestText {
   switch (asLeadCabinetLang(lang)) {

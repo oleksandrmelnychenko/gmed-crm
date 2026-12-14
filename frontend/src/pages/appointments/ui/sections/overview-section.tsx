@@ -69,18 +69,11 @@ function AppointmentOverviewSection({
   detail: AppointmentDetail;
   canEdit?: boolean;
   canDelete?: boolean;
-  /** The caller may change the status (`appointments.status`). */
   canCancel?: boolean;
   onEdit?: () => void;
   onDelete?: () => Promise<void>;
-  /** After this appointment was cancelled (it stays, as "cancelled"). */
   onCancelled?: () => void;
   onOpenDetail: (id: string) => void;
-  /**
-   * The status buttons, for who may change the status: they stand in the
-   * header of every tab instead of the read-only status chip (owner
-   * 2026-11-28: under «Рабочий процесс» nobody found where to confirm).
-   */
   statusControl?: ReactNode;
 }) {
   const {
@@ -109,9 +102,6 @@ function AppointmentOverviewSection({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
-  // Cancelling keeps the appointment as "cancelled" (the patient still sees
-  // it as such); deleting removes it. This one visit only: a whole series is
-  // cancelled from the status block under "Workflow".
   const cancelLabel = detail.recurrence_frequency
     ? appointmentText("appointments_cancel_this_occurrence")
     : appointmentText("appointments_cancel_confirmation_action");
@@ -124,8 +114,6 @@ function AppointmentOverviewSection({
       onCancelled?.();
     } catch (error) {
       setCancelConfirmOpen(false);
-      // A visit with a billed interpreter report: offer the cancellation with
-      // billing reversal instead of an error (decision 2026-09-29).
       const reversal = billingReversalRequestFromError(error, detail.id, "single", () =>
         onCancelled?.(),
       );
@@ -177,7 +165,6 @@ function AppointmentOverviewSection({
       onSelect: () => setDeleteConfirmOpen(true),
     });
   }
-  // A place equal to the clinic's name says nothing new.
   const location = detail.location?.trim() ?? "";
   const showLocation =
     !location ||
@@ -236,7 +223,6 @@ function AppointmentOverviewSection({
                   <span className="min-w-0 break-words font-medium text-foreground">{patientText}</span>
                 )}
               </span>
-              {/* The order number instead of the appointment's technical id. */}
               {detail.order_number && canSeeOrder ? (
                 <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
                   <ClipboardList aria-hidden="true" className="size-3.5 shrink-0" />
@@ -257,7 +243,6 @@ function AppointmentOverviewSection({
           </div>
           {canEditNow || menuItems.length > 0 ? (
             <div className="flex shrink-0 items-center gap-2">
-              {/* A completed or cancelled appointment cannot be changed (the server refuses it). */}
               {canEditNow ? (
                 <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 rounded-lg" onClick={onEdit}>
                   <Pencil className="size-3.5" />

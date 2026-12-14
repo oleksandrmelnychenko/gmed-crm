@@ -111,7 +111,6 @@ type AdminNotificationsState = {
   detailOpen: boolean;
   selectedChannelId: string;
   createOpen: boolean;
-  /** The channel the form edits; empty for a new channel. */
   editingId: string;
   submitting: boolean;
   formError: string;
@@ -316,7 +315,6 @@ function useAdminNotificationsPageContent() {
     [t],
   );
 
-  /** Opens the form with the channel; its secrets stay masked (E F3). */
   function openEdit(channel: Channel) {
     setFormName(channel.name);
     setFormType(channel.channel_type);
@@ -392,7 +390,6 @@ function useAdminNotificationsPageContent() {
 
   const handleDelete = useCallback(async (id: string) => {
     const channel = channels.find((item) => item.id === id);
-    // Deleting cannot be undone: ask first (screens QA E F3).
     if (!window.confirm(formatUiText(t.notif_delete_confirm, { name: channel?.name ?? "" }))) return;
     setFlash(null);
     setActionBusyId(id);
@@ -419,8 +416,6 @@ function useAdminNotificationsPageContent() {
     setActionBusyId(id);
     try {
       await testAdminNotificationChannel(id);
-      // Nothing is sent: GMED does not deliver through these channels yet,
-      // so the page says so instead of "OK" (screens QA E F3).
       const channel = channels.find((item) => item.id === id);
       setFlash({
         tone: "warning",

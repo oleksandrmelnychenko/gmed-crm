@@ -8,11 +8,6 @@ import { cn } from "@/lib/utils";
 
 import type { PatientTrustedContactFormState } from "../../model/list-model";
 
-/**
- * Date of birth and citizenships of a contact or representative who is not a patient record
- * (client decision 2026-11-02: several citizenships wherever a person has identity data). Saved on
- * the relation; a minor's parent or guardian is screened with them.
- */
 export function TrustedContactIdentityFields({
   contact,
   lang,

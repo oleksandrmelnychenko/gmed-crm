@@ -33,11 +33,6 @@ const inputClass =
 const childAddActionClass =
   "border border-border/70 bg-transparent text-muted-foreground hover:bg-transparent hover:text-foreground";
 
-/**
- * A working node mirrors `ClinicalDiagnosis` but always carries a stable client
- * id (`cid`) and a client parent reference (`parent_cid`) — the tree is rebuilt
- * from these so newly added nodes (without a server uuid) can still be nested.
- */
 type WorkingNode = ClinicalDiagnosis & {
   cid: string;
   parent_cid: string | null;
@@ -49,16 +44,10 @@ function nextCid(): string {
   return `new-${cidCounter}`;
 }
 
-/**
- * Empty string -> null. Does NOT trim, so spaces stay typeable in controlled
- * inputs (trimming on every keystroke strips the just-typed trailing space).
- * Trimming happens once, on save, via {@link trimDraftStrings}.
- */
 function blankToNull(value: string): string | null {
   return value === "" ? null : value;
 }
 
-/** Trim every top-level string field at save time (empty -> null). */
 function trimDraftStrings<T>(draft: T): T {
   if (!draft || typeof draft !== "object") return draft;
   const out = { ...(draft as Record<string, unknown>) };
@@ -72,7 +61,6 @@ function trimDraftStrings<T>(draft: T): T {
   return out as T;
 }
 
-/** Allowed child kinds for a given parent kind, per the nesting rules. */
 function allowedChildKinds(kind: DiagnosisKind): DiagnosisKind[] {
   switch (kind) {
     case "main":
@@ -170,7 +158,6 @@ function chronifizierungLabel(
   }
 }
 
-/** Certainty prefix shown in front of the label (V.a. / Z.n. / none). */
 function certaintyPrefix(certainty: ClinicalDiagnosis["certainty"]): string {
   switch (certainty) {
     case "verdacht":
@@ -186,7 +173,6 @@ function displayLabel(node: WorkingNode): string {
   return `${certaintyPrefix(node.certainty)}${node.label}`.trim();
 }
 
-/** Build a working node carrying a blank `ClinicalDiagnosis` of the given kind. */
 function blankNode(kind: DiagnosisKind, parentCid: string | null): WorkingNode {
   return {
     cid: nextCid(),
@@ -221,7 +207,6 @@ function blankNode(kind: DiagnosisKind, parentCid: string | null): WorkingNode {
   };
 }
 
-/** Map server rows and unsaved lead-draft rows into stable working nodes. */
 function nodesFromItems(items: ClinicalDiagnosis[]): WorkingNode[] {
   return items.map((item) => ({
     ...item,
@@ -234,7 +219,6 @@ function nodesFromItems(items: ClinicalDiagnosis[]): WorkingNode[] {
   }));
 }
 
-/** Flatten the tree depth-first, parents strictly before their children. */
 function flattenDepthFirst(nodes: WorkingNode[]): ClinicalDiagnosis[] {
   const childrenByParent = new Map<string | null, WorkingNode[]>();
   for (const node of nodes) {
@@ -246,8 +230,6 @@ function flattenDepthFirst(nodes: WorkingNode[]): ClinicalDiagnosis[] {
   const ordered: ClinicalDiagnosis[] = [];
   const visit = (parentCid: string | null) => {
     for (const node of childrenByParent.get(parentCid) ?? []) {
-      // The contract's ClinicalDiagnosis carries cid/parent_cid, so each working
-      // node is wire-ready as-is; the backend maps cid -> uuid on save.
       ordered.push(node);
       visit(node.cid);
     }
@@ -256,7 +238,6 @@ function flattenDepthFirst(nodes: WorkingNode[]): ClinicalDiagnosis[] {
   return ordered;
 }
 
-/** Collect a node and all of its descendants (used by delete). */
 function descendantCids(nodes: WorkingNode[], rootCid: string): Set<string> {
   const childrenByParent = new Map<string | null, WorkingNode[]>();
   for (const node of nodes) {
@@ -275,8 +256,6 @@ function descendantCids(nodes: WorkingNode[], rootCid: string): Set<string> {
   return collected;
 }
 
-// A label that wraps its control, so the visible caption is also the control's
-// accessible name (implicit association — no id juggling).
 function Field({
   label,
   children,
@@ -297,7 +276,6 @@ function Field({
   );
 }
 
-/** Provider-scoped doctor attribution (mirrors ProviderDoctorFields in the clinical tab). */
 function ProviderDoctorFields({
   draft,
   providers,
@@ -350,7 +328,6 @@ function ProviderDoctorFields({
           onChange={(event) => {
             const id = event.target.value || null;
             const doctor = doctors.find((d) => d.id === id);
-            // The chosen provider stays as chosen; the list is only filtered to its branch.
             onChange({
               doctor_id: id,
               doctor_name: doctor?.name ?? null,
@@ -374,7 +351,6 @@ function ProviderDoctorFields({
   );
 }
 
-/** Read-only "Verordnet von" attribution line for a node row. */
 function attributionLine(node: WorkingNode, lang: string): string | null {
   if (node.source_mode === "extern") {
     const country = countryLabel(node.external_country, lang);
@@ -403,16 +379,18 @@ function DiagnosisSpecializationsField({
 }) {
   const labelLang = lang === "de" ? "de" : "ru";
   const selectedIds = draft.specialization_ids ?? [];
+  const selectedIdSet = new Set(selectedIds);
   const selectedItems = draft.specializations ?? [];
-  const availableItems = useMemo(() => {
+  const availableById = useMemo(() => {
     const byId = new Map<string, SpecializationItem>();
     for (const item of [...options, ...selectedItems]) byId.set(item.id, item);
-    return Array.from(byId.values());
+    return byId;
   }, [options, selectedItems]);
+  const availableItems = useMemo(() => Array.from(availableById.values()), [availableById]);
 
   function addSpecialization(id: string) {
-    if (!id || selectedIds.includes(id)) return;
-    const selected = availableItems.find((item) => item.id === id);
+    if (!id || selectedIdSet.has(id)) return;
+    const selected = availableById.get(id);
     if (!selected) return;
     set({
       specialization_ids: [...selectedIds, id],
@@ -440,7 +418,7 @@ function DiagnosisSpecializationsField({
             {tx("Добавить специализацию…", "Spezialisierung hinzufügen…")}
           </option>
           {availableItems.map((item) => (
-            <option key={item.id} value={item.id} disabled={selectedIds.includes(item.id)}>
+            <option key={item.id} value={item.id} disabled={selectedIdSet.has(item.id)}>
               {specializationLabelForItem(item, labelLang)}
             </option>
           ))}
@@ -448,7 +426,7 @@ function DiagnosisSpecializationsField({
         {selectedIds.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
             {selectedIds.map((id) => {
-              const item = availableItems.find((candidate) => candidate.id === id);
+              const item = availableById.get(id);
               if (!item) return null;
               return (
                 <Badge
@@ -1061,8 +1039,6 @@ export function DiagnosisTreeSection({
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Re-derive from props when they change, but never mid-edit: a realtime
-  // refresh landing while the sheet is open would otherwise swap the baseline.
   useEffect(() => {
     if (!editing) setNodes(nodesFromItems(items));
   }, [items, editing]);

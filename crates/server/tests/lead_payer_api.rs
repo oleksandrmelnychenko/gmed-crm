@@ -1,7 +1,3 @@
-//! Integration tests for the payer declaration of a lead ("Кто платит"),
-//! several citizenships per person and the agency signature gate.
-//! Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -101,9 +97,6 @@ async fn seed_lead(pool: &PgPool) -> Uuid {
     .unwrap()
 }
 
-/// A lead's framework contract (sent) and its order, both still unsigned. The
-/// patient manager prepared the order, so it is that manager's own (a patient
-/// manager opens only its own lead-stage orders, QA T2-39).
 async fn seed_lead_order(app: &TestApp, lead_id: Uuid) -> (Uuid, Uuid) {
     let pool = app.pool();
     let tag = Uuid::new_v4().simple().to_string();
@@ -220,7 +213,6 @@ async fn payer_declaration_access_validation_and_audit() {
         assert_eq!(error["error"], code);
     }
 
-    // An incomplete third-party payer may be saved; the status says what is missing.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -238,14 +230,11 @@ async fn payer_declaration_access_validation_and_audit() {
             "cost_assumption_missing"
         ])
     );
-    // Without the key nobody answered the own-account question: the stored
-    // value is only the default (QA 2026-10-10: no pre-ticked "yes").
     assert_eq!(saved["declaration"]["acts_on_own_account"], true, "{saved}");
     assert_eq!(
         saved["declaration"]["own_account_answered"], false,
         "{saved}"
     );
-    // Staff answer it: the answer is recorded.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -263,7 +252,6 @@ async fn payer_declaration_access_validation_and_audit() {
         "{saved}"
     );
 
-    // Not on own account: the beneficial owner must be named.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -317,15 +305,12 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
         saved["status"]["missing"],
         json!(["cost_assumption_missing"])
     );
-    // A third party without a cabinet login is contacted only with the
-    // lead's consent (QA 2026-10-06).
     assert_eq!(saved["status"]["contact_consent_required"], true, "{saved}");
     assert_eq!(
         saved["declaration"]["contact_consent_required"], true,
         "{saved}"
     );
 
-    // The third party became the payer of the lead's order (existing payer model).
     let payer: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT payer_contact_name, payer_role, payer_address_country FROM orders WHERE id = $1",
     )
@@ -342,7 +327,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
         )
     );
 
-    // GMED may not confirm before the client and the payer.
     let (status, blocked) = json_request(
         &app,
         "POST",
@@ -357,8 +341,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
         blocked["reasons"],
         json!(["client_order_signature_missing", "cost_assumption_missing"])
     );
-    // The client's signature comes only from the signed order document (owner
-    // decision 2026-10-12), never from the flag.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -388,8 +370,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
         "contract waits for the payer too"
     );
 
-    // The Kostenübernahmeerklärung of the lead names the order and the payer.
-    // The payer receives the cost estimate only with the patient's consent.
     sqlx::query(
         "UPDATE lead_payer_declarations SET cost_estimate_consent_at = now() WHERE lead_id = $1",
     )
@@ -421,7 +401,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
     .await
     .unwrap();
     assert!(marker.is_some(), "the document records the payer it names");
-    // The e-signature composer suggests the declared payer as `payer` signer.
     let (status, candidates) = json_request(
         &app,
         "GET",
@@ -458,8 +437,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
     assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
     assert_eq!(blocked["reasons"], json!(["cost_assumption_unsigned"]));
 
-    // Owner decision 2026-10-11: the generated declaration is signed only
-    // with proof, never by one click; the scan of the signed copy is it.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -485,7 +462,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
     .await;
     assert_eq!(status, StatusCode::OK, "{confirmed}");
     assert_eq!(confirmed["signed_agency"], true);
-    // "Signed" only with the contract's signed document (owner decision 2026-10-11).
     let contract_creator: Uuid =
         sqlx::query_scalar("SELECT created_by FROM framework_contracts WHERE id = $1")
             .bind(contract_id)
@@ -516,7 +492,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
         "{lead}"
     );
 
-    // Another payer: the signed declaration names someone else now.
     let mut other = third_party_payer();
     other["last_name"] = json!("Anders");
     let (status, changed) = json_request(&app, "POST", &path, &pm, Some(other)).await;
@@ -526,7 +501,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
         json!(["cost_assumption_outdated"])
     );
 
-    // The patient pays after all: the cost bearer is removed from the order.
     let (status, own) = json_request(
         &app,
         "POST",
@@ -554,7 +528,6 @@ async fn third_party_payer_pays_the_order_and_gmed_signs_last() {
     assert_eq!(payer_audits, 3);
 }
 
-/// `GET /leads/{id}/enhanced-check` as the patient manager.
 async fn enhanced_check(app: &TestApp, lead_id: Uuid) -> Value {
     let (status, check) = json_request(
         app,
@@ -588,7 +561,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
         enhanced_check(&app, lead_id).await,
         json!({ "required": false, "reasons": [], "countries": [] })
     );
-    // The readers of the payer declaration only; an unknown lead is 404.
     for role in ["concierge", "billing"] {
         let (status, _) = json_request(
             &app,
@@ -610,8 +582,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Owner rule 2026-10-07: a Russian citizenship (the longer high-risk
-    // list) and staff's PEP answers are information only.
     let (status, updated) = json_request(
         &app,
         "POST",
@@ -635,7 +605,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
     assert!(edd_passed(&lead), "{lead}");
     assert_eq!(enhanced_check(&app, lead_id).await["required"], false);
 
-    // A second citizenship on the black list requires enhanced due diligence.
     let (status, updated) = json_request(
         &app,
         "POST",
@@ -647,7 +616,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
     assert_eq!(status, StatusCode::OK, "{updated}");
     let (_, lead) = json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(lead["citizenships"], json!(["DE", "IR"]));
-    // `citizenships` is the one source: no legacy registration country.
     assert!(
         lead["wizard_state"].get("registration_country").is_none(),
         "{lead}"
@@ -662,7 +630,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
         })
     );
 
-    // Back to a low-risk citizenship, but the third-party payer lives in Iran.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -693,7 +660,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
         json!(["payer_residence_blacklist"])
     );
 
-    // The payer in Russia: information only again.
     let mut payer = third_party_payer();
     payer["country"] = json!("RU");
     let (status, saved) = json_request(
@@ -709,8 +675,6 @@ async fn payer_and_citizenship_countries_count_for_the_aml_risk() {
     assert!(edd_passed(&lead), "{lead}");
     assert_eq!(enhanced_check(&app, lead_id).await["required"], false);
 
-    // The patient's residence, or the habitual residence stated in the
-    // cabinet, on the black list.
     sqlx::query("UPDATE leads SET country = 'KP' WHERE id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -807,7 +771,6 @@ async fn new_lead_and_patient_card_keep_several_citizenships() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
 
-    // The patient card edits several citizenships; nationality keeps the first.
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, nationality, created_by)
            VALUES ($1, 'Pia', 'Karte', DATE '1980-01-01', 'female', 'German', $2) RETURNING id"#,
@@ -868,7 +831,6 @@ async fn the_gwg_identification_sheet_is_filled_from_the_lead_and_its_payer() {
         body
     };
 
-    // Sales may work the lead but does not create its legal documents.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -879,7 +841,6 @@ async fn the_gwg_identification_sheet_is_filled_from_the_lead_and_its_payer() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The patient's sheet needs nothing typed: it is read from the lead.
     let (status, generated) = json_request(
         &app,
         "POST",
@@ -900,8 +861,6 @@ async fn the_gwg_identification_sheet_is_filled_from_the_lead_and_its_payer() {
     assert_eq!(art, "gwg_identification");
     assert_eq!(lead, Some(lead_id));
 
-    // The lead's own statements from the cabinet (place of birth, identity
-    // document, the legal questions) are read into the sheet as well.
     sqlx::query(
         r#"INSERT INTO lead_gwg_declarations (
                lead_id, birth_place, birth_country, id_document_type, id_document_number,
@@ -925,7 +884,6 @@ async fn the_gwg_identification_sheet_is_filled_from_the_lead_and_its_payer() {
     .await;
     assert_eq!(status, StatusCode::OK, "{regenerated}");
 
-    // Without a third-party payer there is no payer sheet.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -958,8 +916,6 @@ async fn the_gwg_identification_sheet_is_filled_from_the_lead_and_its_payer() {
     assert_ne!(payer_document, document_id);
 }
 
-/// A company as the payer. The body still carries a person, as a form does
-/// after the payer type was switched.
 fn organisation_payer() -> Value {
     json!({
         "payer_kind": "third_party",
@@ -983,7 +939,6 @@ fn organisation_payer() -> Value {
     })
 }
 
-/// Name, role, country and relationship of the payer on an order.
 async fn order_payer(
     pool: &PgPool,
     order_id: Uuid,
@@ -1042,14 +997,11 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
         assert_eq!(error["error"], code);
     }
-    // Only the lead agrees in the cabinet that GMED contacts the payer.
     let mut body = organisation_payer();
     body["contact_consent_at"] = json!("2026-10-05T09:20:00Z");
     let (status, _) = json_request(&app, "POST", &path, &pm, Some(body)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A company is named by its name and its seat; nothing of a natural
-    // person is kept, and the words of the relationship belong to "other".
     let (status, saved) = json_request(&app, "POST", &path, &pm, Some(organisation_payer())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     let declaration = &saved["declaration"];
@@ -1084,7 +1036,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
     .unwrap();
     assert_eq!(person, (None, None, Vec::new()));
 
-    // The organisation is the payer of the lead's order, under its name.
     assert_eq!(
         order_payer(pool, order_id).await,
         (
@@ -1095,8 +1046,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
         )
     );
 
-    // The Kostenübernahmeerklärung names it without a date of birth.
-    // The payer receives the cost estimate only with the patient's consent.
     sqlx::query(
         "UPDATE lead_payer_declarations SET cost_estimate_consent_at = now() WHERE lead_id = $1",
     )
@@ -1120,10 +1069,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
         "{current}"
     );
 
-    // The company gets the sheet for legal entities (owner decision
-    // 2026-10-22): same template and numbering, named after the company and
-    // recorded with its form. The payer has not answered on the own link yet:
-    // the sheet is made, its signature cannot be confirmed.
     let (status, legal_entity) = json_request(
         &app,
         "POST",
@@ -1192,7 +1137,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
     ] {
         assert!(missing.contains(&json!(key)), "{key}: {refused}");
     }
-    // Name and seat are known from the declaration.
     for key in ["payer_organisation_name", "payer_seat_address"] {
         assert!(!missing.contains(&json!(key)), "{key}: {refused}");
     }
@@ -1204,7 +1148,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
             .unwrap();
     assert!(signed.is_none());
 
-    // The patient's own sheet as before.
     let (status, sheet) = json_request(
         &app,
         "POST",
@@ -1215,8 +1158,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
     .await;
     assert_eq!(status, StatusCode::OK, "{sheet}");
 
-    // The staff form of an older client sends none of the new keys: the
-    // type, the name and the relationship stay.
     let mut older_form = organisation_payer();
     for key in ["payer_type", "organisation_name", "relationship_kind"] {
         older_form.as_object_mut().unwrap().remove(key);
@@ -1236,7 +1177,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
         "another seat: the generated declaration names another payer"
     );
 
-    // Another name is another payer, on the order as well.
     let mut renamed = organisation_payer();
     renamed["organisation_name"] = json!("Beispiel Holding GmbH");
     renamed["payer_type"] = json!("organisation");
@@ -1251,8 +1191,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
         Some("Beispiel Holding GmbH")
     );
 
-    // A person after all: the name of the organisation goes, the person's
-    // data count again, and the payer gets an identification sheet.
     let mut person = organisation_payer();
     person["payer_type"] = json!("person");
     let (status, changed) = json_request(&app, "POST", &path, &pm, Some(person)).await;
@@ -1276,7 +1214,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
     .await;
     assert_eq!(status, StatusCode::OK, "{sheet}");
 
-    // The patient pays: nothing of the third party stays.
     let (status, own) = json_request(
         &app,
         "POST",
@@ -1297,10 +1234,6 @@ async fn an_organisation_pays_under_its_name_and_staff_keep_what_their_form_leav
     assert_eq!(cleared, (None, None, None));
 }
 
-/// The lead's answers of sections 7 and 8 as the cabinet stores them: the
-/// invoice to another address — an organisation as invoice recipient that
-/// does not pay (`lead_invoice_recipients`, the one source of section 7) —,
-/// paid by card from a German account through a payment service.
 async fn seed_billing_answers(pool: &PgPool, lead_id: Uuid) {
     sqlx::query(
         r#"INSERT INTO lead_invoice_recipients (
@@ -1335,7 +1268,6 @@ async fn seed_billing_answers(pool: &PgPool, lead_id: Uuid) {
     .unwrap();
 }
 
-/// The 16 keys of sections 7 and 8 of a declaration as the API shows them.
 fn billing_keys(declaration: &Value) -> Value {
     let mut keys = serde_json::Map::new();
     for key in [
@@ -1369,8 +1301,6 @@ async fn a_staff_save_keeps_the_leads_invoice_recipient_and_payment_route() {
     let ceo = app.bearer("ceo");
     let path = format!("/api/v1/leads/{lead_id}/payer-declaration");
 
-    // Staff declared the third party; the lead answered sections 7 and 8 in
-    // the cabinet. The staff GET shows all 16 keys.
     let (status, body) = json_request(&app, "POST", &path, &ceo, Some(third_party_payer())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let empty = billing_keys(&body["declaration"]);
@@ -1388,8 +1318,6 @@ async fn a_staff_save_keeps_the_leads_invoice_recipient_and_payment_route() {
     assert_eq!(answered["via_third_party"], true, "{body}");
     assert!(answered["invoice_vat_id"].is_null(), "{body}");
 
-    // The staff form of an older client (none of the keys) wipes nothing;
-    // the audit row is written as before.
     let mut corrected = third_party_payer();
     corrected["street"] = json!("Ringstr. 11");
     let (status, body) = json_request(&app, "POST", &path, &ceo, Some(corrected)).await;
@@ -1397,8 +1325,6 @@ async fn a_staff_save_keeps_the_leads_invoice_recipient_and_payment_route() {
     assert_eq!(body["declaration"]["street"], "Ringstr. 11", "{body}");
     assert_eq!(billing_keys(&body["declaration"]), answered, "{body}");
 
-    // The lead's keys are not staff's; the two tax fields are: sent they are
-    // stored, absent they stay, `null` clears.
     let mut not_theirs = third_party_payer();
     not_theirs["invoice_to"] = json!("self");
     let (status, _) = json_request(&app, "POST", &path, &ceo, Some(not_theirs)).await;
@@ -1442,8 +1368,6 @@ async fn a_staff_save_keeps_the_leads_invoice_recipient_and_payment_route() {
     sqlx::query("UPDATE lead_payer_declarations SET via_third_party_kind = 'person', contact_consent_at = now(), cost_estimate_consent_at = now() WHERE lead_id = $1")
         .bind(lead_id).execute(pool).await.unwrap();
 
-    // Another payer named by staff: the payment route was the first payer's
-    // answer and goes; where the invoice goes stays.
     let mut renamed = third_party_payer();
     renamed["last_name"] = json!("Anders");
     let (status, body) = json_request(&app, "POST", &path, &ceo, Some(renamed)).await;
@@ -1470,9 +1394,6 @@ async fn a_staff_save_keeps_the_leads_invoice_recipient_and_payment_route() {
         "payer changes must not put identity or bank values in audit snapshots"
     );
 
-    // The patient pays himself: "to the payer" would be no answer; another
-    // address still is. The lead named the third party as the recipient who
-    // pays: section 7 reads "to the payer" while that third party pays.
     seed_billing_answers(pool, lead_id).await;
     sqlx::query(
         r#"UPDATE lead_invoice_recipients r
@@ -1502,11 +1423,8 @@ async fn a_staff_save_keeps_the_leads_invoice_recipient_and_payment_route() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let own = billing_keys(&body["declaration"]);
-    // The recipient who paid follows: the patient receives the invoice (QA 2026-10-31, C4).
     assert_eq!(own["invoice_to"], "self", "{body}");
     assert!(own["payment_method"].is_null(), "{body}");
-    // Section 7 is never written onto the declaration (its columns are
-    // history since 2026-10-23).
     let stored: (Option<String>, Option<String>, Option<bool>) = sqlx::query_as(
         "SELECT invoice_to, payment_method, via_third_party FROM lead_payer_declarations WHERE lead_id = $1",
     )
@@ -1534,8 +1452,6 @@ async fn the_self_payers_source_of_funds_from_the_cabinet_counts_and_survives_st
             .collect()
     };
 
-    // Staff said the patient pays and left the source of funds open: without
-    // a trigger of the enhanced check it is not asked (owner 2026-10-19).
     let own = json!({ "payer_kind": "self", "acts_on_own_account": true });
     let (status, body) = json_request(&app, "POST", &path, &ceo, Some(own.clone())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1544,9 +1460,6 @@ async fn the_self_payers_source_of_funds_from_the_cabinet_counts_and_survives_st
     assert!(body["declaration"]["self_funds_source"].is_null());
     assert!(body["declaration"]["self_funds_description"].is_null());
 
-    // The lead stated it in the cabinet's extra step: one choice and its
-    // words. That is the declaration's source of funds; staff need not
-    // repeat it.
     sqlx::query(
         r#"UPDATE lead_payer_declarations
            SET self_funds_source = 'other', self_funds_description = 'Stipendium'
@@ -1572,9 +1485,6 @@ async fn the_self_payers_source_of_funds_from_the_cabinet_counts_and_survives_st
         "{body}"
     );
 
-    // One source per person (owner decision 2026-10-23): a staff save
-    // without the keys keeps the lead's answer, and staff's own choice of an
-    // older client is no second record (not written).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1587,8 +1497,6 @@ async fn the_self_payers_source_of_funds_from_the_cabinet_counts_and_survives_st
     assert!(body["declaration"]["source_of_funds"].is_null(), "{body}");
     assert_eq!(body["declaration"]["self_funds_source"], "other", "{body}");
     assert_eq!(body["funds"]["patient"]["entered_by"], "lead", "{body}");
-    // Staff correct the lead's record itself in the AML form: marked as
-    // entered by staff, audited in the same transaction.
     let mut written = own.clone();
     written["self_funds_source"] = json!("income");
     written["self_funds_description"] = json!("Gehalt als Lehrerin");
@@ -1633,7 +1541,6 @@ async fn the_self_payers_source_of_funds_from_the_cabinet_counts_and_survives_st
     .await
     .unwrap();
 
-    // Without the words for "other" the lead's answer is incomplete.
     sqlx::query(
         "UPDATE lead_payer_declarations SET self_funds_description = NULL, source_of_funds = NULL WHERE lead_id = $1",
     )
@@ -1647,9 +1554,6 @@ async fn the_self_payers_source_of_funds_from_the_cabinet_counts_and_survives_st
         "not asked without a trigger: {body}"
     );
 
-    // A third party pays: the patient's own source goes with the save (the
-    // table refuses it for a third party), the payer's source is the payer's
-    // own answer.
     let (status, body) = json_request(&app, "POST", &path, &ceo, Some(third_party_payer())).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["declaration"]["self_funds_source"].is_null(), "{body}");
@@ -1678,8 +1582,6 @@ async fn the_payers_messenger_and_the_patients_word_on_its_funds_follow_the_paye
     let ceo = app.bearer("ceo");
     let path = format!("/api/v1/leads/{lead_id}/payer-declaration");
 
-    // Staff name a sister with a WhatsApp number (the two new kinds of
-    // relationship are accepted).
     let mut sister = third_party_payer();
     sister["relationship_kind"] = json!("sibling");
     sister["messenger"] = json!(" +43 660 1234 ");
@@ -1701,7 +1603,6 @@ async fn the_payers_messenger_and_the_patients_word_on_its_funds_follow_the_paye
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "payer_messenger_too_long", "{body}");
 
-    // The patient said in the cabinet what he knows of her funds.
     sqlx::query(
         r#"UPDATE lead_payer_declarations
            SET payer_funds_source_stated = 'savings',
@@ -1713,7 +1614,6 @@ async fn the_payers_messenger_and_the_patients_word_on_its_funds_follow_the_paye
     .await
     .unwrap();
 
-    // A staff form of an older client leaves the key out: both stay.
     let mut older = sister.clone();
     older.as_object_mut().unwrap().remove("messenger");
     let (status, body) = json_request(&app, "POST", &path, &ceo, Some(older)).await;
@@ -1727,10 +1627,8 @@ async fn the_payers_messenger_and_the_patients_word_on_its_funds_follow_the_paye
         body["declaration"]["payer_funds_description_stated"], "Ersparnisse aus ihrem Gehalt",
         "{body}"
     );
-    // The patient's word is no declaration of the payer.
     assert_eq!(body["declaration"]["source_of_funds"], "business_income");
 
-    // Another payer: the number and the patient's word go.
     let mut other = sister.clone();
     other["first_name"] = json!("Mia");
     other.as_object_mut().unwrap().remove("messenger");
@@ -1769,9 +1667,6 @@ async fn payer_informed(
     .unwrap()
 }
 
-/// Phase 3a, risk 5: the invitation of the payer's own link records that the
-/// payer was informed; a staff save without the checkbox (an older client
-/// above all) keeps that record for the same payer, and only for it.
 #[tokio::test]
 async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
     let Some(app) = test_app().await else { return };
@@ -1790,8 +1685,6 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["declaration"]["payer_informed_at"].is_null(), "{body}");
 
-    // The link was mailed to this payer, and its invitation recorded that
-    // the payer was informed (as `POST /leads/{id}/payer-link` does).
     let link_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO lead_payer_links (lead_id, token_hash, email, language, payer_key, sent_by,
                                          expires_at)
@@ -1832,7 +1725,6 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
     let informed = payer_informed(pool, lead_id).await;
     assert_eq!(informed.1, Some(manager_id));
 
-    // A correction without the checkbox keeps it.
     let mut corrected = unticked.clone();
     corrected["street"] = json!("Ringstr. 11");
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(corrected.clone())).await;
@@ -1847,9 +1739,6 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
             .unwrap();
     assert!(revoked.is_none(), "the same payer keeps the link");
 
-    // A cosmetic correction of the name (case, a trailing space) is the same
-    // payer too (QA 2026-10-24, C-5): the record stays, the identity is not
-    // dated anew, the readiness does not ask to inform the payer again.
     let identity_changed_at = async |pool: &PgPool| -> Option<chrono::DateTime<chrono::Utc>> {
         sqlx::query_scalar(
             "SELECT identity_changed_at FROM lead_payer_declarations WHERE lead_id = $1",
@@ -1860,8 +1749,6 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
         .unwrap()
     };
     let dated = identity_changed_at(pool).await;
-    // Built on the corrected form: the street stays "Ringstr. 11", so only
-    // the spelling of the name differs from what is stored.
     let mut cosmetic = corrected.clone();
     cosmetic["first_name"] = json!("ERIKA ");
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(cosmetic)).await;
@@ -1895,7 +1782,6 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
         "{context}"
     );
 
-    // Staff reviewed this payer's PEP status.
     sqlx::query(
         r#"UPDATE leads
            SET wizard_state = jsonb_build_object('aml_enhanced_due_diligence',
@@ -1909,13 +1795,11 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
     .await
     .unwrap();
 
-    // Another payer was not informed by that link, and the link ends.
     let mut other = unticked;
     other["first_name"] = json!("Anna");
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(other)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(payer_informed(pool, lead_id).await, (None, None));
-    // The review was of the previous payer: it does not stand for Anna.
     let review: Option<Value> = sqlx::query_scalar(
         "SELECT wizard_state #> '{aml_enhanced_due_diligence,pepReviews,payer}' FROM leads WHERE id = $1",
     )
@@ -1933,9 +1817,6 @@ async fn a_staff_save_keeps_the_payer_informed_by_the_payers_link() {
     assert_eq!(revoked.as_deref(), Some("payer_changed"));
 }
 
-/// A converted patient (adult, full address) whose lead declared `payer`,
-/// as the conversion leaves them: the lead converted, the declaration
-/// linked to the patient.
 async fn seed_converted_patient(app: &TestApp, payer_kind: &str, third_party: bool) -> Uuid {
     let pool = app.pool();
     let tag = Uuid::new_v4().simple().to_string();
@@ -1992,8 +1873,6 @@ async fn seed_converted_patient(app: &TestApp, payer_kind: &str, third_party: bo
     patient_id
 }
 
-/// Name, role, e-mail, relationship, city, country and relation of an
-/// order's payer.
 type OrderPayerRow = (
     Option<String>,
     Option<String>,
@@ -2004,7 +1883,6 @@ type OrderPayerRow = (
     Option<Uuid>,
 );
 
-/// The payer of an order as the card and the dialog read it.
 async fn full_order_payer(pool: &PgPool, order_id: Uuid) -> Value {
     let row: OrderPayerRow = sqlx::query_as(
         r#"SELECT payer_contact_name, payer_role, payer_contact_email, payer_contact_relationship,
@@ -2053,8 +1931,6 @@ async fn a_new_order_of_a_converted_patient_starts_with_the_declared_third_party
         "relation_id": null,
     });
 
-    // POST /orders for the patient: the declared payer, audited with its
-    // source.
     let (status, created) = json_request(
         &app,
         "POST",
@@ -2072,7 +1948,6 @@ async fn a_new_order_of_a_converted_patient_starts_with_the_declared_third_party
     assert_eq!(audits[0]["patient_id"], declared.to_string());
     assert!(audits[0]["lead_id"].is_string(), "{audits:?}");
 
-    // The patient order wizard pre-sets the same payer in its transaction.
     let request_id = Uuid::new_v4();
     let (status, intake) = json_request(
         &app,
@@ -2086,7 +1961,6 @@ async fn a_new_order_of_a_converted_patient_starts_with_the_declared_third_party
     assert_eq!(full_order_payer(pool, request_id).await, viktor);
     assert_eq!(order_payer_audit(pool, request_id).await.len(), 1);
 
-    // A self-payer sets nothing.
     let own = seed_converted_patient(&app, "self", false).await;
     let (status, created) = json_request(
         &app,
@@ -2101,8 +1975,6 @@ async fn a_new_order_of_a_converted_patient_starts_with_the_declared_third_party
     assert!(full_order_payer(pool, order_id).await["name"].is_null());
     assert!(order_payer_audit(pool, order_id).await.is_empty());
 
-    // A default payer relation set by staff wins over the declaration: the
-    // order starts without a payer and the invoice takes the relation.
     let with_default = seed_converted_patient(&app, "third_party", true).await;
     sqlx::query(
         r#"INSERT INTO patient_relations (patient_id, related_name, relation_type, is_default_payer,
@@ -2127,10 +1999,6 @@ async fn a_new_order_of_a_converted_patient_starts_with_the_declared_third_party
     assert!(order_payer_audit(pool, order_id).await.is_empty());
 }
 
-/// Owner decisions 2026-10-22: staff enter an organisation payer's legal
-/// form and register number (locked once the payer answered through its own
-/// link), and a new payer phone that is no phone number is refused at its
-/// field; a stored legacy number still lets the other fields save.
 #[tokio::test]
 async fn staff_enter_an_organisations_register_data_and_a_wrong_payer_phone_is_refused() {
     let Some(app) = test_app().await else { return };
@@ -2157,7 +2025,6 @@ async fn staff_enter_an_organisations_register_data_and_a_wrong_payer_phone_is_r
     assert_eq!(declaration["organisation_register_number"], "FN 12345a");
     assert_eq!(declaration["organisation_details_locked"], false);
 
-    // Only the register number changes: the declaration itself stays.
     body["organisation_register_number"] = json!("FN 99999b");
     let (status, saved) = json_request(&app, "POST", &path, &pm, Some(body.clone())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
@@ -2171,7 +2038,6 @@ async fn staff_enter_an_organisations_register_data_and_a_wrong_payer_phone_is_r
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
     assert_eq!(error["field"], "organisation_legal_form");
 
-    // A legacy number stored before the rule: the other fields still save.
     sqlx::query("UPDATE lead_payer_declarations SET phone = '12' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(pool)
@@ -2184,7 +2050,6 @@ async fn staff_enter_an_organisations_register_data_and_a_wrong_payer_phone_is_r
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["declaration"]["city"], "Graz");
 
-    // The payer answered through its own link: staff no longer write them.
     sqlx::query(
         "INSERT INTO lead_payer_statements (lead_id, source, submitted_at)
          VALUES ($1, 'link', now())
@@ -2204,11 +2069,6 @@ async fn staff_enter_an_organisations_register_data_and_a_wrong_payer_phone_is_r
     assert_eq!(saved["declaration"]["organisation_details_locked"], true);
 }
 
-/// QA 2026-10-25, F-G2 (S1): a value added where the payer had none — an
-/// e-mail address, the date of birth the cabinet does not ask for — completes
-/// the same payer: the patient's two consents, the payer's link and the
-/// record that the payer was informed stay, and the identity is not dated
-/// anew.
 #[tokio::test]
 async fn completing_the_payer_keeps_consents_link_and_informed_record() {
     let Some(app) = test_app().await else { return };
@@ -2257,7 +2117,6 @@ async fn completing_the_payer_keeps_consents_link_and_informed_record() {
     let before = kept(pool).await;
     assert!(before.0.is_some() && before.1.is_some(), "{before:?}");
 
-    // (c) An e-mail address added to a payer without one.
     let mut with_email = sparse.clone();
     with_email["email"] = json!("erika.zahler@example.org");
     let (status, body) =
@@ -2265,7 +2124,6 @@ async fn completing_the_payer_keeps_consents_link_and_informed_record() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(kept(pool).await, before, "{body}");
 
-    // The link goes to that address; its invitation informed the payer.
     let link_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO lead_payer_links (lead_id, token_hash, email, language, payer_key, sent_by,
                                          expires_at)
@@ -2306,8 +2164,6 @@ async fn completing_the_payer_keeps_consents_link_and_informed_record() {
     let before = kept(pool).await;
     assert!(before.2.is_some(), "{before:?}");
 
-    // (a) Staff add the date of birth without ticking "informed": the link
-    // of the payer without one still names this payer.
     let mut born = with_email.clone();
     born["date_of_birth"] = json!("1958-03-14");
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(born.clone())).await;
@@ -2322,7 +2178,6 @@ async fn completing_the_payer_keeps_consents_link_and_informed_record() {
             .unwrap();
     assert!(revoked.is_none(), "the completed payer keeps the link");
 
-    // (b) Another date of birth than the one set: another payer.
     let mut other = born.clone();
     other["date_of_birth"] = json!("1959-03-14");
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(other)).await;
@@ -2339,7 +2194,6 @@ async fn completing_the_payer_keeps_consents_link_and_informed_record() {
     assert_eq!(revoked.as_deref(), Some("payer_changed"));
 }
 
-/// A generated document of the lead's order.
 async fn seed_generated_document(
     app: &TestApp,
     lead_id: Uuid,
@@ -2366,9 +2220,6 @@ async fn seed_generated_document(
     id
 }
 
-/// QA 2026-11-01, Z2 BUG-1: moved to self-pay, the Einzelauftrag still named the
-/// third party, could be signed and the lead converted; the old payer papers
-/// stayed active.
 #[tokio::test]
 async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
     let Some(app) = test_app().await else { return };
@@ -2414,7 +2265,6 @@ async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
     };
     assert_eq!(current(order_document).await, Some(true));
 
-    // Saving the same payer again changes nothing.
     let (status, saved) = json_request(&app, "POST", &path, &pm, Some(third_party_payer())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(current(order_document).await, Some(true));
@@ -2430,7 +2280,6 @@ async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
     assert_eq!(status, StatusCode::OK, "{saved}");
 
     assert_eq!(current(order_document).await, Some(false));
-    // The client's estimate prints the Auftraggeber, no third-party payer.
     assert_eq!(current(estimate).await, Some(true));
     let (_, lead) = json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(
@@ -2466,7 +2315,6 @@ async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
             .unwrap()
     };
     assert_eq!(status_of(unsigned_paper).await, "archived");
-    // How a consent was given goes with the consent (Z2).
     let recorded_how: Option<String> = sqlx::query_scalar(
         "SELECT contact_consent_recorded_how FROM lead_payer_declarations WHERE lead_id = $1",
     )
@@ -2476,8 +2324,6 @@ async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
     .unwrap();
     assert_eq!(recorded_how, None);
 
-    // Z2 BUG-2: a sent form takes no answer in the cabinet, so staff enter
-    // the route of a self-payer.
     let route = format!("{path}/payment-route");
     let cash = json!({ "payment_method": "cash" });
     let (status, body) = json_request(&app, "POST", &route, &pm, Some(cash.clone())).await;
@@ -2496,7 +2342,6 @@ async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
         "a signed paper is the record"
     );
 
-    // A document made after the change counts again.
     let new_version = seed_generated_document(&app, lead_id, order_id, "single_order").await;
     sqlx::query(
         "UPDATE documents SET created_at = (SELECT payer_terms_changed_at FROM orders WHERE id = $2)
@@ -2510,8 +2355,6 @@ async fn a_payer_change_outdates_the_order_document_and_the_payers_papers() {
     assert_eq!(current(new_version).await, Some(true));
 }
 
-/// Owner decision 2026-11-01: a counted paper from before the person named now
-/// stays counted and raises a hint; the same person at a new address does not.
 #[tokio::test]
 async fn papers_from_before_another_payer_raise_a_hint_not_a_block() {
     let Some(app) = test_app().await else { return };
@@ -2551,11 +2394,9 @@ async fn papers_from_before_another_payer_raise_a_hint_not_a_block() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     let identification = &saved["status"]["identification"];
     assert_eq!(identification["papers_predate_payer"], true, "{saved}");
-    // The gate counts it as before.
     assert_eq!(identification["self_disclosure_signed"], true, "{saved}");
     assert_ne!(identification["payer_since"], payer_since, "{saved}");
 
-    // A paper of the new payer ends the hint.
     let own = seed_generated_document(&app, lead_id, order_id, "payer_self_disclosure").await;
     sqlx::query("UPDATE documents SET signed_at = clock_timestamp() WHERE id = $1")
         .bind(own)
@@ -2597,11 +2438,6 @@ async fn insert_payer_identity_scan(app: &TestApp, lead_id: Uuid) {
     .unwrap();
 }
 
-/// QA 2026-10-25, R-8 (owner decision «Блокувати при рівні 2»): a
-/// third-party payer at level 2 must have identified himself — the sent
-/// questionnaire with an identity document — before the conversion; the
-/// conversion refuses with `payer_not_identified`. A level-1 payer without a
-/// trigger of his own person converts as before.
 #[tokio::test]
 async fn a_level_two_third_party_payer_must_be_identified_before_the_conversion() {
     let Some(app) = test_app().await else { return };
@@ -2609,7 +2445,6 @@ async fn a_level_two_third_party_payer_must_be_identified_before_the_conversion(
     let pm = app.bearer("patient_manager");
     let ceo = app.bearer("ceo");
 
-    // Level 2: the payer is an Iranian citizen (black list, T6 4 + T4 1).
     let lead_id = seed_lead(pool).await;
     let mut payer = third_party_payer();
     payer["citizenships"] = json!(["IR"]);
@@ -2625,8 +2460,6 @@ async fn a_level_two_third_party_payer_must_be_identified_before_the_conversion(
     assert_eq!(check["blocking_for"], "conversion");
     assert_eq!(check["stage"], "compliance");
     assert!(has_reason(&lead, "Third-party payer is not identified"));
-    // The risk gate holds level 2 first; the CEO's release does not lift
-    // the payer's identification.
     let convert = format!("/api/v1/leads/{lead_id}/convert");
     let (status, held) = json_request(&app, "POST", &convert, &ceo, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{held}");
@@ -2643,12 +2476,10 @@ async fn a_level_two_third_party_payer_must_be_identified_before_the_conversion(
     let (status, refused) = json_request(&app, "POST", &convert, &ceo, None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "payer_not_identified", "{refused}");
-    // The identity document alone is not enough, nor the questionnaire alone.
     insert_payer_identity_scan(&app, lead_id).await;
     let (_, lead) = json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(readiness_check(&lead, "payer_identified")["passed"], false);
 
-    // The payer sent the questionnaire: identified, no longer this blocker.
     sqlx::query(
         "INSERT INTO lead_payer_statements (lead_id, source, submitted_at, adopted_at)
          VALUES ($1, 'link', now(), now())",
@@ -2670,7 +2501,6 @@ async fn a_level_two_third_party_payer_must_be_identified_before_the_conversion(
         "{status} {refused}"
     );
 
-    // Level 1: a Ukrainian aunt (T4 only) needs no questionnaire, as before.
     let lead_id = seed_lead(pool).await;
     let mut payer = third_party_payer();
     payer["citizenships"] = json!(["UA"]);
@@ -2696,9 +2526,6 @@ async fn a_level_two_third_party_payer_must_be_identified_before_the_conversion(
     assert_ne!(refused["code"], "payer_not_identified", "{refused}");
 }
 
-/// `POST /documents/upload` as the wizard's payer section sends the payer's
-/// identity document on the paper path: type "Ausweis (Zahler/in)" on the
-/// lead, the optional ID data in the notes.
 async fn upload_payer_identity(app: &TestApp, bearer: &str, lead_id: Uuid) -> (StatusCode, Value) {
     let boundary = format!("----gmed-payer-id-{}", Uuid::new_v4().simple());
     let mut body = Vec::new();
@@ -2756,7 +2583,6 @@ async fn upload_payer_identity(app: &TestApp, bearer: &str, lead_id: Uuid) -> (S
     )
 }
 
-/// The text of a generated document's PDF, whitespace collapsed.
 async fn document_pdf_text(app: &TestApp, bearer: &str, document_id: &str) -> String {
     let request = Request::builder()
         .method("GET")
@@ -2776,11 +2602,6 @@ async fn document_pdf_text(app: &TestApp, bearer: &str, document_id: &str) -> St
         .join(" ")
 }
 
-/// DEV re-check V-A7: a level-2 third-party payer without e-mail (or who
-/// prefers paper) is identified without any payer link — staff upload the
-/// payer's identity document and file the Selbstauskunft generated as a
-/// paper form and signed by hand. The conversion then no longer refuses
-/// with `payer_not_identified`.
 #[tokio::test]
 async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     let Some(app) = test_app().await else { return };
@@ -2796,8 +2617,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     let path = format!("/api/v1/leads/{lead_id}/payer-declaration");
     let (status, saved) = json_request(&app, "POST", &path, &pm, Some(payer)).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // The risk gate holds level 2 first (the attempt starts the
-    // assessment); the CEO releases it.
     let convert = format!("/api/v1/leads/{lead_id}/convert");
     let (status, held) = json_request(&app, "POST", &convert, &ceo, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{held}");
@@ -2816,7 +2635,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     assert_eq!(identification["required"], true, "{declaration}");
     assert_eq!(identification["identified"], false, "{declaration}");
 
-    // Without the paper form the Selbstauskunft still waits for the payer.
     let generate = |paper: bool| {
         json!({
             "template_id": "payer_self_disclosure", "lead_id": lead_id,
@@ -2836,7 +2654,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "payer_not_submitted", "{refused}");
 
-    // (a) The payer's identity document, uploaded by staff.
     let (status, uploaded) = upload_payer_identity(&app, &pm, lead_id).await;
     assert!(status.is_success(), "{status} {uploaded}");
     let (art, category, notes): (String, Option<String>, Option<String>) = sqlx::query_as(
@@ -2852,7 +2669,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     let (_, lead) = json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(readiness_check(&lead, "payer_identified")["passed"], false);
 
-    // (b) The paper Selbstauskunft, generated and signed on paper.
     let (status, generated) = json_request(
         &app,
         "POST",
@@ -2872,7 +2688,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     assert_eq!(identification["self_disclosure_signed"], true);
     assert_eq!(identification["identity_document"], true);
     assert_eq!(identification["statement_sent"], false);
-    // The wizard tells a replaced payer's papers by this date.
     assert!(identification["payer_since"].is_string(), "{declaration}");
     let (_, lead) = json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
     assert_eq!(
@@ -2882,9 +2697,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     );
     assert!(!has_reason(&lead, "Third-party payer is not identified"));
 
-    // DEV QA 2026-10-30: the payer's GwG sheet reads the paper ID from the
-    // copy's notes, ticks the valid copy and names the paper Selbstauskunft
-    // as the measure of section 3.
     let (status, sheet) = json_request(
         &app,
         "POST",
@@ -2926,7 +2738,6 @@ async fn a_level_two_payer_is_identified_on_paper_without_a_payer_link() {
     );
 }
 
-/// The payer's stored triggers of `keys`: key and whether it is active.
 async fn stored_payer_triggers(pool: &PgPool, lead_id: Uuid, keys: &[&str]) -> Vec<(String, bool)> {
     let triggers: Option<Value> =
         sqlx::query_scalar("SELECT triggers FROM lead_risk_assessments WHERE lead_id = $1")
@@ -2951,10 +2762,6 @@ async fn stored_payer_triggers(pool: &PgPool, lead_id: Uuid, keys: &[&str]) -> V
         .collect()
 }
 
-/// Staff enter and correct a third-party payer's payment route in the wizard
-/// (owner 2026-10-26): leads.edit only, the payer link's keys and validation
-/// with the field named, no route of a self-payer, the source shown, audited
-/// with the field names only, and counted for the risk at once.
 #[tokio::test]
 async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
     let Some(app) = test_app().await else { return };
@@ -2964,7 +2771,6 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
     let path = format!("/api/v1/leads/{lead_id}/payer-declaration/payment-route");
     let manager = app.bearer("patient_manager");
 
-    // Not before a third party is declared.
     let cash = json!({ "payment_method": "cash" });
     let (status, body) = json_request(&app, "POST", &path, &manager, Some(cash.clone())).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -3005,13 +2811,11 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
     .await;
     assert_eq!(status, StatusCode::OK, "{started}");
 
-    // Only leads.edit writes it.
     for role in ["billing", "concierge"] {
         let (status, _) =
             json_request(&app, "POST", &path, &app.bearer(role), Some(cash.clone())).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role}");
     }
-    // The link's validation, field by field; nothing is stored.
     for (body, field) in [
         (json!({ "payment_method": "bitcoin" }), "payment_method"),
         (
@@ -3037,7 +2841,6 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
         "{unchanged}"
     );
 
-    // Staff's cash counts at once: T9 fires.
     let (status, saved) = json_request(&app, "POST", &path, &manager, Some(cash.clone())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["declaration"]["payment_method"], "cash", "{saved}");
@@ -3049,11 +2852,9 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
         stored_payer_triggers(pool, lead_id, &["T9"]).await,
         vec![("T9".to_string(), true)]
     );
-    // Saved again unchanged: no second event.
     let (status, _) = json_request(&app, "POST", &path, &manager, Some(cash)).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Corrected to a bank transfer: T9 stays recorded, no longer active.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -3078,7 +2879,6 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
         stored_payer_triggers(pool, lead_id, &["T9"]).await,
         vec![("T9".to_string(), false)]
     );
-    // Cash again clears the account, as on the link.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -3091,7 +2891,6 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
     assert!(saved["declaration"]["account_holder"].is_null(), "{saved}");
     assert!(saved["declaration"]["bank_name"].is_null(), "{saved}");
 
-    // A staff save of the declaration keeps staff's route and its source.
     let (status, saved) = json_request(
         &app,
         "POST",
@@ -3107,7 +2906,6 @@ async fn staff_enter_and_correct_a_third_party_payers_payment_route() {
         "{saved}"
     );
 
-    // Audited with the field names only, never a value.
     let events: Vec<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object('context', context, 'old', old_value, 'new', new_value)
            FROM audit_log

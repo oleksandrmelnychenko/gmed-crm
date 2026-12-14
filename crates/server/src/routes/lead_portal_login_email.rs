@@ -1,14 +1,3 @@
-//! Sends a portal login's sign-in data by e-mail (owner decision 2026-10-05).
-//!
-//! The CEO or a patient manager clicks "send by e-mail" in the dialog that
-//! shows a freshly issued password — for a lead's own login, a parent's login
-//! for a minor's request, or a patient's login (the patients table has the
-//! same login row as the leads table). The password is stored only as a hash,
-//! so the dialog hands it back; the server sends it only while it is still
-//! the login's current password. The e-mail goes through the mail provider
-//! ([`crate::mail`]); `portal_login_emails` keeps who sent what to whom and
-//! when, never the content, and goes with the lead or the patient.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -45,7 +34,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Whose login the e-mail is about; the log row belongs to it.
 #[derive(Clone, Copy)]
 enum Subject {
     Lead(Uuid),
@@ -76,8 +64,6 @@ fn internal(
     coded(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed")
 }
 
-/// The same password, language and address never go out twice: a repeat
-/// click returns the first message (provider idempotency).
 fn idempotency_key(user_id: Uuid, password_hash: &str, language: MailLanguage, to: &str) -> String {
     let digest = Sha256::digest(
         format!(
@@ -89,7 +75,6 @@ fn idempotency_key(user_id: Uuid, password_hash: &str, language: MailLanguage, t
     format!("gmed-portal-login-{}", hex::encode(digest))
 }
 
-/// Sign-in e-mails sent for a lead or a patient, newest first.
 async fn login_email_history(
     db: &gmed_db::DbPool,
     subject: Subject,
@@ -122,7 +107,6 @@ async fn login_email_history(
                 "error_code": row.try_get::<Option<String>, _>("error_code").ok().flatten(),
                 "sent_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok(),
                 "sent_by_name": row.try_get::<Option<String>, _>("sent_by_name").ok().flatten(),
-                // What the mail provider reported later (`crate::mail::delivery`).
                 "delivery_status": row.try_get::<Option<String>, _>("delivery_status").ok().flatten(),
                 "delivery_updated_at": row
                     .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("delivery_updated_at")
@@ -133,7 +117,6 @@ async fn login_email_history(
         .collect())
 }
 
-/// Whether e-mail can be sent, the person's language and the log.
 async fn login_email_info(
     state: &AppState,
     auth: &AuthUser,
@@ -159,8 +142,6 @@ async fn login_email_info(
         "available": capability.available,
         "reason_code": capability.reason_code,
         "can_send": may_issue_portal_password(auth.role),
-        // The language the e-mail uses unless the dialog picks another one:
-        // for a parent's login the parent's own language when known.
         "default_language": mail_language(default_language),
         "lead_language": mail_language(lead_language),
         "sent": history,
@@ -168,18 +149,12 @@ async fn login_email_info(
     .into_response()
 }
 
-/// `GET /leads/{id}/portal-login-email`.
 #[derive(Deserialize, Default)]
 struct LoginEmailQuery {
-    /// The login the dialog shows: a parent's login gets the parent's language.
     #[serde(default)]
     user_id: Option<Uuid>,
 }
 
-/// The language of a parent's login, when known: the language the parent
-/// chose for the portal, else the language of the parent's own most recent
-/// request. `None` falls back to the child's request language. A Ukrainian
-/// language of before counts as none (owner 2026-12-09, QA T9-15).
 pub(crate) async fn guardian_language(
     db: &gmed_db::DbPool,
     user_id: Uuid,
@@ -202,7 +177,6 @@ pub(crate) async fn guardian_language(
     .await
 }
 
-/// A parent's language for the e-mail, else the request's language.
 fn login_language(guardian: Option<String>, lead: Option<String>) -> Option<String> {
     guardian.or(lead)
 }
@@ -227,7 +201,6 @@ async fn get_login_emails(
         Ok(None) => return coded(StatusCode::NOT_FOUND, "lead_not_found", "Lead not found"),
         Err(error) => return internal(error, lead_id, "lead language"),
     };
-    // Only a login that is a parent's active access to this request.
     let guardian = match query.user_id {
         Some(user_id) => {
             let is_guardian = sqlx::query_scalar::<_, bool>(
@@ -260,8 +233,6 @@ async fn get_login_emails(
     .await
 }
 
-/// The name a login e-mail greets: the account's name, none when the account
-/// was created without one and holds the e-mail address instead.
 pub(crate) fn greeting_name(account_name: &str) -> String {
     let name = account_name.trim();
     if name.contains('@') {
@@ -271,21 +242,16 @@ pub(crate) fn greeting_name(account_name: &str) -> String {
     }
 }
 
-/// The wording of an e-mail about the lead's own login: once the request is
-/// converted the login is the patient's portal account (appointments,
-/// documents, invoices), so it is not asked to fill in a request any more.
 fn own_login_audience(converted: bool, request_sent: bool) -> LoginAudience {
     if converted {
         LoginAudience::Patient
     } else if request_sent {
-        // Nothing is left to fill in (QA 2026-10-31: staff sent the form).
         LoginAudience::LeadSent
     } else {
         LoginAudience::Lead
     }
 }
 
-/// The first language of a patient that has an e-mail template.
 fn patient_language(languages: &[String]) -> Option<String> {
     languages
         .iter()
@@ -299,7 +265,6 @@ fn patient_language(languages: &[String]) -> Option<String> {
         .cloned()
 }
 
-/// `GET /patients/{id}/portal-login-email`.
 async fn get_patient_login_emails(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -308,7 +273,6 @@ async fn get_patient_login_emails(
     if let Err(response) = auth.require_capability(Capability::PatientsView) {
         return response;
     }
-    // Who manages the login reads its e-mails: not an interpreter, concierge or billing.
     if !crate::routes::lead_portal_account::may_issue_portal_password(auth.role)
         && auth.role != gmed_domain::role::Role::CeoAssistant
     {
@@ -363,7 +327,6 @@ struct SendLoginEmailBody {
     language: Option<String>,
 }
 
-/// The login an e-mail is about, as loaded for its lead or patient.
 struct LoginTarget {
     subject: Subject,
     audience: LoginAudience,
@@ -404,9 +367,6 @@ fn login_not_found() -> axum::response::Response {
     )
 }
 
-/// `POST /leads/{id}/portal-login-email`: e-mails the sign-in data of the
-/// lead's login or of a parent's login for this request. CEO and patient
-/// managers only — the roles that see the password.
 async fn send_login_email(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -454,8 +414,6 @@ async fn send_login_email(
         );
     }
     let own_login = row.try_get::<bool, _>("own_login").unwrap_or(false);
-    // The own login of a minor whose parents have access gets no sign-in
-    // e-mail (QA 2026-10-12, A3-01).
     if own_login && row.try_get::<bool, _>("own_login_closed").unwrap_or(false) {
         return crate::routes::lead_portal_account::minor_own_login_closed();
     }
@@ -482,13 +440,8 @@ async fn send_login_email(
             lead_name
         }
     } else {
-        // A parent's login: the parent's own name (QA 2026-10-10: the e-mail
-        // greeted without one); a login created without a name holds the e-mail.
         greeting_name(&row.try_get::<String, _>("name").unwrap_or_default())
     };
-    // The day the retention rule deletes an unqualified request, if it applies
-    // (not to a repeat intake of a patient with a signed DSGVO consent): the
-    // same instant the sweep, the staff warning and the reminder use.
     let complete_by = crate::routes::leads::unqualified_lead_deletion_at(&state.db, lead_id)
         .await
         .map(crate::app_time::date_of);
@@ -533,8 +486,6 @@ async fn send_login_email(
     .await
 }
 
-/// `POST /patients/{id}/portal-login-email`: e-mails the sign-in data of the
-/// patient's login. CEO and patient managers with edit access to the patient.
 async fn send_patient_login_email(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -626,7 +577,6 @@ async fn send_patient_login_email(
     .await
 }
 
-/// Checks the password, renders and sends the e-mail, logs and audits it.
 async fn deliver(
     state: &AppState,
     auth: &AuthUser,
@@ -654,8 +604,6 @@ async fn deliver(
             "The login is deactivated",
         );
     }
-    // Throttle failed password-verification probes per (actor, target_user) to
-    // prevent using `/portal-login-email` as an unthrottled password oracle (CAB-10).
     let throttle_subject = state
         .audit_sender
         .hash_login_subject(&format!("portal-login-email:{}", body.user_id));
@@ -672,8 +620,6 @@ async fn deliver(
             "Too many password verification attempts. Please wait and try again.",
         );
     }
-    // Only the password the login has right now: an outdated one from an old
-    // dialog would lock the patient out.
     if !password::verify_password_async(body.password.clone(), target.password_hash.clone())
         .await
         .unwrap_or(false)
@@ -737,10 +683,6 @@ async fn deliver(
         Subject::Lead(id) => (Some(id), None),
         Subject::Patient(id) => (None, Some(id)),
     };
-    // A repeat of an already accepted message is not logged twice. A replay
-    // whose first attempt is not on record as sent (the provider took the message,
-    // but its answer never arrived and the try was logged as failed) is
-    // logged now, so the history shows it and the delivery check follows it.
     let replay_logged = match (&message_id, replayed) {
         (Some(message_id), true) => sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM portal_login_emails WHERE provider_message_id = $1)",
@@ -777,7 +719,6 @@ async fn deliver(
     let sent_at = match logged {
         Ok(sent_at) => sent_at,
         Err(error) => {
-            // The e-mail may already be on its way; the log row is what failed.
             tracing::error!(%error, %subject_id, "log portal login e-mail");
             None
         }
@@ -890,7 +831,6 @@ mod tests {
             patient_language(&languages(&["tr", "ru"])).as_deref(),
             Some("ru")
         );
-        // Ukrainian has no template any more (owner 2026-12-09, QA T9-15).
         assert_eq!(
             patient_language(&languages(&["uk-UA", "en"])).as_deref(),
             Some("en")

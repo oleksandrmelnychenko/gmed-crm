@@ -72,9 +72,6 @@ interface Policy {
   is_system_locked: boolean;
 }
 
-// `ceo` is implicit full and never a matrix row; `it_admin` is shown so the
-// matrix stops pretending the technical administrator sees patient data —
-// its cells are system locked `hidden` on the server.
 const ROLE_KEYS = [
   "ceo_assistant",
   "patient_manager",
@@ -177,11 +174,6 @@ const ADMIN_ACCESS_REALTIME_EVENTS = [
   "access_policy.reset",
 ] as const;
 
-/**
- * Roles that read and never write (owner rule: the CEO Assistant is
- * read-only everywhere). Their "full" is read access, not "visibility and
- * editing" as for the other roles.
- */
 const READ_ONLY_ROLES: ReadonlySet<string> = new Set(["ceo_assistant"]);
 
 type AccessCellTexts = Pick<
@@ -196,12 +188,6 @@ type AccessCellTexts = Pick<
   | "common_unknown_value"
 >;
 
-/**
- * What a cell of the matrix says: the effective access of the role, and for a
- * system-locked cell also that a system rule fixes it ("Скрыто · Системное
- * правило"), so a locked cell no longer reads as hidden whatever it holds
- * (the CEO Assistant's medical fields are read access, QA 2026-10-11).
- */
 export function accessCellText(
   t: AccessCellTexts,
   role: string,
@@ -440,7 +426,6 @@ function useAdminAccessPageContent() {
         access_level: newLevel,
         condition_type: condition,
       });
-      // One click saves at once: say what was saved (QA 2026-11-12 S3-2).
       toast.success(
         `${t.admin_system_access_saved}: ${fieldLabel(field)} · ${roleLabel(role)} — ${accessCellText(t, role, newLevel, false)}`,
       );
@@ -474,8 +459,6 @@ function useAdminAccessPageContent() {
     [policies, updatePolicy],
   );
 
-  // The reset rewrites the whole matrix: it is asked first and confirmed by a
-  // toast (QA 2026-11-12 E-2); the server writes the audit row.
   const [confirmReset, setConfirmReset] = useState(false);
   const resetPolicies = useCallback(async () => {
     setConfirmReset(false);
@@ -544,7 +527,6 @@ function useAdminAccessPageContent() {
         );
         const level = policy?.access_level ?? "hidden";
         const locked = policy?.is_system_locked ?? false;
-        // A locked cell keeps the colour of its access and shows a lock.
         const cfg = LEVEL_CONFIG[level] ?? LEVEL_CONFIG.hidden;
         const Icon = locked ? Lock : cfg.icon;
         const busy = saveBusyToken === `${role}:${row.field}`;
@@ -596,7 +578,6 @@ function useAdminAccessPageContent() {
     visibleRoleKeys,
   ]);
 
-  // Policies save immediately. An in-flight request is busy, not a local draft.
   const handleDetailOpenChange = useCallback((open: boolean) => {
     if (!open && !saveBusyToken) setSelectedField(null);
   }, [saveBusyToken]);

@@ -35,7 +35,6 @@ const de = (_ru: string, text: string) => text;
 
 const TODAY = "2026-10-06";
 
-/** A link sent at 12:00 Berlin time (10:00 UTC) to the payer. */
 function link(patch: Partial<PayerLinkInfo> = {}): PayerLinkInfo {
   return {
     status: "sent",
@@ -86,7 +85,6 @@ describe("payer link: delivery of its e-mails (2026-10-24)", () => {
       text: "Приглашение: не отправлено",
       problem: true,
     });
-    // Not checked yet: queued.
     expect(payerLinkEmailLines([{ ...emails[0], delivery_status: null, delivery_updated_at: null }], ru)[0].text)
       .toBe("Приглашение: в очереди · 06.10.2026 12:00");
   });
@@ -195,7 +193,6 @@ describe("payer link: reload and status", () => {
     expect(submitted.tone).toBe("success");
     expect(submitted.text).toMatch(/^Angaben eingegangen am 06\.10\.2026 12:30 · gesendet am/);
     expect(payerLinkStatusLine(link({ status: "expired" }), null, de).text).toMatch(/^Abgelaufen am 05\.11\.2026 11:00/);
-    // A prepared link was not mailed: its validity only, no "sent" fact.
     expect(payerLinkStatusLine(link({ status: "prepared", sent_at: null }), null, de)).toEqual({
       label: "Link bereit",
       tone: "info",
@@ -219,7 +216,6 @@ describe("payer link: reload and status", () => {
     for (const reason of ["resent", "staff_revoked", "payer_changed", "email_changed", "consent_withdrawn", "payer_has_cabinet_login", "lead_converted", "email_failed"]) {
       expect(payerLinkRevokeReasonLabel(reason, ru)).not.toBe(reason);
     }
-    // The failed e-mail is the reason of the revocation: said once.
     const failed = payerLinkStatusLine(
       link({ status: "revoked", revoked_reason: "email_failed", last_email_status: "failed" }),
       null,
@@ -258,7 +254,6 @@ describe("payer link: what may be done", () => {
   });
 
   it("says 'now send the link' only once the lead has sent the request", () => {
-    // Before the submission the link may go out, but the sentence about the request waits (QA 2026-10-25).
     const notYet = payerLinkActions(state(), false, ru, false);
     expect(notYet.highlight).toBe(false);
     expect(notYet.sendEnabled).toBe(true);
@@ -273,7 +268,6 @@ describe("payer link: what may be done", () => {
     expect(held.sendBlockedText).not.toContain("дополнительные");
     const rejected = payerLinkActions({ ...state(), risk_hold: "rejected" }, false, de);
     expect(rejected.sendBlockedText).toContain("abgelehnt");
-    // The server's refusal says the same.
     const refusal = new ApiRequestError("risk_review_required", {
       status: 409,
       code: "risk_review_required",
@@ -288,7 +282,6 @@ describe("payer link: what may be done", () => {
     expect(actions.sendEnabled).toBe(true);
     expect(actions.revokeEnabled).toBe(true);
     expect(actions.highlight).toBe(false);
-    // An ended link: send a new one, nothing to revoke.
     const ended = payerLinkActions(state({ link: link({ status: "expired" }) }), false, de);
     expect(ended.sendKind).toBe("send");
     expect(ended.revokeEnabled).toBe(false);
@@ -336,17 +329,14 @@ describe("payer link: what may be done", () => {
     expect(blocked.sendEnabled).toBe(false);
     expect(blocked.sendBlockedText).toBe("Пациент ещё не дал согласие на контакт с плательщиком");
     expect(blocked.highlight).toBe(false);
-    // The server answers `can_send: false` without e-mail sending: the reason is the missing set-up.
     const noMail = payerLinkActions(state({ can_send: false, mail_available: false }), false, de);
     expect(noMail.sendEnabled).toBe(false);
     expect(noMail.sendBlockedText).toBe(
       "Der E-Mail-Versand ist nicht eingerichtet. eusend wird unter „API-Verbindungen“ → „E-Mail“ verbunden.",
     );
-    // A blocked reason comes first.
     expect(
       payerLinkActions(state({ can_send: false, mail_available: false, blocked_reason: "payer_email_missing" }), false, de).sendBlockedText,
     ).toBe("Bitte eine gültige E-Mail-Adresse des Zahlers eintragen und speichern");
-    // Without a reason (a role without leads.edit) only the general sentence.
     expect(payerLinkActions(state({ can_send: false }), false, de).sendBlockedText).toBe(
       "Der Link kann derzeit nicht gesendet werden",
     );
@@ -356,7 +346,6 @@ describe("payer link: what may be done", () => {
     const cabinet = payerLinkActions(state({ mode: "cabinet", can_send: false, blocked_reason: "payer_has_cabinet_login" }), false, de);
     expect(cabinet).toMatchObject({ cabinet: true, sendEnabled: false, sendBlockedText: null, revokeEnabled: false, highlight: false });
     expect(cabinet.note).toBe("Zahler ist Elternteil mit Portalzugang: Fragebogen im Portal");
-    // A parent stored as a third-party row of before: the note alone, no language buttons, no disabled send button.
     const parent = payerLinkActions(state({ can_send: false, blocked_reason: "payer_is_representative" }), false, de);
     expect(parent).toMatchObject({ cabinet: true, sendEnabled: false, sendBlockedText: null, revokeEnabled: false, highlight: false, reopenOffered: false });
     expect(parent.note).toContain("Zahler-Link und Kostenübernahmeerklärung entfallen");
@@ -412,7 +401,6 @@ describe("payer link: check level", () => {
       "Уровень проверки: 2 — гражданство плательщика в чёрном списке",
     );
     expect(payerCheckLevelLine(1, [], de)).toBe("Prüfstufe: 1");
-    // An open sanctions match is named on level 1 too.
     expect(payerCheckLevelLine(1, ["sanctions_review_pending"], de)).toBe(
       "Prüfstufe: 1 — möglicher Sanktionstreffer wartet auf die Entscheidung",
     );
@@ -451,12 +439,10 @@ describe("payer link: the payer's answers as rows", () => {
       value: "Gehalt / nichtselbständige Arbeit, Ersparnisse",
       details: "Gehalt und Ersparnisse",
     });
-    // Level 2 without a proof: the row is amber.
     expect(rows.funds_proof_documents).toMatchObject({ warning: true, label: "Nachweis der Herkunft der Mittel (erforderlich)" });
     expect(rows["answer-pep_self"]).toMatchObject({ value: "Ja", details: "Bürgermeister 2019–2024", warning: true });
     expect(rows["answer-pep_related"]).toMatchObject({ value: "Nein", warning: false });
     expect(rows["answer-sanctions_links"].warning).toBe(false);
-    // No organisation keys for a person.
     expect(rows.organisation_name).toBeUndefined();
     expect(rows.industry).toBeUndefined();
   });
@@ -540,9 +526,7 @@ describe("payer link: the server's answer", () => {
       can_send: false,
       blocked_reason: "request_not_submitted",
       link: { status: "unknown" },
-      // The retired expected total of an older server is no part of the state.
       estimated_total_eur: 12000,
-      // An older server's threshold is no part of the state any more.
       funds_proof_threshold_eur: "10000",
     });
     expect(value).toEqual({
@@ -556,10 +540,8 @@ describe("payer link: the server's answer", () => {
       questionnaire: null,
       previous_questionnaires: [],
     });
-    // Preparing a manual link needs the server's explicit `can_prepare: true`.
     expect(normalizeLeadPayerLinkState({ can_send: false, can_prepare: true })?.can_prepare).toBe(true);
     expect(normalizeLeadPayerLinkState({ can_send: true, can_prepare: "yes" })?.can_prepare).toBe(false);
-    // A prepared link carries its id and creation time; sent_at stays empty until an e-mail went out.
     expect(
       normalizeLeadPayerLinkState({
         can_send: true,

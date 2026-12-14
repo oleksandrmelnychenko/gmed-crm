@@ -11,11 +11,6 @@ import type { Lead } from "@/lib/api/types";
 
 import { LeadPortalAccessDetail } from "../lead-portal-access";
 
-/**
- * Compact modal bringing the lead & guardian portal access manager directly
- * into Step 1 of the Lead Wizard so staff no longer have to close the wizard
- * and expand a table row in `/leads` just to issue or resend portal credentials.
- */
 export function WizardPortalAccessDialog({
   open,
   onOpenChange,

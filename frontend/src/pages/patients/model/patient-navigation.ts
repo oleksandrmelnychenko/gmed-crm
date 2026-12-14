@@ -17,7 +17,6 @@ export type PatientNavigationItem = {
   label: string;
   group: string;
   groupLabel: string;
-  /** Sub-tab keys grouped under this sidebar hub item. */
   matchesTabs?: readonly string[];
 };
 
@@ -68,7 +67,6 @@ export function patientWorkspaceNavigation(
   const canContracts = canViewPatientContractsSurface(actor);
   const de = lang === "de";
 
-  // Finance & contracts hub (consolidates invoices, billing, finance, contracts)
   const financeHubKey = canInvoices
     ? "invoices"
     : canFinance
@@ -77,7 +75,6 @@ export function patientWorkspaceNavigation(
         ? "contracts"
         : null;
 
-  // Relations, team & history hub (consolidates relations, curators, workflow, timeline)
   const teamHubKey = operational
     ? "relations"
     : canAssignments

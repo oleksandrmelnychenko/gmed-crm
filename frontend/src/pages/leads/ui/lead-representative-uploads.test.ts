@@ -11,12 +11,10 @@ describe("the staff upload of a proof of authority", () => {
     expect(representativeNeedsAuthority(person("agent"), null)).toBe(true);
     expect(representativeNeedsAuthority(person("guardian"), null)).toBe(true);
     expect(representativeNeedsAuthority(person("rep1"), "guardian")).toBe(true);
-    // The cabinet asks a parent with sole custody for the (optional) proof of it.
     expect(representativeNeedsAuthority(person("rep1"), "sole_parent")).toBe(true);
     expect(representativeNeedsAuthority(person("rep1"), "joint")).toBe(false);
     expect(representativeNeedsAuthority(person("rep2"), "joint")).toBe(false);
     expect(representativeNeedsAuthority(person(null), "sole_parent")).toBe(false);
-    // A file on record stays in sight.
     expect(representativeNeedsAuthority(person("rep2", 1), "joint")).toBe(true);
   });
 });

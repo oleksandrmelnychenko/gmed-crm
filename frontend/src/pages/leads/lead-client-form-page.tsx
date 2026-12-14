@@ -14,29 +14,17 @@ import { hasCapability } from "@/lib/permissions";
 import { fetchLeadDetail } from "./data/leads-api";
 import { leadErrorMessage } from "./model/leads-model";
 
-/**
- * Why the client's form cannot be opened for this lead, known before the form
- * itself asks the server (QA 2026-11-10): a role that does not fill it in and
- * a lead that already has its patient both ended in «Не удалось загрузить
- * заявку. Повторить», which a retry never helps.
- */
 type Refusal =
   | { kind: "forbidden" }
   | { kind: "converted"; patientId: string }
   | { kind: "error"; error: unknown };
 
-/**
- * `/leads/{id}/client-form`: the client's cabinet form, filled in by staff
- * from the wizard (owner decision 2026-10-29).
- */
 export function LeadClientFormPage() {
   const { leadId } = useParams<{ leadId: string }>();
   const { user } = useAuth();
   const { lang } = useLang();
   const { staffGo } = useStaffNavigate();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
-  // The server's rule (`require_cabinet_editor`): who edits leads and reads medical data.
-  // The second half is read from the lead itself (`medical_fields_hidden`), below.
   const mayFill = hasCapability(user, "leads.edit");
   const [state, setState] = useState<{ leadId: string; refusal: Refusal | null } | null>(null);
 
@@ -50,7 +38,6 @@ export function LeadClientFormPage() {
           leadId,
           refusal: lead.converted_patient_id
             ? { kind: "converted", patientId: lead.converted_patient_id }
-            // The server sends this role the lead without its medical content: the form is closed to it.
             : lead.medical_fields_hidden === true
               ? { kind: "forbidden" }
               : null,

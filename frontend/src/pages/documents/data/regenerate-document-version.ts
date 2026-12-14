@@ -7,7 +7,6 @@ import { generateDocument } from "./document-api";
 
 export type RegeneratedDocument =
   | { kind: "created"; id: string; title: string; previousId: string }
-  /** The template needs manual input: the replacement form opens instead. */
   | { kind: "needs_form"; previousId: string };
 
 export class RegenerateDocumentError extends Error {
@@ -18,28 +17,14 @@ export class RegenerateDocumentError extends Error {
   }
 }
 
-/**
- * Makes the new version of an outdated document from the current records:
- * `POST /documents/generate` with `replace_document_id`, the same path as
- * «Новая версия» on the documents screen. The server checks the role, the
- * patient access, that the old one is still the newest version without an
- * open signature request, stores the old one as superseded and audits it.
- */
 export async function regenerateOutdatedDocument(
   documentId: string,
-  /**
-   * `outdated` needs `terms_current: false`; `expired` renews a template
-   * document whose «Gültig bis» passed or is near (owner 2026-11-15). The new
-   * version starts without a date unless the records know it.
-   */
   reason: "outdated" | "expired" | "consent_changed" = "outdated",
 ): Promise<RegeneratedDocument> {
   const [document, catalog] = await Promise.all([
     apiFetch<DocumentItem>(`/documents/${documentId}`, { forceFresh: true }),
     apiFetch<TemplateCatalogResponse>("/documents/templates", { cacheTtlMs: 300_000 }),
   ]);
-  // `consent_changed`: the patient's consent choice changed since the form was made (owner
-  // 2026-11-16); the server named it (`needs_new_version`) and checks the replace again.
   const renewable = reason === "consent_changed"
     ? document.is_latest_version !== false && document.status !== "archived"
     : reason === "expired" ? needsValidityAttention(document) : isOutdatedCurrentVersion(document);
@@ -52,8 +37,6 @@ export async function regenerateOutdatedDocument(
   }
   if (!regeneratesInOneClick(template.id)) return { kind: "needs_form", previousId: document.id };
   const form = oneClickReplacementForm(document, template);
-  // The standard name ends with the patient, as the first version's did
-  // (QA 2026-11-16 S3-1: new versions lost the name).
   const patients = document.patient_name
     ? [{ id: document.patient_id, patient_id: "", first_name: document.patient_name }]
     : [];
@@ -68,12 +51,6 @@ export async function regenerateOutdatedDocument(
   };
 }
 
-/**
- * «Продлить срок до …» of a Kostenvoranschlag (QA 2026-11-16 S2-1): the quote
- * it prints gets the new validity (audited like every quote change), then the
- * estimate's new version takes that date. The same date again is a no-op on
- * the server, so a failed second step can simply be retried.
- */
 export async function extendEstimateValidity(documentId: string, validUntil: string): Promise<RegeneratedDocument> {
   try {
     await apiFetch<unknown>(`/documents/${documentId}/extend-quote-validity`, {
@@ -81,8 +58,6 @@ export async function extendEstimateValidity(documentId: string, validUntil: str
       body: JSON.stringify({ valid_until: validUntil }),
     });
   } catch (error) {
-    // The estimate prints an earlier quote: its new version takes the
-    // order's current quote and that quote's date.
     const code = error instanceof ApiRequestError
       ? (error.body as { error?: string } | null | undefined)?.error ?? error.code
       : undefined;

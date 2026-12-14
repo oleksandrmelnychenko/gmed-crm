@@ -1,9 +1,3 @@
-//! The order basket («Leistungskorb», client requirement 2026-12-01): staff
-//! collect what was delivered with its day or period, GMED's paid outlays as
-//! «Kostenübernahme» with the original invoice, notes for the invoice, who
-//! performed the work and items the patient is not billed for. Billing
-//! reviews, discounts and bills the basket. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -122,8 +116,6 @@ struct Case {
     treatment_organization: Uuid,
 }
 
-/// A patient order planning 4 interpreter hours, quoted; a PM, Billing, a
-/// concierge and an interpreter assigned to the patient.
 async fn case() -> Option<Case> {
     let ctx = support::suite_context(TEST_SECRET).await?;
     let ceo = bearer(ctx.admin_id, "ceo");
@@ -349,7 +341,6 @@ async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_su
         "invoice_note": "Organisation des Klinikaufenthalts",
     });
     let organisation_id = case.add_ok(&case.manager, organisation.clone()).await;
-    // The same request again adds nothing.
     let (status, again) = case.add(&case.manager, organisation).await;
     assert_eq!(status, StatusCode::OK, "{again:?}");
     assert_eq!(again["id"], organisation_id.to_string());
@@ -369,7 +360,6 @@ async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_su
         )
         .await;
 
-    // A day ahead and a period ending before it start are refused.
     let (status, _) = case
         .add(
             &case.manager,
@@ -422,7 +412,6 @@ async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_su
     );
     assert_eq!(money(&basket["sums"]["total_gross"]), expected_gross);
 
-    // The performer is queryable for work statistics.
     let performed: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM order_leistungen WHERE order_id = $1 AND performed_by = $2",
     )
@@ -433,7 +422,6 @@ async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_su
     .unwrap();
     assert_eq!(performed, 1);
 
-    // The day changes on the item; a patient is no performer.
     let (status, body) = case
         .patch(
             &case.manager,
@@ -448,7 +436,6 @@ async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_su
     assert_eq!(money(&hours["quantity"]), dec("4.5"));
     assert_eq!(hours["performed_by"], case.manager_id.to_string());
 
-    // «—» in the dialog removes the performer and nothing else.
     let (status, body) = case
         .patch(&case.manager, hours_id, json!({ "performed_by": null }))
         .await;
@@ -476,7 +463,6 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
         "document_id": document_id,
         "invoice_note": "Medikamente laut Rezept",
     });
-    // Which paid invoice it is must be stated.
     let mut without_kind = outlay.clone();
     without_kind["outlay_kind"] = Value::Null;
     let (status, body) = case.add(&case.billing, without_kind).await;
@@ -487,8 +473,6 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
     assert_eq!(status, StatusCode::CREATED, "{created:?}");
     let outlay_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
     assert_eq!(created["signature_reset"], false);
-    // A repeated request (the first answer was lost) names the same supplier
-    // invoice, so GMED's payment can still be recorded.
     let (status, again) = case.add(&case.billing, outlay).await;
     assert_eq!(status, StatusCode::OK, "{again:?}");
     assert_eq!(again["duplicate"], true);
@@ -573,7 +557,6 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
         dec("50")
     );
 
-    // The amount follows on the supplier invoice; no discount on an outlay.
     let (status, body) = case
         .patch(
             &case.billing,
@@ -594,8 +577,6 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Billing discounts a service in the basket (basket and terms route):
-    // the signature stays; the tax profile stays with the PM.
     let service_id = case
         .add_ok(
             &case.billing,
@@ -637,8 +618,6 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(case.signed().await);
 
-    // Removing items keeps the signature too; the outlay's supplier invoice
-    // is cancelled with it.
     let (status, body) = case.delete(&case.manager, service_id).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let (status, body) = case.delete(&case.billing, subcontractor_id).await;
@@ -688,8 +667,6 @@ async fn billing_fills_the_basket_concierge_and_interpreter_do_not() {
             .await
             .unwrap();
     assert_eq!(added_by, Some(case.billing_id));
-    // The CEO too; a completed order still accepts late basket entries,
-    // while a cancelled order takes nothing.
     case.add_ok(&case.ceo, body.clone()).await;
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
         .bind(case.order_id)
@@ -709,10 +686,6 @@ async fn billing_fills_the_basket_concierge_and_interpreter_do_not() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
 }
 
-/// A negative price, quantity or amount never enters the basket, whether the
-/// form sends it as a text or as a JSON number (QA 2026-12-08, T3-01: the
-/// dialog sent `unit_price: -25` as a number, it was stored and reached an
-/// issued invoice). Nothing is stored and an edit keeps the item as it was.
 #[tokio::test]
 async fn a_negative_price_or_amount_is_refused_and_nothing_is_stored() {
     let Some(case) = case().await else {
@@ -761,7 +734,6 @@ async fn a_negative_price_or_amount_is_refused_and_nothing_is_stored() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
     assert_eq!(counts(&case.ctx.pool, case.order_id).await, before);
 
-    // The edit and the split refuse them as well; the items stay as they were.
     let service = case
         .add_ok(
             &case.manager,
@@ -835,7 +807,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     let Some(case) = case().await else {
         return;
     };
-    // The planned hours were delivered as quoted.
     sqlx::query(
         r#"UPDATE order_leistungen
            SET status = 'approved', delivered_at = now(), approved_at = now()
@@ -871,7 +842,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
             }),
         )
         .await;
-    // The hour fetching medicine is covered by the organisation.
     let covered = case
         .add_ok(
             &case.manager,
@@ -906,8 +876,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
         "{basket:?}"
     );
 
-    // The invoice dialog offers the basket items with their note, not the
-    // covered hour.
     let (status, quote) = call(
         &case.ctx.app,
         "GET",
@@ -949,7 +917,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
         })
     };
     let billing_invoices = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
-    // «Erfasst, nicht berechnen» is never billed.
     let (status, refused) = call(
         &case.ctx.app,
         "POST",
@@ -963,8 +930,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(refused["error"], "order_service_not_patient_billable");
 
-    // The estimate's own service keeps the estimate's discount; recorded as
-    // not billed, its estimate line is refused as well.
     let (status, body) = case
         .patch(
             &case.billing,
@@ -1046,7 +1011,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     assert_eq!(money(&outlay_line["line_vat"]), Decimal::ZERO);
     assert_eq!(outlay_line["is_cost_passthrough"], true);
 
-    // On a (draft) invoice the items stay as billed: no edit, no removal.
     let (status, body) = case
         .patch(&case.manager, organisation, json!({ "quantity": 2 }))
         .await;
@@ -1063,8 +1027,6 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     assert_eq!(item(&basket, organisation)["editable"], false);
 }
 
-/// A released interim of basket items: the items are invoiced, the PDF prints
-/// the period (also one ending ahead), the outlay and the notes.
 #[tokio::test]
 async fn a_released_basket_invoice_prints_period_outlay_and_notes() {
     let Some(case) = case().await else {
@@ -1167,8 +1129,6 @@ async fn a_released_basket_invoice_prints_period_outlay_and_notes() {
     assert!(text.contains("Kostenübernahme"), "{text}");
 }
 
-/// The order's interim from the basket alone (no estimate line), the way the
-/// billing two-column view creates it.
 #[tokio::test]
 async fn an_interim_bills_basket_items_without_an_estimate_line() {
     let Some(case) = case().await else {
@@ -1204,15 +1164,11 @@ async fn an_interim_bills_basket_items_without_an_estimate_line() {
     assert_eq!(lines[0]["comment"], "Begleitung Kardiologie");
 }
 
-/// An approved interpreter report's line can be recorded as not billed; the
-/// report billing sync neither flips it back nor adds a billable twin.
 #[tokio::test]
 async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync() {
     let Some(case) = case().await else {
         return;
     };
-    // The planned hours are billed by an earlier interim: a report beyond
-    // them gets a line of its own.
     let appointment_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                 patient_id, appointment_type, title, date, time_start, time_end, status,
@@ -1229,7 +1185,6 @@ async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync()
     .fetch_one(&case.ctx.pool)
     .await
     .unwrap();
-    // The planned line is cancelled so the report adds its own line.
     sqlx::query(
         r#"UPDATE order_leistungen
            SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2,
@@ -1283,7 +1238,6 @@ async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync()
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
-    // A report line keeps its hours: only the billing decision changes here.
     let (status, _) = case
         .patch(&case.billing, report_line.0, json!({ "quantity": 2 }))
         .await;
@@ -1302,7 +1256,6 @@ async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync()
     .unwrap();
     assert_eq!(lines, vec![(report_line.0, false, Decimal::ONE)]);
 
-    // Not open for billing: no closure blocker, no «not invoiced yet».
     let total: Option<Decimal> = sqlx::query_scalar("SELECT order_service_total_gross($1)")
         .bind(case.order_id)
         .fetch_one(&case.ctx.pool)
@@ -1329,9 +1282,6 @@ async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync()
 }
 
 impl Case {
-    /// A visit of yesterday with the booked interpreter, reported with
-    /// `hours` and approved; the planned hours are cancelled first so the
-    /// report gets its own line. Returns the visit and the report's line.
     async fn reported_line(&self, hours: f64, days_back: i64) -> (Uuid, Uuid) {
         sqlx::query(
             r#"UPDATE order_leistungen
@@ -1402,9 +1352,6 @@ impl Case {
     }
 }
 
-/// Client 17:32: 5 h reported and paid, 4 h invoiced. The item keeps 4 h,
-/// the rest of 1 h stays open; the report keeps its 5 h and the report sync
-/// adds nothing.
 #[tokio::test]
 async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
     let Some(case) = case().await else {
@@ -1429,7 +1376,6 @@ async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
     assert_eq!(rest_item["service_date"], days_ago(1));
     assert_eq!(rest_item["performed_by"], case.interpreter_id.to_string());
 
-    // The invoice takes the 4 h; more than delivered is refused there too.
     let invoice = |quantity: &str| {
         json!({
             "request_id": Uuid::new_v4(),
@@ -1461,7 +1407,6 @@ async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created:?}");
 
-    // The rest is recorded as not billed afterwards.
     let (status, body) = case
         .patch(
             &case.billing,
@@ -1471,7 +1416,6 @@ async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
 
-    // The report and the report sync are untouched: no billable twin.
     gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&case.ctx.state)
         .await
         .unwrap();
@@ -1492,7 +1436,6 @@ async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
             .unwrap();
     assert_eq!(hours, dec("5"));
 
-    // A second report on the order adds only its own hours.
     let (_, second) = case.reported_line(2.0, 2).await;
     let second_quantity: Decimal =
         sqlx::query_scalar("SELECT quantity FROM order_leistungen WHERE id = $1")
@@ -1531,9 +1474,6 @@ async fn the_rest_of_a_split_can_be_recorded_as_not_billed_at_once() {
     );
 }
 
-/// DEV walkthrough 2026-12-01: a basket item made the accepted estimate
-/// «outdated» and asked for a new signed estimate. Delivered actuals are no
-/// signed terms: the estimate stays current.
 #[tokio::test]
 async fn basket_items_leave_the_accepted_estimate_current() {
     let Some(case) = case().await else {
@@ -1576,9 +1516,6 @@ async fn basket_items_leave_the_accepted_estimate_current() {
     assert!(outdated(&order).is_null(), "{:?}", order["process_gates"]);
 }
 
-/// Billing's queue of orders whose basket waits for an invoice (owner
-/// 2026-12-03): open items count with their sums, billed items leave it, an
-/// unassigned PM and a concierge do not read it.
 #[tokio::test]
 async fn the_basket_billing_queue_lists_orders_with_unbilled_items() {
     let Some(case) = case().await else {
@@ -1669,10 +1606,6 @@ async fn the_basket_billing_queue_lists_orders_with_unbilled_items() {
     assert_eq!(money(&rows[0]["total_gross"]), dec("95.40"), "{after:?}");
 }
 
-/// The basket lists the order's ready concierge services next to the
-/// delivered ones; Billing bills one alone on an interim, without an estimate
-/// line or a delivered service (review 2026-12-03: the request was refused
-/// with «At least one invoice line must be selected»).
 #[tokio::test]
 async fn an_interim_bills_a_concierge_service_of_the_basket_alone() {
     let Some(case) = case().await else {
@@ -1723,7 +1656,6 @@ async fn an_interim_bills_a_concierge_service_of_the_basket_alone() {
     let basket = case.basket(&case.billing).await;
     assert_eq!(item(&basket, service_id)["on_invoice"], true);
 
-    // Nothing chosen at all is still refused.
     let (status, refused) = call(
         &case.ctx.app,
         "POST",
@@ -1743,10 +1675,6 @@ async fn an_interim_bills_a_concierge_service_of_the_basket_alone() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
 }
 
-/// An advance asks for money ahead and bills no delivery: the estimate
-/// service it names stays open in the basket and in Billing's queue once it
-/// is delivered, like in «Счета» (review 2026-12-03: the basket showed it as
-/// «В счёте» and the queue left the order out).
 #[tokio::test]
 async fn an_advance_leaves_the_delivered_estimate_service_open_in_the_basket() {
     let Some(case) = case().await else {
@@ -1793,7 +1721,6 @@ async fn an_advance_leaves_the_delivered_estimate_service_open_in_the_basket() {
     let rows = queue["items"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{queue:?}");
     assert_eq!(rows[0]["open_items"], 1, "{queue:?}");
-    // The note for the invoice is still free to set.
     let (status, body) = case
         .patch(
             &case.billing,
@@ -1803,7 +1730,6 @@ async fn an_advance_leaves_the_delivered_estimate_service_open_in_the_basket() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
 
-    // An interim (draft included) takes it out of both.
     let (status, interim) = call(
         &case.ctx.app,
         "POST",
@@ -1826,10 +1752,6 @@ async fn an_advance_leaves_the_delivered_estimate_service_open_in_the_basket() {
     assert_eq!(queue["items"].as_array().unwrap().len(), 0, "{queue:?}");
 }
 
-/// A cancelled order settles what was delivered and is billed. Work recorded
-/// as «Erfasst, nicht berechnen» accrued like billable work and went onto the
-/// settlement invoice, whose release then failed on the constraint that such
-/// work is never invoiced.
 #[tokio::test]
 async fn a_cancelled_order_settles_without_the_work_recorded_as_not_billed() {
     let Some(case) = case().await else {
@@ -1931,8 +1853,6 @@ async fn a_cancelled_order_settles_without_the_work_recorded_as_not_billed() {
     );
 }
 
-/// The day of a service over a period is changed in the order services too:
-/// a day after the period's last day was a server error (period constraint).
 #[tokio::test]
 async fn the_day_of_a_period_item_cannot_pass_its_last_day() {
     let Some(case) = case().await else {
@@ -1979,9 +1899,6 @@ async fn the_day_of_a_period_item_cannot_pass_its_last_day() {
     assert_eq!(organisation["service_date_to"], days_ago(2));
 }
 
-/// A Kostenübernahme goes only through the basket, which cancels the supplier
-/// invoice it filed: cancelled in the order services, that invoice stayed
-/// active and came back as a cost to re-bill.
 #[tokio::test]
 async fn a_basket_kostenuebernahme_is_cancelled_only_in_the_basket() {
     let Some(case) = case().await else {
@@ -2028,12 +1945,6 @@ async fn a_basket_kostenuebernahme_is_cancelled_only_in_the_basket() {
     assert!(!has_item(&case.basket(&case.billing).await, outlay));
 }
 
-/// Nor is its supplier invoice cancelled apart from it in the order's
-/// incoming invoices (QA 2026-12-08, T3-03). Cancelled there in one click,
-/// a billed outlay kept charging the patient a pass-through cost GMED no
-/// longer booked, and an open one stayed billable with no supplier invoice.
-/// Open, the outlay is removed in the basket; on a patient invoice, draft or
-/// released, that invoice is undone first.
 #[tokio::test]
 async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it() {
     let Some(case) = case().await else {
@@ -2075,7 +1986,6 @@ async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it(
             .unwrap()
     }
 
-    // Open: the basket removes both together.
     for body in [
         json!({ "status": "cancelled" }),
         json!({ "status": "cancelled", "clear_order_leistung": true }),
@@ -2090,8 +2000,6 @@ async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it(
         item(&basket, outlay)["external_invoice_id"],
         supplier.to_string()
     );
-    // Approved, the same: the basket removal still cancels an approved
-    // supplier invoice with its outlay (it refuses only a paid one).
     let (status, approved) =
         update_supplier(&case, supplier, json!({ "status": "approved" })).await;
     assert_eq!(status, StatusCode::OK, "{approved:?}");
@@ -2101,7 +2009,6 @@ async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it(
     assert_eq!(refused["error"], "basket_outlay_cancel_in_basket");
     assert_eq!(supplier_status(&case.ctx.pool, supplier).await, "approved");
 
-    // On a draft, then on the released invoice: refused with its own code.
     let (status, invoice) = call(
         &case.ctx.app,
         "POST",
@@ -2147,10 +2054,6 @@ async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it(
     assert_eq!(line_status, "invoiced");
 }
 
-/// QA 2026-12-08, T7-19 / T7-21: the order's posted Concierge receipts and a
-/// ready concierge service without a sale price are shown in the basket,
-/// read-only, outside its sums and its billing queue. The concierge still
-/// reads no basket.
 #[tokio::test]
 async fn concierge_receipts_and_unpriced_services_show_outside_the_basket_sums() {
     let Some(case) = case().await else {
@@ -2244,12 +2147,10 @@ async fn concierge_receipts_and_unpriced_services_show_outside_the_basket_sums()
     assert_eq!(waiting[0]["id"], unpriced.to_string(), "{waiting:?}");
     assert_eq!(waiting[0]["description"], "Transfer Hotel", "{waiting:?}");
     assert_eq!(waiting[0]["state"], "awaiting_price", "{waiting:?}");
-    // Neither joins the billing queue nor the sums.
     assert!(!has_item(&basket, receipt), "{basket:?}");
     assert!(!has_item(&basket, unpriced), "{basket:?}");
     assert_eq!(basket["sums"], before["sums"], "{basket:?}");
 
-    // On a patient invoice, the row names it.
     let number = format!("RE-T719-{}", &receipt.simple().to_string()[..8]);
     let patient_invoice: Uuid = sqlx::query_scalar(
         r#"INSERT INTO invoices (
@@ -2284,7 +2185,6 @@ async fn concierge_receipts_and_unpriced_services_show_outside_the_basket_sums()
     assert_eq!(row["invoice_status"], "sent", "{row:?}");
     assert_eq!(basket["sums"], before["sums"], "{basket:?}");
 
-    // The concierge reads no basket.
     let (status, _) = call(
         &case.ctx.app,
         "GET",
@@ -2296,9 +2196,6 @@ async fn concierge_receipts_and_unpriced_services_show_outside_the_basket_sums()
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// A new estimate version lists what the patient is billed for. Work recorded
-/// as «Erfasst, nicht berechnen» was listed too, while the order total leaves
-/// it out: that estimate could never be accepted.
 #[tokio::test]
 async fn a_new_estimate_leaves_out_work_recorded_as_not_billed() {
     let Some(case) = case().await else {
@@ -2346,10 +2243,6 @@ async fn a_new_estimate_leaves_out_work_recorded_as_not_billed() {
     assert_eq!(money(&quote["total_gross"]), order_total);
 }
 
-/// Owner 2026-12-03: basket items are delivered actuals, no part of an
-/// estimate. A new estimate asked for after the basket was used returns the
-/// accepted one; a version made for a new planned service lists the planned
-/// services only, and invoices bill the basket beside it.
 #[tokio::test]
 async fn an_estimate_version_leaves_out_basket_items() {
     let Some(case) = case().await else {
@@ -2426,7 +2319,6 @@ async fn an_estimate_version_leaves_out_basket_items() {
     planned.sort();
     assert_eq!(listed, planned, "{next:?}");
 
-    // The basket stays billable beside the new version.
     let (status, quote) = call(
         &case.ctx.app,
         "GET",
@@ -2441,10 +2333,6 @@ async fn an_estimate_version_leaves_out_basket_items() {
     assert!(offered.contains(&outlay.to_string()), "{quote:?}");
 }
 
-/// An order holding nothing but basket items keeps them on its estimate (its
-/// invoices are made from a quote). Once a planned service joins the order
-/// the next version drops the basket item; billed through the older version,
-/// it stays «on an invoice» and no invoice of the new version bills it again.
 #[tokio::test]
 async fn a_basket_item_billed_on_an_older_estimate_is_not_billed_again() {
     let Some(case) = case().await else {
@@ -2575,9 +2463,6 @@ impl Case {
     }
 }
 
-/// A report line Billing split (4 h to bill, 1 h open) is cancelled: the rest
-/// goes with it. Left behind it stayed billable without a report, beside the
-/// full hours of the report that replaces the cancelled one.
 #[tokio::test]
 async fn cancelling_a_split_report_line_cancels_its_open_rest() {
     let Some(case) = case().await else {
@@ -2602,7 +2487,6 @@ async fn cancelling_a_split_report_line_cancels_its_open_rest() {
     assert_eq!(rest_status, "cancelled");
     assert_eq!(rest_reason.as_deref(), Some("Bericht storniert"));
 
-    // The report that replaces the cancelled one is billed once.
     let (_, replacement) = case.reported_line(5.0, 2).await;
     gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&case.ctx.state)
         .await
@@ -2618,8 +2502,6 @@ async fn cancelling_a_split_report_line_cancels_its_open_rest() {
     assert_eq!(lines, vec![(replacement, dec("5"))]);
 }
 
-/// The rest of a split is on an invoice: the service is not cancelled over
-/// it. The rest is cancelled on its own first.
 #[tokio::test]
 async fn a_split_report_line_is_not_cancelled_over_its_billed_rest() {
     let Some(case) = case().await else {
@@ -2680,8 +2562,6 @@ async fn a_split_report_line_is_not_cancelled_over_its_billed_rest() {
     );
 }
 
-/// An item added by hand in the basket and its split rest are items of their
-/// own: removing one leaves the other.
 #[tokio::test]
 async fn removing_a_split_basket_item_leaves_its_rest() {
     let Some(case) = case().await else {
@@ -2710,9 +2590,6 @@ async fn removing_a_split_basket_item_leaves_its_rest() {
     assert_eq!(money(&item(&basket, rest)["quantity"]), dec("1"));
 }
 
-/// An interim from «Счета» bills part of an estimate line (1 of 4 h). The
-/// basket showed the whole line as «В счёте» and Billing's queue left the
-/// order out: the rest of 3 h is still to bill and is billed from the basket.
 #[tokio::test]
 async fn the_rest_of_an_estimate_line_billed_in_part_stays_open_in_the_basket() {
     let Some(case) = case().await else {
@@ -2768,7 +2645,6 @@ async fn the_rest_of_an_estimate_line_billed_in_part_stays_open_in_the_basket() 
     assert_eq!(rows[0]["open_items"], 1, "{queue:?}");
     assert_eq!(money(&rows[0]["total_gross"]), open_gross, "{queue:?}");
 
-    // More than the rest is refused, the rest is billed.
     let (status, refused) = call(
         &case.ctx.app,
         "POST",
@@ -2795,9 +2671,6 @@ async fn the_rest_of_an_estimate_line_billed_in_part_stays_open_in_the_basket() 
     assert_eq!(queue["items"].as_array().unwrap().len(), 0, "{queue:?}");
 }
 
-/// The supplier invoice form hands a GMED-paid invoice over to the basket
-/// («Кто оплатил: GMED»): the supplier, the invoice number and the invoice
-/// date typed there are kept on the supplier invoice the basket files.
 #[tokio::test]
 async fn a_kostenuebernahme_keeps_the_supplier_number_and_date_of_the_paid_invoice() {
     let Some(case) = case().await else {
@@ -2834,14 +2707,10 @@ async fn a_kostenuebernahme_keeps_the_supplier_number_and_date_of_the_paid_invoi
         Some(today() - chrono::Duration::days(9)),
         "the invoice date, not the payment day"
     );
-    // The basket item keeps the payment day.
     let basket = case.basket(&case.billing).await;
     assert_eq!(item(&basket, outlay_id)["service_date"], days_ago(1));
 }
 
-/// A completed order with delivered work no invoice bills is in Billing's
-/// queue, accepts late basket outlays/services and edits to unbilled items,
-/// and its basket bills it; only a cancelled order refuses basket writes.
 #[tokio::test]
 async fn a_completed_order_is_still_billed_from_its_basket() {
     let Some(case) = case().await else {
@@ -2867,8 +2736,6 @@ async fn a_completed_order_is_still_billed_from_its_basket() {
     let (_, queue) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
     assert_eq!(queue["items"].as_array().unwrap().len(), 1, "{queue:?}");
 
-    // Late facts (new items, quantity edits, removal of unbilled items) are
-    // allowed on completed orders so late clinic/lab invoices can be booked.
     let (status, late_body) = case
         .add(
             &case.billing,
@@ -2885,7 +2752,6 @@ async fn a_completed_order_is_still_billed_from_its_basket() {
     let (status, body) = case.delete(&case.billing, late_id).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
 
-    // How it is billed is still set.
     let (status, body) = case
         .patch(
             &case.billing,
@@ -2923,8 +2789,6 @@ async fn a_completed_order_is_still_billed_from_its_basket() {
     assert_eq!(queue["items"].as_array().unwrap().len(), 0, "{queue:?}");
 }
 
-/// An order whose basket is all it holds has no open estimate: Billing makes
-/// the estimate at the basket (it lists the basket items) and bills from it.
 #[tokio::test]
 async fn billing_makes_the_missing_estimate_of_a_basket_only_order_and_bills_it() {
     let Some(case) = case().await else {
@@ -2991,9 +2855,6 @@ async fn billing_makes_the_missing_estimate_of_a_basket_only_order_and_bills_it(
     assert_eq!(item(&basket, hours)["on_invoice"], true);
 }
 
-/// Work recorded as «Erfasst, nicht berechnen» is no money to come: the
-/// order budget leaves it out, and the order services and the patient
-/// statement name it «not billed» instead of «not invoiced yet».
 #[tokio::test]
 async fn work_recorded_as_not_billed_is_no_open_money() {
     let Some(case) = case().await else {
@@ -3055,11 +2916,6 @@ async fn work_recorded_as_not_billed_is_no_open_money() {
     assert_eq!(row["payment_state"], "not_billable", "{row:?}");
 }
 
-/// Adding delivered actuals in the order basket beside planned estimate services
-/// must NOT inflate `order_service_total_gross` / `orders.total_estimated`, and
-/// `GET /orders/{id}` marks basket rows with `basket_item = true` so the
-/// estimate view («Услуги и сметы») keeps planned lines separate from basket
-/// actuals.
 #[tokio::test]
 async fn basket_actuals_do_not_inflate_estimate_total_and_are_flagged_on_order() {
     let Some(case) = case().await else {
@@ -3125,9 +2981,6 @@ async fn basket_actuals_do_not_inflate_estimate_total_and_are_flagged_on_order()
     );
 }
 
-/// QA 2026-12-11: a released final invoice settles the plan, so the order
-/// sum counts the basket items it and the interims billed; its Storno brings
-/// the estimate rule back. The stored estimate follows both.
 #[tokio::test]
 async fn a_released_final_invoice_counts_the_billed_basket_in_the_order_sum() {
     let Some(case) = case().await else {
@@ -3186,7 +3039,6 @@ async fn a_released_final_invoice_counts_the_billed_basket_in_the_order_sum() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
     let invoice_id = invoice["id"].as_str().unwrap().to_string();
-    // A draft settles nothing yet.
     assert_eq!(total().await.0, planned_total);
     let status_path = format!("/api/v1/invoices/{invoice_id}/status");
     let (status, released) = call(
@@ -3223,9 +3075,6 @@ async fn a_released_final_invoice_counts_the_billed_basket_in_the_order_sum() {
     assert_eq!(total().await, (planned_total, planned_total));
 }
 
-/// QA 2026-12-11: the terms of a position take the discount and the tax
-/// profile only; a quantity is refused, and saving unchanged terms writes
-/// no audit row.
 #[tokio::test]
 async fn line_terms_refuse_a_quantity_and_skip_an_unchanged_save() {
     let Some(case) = case().await else {
@@ -3288,20 +3137,12 @@ async fn line_terms_refuse_a_quantity_and_skip_an_unchanged_save() {
     assert!(audits().await > before);
 }
 
-/// Task C: Staff close/complete an order even while delivered services are still
-/// unbilled, add a late lab `Kostenübernahme` outlay to that completed order,
-/// combine open services + outlays + concierge services across two orders onto
-/// ONE consolidated orderless patient invoice (`order_id = NULL`), verify PDF
-/// omits order numbers, verify double-billing prevention, order economics
-/// attribution, and status transitions on release and cancellation.
 #[tokio::test]
 async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice() {
     let Some(case) = case().await else {
         return;
     };
 
-    // Mark Order 1's planned service delivered (unbilled) and add a delivered
-    // service to Order 1, then operationally complete Order 1 WITHOUT billing.
     sqlx::query(
         "UPDATE order_leistungen SET status = 'delivered', delivered_at = now() WHERE id = $1",
     )
@@ -3340,15 +3181,12 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     .await
     .unwrap();
 
-    // Order 1 is completed while its delivered services are still unbilled
-    // (the completion gate itself is covered in `process_gates_api`).
     sqlx::query("UPDATE orders SET status = 'completed', phase = 'followup' WHERE id = $1")
         .bind(case.order_id)
         .execute(&case.ctx.pool)
         .await
         .unwrap();
 
-    // Pipeline closure stage must show `done` on completed orders even with open billing.
     let (status, pipeline) = call(
         &case.ctx.app,
         "GET",
@@ -3366,7 +3204,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         .unwrap();
     assert_eq!(closure_stage["state"], "done", "{pipeline:?}");
 
-    // Add a late lab `Kostenübernahme` outlay to the already-completed Order 1.
     let late_outlay = case
         .add_ok(
             &case.billing,
@@ -3381,8 +3218,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         )
         .await;
 
-    // Seed a second order for the same patient with a delivered basket service
-    // and a ready concierge service.
     let order2_number = format!("AUF-C2-{}", Uuid::new_v4().simple());
     let order2_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (patient_id, order_number, status, phase, currency, created_by)
@@ -3434,8 +3269,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         .await
         .unwrap();
 
-    // Patient billing workspace must show ALL open unbilled services & outlays
-    // across both orders (including completed Order 1).
     let ws_path = format!("/api/v1/patients/{}/billing-workspace", case.patient_id);
     let (status, ws) = call(&case.ctx.app, "GET", &ws_path, &case.billing, None).await;
     assert_eq!(status, StatusCode::OK, "{ws:?}");
@@ -3452,8 +3285,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert_eq!(money(&find_open(late_outlay)["open_gross"]), dec("340.50"));
     assert_eq!(find_open(order2_service)["order_number"], order2_number);
 
-    // Bill services & late outlay from Order 1 + service & concierge from Order 2
-    // onto ONE orderless patient invoice (`order_id: null`, `quote_id: null`).
     let billing_path = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
     let (status, created) = call(
         &case.ctx.app,
@@ -3488,9 +3319,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert_eq!(lines[2]["source_order_id"], order2_id.to_string());
     assert_eq!(lines[3]["source"], "concierge_service");
 
-    // The order's patient invoices tab lists the invoice for each order it
-    // bills lines of, when asked to (QA 2026-12-08, T2-03); another order of
-    // the same patient it bills nothing of does not list it.
     let order3_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO orders (patient_id, order_number, status, phase, currency, created_by)
            VALUES ($1, $2, 'active', 'execution', 'EUR', $3)
@@ -3523,7 +3351,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         );
     }
 
-    // Double-billing prevention: attempting to bill late_outlay again is rejected.
     let (status, conflict) = call(
         &case.ctx.app,
         "POST",
@@ -3543,7 +3370,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert_eq!(status, StatusCode::CONFLICT, "{conflict:?}");
     assert_eq!(conflict["error"], "final_order_service_not_billable");
 
-    // Workspace no longer offers the reserved services.
     let (_, ws_after) = call(&case.ctx.app, "GET", &ws_path, &case.billing, None).await;
     let remaining_ids: Vec<&str> = ws_after["open_services"]
         .as_array()
@@ -3555,7 +3381,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert!(!remaining_ids.contains(&late_outlay.to_string().as_str()));
     assert!(!remaining_ids.contains(&order2_service.to_string().as_str()));
 
-    // Release the orderless invoice: all billed order services become `invoiced`.
     let (status, released) = call(
         &case.ctx.app,
         "POST",
@@ -3574,8 +3399,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         assert_eq!(st, "invoiced", "service {svc_id} should be invoiced");
     }
 
-    // Order economics: each order gets the lines billed for it — services,
-    // outlay and concierge service — and the two orders make up the invoice.
     let invoice_total = money(&created["total_gross"]);
     let billed_for = |order: Uuid| -> Decimal {
         lines
@@ -3639,7 +3462,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     }
     assert_eq!(recognized, invoice_total);
     assert_eq!(outstanding, invoice_total);
-    // The concierge service of order 2 is counted there through its line.
     let (_, econ2) = call(
         &case.ctx.app,
         "GET",
@@ -3661,7 +3483,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         "{concierge_sale:?}"
     );
 
-    // PDF must render and omit any order number (`order_id IS NULL`).
     let pdf_req = Request::builder()
         .method("GET")
         .uri(format!("/api/v1/invoices/{invoice_id}/pdf"))
@@ -3686,8 +3507,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         "orderless invoice PDF must omit Order 2 number {order2_number}"
     );
 
-    // Cancelling the released orderless invoice reverts services back to `delivered`
-    // and returns them to `open_services`.
     let (status, cancelled) = call(
         &case.ctx.app,
         "POST",
@@ -3719,7 +3538,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert!(reopened_ids.contains(&late_outlay.to_string().as_str()));
     assert!(reopened_ids.contains(&order2_service.to_string().as_str()));
 
-    // The cancelled invoice counts for neither order any more.
     for oid in [case.order_id, order2_id] {
         let (_, econ) = call(
             &case.ctx.app,
@@ -3736,8 +3554,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         );
     }
 
-    // Billed together again and paid in part: the payment goes to the two
-    // orders by what each is billed, and their figures add up to the invoice.
     let (status, again) = call(
         &case.ctx.app,
         "POST",
@@ -3856,7 +3672,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     .await
     .unwrap();
 
-    // Unknown provider is rejected with 422.
     let (status, bad) = call(
         &case.ctx.app,
         "POST",
@@ -3873,7 +3688,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}");
 
-    // Valid system provider links both order_leistungen and external_invoices.
     let (status, created) = call(
         &case.ctx.app,
         "POST",
@@ -3910,7 +3724,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     assert_eq!(basket_item["provider_id"], json!(pharmacy_id));
     assert_eq!(basket_item["provider_name"], "Wittelsbacher-Apotheke");
 
-    // An archived provider takes no new outlay (QA 2026-12-08, T3-17).
     let archived_provider_id: Uuid = sqlx::query_scalar(
         "INSERT INTO providers (name, provider_type, is_active, archived_at) VALUES ('Alte Apotheke', 'non_medical', false, now()) RETURNING id",
     )
@@ -3927,7 +3740,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
 
-    // Switching the linked provider on an open outlay updates both records.
     let (status, updated) = call(
         &case.ctx.app,
         "PATCH",
@@ -3945,8 +3757,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
             .unwrap();
     assert_eq!(ext_provider_after, Some(other_provider_id));
     assert_eq!(ext_supplier_after.as_deref(), Some("Sonnen-Apotheke"));
-    // The switch is in the audit trail (QA 2026-12-08, T3-07: the update
-    // event named no provider).
     let switches: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM audit_log
            WHERE action = 'update_order_basket_item' AND entity_id = $1
@@ -3961,7 +3771,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     .unwrap();
     assert_eq!(switches, 1);
 
-    // Explicit null unlinks the provider while keeping the outlay intact.
     let (status, unlinked) = call(
         &case.ctx.app,
         "PATCH",
@@ -3971,9 +3780,6 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{unlinked:?}");
-    // The supplier invoice no longer names the unlinked provider: it names
-    // the paid invoice as described, like an outlay added without a provider
-    // (QA 2026-12-08, T3-02: it kept «Sonnen-Apotheke»).
     let (ext_provider_unlinked, ext_supplier_unlinked): (Option<Uuid>, Option<String>) =
         sqlx::query_as("SELECT provider_id, supplier_name FROM external_invoices WHERE id = $1")
             .bind(external_invoice_id)
@@ -4026,11 +3832,6 @@ async fn outlay_dates(
     .unwrap()
 }
 
-/// A Kostenübernahme added without its payment day stays undated (QA
-/// 2026-12-08, T3-10: it became today in the row, on the invoice line and
-/// on its supplier invoice), also through an edit, a draft, the release and
-/// the print. A payment day given later moves the supplier invoice date it
-/// stood in for, not one of the invoice's own (T3-06).
 #[tokio::test]
 async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_invoice_date() {
     let Some(case) = case().await else {
@@ -4056,15 +3857,12 @@ async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_in
     );
     assert_eq!(outlay_dates(&case, outlay).await, (None, None));
 
-    // An edit of the note keeps it undated.
     let (status, body) = case
         .patch(&case.manager, outlay, json!({ "invoice_note": "Rezept 9" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(outlay_dates(&case, outlay).await, (None, None));
 
-    // The payment day given later is the supplier invoice's date too, and
-    // moves it again while it stood in for it; a blank one clears both.
     let day = |text: String| chrono::NaiveDate::parse_from_str(&text, "%Y-%m-%d").unwrap();
     let (status, body) = case
         .patch(
@@ -4095,7 +3893,6 @@ async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_in
         .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(outlay_dates(&case, outlay).await, (None, None));
-    // A date of the supplier invoice's own stays.
     sqlx::query("UPDATE external_invoices SET invoice_date = $2 WHERE order_leistung_id = $1")
         .bind(outlay)
         .bind(day(days_ago(9)))
@@ -4119,7 +3916,6 @@ async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_in
         .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
 
-    // Billed, released and printed undated.
     let (status, invoice) = call(
         &case.ctx.app,
         "POST",
@@ -4163,9 +3959,6 @@ async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_in
     assert!(text.contains("Kostenübernahme"), "{text}");
 }
 
-/// The basket's sums are what is still to bill: an item a draft invoice
-/// bills leaves them (QA 2026-12-08, T3-15: the footer counted it while
-/// Billing's queue did not).
 #[tokio::test]
 async fn an_item_on_a_draft_invoice_leaves_the_basket_sums() {
     let Some(case) = case().await else {
@@ -4191,8 +3984,6 @@ async fn an_item_on_a_draft_invoice_leaves_the_basket_sums() {
         )
         .await;
     let before = case.basket(&case.billing).await;
-    // The day the order was created, for the warning about a day long before
-    // it (QA 2026-12-08, T3-11).
     let created_on: chrono::NaiveDate = sqlx::query_scalar(
         "SELECT (created_at AT TIME ZONE 'Europe/Berlin')::date FROM orders WHERE id = $1",
     )
@@ -4257,9 +4048,6 @@ async fn outlay_documents(case: &Case, line: Uuid) -> (Option<Uuid>, Option<Uuid
     .unwrap()
 }
 
-/// The original invoice of a Kostenübernahme can be added or replaced after
-/// the outlay was recorded (QA 2026-12-08, T3-09: the edit dialog had no
-/// receipt field): it is the line's and its supplier invoice's document.
 #[tokio::test]
 async fn a_receipt_added_later_is_the_outlays_and_its_supplier_invoices_document() {
     let Some(case) = case().await else {
@@ -4289,7 +4077,6 @@ async fn a_receipt_added_later_is_the_outlays_and_its_supplier_invoices_document
     );
     let basket = case.basket(&case.manager).await;
     assert_eq!(item(&basket, outlay)["document_id"], receipt.to_string());
-    // A better scan replaces it on both.
     let better = case.seed_document("Rezept 10 (Scan)").await;
     let (status, body) = case
         .patch(&case.manager, outlay, json!({ "document_id": better }))
@@ -4300,7 +4087,6 @@ async fn a_receipt_added_later_is_the_outlays_and_its_supplier_invoices_document
         (Some(better), Some(better))
     );
 
-    // A service carries no receipt.
     let hours = case
         .add_ok(
             &case.manager,
@@ -4315,9 +4101,6 @@ async fn a_receipt_added_later_is_the_outlays_and_its_supplier_invoices_document
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 }
 
-/// Owner 2026-12-12: interpreter hours of the estimate take a discount on the
-/// invoice. It may only be raised (the patient never pays more than signed)
-/// and only on an invoice that bills the whole estimate line at once.
 #[tokio::test]
 async fn an_estimate_line_is_billed_with_a_raised_discount_only_as_a_whole() {
     let Some(case) = case().await else {
@@ -4332,7 +4115,6 @@ async fn an_estimate_line_is_billed_with_a_raised_discount_only_as_a_whole() {
     .execute(&case.ctx.pool)
     .await
     .unwrap();
-    // 4 h × 95 € = 380 € net.
     assert_eq!(
         money(&item(&case.basket(&case.billing).await, case.planned_id)["net"]),
         dec("380")
@@ -4349,7 +4131,6 @@ async fn an_estimate_line_is_billed_with_a_raised_discount_only_as_a_whole() {
     };
     let path = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
 
-    // A part of the line with a raised discount is refused.
     let (status, refused) = call(
         &case.ctx.app,
         "POST",
@@ -4361,7 +4142,6 @@ async fn an_estimate_line_is_billed_with_a_raised_discount_only_as_a_whole() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
     assert_eq!(refused["error"], "estimate_discount_whole_line");
 
-    // The whole line with 10 % bills 90 % of the estimate line.
     let (status, created) = call(
         &case.ctx.app,
         "POST",

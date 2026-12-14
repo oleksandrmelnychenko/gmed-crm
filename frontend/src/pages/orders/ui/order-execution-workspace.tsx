@@ -125,8 +125,6 @@ export function OrderExecutionWorkspace({
   const nonMedicalOpen = (flow.non_medical_open ?? 0) + (flow.concierge_open ?? 0);
   const interpreterReports = interpreterReportsTile(flow);
   const nonMedicalCompleted = flow.non_medical_completed + flow.concierge_completed;
-  // The server leaves the medical visit counts out for roles without medical
-  // access (billing): no «null» in the tile (QA T2-17).
   const medicalCountsHidden = flow.medical_completed == null;
   const hasActiveDeviation =
     flow.issue_status === "monitoring" || executionForm.issueStatus === "monitoring";
@@ -141,7 +139,6 @@ export function OrderExecutionWorkspace({
 
   return (
     <div data-testid="order-execution-workspace" className="space-y-3">
-      {/* Phase-entry guide when the order has not entered execution yet (explains the lock) */}
       {!executionReadinessApplicable ? (
         <section
           data-testid="order-execution-locked-guide"
@@ -233,7 +230,6 @@ export function OrderExecutionWorkspace({
         </section>
       ) : null}
 
-      {/* Header & live counters */}
       <section className="rounded-xl border border-border/70 bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -310,7 +306,6 @@ export function OrderExecutionWorkspace({
           </div>
         </div>
 
-        {/* Live execution counters tied to real appointments, services & checklist */}
         <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
             <dt className="text-[11px] font-medium text-muted-foreground">
@@ -533,7 +528,6 @@ export function OrderExecutionWorkspace({
         ) : null}
       </section>
 
-      {/* PRIMARY LIVE VISITS BOARD */}
       {detailPatientId ? (
         <OrderAfterVisits
           key={orderDetail.id}
@@ -561,7 +555,6 @@ export function OrderExecutionWorkspace({
         </section>
       )}
 
-      {/* Concierge services & Work Center tasks block */}
       {detailPatientId ? (
         <section className="rounded-xl border border-border/70 bg-card p-4">
           <OrderConciergeServicesList

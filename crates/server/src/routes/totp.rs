@@ -1,6 +1,3 @@
-//! Authenticator-app second factor. Enrolment is self-service under `/me`,
-//! the login challenge is public, and CEO can reset a lost device.
-
 use std::net::SocketAddr;
 
 use axum::{
@@ -49,7 +46,6 @@ struct ChallengeRequest {
     code: String,
 }
 
-/// Roles that must carry a second factor, from `system_settings`.
 pub async fn required_roles(state: &AppState) -> Vec<String> {
     sqlx::query_scalar::<_, Value>(
         "SELECT value FROM system_settings WHERE key = 'mfa_totp_required_roles'",
@@ -71,9 +67,6 @@ pub async fn has_confirmed_totp(state: &AppState, user_id: Uuid) -> Result<bool,
     .await
 }
 
-/// Opens a challenge after the password matched; the caller answers it on
-/// `/auth/totp`. Invalidates any older unconsumed challenges for the same user
-/// and binds the challenge to the account's current password epoch and role.
 pub async fn open_challenge(
     state: &AppState,
     user_id: Uuid,
@@ -157,23 +150,15 @@ where
     Ok(Some((secret.to_vec(), last_used, confirmed_at)))
 }
 
-/// One authenticator-code attempt, counted per account before the code is
-/// checked, so parallel guesses cannot outrun the limit.
 enum CodeAttempt {
-    /// The code may be checked; `count` attempts since the last matching code.
     Allowed { count: i32, lock_level: i32 },
-    /// Too many wrong codes: the account is locked (`users.locked_until`).
     Locked,
 }
 
-/// Whether the `count`-th wrong code in a row locks the account
-/// (`max_failed_login_attempts`, the limit of the password step).
 fn code_attempts_exhausted(count: i32, max_attempts: i32) -> bool {
     count >= max_attempts.max(1)
 }
 
-/// Minutes the account stays locked after wrong codes: the configured lockout,
-/// doubled with every further lock until a sign-in completes (at most a day).
 fn code_lock_minutes(lockout_minutes: i64, previous_lock_level: i32) -> i64 {
     login_throttle::lock_minutes(lockout_minutes, previous_lock_level.saturating_add(1))
 }
@@ -201,8 +186,6 @@ async fn lock_account_after_codes(
     Ok(until)
 }
 
-/// Counts the attempt for the account and refuses it while the account is
-/// locked or the limit is already used up.
 async fn begin_code_attempt(
     state: &AppState,
     user_id: Uuid,
@@ -229,8 +212,6 @@ async fn begin_code_attempt(
     Ok(CodeAttempt::Allowed { count, lock_level })
 }
 
-/// A wrong code: shown in the account's failed sign-ins and, at the limit,
-/// locking the account. Returns the end of a lock this mismatch started.
 async fn record_code_mismatch(
     state: &AppState,
     user_id: Uuid,
@@ -288,10 +269,6 @@ async fn start_enrolment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    // A patient sets up the own second factor like staff do (owner decision
-    // 2026-10-19: password change and 2FA stay for patients). A login that
-    // reaches only a request (lead cabinet) keeps profile and language: its
-    // account page offers no second factor (owner decision 2026-10-05).
     if auth.role == Role::Patient {
         match super::lead_portal_intake::is_lead_only_login(&state.db, auth.user_id).await {
             Ok(false) => {}
@@ -305,8 +282,6 @@ async fn start_enrolment(
             }
         }
     }
-    // A confirmed factor is replaced only after a code from the old device
-    // (disable first); an unconfirmed attempt can simply start over.
     match has_confirmed_totp(&state, auth.user_id).await {
         Ok(true) => {
             return err(
@@ -395,8 +370,6 @@ async fn confirm_enrolment(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CodeRequest>,
 ) -> axum::response::Response {
-    // Throttle confirmation attempts per account so a hijacked session cannot
-    // brute-force a pending enrolment secret.
     let (max_attempts, lockout_minutes) = super::auth::login_lockout_settings(&state).await;
     let (count, lock_level) =
         match begin_code_attempt(&state, auth.user_id, max_attempts, lockout_minutes).await {
@@ -482,7 +455,6 @@ async fn confirm_enrolment(
             "Two-factor authentication is already active",
         );
     }
-    // Reset failed-code counters and end older sessions atomically.
     if let Err(e) = sqlx::query(
         "UPDATE users
          SET failed_login_attempts = 0, locked_until = NULL,
@@ -556,9 +528,6 @@ async fn disable_totp(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CodeRequest>,
 ) -> axum::response::Response {
-    // Mandatory roles cannot self-disable their second factor (AUTH-02); only
-    // an administrator reset (which revokes all sessions and forces re-enrolment)
-    // may clear a lost device.
     let role_str = auth.role.as_str();
     let required =
         crate::auth::mfa_policy::role_requires_totp(role_str, &required_roles(&state).await);
@@ -569,8 +538,6 @@ async fn disable_totp(
         );
     }
 
-    // Wrong codes count per account, like at sign-in: a stolen session must
-    // not guess its way to removing the second factor.
     let (max_attempts, lockout_minutes) = super::auth::login_lockout_settings(&state).await;
     let (count, lock_level) =
         match begin_code_attempt(&state, auth.user_id, max_attempts, lockout_minutes).await {
@@ -678,9 +645,6 @@ async fn disable_totp(
     with_no_store(Json(json!({ "enrolled": false })).into_response())
 }
 
-/// Lost device: a user administrator removes the factor so the person can
-/// enrol again (a CEO account only by the CEO). Every session of that user
-/// ends, since the account is briefly password-only.
 async fn reset_user_totp(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -714,7 +678,6 @@ async fn reset_user_totp(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
         }
     }
-    // The wrong-code counts belonged to the removed factor.
     if let Err(e) =
         sqlx::query("UPDATE users SET totp_failed_attempts = 0, totp_lock_level = 0 WHERE id = $1")
             .bind(user_id)
@@ -776,7 +739,6 @@ async fn complete_totp_login(
         return err(StatusCode::FORBIDDEN, "Access denied from this IP address");
     }
 
-    // Count the attempt first, so a wrong code is never free.
     let challenge = sqlx::query(
         r#"UPDATE totp_login_challenges
            SET attempts = attempts + 1
@@ -816,9 +778,6 @@ async fn complete_totp_login(
         return err(StatusCode::UNAUTHORIZED, "Sign in again");
     }
 
-    // Wrong codes count per account and address across challenges, with the
-    // limits of the password step: a new challenge (the password is known)
-    // buys no fresh guesses.
     let (max_attempts, lockout_minutes) = super::auth::login_lockout_settings(&state).await;
     let email = match sqlx::query_scalar::<_, String>("SELECT email FROM users WHERE id = $1")
         .bind(user_id)
@@ -875,9 +834,6 @@ async fn complete_totp_login(
         }
     };
 
-    // Lock the challenge, the user's TOTP row, and the user row inside a single
-    // transaction so concurrent requests cannot replay the same 6-digit TOTP
-    // code or double-consume a challenge (AUTH-03 / AUTH-04).
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(e) => {
@@ -993,7 +949,6 @@ async fn complete_totp_login(
         .try_get::<Option<chrono::DateTime<Utc>>, _>("password_changed_at")
         .unwrap_or_default();
 
-    // Reject if password or role changed after the password-step challenge opened.
     if expected_password_changed_at.is_some() && expected_password_changed_at != password_changed_at
     {
         return err(StatusCode::UNAUTHORIZED, "Sign in again");
@@ -1041,7 +996,6 @@ async fn complete_totp_login(
             "An internal error occurred",
         );
     }
-    // Password and code both proved: clear account failure counters atomically.
     if let Err(e) = sqlx::query(
         "UPDATE users
          SET failed_login_attempts = 0, locked_until = NULL,
@@ -1055,12 +1009,7 @@ async fn complete_totp_login(
         tracing::warn!(error = %e, "reset sign-in failure counts");
     }
 
-    // The authenticator code does not replace the per-user admin approval:
-    // an account flagged `mfa_required` still waits for an administrator after
-    // the code (TOM "Zusätzlich weiterhin Anmeldefreigabe durch Administrator
-    // je Benutzer"; owner decision 2026-09-28, Q12).
     if user.try_get::<bool, _>("mfa_required").unwrap_or(false) {
-        // Only this client gets the secret that redeems the approved login.
         let (poll_secret, poll_secret_hash) = tokens::generate_pending_poll_secret();
         let pending_id = match sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO pending_logins (user_id, ip_address, user_agent, device_info, poll_secret_hash)
@@ -1210,7 +1159,6 @@ mod tests {
         assert!(!code_attempts_exhausted(4, 5));
         assert!(code_attempts_exhausted(5, 5));
         assert!(code_attempts_exhausted(6, 5));
-        // A limit of zero or less still allows one attempt.
         assert!(!code_attempts_exhausted(0, 0));
         assert!(code_attempts_exhausted(1, 0));
     }

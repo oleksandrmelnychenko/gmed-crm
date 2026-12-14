@@ -220,7 +220,6 @@ describe("appointment detail refresh ordering", () => {
     return groups.filter((group) => state.detailResourceKeys[group] !== key);
   }
 
-  /** Appointment 1 opened: pending report, one checklist item, key `appointment-1:0`. */
   function openedAppointment() {
     let state = begin(createAppointmentDetailState());
     state = loadDetail(state, "appointment-1:0", appointment("appointment-1"));
@@ -234,9 +233,6 @@ describe("appointment detail refresh ordering", () => {
 
   it("keeps resources for the refreshed key that settle before the detail itself", () => {
     const refreshedKey = "appointment-1:1";
-    // Approving the report (or adding a checklist item) bumps the detail
-    // version; the resource groups for the new key are requested while the
-    // previous detail is still on screen, in parallel with the detail GET.
     let state = begin(openedAppointment());
     state = request(state, refreshedKey);
     state = settle(
@@ -255,8 +251,6 @@ describe("appointment detail refresh ordering", () => {
     expect(state.detailLoading).toBe(false);
     expect(state.detailReport?.approval_status).toBe("approved");
     expect(state.detailChecklist.map((item) => item.id)).toEqual(["item-1", "item-2"]);
-    // Both groups count as loaded for the new key and are not requested
-    // again, so the rows kept here are what the page shows.
     expect(missingFor(state, refreshedKey)).toEqual([]);
     expect(settledFor(state, refreshedKey)).toBe(true);
   });

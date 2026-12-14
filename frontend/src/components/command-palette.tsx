@@ -22,17 +22,12 @@ import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { canAccessStaffRoute, listStaffNavItems } from "@/lib/staff-route-access";
 import { cn } from "@/lib/utils";
 
-/** Fired by the top bar's search button; the palette opens on it. */
 export const OPEN_COMMAND_PALETTE_EVENT = "gmed:open-command-palette";
 
 export function openCommandPalette() {
   window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
 }
 
-/**
- * Which record lists the palette searches for this user: those whose list
- * page the role may open (the server answers 403 for the others).
- */
 export function commandPaletteSearchKinds(
   user: { role?: string | null; capabilities?: readonly string[] | null } | null | undefined,
 ): { patients: boolean; leads: boolean; orders: boolean } {
@@ -109,7 +104,6 @@ export function CommandPalette() {
   }, []);
 
   // Global hotkey: Ctrl/Cmd+K toggles the palette; the top bar's search
-  // button opens it too (QA 2026-11-12, B S3-5: the shortcut alone hid it).
   useEffect(() => {
     if (!isStaff) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -127,14 +121,12 @@ export function CommandPalette() {
     };
   }, [isStaff]);
 
-  // Only the kinds the role may list: the others answered 403 (QA 2026-11-12, B S3-5).
   const searchKinds = useMemo(() => commandPaletteSearchKinds(user), [user]);
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
 
-  // Server search across patients / leads / orders (role failures are silent).
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
@@ -225,7 +217,6 @@ export function CommandPalette() {
     }
     return result;
   }, [hits, navItems, query, tr]);
-
 
   const clampedActiveIndex = Math.min(activeIndex, Math.max(0, items.length - 1));
 

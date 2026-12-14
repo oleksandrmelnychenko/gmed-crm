@@ -1,11 +1,5 @@
 import { useCallback, useRef, useState } from "react";
 
-/**
- * Ref-backed single-flight guard for async UI actions (form submits, deletes,
- * status transitions). Unlike `useState(busy)` alone, the synchronous ref
- * blocks rapid double-clicks / double-Enter activations that fire before React
- * commits the disabled button state.
- */
 export function useActionLock() {
   const lockedRef = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -27,11 +21,6 @@ export function useActionLock() {
   return { busy, run, isLocked };
 }
 
-/**
- * Per-key single-flight guard for lists/tables where row actions (delete draft,
- * approve, release) should lock independently per entity ID without blocking
- * unrelated rows.
- */
 export function useKeyedActionLock<K extends string = string>() {
   const activeRef = useRef<Set<K>>(new Set());
   const [activeKeys, setActiveKeys] = useState<ReadonlySet<K>>(() => new Set());

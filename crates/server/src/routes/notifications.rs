@@ -120,14 +120,8 @@ pub fn router() -> Router<AppState> {
         .route("/admin/notifications/{id}/test", post(test_channel))
 }
 
-/// What the API shows instead of a stored secret (screens QA 2026-11-12,
-/// E F3: the SMTP password came back in clear in the table and the detail).
-/// Sent back unchanged on an update, it keeps the stored secret.
 const SECRET_MASK: &str = "********";
 
-/// Config keys whose value is a credential: passwords, tokens, API keys,
-/// authorization headers. Matched on the lowercase name, also nested
-/// (`headers.Authorization`).
 fn is_secret_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     [
@@ -148,18 +142,10 @@ fn is_secret_key(key: &str) -> bool {
     .any(|needle| key.contains(needle))
 }
 
-/// Keys holding HTTP headers (`headers`, `http_headers`, `extra_header` …):
-/// every header value is masked, whatever the header's name, since custom
-/// headers (`X-Api-Token`, `X-Webhook-Key` …) carry credentials just as often
-/// as `Authorization` (security review 2026-11-13, final-D S3-2).
 fn is_header_key(key: &str) -> bool {
     key.to_ascii_lowercase().contains("header")
 }
 
-/// An `http(s)://` (or any `scheme://`) address that may carry a credential:
-/// user info, a path (Slack and Teams hooks put the secret there) or a query
-/// (`?token=`). Shown as `scheme://host/********`; a bare `scheme://host/`
-/// stays as it is.
 fn masked_url(text: &str) -> Option<String> {
     let trimmed = text.trim();
     let (scheme, rest) = trimmed.split_once("://")?;
@@ -180,12 +166,6 @@ fn masked_url(text: &str) -> Option<String> {
     Some(format!("{scheme}://{host}/{SECRET_MASK}"))
 }
 
-/// The config as the API returns it: every non-empty secret replaced by
-/// [`SECRET_MASK`] — values of secret-like keys at any depth, every header
-/// value (object form `{"Authorization": …}` and list form
-/// `[{"name": "Authorization", "value": …}]`), and the credential part of
-/// every URL (final-D S3-2: the hook URL and list-form headers came back in
-/// clear).
 pub(crate) fn masked_config(config: &serde_json::Value) -> serde_json::Value {
     masked_value(config, false)
 }
@@ -198,12 +178,9 @@ fn mask_scalar(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// `in_headers`: the value sits under a header key, so every value in it is
-/// a header value.
 fn masked_value(value: &serde_json::Value, in_headers: bool) -> serde_json::Value {
     match value {
         serde_json::Value::Object(map) => {
-            // A header entry of the list form: `{name|key|header, value}`.
             let entry_name = ["name", "key", "header"]
                 .iter()
                 .find_map(|field| map.get(*field).and_then(serde_json::Value::as_str));
@@ -218,7 +195,6 @@ fn masked_value(value: &serde_json::Value, in_headers: bool) -> serde_json::Valu
                             && matches!(key.as_str(), "name" | "key" | "header")
                             && item.is_string()
                         {
-                            // The header's name stays readable.
                             item.clone()
                         } else if is_secret_key(key)
                             || (in_headers && !item.is_object() && !item.is_array())
@@ -237,7 +213,6 @@ fn masked_value(value: &serde_json::Value, in_headers: bool) -> serde_json::Valu
                 .iter()
                 .map(|item| {
                     if in_headers && !item.is_object() && !item.is_array() {
-                        // `["Authorization: Bearer …"]`
                         mask_scalar(item)
                     } else {
                         masked_value(item, in_headers)
@@ -253,8 +228,6 @@ fn masked_value(value: &serde_json::Value, in_headers: bool) -> serde_json::Valu
     }
 }
 
-/// A header name of the list form that carries a credential outside a
-/// header key: a secret-like name or any custom `X-…` header.
 fn is_secret_header_name(name: &str) -> bool {
     is_secret_key(name) || name.trim().to_ascii_lowercase().starts_with("x-")
 }
@@ -267,12 +240,6 @@ fn is_empty_value(value: &serde_json::Value) -> bool {
     }
 }
 
-/// An edited config: every value sent back exactly as the API showed it
-/// masked keeps the stored value at that place; a new value replaces it. A
-/// masked value that cannot be matched to a stored one (copied from another
-/// channel, moved, or nothing stored) is dropped — it is no secret of its own.
-/// Symmetric with [`masked_config`] by construction: the stored config is
-/// masked the same way and compared place by place.
 fn merge_masked_secrets(
     incoming: serde_json::Value,
     stored: Option<&serde_json::Value>,
@@ -281,7 +248,6 @@ fn merge_masked_secrets(
     merge_at(incoming, stored, shown.as_ref()).unwrap_or(serde_json::Value::Null)
 }
 
-/// `None`: drop this value.
 fn merge_at(
     incoming: serde_json::Value,
     stored: Option<&serde_json::Value>,
@@ -388,8 +354,6 @@ struct UpsertChannel {
     is_active: Option<bool>,
 }
 
-/// Known type, a name, an object as config — a refusal the page can
-/// translate instead of the database's 500.
 fn validate_channel(body: &UpsertChannel) -> Result<(), axum::response::Response> {
     if !matches!(body.channel_type.as_str(), "smtp" | "webhook") {
         return Err(coded_err(
@@ -442,7 +406,6 @@ async fn create_channel(
         return response;
     }
     body.name = body.name.trim().to_string();
-    // A mask copied from another channel is no secret of its own.
     body.config = merge_masked_secrets(body.config, None);
     let channel_id = Uuid::new_v4();
     let is_active = body.is_active.unwrap_or(true);
@@ -484,7 +447,6 @@ async fn create_channel(
         tracing::error!(error = %e, "create channel");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
-    // Type, name and state only: the config may hold credentials.
     if let Err(e) = audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(
@@ -796,9 +758,6 @@ async fn delete_channel(
     Json(serde_json::json!({"ok": true})).into_response()
 }
 
-/// Checks that the channel exists. GMED does not deliver through these
-/// channels yet, so nothing is sent and nothing is connected: the answer
-/// says so (`dry_run`, `sent: false`) instead of a bare "OK" (E F3).
 async fn test_channel(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -873,14 +832,11 @@ mod tests {
                 "password": SECRET_MASK,
                 "user": "qa",
                 "empty_token": "",
-                // Every header value: custom headers carry keys too.
                 "headers": { "Authorization": SECRET_MASK, "X-Trace": SECRET_MASK },
             })
         );
     }
 
-    /// final-D S3-2: the hook URL with its secret path, list-form headers and
-    /// secrets deep in nested objects came back in clear.
     #[test]
     fn urls_header_lists_and_deep_secrets_are_masked() {
         let stored = json!({
@@ -942,7 +898,6 @@ mod tests {
                 "headers": { "Authorization": "Bearer abc" },
             })
         );
-        // A new value replaces the secret; a mask without a stored value is dropped.
         assert_eq!(
             merge_masked_secrets(json!({ "password": "new" }), Some(&stored)),
             json!({ "password": "new" })
@@ -960,11 +915,9 @@ mod tests {
             "headers": [{ "name": "Authorization", "value": "Bearer qa-d-not-real" }],
             "auth": { "user": "qa", "pass": "pw" },
         });
-        // The page sends back what it was shown: everything stays stored.
         let shown = masked_config(&stored);
         assert_eq!(merge_masked_secrets(shown.clone(), Some(&stored)), stored);
 
-        // A new URL and a new header value replace the stored ones.
         let mut edited = shown.clone();
         edited["url"] = json!("https://hooks.slack.invalid/services/NEW");
         edited["headers"][0]["value"] = json!("Bearer new");
@@ -973,10 +926,8 @@ mod tests {
         assert_eq!(merged["headers"][0]["value"], "Bearer new");
         assert_eq!(merged["auth"], stored["auth"]);
 
-        // A masked URL pointing elsewhere is not a stored value: dropped.
         let moved = json!({ "url": format!("https://other.invalid/{SECRET_MASK}") });
         assert_eq!(merge_masked_secrets(moved, Some(&stored)), json!({}));
-        // Masks copied into a new channel are dropped as well.
         assert_eq!(merge_masked_secrets(shown, None)["url"], json!(null));
     }
 

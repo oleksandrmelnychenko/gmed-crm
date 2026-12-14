@@ -1,25 +1,3 @@
-//! Staff API of the risk assessment (contract section 4; engine in
-//! [`crate::risk`]).
-//!
-//! * `GET /leads/{id}/risk-assessment` (`leads.edit` or the CEO Assistant):
-//!   reassesses, then shows points, level, triggers, blocks, status,
-//!   decisions and history; before the start a live `preview`.
-//! * Decisions of a reviewer (`risk.review` — the CEO — or a deputy named in
-//!   the configuration): `request_more`, `release`, `reject` with a mandatory
-//!   reason, effective at once at every level — four eyes at level 3 were
-//!   removed (owner decision 2026-10-25). A proposal recorded before that
-//!   (level-3 release / reject awaiting a second reviewer) can still be
-//!   confirmed or withdrawn by any reviewer. `restart` starts a
-//!   grandfathered or not started lead.
-//! * Staff enter the identity document data the lead only uploads
-//!   (`PUT …/identity-document-data`, also per representative).
-//! * The configuration (`GET` reviewers, `PUT` CEO) and the review queue.
-//! * `GET /compliance/risk-countries` (the staff who read leads): only the
-//!   two configured country lists, so the wizard's hints follow the engine
-//!   and the frontend hardcodes no country code.
-//!
-//! The lead and the payer never reach any of this (P2).
-
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Path, State},
@@ -76,8 +54,6 @@ pub fn router() -> Router<AppState> {
             "/leads/{lead_id}/representatives/{representative_id}/identity-document-data",
             axum::routing::put(put_representative_identity_data),
         )
-        // The files of a representative staff upload in the wizard; the
-        // handlers share the cabinet's storage (`lead_representatives`).
         .route(
             "/leads/{lead_id}/representatives/{representative_id}/identity-document",
             post(super::lead_representatives::upload_lead_representative_identity_document)
@@ -130,10 +106,6 @@ async fn lead_exists(conn: &mut PgConnection, lead_id: Uuid) -> Result<bool, sql
         .await
 }
 
-/// Locks a lead whose identity document data staff may still write. A
-/// deleted lead was anonymised (GDPR Art. 17 / retention; its declaration row
-/// is gone): it counts as not found, so a wizard left open on it cannot put
-/// the document data back.
 async fn lock_identity_lead(conn: &mut PgConnection, lead_id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, Uuid>(
         r#"SELECT id FROM leads
@@ -148,14 +120,6 @@ async fn lock_identity_lead(conn: &mut PgConnection, lead_id: Uuid) -> Result<bo
     .map(|id| id.is_some())
 }
 
-// ----------------------------------------------------------------------------
-// The assessment
-// ----------------------------------------------------------------------------
-
-/// `representatives`: every current representative of the lead, to name the
-/// one a representative trigger concerns (QA 2026-10-24, B-6) even when it
-/// has no country questions, or no longer counts (a minor's parent who lost
-/// its billing role, QA 2026-11-03, B-5).
 fn trigger_json(trigger: &Sticky, representatives: &[(Uuid, String)]) -> Value {
     let representative_name = trigger.representative_id.and_then(|id| {
         representatives
@@ -214,8 +178,6 @@ async fn decisions_json(conn: &mut PgConnection, lead_id: Uuid) -> Result<Vec<Va
             let level: i16 = row.try_get("level").unwrap_or(1);
             let confirms: Option<Uuid> = row.try_get("confirms_decision_id").ok().flatten();
             let withdraws: Option<Uuid> = row.try_get("withdraws_decision_id").ok().flatten();
-            // `four_eyes` is NULL on rows from before 2026-10-25 (level-3
-            // release / reject were proposals then) and false since.
             let four_eyes: Option<bool> = row.try_get("four_eyes").ok().flatten();
             let proposal = confirms.is_none()
                 && withdraws.is_none()
@@ -287,15 +249,12 @@ async fn history_json(conn: &mut PgConnection, lead_id: Uuid) -> Result<Vec<Valu
                 "cause": row.try_get::<String, _>("cause").ok(),
                 "actor": row.try_get::<Option<Uuid>, _>("actor").ok().flatten(),
                 "actor_name": row.try_get::<Option<String>, _>("actor_name").ok().flatten(),
-                // Staff sent the client's answers for the client («Отправить
-                // за клиента»), although through the cabinet's route.
                 "actor_staff": row.try_get::<Option<bool>, _>("actor_staff").ok().flatten(),
             })
         })
         .collect())
 }
 
-/// The object of `GET /leads/{id}/risk-assessment` (contract 4.1).
 async fn assessment_json(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -337,8 +296,6 @@ async fn assessment_json(
         ),
         _ => (Vec::new(), 1, Vec::new()),
     };
-    // Show the same live country questionnaire as the cabinet before the
-    // first assessment. This does not start an assessment or store a score.
     let question_preview = if started {
         Vec::new()
     } else {
@@ -350,9 +307,6 @@ async fn assessment_json(
     } else {
         &question_preview
     };
-    // The preview's level, scored as the cabinet scores it (one level per
-    // lead, owner 2026-10-24): from level 2 it opens A, K and L and asks the
-    // source of funds.
     let question_level = if started {
         level
     } else {
@@ -388,8 +342,6 @@ async fn assessment_json(
     let reviewers = store::reviewer_counts(conn, &config).await?;
     let reviewer = store::is_reviewer(auth, &config);
     let review_notice = store::review_notice(conn, lead_id).await?;
-    // A proposal from before 2026-10-25: any reviewer, the proposer
-    // included, confirms or withdraws it (one reviewer suffices now).
     let can_confirm = reviewer && pending.is_some();
     let score = stored
         .as_ref()
@@ -412,11 +364,7 @@ async fn assessment_json(
         "before_submit": before_submit,
         "representatives": answers.representatives.iter().filter(|person| person.country_questions).collect::<Vec<_>>(),
         "requested_blocks": requested,
-        // Null after a "request more" of a cabinet block until the lead sends
-        // again (QA 2026-10-24, C-8); `follow_up_requested_at` dates that
-        // request, so "requested" and "answered" are told by the later one.
         "follow_up_answered_at": stored.as_ref().and_then(|assessment| assessment.follow_up_answered_at),
-        // Whether staff sent the last follow-up for the client.
         "follow_up_answered_by_staff": history
             .iter()
             .rev()
@@ -436,15 +384,8 @@ async fn assessment_json(
         "can_confirm": can_confirm,
         "can_withdraw": can_confirm,
         "can_restart": reviewer && !started,
-        // Always false since the owner decision of 2026-10-25 (one reviewer
-        // decides level 3 at once); kept so older clients read no proposal
-        // flow. `pending_proposal` / `can_confirm` cover a proposal recorded
-        // before that decision.
         "four_eyes_required": false,
-        // A confirmed sanctions match is final (the sanctions gate holds for
-        // good): the panel offers no release then (QA 2026-10-11 N-09).
         "sanctions_confirmed": inputs.confirmed_hit_patient || inputs.confirmed_hit_payer,
-        // Everybody who may decide, split into CEO accounts and named deputies.
         "reviewers_available": reviewers.total(),
         "reviewers_ceo": reviewers.ceo,
         "reviewers_deputies": reviewers.deputies,
@@ -492,8 +433,6 @@ struct ReasonRequest {
     reason: Option<String>,
 }
 
-/// The optional `{ reason }` of a confirmation or withdrawal (an empty body
-/// is fine).
 fn optional_reason(body: &[u8]) -> Option<String> {
     serde_json::from_slice::<ReasonRequest>(body)
         .ok()
@@ -678,7 +617,6 @@ async fn sync_risk_decision_work_center_task(
     }
 }
 
-/// `POST /leads/{id}/risk-assessment/decisions`.
 async fn post_decision(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -697,7 +635,6 @@ async fn post_decision(
             "A reason of at least 10 characters is required",
         );
     }
-    // A converted lead is frozen (owner 2026-10-25), its assessment too.
     if let Err(response) = super::leads::refuse_if_converted(&state.db, lead_id).await {
         return response;
     }
@@ -808,7 +745,6 @@ async fn proposal_action(
     }
 }
 
-/// `POST /leads/{id}/risk-assessment/decisions/{decision_id}/confirm`.
 async fn confirm_decision(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -826,7 +762,6 @@ async fn confirm_decision(
     .await
 }
 
-/// `POST /leads/{id}/risk-assessment/decisions/{decision_id}/withdraw`.
 async fn withdraw_decision(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -844,12 +779,6 @@ async fn withdraw_decision(
     .await
 }
 
-// ----------------------------------------------------------------------------
-// A parent who adds no trigger (owner decision 2026-11-10)
-// ----------------------------------------------------------------------------
-
-/// The listed countries (ISO codes, sorted, unique) of a parent the rule does
-/// not count; empty when none is on a list.
 pub(crate) fn listed_countries(
     parent: &risk::inputs::UncountedParent,
     config: &RiskConfig,
@@ -866,12 +795,6 @@ pub(crate) fn listed_countries(
     codes
 }
 
-/// The names of the parents the rule does not count whose listed countries
-/// nobody has acknowledged yet. The lead readiness holds the conversion on
-/// them (QA 2026-11-10, C-F4): the patient was created without the
-/// confirmation, and a converted lead is frozen, so it could never be given.
-/// A confirmation covers the countries it was given for
-/// ([`uncounted_parents_json`]); empty for an adult.
 pub(crate) async fn unacknowledged_uncounted_parents(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -905,15 +828,10 @@ pub(crate) async fn unacknowledged_uncounted_parents(
     Ok(waiting)
 }
 
-/// Who may confirm: the CEO (and the CEO's risk reviewers) or Sales.
 fn may_acknowledge(auth: &AuthUser, config: &RiskConfig) -> bool {
     matches!(auth.role, Role::Ceo | Role::Sales) || store::is_reviewer(auth, config)
 }
 
-/// A minor's parent who neither pays nor receives the invoices and whose
-/// citizenship or residence is on a country list: no trigger fires (owner
-/// 2026-11-02), the wizard shows the parent, and the CEO or Sales confirms
-/// being aware. A confirmation covers the countries it was given for.
 async fn uncounted_parents_json(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -957,8 +875,6 @@ async fn uncounted_parents_json(
     Ok(out)
 }
 
-/// `POST /leads/{id}/risk-assessment/uncounted-parents/{representative_id}/acknowledge`:
-/// the CEO or Sales confirms being aware of the parent's listed countries.
 async fn acknowledge_uncounted_parent(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1018,8 +934,6 @@ async fn acknowledge_uncounted_parent(
     }
 }
 
-/// `POST /leads/{id}/risk-assessment/restart` (reviewer): starts a
-/// grandfathered or not started assessment.
 async fn restart_assessment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1028,7 +942,6 @@ async fn restart_assessment(
     if let Err(response) = reviewer_or_forbidden(&state, &auth).await {
         return response;
     }
-    // A converted lead is frozen (owner 2026-10-25), its assessment too.
     if let Err(response) = super::leads::refuse_if_converted(&state.db, lead_id).await {
         return response;
     }
@@ -1047,11 +960,6 @@ async fn restart_assessment(
     }
 }
 
-// ----------------------------------------------------------------------------
-// Identity document data (staff)
-// ----------------------------------------------------------------------------
-
-/// The validated identity data of a staff body (only the sent keys).
 #[derive(Debug, Default, Clone, PartialEq)]
 struct IdentityData {
     document_type: Option<Option<String>>,
@@ -1081,8 +989,6 @@ fn invalid(field: &str, message: &str) -> Response {
         .into_response()
 }
 
-/// Reads a staff body. A past validity date is accepted (that is T12); a
-/// date of issue in the future is not.
 fn parse_identity_data(body: &Value, today: NaiveDate) -> Result<IdentityData, Response> {
     let Some(object) = body.as_object() else {
         return Err(invalid("body", "A JSON object is expected"));
@@ -1122,7 +1028,6 @@ fn parse_identity_data(body: &Value, today: NaiveDate) -> Result<IdentityData, R
     {
         return Err(invalid("id_document_type", "Not one of the document types"));
     }
-    // A country name from another source ("Ukraine") becomes its code.
     let issuing_country = match text("id_issuing_country", 100)? {
         Some(Some(value)) => Some(
             identity_document::issuing_country(&value, "id_issuing_country")
@@ -1130,7 +1035,6 @@ fn parse_identity_data(body: &Value, today: NaiveDate) -> Result<IdentityData, R
         ),
         other => other,
     };
-    // Trimmed, upper case, only A-Z, digits, space, '-' and '<'.
     let document_number = match text("id_document_number", 60)? {
         Some(Some(value)) => Some(
             identity_document::document_number(&value, "id_document_number")
@@ -1191,7 +1095,6 @@ fn identity_json(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-/// `GET /leads/{id}/identity-document-data`.
 async fn get_identity_data(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1232,9 +1135,6 @@ fn changed_identity_keys(data: &IdentityData) -> Vec<&'static str> {
     .collect()
 }
 
-/// `PUT /leads/{id}/identity-document-data` (`leads.edit`): staff enter the
-/// patient's identity document data (the one source the GwG sheet, the
-/// portal intake and the conversion read). Reassesses (T12).
 async fn put_identity_data(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1249,7 +1149,6 @@ async fn put_identity_data(
         Ok(data) => data,
         Err(response) => return response,
     };
-    // A converted lead is frozen: the patient card owns the document data now.
     if let Err(response) = super::leads::refuse_if_converted(&state.db, lead_id).await {
         return response;
     }
@@ -1266,7 +1165,6 @@ async fn put_identity_data(
         .bind(lead_id)
         .execute(&mut *tx)
         .await?;
-        // The dates as they will be stored, with the patient's birth.
         let stored = sqlx::query(
             r#"SELECT g.id_issued_on, g.id_valid_until, l.date_of_birth
                FROM lead_gwg_declarations g JOIN leads l ON l.id = g.lead_id
@@ -1366,16 +1264,12 @@ async fn put_identity_data(
     }
 }
 
-/// What a staff save of identity data came to.
 enum Stored {
     Saved(Value),
     NotFound,
-    /// The dates as they would be stored do not fit together (nothing stored).
     Invalid(FieldError),
 }
 
-/// The dates after the save, checked together with the holder's birth: the
-/// body may send only one of them.
 fn merged_dates_check(
     data: &IdentityData,
     stored_issued_on: Option<NaiveDate>,
@@ -1391,8 +1285,6 @@ fn merged_dates_check(
     )
 }
 
-/// `PUT /leads/{id}/representatives/{rid}/identity-document-data`
-/// (`leads.edit`): the same for a representative of the lead.
 async fn put_representative_identity_data(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1407,7 +1299,6 @@ async fn put_representative_identity_data(
         Ok(data) => data,
         Err(response) => return response,
     };
-    // A converted lead is frozen: the patient card owns the document data now.
     if let Err(response) = super::leads::refuse_if_converted(&state.db, lead_id).await {
         return response;
     }
@@ -1417,10 +1308,6 @@ async fn put_representative_identity_data(
         if !lock_identity_lead(&mut tx, lead_id).await? {
             return Ok(Stored::NotFound);
         }
-        // A parent staff named in the wizard (or one taken over from a
-        // linked patient) has no row until somebody stores one: the form
-        // showed the person, so the document data get a row of their own
-        // instead of a silent 404 (Linda Testova, DEV 2026-10-22).
         if !crate::routes::lead_representatives::ensure_row_for_upload(
             &mut tx,
             lead_id,
@@ -1431,7 +1318,6 @@ async fn put_representative_identity_data(
         {
             return Ok(Stored::NotFound);
         }
-        // The dates as they will be stored, with the person's birth.
         let birth = crate::routes::lead_representatives::load(&mut tx, lead_id)
             .await?
             .and_then(|loaded| {
@@ -1460,7 +1346,6 @@ async fn put_representative_identity_data(
         ) {
             return Ok(Stored::Invalid(invalid));
         }
-        // `updated_at` follows the save (DEV 2026-10-22: the row looked untouched).
         let updated = sqlx::query(
             r#"UPDATE lead_representatives SET
                    id_document_type = CASE WHEN $3 THEN $4 ELSE id_document_type END,
@@ -1542,10 +1427,6 @@ async fn put_representative_identity_data(
     }
 }
 
-// ----------------------------------------------------------------------------
-// Configuration and review queue
-// ----------------------------------------------------------------------------
-
 async fn eligible_reviewers(conn: &mut PgConnection) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query("SELECT id, name, role FROM users WHERE is_active ORDER BY name, id")
         .fetch_all(&mut *conn)
@@ -1571,8 +1452,6 @@ async fn config_json(conn: &mut PgConnection) -> Result<Value, sqlx::Error> {
     let config = store::load_config(conn).await?;
     let mut value = serde_json::to_value(&config).unwrap_or_else(|_| json!({}));
     value["eligible_reviewers"] = json!(eligible_reviewers(conn).await?);
-    // CEO accounts decide by role, deputies by name: both counted apart so the
-    // page does not present CEO accounts as deputies (QA 2026-10-10).
     let reviewers = store::reviewer_counts(conn, &config).await?;
     value["reviewers_available"] = json!(reviewers.total());
     value["reviewers_ceo"] = json!(reviewers.ceo);
@@ -1580,7 +1459,6 @@ async fn config_json(conn: &mut PgConnection) -> Result<Value, sqlx::Error> {
     Ok(value)
 }
 
-/// `GET /compliance/risk-config` (reviewers).
 async fn get_config(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1599,10 +1477,6 @@ async fn get_config(
     }
 }
 
-/// The country lists of a configuration as the staff wizard reads them:
-/// `high_risk` is list 1 (an amber hint, points in the assessment),
-/// `blacklist` is list 2 (the black list that requires the enhanced check,
-/// `lead_enhanced_check::enhanced_check_triggers`).
 pub(crate) fn country_lists_json(config: &RiskConfig) -> Value {
     json!({
         "version": config.version,
@@ -1611,8 +1485,6 @@ pub(crate) fn country_lists_json(config: &RiskConfig) -> Value {
     })
 }
 
-/// `GET /compliance/risk-countries` (`leads.edit` or the CEO Assistant): the
-/// configured country lists, the one source of the wizard's country hints.
 async fn get_country_lists(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1631,10 +1503,6 @@ async fn get_country_lists(
     }
 }
 
-/// `PUT /compliance/risk-config` (`sanctions.review` = CEO): validates and
-/// stores the configuration with the next version, audited in the same
-/// transaction. Stored assessments are never lowered; raises apply at the
-/// next reassessment.
 async fn put_config(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1661,7 +1529,6 @@ async fn put_config(
     };
     let result = async {
         let mut tx = state.db.begin().await?;
-        // Reviewers: active staff of an eligible role.
         if !config.reviewers.is_empty() {
             let rows = sqlx::query("SELECT id, role FROM users WHERE id = ANY($1) AND is_active")
                 .bind(&config.reviewers)
@@ -1726,8 +1593,6 @@ async fn put_config(
     }
 }
 
-/// `GET /compliance/risk-reviews` (reviewers): leads waiting for a review, a
-/// second reviewer or the lead's answers, oldest first.
 async fn review_queue(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1897,7 +1762,6 @@ mod tests {
             refused(json!({ "id_issued_on": "2026-10-08" })).await.1,
             "id_issued_on_future:id_issued_on"
         );
-        // Only spaces clear the number.
         assert_eq!(
             parse_identity_data(&json!({ "id_document_number": "   " }), today())
                 .unwrap()
@@ -1911,14 +1775,12 @@ mod tests {
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d);
         let only_valid =
             parse_identity_data(&json!({ "id_valid_until": "2019-12-31" }), today()).unwrap();
-        // The stored date of issue stays: valid until before it is refused.
         let refused =
             merged_dates_check(&only_valid, day(2020, 1, 1), None, None, today()).unwrap_err();
         assert_eq!(
             (refused.code, refused.field),
             ("id_valid_until_before_issue", "id_valid_until")
         );
-        // Clearing the date of issue in the same body lets it through.
         let cleared = parse_identity_data(
             &json!({ "id_issued_on": null, "id_valid_until": "2019-12-31" }),
             today(),
@@ -1933,7 +1795,6 @@ mod tests {
                 .code,
             "id_issued_on_before_birth"
         );
-        // An expired document is recorded (trigger T12); confirming it is refused elsewhere.
         assert!(merged_dates_check(&only_valid, None, None, day(1990, 1, 1), today()).is_ok());
     }
 }

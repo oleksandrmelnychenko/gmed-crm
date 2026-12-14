@@ -67,7 +67,6 @@ describe("scoped order lines", () => {
       canDeliverScopedLine(concierge, line({ delivered_at: "2026-09-28T08:00:00Z" }), "concierge"),
     ).toBe(false);
     expect(canDeliverScopedLine(concierge, line({ status: "cancelled" }), "concierge")).toBe(false);
-    // The interpreter team lead's order part is view-only.
     expect(
       canDeliverScopedLine({ read_scope: "interpreter_team" }, line({}), "teamlead_interpreter"),
     ).toBe(false);

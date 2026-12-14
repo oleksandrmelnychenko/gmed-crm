@@ -1,10 +1,3 @@
-//! Integration tests for the Chat / Direct Messages API.
-//!
-//! Covers: conversations, send/receive, mark-read, unread count,
-//!         file upload, file download, RBAC, edge cases.
-//!
-//! Provisions a temporary PostgreSQL database per suite and drops it on teardown.
-
 use crate::support;
 
 use axum::body::Body;
@@ -136,7 +129,6 @@ async fn json_request(
     (status, value)
 }
 
-/// Build a multipart body for file upload tests.
 fn multipart_body(
     file_content: &[u8],
     filename: &str,
@@ -146,7 +138,6 @@ fn multipart_body(
     let boundary = "----TestBoundary7890";
     let mut body = Vec::new();
 
-    // File field
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
         format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
@@ -156,7 +147,6 @@ fn multipart_body(
     body.extend_from_slice(file_content);
     body.extend_from_slice(b"\r\n");
 
-    // Optional message field
     if let Some(msg) = message {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         body.extend_from_slice(b"Content-Disposition: form-data; name=\"message\"\r\n\r\n");
@@ -195,10 +185,6 @@ async fn multipart_request(
     let value: Value = serde_json::from_slice(&bytes).unwrap_or(json!(null));
     (status, value)
 }
-
-// ════════════════════════════════════════════════════════════════
-// AUTH TESTS
-// ════════════════════════════════════════════════════════════════
 
 #[tokio::test]
 async fn conversations_requires_auth() {
@@ -251,10 +237,6 @@ async fn upload_requires_auth() {
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
 
-// ════════════════════════════════════════════════════════════════
-// RBAC — any authenticated role can chat
-// ════════════════════════════════════════════════════════════════
-
 #[tokio::test]
 async fn any_role_can_list_conversations() {
     let Some(app) = test_app().await else { return };
@@ -283,8 +265,6 @@ async fn any_role_can_list_conversations() {
         assert!(body.is_array(), "role {role} should get array");
     }
 
-    // The technical admin chats with PM, Billing and the CEO only (RBAC
-    // matrix «Комунікація», QA E-03 2026-10-11).
     let (status, _) = json_request(
         &app,
         "GET",
@@ -327,8 +307,6 @@ async fn it_admin_chats_only_with_patient_manager_billing_and_ceo() {
     assert!(!ids.contains(&sales.to_string()), "{peers}");
     assert!(!ids.contains(&interpreter.to_string()), "{peers}");
 
-    // The one-person lookup of a chat deep link (`/chat?peer=`) answers only
-    // for a person the caller may chat with (QA 2026-11-12 system-A S2-1).
     for (peer, allowed) in [(pm, true), (sales, false), (interpreter, false)] {
         let (status, found) = json_request(
             &app,
@@ -398,10 +376,6 @@ async fn any_role_can_check_unread() {
     }
 }
 
-// ════════════════════════════════════════════════════════════════
-// SEND & RECEIVE MESSAGES
-// ════════════════════════════════════════════════════════════════
-
 #[tokio::test]
 async fn send_and_receive_text_message() {
     let Some(app) = test_app().await else { return };
@@ -411,7 +385,6 @@ async fn send_and_receive_text_message() {
     let auth_a = auth_header_with_id("ceo", user_a);
     let auth_b = auth_header_with_id("billing", user_b);
 
-    // A sends message to B
     let (status, body) = json_request(
         &app,
         "POST",
@@ -425,7 +398,6 @@ async fn send_and_receive_text_message() {
     assert!(body["id"].is_string());
     assert!(body["created_at"].is_string());
 
-    // B reads conversation with A
     let (status, body) = json_request(
         &app,
         "GET",
@@ -481,7 +453,6 @@ async fn bidirectional_conversation() {
     let auth_a = auth_header_with_id("ceo", user_a);
     let auth_b = auth_header_with_id("interpreter", user_b);
 
-    // A -> B
     json_request(
         &app,
         "POST",
@@ -491,7 +462,6 @@ async fn bidirectional_conversation() {
     )
     .await;
 
-    // B -> A
     json_request(
         &app,
         "POST",
@@ -501,7 +471,6 @@ async fn bidirectional_conversation() {
     )
     .await;
 
-    // A sees both messages
     let (status, body) = json_request(
         &app,
         "GET",
@@ -525,7 +494,6 @@ async fn conversation_limit_works() {
     let user_b = seed_user(app.pool(), &unique_tag("messages-limit-b"), "billing").await;
     let auth_a = auth_header_with_id("ceo", user_a);
 
-    // Send 5 messages
     for i in 0..5 {
         json_request(
             &app,
@@ -537,7 +505,6 @@ async fn conversation_limit_works() {
         .await;
     }
 
-    // Fetch with limit=2
     let (status, body) = json_request(
         &app,
         "GET",
@@ -550,10 +517,6 @@ async fn conversation_limit_works() {
     assert_eq!(body.as_array().unwrap().len(), 2);
 }
 
-// ════════════════════════════════════════════════════════════════
-// MARK READ & UNREAD COUNT
-// ════════════════════════════════════════════════════════════════
-
 #[tokio::test]
 async fn mark_read_and_unread_count() {
     let Some(app) = test_app().await else { return };
@@ -562,7 +525,6 @@ async fn mark_read_and_unread_count() {
     let auth_a = auth_header_with_id("ceo", user_a);
     let auth_b = auth_header_with_id("billing", user_b);
 
-    // A sends 3 messages to B
     for i in 0..3 {
         json_request(
             &app,
@@ -574,11 +536,9 @@ async fn mark_read_and_unread_count() {
         .await;
     }
 
-    // B has unread > 0
     let (_, body) = json_request(&app, "GET", "/api/v1/messages/unread-total", &auth_b, None).await;
     assert!(body["count"].as_i64().unwrap() >= 3);
 
-    // B marks conversation with A as read
     let (status, body) = json_request(
         &app,
         "POST",
@@ -590,7 +550,6 @@ async fn mark_read_and_unread_count() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], true);
 
-    // Messages from A should now be read
     let (_, body) = json_request(
         &app,
         "GET",
@@ -682,10 +641,6 @@ async fn mark_all_read_clears_chat_messages_and_lamp_notifications() {
     assert_eq!(unread_lamp_notifications, 0);
 }
 
-// ════════════════════════════════════════════════════════════════
-// CONVERSATIONS LIST
-// ════════════════════════════════════════════════════════════════
-
 #[tokio::test]
 async fn conversations_list_shows_peers() {
     let Some(app) = test_app().await else { return };
@@ -694,7 +649,6 @@ async fn conversations_list_shows_peers() {
     let user_c = seed_user(app.pool(), &unique_tag("messages-convos-c"), "interpreter").await;
     let auth_a = auth_header_with_id("ceo", user_a);
 
-    // A -> B and A -> C
     json_request(
         &app,
         "POST",
@@ -715,10 +669,8 @@ async fn conversations_list_shows_peers() {
     let (status, body) =
         json_request(&app, "GET", "/api/v1/messages/conversations", &auth_a, None).await;
     assert_eq!(status, StatusCode::OK);
-    // Should have at least 2 conversations
     let convos = body.as_array().unwrap();
     assert!(convos.len() >= 2);
-    // Each conversation has required fields
     for c in convos {
         assert!(c["user_id"].is_string());
         assert!(c["last_message"].is_string());
@@ -736,10 +688,6 @@ async fn empty_conversations_for_new_user() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.as_array().unwrap().is_empty());
 }
-
-// ════════════════════════════════════════════════════════════════
-// FILE UPLOAD
-// ════════════════════════════════════════════════════════════════
 
 #[tokio::test]
 async fn upload_file_with_message() {
@@ -798,7 +746,6 @@ async fn uploaded_file_appears_in_conversation() {
     let auth_a = auth_header_with_id("ceo", user_a);
     let auth_b = auth_header_with_id("billing", user_b);
 
-    // Upload file from A to B
     multipart_request(
         &app,
         &format!("/api/v1/messages/{user_b}/upload"),
@@ -810,7 +757,6 @@ async fn uploaded_file_appears_in_conversation() {
     )
     .await;
 
-    // B fetches conversation
     let (status, body) = json_request(
         &app,
         "GET",
@@ -831,10 +777,6 @@ async fn uploaded_file_appears_in_conversation() {
     assert!(file_msg["attachment_size"].as_i64().unwrap() > 0);
 }
 
-// ════════════════════════════════════════════════════════════════
-// FILE DOWNLOAD
-// ════════════════════════════════════════════════════════════════
-
 #[tokio::test]
 async fn download_uploaded_file() {
     let Some(app) = test_app().await else { return };
@@ -842,7 +784,6 @@ async fn download_uploaded_file() {
     let user_b = seed_user(app.pool(), &unique_tag("messages-download-b"), "billing").await;
     let auth_a = auth_header_with_id("ceo", user_a);
 
-    // Disallowed .zip extension is rejected server-side (CHAT-12).
     let (bad_status, _) = multipart_request(
         &app,
         &format!("/api/v1/messages/{user_b}/upload"),
@@ -875,7 +816,6 @@ async fn download_uploaded_file() {
     let file_content = docx_buf.into_inner();
     let docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-    // Upload
     let (upload_status, upload_body) = multipart_request(
         &app,
         &format!("/api/v1/messages/{user_b}/upload"),
@@ -889,7 +829,6 @@ async fn download_uploaded_file() {
     assert_eq!(upload_status, StatusCode::OK, "{upload_body}");
     let file_key = upload_body["attachment_key"].as_str().unwrap();
 
-    // Download by sender (A)
     let req = Request::builder()
         .uri(format!("/api/v1/messages/file/{file_key}"))
         .header("Authorization", &auth_a)
@@ -933,7 +872,6 @@ async fn download_by_recipient_works() {
     let auth_a = auth_header_with_id("ceo", user_a);
     let auth_b = auth_header_with_id("interpreter", user_b);
 
-    // A uploads to B
     let (_, upload_body) = multipart_request(
         &app,
         &format!("/api/v1/messages/{user_b}/upload"),
@@ -946,7 +884,6 @@ async fn download_by_recipient_works() {
     .await;
     let file_key = upload_body["attachment_key"].as_str().unwrap();
 
-    // B downloads
     let req = Request::builder()
         .uri(format!("/api/v1/messages/file/{file_key}"))
         .header("Authorization", &auth_b)
@@ -965,7 +902,6 @@ async fn download_by_non_participant_denied() {
     let auth_a = auth_header_with_id("ceo", user_a);
     let auth_c = auth_header_with_id("billing", user_c);
 
-    // A uploads to B
     let (_, upload_body) = multipart_request(
         &app,
         &format!("/api/v1/messages/{user_b}/upload"),
@@ -978,7 +914,6 @@ async fn download_by_non_participant_denied() {
     .await;
     let file_key = upload_body["attachment_key"].as_str().unwrap();
 
-    // C (not a participant) tries to download — should fail
     let req = Request::builder()
         .uri(format!("/api/v1/messages/file/{file_key}"))
         .header("Authorization", &auth_c)
@@ -999,10 +934,6 @@ async fn download_nonexistent_file_returns_404() {
     let resp = app.router().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
-
-// ════════════════════════════════════════════════════════════════
-// EDGE CASES
-// ════════════════════════════════════════════════════════════════
 
 #[tokio::test]
 async fn get_conversation_with_no_messages() {
@@ -1285,7 +1216,6 @@ async fn send_unicode_message() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Verify it round-trips correctly
     let (_, body) = json_request(
         &app,
         "GET",
@@ -1337,7 +1267,6 @@ async fn upload_various_file_types() {
         assert_eq!(body["attachment_mime"], mime);
     }
 
-    // Disallowed extensions (including .zip, .html, .svg) are rejected server-side.
     for (filename, mime, bytes) in [
         (
             "archive.zip",
@@ -1400,7 +1329,6 @@ async fn messages_ordered_by_time_desc() {
     )
     .await;
     let msgs = body.as_array().unwrap();
-    // API returns DESC — first message should be the newest
     assert_eq!(msgs[0]["message"], "order-4");
     assert_eq!(msgs[4]["message"], "order-0");
 }
@@ -1422,8 +1350,6 @@ async fn message_history_uses_stable_composite_cursor_beyond_100_rows() {
         .bind(user_a)
         .bind(user_b)
         .bind(format!("history-{index}"))
-        // Deliberately share timestamps across three rows to prove the UUID
-        // tie-breaker prevents duplicates and gaps.
         .bind(base_time - chrono::Duration::seconds(index / 3))
         .execute(app.pool())
         .await
@@ -1472,7 +1398,6 @@ async fn unread_count_zero_for_sender() {
     let user_b = seed_user(app.pool(), &unique_tag("messages-unread-b"), "billing").await;
     let auth_a = auth_header_with_id("ceo", user_a);
 
-    // A sends to B — A's unread should not increase
     let (_, before) =
         json_request(&app, "GET", "/api/v1/messages/unread-total", &auth_a, None).await;
     let before_count = before["count"].as_i64().unwrap();

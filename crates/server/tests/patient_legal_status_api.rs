@@ -1,10 +1,3 @@
-//! The "Правовой статус" checklist of the patient card (owner decision
-//! 2026-10-12): DSGVO consent and the confidentiality release follow signed
-//! documents only — the scan of the paper copy ("Подписано на бумаге") or a
-//! QES — and are never ticked or unticked by hand, for any role. Items ticked
-//! by hand before stay set, keep counting for the gates and are flagged on
-//! the card. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -58,13 +51,10 @@ async fn json_request(
     )
 }
 
-/// `POST /documents/{id}/paper-signature` with the scan of the signed copy,
-/// signed today.
 async fn sign_on_paper(app: &axum::Router, document_id: Uuid, bearer: &str) -> (StatusCode, Value) {
     sign_on_paper_dated(app, document_id, bearer, None).await
 }
 
-/// The same with the day the paper copy was signed (`YYYY-MM-DD`).
 async fn sign_on_paper_dated(
     app: &axum::Router,
     document_id: Uuid,
@@ -119,7 +109,6 @@ async fn seed_user(pool: &PgPool, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// Mia Muster; `legal_status` as stored (a legacy file ticked by hand).
 async fn seed_patient(pool: &PgPool, created_by: Uuid, legal_status: Value) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (
@@ -147,13 +136,10 @@ async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, assigned_by: Uui
     .unwrap();
 }
 
-/// A consent GMED generated for the patient and nobody signed yet.
 async fn seed_generated_draft(pool: &PgPool, patient_id: Uuid, template: &str, by: Uuid) -> Uuid {
     seed_generated_draft_of_type(pool, patient_id, template, template, by).await
 }
 
-/// The same with the document type the template stores (`art`), e.g. the
-/// minor's Einverständniserklärung (`consent_data_release`).
 async fn seed_generated_draft_of_type(
     pool: &PgPool,
     patient_id: Uuid,
@@ -184,8 +170,6 @@ async fn seed_generated_draft_of_type(
     document_id
 }
 
-/// Moves the DSGVO revocation an hour back, so that a signature made next is
-/// after it even if the wall clock steps back between the two requests.
 async fn age_dsgvo_revocation(pool: &PgPool, patient_id: Uuid) {
     sqlx::query(
         r#"UPDATE patients
@@ -200,7 +184,6 @@ async fn age_dsgvo_revocation(pool: &PgPool, patient_id: Uuid) {
     .unwrap();
 }
 
-/// `POST /admin/compliance/patient/{id}/consents` (the consent register).
 async fn revoke_consent(
     app: &axum::Router,
     patient_id: Uuid,
@@ -297,7 +280,6 @@ async fn ticking_or_unticking_the_document_bound_items_is_refused_for_every_role
         assert_eq!(body["error"], "legal_status_requires_signed_document");
         assert_eq!(body["items"], json!(["dsgvo_signed"]));
 
-        // The whole save is refused: the identity item is not stored either.
         let (status, body) = json_request(
             &app,
             "POST",
@@ -314,8 +296,6 @@ async fn ticking_or_unticking_the_document_bound_items_is_refused_for_every_role
     }
     assert_eq!(stored_legal_status(&pool, patient_id).await, json!({}));
 
-    // The checklist sent unchanged (an older profile editor) or without the
-    // two items saves the other items.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -340,7 +320,6 @@ async fn ticking_or_unticking_the_document_bound_items_is_refused_for_every_role
         "{stored}"
     );
 
-    // Unticking an item a signed document set is refused as well.
     support::seed_signed_consent_document(&pool, patient_id, "dsgvo", admin_id).await;
     let (status, body) = json_request(
         &app,
@@ -401,7 +380,6 @@ async fn the_paper_signature_sets_the_item_and_the_card_names_the_signed_documen
     );
     assert_eq!(evidence["dsgvo"]["template_id"], "privacy_consents");
 
-    // "Подписано на бумаге": the scan becomes the signed version and sets the item.
     let (status, signed) = sign_on_paper(&app, release, &ceo).await;
     assert_eq!(status, StatusCode::OK, "{signed}");
     assert_eq!(signed["compliance_kind"], "confidentiality_release");
@@ -423,7 +401,6 @@ async fn the_paper_signature_sets_the_item_and_the_card_names_the_signed_documen
     assert!(release_evidence["pending_document"].is_null());
     assert_eq!(card["legal_status_evidence"]["dsgvo"]["state"], "missing");
 
-    // The DSGVO consent the same way.
     let (status, signed) = sign_on_paper(&app, consent, &ceo).await;
     assert_eq!(status, StatusCode::OK, "{signed}");
     assert_eq!(signed["compliance_kind"], "dsgvo");
@@ -437,7 +414,6 @@ async fn an_item_ticked_by_hand_before_stays_set_counts_for_the_gates_and_is_fla
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
         return;
     };
-    // A file from before 2026-10-12: both items ticked by hand, no document.
     let patient_id = seed_patient(
         &pool,
         admin_id,
@@ -458,7 +434,6 @@ async fn an_item_ticked_by_hand_before_stays_set_counts_for_the_gates_and_is_fla
     .execute(&pool)
     .await
     .unwrap();
-    // An earlier order makes the existing-customer re-check apply.
     sqlx::query(
         "INSERT INTO orders (order_number, patient_id, needs_description, created_by) VALUES ($1, $2, 'Earlier order', $3)",
     )
@@ -484,7 +459,6 @@ async fn an_item_ticked_by_hand_before_stays_set_counts_for_the_gates_and_is_fla
         assert_eq!(evidence["template_id"], template);
     }
 
-    // The items keep counting: no running case is blocked.
     let (status, recheck) = json_request(
         &app,
         "GET",
@@ -498,7 +472,6 @@ async fn an_item_ticked_by_hand_before_stays_set_counts_for_the_gates_and_is_fla
     assert_eq!(recheck["compliance_ready"], true, "{recheck}");
     assert_eq!(recheck["confidentiality_release_ready"], true, "{recheck}");
 
-    // A profile save re-sends them unchanged and keeps them; unticking is refused.
     let update = format!("/api/v1/patients/{patient_id}/update");
     let (status, body) = json_request(
         &app,
@@ -530,7 +503,6 @@ async fn an_item_ticked_by_hand_before_stays_set_counts_for_the_gates_and_is_fla
     assert_eq!(stored["dsgvo_signed"], true);
     assert_eq!(stored["confidentiality_release_signed"], true);
 
-    // The scan of the signed copy turns the flagged item into a signed one.
     let release =
         seed_generated_draft(&pool, patient_id, "confidentiality_release", admin_id).await;
     let card = detail(&app, patient_id, &ceo).await;
@@ -572,16 +544,11 @@ async fn roles_without_the_legal_status_get_no_evidence() {
     }
 }
 
-/// Owner decision 2026-10-12: revoking the DSGVO consent in the consent
-/// register unticks the item and blocks new orders until a consent signed
-/// after the revocation exists; the card and the re-check say why.
 #[tokio::test]
 async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_signed_again() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
         return;
     };
-    // A patient without earlier orders: the existing-customer re-check would
-    // not apply, the revocation blocks anyway.
     let patient_id = seed_patient(&pool, admin_id, json!({})).await;
     support::seed_signed_consent_document(&pool, patient_id, "dsgvo", admin_id).await;
     support::seed_signed_consent_document(&pool, patient_id, "confidentiality_release", admin_id)
@@ -602,7 +569,6 @@ async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_si
     assert_eq!(stored["confidentiality_release_signed"], true, "{stored}");
     assert!(stored.get("confidentiality_release_revoked_at").is_none());
 
-    // The card says why.
     let card = detail(&app, patient_id, &ceo).await;
     let dsgvo = &card["legal_status_evidence"]["dsgvo"];
     assert_eq!(dsgvo["state"], "revoked", "{dsgvo}");
@@ -612,7 +578,6 @@ async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_si
         "signed"
     );
 
-    // New orders are blocked, with the reason.
     let blocked = recheck(&app, patient_id, &ceo).await;
     assert_eq!(blocked["can_create_order"], false, "{blocked}");
     assert_eq!(blocked["compliance_ready"], false);
@@ -641,7 +606,6 @@ async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_si
         "Existing customer re-check is incomplete"
     );
 
-    // Ticking by hand stays refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -652,7 +616,6 @@ async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_si
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // The scan of a copy signed before the revocation changes nothing.
     let older = seed_generated_draft(&pool, patient_id, "privacy_consents", admin_id).await;
     let before = (gmed_server::app_time::today() - chrono::Duration::days(2)).to_string();
     let (status, body) = sign_on_paper_dated(&app, older, &ceo, Some(&before)).await;
@@ -669,7 +632,6 @@ async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_si
         false
     );
 
-    // A consent signed after the revocation sets the item again.
     age_dsgvo_revocation(&pool, patient_id).await;
     let renewed = seed_generated_draft(&pool, patient_id, "privacy_consents", admin_id).await;
     let (status, body) = sign_on_paper(&app, renewed, &ceo).await;
@@ -697,10 +659,6 @@ async fn a_revoked_dsgvo_consent_unticks_the_item_and_blocks_new_orders_until_si
     assert_eq!(status, StatusCode::CREATED, "{created}");
 }
 
-/// QA 2026-10-12 B2-13: "Compliance completed" stayed green after the DSGVO
-/// consent was revoked. The revocation switches it off and records why; it
-/// cannot be ticked again until a consent signed after the revocation exists,
-/// and ticking it then drops the note.
 #[tokio::test]
 async fn a_revocation_switches_compliance_completed_off_until_signed_again() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -717,7 +675,6 @@ async fn a_revocation_switches_compliance_completed_off_until_signed_again() {
     assert_eq!(stored["compliance_reopened_reason"], "consent_revoked");
     assert_eq!(stored["compliance_reopened_items"], json!(["dsgvo_signed"]));
     assert_eq!(stored["compliance_reopened_at"], stored["dsgvo_revoked_at"]);
-    // The card carries the note.
     let card = detail(&app, patient_id, &ceo).await;
     assert_eq!(
         card["legal_status"]["compliance_reopened_items"],
@@ -725,7 +682,6 @@ async fn a_revocation_switches_compliance_completed_off_until_signed_again() {
         "{card}"
     );
 
-    // Ticking it again is refused while the consent stays revoked …
     let profile_save = json!({ "legal_status": {
         "identity_verified": false, "document_pack_complete": false,
         "compliance_completed": true, "contract_status": "not_started", "notes": null
@@ -741,7 +697,6 @@ async fn a_revocation_switches_compliance_completed_off_until_signed_again() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "compliance_requires_active_consents");
     assert_eq!(body["items"], json!(["dsgvo_signed"]));
-    // … re-sending it unticked (any other profile save) is fine.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -755,8 +710,6 @@ async fn a_revocation_switches_compliance_completed_off_until_signed_again() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A consent signed after the revocation: compliance can be ticked again
-    // and the note of the revocation goes.
     age_dsgvo_revocation(&pool, patient_id).await;
     let renewed = seed_generated_draft(&pool, patient_id, "privacy_consents", admin_id).await;
     let (status, body) = sign_on_paper(&app, renewed, &ceo).await;
@@ -779,8 +732,6 @@ async fn a_revocation_switches_compliance_completed_off_until_signed_again() {
     );
 }
 
-/// A revoked Schweigepflichtsentbindung unticks only its item; for an
-/// existing customer the re-check names both the missing release and why.
 #[tokio::test]
 async fn a_revoked_confidentiality_release_unticks_its_item_for_an_existing_customer() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -835,7 +786,6 @@ async fn a_revoked_confidentiality_release_unticks_its_item_for_an_existing_cust
     );
     assert_eq!(card["legal_status_evidence"]["dsgvo"]["state"], "signed");
 
-    // Another consent type (a channel) leaves the items alone.
     let channel = revoke_consent(&app, patient_id, "document_share_email", &ceo).await;
     assert_eq!(channel["legal_status_items_withdrawn"], json!([]));
     assert_eq!(
@@ -844,8 +794,6 @@ async fn a_revoked_confidentiality_release_unticks_its_item_for_an_existing_cust
     );
 }
 
-/// Owner decision 2026-10-12: the Einverständniserklärung for a minor (with
-/// the Schweigepflichtsentbindung clause) counts for both items when signed.
 #[tokio::test]
 async fn a_signed_child_consent_form_sets_both_items() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -866,7 +814,6 @@ async fn a_signed_child_consent_form_sets_both_items() {
     )
     .await;
 
-    // Before the signature the form waits for both items.
     let card = detail(&app, patient_id, &ceo).await;
     for kind in ["dsgvo", "confidentiality_release"] {
         let evidence = &card["legal_status_evidence"][kind];
@@ -899,9 +846,6 @@ async fn a_signed_child_consent_form_sets_both_items() {
     }
 }
 
-/// Lead conversion follows the same rules: a signed child form satisfies the
-/// confidentiality requirement, and a consent the patient revoked counts only
-/// when signed after the revocation.
 #[tokio::test]
 async fn lead_readiness_counts_a_child_form_for_both_and_ignores_consents_older_than_a_revocation()
 {
@@ -945,7 +889,6 @@ async fn lead_readiness_counts_a_child_form_for_both_and_ignores_consents_older_
     let before = lead(app.clone(), ceo.clone()).await;
     assert!(!check(&before, "confidentiality_release_signed"));
 
-    // The minor's Einverständniserklärung signed two days ago.
     sqlx::query(
         r#"INSERT INTO documents (
                id, lead_id, auto_name, original_filename, art, category, status, visibility,
@@ -969,8 +912,6 @@ async fn lead_readiness_counts_a_child_form_for_both_and_ignores_consents_older_
     assert!(check(&signed, "dsgvo_document_signed"), "{signed}");
     assert!(check(&signed, "confidentiality_release_signed"), "{signed}");
 
-    // The patient of this request revoked the DSGVO consent yesterday: the
-    // older signature no longer counts for it.
     let patient_id = seed_patient(
         &pool,
         admin_id,
@@ -1031,7 +972,6 @@ async fn patient_profile_update_persists_full_identity_document_fields() {
     assert_eq!(detail["id_issued_on"], "2022-04-15");
     assert_eq!(detail["passport_expiry"], "2032-04-14");
 
-    // Reject unsupported document types, invalid countries, and inverted dates.
     let (status, bad_type) = json_request(
         &app,
         "POST",
@@ -1065,7 +1005,6 @@ async fn patient_profile_update_persists_full_identity_document_fields() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_dates}");
 
-    // A new expiry alone is checked against the stored date of issue.
     let (status, bad_expiry) = json_request(
         &app,
         "POST",
@@ -1076,7 +1015,6 @@ async fn patient_profile_update_persists_full_identity_document_fields() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_expiry}");
 
-    // An update that leaves the dates alone is not judged by them.
     let (status, other) = json_request(
         &app,
         "POST",
@@ -1088,10 +1026,6 @@ async fn patient_profile_update_persists_full_identity_document_fields() {
     assert_eq!(status, StatusCode::OK, "{other}");
 }
 
-/// A contract signed outside the patient form (a lead conversion moves the
-/// contracts, older data) left a stale stored status: the card shows the
-/// status of the framework contracts and a profile save that resends the old
-/// value does not overwrite it (QA T6-23).
 #[tokio::test]
 async fn the_card_shows_the_contract_status_of_the_framework_contracts() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
@@ -1100,7 +1034,6 @@ async fn the_card_shows_the_contract_status_of_the_framework_contracts() {
     let patient_id =
         seed_patient(&pool, admin_id, json!({ "contract_status": "not_started" })).await;
 
-    // Without a framework contract the stored value is shown as before.
     let body = detail(&app, patient_id, &ceo).await;
     assert_eq!(
         body["legal_status"]["contract_status"], "not_started",

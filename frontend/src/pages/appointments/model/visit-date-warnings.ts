@@ -15,15 +15,10 @@ export type VisitOrderPeriod = {
 };
 
 export type VisitDateWarningInput = {
-  /** Visit status: only open (`planned` / `confirmed`) visits warn on past dates. */
   status?: string | null;
-  /** Visit start date (`YYYY-MM-DD`). */
   date: string | null | undefined;
-  /** Optional multi-day end date (`YYYY-MM-DD`). */
   endDate?: string | null;
-  /** Optional linked order period (`date_from..date_to`). */
   orderPeriod?: VisitOrderPeriod | null;
-  /** Reference "today" in Europe/Berlin (`YYYY-MM-DD`); defaults to `appDateKey()`. */
   today?: string;
 };
 
@@ -35,11 +30,6 @@ function validDateKey(value: string | null | undefined): string | null {
   return trimmed;
 }
 
-/**
- * Soft, non-blocking warnings shown while editing a visit's date (QA T2-12):
- * - Past date: open (`planned` / `confirmed`) visits dated before today in Europe/Berlin.
- * - Outside order period: visit start or end date falls outside the linked order's `date_from..date_to`.
- */
 export function buildVisitDateWarnings({
   status,
   date,

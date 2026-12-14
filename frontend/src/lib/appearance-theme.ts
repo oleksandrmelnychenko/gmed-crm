@@ -1,4 +1,3 @@
-/** Versioned, portable palette. Only validated hex colours may become CSS values. */
 export const DEFAULT_THEME_COLORS = {
   background: "#ebedf4",
   surface: "#ffffff",
@@ -21,17 +20,12 @@ export const DEFAULT_THEME_COLORS = {
 } as const;
 
 export type ThemeColor = keyof typeof DEFAULT_THEME_COLORS;
-/**
- * Optional colours. When a palette omits them, controls follow textMuted, surface and accent,
- * section dots follow the heading marker and count badges keep their local colours.
- */
 export const OPTIONAL_COLORS = [
   "placeholder", "dropdown", "dropdownHighlight", "dot", "badge", "badgeText",
   "danger", "chart1", "chart2", "chart3", "chart4", "chart5", "overlay", "shadow",
 ] as const;
 export type OptionalColor = (typeof OPTIONAL_COLORS)[number];
 export type ThemeColors = Record<ThemeColor, string> & Partial<Record<OptionalColor, string>>;
-/** Every colour a person can set apart from the theme (owner 2026-11-03: "кастомізацію на максимум"). */
 export type ControlColor = ThemeColor | OptionalColor;
 export const CONTROL_COLORS = [...Object.keys(DEFAULT_THEME_COLORS) as ThemeColor[], ...OPTIONAL_COLORS] as readonly ControlColor[];
 export type ControlColors = Partial<Record<ControlColor, string>>;
@@ -48,9 +42,6 @@ export const DEFAULT_THEME: AppearanceTheme = {
 };
 
 export const BUILTIN_THEMES: readonly AppearanceTheme[] = [DEFAULT_THEME, {
-  // Soft light palettes (owner 2026-11-03: "дуже контрасні кольори для програми це не ок"): each
-  // colour is the lightest that still keeps text ~11:1, secondary text and button labels 4.5:1,
-  // field borders and focus 3:1.
   version: 1, id: "gmed-orange", name: "GMED Orange", colors: {
     background: "#f6f7fa", surface: "#ffffff", text: "#2f2f36", textMuted: "#646977",
     primary: "#c64e1d", primaryText: "#ffffff", muted: "#f7f8fa", accent: "#eff1f5",
@@ -65,7 +56,6 @@ export const BUILTIN_THEMES: readonly AppearanceTheme[] = [DEFAULT_THEME, {
     headingMarker: "#21824e", rowAlternate: "#f8faf8", rowHover: "#edf4ef", rowActive: "#e4f0e7", rowSelected: "#daeade",
   },
 }, {
-  // Warm ivory surfaces with clay actions (owner 2026-11-03: a calm developer-tool look).
   version: 1, id: "gmed-clay", name: "GMED Clay", colors: {
     background: "#f8f7f2", surface: "#fefdfb", text: "#302f2e", textMuted: "#6a6862",
     primary: "#b75a37", primaryText: "#ffffff", muted: "#f8f7f2", accent: "#f3f0e8",
@@ -73,7 +63,6 @@ export const BUILTIN_THEMES: readonly AppearanceTheme[] = [DEFAULT_THEME, {
     headingMarker: "#ed6e2c", rowAlternate: "#fcfbf8", rowHover: "#f6f4ee", rowActive: "#f3f0e8", rowSelected: "#eeeadf",
   },
 }, {
-  // Neutral greys, soft graphite actions and blue keyboard focus.
   version: 1, id: "gmed-ink", name: "GMED Ink", colors: {
     background: "#f9f9f9", surface: "#ffffff", text: "#313131", textMuted: "#6a6a6a",
     primary: "#484848", primaryText: "#ffffff", muted: "#f9f9f9", accent: "#f2f2f2",
@@ -112,7 +101,6 @@ export function contrastRatio(a: string, b: string): number {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
-/** Backgrounds on which normal and secondary UI text appears. */
 const TEXT_BACKGROUNDS = ["background", "surface", "muted", "accent", "field", "sidebar", "rowAlternate", "rowHover", "rowActive", "rowSelected"] as const;
 
 export function parseAppearanceTheme(json: string): AppearanceTheme {
@@ -161,7 +149,6 @@ export function themeCssVariables(theme: AppearanceTheme): Record<string, string
     "--dot": c.dot ?? c.headingMarker,
     ...(c.badge ? { "--badge": c.badge } : {}),
     ...(c.badgeText ? { "--badge-foreground": c.badgeText } : {}),
-    // Errors, charts, backdrops and shadows keep the stylesheet's colours until a theme sets them.
     ...(c.danger ? { "--destructive": c.danger } : {}),
     ...Object.fromEntries(([1, 2, 3, 4, 5] as const).flatMap((index) => {
       const color = c[`chart${index}`];
@@ -172,7 +159,6 @@ export function themeCssVariables(theme: AppearanceTheme): Record<string, string
   };
 }
 
-/** Contrast is chosen apart from the theme and applies on top of any palette. */
 export const CONTRAST_LEVELS = ["standard", "soft", "softer"] as const;
 export type ContrastLevel = (typeof CONTRAST_LEVELS)[number];
 const isContrastLevel = (value: unknown): value is ContrastLevel => CONTRAST_LEVELS.includes(value as ContrastLevel);
@@ -183,7 +169,6 @@ function mixHex(first: string, second: string, weight: number): string {
   ).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Moves `color` towards `toward` by up to `amount`, stopping where it would drop below `floor` on any background. */
 function soften(color: string, toward: string, amount: number, floor: number, backgrounds: readonly string[]): string {
   for (let step = amount; step > 0; step -= 0.01) {
     const candidate = mixHex(toward, color, step);
@@ -192,11 +177,6 @@ function soften(color: string, toward: string, amount: number, floor: number, ba
   return color;
 }
 
-/**
- * Softer levels lower contrast for eyes that find the standard palette harsh (owner 2026-11-03):
- * text, borders, focus and row states move towards the surface. Text never drops below
- * WCAG AA (4.5:1) and focus below 3:1; borders and row tints may go lighter.
- */
 export function withContrast(theme: AppearanceTheme, level: ContrastLevel): AppearanceTheme {
   if (level === "standard") return theme;
   const c = theme.colors;
@@ -222,7 +202,6 @@ export function withContrast(theme: AppearanceTheme, level: ContrastLevel): Appe
 
 export type AppearancePreferences = { selectedId: string; themes: AppearanceTheme[]; contrast?: ContrastLevel; controls?: ControlColors };
 
-/** A person's own control colours win over the theme and the contrast level. */
 export function withControls(theme: AppearanceTheme, controls: ControlColors | undefined): AppearanceTheme {
   if (!controls || !Object.keys(controls).length) return theme;
   return { ...theme, colors: { ...theme.colors, ...controls } };
@@ -250,7 +229,7 @@ export function parseAppearancePreferences(raw: string | null): AppearancePrefer
       try {
         const theme = parseAppearanceTheme(JSON.stringify(entry));
         if (!BUILTIN_THEMES.some((item) => item.id === theme.id) && !themes.some((item) => item.id === theme.id)) themes.push(theme);
-      } catch { /* Ignore a damaged palette without losing other saved themes. */ }
+      } catch { void 0; }
     }
     const selectedId = [...BUILTIN_THEMES, ...themes].some((item) => item.id === stored.selectedId) ? String(stored.selectedId) : DEFAULT_THEME.id;
     const contrast = isContrastLevel(stored.contrast) && stored.contrast !== "standard" ? { contrast: stored.contrast } : {};

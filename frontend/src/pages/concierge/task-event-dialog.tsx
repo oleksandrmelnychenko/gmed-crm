@@ -275,13 +275,6 @@ function commentDateTime(value: string) {
   return formatAppDateTime(value) || "—";
 }
 
-/**
- * The assignee a new task starts with: the given one (e.g. the concierge of
- * the source request), otherwise the current user when they may take the
- * task, otherwise nobody. Never some other person picked by list order: a
- * task silently assigned to the alphabetically first concierge goes to the
- * wrong person.
- */
 export function selectTaskAssigneeId(
   itemAssignedTo: string | null | undefined,
   currentUserId: string | null,
@@ -291,7 +284,6 @@ export function selectTaskAssigneeId(
   const itemAssignee = assignees.find((assignee) => assignee.id === itemAssignedTo);
   if (itemAssignee) return itemAssignee.id;
   const currentUserAssignee = assignees.find((assignee) => assignee.id === currentUserId);
-  // A concierge service task belongs to a concierge.
   if (serviceLinked) return currentUserAssignee?.role === "concierge" ? currentUserAssignee.id : "";
   return currentUserAssignee?.id ?? "";
 }
@@ -302,12 +294,6 @@ function parseTaskDate(value: string | null | undefined): Date | null {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
-/**
- * Start and end/due of a new task or event. A sub-task starts inside its
- * parent's window: the parent's start and due (or, for an event, its end).
- * Without a parent a calendar click starts at 09:00 Berlin time on that Berlin
- * day, otherwise in an hour; either way it lasts an hour.
- */
 export function initialTaskWindow(
   initialDate: Date | null | undefined,
   parentTask: Pick<ConciergeTask, "kind" | "starts_at" | "due_at" | "ends_at"> | null | undefined,
@@ -441,9 +427,6 @@ export function ConciergeTaskEventDialog({
   useEffect(() => {
     if (!open || !serviceId) return;
     const selectedService = services.find((service) => service.id === serviceId);
-    // When editing a task whose linked service is outside the caller's loaded
-    // `services` list (e.g. Billing/Sales or >200 services), preserve the
-    // existing link instead of silently clearing `concierge_service_id = null`.
     if (!selectedService) {
       if (item?.concierge_service_id && serviceId === item.concierge_service_id) {
         return;
@@ -466,8 +449,6 @@ export function ConciergeTaskEventDialog({
   useEffect(() => {
     if (!open) { initializedDraftRef.current = null; return; }
     const draftKey = item?.id ?? "new";
-    // Realtime reloads the assignee/options arrays. They must not reset a
-    // half-written task (or subtask) and its selected dates/assignee.
     if (initializedDraftRef.current === draftKey) return;
     initializedDraftRef.current = draftKey;
     const { start, end } = initialTaskWindow(initialDate, item ? null : parentTask);
@@ -496,9 +477,6 @@ export function ConciergeTaskEventDialog({
     setExternalEmail(item?.external_assignee_email ?? "");
   }, [assignees, currentUserId, initialAssigneeId, initialDate, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, item, open, parentTask]);
 
-  // If the create dialog opened before `/assignees` finished loading (M21),
-  // fill the default assignee as soon as the list arrives without overwriting
-  // an explicit selection.
   useEffect(() => {
     if (!open || item || assigneeId || assignees.length === 0) return;
     const nextAssignee = selectTaskAssigneeId(initialAssigneeId, currentUserId, assignees, {
@@ -586,7 +564,6 @@ export function ConciergeTaskEventDialog({
       return;
     }
     setScheduleError("");
-    // Open checklist steps are confirmed before completing, as on the board.
     if (item && !createdTaskRef.current && needsOpenChecklistConfirmation(item, status)) {
       setOpenChecklistRequest({ task: item, run: () => saveAfterChecks() });
       return;
@@ -595,8 +572,6 @@ export function ConciergeTaskEventDialog({
   }
 
   async function saveAfterChecks() {
-    // Completing a parent here asks about its open sub-tasks exactly like the
-    // status actions of the work center do.
     const closeStatus = subtaskCloseStatus(status);
     const openChildren = item && !createdTaskRef.current && closeStatus && item.status !== status
       ? item.child_open_count ?? 0
@@ -685,7 +660,6 @@ export function ConciergeTaskEventDialog({
       onOpenChange(false);
     } catch {
       if (createdTaskRef.current) setPendingAttachmentError(labels.attachmentUploadFailed);
-      // Preserve both the form and remaining staged files for a safe retry.
     } finally {
       setUploadingPending(false);
     }
@@ -698,7 +672,6 @@ export function ConciergeTaskEventDialog({
       <DialogContent className={conciergeDialogContentClassName}>
         <ConciergeDialogHeader icon={CalendarPlus} title={item ? labels.editTitle : labels.createTitle} />
 
-        {/* The checks run in `submit` with a message; the browser's silent block of `min` showed only a red border (QA 2026-11-12 B-02). */}
         <form noValidate className="flex min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
           <ConciergeDialogBody>
             {error ? <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}

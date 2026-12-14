@@ -49,15 +49,6 @@ import {
 import type { LeadPayerPackageController } from "../model/use-lead-payer-package";
 import { LeadConfirmDialog } from "./lead-confirm-dialog";
 
-/**
- * "Unterlagen für den Zahler zur Unterschrift" (contract phase 3b, 6.1): the
- * four documents of the payer's package with version and signature, who
- * signs, the language of Skribble's invitation, prepare / prepare again and
- * send (after the app's question), the state of the sent request with its
- * details, why nothing can be done now, and the payer's identification by
- * the QES. Writes only for `canEdit` (leads.edit) and what the server allows
- * (`can_prepare`, `can_send`).
- */
 export function LeadPayerPackagePanel({
   leadId,
   state,
@@ -80,24 +71,10 @@ export function LeadPayerPackagePanel({
   disabled?: boolean;
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** Opens a document of the package (the wizard's preview). */
   onOpenDocument?: (documentId: string, title: string) => void;
-  /** The details of the sent request (withdraw, refresh, review, report) on the first document. */
   renderDetails?: (documentId: string, title: string) => ReactNode;
-  /** A document of a slot made outside the package (the standalone Kostenübernahmeerklärung). */
   fallbackDocuments?: Partial<Record<PayerPackageSlot, PayerPackageDocument | null>>;
-  /**
-   * `status.identification` of the payer declaration: a payer identified on
-   * the paper path shows the signed paper Selbstauskunft as his statement
-   * (QA 2026-10-25, F-F2).
-   */
   paperIdentification?: PayerIdentificationStatus | null;
-  /**
-   * The wizard's language and a reload after a document was recorded as
-   * signed on paper: every prepared document of the package can be signed on
-   * paper instead of the QES request (DEV QA 2026-10-30: items 3 and 4 had no
-   * action on the paper path).
-   */
   lang?: "de" | "ru";
   onPaperSigned?: () => void;
 }) {
@@ -115,13 +92,11 @@ export function LeadPayerPackagePanel({
   const chosenLanguage = payerPackageLanguageOf(state, language);
   const languageHint = payerPackageLanguageHint(state, chosenLanguage, tx);
   const signer = payerPackageSignerText(state.signer, tx);
-  // «Answered on paper» would be the replaced payer's Selbstauskunft.
   const currentPaper = previousPayer ? null : paperIdentification;
   const identification = payerPackageIdentificationText(state.payer_identification, tx, currentPaper);
   const answeredOnPaper = payerAnsweredOnPaper(currentPaper);
   const blockedText = payerPackageBlockedText(state, currentPaper, tx);
   const outdated = pkg?.outdated_reasons ?? [];
-  // Why the QES button is off, said beside it (QA 2026-10-25).
   const sendDisabledHint = !state.signature_enabled
     ? payerPackageSignatureDisabledText(tx)
     : state.risk_hold === "rejected"
@@ -133,7 +108,6 @@ export function LeadPayerPackagePanel({
       : blockedText;
   const locked = disabled || busy !== null;
   const firstDocument = rows[0]?.document ?? null;
-  // Out for the QES: the request decides; otherwise a prepared document can be signed on paper.
   const paperSignable = canEdit && Boolean(onPaperSigned) && !previousPayer && !(pkg && ["sending", "pending", "needs_review"].includes(pkg.status));
   const message = (cause: unknown) => payerPackageErrorText(cause, tx) ?? errorText(cause);
 
@@ -190,7 +164,6 @@ export function LeadPayerPackagePanel({
       </div>
       {signer ? (
         <p className="flex flex-wrap items-center gap-2 text-xs leading-5 text-foreground" data-testid="lead-payer-package-signer">
-          {/* The new payer signs next; nothing on file is his yet (QA 2026-11-01, U-2). */}
           <span className="font-mono text-muted-foreground">{paperIdentification?.papers_predate_payer ? tx("Подпишет:", "Unterschreibt künftig:") : tx("Подписывает:", "Unterschreibt:")}</span>
           <StatusChip tone="neutral"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{signer}</span></StatusChip>
         </p>
@@ -326,7 +299,6 @@ export function LeadPayerPackagePanel({
               <span className="whitespace-nowrap text-[13px] text-muted-foreground" id={`lead-payer-package-language-${leadId}`}>
                 {tx("Язык приглашения", "Sprache der Einladung")}
               </span>
-              {/* The same segmented control as "Кто платит" (owner 2026-10-19). */}
               <div className="flex w-fit gap-1 rounded-lg border border-border bg-card p-1" role="group" aria-labelledby={`lead-payer-package-language-${leadId}`}>
                 {payerPackageLanguages(state).map((option) => (
                   <button
@@ -381,8 +353,6 @@ export function LeadPayerPackagePanel({
               </Button>
             ) : null}
             {actions.sendShown && !actions.sendEnabled && sendDisabledHint ? (
-              // Why the QES button is off, next to it (QA 2026-10-25): the
-              // signature is not connected, or the package has to be remade.
               <span
                 id={`lead-payer-package-send-hint-${leadId}`}
                 className="text-xs leading-5 text-amber-700 dark:text-amber-300"

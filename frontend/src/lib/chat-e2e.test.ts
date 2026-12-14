@@ -75,7 +75,6 @@ async function makeKeyRecord(seed: number): Promise<{
   };
 }
 
-// The old chat encrypted in the browser; the production module no longer can.
 async function encryptLikeTheOldChat(plaintext: Uint8Array, sender: MessageKeyRecord, recipient: MessageKeyEnvelope) {
   const recipientKey = await crypto.subtle.importKey(
     "spki", Uint8Array.from(atob(recipient.public_key), (char) => char.charCodeAt(0)),

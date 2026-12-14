@@ -174,10 +174,6 @@ export function ScheduleWarningsPanel({
   );
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   conflictItemTitle,
   conflictMetaLine,

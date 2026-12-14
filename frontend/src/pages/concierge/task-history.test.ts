@@ -27,14 +27,12 @@ describe("task history detail (concierge QA 2026-11-12 A F1)", () => {
       previous_starts_at: null,
       starts_at: null,
     }), "ru")).toBe("Срок: 12.11.2026 10:00 → 11.11.2026 09:00");
-    // Older entries without the previous values add nothing.
     expect(conciergeTaskHistoryDetail(event("updated", { status: "open", previous_status: "open" }), "ru")).toBeNull();
   });
 
   it("names the checklist step and the file", () => {
     expect(conciergeTaskHistoryDetail(event("checklist_item_toggled", { checklist_id: "c-1", completed: true, label: "Rollstuhl" }), "ru"))
       .toBe("«Rollstuhl» — выполнен");
-    // Entries written before the label was stored fall back to the current step.
     expect(conciergeTaskHistoryDetail(
       event("checklist_item_added", { checklist_id: "c-2" }),
       "de",

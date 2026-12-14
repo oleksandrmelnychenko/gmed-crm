@@ -6,11 +6,6 @@ import { cn } from "@/lib/utils";
 
 type Tx = (ru: string, de: string) => string;
 
-/**
- * Marks a wizard field whose text the client sees (and may change) in the
- * lead cabinet (owner 2026-11-02: «Потрібен вказівник, що це побачать
- * пацієнти»). One component for every such field, next to its label.
- */
 export function ClientVisibleNote({ tx, className }: { tx: Tx; className?: string }) {
   const label = tx("Видно клиенту в кабинете", "Für den Kunden im Portal sichtbar");
   const tooltipId = useId();
@@ -43,7 +38,6 @@ export function ClientVisibleNote({ tx, className }: { tx: Tx; className?: strin
   );
 }
 
-/** The label of the staff-only comment of the services step, with its lock. */
 export function StaffOnlyLabel({ tx }: { tx: Tx }) {
   return (
     <span data-testid="staff-only-label" className="inline-flex items-center gap-1">
@@ -53,14 +47,8 @@ export function StaffOnlyLabel({ tx }: { tx: Tx }) {
   );
 }
 
-/** Longest staff-only comment (`leads.services_internal_note`, checked by the server too). */
 export const SERVICES_INTERNAL_NOTE_MAX_LENGTH = 4000;
 
-/**
- * The staff-only comment of the services step (`leads.services_internal_note`):
- * saved with the wizard's lead update, never sent to the cabinet, the payer
- * link or a client PDF.
- */
 export function ServicesInternalNoteField({
   id,
   value,

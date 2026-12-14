@@ -344,9 +344,6 @@ async fn login_rejects_wrong_password() {
     assert_eq!(body["error"], "unauthorized");
 }
 
-/// QA 2026-11-12 E-4: the allow-list stores only addresses and networks, and
-/// a stored entry that is none (written before the check existed) never
-/// breaks the sign-in: it is skipped, the valid entries still decide.
 #[tokio::test]
 async fn ip_whitelist_rejects_invalid_entries_and_ignores_stored_ones_at_login() {
     let Some((app, pool)) = test_context().await else {
@@ -388,7 +385,6 @@ async fn ip_whitelist_rejects_invalid_entries_and_ignores_stored_ones_at_login()
             .unwrap();
     assert_eq!(stored, 1, "the entry is stored trimmed");
 
-    // A legacy invalid row next to the valid one, and the list switched on.
     sqlx::query(
         "INSERT INTO ip_whitelist (cidr, description) VALUES ('abc.def', 'legacy invalid')",
     )
@@ -418,8 +414,6 @@ async fn ip_whitelist_rejects_invalid_entries_and_ignores_stored_ones_at_login()
         "the loopback entry admits the test client: {body}"
     );
 
-    // Without a valid entry the invalid one admits nobody, and the answer is
-    // the allow-list refusal, not a server error.
     sqlx::query("DELETE FROM ip_whitelist WHERE cidr = '127.0.0.0/8'")
         .execute(&pool)
         .await
@@ -534,7 +528,6 @@ async fn login_answers_a_locked_account_like_a_wrong_password() {
     )
     .await;
 
-    // QA E-19: the lock does not reveal itself (nor the account).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -583,19 +576,12 @@ async fn login_from(
     )
 }
 
-/// QA E-19 (2026-10-11): failures hold the account only for the address they
-/// came from; nobody locks out an account (the CEO's included) with a few
-/// anonymous requests, and the answer never differs from a wrong password.
 #[tokio::test]
 async fn failed_sign_ins_hold_the_account_only_for_their_address() {
     let Some((app, pool)) = test_context().await else {
         return;
     };
-    // The client address comes from the forwarding headers only behind a
-    // trusted proxy (`TRUST_FORWARDED_HEADERS`); requests without the header
-    // keep the suite's peer address.
     // SAFETY: the variable is only read through `std::env`, which serialises
-    // access, and every test of this binary tolerates either value.
     unsafe { std::env::set_var("TRUST_FORWARDED_HEADERS", "true") };
 
     let tag = Uuid::new_v4().simple();
@@ -617,12 +603,10 @@ async fn failed_sign_ins_hold_the_account_only_for_their_address() {
         assert_eq!(body["error"], "unauthorized");
     }
 
-    // The address that guessed is held, even with the right password …
     let (status, body) = login_from(&app, "198.51.100.7", &email, "real-password-only").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "unauthorized");
 
-    // … the account itself is not locked: the owner signs in elsewhere.
     let (status, body) = login_from(&app, "203.0.113.20", &email, "real-password-only").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let locked: bool =
@@ -633,7 +617,6 @@ async fn failed_sign_ins_hold_the_account_only_for_their_address() {
             .unwrap();
     assert!(!locked);
 
-    // An administrator's unlock lifts the hold of the guessing address too.
     let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@gmed.de'")
         .fetch_one(&pool)
         .await
@@ -675,7 +658,6 @@ async fn expired_lock_restarts_the_failed_attempt_count() {
         .await
         .unwrap();
 
-    // The lock ran out: one typo is an ordinary failed attempt, not a new lock.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -912,8 +894,6 @@ async fn forced_password_reset_revokes_sessions_and_gates_new_logins_until_passw
         json_request(&app, "GET", "/api/v1/auth/sessions", Some(&access), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"], "unauthorized");
-    // Sign-in succeeds but the new session is flagged and confined to the
-    // password-change endpoints (see `account_api::forced_password_change_*`).
     let (status, gated) = json_request(
         &app,
         "POST",
@@ -948,8 +928,6 @@ async fn forced_password_reset_revokes_sessions_and_gates_new_logins_until_passw
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // An admin reset always hands over a temporary password: the next login
-    // must replace it (Stage 5 onboarding rule).
     assert_eq!(body["password_change_required"], true);
 }
 
@@ -1155,7 +1133,6 @@ async fn mfa_pending_login_admin_approve_yields_tokens_via_check_pending() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(check1["status"], "pending");
 
-    // The row id alone (administrators see it) redeems nothing.
     for wrong in [None, Some(bearer("not-the-poll-secret"))] {
         let (status, refused) = json_request(
             &app,
@@ -1441,7 +1418,6 @@ async fn totp_enrolment_adds_a_second_step_to_login_and_refuses_replayed_codes()
         None,
     )
     .await;
-    // A token for the seeded user in their own role.
     let staff = format!(
         "Bearer {}",
         jwt::issue_access_token(TEST_SECRET, user_id, "patient_manager", Uuid::new_v4())
@@ -1468,7 +1444,6 @@ async fn totp_enrolment_adds_a_second_step_to_login_and_refuses_replayed_codes()
     );
     let secret = base32_decode(&secret_b32);
 
-    // Not confirmed yet: the login is still password-only.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1508,7 +1483,6 @@ async fn totp_enrolment_adds_a_second_step_to_login_and_refuses_replayed_codes()
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // From now on the password only opens a challenge …
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1524,8 +1498,6 @@ async fn totp_enrolment_adds_a_second_step_to_login_and_refuses_replayed_codes()
         .expect("challenge")
         .to_string();
 
-    // … a wrong code is refused, the code used at enrolment cannot be replayed,
-    // and the next step's code signs in.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1555,7 +1527,6 @@ async fn totp_enrolment_adds_a_second_step_to_login_and_refuses_replayed_codes()
     assert_eq!(status, StatusCode::OK, "{tokens}");
     assert!(tokens["access_token"].is_string());
 
-    // The challenge is single use.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -1567,9 +1538,6 @@ async fn totp_enrolment_adds_a_second_step_to_login_and_refuses_replayed_codes()
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// Owner decision 2026-10-19: the second factor stays for patients. A portal
-/// login starts, confirms and removes the own authenticator app (global QA
-/// 2026-11-10: the set-up answered 403 for the role).
 #[tokio::test]
 async fn a_patient_sets_up_and_removes_the_own_second_factor() {
     let Some((app, pool)) = test_context().await else {
@@ -1626,7 +1594,6 @@ async fn a_patient_sets_up_and_removes_the_own_second_factor() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["enrolled"], true);
 
-    // The code of the enrolment cannot be replayed; the next one removes the factor.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1639,9 +1606,6 @@ async fn a_patient_sets_up_and_removes_the_own_second_factor() {
     assert_eq!(body["enrolled"], false);
 }
 
-/// Owner decision 2026-10-11 (QA E-17): the CEO, the IT admin and the Patient
-/// Manager sign in with a second factor. Without one the session reaches only
-/// the two-factor setup; the enrolment and a refresh open the workspace.
 #[tokio::test]
 async fn mandatory_second_factor_confines_the_session_until_enrolment() {
     let Some((app, pool)) = test_context().await else {
@@ -1717,7 +1681,6 @@ async fn mandatory_second_factor_confines_the_session_until_enrolment() {
     let (status, body) = json_request(&app, "GET", "/api/v1/patients", Some(&access), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A role without the duty signs in as before.
     let billing_email = format!("totp-free-{}@example.com", Uuid::new_v4().simple());
     seed_user_with_password_and_flags(
         &pool,
@@ -1767,9 +1730,6 @@ async fn seeded_admin_bearer(pool: &PgPool) -> String {
     ceo_admin_bearer(admin_id)
 }
 
-/// Owner decision 2026-09-28 (Q12): an account with admin approval and a
-/// forced password change used to be refused on approval forever. Approval
-/// now starts a session confined to the password change.
 #[tokio::test]
 async fn admin_approval_with_a_forced_password_change_starts_a_confined_session() {
     let Some((app, pool)) = test_context().await else {
@@ -1829,7 +1789,6 @@ async fn admin_approval_with_a_forced_password_change_starts_a_confined_session(
     assert_eq!(redeemed["password_change_required"], true);
     let session = bearer(redeemed["access_token"].as_str().unwrap());
 
-    // Confined to the password change until it is replaced.
     let (status, me) = json_request(&app, "GET", "/api/v1/me", Some(&session), None).await;
     assert_eq!(status, StatusCode::OK, "{me}");
     let (status, blocked) =
@@ -1838,8 +1797,6 @@ async fn admin_approval_with_a_forced_password_change_starts_a_confined_session(
     assert_eq!(blocked["error"], "password_change_required");
 }
 
-/// Owner decision 2026-09-28 (Q12): the login e-mail matches regardless of
-/// case and surrounding blanks.
 #[tokio::test]
 async fn login_matches_the_email_case_insensitively() {
     let Some((app, pool)) = test_context().await else {
@@ -1875,7 +1832,6 @@ async fn login_matches_the_email_case_insensitively() {
         assert!(body["access_token"].is_string(), "{typed}: {body}");
     }
 
-    // A second account differing only in case cannot be created.
     let admin = seeded_admin_bearer(&pool).await;
     let (status, body) = json_request(
         &app,
@@ -1919,8 +1875,6 @@ async fn family_state(pool: &PgPool, access_token: &str) -> (Uuid, bool, Option<
     (family_id, row.0, row.1)
 }
 
-/// Owner decision 2026-09-28 (Q12): `session_idle_days` ends a session that
-/// was not refreshed for that long.
 #[tokio::test]
 async fn an_idle_session_cannot_be_refreshed() {
     let Some((app, pool)) = test_context().await else {
@@ -1963,13 +1917,10 @@ async fn an_idle_session_cannot_be_refreshed() {
     let (_, revoked, reason) = family_state(&pool, access).await;
     assert!(revoked);
     assert_eq!(reason.as_deref(), Some("idle_timeout"));
-    // Its access token is refused as well.
     let (status, _) = json_request(&app, "GET", "/api/v1/me", Some(&bearer(access)), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// Owner decision 2026-09-28 (Q12): `max_sessions_per_user` is enforced by
-/// ending the least recently used session.
 #[tokio::test]
 async fn a_new_session_over_the_limit_ends_the_least_recent_one() {
     let Some((app, pool)) = test_context().await else {
@@ -1997,7 +1948,6 @@ async fn a_new_session_over_the_limit_ends_the_least_recent_one() {
         .await
         .expect("session");
         let (family_id, _, _) = family_state(&pool, &pair.access_token).await;
-        // Make the order of activity explicit.
         sqlx::query(
             "UPDATE token_families SET last_activity_at = now() - ($2::int * interval '1 minute') WHERE id = $1",
         )
@@ -2036,8 +1986,6 @@ async fn a_new_session_over_the_limit_ends_the_least_recent_one() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// Owner decision 2026-09-28 (Q12): the session sweeper revokes idle and
-/// expired sessions, so active-session counts stay right.
 #[tokio::test]
 async fn the_session_sweeper_revokes_idle_and_expired_sessions() {
     let Some((_app, pool)) = test_context().await else {
@@ -2099,8 +2047,6 @@ async fn the_session_sweeper_revokes_idle_and_expired_sessions() {
     assert!(!find(live).1);
 }
 
-/// Owner decision 2026-09-28 (Q12): an enrolled authenticator app does not
-/// replace the per-user admin approval (TOM, section "Zweiter Faktor").
 #[tokio::test]
 async fn admin_approval_still_applies_after_the_authenticator_code() {
     let Some((app, pool)) = test_context().await else {

@@ -9,18 +9,8 @@ import { fetchDocuments, generateDocument } from "@/pages/documents/data/documen
 import { regenerateOutdatedDocument } from "@/pages/documents/data/regenerate-document-version";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 
-/** Only these roles generate documents (`POST /documents/generate`). */
 const GENERATING_ROLES = ["ceo", "patient_manager"];
 
-/**
- * After a change of the signed terms reset the order signatures (QA C3-01),
- * the order needs a new Einzelauftrag for the client to sign again. This
- * makes it from the order workspace: a new version of the latest single
- * order document (or the first one) and of an outdated Kostenvoranschlag,
- * then opens the Einzelauftrag in the documents screen,
- * where it is sent for signature. The server fills the period and purpose
- * from the order.
- */
 export function OrderResignAction({
   orderId,
   patientId,
@@ -55,15 +45,9 @@ export function OrderResignAction({
         template_id: "single_order",
         order_id: orderId,
         ...(patientId ? { patient_id: patientId } : { lead_id: leadId }),
-        // Einzelauftrag supports German only; the button follows the UI language.
         language: "de",
         replace_document_id: previous?.id,
       });
-      // The blocker asks to re-sign the Einzelauftrag and the estimate: an
-      // outdated Kostenvoranschlag of a patient's order gets its new version
-      // too (QA 2026-12-08, T1-08), the way «Создать новую версию» of the
-      // «Устарел» banner makes it. Its failure keeps the new Einzelauftrag;
-      // the estimate stays «Устарел» in the documents.
       const outdatedEstimate = patientId
         ? documents.find(
             (doc) =>

@@ -1,8 +1,3 @@
-//! Patient status enables sign-in. The order tariff (GMED One / Reserve /
-//! Behandlung) is optional (owner decision 9, 2026-11-13): without one the
-//! portal shows everything of the patient's own orders — visits, documents,
-//! invoices, notifications, the concierge services already booked — and only
-//! a new concierge request and the team chat need an active tariff.
 use axum::{
     Json,
     extract::{Request, State},
@@ -15,7 +10,6 @@ use uuid::Uuid;
 
 use crate::{auth::middleware::AuthUser, state::AppState};
 
-/// `p` is the patient alias, shared by /me and the request-time check.
 pub(crate) const ACTIVE_SUBSCRIPTION_SQL: &str = "EXISTS(
     SELECT 1 FROM patient_service_packages subscription
     JOIN orders subscription_order ON subscription_order.id = subscription.order_id
@@ -26,9 +20,6 @@ pub(crate) const ACTIVE_SUBSCRIPTION_SQL: &str = "EXISTS(
       AND (subscription.ends_on IS NULL OR subscription.ends_on >= (now() AT TIME ZONE 'Europe/Berlin')::date)
 )";
 
-/// A subscription staff paused (owner decision 2026-11-10): new actions are
-/// closed, but what is already agreed stays readable and the chat with the
-/// manager stays open. `p` is the patient alias, as above.
 pub(crate) const PAUSED_SUBSCRIPTION_SQL: &str = "EXISTS(
     SELECT 1 FROM patient_service_packages subscription
     JOIN orders subscription_order ON subscription_order.id = subscription.order_id
@@ -72,8 +63,6 @@ async fn subscription_matches(
     })
 }
 
-/// The patient record of a portal login; a login without one gets the
-/// subscription refusal, as before.
 async fn portal_patient_id(state: &AppState, auth: &AuthUser) -> Result<Uuid, Response> {
     match super::me::resolve_self_patient_id(state, auth).await {
         Ok(id) => Ok(id),
@@ -82,8 +71,6 @@ async fn portal_patient_id(state: &AppState, auth: &AuthUser) -> Result<Uuid, Re
     }
 }
 
-/// The team chat: an active tariff, or a paused one (the chat with the
-/// manager stays open during a pause, owner decision 2026-11-10).
 pub(crate) async fn require_subscription_or_pause(
     state: &AppState,
     auth: &AuthUser,
@@ -130,8 +117,6 @@ fn basic_path(path: &str) -> bool {
         "/me/account-statement",
         "/me/document-alerts",
         "/me/translation-requests",
-        // The address check of the forms (a lead's payer, a contact): no paid
-        // module, any signed-in user may ask (`email_check.rs`).
         "/me/email-check",
     ]
     .contains(&path)
@@ -150,9 +135,6 @@ fn basic_path(path: &str) -> bool {
         .any(|root| within(path, root))
 }
 
-/// What needs a tariff (owner decision 9, 2026-11-13): a new concierge
-/// request and the team chat. Cancelling an own open request, the booked
-/// services, visits, notifications and the rest of the own orders do not.
 fn tariff_path(method: &Method, path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     (method == Method::POST && path == "/me/concierge-services") || chat_path(path)
@@ -163,10 +145,6 @@ fn chat_path(path: &str) -> bool {
     within(path, "/messages")
 }
 
-/// What a subscription staff paused closes besides a new concierge request
-/// (owner decision 2026-11-10, new actions closed): a new appointment
-/// request and withdrawing one. Without any tariff they stay open — only the
-/// staff pause closes them.
 fn pause_closed_path(method: &Method, path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     let path = path.trim_end_matches('/');

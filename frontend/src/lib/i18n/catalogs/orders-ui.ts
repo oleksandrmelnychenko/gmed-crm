@@ -1,9 +1,4 @@
-/**
- * Texts of orders, contracts, quotes and catalogue names (QA fixes 2026-10-11).
- * Merged into `uiText`; every key exists in German and Russian.
- */
 export const ordersUiDe = {
-  // Server refusals (lib/order-api-errors.ts)
   "api_orders_prepayment_amount_required": "Geben Sie den Betrag der Vorauszahlung ein.",
   "api_orders_prepayment_amount_invalid": "Die Vorauszahlung muss ein Betrag größer als null sein.",
   "api_orders_prepayment_exceeds_order_total": "Die Vorauszahlung darf den aktuellen Auftragsbetrag ({order_total_label}) nicht übersteigen.",
@@ -54,14 +49,12 @@ export const ordersUiDe = {
   "api_providers_service_price_from_required": "Geben Sie für eine Preisspanne den Mindestpreis an.",
   "api_providers_service_name_required": "Geben Sie den Namen der Leistung an (höchstens 255 Zeichen).",
   "api_providers_service_validity_invalid": "„Gültig bis“ darf nicht vor „Gültig ab“ liegen.",
-  // Order workspace
   "orders_error_no_access": "Kein Zugriff auf diesen Auftrag. Aufträge sehen die Mitarbeitenden, die dem Patienten zugewiesen sind.",
   "orders_error_not_found": "Der Auftrag wurde nicht gefunden.",
   "orders_error_draft": "Auftragsentwurf — er wird im Auftragsassistenten geöffnet.",
   "orders_error_draft_open_patient": "Zum Patienten",
   "orders_error_draft_open_lead": "Zur Anfrage",
   "orders_blocking_confidentiality_release_unsigned": "Die Schweigepflichtsentbindung ist nicht unterschrieben.",
-  // Toast after "Abschließen und planen" of an appointment (plural forms).
   "appointments_follow_up_reminders_scheduled_notice_one": "Termin abgeschlossen. {count} Nachsorge-Erinnerung geplant.",
   "appointments_follow_up_reminders_scheduled_notice_few": "Termin abgeschlossen. {count} Nachsorge-Erinnerungen geplant.",
   "appointments_follow_up_reminders_scheduled_notice_many": "Termin abgeschlossen. {count} Nachsorge-Erinnerungen geplant.",

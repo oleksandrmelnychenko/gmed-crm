@@ -183,7 +183,6 @@ export function PatientOperationalSpotlight({
       </div>
 
       <div className={cn("grid grid-cols-1 gap-3", canViewOrders && canViewAppointments && "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
-        {/* Active order card */}
         {canViewOrders ? (
           primaryOrder ? (
             <div className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card p-3.5">
@@ -212,7 +211,6 @@ export function PatientOperationalSpotlight({
                   ) : null}
                 </div>
 
-                {/* 5-segment progress bar */}
                 {primaryPhaseIndex >= 0 ? (
                   <div className="grid grid-cols-5 gap-1" aria-hidden>
                     {PHASE_STEPS.map((step, index) => (
@@ -302,7 +300,6 @@ export function PatientOperationalSpotlight({
           )
         ) : null}
 
-        {/* Next 2-3 upcoming visits */}
         {canViewAppointments ? (
           <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/70 bg-card p-3.5">
             <div className="flex items-center justify-between gap-2">

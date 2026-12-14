@@ -1,15 +1,7 @@
-/**
- * The final invoice bills what was actually delivered, not the estimate 1:1
- * (owner 2026-11-17): the server proposes the delivered quantity per estimate
- * line (`final_quantity`, «по смете» where the order records no delivery)
- * and the delivered services outside the estimate; staff may set any
- * quantity, 0 leaves the line out.
- */
 import { moneyFinalLinePartAmounts, moneyLineAmounts, roundCents, toCents } from "@/lib/money";
 
 import type { CreateForm, DeliveredOrderService, InvoiceLineItem, QuoteOption } from "./types";
 
-/** One VAT category of a planned set-off. */
 export type FinalPreviewRow = {
   kind: "taxed" | "zero_rated" | "passthrough";
   vat_rate: string;
@@ -18,7 +10,6 @@ export type FinalPreviewRow = {
   gross: string;
 };
 
-/** `POST /quotes/{id}/final-preview`: the final invoice and the set-off its release makes. */
 export type FinalInvoicePreview = {
   total_net: string;
   total_vat: string;
@@ -31,14 +22,11 @@ export type FinalInvoicePreview = {
     available_gross: string;
     deduction_gross: string;
     deduction_rows: FinalPreviewRow[];
-    /** Paid money no VAT category of the final takes: set off as a payment at the release (owner 2026-11-17). */
     rest_applied_gross?: string;
   }[];
   deducted_gross: string;
   rest_applied_gross?: string;
-  /** What the patient is asked: after the deductions and the advance rests set off. */
   due_gross: string;
-  /** The Leistungszeitraum the issued invoice prints for these lines. */
   service_period?: { from: string; to: string } | null;
   interim_invoices: { invoice_id: string; invoice_number: string | null; total_gross: string; status: string }[];
 };
@@ -50,18 +38,15 @@ function numberOf(value: unknown) {
   return Number.isFinite(number) ? number : 0;
 }
 
-/** Decimal comma, up to two places, as on the invoice. */
 export function formatQuantity(value: number) {
   return value.toLocaleString("de-DE", { maximumFractionDigits: 2 });
 }
 
-/** A proposed quantity for the form: empty for none, not a standing «0» (owner 2026-11-28). */
 function proposedQuantity(value: unknown) {
   const number = numberOf(value);
   return number > 0 ? String(number) : "";
 }
 
-/** What the final invoice proposes: every estimate line with its delivered quantity and the services outside it. */
 export function createFinalInvoiceSelection(
   lines: InvoiceLineItem[],
   extras: DeliveredOrderService[] = [],
@@ -88,7 +73,6 @@ function quantityOf(values: Record<string, string> | undefined, key: string) {
   return Number.isFinite(number) ? number : Number.NaN;
 }
 
-/** Quantity typed for an estimate line; 0 leaves it out. NaN when not a number. */
 export function finalLineQuantity(form: FinalForm, index: number) {
   return quantityOf(form.lineQuantities, String(index));
 }
@@ -97,7 +81,6 @@ export function finalServiceQuantity(form: FinalForm, serviceId: string) {
   return quantityOf(form.orderServiceQuantities, serviceId);
 }
 
-/** Amounts the line bills on the final invoice, as the server prices them. */
 export function finalLineAmounts(line: InvoiceLineItem, quantity: number) {
   if (!(quantity > 0)) return { net: 0, vat: 0, gross: 0 };
   const billedKnown = line.invoiced_net !== undefined && line.invoiced_gross !== undefined;
@@ -120,12 +103,6 @@ export function finalServiceAmounts(service: DeliveredOrderService, quantity: nu
   return moneyLineAmounts(quantity, numberOf(service.unit_price), numberOf(service.vat_rate), numberOf(service.discount_percent));
 }
 
-/**
- * Delivered services by where the final and interim dialogs show them: a
- * further delivery day of an estimate line (`quote_line_index`) under that
- * line, without «добавлено в ходе заказа»; a service outside the estimate at
- * the end, with it (owner 2026-12-09, QA T4-10).
- */
 export function groupDeliveredServicesByLine(
   lineCount: number,
   services: DeliveredOrderService[],
@@ -143,12 +120,6 @@ export function groupDeliveredServicesByLine(
   return { daysOf: (index: number) => days.get(index) ?? [], added };
 }
 
-/**
- * One estimate line against what is billed of it now: the estimate, the actual
- * quantity (already invoiced + this invoice + the delivery days of the line on
- * rows of their own) and the difference in quantity and gross. `ownActual` is
- * the line's own part, without those rows.
- */
 export function finalLineComparison(
   line: InvoiceLineItem,
   index: number,
@@ -157,17 +128,8 @@ export function finalLineComparison(
 ) {
   const estimate = numberOf(line.quantity);
   const own = finalLineQuantity(form, index);
-  // What earlier invoices billed and the order never delivered comes off
-  // again when the line bills nothing more: eight hours paid ahead, five
-  // worked, are five actual hours (owner 2026-11-29).
   const credited = own > 0 ? 0 : numberOf(line.not_delivered_credit_quantity);
-  // «фактически» beside the line's own quantity: its rows of their own are
-  // not counted there, or typing it in bills them twice (QA 2026-11-19,
-  // B S2-2 / D S2-3).
   const ownActual = roundCents(numberOf(line.invoiced_quantity) + (Number.isFinite(own) ? own : 0) - credited);
-  // Every delivery day of the line counts against its estimate: 2 h + 1 h of
-  // 3 h estimated is the estimate, not «меньше сметы» (owner 2026-12-09, QA
-  // T4-10). Services outside the estimate (no line) are not counted.
   const days = extras
     .filter((extra) => extra.quote_line_index === index)
     .reduce((sum, extra) => {
@@ -176,8 +138,6 @@ export function finalLineComparison(
     }, 0);
   const actual = roundCents(ownActual + days);
   const difference = roundCents(actual - estimate);
-  // The difference priced as one line (VAT on its net), as the invoice prices
-  // a line: −2,5 h is −254,36, not 2,5 × a rounded unit gross (QA 2026-11-19).
   const differenceLineGross = moneyLineAmounts(Math.abs(difference), numberOf(line.unit_price), numberOf(line.vat_rate), numberOf(line.discount_percent)).gross;
   const sign = difference < 0 ? -1 : 1;
   return {
@@ -192,7 +152,6 @@ export function finalLineComparison(
   };
 }
 
-/** Net, VAT and gross of the final invoice: estimate lines and services outside the estimate. */
 export function finalInvoiceTotals(
   lines: InvoiceLineItem[],
   form: FinalForm,
@@ -207,8 +166,6 @@ export function finalInvoiceTotals(
   lines.forEach((line, index) => {
     const quantity = finalLineQuantity(form, index);
     const amounts = finalLineAmounts(line, quantity);
-    // A quantity billed before and never delivered is credited back when the
-    // line bills nothing more (server `not_delivered_credit_line`, QA3 C S1-1).
     const creditGross = numberOf(line.not_delivered_credit_gross);
     if (!(quantity > 0) && creditGross > 0) {
       const creditNet = numberOf(line.not_delivered_credit_net);
@@ -227,17 +184,12 @@ export function finalInvoiceTotals(
   return totals;
 }
 
-/** Gross of the own services outside the estimate the final bills (pass-through costs left out, as the contract budget counts). */
 export function finalOwnExtrasGross(form: FinalForm, extras: DeliveredOrderService[] = []) {
   return roundCents(extras
     .filter((extra) => !extra.is_cost_passthrough)
     .reduce((sum, extra) => sum + finalServiceAmounts(extra, finalServiceQuantity(form, extra.order_leistung_id)).gross, 0));
 }
 
-/**
- * «по смете X € · фактически Y €»: the estimate gross against what the
- * quote's invoices bill of it before plus this final invoice.
- */
 export function finalInvoiceSummary(
   quote: Pick<QuoteOption, "line_items"> | null | undefined,
   form: FinalForm,
@@ -250,7 +202,6 @@ export function finalInvoiceSummary(
   return { estimate, actual, difference: roundCents(actual - estimate) };
 }
 
-/** Every quantity is a number of at least 0, no cancelled service is billed, and the invoice bills something. */
 export function isFinalSelectionValid(
   lines: InvoiceLineItem[],
   form: FinalForm,
@@ -273,7 +224,6 @@ export function isFinalSelectionValid(
     && quantities.some((quantity) => quantity > 0);
 }
 
-/** The services outside the estimate as the API takes them (quantity above 0). */
 export function finalOrderServicesPayload(
   form: FinalForm & Pick<CreateForm, "orderServiceComments">,
   extras: DeliveredOrderService[] = [],
@@ -285,7 +235,6 @@ export function finalOrderServicesPayload(
   });
 }
 
-/** «+2 ч · +142,80 €», «−1 ч · −71,40 €». */
 export function formatFinalDifference(
   difference: number,
   differenceGross: number,

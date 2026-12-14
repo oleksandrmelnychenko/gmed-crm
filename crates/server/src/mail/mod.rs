@@ -1,28 +1,6 @@
-//! Outgoing e-mail through a Resend-compatible HTTP API. The service in use
-//! is eusend (owner decision 2026-11-16): API in Nuremberg, mail servers in
-//! Falkenstein, database in Frankfurt; no data leaves the EU. The client only
-//! speaks the protocol (`POST {base}/emails`, `GET {base}/emails/{id}`,
-//! `Authorization: Bearer`, `Idempotency-Key`), so another Resend-compatible
-//! service needs a new base URL and [`PROVIDER_ID`], not a new client.
-//!
-//! Every message is sent as HTML with a plain-text alternative, with open and
-//! click tracking switched off explicitly (links in sign-in and payer e-mails
-//! must reach the recipient unchanged). The only remote resource of the HTML
-//! is the GMED logo from the console's own server (one URL for everyone, no
-//! tracking); no fonts or styles load from anywhere. Messages never carry
-//! health data. eusend keeps the delivery record and the rendered message for
-//! its log-retention window (30 days on the smaller plans).
-//!
-//! The delivery status of accepted messages is read back from the provider
-//! (`GET /emails/{id}`, [`delivery`]); that needs a key with read access
-//! (eusend `full_access`), a send-only key answers 403.
-//!
-//! Without an API key, a sender and a console URL the mailer reports
-//! `not_configured` and nothing is sent.
-
 pub mod connection;
 pub mod delivery;
-pub mod templates;
+pub use gmed_shared::mail_templates as templates;
 
 use std::time::Duration;
 
@@ -33,18 +11,11 @@ use serde_json::json;
 
 use crate::config::{MAIL_DEFAULT_API_URL, MailConfig};
 
-/// The service the messages go through, stored with every message
-/// (`portal_login_emails.provider`, …) and in audit events. The delivery
-/// check asks only about messages of this provider.
 pub const PROVIDER_ID: &str = "eusend";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
-/// `GET /emails/{id}` returns the rendered HTML and text with the status.
 const MAX_STATUS_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
-/// Attempts for a temporarily unavailable API or a short rate-limit wait.
 const MAX_ATTEMPTS: u32 = 3;
-/// A `Retry-After` longer than this is reported instead of waited for: the
-/// staff member who clicked "send" should not wait on a quota window.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -54,22 +25,17 @@ pub struct MailCapability {
     pub reason_code: &'static str,
 }
 
-/// One message ready for the provider.
 #[derive(Debug, Clone)]
 pub struct OutgoingEmail {
     pub to: String,
     pub subject: String,
     pub text: String,
     pub html: String,
-    /// The same key never sends twice: the provider answers a repeat with the
-    /// id of the first message (at most 255 characters).
     pub idempotency_key: String,
 }
 
-/// What the provider reports about an accepted message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderStatus {
-    /// The provider's status word, lower case (`queued`, `sent`, …).
     pub status: String,
     pub smtp_code: Option<String>,
 }
@@ -77,7 +43,6 @@ pub struct ProviderStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentEmail {
     pub message_id: String,
-    /// The provider had already accepted this message (same idempotency key).
     pub replayed: bool,
 }
 
@@ -124,12 +89,9 @@ impl MailError {
 pub struct MailerSummary {
     pub sender: String,
     pub reply_to: Option<String>,
-    /// `…` and the last four characters of the API key.
     pub key_hint: String,
 }
 
-/// `…` and the last four characters: enough to recognise a key, useless to
-/// anyone who reads it.
 pub fn key_hint(key: &str) -> String {
     let tail: String = key
         .chars()
@@ -142,7 +104,6 @@ pub fn key_hint(key: &str) -> String {
     format!("…{tail}")
 }
 
-/// JSON error with a code the console translates.
 pub fn coded(status: StatusCode, code: &str, message: &str) -> axum::response::Response {
     (
         status,
@@ -155,7 +116,6 @@ pub fn coded(status: StatusCode, code: &str, message: &str) -> axum::response::R
         .into_response()
 }
 
-/// HTTP answer for a delivery failure.
 pub fn error_response(error: &MailError) -> axum::response::Response {
     let status = match error {
         MailError::NotConfigured => StatusCode::SERVICE_UNAVAILABLE,
@@ -173,7 +133,6 @@ pub fn error_response(error: &MailError) -> axum::response::Response {
     coded(status, error.code(), &error.to_string())
 }
 
-/// Company identity for e-mail footers; a missing setting drops its line.
 pub async fn agency_identity(db: &gmed_db::DbPool) -> templates::AgencyIdentity {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         r#"SELECT key, value #>> '{}'
@@ -214,7 +173,6 @@ enum MailerState {
     },
     Ready {
         client: reqwest::Client,
-        /// Base URL without a trailing slash, e.g. `https://api.eusend.dev`.
         api_url: String,
         api_key: SecretString,
         from: String,
@@ -230,26 +188,20 @@ struct AcceptedResponse {
 
 #[derive(Deserialize)]
 struct StatusResponse {
-    /// eusend: the current status of the message.
     #[serde(default)]
     status: Option<String>,
-    /// Resend: the last event of the message (`delivered`, `bounced`, …).
     #[serde(default)]
     last_event: Option<String>,
-    /// Not part of the eusend answer; read when a compatible service adds it.
     #[serde(default)]
     smtp_code: Option<serde_json::Value>,
 }
 
-/// The `code` of an error answer (`{"error": "…", "code": "DAILY_LIMIT_EXCEEDED"}`).
 #[derive(Deserialize)]
 struct ErrorResponse {
     #[serde(default)]
     code: Option<String>,
 }
 
-/// Message ids as the provider issues them (UUIDs at eusend); anything else
-/// is not put into a request path.
 fn is_message_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -258,7 +210,6 @@ fn is_message_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// At most `max` characters of a provider value.
 fn bounded(value: &str, max: usize) -> String {
     value.trim().chars().take(max).collect()
 }
@@ -316,15 +267,12 @@ impl Mailer {
         }
     }
 
-    /// A mailer that sends nothing, e.g. after "disconnect" on the API
-    /// connections page.
     pub fn off(reason_code: &'static str) -> Self {
         Self {
             state: MailerState::NotConfigured { reason_code },
         }
     }
 
-    /// Origin of the console the e-mails link to, without a trailing slash.
     pub fn console_url(&self) -> Option<&str> {
         match &self.state {
             MailerState::Ready { console_url, .. } => Some(console_url),
@@ -332,8 +280,6 @@ impl Mailer {
         }
     }
 
-    /// Sender, reply-to and the last four characters of the key, for the
-    /// API connections page. The key itself never leaves the server.
     pub fn summary(&self) -> Option<MailerSummary> {
         match &self.state {
             MailerState::Ready {
@@ -373,8 +319,6 @@ impl Mailer {
             "subject": email.subject,
             "text": email.text,
             "html": email.html,
-            // Sign-in, payer and reminder links must not be rewritten, and no
-            // pixel is added, whatever the dashboard default says.
             "track_opens": false,
             "track_clicks": false,
         });
@@ -423,8 +367,6 @@ async fn read_bounded_bytes(mut response: reqwest::Response, max_bytes: usize) -
 }
 
 impl Mailer {
-    /// The provider's status of an accepted message (`GET /emails/{id}`).
-    /// One attempt: the delivery sync asks again on its next run.
     pub async fn status(&self, message_id: &str) -> Result<ProviderStatus, MailError> {
         let MailerState::Ready {
             client,
@@ -483,25 +425,20 @@ impl Mailer {
 enum Attempt {
     Retry {
         error: MailError,
-        /// `None`: retrying would take too long.
         wait: Option<Duration>,
     },
     Final(MailError),
 }
 
-/// What an error answer means, by its documented `code` first and the HTTP
-/// status second (eusend error codes, docs/reference/error-codes).
 fn classify_error(status: u16, code: Option<&str>, retry_after: Option<Duration>) -> Attempt {
     match code {
         Some("RECIPIENT_DOMAIN_UNDELIVERABLE") => {
             return Attempt::Final(MailError::RecipientDomainNoMail);
         }
         Some("ALL_SUPPRESSED") => return Attempt::Final(MailError::RecipientBlocked),
-        // Daily or monthly volume, plan limits: waiting seconds does not help.
         Some("DAILY_LIMIT_EXCEEDED" | "MONTHLY_LIMIT_EXCEEDED" | "PLAN_LIMIT_EXCEEDED") => {
             return Attempt::Final(MailError::QuotaReached);
         }
-        // Key, sender domain or account state: the administrator has to act.
         Some(
             "UNAUTHORIZED"
             | "FORBIDDEN"
@@ -527,7 +464,6 @@ fn classify_error(status: u16, code: Option<&str>, retry_after: Option<Duration>
     match status {
         401 | 403 => Attempt::Final(MailError::Rejected(status)),
         400 | 409 | 413 | 422 => Attempt::Final(MailError::InvalidMessage(status)),
-        // `RATE_LIMITED` (100 requests per 10 s) or an unknown 429.
         429 => Attempt::Retry {
             error: MailError::QuotaReached,
             wait: match retry_after {
@@ -579,8 +515,6 @@ async fn post_once(
         .map(Duration::from_secs);
     let bytes = read_bounded_bytes(response, MAX_RESPONSE_BYTES).await;
     match status {
-        // eusend: 201 for a new message, 200 for a repeat of an idempotency
-        // key (the id of the first message).
         200..=202 => {
             let bytes = bytes.ok_or(Attempt::Final(MailError::InvalidResponse))?;
             let accepted: AcceptedResponse = serde_json::from_slice(&bytes)
@@ -619,13 +553,11 @@ mod tests {
 
     const MESSAGE_ID: &str = "9a8b7c6d-5e4f-4a3b-8c1d-0e9f8a7b6c5d";
 
-    /// HTTP status and optional error `code` of a stand-in answer.
     type Answer = (u16, Option<&'static str>);
 
     #[derive(Clone, Default)]
     struct Captured {
         requests: Arc<Mutex<Vec<(HeaderMap, serde_json::Value)>>>,
-        /// HTTP status and optional error `code` of the next answers.
         answers: Arc<Mutex<Vec<Answer>>>,
     }
 
@@ -668,7 +600,6 @@ mod tests {
             .unwrap()
             .push((headers, json!({ "get": id })));
         match id.as_str() {
-            // The eusend shape: camelCase, rendered body, events, no SMTP code.
             "sent-1" => axum::Json(json!({
                 "id": id,
                 "from": "zugang@gmed-health.com",
@@ -683,7 +614,6 @@ mod tests {
                 "events": [{ "type": "sent", "createdAt": "2026-11-16T09:14:09.000Z" }],
             }))
             .into_response(),
-            // The Resend shape: `last_event` instead of `status`.
             "resend-1" => {
                 axum::Json(json!({ "id": id, "last_event": "delivered" })).into_response()
             }
@@ -699,7 +629,6 @@ mod tests {
         }
     }
 
-    /// A local stand-in for the eusend API; nothing leaves the machine.
     async fn fake_api(answers: Vec<Answer>) -> (String, Captured) {
         let captured = Captured::default();
         *captured.answers.lock().unwrap() = answers;
@@ -838,7 +767,6 @@ mod tests {
         ] {
             let (url, captured) = fake_api(vec![(status, Some(code))]).await;
             assert_eq!(mailer(url).send(&message()).await, Err(expected), "{code}");
-            // None of these is retried.
             assert_eq!(captured.requests.lock().unwrap().len(), 1, "{code}");
         }
         assert_eq!(MailError::RecipientBlocked.code(), "mail_recipient_blocked");

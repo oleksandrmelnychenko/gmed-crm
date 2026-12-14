@@ -1,8 +1,3 @@
-//! `GET /patients/birthdays/today`: the header «День рождения · N» (owner
-//! request 2026-12-10). Counts today's birthdays (Europe/Berlin) of the
-//! active patients the caller's list shows with `?birthday=today`; the rule
-//! is in [`crate::services::patient_birthdays`].
-
 use axum::{
     Extension, Json, Router, extract::State, http::StatusCode, response::IntoResponse,
     response::Response, routing::get,

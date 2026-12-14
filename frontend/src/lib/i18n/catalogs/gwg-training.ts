@@ -1,7 +1,3 @@
-/**
- * GwG instruction and reliability of the staff (§ 6 Abs. 2 GwG): the section
- * in "SOP и обучение" (/sops). See docs/architecture/gwg-staff-training_ua.md.
- */
 export interface GwgTrainingTranslations {
   sops_gwg_title: string;
   sops_gwg_empty: string;

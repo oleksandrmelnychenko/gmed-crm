@@ -13,13 +13,11 @@ function localizedNotSetFallback() {
   return translateCatalog(getLang()).common_not_set;
 }
 
-/** "DD.MM.YYYY"; calendar dates are never shifted. */
 export function formatPatientDate(value?: string | null, fallback?: string) {
   if (!value) return fallback ?? localizedNotSetFallback();
   return formatAppDate(value) || value;
 }
 
-/** "DD.MM.YYYY HH:mm" in Berlin time. */
 export function formatPatientDateTime(value?: string | null, fallback?: string) {
   if (!value) return fallback ?? localizedNotSetFallback();
   return formatAppDateTime(value) || value;
@@ -83,11 +81,6 @@ export function getPatientFieldValue(
   return value && value.trim() ? value : nextFallback;
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `usePatientListFormatters()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const PATIENT_LIST_LANGUAGE_HELPERS = {
   formatPatientDate,
   formatPatientDateTime,

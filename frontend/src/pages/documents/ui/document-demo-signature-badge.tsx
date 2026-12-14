@@ -5,7 +5,6 @@ import { useLang } from "@/lib/i18n";
 import { useSignatureSummary } from "../data/use-signature-summary";
 import { SIGNING_ROLES } from "./document-signature-action";
 
-/** The document's archived DEMO result, never a legal signed flag. */
 export function DocumentDemoSignatureBadge({ documentId }: { documentId: string }) {
   const { user } = useAuth();
   const { lang } = useLang();
@@ -16,7 +15,6 @@ export function DocumentDemoSignatureBadge({ documentId }: { documentId: string 
   </StatusChip>;
 }
 
-/** Both states must fit the table's shortest (26 px) row without wrapping. */
 export function DocumentStatusBadges({ documentId, statusLabel, statusClassName }: {
   documentId: string;
   statusLabel: string;

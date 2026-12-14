@@ -1,8 +1,3 @@
-//! End-to-end scenarios of the lead wizard and the parents' / guardians'
-//! cabinet against the real server and a disposable database: every step
-//! goes through the HTTP API the way the cabinet and the staff wizard call
-//! it, and asserts what the screens would show next. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -99,7 +94,6 @@ impl Scn {
         )
     }
 
-    /// The call must answer `expected`; returns the body.
     async fn ok(
         &self,
         expected: StatusCode,
@@ -117,8 +111,6 @@ impl Scn {
         self.upload_with(path, auth, b"").await
     }
 
-    /// Uploads the synthetic PDF with `extra` bytes appended: another scan
-    /// of the same kind (the same bytes twice are refused as a duplicate).
     async fn upload_with(&self, path: &str, auth: &str, extra: &[u8]) -> (StatusCode, Value) {
         let boundary = format!("----gmed-scenario-{}", Uuid::new_v4().simple());
         let mut body = Vec::new();
@@ -170,7 +162,6 @@ impl Scn {
         );
     }
 
-    /// Staff create a minor lead with the given trusted contacts.
     async fn minor_lead(&self, first_name: &str, contacts: Value) -> Uuid {
         let created = self
             .ok(
@@ -191,7 +182,6 @@ impl Scn {
         created["id"].as_str().unwrap().parse().unwrap()
     }
 
-    /// Staff issue a parent's / guardian's own access; returns (user, bearer).
     async fn guardian_access(&self, lead: Uuid, contact: Uuid) -> (Uuid, String) {
         let issued = self
             .ok(
@@ -239,7 +229,6 @@ fn missing(body: &Value) -> Vec<String> {
         .collect()
 }
 
-/// id, name, relation, default payer, birth date, street of a patient relation.
 type RelationRow = (
     Uuid,
     String,
@@ -275,11 +264,6 @@ fn child_personal_data() -> Value {
     })
 }
 
-/// The onboarding artifacts staff produce outside the cabinet (case, signed
-/// consents, framework contract, order, accepted quote, generated contract
-/// documents), as `leads_api.rs` seeds them: the scenarios drive the
-/// cabinet, identification and conversion through the API, not the
-/// contract and quote editors. Returns the order.
 async fn seed_onboarding(app: &Scn, lead: Uuid) -> Uuid {
     let pool = app.pool();
     let tag = lead.simple().to_string();
@@ -301,7 +285,6 @@ async fn seed_onboarding(app: &Scn, lead: Uuid) -> Uuid {
     .execute(pool)
     .await
     .unwrap();
-    // The wizard's prospect step opened the case; its intake is complete.
     let updated = sqlx::query(
         r#"UPDATE cases SET hauptanfragegrund = 'Chronic knee pain', zuweiser = 'Self referral',
                             intake_completed_at = now(), intake_completed_by = $2
@@ -432,9 +415,6 @@ async fn seed_onboarding(app: &Scn, lead: Uuid) -> Uuid {
     order
 }
 
-/// A minor's request the mother filled in: both parents in joint custody,
-/// the child's and both parents' identity documents, the mother receives
-/// the invoice and the father pays as representative.
 struct MinorRequest {
     lead: Uuid,
     mother: Uuid,
@@ -502,9 +482,6 @@ async fn fill_joint_custody_request(app: &Scn, father_citizenship: &str) -> Mino
         )
         .await;
     }
-    // Her own data in full; the father's address and citizenship. His name
-    // and date of birth are his own (or staff's): the cabinet does not ask
-    // the mother for them.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -547,7 +524,6 @@ async fn fill_joint_custody_request(app: &Scn, father_citizenship: &str) -> Mino
     for person in [mother, father] {
         answer_pep(app, &base, person, anna).await;
     }
-    // "Ich" of the mother's login is the mother.
     let body = app
         .ok(
             StatusCode::OK,
@@ -576,9 +552,7 @@ async fn fill_joint_custody_request(app: &Scn, father_citizenship: &str) -> Mino
             })),
         )
         .await;
-    // The father is the paying representative, never a third party.
     assert_eq!(body["payer"]["payer_kind"], "representative", "{body}");
-    // A listed citizenship adds the follow-up questions of the parent.
     let base_missing = |body: &Value| -> Vec<String> {
         missing(body)
             .into_iter()
@@ -590,16 +564,11 @@ async fn fill_joint_custody_request(app: &Scn, father_citizenship: &str) -> Mino
             })
             .collect()
     };
-    // The invoice follows the paying father, the Auftraggeber (owner
-    // 2026-11-03): nothing is asked about the recipient any more.
     assert_eq!(
         body["billing"]["recipient"]["representative_id"],
         json!(father),
         "{body}"
     );
-    // The father has no login: the mother answers how he pays (section 8).
-    // The account holder offered is the paying father — a minor holds no
-    // account (before: the child's name).
     assert_eq!(
         base_missing(&body),
         vec!["payment_method".to_string()],
@@ -639,7 +608,6 @@ async fn submit(app: &Scn, request: &MinorRequest, auth: &str) -> Value {
     .await
 }
 
-/// Staff complete a trusted contact in the wizard (the full list is sent).
 async fn staff_set_contact(app: &Scn, lead: Uuid, contact: Uuid, patch: Value) {
     let current = app.staff_lead(lead).await;
     let mut contacts = current["trusted_contacts"].as_array().unwrap().clone();
@@ -660,8 +628,6 @@ async fn staff_set_contact(app: &Scn, lead: Uuid, contact: Uuid, patch: Value) {
     .await;
 }
 
-/// A representative's own PEP and sanctions answers, as the cabinet sends them
-/// (owner 2026-11-03: every legal representative answers them before the send).
 async fn answer_pep(app: &Scn, base: &str, person: Uuid, auth: &str) {
     app.ok(
         StatusCode::OK,
@@ -683,15 +649,12 @@ async fn enter_identity_data(app: &Scn, lead: Uuid, representative: Uuid, number
             Some(json!({
                 "id_document_type": "passport", "id_document_number": number,
                 "id_issuing_authority": "Stadt Berlin",
-                // A country name from the scan becomes its code.
                 "id_issuing_country": "Deutschland",
                 "id_issued_on": "2020-01-02", "id_valid_until": "2030-01-01"
             })),
         )
         .await;
     assert_eq!(stored["id_issuing_country"], "DE", "{stored}");
-    // The person's own PEP and sanctions answers, as the cabinet gives them
-    // (owner 2026-11-03: every legal representative answers them).
     sqlx::query(
         r#"UPDATE lead_representatives
            SET country_questions = '{"pep_self": false, "pep_related": false, "sanctions_links": false}'::jsonb
@@ -705,7 +668,6 @@ async fn enter_identity_data(app: &Scn, lead: Uuid, representative: Uuid, number
     .unwrap();
 }
 
-/// Generates the GwG identification sheet of a subject; returns the body.
 async fn gwg_sheet(app: &Scn, lead: Uuid, subject: &str) -> (StatusCode, Value) {
     app.call(
         "POST",
@@ -730,7 +692,6 @@ fn line<'a>(status: &'a Value, list: &str, id: Uuid) -> &'a Value {
 }
 
 async fn qualify_and_convert(app: &Scn, lead: Uuid) -> Uuid {
-    // The wizard creates the prospect patient (and the case) first.
     let prospect = app
         .ok(
             StatusCode::OK,
@@ -770,10 +731,6 @@ async fn qualify_and_convert(app: &Scn, lead: Uuid) -> Uuid {
     patient
 }
 
-/// Scenario 1: a minor in joint custody, the mother fills the cabinet, the
-/// father pays as representative; staff identify both parents, sign their
-/// GwG sheets, confirm the father's own-account payment, qualify and
-/// convert.
 #[tokio::test]
 async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
     let Some(app) = Scn::new().await else { return };
@@ -789,8 +746,6 @@ async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
     assert!(after["submitted_at"].is_string(), "{after}");
     assert_eq!(after["changed_since_submit"], false, "{after}");
 
-    // Staff: the father's date of birth from the wizard, the identity
-    // document data of both parents.
     staff_set_contact(&app, lead, father, json!({ "birth_date": "1983-04-06" })).await;
     enter_identity_data(&app, lead, mother, "C01X00T47").await;
     enter_identity_data(&app, lead, father, "C02X00T48").await;
@@ -810,7 +765,6 @@ async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
         format!("representative:{father}"),
         "{status}"
     );
-    // One sheet per parent; nothing is missing for either signature.
     for id in [mother, father] {
         let (code, sheet) = gwg_sheet(&app, lead, &format!("representative:{id}")).await;
         assert_eq!(code, StatusCode::OK, "{sheet}");
@@ -828,7 +782,6 @@ async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
         )
         .await;
     }
-    // The paying father is the payer's line: one confirmation for both.
     let confirmed = app
         .ok(
             StatusCode::OK,
@@ -868,8 +821,6 @@ async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
     assert_eq!(ben_birth, chrono::NaiveDate::from_ymd_opt(1983, 4, 6));
     assert_eq!(anna_street.as_deref(), Some("Mutterweg 1"));
     assert_eq!(ben_street.as_deref(), Some("Vaterweg 2"));
-    // The parent who receives the invoice is the default payer: the paying
-    // father, whom the invoice follows (owner 2026-11-03).
     assert!(ben_default && !anna_default, "{relations:?}");
     let mut expected = vec![anna_relation, ben_relation];
     expected.sort();
@@ -890,7 +841,6 @@ async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
         assignments,
         vec![(request.mother_login, "lead_guardian".to_string())]
     );
-    // The converted request is the patient record now: the cabinet closes it.
     let (code, _) = app.call("GET", &request.base(), &request.anna, None).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
     let (code, me) = app.call("GET", "/me/export", &request.anna, None).await;
@@ -898,8 +848,6 @@ async fn scenario_joint_custody_minor_from_cabinet_to_conversion() {
     assert_eq!(me["patient"]["id"], json!(patient), "{me}");
 }
 
-/// A parent who is a patient already (DEV 2026-10-28): the child's
-/// conversion names the child on the parent's own record too, once.
 #[tokio::test]
 async fn the_conversion_names_the_child_on_the_parents_own_record() {
     let Some(app) = Scn::new().await else { return };
@@ -971,7 +919,6 @@ async fn the_conversion_names_the_child_on_the_parents_own_record() {
         reverse,
         vec![("Mia Muster".to_string(), "child".to_string())]
     );
-    // The mother is no patient: her relation stays one-sided.
     let linked: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM patient_relations WHERE patient_id = $1 AND related_patient_id IS NOT NULL",
     )
@@ -982,9 +929,6 @@ async fn the_conversion_names_the_child_on_the_parents_own_record() {
     assert_eq!(linked, 1);
 }
 
-/// Scenario 2: the father gets his own login and edits the same request:
-/// own data, last write, custody stated by staff, sending again, and staff
-/// uploads after sending.
 #[tokio::test]
 async fn scenario_both_parents_edit_the_same_request() {
     let Some(app) = Scn::new().await else { return };
@@ -994,8 +938,6 @@ async fn scenario_both_parents_edit_the_same_request() {
     let anna = request.anna.clone();
     let (_, ben) = app.guardian_access(lead, father).await;
 
-    // The paying father answers the payment route in his own cabinet now;
-    // what the mother answered for him is there, nothing is missing.
     let his = app.cabinet(lead, &ben).await;
     assert_eq!(missing(&his), Vec::<String>::new(), "{his}");
     assert_eq!(his["billing"]["payment_route_by"], "guardian", "{his}");
@@ -1012,7 +954,6 @@ async fn scenario_both_parents_edit_the_same_request() {
     assert_eq!(hers["billing"]["payment_route_by"], "payer", "{hers}");
     assert!(hers["billing"]["payment_method"].is_null(), "{hers}");
 
-    // His birth date is his to state, not the mother's to change.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -1032,8 +973,6 @@ async fn scenario_both_parents_edit_the_same_request() {
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "representative_not_yours", "{refused}");
 
-    // Both parents save the child's city at the same moment: both saves
-    // answer, one of the two values stays; afterwards the later write stands.
     let personal = format!("{base}/personal-data");
     let (first, second) = tokio::join!(
         app.call("POST", &personal, &anna, Some(json!({ "city": "Potsdam" }))),
@@ -1055,7 +994,6 @@ async fn scenario_both_parents_edit_the_same_request() {
         "Berlin"
     );
 
-    // Staff confirm the custody the cabinet stated: read-only for both.
     app.ok(
         StatusCode::OK,
         "POST",
@@ -1080,7 +1018,6 @@ async fn scenario_both_parents_edit_the_same_request() {
             .await;
         assert_eq!(code, StatusCode::CONFLICT, "{refused}");
         assert_eq!(refused["code"], "custody_set_by_staff", "{refused}");
-        // The same value is no change.
         app.ok(
             StatusCode::OK,
             "POST",
@@ -1091,8 +1028,6 @@ async fn scenario_both_parents_edit_the_same_request() {
         .await;
     }
 
-    // The mother sends; afterwards the request is read-only for both parents
-    // (owner 2026-10-26): the father's change is refused, nothing to send again.
     submit(&app, &request, &anna).await;
     let (code, refused) = app
         .call(
@@ -1111,10 +1046,6 @@ async fn scenario_both_parents_edit_the_same_request() {
         );
     }
 
-    // Staff upload another scan of the father's identity document in the
-    // wizard after sending (the parents' own scan is on file, the same bytes
-    // again would be a duplicate): no change by the parents, nothing to send
-    // again.
     let (code, uploaded) = app
         .upload_with(
             &format!("/leads/{lead}/representatives/{father}/identity-document"),
@@ -1139,10 +1070,6 @@ async fn scenario_both_parents_edit_the_same_request() {
     assert_eq!(intake["changed_since_submit"], false, "{intake}");
 }
 
-/// Owner decision 2026-10-23: the payment method is the paying person's
-/// answer. The father pays and has an own login: the mother sends the
-/// request without it, the father answers it in his cabinet and sends
-/// again; his save reaches the mother's open cabinet as a realtime event.
 #[tokio::test]
 async fn scenario_the_paying_parent_answers_the_payment_method() {
     let Some(app) = Scn::new().await else { return };
@@ -1151,7 +1078,6 @@ async fn scenario_the_paying_parent_answers_the_payment_method() {
     let base = request.base();
     let anna = request.anna.clone();
     let (father_login, ben) = app.guardian_access(lead, father).await;
-    // Section 8 not answered yet: the father answers it himself.
     sqlx::query(
         "UPDATE lead_payer_declarations
          SET payment_method = NULL, payment_method_details = NULL, account_country = NULL,
@@ -1171,13 +1097,10 @@ async fn scenario_the_paying_parent_answers_the_payment_method() {
     assert_eq!(his["billing"]["payment_route_by"], "guardian", "{his}");
     assert_eq!(missing(&his), vec!["payment_method".to_string()], "{his}");
 
-    // The mother sends without the payment method.
     let sent = submit(&app, &request, &anna).await;
     assert!(sent["submitted_at"].is_string(), "{sent}");
     assert_eq!(sent["changed_since_submit"], false, "{sent}");
 
-    // The father answers it in his own cabinet after the send: his own part
-    // stays open and goes to GMED with the save (owner 2026-10-26).
     app.consent(lead, &ben, "lead_inquiry_processing").await;
     let answered = app
         .ok(
@@ -1194,7 +1117,6 @@ async fn scenario_the_paying_parent_answers_the_payment_method() {
         .await;
     assert_eq!(missing(&answered), Vec::<String>::new(), "{answered}");
     assert_eq!(answered["changed_since_submit"], false, "{answered}");
-    // The mother's open cabinet is told (metadata only) and reads it again.
     let targets: Vec<Uuid> = sqlx::query_scalar(
         "SELECT target_user_ids FROM realtime_events
          WHERE entity_id = $1 AND event_type = 'lead.portal_updated' AND actor_user_id = $2
@@ -1219,17 +1141,12 @@ async fn scenario_the_paying_parent_answers_the_payment_method() {
     );
 }
 
-/// Scenario 3: a minor under a court-appointed guardian (Vormund): the
-/// guardian relation needs the custody "guardian" at the wizard and in the
-/// cabinet; the Vormund fills the request, is identified with an own sheet
-/// and is the contracting party after the conversion.
 #[tokio::test]
 async fn scenario_minor_with_a_court_guardian() {
     let Some(app) = Scn::new().await else { return };
     let guardian = Uuid::new_v4();
     let guardian_contact = json!({ "id": guardian, "name": "Greta Vormund", "relation": "guardian",
         "email": unique("greta.vormund"), "phone": "+49 30 000003" });
-    // A new lead has no custody yet: the Vormund is refused at the contact.
     let (code, refused) = app
         .call(
             "POST",
@@ -1243,10 +1160,7 @@ async fn scenario_minor_with_a_court_guardian() {
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "relation_guardian_needs_custody");
     assert_eq!(refused["contact_id"], json!(guardian));
-    // Staff state the guardianship first, then name the Vormund.
     let lead = app.minor_lead("Lina", json!([])).await;
-    // The child's date of birth is staff's to set: the cabinet may only
-    // repeat it (owner rule, server 422 `dob_staff_only` on a change).
     sqlx::query("UPDATE leads SET date_of_birth = DATE '2014-02-03' WHERE id = $1")
         .bind(lead)
         .execute(app.pool())
@@ -1268,8 +1182,6 @@ async fn scenario_minor_with_a_court_guardian() {
         Some(json!({ "trusted_contacts": [guardian_contact] })),
     )
     .await;
-    // While the contact is the Vormund, neither staff nor the cabinet leave
-    // the custody "guardian".
     for custody in [json!("joint"), json!("sole_parent"), Value::Null] {
         let (code, refused) = app
             .call(
@@ -1297,8 +1209,6 @@ async fn scenario_minor_with_a_court_guardian() {
     assert_eq!(people[0]["relation"], "guardian");
     assert_eq!(people[0]["mine"], true);
     assert!(!missing(&view).iter().any(|key| key == "custody"), "{view}");
-    // Staff stated it: the cabinet may not change it (409 before the
-    // relation rule).
     let (code, refused) = app
         .call(
             "POST",
@@ -1351,13 +1261,9 @@ async fn scenario_minor_with_a_court_guardian() {
     }
     answer_pep(&app, &base, guardian, &greta).await;
     let view = app.cabinet(lead, &greta).await;
-    // "The recipient pays" (ticked by default) names the Vormund as payer at
-    // once (owner decision 2026-10-23): she is the paying representative,
-    // and her own login answers how she pays.
     assert_eq!(view["payer"]["payer_kind"], "representative", "{view}");
     assert_eq!(missing(&view), vec!["payment_method".to_string()], "{view}");
     assert_eq!(view["billing"]["recipient"]["name"], "Greta Vormund");
-    // Sending the answer again and naming her as payer change nothing.
     let body = app
         .ok(
             StatusCode::OK,
@@ -1473,16 +1379,9 @@ async fn scenario_minor_with_a_court_guardian() {
     assert_eq!(relations.len(), 1, "{relations:?}");
     assert_eq!(relations[0].1, "guardian");
     assert_eq!(contracting, vec![relations[0].0]);
-    // The Vormund is the default payer and the only contracting party.
     assert!(relations[0].2, "{relations:?}");
 }
 
-/// Scenario 4: the paying father's black-list citizenship requires the
-/// enhanced check (before: a paying parent, stored as representative since
-/// 2026-10-19, never counted as the payer of the rule). The mother answers
-/// the father's block R, the father answers the payer questions with the
-/// source of funds in his own cabinet, the funds have one source, and each
-/// parent's sheet carries that parent's PEP answer only.
 #[tokio::test]
 async fn scenario_enhanced_check_by_a_parents_citizenship() {
     let Some(app) = Scn::new().await else { return };
@@ -1509,11 +1408,6 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
         "{enhanced}"
     );
 
-    // Block R of the father, before sending; the reason is never shown. His
-    // black-list citizenship is level 2 of the lead (one level per lead, owner
-    // 2026-10-24), so the lead's A, K and L open with it — K and L were
-    // answered with the base form, A asks the sector, L the paying father's
-    // own economic interest.
     let hers = app.cabinet(lead, &anna).await;
     assert_eq!(hers["follow_up"]["before_submit"], true, "{hers}");
     assert_eq!(
@@ -1553,9 +1447,6 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
         json!([]),
         "{answered}"
     );
-    // A child has no occupation or sector (QA 2026-10-24, B-4): block A asks
-    // nothing of the child — the paying father states his own in the payer
-    // section — so A is complete without an answer about the child.
     assert_eq!(
         answered["follow_up"]["missing"]["A"],
         json!([]),
@@ -1592,8 +1483,6 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
     );
     submit(&app, &request, &anna).await;
 
-    // The father pays: his own cabinet has the payer questions, with the
-    // source of funds and its proof.
     let (_, ben) = app.guardian_access(lead, father).await;
     let his = app.cabinet(lead, &ben).await;
     assert_eq!(his["payer_questionnaire"]["available"], true, "{his}");
@@ -1617,9 +1506,6 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
         Some(json!({ "acknowledged": true, "contact_channels": ["email"] })),
     )
     .await;
-    // The relationship is the father's own relation to the child: neither
-    // asked nor accepted in his section (before: required and refused, so
-    // the section could never be sent).
     let (code, refused) = app
         .call(
             "POST",
@@ -1666,7 +1552,6 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
         his["payer_questionnaire"]["submitted_at"].is_string(),
         "{his}"
     );
-    // One source of the payer's funds: the father's own statement.
     let declaration = app
         .ok(
             StatusCode::OK,
@@ -1681,17 +1566,14 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
     assert_eq!(funds["payer"]["entered_by"], "payer", "{funds}");
     assert_eq!(funds["payer"]["sources"], json!(["employment"]), "{funds}");
     assert_eq!(funds["patient"]["sources"], json!([]), "{funds}");
-    // The paying representative stays the representative.
     assert_eq!(
         declaration["declaration"]["payer_kind"], "representative",
         "{declaration}"
     );
-    // The mother never sees the father's payer answers.
     let hers = app.cabinet(lead, &anna).await;
     assert!(hers["payer_questionnaire"].is_null(), "{hers}");
     assert!(!hers.to_string().contains("Ingenieur"), "{hers}");
 
-    // Each parent's sheet: the own PEP answer only, never the other's.
     enter_identity_data(&app, lead, mother, "C01X00T47").await;
     enter_identity_data(&app, lead, father, "C02X00T48").await;
     let mut texts = Vec::new();
@@ -1721,12 +1603,6 @@ async fn scenario_enhanced_check_by_a_parents_citizenship() {
     assert!(texts[1].contains("Minister"), "father's sheet");
 }
 
-/// Block L of a minor's enhanced check asks nothing of the child about the
-/// own economic interest or the own PEP status (QA 2026-10-24, B-4). The
-/// paying parent's economic interest is answered where the cabinet asks it:
-/// in the payer section, as `acts_on_own_account` with the payer — never as
-/// a statement (`/identification` refuses the key). Document review
-/// 2026-10-24.
 #[tokio::test]
 async fn scenario_block_l_of_a_paying_parent_is_answered_with_the_payer() {
     let Some(app) = Scn::new().await else { return };
@@ -1734,7 +1610,6 @@ async fn scenario_block_l_of_a_paying_parent_is_answered_with_the_payer() {
     let (lead, father) = (request.lead, request.father);
     let base = request.base();
     let anna = request.anna.clone();
-    // The child is an Iranian citizen too: block L joins the follow-up.
     let mut child = child_personal_data();
     child["citizenships"] = json!(["DE", "IR"]);
     app.ok(
@@ -1756,11 +1631,6 @@ async fn scenario_block_l_of_a_paying_parent_is_answered_with_the_payer() {
     )
     .await;
     let view = app.cabinet(lead, &anna).await;
-    // Block L asks nothing of the child about the own economic interest or
-    // the own PEP status (QA 2026-10-24, B-4): a child acts in nobody's
-    // economic interest and is no PEP; the paying father answers for himself
-    // in the payer section. Whether the child is a PEP's family member and
-    // the sanctions links stay the child's questions.
     let block_l = view["follow_up"]["missing"]["L"].as_array().cloned();
     assert!(
         block_l
@@ -1783,7 +1653,6 @@ async fn scenario_block_l_of_a_paying_parent_is_answered_with_the_payer() {
         "{}",
         view["progress"]
     );
-    // The statement endpoint does not take it.
     let (code, refused) = app
         .call(
             "POST",
@@ -1793,8 +1662,6 @@ async fn scenario_block_l_of_a_paying_parent_is_answered_with_the_payer() {
         )
         .await;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
-    // The payer section does, for the paying father (named as the cabinet
-    // names him: with his e-mail on file).
     let father_email = view["representation"]["representatives"]
         .as_array()
         .unwrap()
@@ -1848,9 +1715,6 @@ async fn document_text(app: &Scn, document: &str) -> String {
         .join(" ")
 }
 
-/// Scenario 5: the converted child turns 18: the job closes both parents'
-/// access and logins (they reach nothing else), staff are told once, and
-/// the patient gets an own login.
 #[tokio::test]
 async fn scenario_the_child_comes_of_age() {
     let Some(app) = Scn::new().await else { return };
@@ -1872,7 +1736,6 @@ async fn scenario_the_child_comes_of_age() {
     let birth = today
         .checked_sub_months(chrono::Months::new(18 * 12))
         .unwrap();
-    // The day before the birthday nothing happens.
     sqlx::query("UPDATE patients SET birth_date = $2 WHERE id = $1")
         .bind(patient)
         .bind(birth)
@@ -1892,8 +1755,6 @@ async fn scenario_the_child_comes_of_age() {
     assert_eq!(report.lead_accesses_revoked, 2, "{report:?}");
     assert_eq!(report.logins_deactivated, 2, "{report:?}");
     assert_eq!(report.notifications, 1, "{report:?}");
-    // Both parents' logins reached only this child: switched off, the
-    // cabinet answers 401 to their sessions.
     for login in [&request.anna, &ben] {
         let (code, _) = app.call("GET", "/me/lead-requests", login, None).await;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
@@ -1912,7 +1773,6 @@ async fn scenario_the_child_comes_of_age() {
         again,
         gmed_server::services::coming_of_age::ComingOfAgeReport::default()
     );
-    // The patient's own login.
     let issued = app
         .ok(
             StatusCode::CREATED,
@@ -1931,9 +1791,6 @@ async fn scenario_the_child_comes_of_age() {
     assert_eq!(me["patient"]["id"], json!(patient));
 }
 
-/// Scenario 6: an adult under a legal guardianship (Betreuer): the adult
-/// names the Betreuer in the own cabinet; the Betreuer is identified with an
-/// own line and sheet; no parents' access exists for an adult.
 #[tokio::test]
 async fn scenario_adult_with_a_legal_guardian() {
     let Some(app) = Scn::new().await else { return };
@@ -2054,7 +1911,6 @@ async fn scenario_adult_with_a_legal_guardian() {
     )
     .await;
 
-    // An adult has no parents' access: the Betreuer gets none.
     let (code, refused) = app
         .call(
             "POST",
@@ -2066,7 +1922,6 @@ async fn scenario_adult_with_a_legal_guardian() {
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "guardian_access_minors_only");
 
-    // Staff identify the Betreuer: an own line and an own sheet.
     let stored = app
         .ok(
             StatusCode::OK,
@@ -2081,8 +1936,6 @@ async fn scenario_adult_with_a_legal_guardian() {
         )
         .await;
     assert_eq!(stored["id_issuing_country"], "DE");
-    // The person's own PEP and sanctions answers, as the cabinet gives them
-    // (owner 2026-11-03: every legal representative answers them).
     sqlx::query(
         r#"UPDATE lead_representatives
            SET country_questions = '{"pep_self": false, "pep_related": false, "sanctions_links": false}'::jsonb
@@ -2119,7 +1972,6 @@ async fn scenario_adult_with_a_legal_guardian() {
         Some(json!({ "compliance_kind": "other" })),
     )
     .await;
-    // Karl's own sheet waits for his document data.
     let (code, own) = gwg_sheet(&app, lead, "contract_partner").await;
     assert_eq!(code, StatusCode::OK, "{own}");
     assert!(
@@ -2131,10 +1983,6 @@ async fn scenario_adult_with_a_legal_guardian() {
     );
 }
 
-/// Scenario 7: a repeat request of an existing patient: the country written
-/// out on the patient becomes the ISO code of the lead, and the patient form
-/// is no conversion blocker of a repeat order. Then a converted minor's
-/// repeat request: the parents and the custody come from the record.
 #[tokio::test]
 async fn scenario_repeat_request_of_an_existing_patient() {
     let Some(app) = Scn::new().await else { return };
@@ -2179,7 +2027,6 @@ async fn scenario_repeat_request_of_an_existing_patient() {
     let reasons = staff["readiness"]["blocking_reasons"].to_string();
     assert!(!reasons.contains("Patient form is not signed"), "{reasons}");
 
-    // A converted minor's repeat request starts with the parents on record.
     let request = fill_joint_custody_request(&app, "DE").await;
     let (first, mother, father) = (request.lead, request.mother, request.father);
     submit(&app, &request, &request.anna).await;
@@ -2203,8 +2050,6 @@ async fn scenario_repeat_request_of_an_existing_patient() {
     assert_eq!(contacts.len(), 2, "{contacts:?}");
     let reasons = staff["readiness"]["blocking_reasons"].to_string();
     assert!(!reasons.contains("Patient form is not signed"), "{reasons}");
-    // The mother's login does not reach the new request by itself; staff
-    // issue her access and the same login is reused.
     let (code, list) = app
         .call("GET", "/me/lead-requests", &request.anna, None)
         .await;
@@ -2229,10 +2074,6 @@ async fn scenario_repeat_request_of_an_existing_patient() {
     assert_eq!(issued["reused"], true, "{issued}");
     assert_eq!(issued["user_id"], json!(request.mother_login), "{issued}");
     let view = app.cabinet(repeat, &request.anna).await;
-    // The custody comes from the record and is staff's; the child's
-    // citizenships come back from the record (before: asked again). The
-    // parents' citizenships have no place on the patient relations and are
-    // asked again.
     assert_eq!(view["representation"]["custody"], "joint", "{view}");
     assert_eq!(
         view["representation"]["custody_set_by_staff"], true,

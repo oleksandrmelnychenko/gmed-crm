@@ -13,9 +13,7 @@ describe("repeat patient order", () => {
     expect(formatIntakeDate(null)).toBe("—");
   });
   it("displays timestamps on their Berlin date", () => {
-    // 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(formatIntakeDate("2026-09-27T21:30:00Z")).toBe("27.09.2026");
-    // 00:30 in Berlin, still 27 Sep in UTC.
     expect(formatIntakeDate("2026-09-27T22:30:00+00:00")).toBe("28.09.2026");
   });
   it("rounds VAT on each service before summing", () => {
@@ -36,7 +34,6 @@ describe("repeat patient order", () => {
       representative_name: "", representative_phone: "", representative_authority: "",
     };
     expect(changedFacts(facts, { ...facts })).toEqual([]);
-    // Typed and cleared again: nothing changed.
     expect(changedFacts(facts, { ...facts, address_supplement: "" })).toEqual([]);
     expect(changedFacts(facts, { ...facts, address_supplement: "Hinterhaus" })).toEqual(["address_supplement"]);
     expect(changedFacts({ ...facts, address_supplement: "Hinterhaus" }, facts)).toEqual(["address_supplement"]);

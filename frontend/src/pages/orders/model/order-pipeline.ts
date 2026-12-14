@@ -76,11 +76,6 @@ export type OrderPipelineAppointment = {
   title: string;
   appointment_type: string;
   date: string;
-  /**
-   * The day the visit ends when that is later than `date` (an overnight
-   * operation, a hospital stay); null or absent for a visit of one day. The
-   * end time may then lie before the start time.
-   */
   end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
@@ -90,32 +85,20 @@ export type OrderPipelineAppointment = {
   primary_doctor_name?: string | null;
   doctor_name: string | null;
   additional_doctors?: AppointmentAdditionalDoctor[];
-  /** Ids to plan the next visit with the same doctor; older servers leave them out. */
   provider_id?: string | null;
   doctor_id?: string | null;
-  /** Booked interpreter; older servers leave it out. */
   interpreter_id?: string | null;
   interpreter_name: string | null;
   interpreter_response: string | null;
-  /** The interpreter's question or reason for declining; older servers leave it out. */
   interpreter_response_comment?: string | null;
-  /** Null while the plan is not shown to the patient yet; absent from older servers. */
   portal_released_at?: string | null;
-  /** Medical visit whose doctor/provider has no line in the order's accepted quote. */
   outside_signed_quote?: boolean;
-  /**
-   * Medical visit shown to a role without the clinical view (Billing): only
-   * date, time and status; title is the fixed blocked-slot placeholder.
-   */
   is_blocked?: boolean;
-  /** The visit's own «interpreter needed» mark; null leaves it to the order's planning. */
   interpreter_needed?: boolean | null;
-  /** The interpreter's latest report (plan stage 7): hours and its review state. */
   report_hours?: number | null;
   report_status?: "pending" | "approved" | "rejected" | null;
 };
 
-/** Shows the blocked-slot placeholder titles of a pipeline in the UI language. */
 export function localizePipelineAppointments<T extends { appointments: OrderPipelineAppointment[] }>(pipeline: T): T {
   return {
     ...pipeline,
@@ -139,7 +122,6 @@ export type OrderPipeline = {
   medical: OrderPipelineMedical;
   care_team: OrderPipelineCareTeamMember[];
   appointments: OrderPipelineAppointment[];
-  /** `total` counts the live lines only; cancelled lines are reported apart. */
   services: {
     total: number;
     planned: number;
@@ -195,12 +177,10 @@ export const pipelineStateLabel = (state: OrderPipelineStageState, lang: string)
 export const pipelineMissingLabel = (reason: string, lang: string) =>
   MISSING_LABELS[reason] ? pick(MISSING_LABELS[reason], lang) : reason;
 
-/** The stage the team should work on now: the first one that is neither done nor skipped. */
 export function currentPipelineStage(stages: OrderPipelineStage[]): OrderPipelineStageKey | null {
   return stages.find((stage) => stage.state === "pending" || stage.state === "active")?.key ?? null;
 }
 
-/** Order section where the work of a pipeline stage is actually done. */
 export function pipelineStageSection(key: OrderPipelineStageKey): OrderSectionKey {
   switch (key) {
     case "medical":

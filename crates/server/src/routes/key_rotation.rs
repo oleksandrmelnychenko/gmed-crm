@@ -1,15 +1,3 @@
-//! Encryption key rotation across all database stores and on-disk blobs.
-//!
-//! Operator workflow:
-//!   1. Generate a new key, add it to MESSAGE_ENCRYPTION_KEYS, set
-//!      MESSAGE_ENCRYPTION_KEY_ACTIVE to the new id, restart.
-//!   2. New writes are sealed with the new id automatically (with HKDF domain
-//!      separation and AAD binding).
-//!   3. Call POST /admin/security/key-rotation/rewrap repeatedly (or wait for
-//!      the periodic background sweep) until GET /admin/security/key-rotation/status
-//!      reports the old key in `safe_to_retire_keys`.
-//!   4. Remove the old key from MESSAGE_ENCRYPTION_KEYS, restart again.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -48,7 +36,6 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Deserialize)]
 struct RewrapQuery {
-    /// How many rows/files to process per store in a single call (default 500, max 5000).
     #[serde(default)]
     batch_size: Option<i64>,
 }
@@ -379,7 +366,6 @@ async fn rewrap_datev_connections(
 ) -> Result<u64, RewrapError> {
     let mut count = 0u64;
 
-    // 1. Singleton datev_read_connection (both client credentials and OAuth tokens).
     {
         let mut tx = pool.begin().await?;
         let row = sqlx::query(
@@ -462,7 +448,6 @@ async fn rewrap_datev_connections(
         tx.commit().await?;
     }
 
-    // 2. Unexpired datev_oauth_pending rows.
     {
         let mut tx = pool.begin().await?;
         let rows = sqlx::query(
@@ -754,9 +739,6 @@ async fn rewrap_notification_channels(
     Ok(count)
 }
 
-/// Rotates inner + outer encryption layers for tables storing files in
-/// `uploads/documents/{storage_key}` with `file_nonce` and `encryption_key_id`
-/// (`internal_note_attachments` and `concierge_operational_task_attachments`).
 #[allow(clippy::too_many_arguments)]
 async fn rewrap_double_encrypted_attachments(
     pool: &PgPool,
@@ -838,7 +820,6 @@ async fn rewrap_double_encrypted_attachments(
                 }
             };
 
-            // Unwrap outer document blob envelope, then inner DB-keyed layer.
             let inner_ct = registry
                 .open_blob(&raw_on_disk)
                 .map_err(|_| RewrapError::Decrypt(id))?;
@@ -906,12 +887,6 @@ async fn rewrap_double_encrypted_attachments(
     Ok(rotated)
 }
 
-/// Re-encrypts up to `batch_size` rows per store that are sealed with a non-active key.
-///
-/// Crash-safe: every DB row mutation runs inside a real transaction holding
-/// `FOR UPDATE SKIP LOCKED`, and every encrypted attachment on disk is written
-/// to a fresh unique key (`0o600` + `sync_all`) BEFORE the DB update commits;
-/// the old file is removed only AFTER commit.
 pub async fn rewrap_messages(
     pool: &PgPool,
     registry: &KeyRegistry,
@@ -927,7 +902,6 @@ pub async fn rewrap_messages(
     let mut cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)> = None;
 
     while (messages_rewrapped as i64) < batch_size && scanned < max_scanned {
-        // Candidate IDs for direct_messages: non-active key rows + legacy plaintext message rows.
         let candidates = sqlx::query(
             r#"SELECT id, created_at
                FROM direct_messages
@@ -1138,7 +1112,6 @@ pub async fn rewrap_messages(
         }
     }
 
-    // Rotate all remaining encrypted database stores.
     messages_rewrapped += rewrap_mollie_connection(pool, registry, &active).await?;
     messages_rewrapped += rewrap_mail_connection(pool, registry, &active).await?;
     messages_rewrapped += rewrap_signature_connection(pool, registry, &active).await?;
@@ -1227,7 +1200,6 @@ pub async fn rewrap_messages(
     })
 }
 
-/// Scans `dir` recursively (skipping symlinks) and counts document blob states.
 async fn collect_document_blob_distribution(
     registry: &KeyRegistry,
     root: &Path,
@@ -1298,9 +1270,6 @@ async fn collect_document_blob_distribution(
     (summary, by_key)
 }
 
-/// Returns per-key-id counts across all encrypted database stores and document
-/// blobs, plus `safe_to_retire_keys` naming non-active keys with zero remaining
-/// references anywhere.
 pub async fn collect_key_distribution(
     pool: &PgPool,
     registry: &KeyRegistry,
@@ -1440,10 +1409,6 @@ async fn read_header_bytes(file: &mut tokio::fs::File, buf: &mut [u8]) -> std::i
     Ok(read)
 }
 
-/// Recursively walks `dir` (never following symlinks) and seals up to `limit`
-/// files that are still plaintext, use legacy `GMEDENC1`, or sit on a retired
-/// key. Each file is written atomically through a unique `0o600` temporary
-/// sibling, `fsync`'d, and renamed into place.
 pub async fn rewrap_document_files(
     registry: &KeyRegistry,
     dir: &Path,

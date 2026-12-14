@@ -16,7 +16,7 @@ import {
 import { appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import { PAYMENT_METHODS, asksAccount, isRemovedPaymentMethod, withPaymentMethod, withViaThirdParty } from "@/pages/patient-lead/lead-request-billing-model";
-import { asLeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
+import { asLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 
 import {
   ChoiceInput,
@@ -46,14 +46,6 @@ import {
   type OwnerField,
 } from "./payer-link-model";
 import { LabeledField, Notice, RequiredMark, UploadBlock, YesNoSelect } from "./payer-link-parts";
-
-// Steps 4–6 of the payer page (contract phase 3a, 5.1): the beneficial
-// owners of an organisation, the relationship and the source of funds, and
-// the payment route of phase 2's section 8.
-
-// ---------------------------------------------------------------------------
-// 4 Beneficial owners
-// ---------------------------------------------------------------------------
 
 function OwnerCard({
   context,
@@ -156,10 +148,6 @@ function OwnerCard({
   );
 }
 
-/**
- * Every natural person above 25 % — or "nobody". A person goes to the server
- * only with both names and a share; the list only when the shares fit.
- */
 export function OwnersStep({ context }: { context: StepContext }) {
   const { form, text } = context;
   const none = form.draft.beneficial_owners_none === "yes";
@@ -188,7 +176,6 @@ export function OwnersStep({ context }: { context: StepContext }) {
           {owners.length === 0 ? <p className="text-sm text-muted-foreground">{text.noOwners}</p> : null}
           {owners.map((owner, index) => (
             <OwnerCard
-              // Owners have no id of their own; the position is what the list is.
               key={index}
               context={context}
               index={index}
@@ -225,10 +212,6 @@ export function OwnersStep({ context }: { context: StepContext }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// 5 Relationship and source of funds
-// ---------------------------------------------------------------------------
-
 export function FundsStep({
   context,
   fundsAsked = true,
@@ -236,13 +219,13 @@ export function FundsStep({
   uploads,
 }: {
   context: StepContext;
-  /** The source of funds is asked only by a trigger of the enhanced check (2026-10-19). */
   fundsAsked?: boolean;
   proofRequired: boolean;
   uploads: UploadControl;
 }) {
   const { form, text } = context;
   const organisation = isOrganisation(context.payerType);
+  const selectedFundsSources = new Set(form.draft.funds_sources);
   return (
     <div className="space-y-5" data-testid="payer-link-step-funds">
       <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -251,7 +234,6 @@ export function FundsStep({
             context={context}
             field="relationship_kind"
             options={relationshipKindsFor(context.payerType)}
-            // An organisation: employer, business partner or other (a foundation, an association …), QA 2026-10-11 A-36c.
             labels={organisation ? { ...text.relationshipKinds, ...text.organisationRelationshipKinds } : text.relationshipKinds}
             onChange={(kind) => form.update((draft) => withRelationshipKind(draft, kind))}
           />
@@ -263,7 +245,6 @@ export function FundsStep({
         ) : (
           <div className="hidden sm:block" />
         )}
-        {/* Block E (trigger flow): why the organisation pays, asked of a server that knows it. */}
         {organisation && context.organisationExtras ? (
           <Field context={context} field="payment_reason" className="sm:col-span-2 lg:col-span-3">
             <TextArea context={context} field="payment_reason" />
@@ -287,15 +268,13 @@ export function FundsStep({
           {context.required("funds_sources") ? <RequiredMark /> : null}
         </p>
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2 sm:gap-2 lg:grid-cols-3">
-          {/* The server's list for the payer type: a company does not earn a salary. */}
           {context.fundsSources.map((source) => (
             <label key={source} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-sm leading-snug hover:bg-muted/40 lg:min-h-0 lg:px-0 lg:py-0 pointer-coarse:min-h-11 pointer-coarse:px-2 pointer-coarse:py-2">
               <input
                 type="checkbox"
-                // Named by the visible text, never by the raw value «on» (labels audit 2026-10-26, S1).
                 aria-label={text.fundsSources[source]}
                 className={cn(checkboxClass, "mt-0.5")}
-                checked={form.draft.funds_sources.includes(source)}
+                checked={selectedFundsSources.has(source)}
                 onChange={(event) =>
                   form.update((draft) => withFundsSource(draft, source, event.target.checked, context.fundsSources))
                 }
@@ -319,7 +298,6 @@ export function FundsStep({
         id="payer-link-funds-files"
         label={text.fundsProof}
         required={proofRequired}
-        // Required: the `*` says it; only the optional case gets a word (labels audit 2026-10-26, A7).
         badge={proofRequired ? undefined : text.fundsProofOptional}
         hint={text.fundsProofHint}
         buttonLabel={text.fundsProofButton}
@@ -337,14 +315,9 @@ export function FundsStep({
   );
 }
 
-// ---------------------------------------------------------------------------
-// 6 Payment route (phase 2's section 8)
-// ---------------------------------------------------------------------------
-
 export function PaymentStep({ context, suggestion }: { context: StepContext; suggestion: string | null }) {
   const { form, text, lang } = context;
   const { draft } = form;
-  // The payer's name is offered as account holder once, while the field is empty.
   const offered = useRef(false);
   return (
     <div className="space-y-4" data-testid="payer-link-step-payment">
@@ -354,7 +327,6 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
             {...controlProps(form, "payment_method")}
             className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
             value={draft.payment_method}
-            // A method no longer offered (cryptocurrency, "other") keeps its label until it is changed.
             missingValueLabel={isRemovedPaymentMethod(draft.payment_method) ? text.paymentMethods[draft.payment_method] : undefined}
             onChange={(event) => {
               const method = event.target.value;
@@ -383,7 +355,6 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
             />
           </Field>
         ) : null}
-        {/* No note on cash: what GMED checks is never told to the payer (no tipping-off). */}
         {asksAccount(draft.payment_method) ? (
           <>
             <Field context={context} field="account_country" className="sm:col-start-1">
@@ -432,7 +403,6 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
         <Field context={context} field="via_third_party_details">
           <textarea
             {...controlProps(form, "via_third_party_details")}
-            // 16 px on touch devices and small/medium viewports: smaller text triggers iOS auto-zoom.
             className={cn(textareaClass, "text-base lg:text-sm pointer-coarse:text-base")}
             rows={3}
             maxLength={2000}

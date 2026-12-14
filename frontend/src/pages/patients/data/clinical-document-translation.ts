@@ -16,8 +16,6 @@ export function applyGermanCandidateDraft(
   if (!value || !["diagnosis", "anamnesis", "examination", "recommendation"].includes(candidate.target)) {
     return candidate;
   }
-  // Wording is editable, but adopting a machine draft is not confirmation of
-  // the fact. Keep the original evidence and the existing semantic assertion.
   const fields: Partial<Record<ClinicalDocumentImportCandidate["target"], string>> = {
     diagnosis: "label", anamnesis: "anamnese_aktuelle", examination: "result", recommendation: "description",
   };

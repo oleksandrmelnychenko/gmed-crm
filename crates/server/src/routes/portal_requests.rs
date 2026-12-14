@@ -1,8 +1,3 @@
-//! Open requests patients and leads sent from their portal (owner 2026-12-10):
-//! who hears about a new one, the list chips and the header count.
-//!
-//! "Open" is what the portal itself shows as «Запрошено»: nobody on the staff
-//! side has handled the request yet.
 use std::collections::HashMap;
 
 use axum::{
@@ -20,9 +15,6 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/portal-requests/summary", get(summary))
 }
 
-/// Every open portal request of a patient: `patient_id`, `kind`, `id`, `requested_at`.
-/// Kinds: `medical` / `visit` (appointment request), `service` (concierge),
-/// `translation` (document translation), `privacy` (data subject request).
 pub(crate) const OPEN_PATIENT_PORTAL_REQUESTS_SQL: &str = r#"
     SELECT par.patient_id,
            CASE WHEN par.appointment_type = 'medical' THEN 'medical' ELSE 'visit' END AS kind,
@@ -42,8 +34,6 @@ pub(crate) const OPEN_PATIENT_PORTAL_REQUESTS_SQL: &str = r#"
     FROM patient_privacy_requests ppr
     WHERE ppr.source = 'patient_request' AND ppr.status = 'requested'"#;
 
-/// Every open portal request of a lead (the lead cabinet offers the package
-/// interest request only): `lead_id`, `kind`, `id`, `requested_at`.
 pub(crate) const OPEN_LEAD_PORTAL_REQUESTS_SQL: &str = r#"
     SELECT r.lead_id, 'plan' AS kind, r.id, r.requested_at
     FROM lead_portal_plan_requests r
@@ -94,7 +84,6 @@ async fn load_open_requests(
     Ok(by_subject)
 }
 
-/// Open portal requests per patient, oldest first.
 pub(crate) async fn load_open_patient_requests(
     db: &sqlx::PgPool,
     patient_ids: &[Uuid],
@@ -108,7 +97,6 @@ pub(crate) async fn load_open_patient_requests(
     .await
 }
 
-/// Open portal requests per lead, oldest first.
 pub(crate) async fn load_open_lead_requests(
     db: &sqlx::PgPool,
     lead_ids: &[Uuid],
@@ -116,10 +104,6 @@ pub(crate) async fn load_open_lead_requests(
     load_open_requests(db, OPEN_LEAD_PORTAL_REQUESTS_SQL, "lead_id", lead_ids).await
 }
 
-/// Who hears about a request a patient sent from the portal: the patient's
-/// active patient managers and assigned CEOs and, while no active patient
-/// manager is assigned, every active CEO (like the translation request). A
-/// staff member a view rule keeps away from the patient is left out.
 pub(crate) async fn patient_request_recipients(
     db: &sqlx::PgPool,
     patient_id: Uuid,
@@ -180,16 +164,10 @@ pub(crate) async fn patient_request_recipients(
     Ok(recipients)
 }
 
-/// `GET /portal-requests/summary`: the header count of open portal requests
-/// (patients and leads) for the staff who handle them: the CEO (all) and the
-/// patient manager (own patients, every lead — all managers hear about lead
-/// requests).
 async fn summary(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    // `patients.edit` is held by exactly the CEO and the patient manager
-    // (PORTAL_REQUEST_HANDLER_ROLES in frontend/src/lib/portal-requests.ts).
     if let Err(resp) = auth.require_capability(Capability::PatientsEdit) {
         return resp;
     }

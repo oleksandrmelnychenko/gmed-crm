@@ -51,8 +51,6 @@ function AppointmentSnapshotSection({
     });
   }
 
-  // A cancelled visit waits for no answer: its «pending» is hidden here as in
-  // the overview badge, the agenda and the table (release QA 2026-11-13, A1).
   const interpreterResponse = visibleInterpreterResponse(
     detail.status,
     detail.interpreter_response,
@@ -62,11 +60,9 @@ function AppointmentSnapshotSection({
       label: appointmentText("appointments_interpreter"),
       value: detail.interpreter_name || tr.common_not_set,
       meta: interpreterResponse ? responseLabel(interpreterResponse) : tr.common_not_set,
-      // The interpreter's question or reason, on a line of its own.
       note: interpreterResponse ? detail.interpreter_response_comment : null,
     });
   } else if (detail.interpreter_needed) {
-    // The visit is marked «an interpreter is needed» and has none yet.
     snapshotCards.push({
       label: appointmentText("appointments_interpreter"),
       value: tr.common_not_set,

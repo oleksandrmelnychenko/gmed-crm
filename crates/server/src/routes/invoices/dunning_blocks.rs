@@ -1,12 +1,3 @@
-//! Dunning block (Mahnsperre) of an invoice.
-//!
-//! Billing or the CEO (`invoices.finance`) stops the automatic reminders and
-//! the automatic overdue escalation of one invoice, with a reason; clearing
-//! the block needs a reason too. Blocks are kept as history and audited in the
-//! same transaction. While a block is active, manual reminders are refused as
-//! well. Moving an overdue invoice back to `sent` sets a block, so the hourly
-//! scheduler does not mark it overdue again.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -31,7 +22,6 @@ pub(super) struct DunningBlockRequest {
     reason: String,
 }
 
-/// A block or clearing reason: 3 to 1000 characters.
 pub(super) fn normalize_block_reason(value: Option<&str>) -> Option<String> {
     let value = value?.trim();
     (3..=1000)
@@ -39,7 +29,6 @@ pub(super) fn normalize_block_reason(value: Option<&str>) -> Option<String> {
         .then(|| value.to_string())
 }
 
-/// Whether the invoice has an active dunning block.
 pub(super) async fn is_blocked(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -52,8 +41,6 @@ pub(super) async fn is_blocked(
     .await
 }
 
-/// Sets a block inside the caller's transaction; `None` when the invoice is
-/// already blocked.
 pub(super) async fn set_block_tx(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -73,7 +60,6 @@ pub(super) async fn set_block_tx(
     .await
 }
 
-/// The active block and the history of an invoice, for the invoice detail.
 pub(super) async fn load_dunning_block_state(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -228,7 +214,6 @@ async fn change_block(
             "invoice.dunning_unblocked"
         },
         invoice_id,
-        // The reason is staff working context; the event only says what changed.
         json!({ "dunning_block_id": block_id, "patient_id": patient_id }),
     )
     .await;

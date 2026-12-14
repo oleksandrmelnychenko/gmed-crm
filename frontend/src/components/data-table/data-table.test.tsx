@@ -173,7 +173,6 @@ describe("DataTable responsive layout, scroll, sticky pinning, and touch control
       />,
     );
 
-    // Mobile card scroll container & outer flex min-h-0
     expect(html).toContain('data-slot="data-table-mobile-list"');
     expect(html).toContain("min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]");
     expect(html).toContain("md:hidden");
@@ -182,18 +181,14 @@ describe("DataTable responsive layout, scroll, sticky pinning, and touch control
     expect(html).toContain("[@media(pointer:coarse)_and_(max-height:500px)]:block");
     expect(html).toContain("[@media(pointer:coarse)_and_(max-height:500px)]:hidden");
 
-    // Non-measured rows still set minWidth: gridMinWidth (40 + 200 + 120 + 140 + 180 = 680px)
     expect(html).toContain("min-width:680px");
 
-    // Wrapping mobile card actions
     expect(html).toContain("mt-3 flex flex-wrap items-center justify-end gap-1.5");
 
-    // Touch-safe SelectCheckbox hit wrapper
     expect(html).toContain("inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11");
   });
 
   it("disables sticky pinning on <1024px viewports and whenever pinned columns consume too much width", () => {
-    // Portrait tablet (768px) and landscape phone (844px) always disable sticky pinning
     expect(
       shouldEnableStickyPinning({ windowWidth: 768, containerWidth: 740, pinnedTotalWidth: 200 }),
     ).toBe(false);
@@ -201,7 +196,6 @@ describe("DataTable responsive layout, scroll, sticky pinning, and touch control
       shouldEnableStickyPinning({ windowWidth: 844, containerWidth: 820, pinnedTotalWidth: 200 }),
     ).toBe(false);
 
-    // 1024px tablet with wide frozen columns (admin-users 676px, clinics 560px, sops 640px, invoices 440px)
     expect(
       shouldEnableStickyPinning({ windowWidth: 1024, containerWidth: 732, pinnedTotalWidth: 676 }),
     ).toBe(false);
@@ -212,12 +206,10 @@ describe("DataTable responsive layout, scroll, sticky pinning, and touch control
       shouldEnableStickyPinning({ windowWidth: 1024, containerWidth: 732, pinnedTotalWidth: 440 }),
     ).toBe(false);
 
-    // Desktop 1280px with 3 frozen patient columns (128 + 240 + 112 = 480px) stays sticky
     expect(
       shouldEnableStickyPinning({ windowWidth: 1280, containerWidth: 988, pinnedTotalWidth: 480 }),
     ).toBe(true);
 
-    // Narrow sheet/modal container on desktop disables sticky pinning
     expect(
       shouldEnableStickyPinning({ windowWidth: 1440, containerWidth: 500, pinnedTotalWidth: 300 }),
     ).toBe(false);

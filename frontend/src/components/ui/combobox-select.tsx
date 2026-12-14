@@ -18,7 +18,6 @@ type ComboboxSelectOption = {
   disabled?: boolean
   disabledPresentation?: "group"
   searchText?: string
-  /** A catalog price under its service pill: indented, soft highlight, a green check when already picked. */
   variant?: "catalog-price"
   picked?: boolean
 }
@@ -38,7 +37,6 @@ type ComboboxSelectProps = {
   className?: string
   triggerClassName?: string
   placeholder?: React.ReactNode
-  /** Compact trigger content; options retain their full labels for browsing and search. */
   selectedLabel?: React.ReactNode
   searchPlaceholder?: string
   emptyLabel?: React.ReactNode
@@ -52,7 +50,6 @@ type ComboboxSelectProps = {
   style?: React.CSSProperties
   onBlur?: React.FocusEventHandler<HTMLButtonElement>
   onFocus?: React.FocusEventHandler<HTMLButtonElement>
-  /** Fires as the user types in the built-in search box (for server-driven lookups). */
   onSearchChange?: (query: string) => void
 } & ReadOnlyExemptProps
 
@@ -323,8 +320,6 @@ function ComboboxSelect({
       autoHighlight={true}
       modal={false}
       actionsRef={actionsRef}
-      // A multi-select closes on each pick; the Escape that follows belongs to
-      // it, not to the dialog behind (QA 2026-11-13, F-C2).
       onOpenChange={(nextOpen, eventDetails) => {
         if (!nextOpen && isMultiSelect && eventDetails.reason === "item-press") noteMultiSelectPick()
       }}
@@ -339,11 +334,6 @@ function ComboboxSelect({
         data-placeholder={!selectedValue && selectedLabel == null ? "" : undefined}
         onBlur={onBlur}
         onFocus={onFocus}
-        // Escape while the focus is still on the trigger of an open list (right
-        // after opening, before it moves into the search box): the list does
-        // not hear the key itself, so the trigger closes it — one Escape, as in
-        // the list; the dialog behind sees the handled key and stays (QA
-        // 2026-10-25, F-F7).
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.currentTarget.getAttribute("aria-expanded") !== "true") return
           event.preventDefault()
@@ -356,9 +346,6 @@ function ComboboxSelect({
         )}
         {...ariaProps}
       >
-        {/* Below md the value sits in a minmax(0,1fr) grid: a long value no longer counts as the
-            trigger's smallest width, which grid and flex parents without min-w-0 took over and
-            widened the whole form past a phone screen (QA 2026-12-08, T8). From md: as before. */}
         <span className="min-w-0 flex-1 truncate text-left max-md:grid max-md:grid-cols-[minmax(0,1fr)]">
           <span className="truncate md:contents">
             {selectedLabel ?? <ComboboxPrimitive.Value placeholder={placeholder} />}
@@ -371,13 +358,12 @@ function ComboboxSelect({
           data-overlay-interaction-root=""
           sideOffset={4}
           align="start"
-          // Kept clear of the screen's edges: on a small phone the flipped popup started above it (QA 2026-11-10, A-5).
           collisionPadding={8}
           className="isolate z-[300]"
         >
           <ComboboxPrimitive.Popup
             data-overlay-interaction-root=""
-            className="relative isolate z-[300] flex max-h-[var(--available-height)] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] flex-col overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="relative isolate z-[300] flex max-h-[var(--available-height)] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] flex-col overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl animation-duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
             <div className="flex shrink-0 items-center gap-2 border-b border-border bg-[var(--control-popover,var(--popover))] px-2.5 py-2">
               <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -388,7 +374,6 @@ function ComboboxSelect({
                 className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] md:h-7 md:text-sm"
               />
             </div>
-            {/* Clamp list height strictly within --available-height so the popup never overflows past the viewport top or keyboard. */}
             <ComboboxPrimitive.List className="max-h-[min(18rem,max(0px,calc(var(--available-height)-3.5rem)))] min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1">
               {(itemValue: string) => {
                 const option = optionsByValue.get(String(itemValue))

@@ -6,8 +6,6 @@ import { PayerCodeStep } from "./payer-link-code-step";
 import { CODE_POLL_INTERVAL_MS, CODE_POLL_LIMIT_MS, startCodeStatusPoll, type CodePollOptions } from "./payer-link-session";
 import { PAYER_LINK_TEXTS, payerLinkText } from "./payer-link-text";
 
-// fix-86: a code the CEO issues by hand (fix-84) shows the code field without a reload.
-
 type Status = { code_pending?: boolean | null; code_sent_at?: string | null };
 
 function harness(answers: Array<Status | Error>) {
@@ -61,7 +59,6 @@ describe("startCodeStatusPoll", () => {
     await vi.advanceTimersByTimeAsync(CODE_POLL_INTERVAL_MS);
     expect(h.ask).toHaveBeenCalledTimes(2);
     expect(h.onPending).toHaveBeenCalledWith("2026-11-16T10:00:00Z");
-    // Done: no more asking, the visibility listener is gone.
     await vi.advanceTimersByTimeAsync(CODE_POLL_INTERVAL_MS * 3);
     expect(h.ask).toHaveBeenCalledTimes(2);
     expect(h.listeners.size).toBe(0);
@@ -91,7 +88,6 @@ describe("startCodeStatusPoll", () => {
     const asked = h.ask.mock.calls.length;
     expect(asked).toBeGreaterThan(150);
     expect(asked).toBeLessThanOrEqual(CODE_POLL_LIMIT_MS / CODE_POLL_INTERVAL_MS);
-    // Showing the tab again after the time is up asks nothing.
     h.setHidden(true);
     h.setHidden(false);
     await vi.advanceTimersByTimeAsync(CODE_POLL_INTERVAL_MS * 3);

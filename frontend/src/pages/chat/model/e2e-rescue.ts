@@ -1,15 +1,3 @@
-/**
- * Background rescue of old end-to-end chat history.
- *
- * Since 2026-10-07 the chat stores messages server-encrypted. Old end-to-end
- * messages can only be opened in a browser that still holds the device key
- * from that time. When such a browser has opened one, it hands the text (and
- * then the attachment bytes) back to the server once, so the message becomes
- * readable on every device. Jobs run one after another with a pause between
- * requests; every message and kind is attempted at most once per page
- * session, and a failed attempt is retried on a later visit.
- */
-
 export type E2ERescueJob =
   | { kind: "text"; peerId: string; messageId: string; text: string; e2eKey: string }
   | {
@@ -29,17 +17,13 @@ export type E2ERescueQueueOptions = {
     e2eKey: string,
   ) => Promise<unknown>;
   onConverted?: (job: E2ERescueJob) => void;
-  /** Pause after a text conversion before the next request. */
   textIntervalMs?: number;
-  /** Pause after an attachment conversion before the next request. */
   attachmentIntervalMs?: number;
   sleep?: (milliseconds: number) => Promise<void>;
 };
 
 export type E2ERescueQueue = {
-  /** Queues a job; returns false when this message and kind was already attempted. */
   enqueue: (job: E2ERescueJob) => boolean;
-  /** Resolves once the queue is empty. */
   idle: () => Promise<void>;
 };
 
@@ -80,8 +64,7 @@ export function createE2ERescueQueue(options: E2ERescueQueueOptions): E2ERescueQ
         await run(job);
         options.onConverted?.(job);
       } catch {
-        // Attempted once per page session. A conflict means a peer already
-        // converted the message; anything else is retried on a later visit.
+        void 0;
       }
       if (pending.length > 0) {
         await sleep(job.kind === "attachment" ? attachmentInterval : textInterval);

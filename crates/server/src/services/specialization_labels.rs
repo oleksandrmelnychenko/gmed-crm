@@ -1,13 +1,3 @@
-//! Names of medical specialisations for server-printed documents.
-//!
-//! `provider_doctors.fachbereich` (and `providers.fachbereich`) stores the
-//! catalogue key («innere_medizin»), which documents printed raw (owner
-//! 2026-12-10, clinical summary «… | innere_medizin | …»). The catalogue
-//! `medical_specializations` is the one source of names, as in the frontend
-//! (`specialization-labels.ts`); deactivated and soft-deleted rows are loaded
-//! too so legacy keys still get a name. A value the catalogue does not know
-//! is free text and prints as typed.
-
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,7 +12,6 @@ pub struct SpecializationLabels {
     by_key: HashMap<String, Names>,
 }
 
-/// The same key the frontend matches on: case, `_`/`-` and spacing ignored.
 pub fn normalize_specialization_key(value: &str) -> String {
     value
         .trim()
@@ -50,8 +39,6 @@ impl SpecializationLabels {
         Ok(Self::from_rows(rows))
     }
 
-    /// Rows `(code, name_de, name_en, name_ru)`. A later row wins a shared key,
-    /// so `load` orders active catalogue rows last.
     pub fn from_rows<I>(rows: I) -> Self
     where
         I: IntoIterator<Item = (String, Option<String>, Option<String>, Option<String>)>,
@@ -63,7 +50,6 @@ impl SpecializationLabels {
                 en: clean(en),
                 ru: clean(ru),
             };
-            // A code is the stronger match than another row's name.
             for key in [names.de.clone(), names.en.clone(), names.ru.clone()]
                 .into_iter()
                 .flatten()
@@ -76,9 +62,6 @@ impl SpecializationLabels {
         Self { by_key }
     }
 
-    /// The catalogue name in `language` («ru»/«uk» Russian, «en» English,
-    /// anything else German), German when that name is missing; `None` when
-    /// the catalogue does not know the value.
     pub fn lookup(&self, value: &str, language: &str) -> Option<String> {
         let names = self.by_key.get(&normalize_specialization_key(value))?;
         let own = match language {
@@ -89,7 +72,6 @@ impl SpecializationLabels {
         own.or_else(|| names.de.clone())
     }
 
-    /// `lookup`, else the value as typed (trimmed).
     pub fn label(&self, value: &str, language: &str) -> String {
         self.lookup(value, language)
             .unwrap_or_else(|| value.trim().to_string())
@@ -146,9 +128,7 @@ mod tests {
             labels.label(" Endokrinologie-und_Diabetologie ", "ru"),
             "Эндокринология и диабетология"
         );
-        // A typed catalogue name also resolves.
         assert_eq!(labels.label("innere medizin", "ru"), "Внутренние болезни");
-        // No Russian name: German.
         assert_eq!(labels.label("vorsorge", "ru"), "Vorsorge");
     }
 

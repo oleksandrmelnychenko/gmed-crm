@@ -44,32 +44,23 @@ function statusLabel(status: string, tx: Bilingual): string {
   }
 }
 
-/** Calendar date as DD.MM.YYYY, like every other date in the order workspace. */
 function formatDate(value: string | null): string {
   if (!value) return "";
   return formatDateOnly(value, "de-DE", "");
 }
 
-/** "+150,00 €" / "-50,00 €": the sign stays visible for increases. */
 export function formatAmendmentDelta(amount: string, currency: string): string {
   const formatted = formatCurrency(amount, currency || "EUR");
   return Number(amount) > 0 ? `+${formatted}` : formatted;
 }
 
-/**
- * The typed amount increase as the API value ("150.5"), or null when it is
- * not a positive amount with at most two decimals. A reduction is not an
- * amendment: the service line is changed or cancelled, or the invoice credited.
- */
 export function parseAmendmentDelta(value: string): string | null {
-  // German money format like every money field (owner 2026-11-11): "1.234,56".
   const normalized = normalizeMoneyInput(value) ?? "";
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
   const amount = Number(normalized);
   return Number.isFinite(amount) && amount > 0 ? normalized : null;
 }
 
-/** How the amended amount is taxed, in the staff language. */
 export function amendmentVatLabel(
   treatment: OrderAmendmentVatTreatment | null,
   tx: Bilingual,
@@ -97,13 +88,6 @@ export function amendmentVatLabel(
   }
 }
 
-/**
- * Decision actions for one amendment. Only a pending amendment is decided, and
- * only by a role that may manage amendments. The server refuses approval by
- * the requester, so the requester only gets to withdraw (reject) it. An
- * amendment approved before approvals created service lines can still be
- * billed.
- */
 export function amendmentDecisionActions(params: {
   status: string;
   requestedBy: string;
@@ -121,10 +105,6 @@ export function amendmentDecisionActions(params: {
   };
 }
 
-/**
- * Whether an amendment waits for this user: a pending one to approve or
- * withdraw, or an approved one still to add to the order services.
- */
 export function amendmentsNeedAttention(
   amendments: readonly Pick<OrderAmendment, "status" | "requested_by" | "billable">[],
   currentUserId: string | null,
@@ -142,7 +122,6 @@ export function amendmentsNeedAttention(
   });
 }
 
-/** The server's amendment errors in the staff language; unknown texts pass through. */
 export function localizedAmendmentError(message: string, tx: Bilingual): string {
   switch (message) {
     case "An amendment must be approved by someone other than its requester":
@@ -256,15 +235,9 @@ type OrderAmendmentsPanelProps = {
   onChanged?: () => void;
   currentUserId?: string | null;
   canManage?: boolean;
-  /** Called when an amendment starts waiting for this user or the list fails to load. */
   onNeedsAttention?: () => void;
 };
 
-/**
- * «Изменения суммы», folded in the order services. It unfolds by itself when
- * an amendment waits for this user or the list failed to load, so neither
- * stays hidden; it never folds by itself, so a decision's result stays in view.
- */
 export function OrderAmendmentsSection(props: Omit<OrderAmendmentsPanelProps, "onNeedsAttention">) {
   const { lang } = useLang();
   const [open, setOpen] = useState(false);
@@ -289,14 +262,6 @@ export function OrderAmendmentsSection(props: Omit<OrderAmendmentsPanelProps, "o
   );
 }
 
-/**
- * Order amount amendments under approval (#10): propose an increase of the
- * order amount with the note of what was agreed with the patient and how the
- * amount is taxed. It stays pending until a different user approves it; the
- * approval adds a billable "Anpassung" service line, so the order total, the
- * next quote and its invoices include it. The requester sees their own
- * proposal without an approve action; read-only roles only see the history.
- */
 export function OrderAmendmentsPanel({
   orderId,
   refreshKey,
@@ -317,7 +282,6 @@ export function OrderAmendmentsPanel({
   const [delta, setDelta] = useState("");
   const [note, setNote] = useState("");
   const [vatTreatment, setVatTreatment] = useState<OrderAmendmentVatTreatment | "">("");
-  // VAT chosen at approval/billing for amendments proposed before it was recorded.
   const [decisionVat, setDecisionVat] = useState<Record<string, OrderAmendmentVatTreatment | "">>(
     {},
   );
@@ -362,8 +326,6 @@ export function OrderAmendmentsPanel({
     };
   }, [orderId, refreshKey, lang]);
 
-  // Only a change to "needs attention" unfolds the block: a reload that still
-  // finds the same pending amendment leaves a block the user folded alone.
   const needsAttention =
     Boolean(loadError) || amendmentsNeedAttention(amendments ?? [], currentUserId, canManage);
   useEffect(() => {

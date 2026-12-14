@@ -1,7 +1,3 @@
-/**
- * Sanctions screening API (crates/server/src/routes/sanctions.rs).
- * See docs/architecture/sanctions-screening_ua.md.
- */
 import { apiFetch } from "@/lib/api";
 
 export type LiveCheckStatus = "clear" | "possible_match" | "unavailable";
@@ -64,15 +60,7 @@ export type LeadSanctionsFlag = {
   flag: "confirmed" | "review_pending" | "blocked_country" | "country_lifted";
 };
 
-/** `no_longer_matches`: closed by re-screening itself — the unchanged subject no longer matches (owner 2026-11-16). */
 export type HitStatus = "open" | "false_positive" | "confirmed" | "no_longer_matches";
-/**
- * `lead_bank`: the bank of the lead's payment route; `lead_recipient`: a third-party invoice
- * recipient who does not pay (owner decisions 2026-10-11); `patient_relation`: a relation of a
- * patient who pays or receives the invoices (QA 2026-10-11 B-25), its role in `relation`;
- * `payer_contact`: a free-text payer contact of an order or invoice, of a patient or a lead
- * (2026-10-12).
- */
 export type SubjectKind =
   | "lead_patient"
   | "lead_guardian"
@@ -135,10 +123,6 @@ export type ListEntry = {
 export type SanctionsHit = {
   id: string;
   subject_kind: SubjectKind;
-  /**
-   * Which subject of the kind: for a bank `patient-bank` or `payer-bank`, `invoice-recipient` for the
-   * recipient, the relation id for a patient's relation, `contact-…` for a payer contact.
-   */
   subject_ref?: string;
   lead_id: string | null;
   patient_id: string | null;
@@ -169,7 +153,6 @@ export type SanctionsHit = {
 
 export type HitsResponse = {
   hits: SanctionsHit[];
-  // An older server sends no `no_longer_matches` count.
   counts: Record<Exclude<HitStatus, "no_longer_matches">, number> & { no_longer_matches?: number };
 };
 
@@ -213,12 +196,6 @@ export type UploadResponse = {
   rescreen: { leads: number; patients: number; new_hits: number; errors: number } | null;
 };
 
-/**
- * A person or organisation whose citizenship or residence is a blocked country: the CEO sees who
- * triggers the block before lifting it (QA 2026-10-12 B2-11). `kind` is a subject kind of a hit
- * or `paying_patient` (a patient record that pays the orders or invoices); `role` the relation's
- * role (`default_payer`, `invoice_payer`, `legal_representative`) or `payer_contact`.
- */
 export type CountrySubject = {
   kind: string;
   name: string;
@@ -233,21 +210,14 @@ type CountryBlockEntry = {
   found: string[];
   blocking: string[];
   lift: CountryLift | null;
-  /** An older server answers without it. */
   subjects?: CountrySubject[];
 };
 
-/**
- * The CEO's «Страны» tab: open leads and (since 2026-10-12) active or inactive patients a blocked
- * country concerns — a patient's own countries, those of the relations that pay or receive its
- * invoices and of the payer contacts of its orders and invoices.
- */
 export type CountryBlocksResponse = {
   leads: (CountryBlockEntry & { lead_id: string })[];
   patients: (CountryBlockEntry & { patient_id: string; patient_number: string | null })[];
 };
 
-/** An older server answers without `patients`. */
 export function normalizeCountryBlocks(raw: unknown): CountryBlocksResponse {
   const value = raw && typeof raw === "object" ? (raw as Partial<CountryBlocksResponse>) : {};
   return {
@@ -259,10 +229,6 @@ export function normalizeCountryBlocks(raw: unknown): CountryBlocksResponse {
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-/**
- * The lead status with safe defaults: a partial or unexpected response (older
- * server, proxy error page parsed as JSON) must not break the lead wizard.
- */
 export function normalizeLeadSanctionsStatus(raw: unknown, leadId: string): LeadSanctionsStatus {
   const value = raw && typeof raw === "object" ? (raw as Partial<LeadSanctionsStatus>) : {};
   const country: Partial<LeadSanctionsStatus["country"]> =
@@ -342,7 +308,6 @@ export const sanctionsApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ countries }),
     }),
-  /** Manual upload of the FSF XML (or a ZIP with it); long timeout for re-screening. */
   uploadList: (file: File) => {
     const form = new FormData();
     form.set("file", file, file.name);

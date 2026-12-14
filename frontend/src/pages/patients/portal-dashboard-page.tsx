@@ -125,7 +125,6 @@ const PATIENT_DASHBOARD_REALTIME_EVENTS = [
   "order.external_invoice_overdue",
 ] as const;
 
-/** Billing may hide the amounts of an invoice from the patient. */
 function invoiceAmountsVisible(invoice: PortalInvoiceItem) {
   return invoice.portal_visibility?.amounts_visible_to_patient ?? true;
 }
@@ -136,8 +135,6 @@ function invoiceAmountsVisible(invoice: PortalInvoiceItem) {
  * the card read "Open: not set" (global QA 2026-11-10).
  */
 function isOpenInvoice(invoice: PortalInvoiceItem) {
-  // A third party's invoice, and the other parent's for a parent who does not
-  // pay it, are not the viewer's to pay (owner decisions 2026-11-12, 2026-11-13).
   if (portalInvoiceIsThirdParty(invoice)) return false;
   if (invoiceAmountsVisible(invoice)) return Number(invoice.amount_to_pay ?? invoice.balance_due ?? 0) > 0;
   return ["sent", "partially_paid", "overdue"].includes(invoice.display_status ?? invoice.status);
@@ -377,7 +374,6 @@ function usePatientDashboardPageContent() {
     services,
     version,
   } = dashboardState;
-  // How the measurements changed over time; the record itself has its own page.
   const [vitals, setVitals] = useState<PortalVitalPoint[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -479,12 +475,9 @@ function usePatientDashboardPageContent() {
     [appointments],
   );
   const recentFeedback = useMemo(() => feedback.slice(0, 4), [feedback]);
-  // Open services soonest first, then the closed ones (concierge QA D-9).
   const recentServices = useMemo(() => portalUpcomingServices(services, 4), [services]);
-  // The overview names only what is still to pay (owner 2026-11-28).
   const openInvoices = useMemo(() => invoices.filter((item) => isOpenInvoice(item)), [invoices]);
   const recentInvoices = useMemo(() => openInvoices.slice(0, 4), [openInvoices]);
-  // An invoice to pay stands under "Unpaid invoices", not a second time here.
   const overviewActions = useMemo(
     () => nextActions.filter((item) => item.kind !== "invoice_payment"),
     [nextActions],
@@ -502,30 +495,23 @@ function usePatientDashboardPageContent() {
     for (const item of overviewActions) {
       counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
     }
-    // Every kind gets its counter: a fourth kind (payment) was dropped
-    // while its action stood in the list (release QA B S3-5).
     return Array.from(counts.entries());
   }, [overviewActions]);
-  // What the patient uploads apart from the consents GMED sends for signing.
   const requiredDocuments = useMemo(
     () => (documentAlerts ? portalRequiredDocumentProgress(documentAlerts) : null),
     [documentAlerts],
   );
-  // Only recommendations still in force: closed ones stay on their own page.
   const activeRecommendations = useMemo(
     () => recommendations.filter((item) => !["completed", "declined", "cancelled", "superseded"].includes(item.status)),
     [recommendations],
   );
   const recentRecommendations = useMemo(() => activeRecommendations.slice(0, 4), [activeRecommendations]);
-  // What lies ahead by date: the visits and the instructions that carry a day
-  // (to remove a cast, a control X-ray). An instruction past its day stays, marked.
   const upcomingEvents = useMemo(() => {
     const today = appDateKey();
     const visits = upcomingAppointmentItems.map((item) => ({
       key: `visit-${item.id}`,
       date: item.date.slice(0, 10),
       time: item.time_start ?? null,
-      // A visit over several days (it may have begun before today) names both days.
       span: isMultiDayAppointment(item)
         ? {
             date: item.date,
@@ -560,8 +546,6 @@ function usePatientDashboardPageContent() {
   }, [activeRecommendations, ptx, upcomingAppointmentItems]);
   const recentRequests = useMemo(() => requests.slice(0, 4), [requests]);
 
-  // An upcoming visit names its place like "Upcoming visits" does (clinic and
-  // doctor), not by the free-text location the server sends as description.
   function nextActionText(item: PortalNextActionItem) {
     if (item.kind === "upcoming_appointment") {
       const appointment = appointmentsById.get(item.entity_id);
@@ -583,8 +567,6 @@ function usePatientDashboardPageContent() {
     }
   }
 
-  // Staff write these texts in German: «Перевести» shows them in the
-  // language of the portal, machine-made and marked so (owner 2026-11-28).
   const translation = useScreenTranslation(
     [
       ...recentRecommendations.map((item) => item.title),
@@ -609,12 +591,10 @@ function usePatientDashboardPageContent() {
       <PageHeader
         title={t.nav_portal_overview}
         actions={
-          // Two actions only: the sections are in the side navigation.
           <>
             <ScreenTranslateButton translation={translation} lang={portalLang} />
             <Button
               variant="outline"
-              // On a phone the label wraps cleanly instead of clipping or crowding.
               className={cn(tokens.control.primaryButton, "max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal max-sm:px-3 max-sm:py-2 max-sm:text-center max-sm:leading-snug")}
               onClick={() => void handleExportData()}
               disabled={exportBusy}
@@ -681,7 +661,6 @@ function usePatientDashboardPageContent() {
         </Banner>
       ) : null}
 
-      {/* Medicine first: what the doctors advise and the visits ahead (owner 2026-11-28). */}
       <section className="grid items-start gap-3 lg:grid-cols-2">
         <Section
           icon={FileText}
@@ -712,8 +691,6 @@ function usePatientDashboardPageContent() {
                     </StatusBadge>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                    {/* A recommendation without a due date may still hold until a day:
-                        the block says what its own page says, not "no due date". */}
                     {item.due_at
                       ? <PortalDateChip>{formatPortalDate(item.due_at)}</PortalDateChip>
                       : item.valid_to
@@ -726,7 +703,6 @@ function usePatientDashboardPageContent() {
           </div>
         </Section>
 
-        {/* Visits and the doctors' dated instructions in one list by date (owner 2026-11-28). */}
         <Section
           icon={CalendarDays}
           title={ptx({
@@ -917,7 +893,6 @@ function usePatientDashboardPageContent() {
         documentAlerts.document_pack_complete || documentAlerts.missing_documents.length === 0 ? (
           null
         ) : requiredDocuments && requiredDocuments.ownMissing.length === 0 ? (
-          // Only consents are open: nothing of the patient's is missing, GMED
           // sends them for signing (QA 2026-10-12 B2-13, global QA 2026-11-10).
           <div
             className="portal-document-complete flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 px-4 py-3"
@@ -968,7 +943,6 @@ function usePatientDashboardPageContent() {
                   ))}
                 </div>
                 {requiredDocuments.consentsMissing.length > 0 ? (
-                  // A consent is signed, not uploaded: named apart, not counted as missing.
                   <div className="mt-3 space-y-1.5">
                     <p className={tokens.text.muted} data-testid="portal-dashboard-consent-hint">
                       {l("portal_documents_consent_sent_by_gmed")}

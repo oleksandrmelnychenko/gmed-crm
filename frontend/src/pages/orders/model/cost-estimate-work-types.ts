@@ -1,7 +1,3 @@
-// The preliminary cost calculation (VKS, template `cost_estimate`) lists the
-// selected medical work types only. The agency's own services belong to the
-// Kostenvoranschlag, so without medical work types there is nothing to create.
-
 export type CostEstimateWorkTypeStatus =
   | "ready"
   | "loading"
@@ -27,7 +23,6 @@ export function costEstimateWorkTypeStatus(input: {
 
 type Tx = (ru: string, de: string) => string;
 
-/** Why the VKS cannot be created yet; `step` names the wizard step with the work types. */
 export function costEstimateWorkTypeHint(
   status: CostEstimateWorkTypeStatus,
   tx: Tx,

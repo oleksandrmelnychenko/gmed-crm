@@ -573,9 +573,6 @@ function PatientAppointmentSheetContent({
             order.intake_state !== "draft",
         );
         setOrders(openOrders);
-        // Auto-link when there is a single active order so appointments from
-        // the patient card stay inside the treatment plan and respect portal
-        // release gating instead of leaking immediately to the patient portal.
         if (!defaultOrderId && openOrders.length === 1) {
           setForm((current) =>
             current.orderId ? current : { ...current, orderId: openOrders[0].id },

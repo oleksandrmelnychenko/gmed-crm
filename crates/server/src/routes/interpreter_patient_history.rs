@@ -186,9 +186,6 @@ async fn get_patient_interpreter_history(
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
 ) -> axum::response::Response {
-    // The CEO assistant reads the whole patient card read-only, the
-    // interpreters who worked with the patient included (owner decision
-    // 2026-10-11); setting a preference stays with the roles above.
     if auth.role != Role::CeoAssistant {
         if let Err(resp) = require_history_role(&auth) {
             return resp;
@@ -197,8 +194,6 @@ async fn get_patient_interpreter_history(
             return resp;
         }
     } else {
-        // The assistant reads every patient unless an explicit deny rule
-        // closes this one.
         match super::appointments::patient_denied_by_explicit_rule(&state, &auth, patient_id, false)
             .await
         {
@@ -412,8 +407,6 @@ fn require_history_role(auth: &AuthUser) -> Result<(), axum::response::Response>
     auth.require_capability(Capability::InterpretersView)
 }
 
-/// `change` is true for setting a preference: an explicit deny of editing the
-/// patient refuses it as well.
 async fn ensure_patient_scope(
     state: &AppState,
     auth: &AuthUser,
@@ -424,8 +417,6 @@ async fn ensure_patient_scope(
         return Ok(());
     }
 
-    // The team lead plans the team without a patient assignment; the Patient
-    // Manager needs one.
     if auth.role != Role::TeamleadInterpreter {
         let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
             .await
@@ -441,8 +432,6 @@ async fn ensure_patient_scope(
         }
     }
 
-    // An explicit per-user deny on the patient closes this path for both
-    // roles; it never opens it (same rule as `patients::has_patient_access`).
     if super::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, change).await?
     {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));

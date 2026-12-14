@@ -1,6 +1,3 @@
-//! Video calls (owner 2026-12-13, docs/superpowers/specs/2026-12-13-video-calls-design.md):
-//! the feature stays off until all three `GMED_LIVEKIT_*` values are set.
-
 use crate::support;
 
 use std::net::SocketAddr;
@@ -81,6 +78,5 @@ async fn me_reports_video_calls_on_with_livekit() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["video_calls_enabled"], json!(true), "{body}");
 
-    // `with_video(None)` keeps the feature off.
     assert!(suite.state.clone().with_video(None).video.is_none());
 }

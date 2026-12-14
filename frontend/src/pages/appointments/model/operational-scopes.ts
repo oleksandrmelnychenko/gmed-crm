@@ -86,8 +86,6 @@ export function operationalScopeReason(
         ? appointmentText("appointments_medical_slot_shown_as_blocked")
         : appointmentText("appointments_blocked_slot");
     case "all":
-      // No curator and no provider: nothing to say. The page title
-      // («Приёмы») used to stand in this line as if it were a place.
       return item.owner_name || item.provider_name || "";
   }
 }
@@ -148,11 +146,6 @@ export function operationalScopeOptions(
   return options;
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useOperationalScopeLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const OPERATIONAL_SCOPE_LANGUAGE_HELPERS = {
   operationalScopeOptions,
   operationalScopeReason,

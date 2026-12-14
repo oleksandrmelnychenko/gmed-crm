@@ -48,7 +48,6 @@ export function filterProviderPositions(rows: readonly CompanyProviderPosition[]
     if (status === "in_review" && Number(row.in_review_remaining_gross ?? 0) <= 0) return false;
     if (status === "expected" && Number(row.expected_remaining_gross) <= 0) return false;
     if (status === "partial" && row.partial_invoice_count <= 0) return false;
-    // A supplier may have paid and unpaid invoices at the same time.
     if (status === "settled" && row.settled_invoice_count <= 0) return false;
     return matchesSearch(search, row.provider_name) || matchingGroups.has(providerGroupKey(row));
   });
@@ -94,8 +93,6 @@ const cashOperationLabels = {
 
 type CashOperationKey = keyof (typeof cashOperationLabels)["ru"];
 
-// A credit transfer between two invoices is no refund and no receipt (QA
-// D3-05): the ledger names it with the other invoice as reference.
 const cashOperationPatterns: ReadonlyArray<[RegExp, CashOperationKey]> = [
   [/^Reversal of credit applied to invoice\s*(.*)$/i, "creditTransferOutReversal"],
   [/^Reversal of credit from invoice\s*(.*)$/i, "creditTransferInReversal"],
@@ -112,7 +109,6 @@ const cashOperationPatterns: ReadonlyArray<[RegExp, CashOperationKey]> = [
   [/^External invoice payment\s*(.*)$/i, "externalInvoicePayment"],
 ];
 
-/** Turns the technical accounting-entry description into a readable operation label. */
 export function describeCashMovement(description: string, lang: "ru" | "de"): CashMovementOperation {
   const trimmed = description.trim();
   for (const [pattern, key] of cashOperationPatterns) {
@@ -125,11 +121,6 @@ export function describeCashMovement(description: string, lang: "ru" | "de"): Ca
   return { label: trimmed || "—", reference: null };
 }
 
-/**
- * Whether a cash movement brought money in: the sign of its `signed_amount`.
- * A reversal stays on the side of the operation it cancels (`movement`) but
- * moves money the other way (QA 2026-12-08 T5-01: «Отмена оплаты … + 95,20 €»).
- */
 export function cashMovementIsInflow(row: Pick<CompanyCashMovement, "movement" | "signed_amount">): boolean {
   const signed = Number.parseFloat(String(row.signed_amount));
   return Number.isFinite(signed) ? signed >= 0 : row.movement === "inflow";

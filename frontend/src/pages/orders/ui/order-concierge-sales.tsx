@@ -3,12 +3,6 @@ import type { Lang } from "@/lib/i18n";
 import { conciergeSalesView } from "../model/order-concierge-sales";
 import type { OrderEconomics } from "../model/types";
 
-/**
- * Concierge sale prices of the order (owner 2026-11-12, decision 7): a short
- * line under «Ещё не выставлено счётом» and the services behind it. Only a
- * service billed by an issued invoice line is in the order totals (F-C8);
- * the note says which.
- */
 export function OrderConciergeSales({ economics, lang, formatMoney }: {
   economics: OrderEconomics;
   lang: Lang;

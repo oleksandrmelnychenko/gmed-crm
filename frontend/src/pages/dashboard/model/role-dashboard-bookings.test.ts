@@ -45,7 +45,6 @@ describe("role dashboard bookings", () => {
       ["first", "answer_booking"],
       ["no-answer-yet", "answer_booking"],
       ["later", "answer_booking"],
-      // The visits ahead come after what still waits for an answer.
       ["answered", "accepted_booking"],
     ]);
   });
@@ -71,7 +70,6 @@ describe("role dashboard bookings", () => {
   it("shows the team lead a declined booking it may re-plan", () => {
     const rows = [
       row({ id: "declined", interpreter_response: "declined", can_assign_interpreter: true }),
-      // The server did not grant the assignment (older payload or closed visit).
       row({ id: "declined-no-right", interpreter_response: "declined" }),
       row({ id: "pending-of-other", interpreter_id: "interpreter-2" }),
       row({ id: "own", interpreter_id: "lead-1", date: "2026-11-11" }),
@@ -85,7 +83,6 @@ describe("role dashboard bookings", () => {
       ["own", "answer_booking"],
       ["declined", "replace_interpreter"],
     ]);
-    // A plain interpreter never gets the re-planning item.
     expect(roleDashboardBookingItems(rows, "interpreter-9", "interpreter")).toEqual([]);
   });
 

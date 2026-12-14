@@ -1,47 +1,3 @@
-//! When a lead needs the enhanced check (verstärkte Sorgfaltspflichten,
-//! § 15 GwG): the owner's rule of 2026-10-07.
-//!
-//! The enhanced check is required only when
-//!
-//! * the patient's country of residence is on the black list
-//!   (`patient_residence_blacklist`): the lead's residence or the habitual
-//!   residence the lead stated in the cabinet;
-//! * a citizenship of the patient is on the black list
-//!   (`patient_citizenship_blacklist`);
-//! * the third-party payer's country of residence is on the black list
-//!   (`payer_residence_blacklist`): the residence of the payer declaration
-//!   and, once the payer answers through the own link, the residence and the
-//!   habitual residence of the payer's statement (an organisation: its seat);
-//! * a citizenship of the third-party payer is on the black list
-//!   (`payer_citizenship_blacklist`; a person only);
-//! * the sanctions screening has a confirmed match for the patient
-//!   (`patient_sanctioned`; also the bank the patient pays through), for the
-//!   third-party payer (`payer_sanctioned`; also the bank the payer pays
-//!   through) or for the third-party invoice recipient who does not pay
-//!   (`recipient_sanctioned`, the payer's side; owner decisions 2026-10-11,
-//!   its own key since QA 2026-10-11 N-08 so staff are not told "payer").
-//!
-//! The black list is list 2 of the risk configuration (default
-//! [`BLACK_LIST_COUNTRY_CODES`], the FATF "call for action" countries), the
-//! same list the risk engine scores as list 2 — not the longer list of
-//! high-risk third countries (list 1) and not the blocked countries of the sanctions policy. A possible match that
-//! nobody has reviewed yet is no trigger: it is reported as
-//! `sanctions_review_pending` and leaves the check optional. A PEP, a country
-//! of the longer high-risk list and the payment method are no input of this
-//! rule; they score in the risk assessment ([`crate::risk`]), and a stored
-//! level of 2 or 3 requires the check as well ([`with_risk_level`],
-//! `risk_assessment`). Otherwise staff may still carry out and sign the check
-//! voluntarily (GMED is no obliged entity under § 2 GwG; the check is its own
-//! measure).
-//!
-//! [`enhanced_check_triggers`] is the one place that decides it: the lead
-//! readiness, the staff wizard (`GET /leads/{id}/enhanced-check`), the
-//! payer's check level (proof of funds), the self-payer's proof of funds in
-//! the lead cabinet, the GwG identification sheet and the patient's legal
-//! status read it. The payer's unsent draft is no input of it; the payer's
-//! own questionnaire previews the draft with [`payer_form_check`]. See
-//! docs/architecture/aml-enhanced-due-diligence_ua.md.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -59,11 +15,6 @@ use crate::auth::middleware::AuthUser;
 use crate::routes::lead_payer;
 use crate::state::AppState;
 
-/// The default black list of the owner's rule: the FATF high-risk
-/// jurisdictions subject to a call for action (North Korea, Iran, Myanmar).
-/// It is only the default of list 2 of the risk configuration
-/// ([`crate::risk::RiskConfig`]); the rule and the staff wizard
-/// (`GET /compliance/risk-countries`) read the configured list 2.
 pub const BLACK_LIST_COUNTRY_CODES: &[&str] = &["KP", "IR", "MM"];
 
 pub const REASON_PATIENT_RESIDENCE_BLACKLIST: &str = "patient_residence_blacklist";
@@ -72,12 +23,8 @@ pub const REASON_PAYER_RESIDENCE_BLACKLIST: &str = "payer_residence_blacklist";
 pub const REASON_PAYER_CITIZENSHIP_BLACKLIST: &str = "payer_citizenship_blacklist";
 pub const REASON_PATIENT_SANCTIONED: &str = "patient_sanctioned";
 pub const REASON_PAYER_SANCTIONED: &str = "payer_sanctioned";
-/// A confirmed match of the third-party invoice recipient who does not pay.
 pub const REASON_RECIPIENT_SANCTIONED: &str = "recipient_sanctioned";
-/// Information only: a possible match waits for the CEO's decision.
 pub const REASON_SANCTIONS_REVIEW_PENDING: &str = "sanctions_review_pending";
-/// The stored risk assessment of the lead is at level 2 or 3 (see
-/// [`crate::risk`]) while the old rule alone would not require the check.
 pub const REASON_RISK_ASSESSMENT: &str = "risk_assessment";
 
 pub fn router() -> Router<AppState> {
@@ -86,7 +33,6 @@ pub fn router() -> Router<AppState> {
         .route("/leads/{lead_id}/aml-reviewers", get(list_aml_reviewers))
 }
 
-/// The roles that carry out the enhanced check: those that edit leads.
 fn reviewer_roles() -> Vec<String> {
     STAFF_ROLES
         .iter()
@@ -95,10 +41,6 @@ fn reviewer_roles() -> Vec<String> {
         .collect()
 }
 
-/// `GET /leads/{lead_id}/aml-reviewers`: `{ reviewers: [{ id, name, role }] }`,
-/// the active staff who may carry out the enhanced check, the caller first
-/// (owner 2026-10-19: "Bearbeiter/in" is chosen from them, the one who opened
-/// the check by default).
 async fn list_aml_reviewers(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -137,17 +79,11 @@ async fn list_aml_reviewers(
     Json(json!({ "reviewers": reviewers, "me": auth.user_id })).into_response()
 }
 
-/// Whether the enhanced check is required, and why.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EnhancedCheck {
     pub required: bool,
-    /// The trigger keys in a fixed order; `sanctions_review_pending` may
-    /// stand here while `required` is false.
     pub reasons: Vec<&'static str>,
-    /// The black-list codes that triggered, for the labels.
     pub countries: Vec<String>,
-    /// Block E of the risk assessment is open: the paying organisation states
-    /// its legal form and why it pays on the own link (never shown as why).
     pub organisation_follow_up: bool,
 }
 
@@ -161,14 +97,11 @@ impl EnhancedCheck {
     }
 }
 
-/// What the sanctions screening says about one subject.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Screening {
     #[default]
     Clear,
-    /// At least one possible match nobody has decided yet.
     ReviewPending,
-    /// At least one match the CEO confirmed.
     Confirmed,
 }
 
@@ -184,8 +117,6 @@ impl Screening {
     }
 }
 
-/// What the rule looks at: stored values (ISO codes; older rows may hold a
-/// country name) and the screening state of the patient and the payer.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Subjects {
     pub patient_residence: Vec<String>,
@@ -193,29 +124,21 @@ pub(crate) struct Subjects {
     pub payer_residence: Vec<String>,
     pub payer_citizenships: Vec<String>,
     pub patient_screening: Screening,
-    /// The third-party payer and the bank it pays through.
     pub payer_screening: Screening,
-    /// The third-party invoice recipient who does not pay.
     pub recipient_screening: Screening,
-    /// Possible matches still open for the patient, the payer or the
-    /// recipient (also next to a confirmed one).
     pub review_pending: bool,
 }
 
-/// The code of a stored country value (an ISO code or a name) if it is on
-/// `black_list` (ISO codes, list 2 of the risk configuration).
 pub(crate) fn black_list_code_in(value: &str, black_list: &[String]) -> Option<String> {
     let code = crate::risk::country_value_code(value)?;
     black_list.contains(&code).then_some(code)
 }
 
-/// The code of a stored country value on the default black list.
 #[cfg(test)]
 pub(crate) fn black_list_code(value: &str) -> Option<String> {
     black_list_code_in(value, &default_black_list())
 }
 
-/// [`BLACK_LIST_COUNTRY_CODES`] as owned codes.
 #[cfg(test)]
 pub(crate) fn default_black_list() -> Vec<String> {
     BLACK_LIST_COUNTRY_CODES
@@ -224,13 +147,11 @@ pub(crate) fn default_black_list() -> Vec<String> {
         .collect()
 }
 
-/// The rule itself (pure) with the default black list.
 #[cfg(test)]
 pub(crate) fn evaluate(subjects: &Subjects) -> EnhancedCheck {
     evaluate_with(subjects, &default_black_list())
 }
 
-/// The rule itself (pure) with the configured black list (list 2).
 pub(crate) fn evaluate_with(subjects: &Subjects, black_list: &[String]) -> EnhancedCheck {
     let mut check = EnhancedCheck::default();
     let mut black_listed = |values: &[String], reason: &'static str| {
@@ -292,12 +213,6 @@ fn push_all(target: &mut Vec<String>, values: Vec<String>) {
     }
 }
 
-/// Loads what the rule looks at in one query; `None` when the lead does not
-/// exist. The payer's own answers through the link (the statement's
-/// residence, habitual residence and citizenships) count only once the payer
-/// sent them (owner decision 2026-10-25 «Рахувати лише відправлене»): an
-/// unsent draft is no input of the stored rule
-/// ([`load_subjects_with_payer_draft`] is the payer form's own preview).
 pub(crate) async fn load_subjects(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -305,8 +220,6 @@ pub(crate) async fn load_subjects(
     load_subjects_inner(conn, lead_id, false).await
 }
 
-/// [`load_subjects`] with the payer's unsent draft as if it were sent: what
-/// the payer's questionnaire asks by while the payer is still answering.
 pub(crate) async fn load_subjects_with_payer_draft(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -319,7 +232,6 @@ async fn load_subjects_inner(
     lead_id: Uuid,
     payer_draft: bool,
 ) -> Result<Option<Subjects>, sqlx::Error> {
-    // The paying parents ($3) and the receiving ones ($4) as they are now.
     let roles = crate::routes::lead_parent_billing_role::current_roles(conn, lead_id).await?;
     let (paying, receiving) = roles
         .map(|roles| (roles.paying, roles.receiving))
@@ -460,8 +372,6 @@ async fn load_subjects_inner(
         &mut subjects.patient_residence,
         text("habitual_residence_country"),
     );
-    // `leads.citizenships` is the one source; the legacy registration
-    // country only while the list is empty.
     push_all(
         &mut subjects.patient_citizenships,
         crate::services::citizenships::lead_citizenships(
@@ -469,9 +379,7 @@ async fn load_subjects_inner(
             text("registration_country").as_deref(),
         ),
     );
-    // Only a third party is a payer of its own; a self-payer is the patient.
     if text("payer_kind").as_deref() == Some(lead_payer::PAYER_KIND_THIRD_PARTY) {
-        // A third party without a type is a person (rows of older servers).
         let organisation = text("payer_type")
             .is_some_and(|payer_type| payer_type != lead_payer::PAYER_TYPE_PERSON);
         push_text(&mut subjects.payer_residence, text("payer_country"));
@@ -488,25 +396,12 @@ async fn load_subjects_inner(
             );
         }
     } else if text("payer_kind").as_deref() == Some(lead_payer::PAYER_KIND_REPRESENTATIVE)
-        // Only a parent who represents the child pays as such: one left
-        // without a place in the form after a switch to sole custody is no
-        // longer the payer the rule names (QA 2026-11-03, R-F1, as
-        // `risk::inputs`).
         && row
             .try_get::<Option<Uuid>, _>("payer_representative_id")
             .ok()
             .flatten()
             .is_some_and(|id| paying.contains(&id))
     {
-        // The parent who pays is the payer of the rule (owner 2026-10-07):
-        // a black-list residence or citizenship of that parent requires the
-        // check as it did while a paying parent was stored as a third party
-        // (scenario test 2026-10-23). The risk score keeps the parent's own
-        // block R: its payer triggers stay a third party's.
-        // The parent's countries are the canonical identity the risk engine
-        // reads (`lead_guardian_identity`: the contact and the representative
-        // row, completed from a linked patient record); the raw row only
-        // while the canonical loader knows no such person.
         let payer_representative_id = row
             .try_get::<Option<Uuid>, _>("payer_representative_id")
             .ok()
@@ -538,8 +433,6 @@ async fn load_subjects_inner(
     Ok(Some(subjects))
 }
 
-/// The enhanced check of a lead as stored now, in the caller's connection or
-/// transaction. A lead that does not exist needs none.
 pub(crate) async fn enhanced_check_triggers(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -547,16 +440,11 @@ pub(crate) async fn enhanced_check_triggers(
     let Some(subjects) = load_subjects(conn, lead_id).await? else {
         return Ok(EnhancedCheck::default());
     };
-    // One list for the rule and the risk engine: list 2 of the configuration.
     let config = crate::risk::store::load_config(conn).await?;
     let check = evaluate_with(&subjects, &config.list_2);
     let assessment = crate::risk::store::load(conn, lead_id)
         .await?
         .filter(crate::risk::store::Assessment::started);
-    // The lead's one level (owner 2026-10-24, `Assessment::level`): the
-    // stored score of the patient's, every representative's and the payer's
-    // triggers — the level the gate holds on, the follow-up blocks open by and
-    // the payer link asks by. Nothing is filtered by subject here.
     let level = assessment
         .as_ref()
         .map_or(1, crate::risk::store::Assessment::level);
@@ -565,14 +453,6 @@ pub(crate) async fn enhanced_check_triggers(
     Ok(check)
 }
 
-/// The check the payer's own questionnaire asks by (the link and a paying
-/// parent's cabinet section): [`enhanced_check_triggers`] as if the payer
-/// sent the current draft now. The stored rule counts only sent answers
-/// (owner decision 2026-10-25 «Рахувати лише відправлене»), yet the form must
-/// ask the proof of funds, block E and the occupation / industry before the
-/// submit when the draft would raise the level, or the payer could send an
-/// incomplete questionnaire. Nothing is stored; once sent, the draft is the
-/// stored input and both agree.
 pub(crate) async fn payer_form_check(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -588,11 +468,6 @@ pub(crate) async fn payer_form_check(
     Ok(check)
 }
 
-/// The enhanced check is also required while the stored risk assessment is
-/// at level 2 or 3 (contract 5, § 15 GwG): the old rule is a part of level 2
-/// (a black-list country is list 2, a confirmed match is T16), so nothing
-/// required before becomes optional. `risk_assessment` names the level when
-/// only the level requires it.
 pub(crate) fn with_risk_level(mut check: EnhancedCheck, level: i16) -> EnhancedCheck {
     if level >= 2 && !check.required {
         check.required = true;
@@ -618,8 +493,6 @@ fn database_error(error: sqlx::Error) -> Response {
         .into_response()
 }
 
-/// `GET /leads/{lead_id}/enhanced-check`: `{ required, reasons, countries }`
-/// for the roles that read the payer declaration.
 async fn get_enhanced_check(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -738,8 +611,6 @@ mod tests {
 
     #[test]
     fn a_russian_citizen_or_residence_needs_no_check() {
-        // Russia, Syria, Venezuela … are on the longer list of high-risk
-        // third countries, not on the black list.
         assert_eq!(
             check(Subjects {
                 patient_residence: codes(&["RU", "Russland"]),
@@ -754,9 +625,6 @@ mod tests {
 
     #[test]
     fn a_pep_alone_needs_no_check() {
-        // A PEP is no input of the rule: a lead without a black-list country
-        // and without a confirmed match needs no check, whatever staff or the
-        // lead answered about public offices (the wizard shows a hint).
         assert_eq!(check(Subjects::default()), (false, vec![]));
     }
 
@@ -850,7 +718,6 @@ mod tests {
             with_risk_level(EnhancedCheck::default(), 1),
             EnhancedCheck::default()
         );
-        // The old rule keeps its own reasons; the level adds nothing then.
         let black_list = evaluate(&Subjects {
             patient_residence: codes(&["IR"]),
             ..Subjects::default()
@@ -897,7 +764,6 @@ mod tests {
             payer_residence: codes(&["Iran"]),
             ..Subjects::default()
         };
-        // The CEO moved Syria onto list 2 and Iran off it.
         let configured = codes(&["KP", "SY"]);
         let check = evaluate_with(&subjects, &configured);
         assert!(check.required);

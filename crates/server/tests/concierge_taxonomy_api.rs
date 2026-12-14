@@ -215,8 +215,6 @@ async fn seed_user(pool: &PgPool, role: &str, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// The CEO assistant reads every concierge service and the staff directory
-/// (owner decision 2026-10-11) and changes nothing.
 #[tokio::test]
 async fn ceo_assistant_reads_concierge_services_and_changes_none() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {

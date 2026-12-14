@@ -40,7 +40,6 @@ const BEN_CONTACT_ID = "22222222-2222-4222-8222-222222222222";
 const ANNA_RELATION_ID = "33333333-3333-4333-8333-333333333333";
 const BEN_RELATION_ID = "44444444-4444-4444-8444-444444444444";
 
-// Midday in Berlin, so the day never shifts across the time zone.
 const SIGNED = { signed_at: "2026-10-05T10:01:00Z", test_mode: false };
 const CONFIRMED = { confirmed_at: "2026-10-06T08:00:00Z", confirmed_by_name: "Olek", note: null };
 
@@ -103,7 +102,6 @@ const PATIENT_RECIPIENT = {
   minor_without_payer: false,
 };
 
-/** The full example of the contract: a minor, the parent Anna pays and is the default payer. */
 function minorExample() {
   return {
     patient_id: PATIENT_ID,
@@ -326,7 +324,6 @@ describe("normalizePatientPayerSummary", () => {
       relationship: "Krankenversicherer",
     });
     expect(summary.identification?.payer?.qes).toEqual(SIGNED);
-    // Keys an older server leaves out read as "not known".
     expect(summary.source).toBeNull();
     expect(summary.contracting_party).toBeNull();
     expect(summary.open_request).toBeNull();
@@ -405,7 +402,6 @@ describe("normalizePatientPayerSummary", () => {
     })!;
     expect(prospect.declaration).toBeNull();
     expect(prospect.open_request).toEqual({ lead_id: OLDER_LEAD_ID, has_declaration: false });
-    // Without a lead id there is no request to open.
     expect(normalizePatientPayerSummary({ patient_id: PATIENT_ID, open_request: { has_declaration: true } })?.open_request).toBeNull();
   });
 
@@ -419,7 +415,6 @@ describe("normalizePatientPayerSummary", () => {
   it("tolerates missing keys, unknown values and an older server", () => {
     const summary = normalizePatientPayerSummary({ patient_id: PATIENT_ID, declaration: { payer_kind: "third_party", first_name: "Anna", last_name: "Muster" } })!;
     expect(summary.patient_is_minor).toBe(false);
-    // A third party without a stored type is a person; the name is built from the parts.
     expect(summary.declaration).toMatchObject({ payer_kind: "third_party", payer_type: "person", name: "Anna Muster", relationship_kind: null, street: null });
     expect(summary.contracting_party).toBeNull();
     expect(summary.invoice_recipient).toBeNull();
@@ -430,11 +425,9 @@ describe("normalizePatientPayerSummary", () => {
       declaration: { payer_kind: "self", first_name: "stray" },
       invoice_recipient: { source: "something_new", missing: ["street", 7, ""] },
     })!;
-    // A self-payer carries no payer fields, whatever the server sends.
     expect(unknownSource.declaration?.first_name).toBeNull();
     expect(unknownSource.invoice_recipient).toMatchObject({ source: "none", missing: ["street"] });
 
-    // Not a summary at all.
     expect(normalizePatientPayerSummary(null)).toBeNull();
     expect(normalizePatientPayerSummary([])).toBeNull();
     expect(normalizePatientPayerSummary("forbidden")).toBeNull();
@@ -532,7 +525,6 @@ describe("label helpers", () => {
     expect(payerInformedLabel(declaration, de)).toBe("ja, 05.10.2026");
     expect(payerInformedLabel({ ...declaration, payer_informed_at: null }, ru)).toBe("нет");
     expect(payerInformedLabel({ ...declaration, payer_informed_at: null }, de)).toBe("nein");
-    // Owner decision 2026-11-13: the payer accepted the notice in its own link.
     expect(payerInformedLabel({ ...declaration, payer_informed_via: "link" }, ru))
       .toBe("да, 05.10.2026 · принято плательщиком по ссылке");
     expect(payerInformedLabel({ ...declaration, payer_informed_via: "link" }, de))
@@ -545,16 +537,13 @@ describe("label helpers", () => {
     expect(contractingPartyLabel(minor, de)).toBe("Gesetzliche Vertreter: Anna Muster und Ben Muster");
     expect(contractingPartyLabel({ ...minor, kind: "patient" }, ru)).toBe("Пациент");
     expect(contractingPartyLabel({ ...minor, kind: "patient" }, de)).toBe("Patient");
-    // The names come from the representatives; the debtor name only stands in for nameless ones.
     expect(contractingPartyLabel({ ...minor, debtor_name: null }, de)).toBe("Gesetzliche Vertreter: Anna Muster und Ben Muster");
     const nameless = minor.representatives.map((person) => ({ ...person, name: "" }));
     expect(contractingPartyLabel({ ...minor, debtor_name: null, representatives: nameless }, de)).toBe("Gesetzliche Vertreter: —");
     const three = [...minor.representatives, { ...minor.representatives[1], name: "Olga Muster" }];
     expect(contractingPartyLabel({ ...minor, representatives: three }, ru)).toBe("Законные представители: Anna Muster, Ben Muster и Olga Muster");
-    // Without a parent on file the server's debtor name is the child's own; the line says none is recorded instead.
     expect(contractingPartyLabel({ ...minor, debtor_name: "Mia Muster", representatives: [] }, ru)).toBe("Законные представители: не указаны");
     expect(contractingPartyLabel({ ...minor, debtor_name: "Mia Muster", representatives: [] }, de)).toBe("Gesetzliche Vertreter: nicht erfasst");
-    // One paying parent alone is the party: singular (QA 2026-10-25, F-F10).
     const one = [minor.representatives[1]];
     expect(contractingPartyLabel({ ...minor, representatives: one }, ru)).toBe("Законный представитель: Ben Muster");
     expect(contractingPartyLabel({ ...minor, representatives: one }, de)).toBe("Gesetzliche Vertretung: Ben Muster");
@@ -563,11 +552,9 @@ describe("label helpers", () => {
   it("reads a third-party row of before that names a minor's parent as the paying parent", () => {
     const summary = normalizePatientPayerSummary(minorExample())!;
     expect(summary.declaration?.payer_kind).toBe("third_party");
-    // Matched by the e-mail, else by the name.
     const anna = { ...summary, declaration: { ...summary.declaration!, name: "Anna Muster", first_name: "Anna", last_name: "Muster", email: null } };
     expect(legacyPayingParent(anna)).toBe(true);
     expect(legacyPayingParent({ ...anna, declaration: { ...anna.declaration, name: "A. M.", email: "ANNA.muster@example.com " } })).toBe(true);
-    // An organisation is never a parent.
     expect(legacyPayingParent({ ...anna, declaration: { ...anna.declaration, payer_type: "company" } })).toBe(false);
     const grandmother = { ...summary, declaration: { ...summary.declaration!, name: "Olga Muster", first_name: "Olga", email: "olga@example.com" } };
     expect(legacyPayingParent(grandmother)).toBe(false);
@@ -579,7 +566,6 @@ describe("label helpers", () => {
     expect(invoiceRecipientSourceNote("payer_declaration", de)).toBe("Laut Zahlererklärung");
     expect(invoiceRecipientSourceNote("invoice_address", ru)).toBe("Адрес для счетов по декларации");
     expect(invoiceRecipientSourceNote("invoice_address", de)).toBe("Rechnungsanschrift laut Erklärung");
-    // Staff entered it in the patient's form: no declaration of the payer (owner 2026-10-30).
     expect(invoiceRecipientSourceNote("payer_declaration", ru, "staff")).toBe("По данным обращения · внёс сотрудник");
     expect(invoiceRecipientSourceNote("invoice_address", de, "staff")).toBe("Rechnungsanschrift laut Anfrage · von Mitarbeitenden erfasst");
     expect(invoiceRecipientSourceNote("payer_declaration", ru, "self")).toBe("По декларации плательщика");
@@ -648,23 +634,18 @@ describe("label helpers", () => {
     expect(invoiceToStatement(other, de, "de")).toMatchObject({ label: "an eine andere Adresse", address: "Beispielstraße 2, 10117 Berlin, Deutschland" });
     expect(invoiceTaxStatement(other)).toBe("USt-IdNr. DE123456789 · Steuernummer 30/123/45678");
 
-    // "To me": only the e-mail for invoices, when given.
     const self = { ...other, invoice_to: "self" as const };
     expect(invoiceToStatement(self, ru, "ru")).toEqual({ label: "пациенту", name: null, address: null, email: "rechnung@example.com" });
     expect(invoiceToStatement({ ...self, invoice_email: null }, de, "de")).toEqual({ label: "an die Patientin / den Patienten", name: null, address: null, email: null });
-    // A minor never receives the invoice: a legacy row without the step-3 answer names the parent (2026-10-22).
     expect(invoiceToStatement(self, ru, "ru", true)?.label).toBe("родителю / законному представителю");
     expect(invoiceToStatement(self, de, "de", true)?.label).toBe("Elternteil / gesetzliche Vertretung");
-    // "To the payer": the invoice goes to the third party; no e-mail of its own.
     const payer = { ...thirdPartyDeclaration(), invoice_to: "payer", invoice_email: "stray@example.com", invoice_vat_id: null, invoice_tax_number: null };
     const payerDeclaration = normalizePatientPayerSummary({ patient_id: PATIENT_ID, declaration: payer })!.declaration!;
     expect(invoiceToStatement(payerDeclaration, ru, "ru")).toEqual({ label: "плательщику", name: null, address: null, email: null });
     expect(invoiceToStatement(payerDeclaration, de, "de")?.label).toBe("an die zahlende Person / Organisation");
     expect(invoiceTaxStatement(payerDeclaration)).toBeNull();
-    // Unanswered: the line says so.
     const open = normalizePatientPayerSummary({ patient_id: PATIENT_ID, declaration: { ...selfDeclaration(), invoice_to: null } })!.declaration!;
     expect(invoiceToStatement(open, ru, "ru")).toEqual({ label: "не указано", name: null, address: null, email: null });
-    // An unknown value of the server reads as not answered.
     const unknown = normalizePatientPayerSummary({ patient_id: PATIENT_ID, declaration: { ...selfDeclaration(), invoice_to: "parents" } })!.declaration!;
     expect(unknown.invoice_to).toBeNull();
     expect(invoiceToStatement(unknown, ru, "ru")?.label).toBe("не указано");
@@ -707,7 +688,6 @@ describe("label helpers", () => {
   it("lists the identification with the wizard's words", () => {
     const status = normalizePatientPayerSummary(minorExample())!.identification!;
     const lines = identificationLines(status, ru);
-    // The paying parent is said on her own line, not on a second payer line.
     expect(lines.map((line) => line.name)).toEqual(["Anna Muster", "Ben Muster"]);
     expect(lines[0]).toMatchObject({
       detail: "родитель · плательщик",
@@ -717,7 +697,6 @@ describe("label helpers", () => {
     });
     expect(lines[1]).toMatchObject({
       signature: { tone: "neutral", text: "Квалифицированной подписи ещё нет" },
-      // Ben does not pay: he only signs.
       payment: { tone: "neutral", text: "Платёж с собственного счёта не ожидается" },
     });
     const german = identificationLines(status, de);

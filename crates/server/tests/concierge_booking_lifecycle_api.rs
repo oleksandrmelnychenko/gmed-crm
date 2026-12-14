@@ -156,7 +156,6 @@ async fn general_task_booking_is_task_native_and_manager_accessible() {
     let other_id = seed_user(&ctx.pool, "concierge", &format!("task-other-{tag}")).await;
     let manager_id = seed_user(&ctx.pool, "patient_manager", &format!("task-manager-{tag}")).await;
     let patient_id = seed_patient(&ctx.pool, ctx.admin_id, &format!("task-{tag}")).await;
-    // The pool rule: a patient manager reaches the task's sub-routes through the patient assignment.
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
     )
@@ -217,7 +216,6 @@ async fn general_task_booking_is_task_native_and_manager_accessible() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{forbidden}");
 
-    // The CEO assistant reads services but never books them.
     let assistant_id =
         seed_user(&ctx.pool, "ceo_assistant", &format!("task-assistant-{tag}")).await;
     let (status, assistant_forbidden) = json_request(
@@ -230,7 +228,6 @@ async fn general_task_booking_is_task_native_and_manager_accessible() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{assistant_forbidden}");
 
-    // Booking started the open task once, with a history entry.
     let (task_status, starts): (String, i64) = sqlx::query_as(
         r#"SELECT task.status,
                   (SELECT count(*) FROM concierge_operational_task_events event
@@ -292,9 +289,6 @@ async fn general_task_booking_is_task_native_and_manager_accessible() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{inactive}");
 }
 
-/// QA C2-15: the CEO booked a transfer that had no concierge, and the new task
-/// went to the CEO. It goes to the patient's coordinating concierge; the CEO
-/// stays its author.
 #[tokio::test]
 async fn a_service_without_concierge_gets_the_patients_concierge_as_executor() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -349,8 +343,6 @@ async fn a_service_without_concierge_gets_the_patients_concierge_as_executor() {
     );
     assert_eq!(assigned_by, ceo_id, "the booking CEO stays the author");
 
-    // QA C3-07: the service takes its task's concierge, so the task detail
-    // names the service and offers its booking ("Подтвердить бронь").
     let service_concierge: Option<Uuid> =
         sqlx::query_scalar("SELECT assigned_concierge_id FROM concierge_services WHERE id = $1")
             .bind(service_id)
@@ -581,8 +573,6 @@ async fn concierge_booking_rejects_medical_provider_and_unknown_clinical_payload
     );
 }
 
-/// QA T7-15: without a typed place the booking takes the partner's postal
-/// address, postal code included.
 #[tokio::test]
 async fn booking_without_a_place_takes_the_partner_address_with_postal_code() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {

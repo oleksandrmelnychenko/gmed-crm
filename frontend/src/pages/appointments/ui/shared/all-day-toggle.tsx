@@ -1,12 +1,6 @@
 import { useLang } from "@/lib/i18n";
 import type { AppointmentFormState } from "../../model/types";
 
-/**
- * «Весь день» / «Ganztägig» (client list 2026-12-10): a visit without times
- * that takes its days as a whole, e.g. a hospital stay from one day to
- * another. It has no times and does not repeat; the patient's other visits of
- * those days may lie inside it.
- */
 export function AllDayToggle({
   form,
   onChange,

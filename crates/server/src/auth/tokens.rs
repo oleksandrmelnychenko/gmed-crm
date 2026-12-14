@@ -23,8 +23,6 @@ pub fn hash_token(raw: &str) -> String {
 
 const PENDING_POLL_SECRET_BYTES: usize = 32;
 
-/// The secret a signing-in client redeems its admin-approved login with
-/// (`/auth/pending/{id}`): returns (raw for the client, SHA-256 to store).
 pub fn generate_pending_poll_secret() -> (String, String) {
     let mut bytes = [0u8; PENDING_POLL_SECRET_BYTES];
     rand::rng().fill(&mut bytes);
@@ -33,7 +31,6 @@ pub fn generate_pending_poll_secret() -> (String, String) {
     (raw, hash)
 }
 
-/// Compares two hex digests in constant time without leaking where they differ.
 pub fn same_token_hash(left: &str, right: &str) -> bool {
     use subtle::ConstantTimeEq;
     let left_bytes = left.as_bytes();
@@ -45,23 +42,16 @@ pub struct TokenPair {
     pub access_token: String,
     pub refresh_token: String,
     pub expires_in: i64,
-    /// The account must replace its password before using the workspace.
     pub password_change_required: bool,
-    /// The role must use a second factor and none is enrolled: the session
-    /// reaches only the two-factor setup (`auth::mfa_policy`).
     pub totp_enrolment_required: bool,
 }
 
 struct CreatedSession {
     pair: TokenPair,
     family_id: Uuid,
-    /// Older sessions ended to stay within `max_sessions_per_user`.
     evicted_families: Vec<Uuid>,
 }
 
-/// A session can still be refreshed: not revoked, active within
-/// `session_idle_days` and holding an unused, unexpired refresh token.
-/// `$idle` is the bind position of the idle limit in days.
 fn live_family_condition(idle: &str) -> String {
     format!(
         "NOT tf.is_revoked
@@ -73,10 +63,6 @@ fn live_family_condition(idle: &str) -> String {
     )
 }
 
-/// Ends the least recently used sessions of `user_id` so that one more fits
-/// under `max_sessions_per_user` (owner decision 2026-09-28, Q12). Runs under
-/// the user row lock of the session being created; the ended sessions'
-/// access tokens are blacklisted in the same transaction.
 async fn evict_sessions_over_limit(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
@@ -117,11 +103,6 @@ async fn evict_sessions_over_limit(
     Ok(evicted)
 }
 
-/// Marks sessions that can no longer be used as revoked, so that active
-/// session counts and lists stay right: idle longer than `session_idle_days`
-/// (`idle_timeout`) or without a usable refresh token (`expired`). Their
-/// access tokens are older than the access-token lifetime already.
-/// Returns (idle, expired) counts.
 pub async fn revoke_stale_families(
     pool: &PgPool,
     settings: &TokenSettings,
@@ -154,7 +135,6 @@ pub async fn revoke_stale_families(
     Ok((idle, reasons.len() as u64 - idle))
 }
 
-/// Every 15 minutes: revoke idle and expired sessions (`revoke_stale_families`).
 pub fn spawn_session_sweeper(state: crate::state::AppState) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
@@ -180,7 +160,6 @@ pub fn spawn_session_sweeper(state: crate::state::AppState) {
                 }
                 Err(error) => tracing::warn!(%error, "Session sweep failed"),
             }
-            // Old sign-in counts and ended holds are forgotten (QA E-19).
             if let Err(error) = super::login_throttle::purge_stale(&state.db).await {
                 tracing::warn!(%error, "Sign-in throttle sweep failed");
             }
@@ -239,9 +218,6 @@ async fn create_session_record(
         TokenError::Internal
     })?
     .ok_or(TokenError::FamilyRevoked)?;
-    // A pending forced password change (`password_reset_required`) or an
-    // expired password no longer blocks the session: the middleware confines
-    // such a session to the self-service password endpoints instead.
     let credentials_changed = expected_password_changed_at
         .is_some_and(|expected| account.password_changed_at != Some(expected));
     let is_locked = account.locked_until.is_some_and(|until| until > Utc::now());
@@ -451,7 +427,6 @@ pub async fn rotate_refresh_token(
         return Err(TokenError::Expired);
     }
 
-    // THEFT DETECTION
     if row.is_used {
         tracing::warn!(
             family_id = %row.family_id,
@@ -494,9 +469,6 @@ pub async fn rotate_refresh_token(
         return Err(TokenError::TheftDetected);
     }
 
-    // Forced or expired passwords keep refreshing: the session is confined to
-    // the password-change endpoints by the middleware until it is replaced.
-    // Inactive, locked, or blocked external-staff accounts cannot refresh.
     let is_locked = row.locked_until.is_some_and(|until| until > Utc::now());
     let blocked_external =
         crate::routes::users::email_is_blocked_external_staff(&mut *tx, &row.email).await;
@@ -523,14 +495,10 @@ pub async fn rotate_refresh_token(
         return Err(TokenError::FamilyRevoked);
     }
 
-    // Maintenance mode blocks non-admin token refreshes without revoking the
-    // token so users can resume as soon as maintenance ends.
     if settings.maintenance_mode && !matches!(row.role.as_str(), "ceo" | "it_admin") {
         return Err(TokenError::MaintenanceMode);
     }
 
-    // A session unused for `session_idle_days` ends (owner decision
-    // 2026-09-28, Q12); the periodic sweeper revokes the ones never refreshed.
     if row.last_activity_at < Utc::now() - Duration::days(settings.session_idle_days.max(1)) {
         sqlx::query(
             "UPDATE token_families SET is_revoked = true, revoked_reason = 'idle_timeout'
@@ -569,9 +537,6 @@ pub async fn rotate_refresh_token(
         return Err(TokenError::TheftDetected);
     }
 
-    // A refreshed session of a role that must use a second factor stays
-    // confined to the setup until a factor is confirmed; after the enrolment
-    // the refresh lifts the confinement.
     let totp_enrolment_required =
         super::mfa_policy::totp_enrolment_pending(&mut *tx, row.user_id, &row.role)
             .await
@@ -663,10 +628,6 @@ pub async fn revoke_family(pool: &PgPool, family_id: Uuid, reason: &str) {
     }
 }
 
-/// Revoke every session of `user_id` in one transaction of its own; errors
-/// are logged, as the callers (password resets, deactivation) have already
-/// made their change. A caller that couples the revocation with its own
-/// change uses [`revoke_all_families_in_tx`].
 pub async fn revoke_all_families(pool: &PgPool, user_id: Uuid, reason: &str) {
     let mut tx = match pool.begin().await {
         Ok(tx) => tx,
@@ -684,10 +645,6 @@ pub async fn revoke_all_families(pool: &PgPool, user_id: Uuid, reason: &str) {
     }
 }
 
-/// [`revoke_all_families`] on the caller's connection or transaction: the
-/// families, their access-token blacklist markers, unconsumed TOTP challenges,
-/// and the audit row become final with the caller's commit, so a password
-/// change and the end of the old sessions are one unit.
 pub async fn revoke_all_families_in_tx(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -707,7 +664,6 @@ pub async fn revoke_all_families_in_tx(
         blacklist::blacklist_family(&mut *conn, family_id, reason).await?;
     }
 
-    // Invalidate any in-flight TOTP login challenges for this account.
     sqlx::query("DELETE FROM totp_login_challenges WHERE user_id = $1 AND consumed_at IS NULL")
         .bind(user_id)
         .execute(&mut *conn)
@@ -724,8 +680,6 @@ pub async fn revoke_all_families_in_tx(
     Ok(())
 }
 
-/// Revoke every active session of `user_id` except `keep_family_id` on an
-/// existing connection/transaction. Also deletes unconsumed TOTP challenges.
 pub async fn revoke_other_families_in_tx(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -755,8 +709,6 @@ pub async fn revoke_other_families_in_tx(
     Ok(families.len() as u64)
 }
 
-/// Revoke every active session of `user_id` except `keep_family_id` (the one
-/// the caller is using right now). Returns how many families were revoked.
 pub async fn revoke_other_families(
     pool: &PgPool,
     user_id: Uuid,
@@ -781,11 +733,6 @@ pub async fn revoke_other_families(
     count
 }
 
-/// Revoke all sessions for ALL users (admin force-logout-all). With
-/// `include_ceo = false` (a caller without `users.manage_ceo`) the sessions
-/// of CEO accounts stay, like every other change to a CEO account. With
-/// `include_portal = false` (a caller without portal-account management)
-/// patient/lead portal sessions stay untouched as well.
 pub async fn revoke_all_users(
     pool: &PgPool,
     admin_id: Uuid,
@@ -861,8 +808,6 @@ pub async fn revoke_all_users(
         tracing::error!(error = %e, "Failed to commit revoke-all-users transaction");
     }
 }
-
-// --- Types ---
 
 #[derive(Debug)]
 pub enum TokenError {

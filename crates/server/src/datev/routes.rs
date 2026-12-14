@@ -78,8 +78,6 @@ fn db(_: sqlx::Error) -> Response {
 fn admin(auth: &AuthUser) -> Result<()> {
     auth.require_capability(Capability::DatevAdmin)
 }
-/// Viewing the connection state and the operation history: the technical
-/// admin and, read-only, the roles that read DATEV data (Billing, QA E-39).
 fn viewer(auth: &AuthUser) -> Result<()> {
     auth.require_any_capability(&[Capability::DatevAdmin, Capability::DatevRead])
 }
@@ -148,7 +146,6 @@ async fn event(state: &AppState, actor: Uuid, operation: &str, outcome: &str, co
     if saved.is_err() {
         tracing::warn!("DATEV operation history could not be saved");
     }
-    // The screen shows the latest 50 rows; the permanent record is the audit event below.
     let _ =
         sqlx::query("DELETE FROM datev_read_events WHERE created_at < now() - interval '400 days'")
             .execute(&state.db)
@@ -161,7 +158,6 @@ async fn event(state: &AppState, actor: Uuid, operation: &str, outcome: &str, co
         json!({"operation":operation,"outcome":outcome,"record_count":count}),
     ));
 }
-// DATEV ends a standard session 11 hours after sign-in, however often it is refreshed.
 fn session_end(row: &PgRow) -> Option<DateTime<Utc>> {
     if row.get::<bool, _>("long_term")
         || row.get::<Option<Vec<u8>>, _>("token_ciphertext").is_none()
@@ -233,7 +229,6 @@ async fn configure(
 struct Pending {
     verifier: String,
     nonce: String,
-    // Company a long-term authorization was requested for.
     #[serde(default)]
     bound: Option<(u32, u32)>,
 }
@@ -248,10 +243,8 @@ struct ConnectionTarget {
 #[serde(deny_unknown_fields)]
 struct ConnectionAction {
     expected: ConnectionTarget,
-    // authorize: request DATEV's two-year token for the checked company.
     #[serde(default)]
     long_term: bool,
-    // disconnect: after an unconfirmed revocation, discard the tokens locally.
     #[serde(default)]
     force: bool,
 }
@@ -303,8 +296,6 @@ async fn authorize_inner(
     expected: &ConnectionTarget,
     long_term: bool,
 ) -> Result<Response> {
-    // Keep configuration changes outside the short transaction that creates
-    // the pending authorization. No external request is made while locked.
     let mut tx = state.db.begin().await.map_err(db)?;
     let row = sqlx::query("SELECT * FROM datev_read_connection WHERE singleton FOR UPDATE")
         .fetch_optional(&mut *tx)
@@ -318,8 +309,6 @@ async fn authorize_inner(
         return Err(err("datev_disconnect_first"));
     }
     let c: Credentials = unseal(state, &row, "", "datev-credentials-v1")?;
-    // DATEV requires access to the company to be verified before a long-term
-    // token is requested; the token is then bound to exactly that company.
     let bound = if long_term {
         let profile: Option<Value> =
             sqlx::query_scalar("SELECT profile FROM datev_integration_setup WHERE singleton")
@@ -442,7 +431,6 @@ async fn finish_callback(state: &AppState, headers: &HeaderMap, query: Callback)
         })
         .filter(|s| s.len() == 43)
         .ok_or_else(|| err("datev_state_invalid"))?;
-    // Consume before any network call; retries cannot redeem an authorization code twice.
     let pending = sqlx::query("DELETE FROM datev_oauth_pending WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING *")
         .bind(provider::challenge(value)).bind(provider::challenge(cookie)).fetch_optional(&state.db).await.map_err(db)?.ok_or_else(||err("datev_state_invalid"))?;
     let actor: Uuid = pending.get("actor_id");
@@ -533,7 +521,6 @@ async fn finish_exchange(
         return Err(err(error));
     }
     tokens.id_token = None;
-    // Without a granted offline_access this is an ordinary 11-hour session.
     let bound = p.bound.filter(|_| {
         tokens
             .scope
@@ -559,7 +546,6 @@ async fn store_tokens(
     row: &PgRow,
     expected: Uuid,
     tokens: &Tokens,
-    // A new sign-in names its actor and company binding; a refresh keeps both.
     sign_in: Option<(Uuid, Option<(u32, u32)>)>,
 ) -> Result<Uuid> {
     let (ct, nonce, key) = seal(state, "datev-tokens-v1", tokens)?;
@@ -589,7 +575,6 @@ async fn access(state: &AppState, row: &PgRow) -> Result<(Credentials, String, U
     {
         return Ok((c, tokens.access_token, generation));
     }
-    // Persist consumption before refresh. A crash or ambiguous timeout must never replay DATEV's single-use refresh token.
     let claimed = Uuid::new_v4();
     let count = sqlx::query("UPDATE datev_read_connection SET token_ciphertext=NULL, token_nonce=NULL, token_key_id=NULL, status='reconnect_required', generation=$1 WHERE singleton AND generation=$2")
         .bind(claimed).bind(generation).execute(&state.db).await.map_err(db)?.rows_affected();
@@ -607,7 +592,6 @@ async fn access(state: &AppState, row: &PgRow) -> Result<(Credentials, String, U
     {
         Ok(renewed) => renewed,
         Err("datev_unreachable") => {
-            // No connection was made, so DATEV never saw the refresh token: put it back.
             let _ = sqlx::query("UPDATE datev_read_connection SET token_ciphertext=$1, token_nonce=$2, token_key_id=$3, status='connected', generation=$4 WHERE singleton AND generation=$5")
                 .bind(row.get::<Vec<u8>, _>("token_ciphertext")).bind(row.get::<Vec<u8>, _>("token_nonce")).bind(row.get::<String, _>("token_key_id"))
                 .bind(Uuid::new_v4()).bind(claimed).execute(&state.db).await;
@@ -653,7 +637,6 @@ async fn disconnect(
     event(&state, auth.user_id, "disconnect", saved, 0).await;
     result.map(|(response, _)| response)
 }
-// Returns whether DATEV confirmed the revocation.
 async fn disconnect_inner(
     state: &AppState,
     expected: &ConnectionTarget,
@@ -661,7 +644,6 @@ async fn disconnect_inner(
 ) -> Result<(Response, bool)> {
     let row = connection(state).await?;
     match_connection(&row, expected)?;
-    // Forcing is the way out only after a normal disconnect already failed.
     let force = force && row.get::<String, _>("status") == "revocation_pending";
     let generation = Uuid::new_v4();
     let count = sqlx::query("UPDATE datev_read_connection SET generation=$1,status='revocation_pending' WHERE singleton AND generation=$2")
@@ -679,8 +661,6 @@ async fn disconnect_inner(
         .await;
         match revoked {
             Ok(()) => {}
-            // Unreadable tokens or a changed app secret would otherwise block
-            // the connection for good. The user revokes access at DATEV instead.
             Err(_) if force => confirmed = false,
             Err(error) => return Err(error),
         }
@@ -723,8 +703,6 @@ fn numbers(p: &Value) -> Result<(u32, u32)> {
         .ok_or_else(|| err("datev_profile_required"))?;
     Ok((consultant, number))
 }
-// Read both revisions in one snapshot. Always use these credentials and this
-// company for the operation; never reload a different target after confirmation.
 async fn confirmed_connection(
     state: &AppState,
     expected: &ConfirmedTarget,
@@ -747,7 +725,6 @@ async fn confirmed_connection(
     if company != (expected.consultant_number, expected.client_number) {
         return Err(err("datev_connection_changed"));
     }
-    // A long-term token only ever works for the company it was issued for.
     let bound = (
         row.get::<Option<i32>, _>("bound_consultant"),
         row.get::<Option<i32>, _>("bound_client"),
@@ -815,7 +792,6 @@ async fn read(
     Extension(auth): Extension<AuthUser>,
     request: std::result::Result<Json<Read>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
-    // Technical administration does not grant access to financial records.
     auth.require_capability(Capability::DatevRead)?;
     let Json(request) = request.map_err(|_| err("datev_confirmation_required"))?;
     provider::data_path(

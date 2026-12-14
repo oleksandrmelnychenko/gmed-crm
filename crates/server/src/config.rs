@@ -5,8 +5,6 @@ use sha2::{Digest, Sha256};
 
 use crate::crypto::{Domain, KeyRegistry, derive_hkdf_sha256};
 
-/// SHA-256 hex digest of the committed `.env.dev` `JWT_SECRET`.
-/// Refused on hosted/production deployments.
 const COMMITTED_DEV_JWT_SECRET_SHA256: &str =
     "9821108a10352ce1f9e89a8dcc43771befa7aee373641e6c5f3265a8ed4046c5";
 
@@ -16,47 +14,21 @@ pub struct Config {
     pub database_url: String,
     pub listen_addr: SocketAddr,
     pub jwt_secret: SecretString,
-    /// Comma-separated exact web/native origins allowed to call the API.
     pub cors_origin: String,
     pub message_key_registry: KeyRegistry,
-    /// Salt used to pseudonymise peer IPs and login throttle subjects.
-    /// Production deployments must set a dedicated `AUDIT_IP_SALT` (>= 32 chars).
-    /// Non-production environments derive a separate domain-scoped fallback via
-    /// HKDF-SHA256 rather than reusing the raw `JWT_SECRET`.
     pub audit_ip_salt: SecretString,
-    /// Address the Prometheus `/metrics` endpoint binds to. Defaults to
-    /// `0.0.0.0:9091`. Set to an empty string to disable the metrics
-    /// listener entirely (useful in unit tests; PROD always runs it).
     pub metrics_listen: Option<SocketAddr>,
-    /// Permanent automated G-BA AIS download URL issued after accepting the
-    /// official terms. It may contain an access token, so it is never used as
-    /// public provenance or returned by an API.
     pub gba_ais_download_url: Option<SecretString>,
-    /// Optional external AI used only to draft a privacy-minimised medication
-    /// evidence summary. External calls are possible only when both explicit
-    /// gates and a bounded environment governance-review identifier are present.
     pub medication_ai: MedicationAiConfig,
-    /// Optional offline machine-translation drafts for the document
-    /// translation workspace, served by the internal translation service.
     pub machine_translation: MachineTranslationConfig,
-    /// Outgoing e-mail through a Resend-compatible API (eusend, hosted in
-    /// Germany). Without an API key no e-mail is sent.
     pub mail: MailConfig,
-    /// Explicit DEV-only test onboarding; never grants legal signature effects.
     pub dev_demo_onboarding: bool,
-    /// DEV only (`GMED_DEV_SKIP_TOTP`): sign-in without a second factor;
-    /// refused behind the PROD console (`auth::mfa_policy::dev_skip_totp_allowed`).
     pub dev_skip_totp: bool,
-    /// Video calls through the self-hosted LiveKit server; `None` (all three
-    /// `GMED_LIVEKIT_*` values unset or blank) keeps the feature off.
     pub video: Option<VideoConfig>,
 }
 
-/// LiveKit server of the video calls. `Debug` shows the secret redacted.
 #[derive(Clone, Debug)]
 pub struct VideoConfig {
-    /// Base URL of the LiveKit server for the room API, e.g.
-    /// `http://livekit:7880`, without a trailing slash.
     pub livekit_url: String,
     pub api_key: String,
     pub api_secret: SecretString,
@@ -65,8 +37,6 @@ pub struct VideoConfig {
 const VIDEO_CONFIG_INCOMPLETE: &str = "GMED_LIVEKIT_URL, GMED_LIVEKIT_API_KEY and GMED_LIVEKIT_API_SECRET must be set together or all left empty";
 const LIVEKIT_MIN_SECRET_CHARS: usize = 32;
 
-/// All three LiveKit values or none: a blank value counts as not set. The
-/// error names the variables, never a value.
 pub fn video_config_from(
     url: Option<String>,
     key: Option<String>,
@@ -96,22 +66,14 @@ pub fn video_config_from(
     }
 }
 
-/// Base URL of the e-mail API: eusend (API in Nuremberg, mail servers in
-/// Falkenstein, data in Frankfurt). Requests go to `{base}/emails` and
-/// `{base}/emails/{id}`.
 pub const MAIL_DEFAULT_API_URL: &str = "https://api.eusend.dev";
 
 #[derive(Clone, Default)]
 pub struct MailConfig {
-    /// `eu_live_…` key from the eusend dashboard.
     pub api_key: Option<SecretString>,
-    /// API base URL; [`MAIL_DEFAULT_API_URL`] unless overridden (tests only).
     pub api_url: Option<String>,
-    /// Sender on a domain verified at the provider, e.g. `zugang@gmed-health.com`.
     pub from: Option<String>,
     pub reply_to: Option<String>,
-    /// Origin of the staff/patient console the e-mails link to, e.g.
-    /// `https://console.gmed-health.com`.
     pub console_url: Option<String>,
 }
 
@@ -122,8 +84,6 @@ fn env_text(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The console origin for links in e-mails: `GMED_CONSOLE_URL`, otherwise the
-/// first `https://` entry of `CORS_ORIGIN` (the console itself).
 fn console_url_from(explicit: Option<String>, cors_origin: &str) -> Option<String> {
     explicit
         .or_else(|| {
@@ -138,7 +98,6 @@ fn console_url_from(explicit: Option<String>, cors_origin: &str) -> Option<Strin
 
 #[derive(Clone, Default)]
 pub struct MachineTranslationConfig {
-    /// Base URL of the internal service, e.g. `http://machine-translation:8092`.
     pub service_url: Option<String>,
 }
 
@@ -147,8 +106,6 @@ pub struct MedicationAiConfig {
     pub enabled: bool,
     pub explicitly_configured: bool,
     pub patient_data_transfer_approved: bool,
-    /// Opaque identifier of the environment-specific governance approval.
-    /// Kept server-side and intentionally excluded from capability payloads.
     pub governance_review_id: Option<String>,
     pub openai_api_key: Option<SecretString>,
     pub openai_model: Option<String>,
@@ -195,8 +152,6 @@ pub fn is_production_env(console_url: Option<&str>, cors_origin: &str) -> bool {
     explicit_prod || console_url.is_some_and(same_prod) || cors_origin.split(',').any(same_prod)
 }
 
-/// Process-env check used by helpers that run before `Config` is constructed
-/// (for example `rate_limit::limiter_disabled_for_e2e`).
 pub fn is_production_env_from_process() -> bool {
     let console_url = std::env::var("GMED_CONSOLE_URL").ok();
     let cors_origin =
@@ -310,9 +265,6 @@ impl Config {
             }
         };
 
-        // Empty METRICS_LISTEN disables the endpoint. Unset uses the
-        // default (`0.0.0.0:9091`). Anything else must parse to a valid
-        // socket address.
         let metrics_listen = match std::env::var("METRICS_LISTEN") {
             Ok(s) if s.trim().is_empty() => None,
             Ok(s) => Some(s.parse().unwrap_or_else(|e| {
@@ -511,7 +463,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        // A blank value next to real ones is a partial set, not "off".
         assert!(
             video_config_from(
                 some("http://127.0.0.1:7880"),

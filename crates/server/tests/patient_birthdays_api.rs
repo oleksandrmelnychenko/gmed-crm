@@ -1,7 +1,3 @@
-//! Patients' birthdays for staff (owner request 2026-12-10): the daily bell
-//! notice (once per patient and day, the responsible staff only, 29 February
-//! on 28 February), the header count and the list filter `?birthday=today`.
-
 use crate::support;
 
 use axum::body::Body;
@@ -119,7 +115,6 @@ async fn birthday_notice_once_per_day_to_responsible_staff() {
     let billing = seed_user(&pool, &tag, "billing").await;
     let parent = seed_user(&pool, &tag, "patient").await;
 
-    // A child born on 15 March 2019 (a minor is a patient too).
     let child = seed_patient(
         &pool,
         ctx.admin_id,
@@ -155,7 +150,6 @@ async fn birthday_notice_once_per_day_to_responsible_staff() {
     assert_eq!(birthday_notices(&pool, ctx.admin_id, child).await.len(), 1);
     assert_eq!(birthday_notices(&pool, assistant, child).await.len(), 1);
     assert_eq!(birthday_notices(&pool, interpreter, child).await.len(), 1);
-    // Not responsible, not staff, or a prospective record: nothing.
     assert!(
         birthday_notices(&pool, other_manager, child)
             .await
@@ -169,18 +163,15 @@ async fn birthday_notice_once_per_day_to_responsible_staff() {
             .is_empty()
     );
 
-    // A restart or a second run the same day sends nothing again.
     patient_birthdays::run_on(&ctx.state, birthday)
         .await
         .unwrap();
     assert_eq!(birthday_notices(&pool, manager, child).await.len(), 1);
-    // Not on another day.
     patient_birthdays::run_on(&ctx.state, day("2031-03-16"))
         .await
         .unwrap();
     assert_eq!(birthday_notices(&pool, manager, child).await.len(), 1);
 
-    // Born on 29 February: on 28 February in a year without it, not in a leap year.
     let leap = seed_patient(
         &pool,
         ctx.admin_id,
@@ -212,7 +203,6 @@ async fn birthday_count_and_list_filter_follow_patient_access() {
     let tag = Uuid::new_v4().simple().to_string()[..10].to_string();
     let manager = seed_user(&pool, &tag, "patient_manager").await;
     let today = gmed_server::app_time::today();
-    // Born 32 years before today (a leap year apart, so 29 February works too).
     let birth = NaiveDate::from_ymd_opt(today.year() - 32, today.month(), today.day()).unwrap();
     let not_today = birth.pred_opt().unwrap();
 
@@ -229,7 +219,6 @@ async fn birthday_count_and_list_filter_follow_patient_access() {
         .unwrap();
     assign(&pool, inactive, manager, ctx.admin_id, None).await;
 
-    // The manager sees only the own patient with a birthday today.
     let manager_token = bearer(manager, "patient_manager");
     let (status, body) =
         get_json(&ctx.app, "/api/v1/patients/birthdays/today", &manager_token).await;
@@ -251,7 +240,6 @@ async fn birthday_count_and_list_filter_follow_patient_access() {
         .collect();
     assert_eq!(ids, vec![own.to_string().as_str()]);
 
-    // The CEO sees every active patient, the count equals the filtered list.
     let ceo = bearer(ctx.admin_id, "ceo");
     let (_, body) = get_json(&ctx.app, "/api/v1/patients/birthdays/today", &ceo).await;
     let (_, list) = get_json(&ctx.app, "/api/v1/patients?birthday=today", &ceo).await;

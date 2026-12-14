@@ -1,26 +1,9 @@
-//! Mandatory second factor (owner decision 2026-10-11, QA E-17/E-28; TOM
-//! `docs/compliance/01_tom.md`, «Zweiter Faktor»).
-//!
-//! The CEO, the IT admin and the Patient Manager must sign in with an
-//! authenticator app. A session of such an account without a confirmed factor
-//! is created with the `mfa_enrol` claim (`auth::jwt::Claims`); the middleware
-//! then admits only the two-factor setup, identity and sign-out
-//! ([`is_totp_enrolment_allowed_path`]). After the enrolment the next token
-//! refresh drops the claim. `system_settings.mfa_totp_required_roles` can add
-//! roles; it cannot remove the three mandatory ones.
-//!
-//! Accounts seeded by the end-to-end bootstrap (`/e2e/bootstrap`, e-mail
-//! `*.e2e-<tag>@example.com`) are exempt only while `ENABLE_E2E_SUPPORT` is set,
-//! which no production deployment sets; production never skips the factor.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sqlx::{Postgres, Row};
 use uuid::Uuid;
 
-/// The PROD console: the DEV switch below is never honoured behind it.
 const PROD_CONSOLE: &str = "https://console.gmed-health.com";
-/// The only hosted console where the DEV switch may act.
 const DEV_CONSOLE: &str = "https://console-dev.gmed-health.com";
 
 static DEV_SKIP_TOTP: AtomicBool = AtomicBool::new(false);
@@ -37,10 +20,6 @@ fn is_loopback_origin(origin: &str) -> bool {
         || trimmed == "ionic://localhost"
 }
 
-/// Whether `GMED_DEV_SKIP_TOTP` may act for a server with this console origin
-/// (owner 2026-10-27: no second factor on DEV): only behind the DEV console
-/// or a strictly loopback-only local setup, never when the PROD console or an
-/// unrecognized remote origin is configured.
 pub fn dev_skip_totp_allowed(console_url: Option<&str>, cors_origin: &str) -> bool {
     let same = |url: &str, expected: &str| {
         url.trim()
@@ -67,27 +46,20 @@ pub fn dev_skip_totp_allowed(console_url: Option<&str>, cors_origin: &str) -> bo
     }
 }
 
-/// Set once at start-up from the configuration (`Config::dev_skip_totp`).
 pub fn set_dev_skip_totp(enabled: bool) {
     DEV_SKIP_TOTP.store(enabled, Ordering::Relaxed);
 }
 
-/// DEV only: sign-in asks for no second factor and no enrolment is forced.
 pub fn dev_skip_totp() -> bool {
     DEV_SKIP_TOTP.load(Ordering::Relaxed)
 }
 
-/// Roles that always need a second factor, whatever the settings say.
 pub const MANDATORY_TOTP_ROLES: &[&str] = &["ceo", "it_admin", "patient_manager"];
 
-/// Whether the role must use a second factor: the mandatory roles plus the
-/// roles listed in `mfa_totp_required_roles`.
 pub fn role_requires_totp(role: &str, configured_roles: &[String]) -> bool {
     MANDATORY_TOTP_ROLES.contains(&role) || configured_roles.iter().any(|value| value == role)
 }
 
-/// Endpoints an enrolment-only session may call: identity, the two-factor
-/// setup itself, the own sessions and leaving.
 pub fn is_totp_enrolment_allowed_path(path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     matches!(
@@ -110,14 +82,11 @@ fn e2e_support_enabled() -> bool {
         .is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
-/// An account created by the end-to-end bootstrap (`routes::e2e_support`).
 fn is_e2e_seeded_email(email: &str) -> bool {
     let email = email.trim().to_ascii_lowercase();
     email.ends_with("@example.com") && email.contains(".e2e-")
 }
 
-/// Whether a session of `user_id` (signed in with `role`) must stay confined
-/// to the two-factor setup: the role requires a factor and none is confirmed.
 pub async fn totp_enrolment_pending<'e, E>(
     executor: E,
     user_id: Uuid,

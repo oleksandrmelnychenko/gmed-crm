@@ -1,31 +1,14 @@
-//! How accounting-ledger entries read for people.
-//!
-//! Postings store a technical description ("invoice_refund refund INV-…",
-//! "Provider payment …") and their payment method in `metadata`. The ledger
-//! view and its CSV export name the operation instead:
-//!
-//! * a credit transfer between two invoices is booked as a refund leg on the
-//!   source invoice and a payment leg on the target (both `credit_transfer`).
-//!   No money moves, so it is shown and exported as a credit transfer
-//!   ("Guthabenumbuchung"), never as a refund or a receipt (QA D3-05);
-//! * the CSV for the bookkeeping uses German bookkeeping terms throughout:
-//!   booking type, income/expense, category and booking text, German dates
-//!   and decimal commas (QA round 1–3 remark "technical English texts").
-
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde_json::Value;
 
 use crate::routes::invoices::credit_transfers::CREDIT_TRANSFER_METHOD;
 
-/// The fields of an accounting entry the texts are made of.
 pub(crate) struct LedgerEntry<'a> {
     pub entry_kind: &'a str,
     pub description: &'a str,
     pub metadata: &'a Value,
-    /// Number of the patient invoice the entry belongs to, if any.
     pub invoice_number: Option<&'a str>,
-    /// Number of the supplier invoice the entry belongs to, if any.
     pub external_invoice_number: Option<&'a str>,
 }
 
@@ -37,23 +20,19 @@ fn metadata_text<'a>(metadata: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// Payment method of the receipt or refund the entry books, if recorded.
 pub(crate) fn payment_method<'a>(entry: &LedgerEntry<'a>) -> Option<&'a str> {
     metadata_text(entry.metadata, "payment_method")
 }
 
-/// A leg of a credit transfer between two invoices of the patient.
 pub(crate) fn is_credit_transfer(entry: &LedgerEntry<'_>) -> bool {
     matches!(entry.entry_kind, "invoice_payment" | "invoice_refund")
         && payment_method(entry) == Some(CREDIT_TRANSFER_METHOD)
 }
 
-/// Whether money actually moved (a credit transfer moves none).
 pub(crate) fn is_cash_effective(entry: &LedgerEntry<'_>) -> bool {
     !is_credit_transfer(entry)
 }
 
-/// "payment"/"refund" or "reversal" of the journal row the entry books.
 fn transaction_type<'a>(entry: &LedgerEntry<'a>) -> &'a str {
     let key = if entry.entry_kind == "invoice_refund" {
         "refund_transaction_type"
@@ -69,7 +48,6 @@ fn is_reversal(entry: &LedgerEntry<'_>) -> bool {
     transaction_type(entry) == "reversal"
 }
 
-/// The other invoice of a credit transfer (stored as the payment reference).
 fn counter_invoice<'a>(entry: &LedgerEntry<'a>) -> &'a str {
     metadata_text(entry.metadata, "payment_reference").unwrap_or("—")
 }
@@ -83,8 +61,6 @@ fn own_invoice<'a>(entry: &LedgerEntry<'a>) -> &'a str {
         .unwrap_or("—")
 }
 
-/// The description the ledger view shows (the UI words it in RU/DE): a
-/// credit-transfer leg names the other invoice instead of a refund/receipt.
 pub(crate) fn display_description(entry: &LedgerEntry<'_>) -> String {
     if !is_credit_transfer(entry) {
         return entry.description.to_string();
@@ -98,7 +74,6 @@ pub(crate) fn display_description(entry: &LedgerEntry<'_>) -> String {
     }
 }
 
-/// Booking type and booking text of the CSV, in German bookkeeping terms.
 pub(crate) struct GermanBooking {
     pub kind: String,
     pub text: String,
@@ -159,7 +134,6 @@ pub(crate) fn german_booking(entry: &LedgerEntry<'_>) -> GermanBooking {
     }
 }
 
-/// Payments of supplier invoices (partners, concierge partners).
 fn german_external_booking(entry: &LedgerEntry<'_>) -> GermanBooking {
     let description = entry.description.trim();
     let external = entry
@@ -217,7 +191,6 @@ fn german_external_booking(entry: &LedgerEntry<'_>) -> GermanBooking {
     }
 }
 
-/// "Einnahme" / "Ausgabe".
 pub(crate) fn german_direction(direction: &str) -> &'static str {
     if direction == "income" {
         "Einnahme"
@@ -226,7 +199,6 @@ pub(crate) fn german_direction(direction: &str) -> &'static str {
     }
 }
 
-/// The posting category in bookkeeping terms.
 pub(crate) fn german_category(category: &str) -> String {
     match category {
         "service_revenue" => "Erlöse Agenturleistungen".to_string(),
@@ -237,20 +209,14 @@ pub(crate) fn german_category(category: &str) -> String {
     }
 }
 
-/// "1234,56" (decimal comma, no thousands separator: numeric in German Excel).
 pub(crate) fn german_amount(value: Decimal) -> String {
     format!("{:.2}", crate::money::round_cents(value)).replace('.', ",")
 }
 
-/// "DD.MM.YYYY".
 pub(crate) fn german_date(value: NaiveDate) -> String {
     value.format("%d.%m.%Y").to_string()
 }
 
-/// A spreadsheet runs a cell that starts with `=`, `+`, `-`, `@`, tab or CR as
-/// a formula (even after leading spaces/newlines): such text gets a leading
-/// apostrophe (as in the personnel export). A plain signed number ("-12,50")
-/// stays numeric.
 fn neutralise_csv_formula(value: &str) -> String {
     let trimmed = value.trim_start();
     let plain_number = value.strip_prefix(['+', '-']).is_some_and(|rest| {
@@ -268,7 +234,6 @@ fn neutralise_csv_formula(value: &str) -> String {
     }
 }
 
-/// One CSV field for the `;`-separated German export.
 pub(crate) fn csv_field(value: &str) -> String {
     let value = neutralise_csv_formula(value);
     if value.contains([';', '"', '\n', '\r']) {
@@ -379,7 +344,6 @@ mod tests {
             "Zahlungseingang zu Rechnung INV-1"
         );
 
-        // Older postings without a transaction type in the metadata.
         let legacy = json!({});
         let refund_reversal = entry(
             "invoice_refund",
@@ -446,7 +410,6 @@ mod tests {
         assert_eq!(csv_field("\r=1"), "\"'\r=1\"");
         assert_eq!(csv_field("- Storno"), "'- Storno");
         assert_eq!(csv_field("-"), "'-");
-        // Amounts stay numeric; text with a sign inside is untouched.
         assert_eq!(csv_field("-30,69"), "-30,69");
         assert_eq!(csv_field("-30.69"), "-30.69");
         assert_eq!(csv_field("+5"), "+5");

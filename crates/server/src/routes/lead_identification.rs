@@ -1,34 +1,3 @@
-//! Identification of a lead's contract partners by qualified electronic
-//! signature (§ 12 Abs. 1 GwG, owner decision 2026-10-05).
-//!
-//! A completed qualified electronic signature (QES) of the person counts as
-//! the verification of the identity. The law adds two conditions: the
-//! signature is validated (the provider does that before a request counts as
-//! completed) and a payment arrives directly from a payment account in that
-//! person's own name. Staff confirm that payment by hand: one mark per person
-//! with who and when (`lead_identification_payments`).
-//!
-//! Two persons per adult lead: the patient (`contract_partner`, signer role
-//! `client`) and, when somebody else pays, the third-party payer (`payer`,
-//! signer role `payer`). For a minor the parents or the guardian sign as
-//! `client`, so nothing counts for the child: each legal representative
-//! (`representative:<id>`, see [`crate::routes::lead_representatives`]) is a
-//! person of its own, and a signature is attributed by the signer's e-mail
-//! address. A parent who also pays is one person, shown on both lines. An
-//! adult's representative or legal guardian named in the cabinet is a person
-//! of its own for its identification sheet (owner decision 2026-10-10): a
-//! `client` signature made with that person's address counts for it; the
-//! status lists such persons in `acting_persons` (with `slot` and `role`),
-//! beside the patient's line, while `representatives` stays a minor's. The
-//! status is information only — the lead wizard, the identification sheet
-//! and the payer block of the patient card show it, nothing is blocked by it.
-//!
-//! A converted lead keeps its status: its documents moved to the patient, so
-//! the signatures are looked for among the patient's documents too, the
-//! minor is judged as of the conversion day, and the own-account payment —
-//! which usually arrives after conversion — is still confirmed on the lead.
-//! See `docs/architecture/gwg-identification-sheet_ua.md`.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -53,7 +22,6 @@ use gmed_domain::access::capabilities::Capability;
 pub const SUBJECT_CONTRACT_PARTNER: &str = "contract_partner";
 pub const SUBJECT_PAYER: &str = "payer";
 
-/// Signer roles of a signature request: the patient side and the payer.
 const SIGNER_ROLE_CLIENT: &str = "client";
 const SIGNER_ROLE_PAYER: &str = "payer";
 
@@ -71,19 +39,12 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-// ----------------------------------------------------------------------------
-// Status
-// ----------------------------------------------------------------------------
-
-/// The qualified electronic signature of one person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct QualifiedSignature {
     pub signed_at: DateTime<Utc>,
-    /// Signed on the provider's demo account: shown, but no legal evidence.
     pub test_mode: bool,
 }
 
-/// Staff's confirmation of the payment from the person's own account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OwnAccountPayment {
     pub confirmed_at: DateTime<Utc>,
@@ -114,21 +75,13 @@ impl PersonIdentification {
     }
 }
 
-/// A legal representative of a minor, or an adult's representative or legal
-/// guardian, as a person to identify.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepresentativeIdentification {
-    /// The id of the trusted contact.
     pub id: Uuid,
-    /// The place in the cabinet form: `rep1`/`rep2` for a minor's
-    /// representative, `agent`/`guardian` for an adult's acting person.
     pub slot: Option<&'static str>,
-    /// `legal_representative`, `authorised_representative` or `legal_guardian`.
     pub role: &'static str,
     pub name: String,
-    /// The relation of the trusted contact as entered.
     pub relation: Option<String>,
-    /// Without an address a signature is attributed only by the name.
     pub has_email: bool,
     pub person: PersonIdentification,
 }
@@ -146,9 +99,6 @@ impl RepresentativeIdentification {
         }
     }
 
-    /// The line of the status JSON. A minor's representative keeps the
-    /// fields it always had; an adult's acting person adds its `slot` and
-    /// `role`, so a client can tell the representative from the Betreuer.
     fn to_json(&self, with_role: bool) -> Value {
         let mut value = self.person.to_json();
         value["id"] = json!(self.id);
@@ -164,31 +114,17 @@ impl RepresentativeIdentification {
     }
 }
 
-/// The identification state of a lead: the patient and, only when the payer
-/// declaration names a third party, the payer. For a minor nothing counts for
-/// the patient; the legal representatives are the persons to identify.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct IdentificationStatus {
     pub minor: bool,
     pub contract_partner: PersonIdentification,
     pub payer: Option<PersonIdentification>,
-    /// The representative of a minor the payer is (a parent who also pays is
-    /// one person): the payer then carries that representative's values.
     pub payer_same_person_as: Option<Uuid>,
-    /// The legal representatives of a minor; empty for an adult.
     pub representatives: Vec<RepresentativeIdentification>,
-    /// An adult's representative and legal guardian the lead named in the
-    /// cabinet (owner decision 2026-10-10: each has an own identification
-    /// sheet); empty for a minor. In the status JSON they are an array of
-    /// their own, `acting_persons`, beside the patient's line: the patient
-    /// stays identified as the adult, and `representatives` keeps meaning a
-    /// minor's legal representatives for every client.
     pub acting_persons: Vec<RepresentativeIdentification>,
 }
 
 impl IdentificationStatus {
-    /// The state of a minor's representative or of an adult's representative
-    /// or legal guardian.
     pub(crate) fn representative(&self, id: Uuid) -> Option<&RepresentativeIdentification> {
         self.representatives
             .iter()
@@ -220,32 +156,20 @@ impl IdentificationStatus {
     }
 }
 
-/// One signature of a completed QES request that counts for a person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RoleSignature {
     role: String,
-    /// The address the person signed with, lower case.
     email: Option<String>,
-    /// First and last name of that signer as the request named them.
     signer_name: Option<String>,
     signature: QualifiedSignature,
 }
 
-/// An e-mail address for comparison: trimmed, lower case, `None` when empty.
 fn address(value: Option<&str>) -> Option<String> {
     value
         .map(|value| value.trim().to_lowercase())
         .filter(|value| !value.is_empty())
 }
 
-/// The signatures of one completed request with level QES that count as a
-/// qualified signature of the patient side or of the payer. On a live account
-/// the signature itself must be a QES under eIDAS (§ 12 Abs. 1 GwG names the
-/// QES of Art. 3 Nr. 12 of that regulation); on the demo account the provider
-/// signs with the quality `DEMO`, which is reported as a test signature. A
-/// signature without a time of its own takes the time of the request. Each
-/// signature carries the address it was made with and, from the request's
-/// `signers`, the name of that signer.
 fn qualified_signatures(
     evidence: &Value,
     signers: &Value,
@@ -303,15 +227,10 @@ fn qualified_signatures(
         .collect()
 }
 
-/// The signature that stands for a person: the latest one, a real one before
-/// any test signature.
 fn standing(signatures: impl Iterator<Item = QualifiedSignature>) -> Option<QualifiedSignature> {
     signatures.max_by_key(|signature| (!signature.test_mode, signature.signed_at))
 }
 
-/// The signature that stands for the person of a role (the patient, the
-/// payer). `since` leaves out what was signed before the person was named (an
-/// earlier payer).
 #[cfg(test)]
 fn signature_of(
     signatures: &[RoleSignature],
@@ -327,8 +246,6 @@ fn signature_of(
     )
 }
 
-/// A payer role is not an identity: only the currently declared or confirmed
-/// payer address may identify the payer, and only since that person was named.
 fn payer_signature_matches(
     signature: &RoleSignature,
     addresses: &[String],
@@ -364,13 +281,6 @@ async fn payer_addresses(
         .collect())
 }
 
-/// The legal representative of a minor a signature counts for. The parents
-/// (or the guardian) sign a minor's request as `client`, a parent who pays
-/// also as `payer`; whose signature it is says the address it was made with:
-/// the representative whose trusted contact has that address. Failing that, a
-/// `client` signature counts for the one representative with the signer's
-/// name, and a `payer` signature made since the payer was named for the
-/// representative the payer is (`payer`: that representative and since when).
 fn signature_owner(
     signature: &RoleSignature,
     representatives: &[Representative],
@@ -401,10 +311,6 @@ fn signature_owner(
     }
 }
 
-/// The qualified signature of an adult's representative or legal guardian:
-/// a `client` signature made with the address of that person's trusted
-/// contact. Without an address nothing counts for the person (a name alone
-/// could be the patient's). The patient's own line is not changed by it.
 fn acting_person_signature(
     signatures: &[RoleSignature],
     person: &Representative,
@@ -424,13 +330,6 @@ fn acting_person_signature(
     )
 }
 
-/// The adult patient's own signature (owner decision 2026-10-10): a `client`
-/// signature counts only when it was made with one of the patient's own
-/// addresses (`own`: the lead's e-mail, the converted patient's e-mail). A
-/// representative or Betreuer signing as `client` does not identify the
-/// patient. Without a known own address, a signature made with an acting
-/// person's address still does not count, and one without an address counts
-/// only while nobody acts for the patient.
 fn patient_signature(
     signatures: &[RoleSignature],
     own: &[String],
@@ -455,8 +354,6 @@ fn patient_signature(
     )
 }
 
-/// The patient's own addresses: the lead's e-mail and, after the conversion,
-/// the patient's.
 async fn own_addresses(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -482,12 +379,6 @@ async fn own_addresses(
     Ok(own)
 }
 
-/// When the lead's third-party payer was last named (`identity_changed_at` of
-/// the payer declaration); `None` without a third-party payer. What an earlier
-/// payer signed, or what staff confirmed for an earlier payer, does not count
-/// for the person named now — the rule of the Kostenübernahmeerklärung. A
-/// minor's representative named as payer (owner decision 2026-10-19) counts
-/// too: the payer line is then that representative (`same_person_as`).
 async fn third_party_payer_since(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -503,9 +394,6 @@ async fn third_party_payer_since(
     .await
 }
 
-/// The patient a converted lead became, and when it was converted (the
-/// lead's last status change; nothing changes the status of a converted lead
-/// afterwards). `None` for an open lead.
 async fn conversion_of(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -518,17 +406,6 @@ async fn conversion_of(
     Ok(converted.and_then(|(patient_id, changed_at)| patient_id.map(|id| (id, changed_at))))
 }
 
-/// Loads the identification state of a lead in the caller's connection or
-/// transaction: the qualified signatures on the lead's documents (and on the
-/// documents of the lead's orders, as primary document or package member) and
-/// the confirmed own-account payments. For a minor they are attributed to the
-/// legal representatives ([`signature_owner`]); nothing counts for the child.
-///
-/// A converted lead's documents moved to the patient (`documents.patient_id`,
-/// `lead_id = NULL`), so the documents of the converted patient and of its
-/// orders count as well; what an earlier payer signed is still left out by
-/// `identity_changed_at`. The minor is judged as of the conversion day, so
-/// the parents stay the persons to identify after the child's 18th birthday.
 pub(crate) async fn load_identification_status(
     conn: &mut PgConnection,
     lead_id: Uuid,
@@ -543,7 +420,6 @@ pub(crate) async fn load_identification_status(
         .await?
         .unwrap_or_default()
         .representation;
-    // A parent who also pays is one person (only looked up for a minor).
     let payer_is = match (representation.minor, payer_since) {
         (true, Some(_)) => {
             let declaration = lead_payer::load_declaration(&mut *conn, lead_id).await?;
@@ -551,10 +427,6 @@ pub(crate) async fn load_identification_status(
         }
         _ => None,
     };
-    // A minor's repeat request before «who pays» is answered: the parent the
-    // patient record names as default payer stays the payer (QA 2026-11-13,
-    // D-07: the non-paying mother was asked for a payment from her own
-    // account). The request's parents carry their relations' ids.
     let kept_payer = match (representation.minor, payer_since) {
         (true, None) => {
             let relation: Option<Uuid> = sqlx::query_scalar(
@@ -643,9 +515,6 @@ pub(crate) async fn load_identification_status(
             .filter(|person| person.slot.is_some())
             .cloned()
             .collect();
-        // The representative and the legal guardian the adult named in the
-        // cabinet (only while the answer is "yes"): persons of their own for
-        // their sheets.
         let acting_persons = representation
             .representatives
             .iter()
@@ -686,12 +555,6 @@ pub(crate) async fn load_identification_status(
         });
     }
 
-    // A minor: every signature belongs to a representative or to nobody the
-    // request page names; what is left of the payer's is the payer's own.
-    // The persons to identify are the representatives who act for the child
-    // (the first parent, the second one only under joint custody, owner
-    // decision 2026-10-19), and the parent the declaration names as payer: a
-    // parent on file without custody is no person of the child's side.
     let people: Vec<Representative> = representation
         .representatives
         .iter()
@@ -702,9 +565,6 @@ pub(crate) async fn load_identification_status(
     let owners = signatures
         .iter()
         .map(|signature| {
-            // An exact representative address remains that person's evidence,
-            // even after a different payer is named. Only the role-based
-            // fallback needs to match the current payer's address and time.
             let current_payer = payer_is
                 .zip(payer_since)
                 .filter(|(_, since)| payer_signature_matches(signature, &payer_addresses, *since));
@@ -733,7 +593,6 @@ pub(crate) async fn load_identification_status(
         })
         .collect::<Vec<_>>();
     let payer = payer_since.map(|since| {
-        // The parent who pays is shown with the values of the parent's line.
         if let Some(same) =
             payer_is.and_then(|id| representatives.iter().find(|person| person.id == id))
         {
@@ -760,7 +619,6 @@ pub(crate) async fn load_identification_status(
     });
     Ok(IdentificationStatus {
         minor: true,
-        // The parents sign and pay for the child: nothing counts for it.
         contract_partner: PersonIdentification::default(),
         payer,
         payer_same_person_as: payer_is.or(kept_payer),
@@ -769,8 +627,6 @@ pub(crate) async fn load_identification_status(
     })
 }
 
-/// Removes the confirmed payments of a lead in the caller's transaction (the
-/// lead is deleted or anonymized).
 pub(crate) async fn purge_in_tx(conn: &mut PgConnection, lead_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM lead_identification_payments WHERE lead_id = $1")
         .bind(lead_id)
@@ -778,10 +634,6 @@ pub(crate) async fn purge_in_tx(conn: &mut PgConnection, lead_id: Uuid) -> Resul
         .await
         .map(|_| ())
 }
-
-// ----------------------------------------------------------------------------
-// Handlers
-// ----------------------------------------------------------------------------
 
 fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (
@@ -805,7 +657,6 @@ async fn get_identification_status(
     Extension(auth): Extension<AuthUser>,
     Path(lead_id): Path<Uuid>,
 ) -> Response {
-    // The same readers as the payer declaration.
     if !lead_payer::may_view(&auth) {
         return error(
             StatusCode::FORBIDDEN,
@@ -839,17 +690,6 @@ struct OwnAccountPaymentInput {
     note: Option<String>,
 }
 
-/// Staff confirm (or take back) that the payment arrived from a payment
-/// account in the person's own name. The first confirmation keeps its time
-/// and author; a later one only adds or replaces the note. The person is the
-/// patient (`contract_partner`, not for a minor), the third-party payer
-/// (`payer`), a legal representative of a minor or an adult's representative
-/// or legal guardian (`representative:<id>`; the adult's person is a line of
-/// `acting_persons` in the status JSON, and its mark is also printed on its
-/// identification sheet).
-/// The mark of a payer who is one of the parents is the mark of that parent.
-/// A converted lead stays open for this mark: the payment usually arrives
-/// after conversion (owner default 2026-10-06); a deleted lead does not.
 async fn set_own_account_payment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -913,7 +753,6 @@ async fn set_own_account_payment(
         Ok(status) => status,
         Err(error) => return database_error(error, "load own-account payment state"),
     };
-    // The person the mark is kept for, and under which subject it is stored.
     let (person, stored_subject) = if let Some(representative_id) = named_representative {
         match before.representative(representative_id) {
             Some(representative) => (
@@ -936,7 +775,6 @@ async fn set_own_account_payment(
                 "The payer declaration names no third-party payer",
             );
         };
-        // A parent who also pays is one person: one mark, on the parent.
         match before
             .payer_same_person_as
             .and_then(|id| before.representative(id))
@@ -957,12 +795,9 @@ async fn set_own_account_payment(
         (&before.contract_partner, subject.clone())
     };
 
-    // What changed, for the audit event; `None` when nothing did.
     let change = if body.confirmed {
         match &person.own_account_payment {
             None => {
-                // No mark that counts: a new one, also over the mark of an
-                // earlier payer.
                 let stored = sqlx::query(
                     r#"INSERT INTO lead_identification_payments
                            (lead_id, subject, confirmed_at, confirmed_by, note)
@@ -1041,7 +876,6 @@ async fn set_own_account_payment(
     context["lead_id"] = json!(lead_id);
     context["subject"] = json!(stored_subject);
     if subject == SUBJECT_PAYER && stored_subject != subject {
-        // Confirmed on the payer's line for the parent who pays.
         context["requested_subject"] = json!(subject);
     }
     let event = audit::domain_event(action, Some(auth.user_id), "lead", Some(lead_id), context);
@@ -1096,8 +930,6 @@ mod tests {
             { "role": "payer", "quality": "QES", "legislation": "ZERTES",
               "signed_at": "2026-10-02T09:15:00Z" },
         ]});
-        // The request names its signers; the one with the address of the
-        // signature gives the signature its name.
         let signers = json!([
             { "first_name": "Anna", "last_name": "Muster", "email": "Client@Example.com",
               "role": "client" },
@@ -1117,12 +949,10 @@ mod tests {
                 },
             }]
         );
-        // Signers of another shape name nobody.
         assert_eq!(
             qualified_signatures(&evidence, &Value::Null, false, None)[0].signer_name,
             None
         );
-        // The demo quality of a live request is not a qualified signature.
         let demo = json!({ "signatures": [entry("client", "DEMO", "2026-10-02T09:00:00Z")] });
         assert!(qualified_signatures(&demo, &signers, false, None).is_empty());
     }
@@ -1139,11 +969,8 @@ mod tests {
         assert!(found.iter().all(|candidate| candidate.signature.test_mode));
         assert_eq!(found[0].signature.signed_at, at("2026-10-03T08:00:00Z"));
         assert_eq!(found[1].signature.signed_at, at("2026-10-03T08:30:00Z"));
-        // A signature without an address is nobody's by address.
         assert_eq!(found[1].email, None);
-        // Without any time the signature cannot be dated and is left out.
         assert_eq!(qualified_signatures(&evidence, &none, true, None).len(), 1);
-        // Evidence of another shape names no signatures.
         assert!(qualified_signatures(&json!({}), &none, true, None).is_empty());
         assert!(qualified_signatures(&Value::Null, &none, false, None).is_empty());
     }
@@ -1184,7 +1011,6 @@ mod tests {
         let parents = vec![anna.clone(), ben.clone()];
         let day = "2026-10-02T09:00:00Z";
 
-        // By the address, as `client` and as `payer` alike.
         for role in ["client", "payer"] {
             assert_eq!(
                 signature_owner(
@@ -1196,8 +1022,6 @@ mod tests {
                 "{role}"
             );
         }
-        // Failing that, a `client` signature by the name of the one parent
-        // who has it; a payer's name is nobody's.
         let by_name = signed("client", "ben@example.com", "ben  MUSTER", day);
         assert_eq!(signature_owner(&by_name, &parents, None), Some(ben.id));
         assert_eq!(
@@ -1216,12 +1040,9 @@ mod tests {
             ),
             None
         );
-        // Two parents of the same name: the name decides nothing.
         let twins = vec![parent(3, "Ben", None), parent(4, "Ben", None)];
         assert_eq!(signature_owner(&by_name, &twins, None), None);
 
-        // The payer who is that parent signed with an address the contact
-        // does not have: it counts since the payer was named.
         let as_payer = signed("payer", "ben.pays@example.com", "", day);
         assert_eq!(
             signature_owner(
@@ -1268,8 +1089,6 @@ mod tests {
             "2026-10-03T09:00:00Z",
         );
         let own = vec!["anna@example.com".to_string()];
-        // The representative signed later; only the patient's own signature counts
-        // (owner decision 2026-10-10).
         assert_eq!(
             patient_signature(
                 &[by_agent.clone(), by_patient.clone()],
@@ -1286,7 +1105,6 @@ mod tests {
             ),
             None
         );
-        // Without a known own address: not the acting person's address.
         assert_eq!(
             patient_signature(
                 &[by_agent.clone(), by_patient.clone()],
@@ -1295,7 +1113,6 @@ mod tests {
             ),
             qes("2026-10-03T09:00:00Z")
         );
-        // A signature without an address only while nobody acts for the patient.
         let mut unknown = by_patient.clone();
         unknown.email = None;
         assert_eq!(
@@ -1340,8 +1157,6 @@ mod tests {
                 "2026-10-02T09:00:00Z",
             ),
         ];
-        // The client signature with the own address; neither the name nor a
-        // payer signature counts.
         assert_eq!(
             acting_person_signature(&signatures, &agent, &[]),
             Some(QualifiedSignature {
@@ -1349,14 +1164,12 @@ mod tests {
                 test_mode: false,
             })
         );
-        // Without an address nothing counts for the person.
         let without = Representative {
             email: None,
             ..agent.clone()
         };
         assert_eq!(acting_person_signature(&signatures, &without, &[]), None);
 
-        // The status finds the adult's person beside a minor's representatives.
         let status = IdentificationStatus {
             acting_persons: vec![RepresentativeIdentification::from_person(
                 &agent,
@@ -1441,7 +1254,6 @@ mod tests {
             ..IdentificationStatus::default()
         };
         let value = adult.to_json();
-        // The patient's line stays the adult's own; `representatives` stays a minor's.
         assert_eq!(value["minor"], json!(false));
         assert_eq!(value["representatives"], json!([]));
         assert_eq!(
@@ -1476,7 +1288,6 @@ mod tests {
             ])
         );
 
-        // A minor's representative keeps the fields it always had.
         let anna = parent(1, "Anna", Some("anna@example.com"));
         let minor = IdentificationStatus {
             minor: true,
@@ -1534,7 +1345,6 @@ mod tests {
             signature_of(&signatures, "payer", None).map(|found| found.signed_at),
             Some(at("2026-10-03T09:00:00Z"))
         );
-        // What was signed before the payer was named belongs to somebody else.
         assert_eq!(
             signature_of(&signatures, "payer", Some(at("2026-10-02T00:00:00Z")))
                 .map(|found| found.signed_at),

@@ -4,7 +4,6 @@ import { PAYER_FIELDS, PAYER_STEPS } from "./payer-link-model";
 import { PAYER_LINK_TEXTS, fieldLabel, missingLabel, payerLinkText, stepTitle, type PayerLinkText } from "./payer-link-text";
 import { leadRequestText } from "@/pages/patient-lead/lead-request-text";
 
-/** Every leaf of a text object as "path → kind" (functions are called with sample arguments). */
 function shape(value: unknown, path = ""): Record<string, string> {
   if (typeof value === "function") {
     const sample = (value as (...args: unknown[]) => unknown)("Mia Muster", 8);
@@ -17,7 +16,6 @@ function shape(value: unknown, path = ""): Record<string, string> {
   return { [path]: typeof value };
 }
 
-/** Every string a text object can produce, functions called with sample arguments. */
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (typeof value === "function") {
@@ -46,7 +44,6 @@ describe("payer page texts", () => {
         expect(value.trim(), lang).not.toBe("");
       }
     }
-    // The other languages are not German copies (except names and shared words like "E-Mail").
     const german = new Set(strings(PAYER_LINK_TEXTS.de).filter((value) => value.length > 20));
     for (const lang of ["en", "uk", "ru"] as const) {
       const copies = strings(PAYER_LINK_TEXTS[lang]).filter((value) => german.has(value));
@@ -83,11 +80,9 @@ describe("payer page texts", () => {
     const de = payerLinkText("de");
     expect(de.pageTitle).toBe("Angaben zur Kostenübernahme");
     expect(de.namedYou("Mia Muster")).toBe("Mia Muster hat Sie als zahlende Person für eine Anfrage bei GMED benannt.");
-    // An organisation is addressed as the invitation does (QA 2026-10-11 A-36a), in every language.
     expect(de.namedYou("Mia Muster", true)).toBe(
       "Mia Muster hat Ihre Organisation als zahlende Partei für eine Anfrage bei GMED benannt.",
     );
-    // Art. 14: the source of the data, without repeating "named you" of the header (labels audit 2026-10-26, B14).
     expect(de.privacyNotice("Mia Muster", true)[0]).toBe("Name und Kontaktdaten Ihrer Organisation haben wir von Mia Muster erhalten.");
     expect(de.privacyNotice("Mia Muster")[0]).toBe("Ihren Namen und Ihre Kontaktdaten haben wir von Mia Muster erhalten.");
     for (const lang of ["de", "en", "uk", "ru"]) {
@@ -107,7 +102,6 @@ describe("payer page texts", () => {
     expect(de.fields.relationship_kind).toBe("Beziehung zur Patientin / zum Patienten");
     expect(de.confirmLabel).toMatch(/^Ich versichere, dass ich die vorstehenden Angaben nach bestem Wissen und Gewissen gemacht habe/);
     expect(de.confirmLabel).toContain("nicht aus strafbaren Handlungen stammen");
-    // Owner 2026-10-26: lawful origin in RU/UK/EN, and the company may refuse or end the cooperation.
     expect(de.confirmLabel).toMatch(/strafbaren Handlungen stammen\. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden\.$/);
     expect(payerLinkText("ru").confirmLabel).toContain("Я подтверждаю, что средства для оплаты имеют законное происхождение. Мне известно, что GMED – Agentur für Patientenbetreuung вправе отказать в сотрудничестве или прекратить его");
     expect(payerLinkText("uk").confirmLabel).toContain("Я підтверджую, що кошти для оплати мають законне походження. Мені відомо, що GMED – Agentur für Patientenbetreuung має право відмовити у співпраці");
@@ -119,7 +113,6 @@ describe("payer page texts", () => {
     expect(`${de.thanksTitle} ${de.thanksBody}`).toBe("Vielen Dank. Ihre Angaben sind bei GMED eingegangen.");
     expect(de.steps.funds).toBe("Beziehung und Herkunft der Mittel");
     expect(de.organisationSteps.identity).toBe("Ausweisdokument der vertretungsberechtigten Person");
-    // A voluntary check under GMED's own rules, no legal AML duty (owner 2026-10-22).
     expect(de.privacyNotice("Mia Muster").join(" ")).toMatch(/freiwillig.*Art\. 6 Abs\. 1 lit\. b und f DSGVO.*nach den Regeln von GMED fünf Jahre/);
     for (const lang of ["de", "en", "uk", "ru"] as const) {
       const text = payerLinkText(lang);
@@ -137,7 +130,6 @@ describe("payer page texts", () => {
       const text = payerLinkText(lang);
       expect(text.signatureSent("06.10.2026"), lang).toMatch(/06\.10\.2026.*Skribble/);
       expect(text.signatureSigned("08.10.2026"), lang).toContain("08.10.2026");
-      // Without a date the sentence still reads.
       expect(text.signatureSent(""), lang).not.toMatch(/ {2}/);
       expect(text.signatureSigned(""), lang).not.toMatch(/ {2}| \./);
     }
@@ -151,7 +143,6 @@ describe("payer page texts", () => {
       expect(text.fileEmpty("leer.pdf"), lang).toContain("leer.pdf");
       expect(text.fileEmpty("leer.pdf"), lang).toMatch(/\(0 (Bytes|bytes|байтів|байт)\)/);
       expect(text.fileEmpty("leer.pdf"), lang).not.toBe(text.uploadFailed("leer.pdf"));
-      // A hint, never a refusal (owner 2026-10-22): the value is saved as typed.
       expect(text.vatIdHint, lang).toMatch(/trotzdem gespeichert|saved as entered|збережено як є|сохранится как есть/);
     }
   });
@@ -175,7 +166,6 @@ describe("payer page texts", () => {
     expect(fieldLabel(de, "organisation_name", "organisation")).toBe("Name der Organisation");
     expect(stepTitle(de, "details", "person")).toBe("Angaben zur Person");
     expect(stepTitle(de, "details", "insurance")).toBe("Angaben zur Organisation");
-    // The source of funds is asked only by a trigger (2026-10-19): the step names no question it does not ask.
     expect(stepTitle(de, "funds", "person")).toBe("Beziehung und Herkunft der Mittel");
     expect(stepTitle(de, "funds", "person", false)).toBe("Beziehung und Tätigkeit");
     expect(missingLabel(de, "street", "person")).toBe("Straße und Hausnummer");
@@ -195,20 +185,16 @@ describe("payer page texts", () => {
       }
       expect(fieldLabel(de, "payment_method", type)).toBe("Welche Zahlungsart für Rechnungen bevorzugt die Organisation?");
     }
-    // A private person is asked as before.
     expect(fieldLabel(de, "pep_self", "person")).toBe(de.fields.pep_self);
-    // No question about a high-risk third country, in no language (owner 2026-10-22): GMED checks the country itself.
     for (const lang of LANGS) {
       expect(JSON.stringify(payerLinkText(lang)), lang).not.toMatch(/high_risk|Drittstaat|hohem Risiko|high-risk|высокого риска|високого ризику/i);
     }
     expect(fieldLabel(de, "payment_method", "person")).toBe("Welche Zahlungsart für Rechnungen bevorzugen Sie?");
-    // Every language words the organisation's questions on their own.
     for (const lang of LANGS) {
       const text = payerLinkText(lang);
       for (const [field, label] of Object.entries(text.organisationFields)) {
         expect(label, `${lang} ${field}`).not.toBe(text.fields[field as keyof typeof text.fields]);
       }
-      // Whom the questions concern, no filler about the law or "yes or no" (QA 2026-10-10).
       expect(text.declarationsIntroOrganisation).not.toMatch(/Geldwäsche|money laundering|відмиванню|отмыванию|Ja oder Nein|yes or no/i);
     }
   });

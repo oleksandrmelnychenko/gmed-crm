@@ -40,7 +40,6 @@ import { normalizeFollowUpAnswers, normalizeRequestReason, normalizeStaffIdDataM
 const ru = (text: string) => text;
 const de = (_ru: string, text: string) => text;
 
-/** A level-2 lead: a Russian citizen living in Russia (T1 + T2 on list 1), a friend pays (T4 + T5). */
 function levelTwo(patch: Record<string, unknown> = {}) {
   return {
     started_at: "2026-10-07T08:00:00Z",
@@ -84,7 +83,6 @@ describe("the risk assessment of a lead (staff)", () => {
     expect(assessment.points).toBe(4);
     expect(assessment.triggers.map((trigger) => trigger.key)).toEqual(["T1", "T2", "T4", "T5"]);
     expect(assessment.triggers[1]).toMatchObject({ active: false, variant: "list_1", blocks: ["F"] });
-    // The blocks in letter order, unknown letters dropped.
     expect(assessment.blocks.map((block) => block.key)).toEqual(["A", "D", "F"]);
     expect(assessment.blocks[1]).toMatchObject({ party: "payer_link", open: false });
     expect(assessment.history[0]).toMatchObject({ kind: "started", cause: "cabinet" });
@@ -107,7 +105,6 @@ describe("the risk assessment of a lead (staff)", () => {
     )!;
     expect(assessment.knockout).toBe(true);
     expect(assessment.level).toBe(3);
-    // Four-eyes removed (owner 2026-10-25): level 3 stays level 3, the server flag is false.
     expect(assessment.four_eyes_required).toBe(false);
     expect(riskLevelTone(assessment.level)).toBe("error");
     expect(riskLevelTone(2)).toBe("warning");
@@ -154,19 +151,15 @@ describe("the risk assessment of a lead (staff)", () => {
   it("offers the decisions by level and status", () => {
     const two = normalizeLeadRiskAssessment(levelTwo())!;
     expect(riskAvailableDecisions(two)).toEqual(["release", "request_more", "reject"]);
-    // Level 1 needs no release, but staff may still ask or reject.
     const one = normalizeLeadRiskAssessment(levelTwo({ level: 1, points: 2, status: "clear" }))!;
     expect(riskAvailableDecisions(one)).toEqual(["request_more", "reject"]);
-    // A release may follow a reject.
     expect(riskAvailableDecisions({ ...one, status: "rejected" })).toEqual(["release", "request_more"]);
     expect(riskAvailableDecisions({ ...two, status: "released" })).toEqual(["request_more", "reject"]);
-    // Nothing for a non-reviewer or while a proposal waits.
     expect(riskAvailableDecisions({ ...two, can_decide: false })).toEqual([]);
     const proposed = normalizeLeadRiskAssessment(
       levelTwo({ level: 3, status: "proposed", pending_proposal: { id: "d1", decision: "release", reason: "Herkunft geprüft", decided_by_name: "Test CEO", decided_at: "2026-10-07T09:00:00Z" } }),
     )!;
     expect(riskAvailableDecisions(proposed)).toEqual([]);
-    // A confirmed sanctions match is final: no release (QA 2026-10-11 N-09).
     const sanctioned = normalizeLeadRiskAssessment(levelTwo({ level: 3, sanctions_confirmed: true }))!;
     expect(sanctioned.sanctions_confirmed).toBe(true);
     expect(riskAvailableDecisions(sanctioned)).toEqual(["request_more", "reject"]);
@@ -191,9 +184,7 @@ describe("the risk assessment of a lead (staff)", () => {
     expect(riskTriggerStateLabel(pep, de, date)).toBe("Antwort auf „Nein“ geändert 11.10.2026 · Auslöser bleibt bestehen");
     expect(riskTriggerStateLabel({ ...pep, inactive_since: null }, ru, date)).toBe("ответ изменён на «Нет» · триггер сохраняется");
     expect(riskTriggerStateLabel(residence, ru, date)).toBe("зафиксирован (данные изменились) 09.10.2026");
-    // A parent’s PEP answer: the role or the person changed, not necessarily the answer (QA 2026-11-03, R-F4).
     expect(riskTriggerStateLabel({ ...pep, subject: "representative" }, ru, date)).toBe("зафиксирован (данные изменились) 11.10.2026 · триггер сохраняется");
-    // An active trigger has no "since": the date is ignored.
     expect(cash.inactive_since).toBeNull();
     expect(riskTriggerStateLabel(cash, ru, date)).toBe("действует");
     expect(riskTriggerLabel("T16", ru)).toBe("Подтверждённое совпадение с санкционным списком");
@@ -208,14 +199,11 @@ describe("the risk assessment of a lead (staff)", () => {
   it("lets any reviewer withdraw an old proposal", () => {
     const proposal = { id: "d1", decision: "reject", reason: "Mittelherkunft unklar", decided_by: "user-1", decided_by_name: "Test CEO", decided_at: null };
     const pending = normalizeLeadRiskAssessment(levelTwo({ level: 3, pending_proposal: proposal, can_confirm: true }))!;
-    // The server does not say: any reviewer.
     expect(pending.can_withdraw).toBeNull();
     expect(riskCanWithdraw(pending)).toBe(true);
     expect(riskCanWithdraw({ ...pending, can_decide: false })).toBe(false);
-    // The server's answer wins.
     expect(riskCanWithdraw({ ...pending, can_withdraw: false })).toBe(false);
     expect(riskCanWithdraw({ ...pending, can_decide: false, can_withdraw: true })).toBe(true);
-    // No proposal, nothing to withdraw; and no new decision while one waits.
     expect(riskAvailableDecisions(pending)).toEqual([]);
     expect(riskCanWithdraw(normalizeLeadRiskAssessment(levelTwo())!)).toBe(false);
   });
@@ -223,7 +211,6 @@ describe("the risk assessment of a lead (staff)", () => {
   it("suggests the blocks of the triggers neither requested nor answered yet", () => {
     const assessment = normalizeLeadRiskAssessment(levelTwo({ requested_blocks: ["b"] }))!;
     expect(assessment.requested_blocks).toEqual(["B"]);
-    // F is answered already: not pre-ticked (asking it again re-opens it for the lead).
     expect(riskSuggestedBlocks(assessment)).toEqual(["A", "C", "D"]);
   });
 
@@ -295,7 +282,6 @@ describe("the risk assessment of a lead (staff)", () => {
       code: "Unprocessable Entity",
       body: { error: "Unprocessable Entity", code: "representative_details_incomplete" },
     }), ru)).toContain("родителей");
-    // The patient's own GwG sheet with an expired document (owner 2026-10-22).
     const expired = new ApiRequestError("Unprocessable Entity", {
       status: 422,
       code: "Unprocessable Entity",
@@ -311,7 +297,6 @@ describe("the risk assessment of a lead (staff)", () => {
     expect(text).toContain("пациент — кем выдан документ, документ просрочен — нужен действующий");
     expect(text).toContain("«Документ, удостоверяющий личность»");
     expect(representativeDocumentSlot(expired)).toBe("patient");
-    // Only the second parent's validity is missing: one place, no card, no cabinet (QA 2026-11-10).
     const validity = riskGateErrorText(new ApiRequestError("Unprocessable Entity", {
       status: 422,
       code: "Unprocessable Entity",
@@ -340,7 +325,6 @@ describe("trigger-flow additions to the portal state", () => {
       id_data_entered_by_name: "Ben Muster",
       id_data_entered_at: "2026-10-07T10:00:00Z",
     });
-    // An unset flag is no answer of anybody.
     expect(normalizeStaffIdDataMarks({ id_document_unreadable: false })).not.toHaveProperty("id_document_unreadable");
   });
 
@@ -399,20 +383,14 @@ describe("T16 of the invoice recipient (QA 2026-10-12, round 3)", () => {
   });
 
   it("names the representative a trigger concerns", () => {
-    // The trigger names the representative by id (QA 2026-10-24, B-6); a trigger stored before
-    // the id existed names the one representative on file and with several stays "представитель".
     const anna = { id: "rep-1", name: "Anna Muster" };
     const otto = { id: "rep-2", name: "Otto Muster" };
     const of = (representative_id: string | null, representative_name: string | null = null) => ({ representative_id, representative_name });
     expect(riskSubjectLabel("representative", ru, null, [anna, otto], of("rep-2"))).toBe("представитель: Otto Muster");
     expect(riskSubjectLabel("representative", de, null, [anna, otto], of("rep-2"))).toBe("Vertreter: Otto Muster");
-    // The assessment lists only the representatives with country questions: a PEP "yes" of a
-    // parent without a listed country is named by the name the trigger carries.
     expect(riskSubjectLabel("representative", ru, null, [anna], of("rep-2", "Otto Muster"))).toBe("представитель: Otto Muster");
-    // An id nobody answers to does not borrow the one listed person's name.
     expect(riskSubjectLabel("representative", ru, null, [anna], of("rep-9"))).toBe("представитель");
     expect(riskSubjectLabel("representative", ru, null, [], of("rep-9", " "))).toBe("представитель");
-    // Without an id (stored before 2026-10-24): the single-representative heuristic.
     expect(riskSubjectLabel("representative", ru, null, [anna], of(null))).toBe("представитель: Anna Muster");
     expect(riskSubjectLabel("representative", ru, null, [anna])).toBe("представитель: Anna Muster");
     expect(riskSubjectLabel("representative", de, null, [anna])).toBe("Vertreter: Anna Muster");
@@ -460,7 +438,6 @@ describe("the contract gate names the missing parent details (staff report 2026-
       body: { code: "representative_details_incomplete", missing: ["rep1_citizenships"] },
     });
     expect(riskGateErrorText(error, ru)).toContain("Не хватает: первый родитель / представитель — гражданство.");
-    // Walk-through 2026-10-24: the text names the parent's card, not only «Данные клиента».
     expect(riskGateErrorText(error, ru)).toContain("блок «Родитель или законный представитель» — кнопка ✎ у родителя, раздел «Адрес и данные для анкеты GwG»");
     expect(riskGateErrorText(error, de)).toContain("Block „Elternteil oder gesetzlicher Vertreter“");
     expect(representativeCardPlace(["agent_street"], ru)).toContain("«Лица и учреждения»");
@@ -486,7 +463,6 @@ describe("the contract gate names the missing parent details (staff report 2026-
     expect(text).toContain("данные этого лица");
     expect(text).not.toContain("Перед договором");
     expect(text).toContain("Не хватает: второй родитель — телефон.");
-    // A phone is no document field: no hint to the documents step.
     expect(text).not.toContain("шаге «Документы»");
   });
 

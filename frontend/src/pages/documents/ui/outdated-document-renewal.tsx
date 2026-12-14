@@ -17,11 +17,6 @@ import {
 import { DocumentSignatureAction, SIGNING_ROLES } from "./document-signature-action";
 import { DocumentPortalReleaseAction } from "./document-portal-release-action";
 
-/**
- * Roles that make a new version (`POST /documents/generate`: CEO and Patient
- * Manager) and send it for signature (the same two). The server checks both
- * again; this only keeps the button away from everyone else.
- */
 const RENEWING_ROLES = ["ceo", "patient_manager"];
 
 export function useCanRenewOutdatedDocuments(): boolean {
@@ -32,7 +27,6 @@ export function useCanRenewOutdatedDocuments(): boolean {
 
 type Tx = (ru: string, de: string) => string;
 
-/** Why a new version could not be made, in the words of the screen. */
 export function renewalErrorText(error: unknown, tx: Tx): string {
   if (error instanceof RegenerateDocumentError) {
     return error.code === "not_outdated"
@@ -70,7 +64,6 @@ export function renewalErrorText(error: unknown, tx: Tx): string {
   return message || tx("Не удалось создать новую версию.", "Die neue Version konnte nicht erstellt werden.");
 }
 
-/** The status of a document that needs a new version, as in the signature dialog. */
 export function OutdatedDocumentChip({ className }: { className?: string }) {
   const { lang } = useLang();
   return (
@@ -81,22 +74,12 @@ export function OutdatedDocumentChip({ className }: { className?: string }) {
   );
 }
 
-/** A document just made: a new version (`previousId`) or a new document from a template. */
 type RenewedDocument = { id: string; title: string; previousId?: string };
 
-/**
- * «Создать новую версию» for an outdated document: makes the new version from
- * the current records in one click (the server's replace path, the old version
- * stays in the history as superseded), then opens the signature dialog of the
- * new version with the previous recipients suggested. Sending stays a click
- * of staff in that dialog. A template that needs manual input goes to the
- * replacement form via `onNeedsForm`.
- */
 export function useOutdatedDocumentRenewal({
   onRenewed,
   onNeedsForm,
 }: {
-  /** The list should reload: the old version is superseded now. */
   onRenewed?: (created: RenewedDocument) => void;
   onNeedsForm?: (previousId: string) => void;
 } = {}) {
@@ -107,7 +90,6 @@ export function useOutdatedDocumentRenewal({
   const running = useRef(false);
 
   const run = useCallback(async (documentId: string, make: () => Promise<RegeneratedDocument>): Promise<boolean> => {
-    // One new version at a time: a second click must not race the first.
     if (running.current) return false;
     running.current = true;
     setBusyId(documentId);
@@ -137,7 +119,6 @@ export function useOutdatedDocumentRenewal({
     [run],
   );
 
-  /** «Продлить срок до …» of a Kostenvoranschlag: the quote's date, then the new version. */
   const extend = useCallback(
     (documentId: string, validUntil: string) =>
       run(documentId, () => extendEstimateValidity(documentId, validUntil)),
@@ -167,13 +148,11 @@ export function useOutdatedDocumentRenewal({
     />
   ) : null;
 
-  /** Opens the same next steps for a document made elsewhere, e.g. from a template in the patient card. */
   const offer = useCallback((created: RenewedDocument) => setRenewed(created), []);
 
   return { renew, extend, offer, busyId, dialog, dialogOpen: renewed !== null };
 }
 
-/** The button beside the «Устарел» status. */
 export function RenewOutdatedDocumentButton({
   documentId,
   busyId,
@@ -185,7 +164,6 @@ export function RenewOutdatedDocumentButton({
   busyId: string | null;
   onRenew: (documentId: string) => void;
   iconOnly?: boolean;
-  /** The document's name, for the accessible label of the icon button. */
   title?: string;
 }) {
   const { lang } = useLang();

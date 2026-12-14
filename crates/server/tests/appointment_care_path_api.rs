@@ -222,8 +222,6 @@ async fn medical_appointments_support_care_path_kind_round_trip_and_filtering() 
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["care_path_kind"], "control");
-    // The edited provider + doctor must round-trip into the detail so the edit form
-    // can rebind them (regression: provider/doctor showing "not specified" on edit).
     assert_eq!(
         body["provider_id"],
         provider_id.to_string(),
@@ -260,8 +258,6 @@ async fn non_medical_appointments_reject_non_regular_care_path_kind() {
 
     let tag = unique_tag("appointment-care-path-invalid");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
-    // Use a non_medical provider so the request reaches the care-path validation
-    // (a medical provider would now be rejected first by the provider-type check).
     let provider_id = seed_provider_typed(&pool, &tag, "non_medical").await;
     let pm_id = seed_user(&pool, &tag, "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
@@ -368,8 +364,6 @@ async fn create_appointment_rejects_provider_type_mismatch() {
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let bearer = auth_header_for(admin_id, "ceo");
 
-    // A non_medical provider on a "medical" appointment must be rejected server-side
-    // (the frontend filters by type; this is the backstop against a stale provider_id).
     let non_medical_provider = seed_provider_typed(&pool, &tag, "non_medical").await;
     let (status, body) = json_request(
         &app,
@@ -395,7 +389,6 @@ async fn create_appointment_rejects_provider_type_mismatch() {
         "{body}"
     );
 
-    // A matching medical provider is accepted.
     let medical_provider = seed_provider_typed(&pool, &format!("{tag}-med"), "medical").await;
     let (status, body) = json_request(
         &app,
@@ -417,7 +410,6 @@ async fn create_appointment_rejects_provider_type_mismatch() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // The reverse mismatch (medical provider on a non_medical appointment) is also rejected.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -455,8 +447,6 @@ async fn create_appointment_validates_doctor_provider_relationship() {
     let doctor_a = seed_doctor(&pool, provider_a, &tag).await;
     let bearer = auth_header_for(admin_id, "ceo");
 
-    // A doctor without a provider is rejected. Uses a non_medical appointment so the
-    // medical-requires-provider rule does not fire first — isolating the doctor rule.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -477,7 +467,6 @@ async fn create_appointment_validates_doctor_provider_relationship() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["message"], "doctor_id requires provider_id", "{body}");
 
-    // A doctor that belongs to a different provider is rejected.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -503,7 +492,6 @@ async fn create_appointment_validates_doctor_provider_relationship() {
         "{body}"
     );
 
-    // A doctor with its correct provider is accepted.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -526,8 +514,6 @@ async fn create_appointment_validates_doctor_provider_relationship() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
-/// QA T2-31: the search for an interpreter goes to the interpreter team lead
-/// assigned to the patient, not to whichever team lead is the oldest.
 #[tokio::test]
 async fn interpreter_search_task_goes_to_the_patients_team_lead() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -535,7 +521,6 @@ async fn interpreter_search_task_goes_to_the_patients_team_lead() {
     };
 
     let tag = unique_tag("interpreter-search-teamlead");
-    // An older team lead exists that has nothing to do with the patient.
     let _other_teamlead = seed_user(&pool, &format!("{tag}-other"), "teamlead_interpreter").await;
     let patient_teamlead = seed_user(&pool, &format!("{tag}-own"), "teamlead_interpreter").await;
     let patient_id = seed_patient(&pool, admin_id, &tag).await;

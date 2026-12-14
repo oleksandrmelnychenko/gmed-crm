@@ -30,7 +30,6 @@ function service(extra: Partial<OrderServiceEconomics>): OrderServiceEconomics {
   } as OrderServiceEconomics;
 }
 
-// QA D3-03: the RU order economics listed the German document names.
 describe("economicsServiceName", () => {
   it("shows a catalogue service in the UI language", () => {
     const line = service({

@@ -1,7 +1,3 @@
-//! Findings of the full order cycles (QA 2026-10-31): a settlement invoice
-//! bills the actual quantities, a cancelled order has a settlement, a credited
-//! final invoice leaves the quote open again. Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -62,7 +58,6 @@ async fn seed_issuer(pool: &PgPool, admin_id: Uuid) {
     .unwrap();
 }
 
-/// A patient with an order and one line of 4 hours at 95 € + 19 %, quoted.
 async fn seed_quoted_order(
     app: &axum::Router,
     pool: &PgPool,
@@ -169,11 +164,9 @@ async fn a_final_invoice_bills_the_approved_hours_not_the_quoted_ones() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
-    // 3,5 h × 95 € = 332,50 € net, 395,68 € gross; the quote said 452,20 €.
     let gross: Decimal = invoice["total_gross"].as_str().unwrap().parse().unwrap();
     assert_eq!(gross, Decimal::new(39568, 2));
 
-    // The draft bills what the order now holds and can be released.
     let invoice_id = invoice["id"].as_str().unwrap();
     let (status, released) = call(
         &ctx.app,
@@ -195,8 +188,6 @@ async fn a_stale_draft_is_not_released_and_hours_above_the_quote_go_on_the_final
     let (_, _, service_id, quote_id) =
         seed_quoted_order(&ctx.app, &ctx.pool, ctx.admin_id, &ceo).await;
 
-    // The draft was made before the report came in; the service still
-    // planned proposes nothing (QA 2026-11-19, S1-2), staff typed 4 h.
     let (status, draft) = call(
         &ctx.app,
         "POST",
@@ -231,8 +222,6 @@ async fn a_stale_draft_is_not_released_and_hours_above_the_quote_go_on_the_final
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{cancelled:?}");
-    // More hours than quoted: the final invoice bills them (owner
-    // 2026-11-17), no new quote needed.
     set_actual_hours(&ctx.pool, service_id, Decimal::new(5, 0)).await;
     let (status, invoice) = call(
         &ctx.app,
@@ -243,7 +232,6 @@ async fn a_stale_draft_is_not_released_and_hours_above_the_quote_go_on_the_final
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
-    // 5 h × 95 € = 475 € net, 565,25 € gross.
     assert_eq!(
         invoice["total_gross"]
             .as_str()
@@ -295,7 +283,6 @@ async fn a_cancelled_order_gets_a_settlement_and_its_delivered_work_can_be_bille
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
-    // 2 h × 95 € + 19 %.
     let gross: Decimal = invoice["total_gross"].as_str().unwrap().parse().unwrap();
     assert_eq!(gross, Decimal::new(22610, 2));
     assert!(
@@ -329,7 +316,6 @@ async fn a_fully_credited_final_invoice_leaves_the_quote_open_for_a_new_invoice(
             "POST",
             &format!("/api/v1/quotes/{quote_id}/invoices"),
             &token,
-            // The 4 h still planned are billed as typed (QA 2026-11-19, S1-2).
             Some(json!({
                 "invoice_type": "final",
                 "line_items": [{ "line_index": 0, "quantity": 4 }],
@@ -377,16 +363,12 @@ async fn a_fully_credited_final_invoice_leaves_the_quote_open_for_a_new_invoice(
     assert_eq!(status, StatusCode::CREATED, "{second:?}");
     let second_gross: Decimal = second["total_gross"].as_str().unwrap().parse().unwrap();
     assert_eq!(second_gross, Decimal::new(45220, 2));
-    // The clock stepped back between the credit note and the new invoice
-    // (QA 2026-11-16: this made the reversal pass the check and fail with a
-    // 500): which document is newer does not decide it.
     sqlx::query("UPDATE invoices SET created_at = created_at - interval '1 hour' WHERE id = $1")
         .bind(Uuid::parse_str(second["id"].as_str().unwrap()).unwrap())
         .execute(&ctx.pool)
         .await
         .unwrap();
 
-    // Reversing the credit note now would bill the service twice.
     let (status, refused) = call(
         &ctx.app,
         "POST",
@@ -403,8 +385,6 @@ async fn a_fully_credited_final_invoice_leaves_the_quote_open_for_a_new_invoice(
     assert_eq!(refused["error"], "credit_note_rebilled");
 }
 
-/// QA 2026-11-01 (R3 BUG-2): a line credited in full gives its quantity back
-/// while the final invoice stays active, so it is billed on an interim invoice.
 #[tokio::test]
 async fn a_line_credited_in_full_is_billed_again_on_an_interim_invoice() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -503,9 +483,6 @@ async fn a_line_credited_in_full_is_billed_again_on_an_interim_invoice() {
     assert_eq!(gross, Decimal::new(119, 0));
 }
 
-/// QA 2026-11-01 (R4-2): the draft final invoice re-bills a supplier cost the
-/// statement still shows as a receivable; the balance counts it once and equals
-/// the settlement (138 against 19).
 #[tokio::test]
 async fn the_statement_counts_a_cost_on_the_settlement_draft_once() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -547,7 +524,6 @@ async fn the_statement_counts_a_cost_on_the_settlement_draft_once() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
-    // 226,10 € services and the 100 € cost.
     let gross: Decimal = invoice["total_gross"].as_str().unwrap().parse().unwrap();
     assert_eq!(gross, Decimal::new(32610, 2));
 
@@ -630,11 +606,6 @@ async fn a_payment_below_a_cent_is_refused() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
 }
 
-// ---------------------------------------------------------------------------
-// Owner 2026-11-17: the final invoice bills what was actually delivered, not
-// the estimate 1:1. Interpreter hours go through the real report approval.
-// ---------------------------------------------------------------------------
-
 fn money(value: &Value) -> Decimal {
     match value {
         Value::String(text) => text.parse().unwrap(),
@@ -657,8 +628,6 @@ struct InterpreterCase {
     unit_price: Decimal,
 }
 
-/// A patient order planning `planned` interpreter hours from the catalogue,
-/// quoted, and an interpreter booked for the patient.
 async fn interpreter_case(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -667,8 +636,6 @@ async fn interpreter_case(
     interpreter_case_with_tariff(ctx, token, planned, None, Decimal::ZERO).await
 }
 
-/// [`interpreter_case`] with the order's own tariff: a unit price other than
-/// the catalogue's (`None`: the catalogue's) and a discount in percent.
 async fn interpreter_case_with_tariff(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -679,8 +646,6 @@ async fn interpreter_case_with_tariff(
     interpreter_case_with_outlays(ctx, token, planned, tariff_price, discount_percent, None).await
 }
 
-/// [`interpreter_case_with_tariff`] whose quote also names estimated
-/// outlays: a planned pass-through line «Voraussichtliche Auslagen».
 async fn interpreter_case_with_outlays(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -794,8 +759,6 @@ async fn interpreter_case_with_outlays(
     }
 }
 
-/// A visit of yesterday with the booked interpreter, reported with `hours`
-/// and approved by the CEO (which bills the report on the order).
 async fn report_hours(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -887,7 +850,6 @@ async fn a_final_invoice_bills_five_reported_hours_of_three_planned() {
     assert_eq!(money(&line["quantity"]), Decimal::from(3), "{line:?}");
     assert_eq!(line["delivery_basis"], "actual");
     assert_eq!(money(&line["final_quantity"]), Decimal::from(5));
-    // An interim invoice still stops at the quote.
     assert_eq!(money(&line["remaining_quantity"]), Decimal::from(3));
     let (status, refused) = call(
         &ctx.app,
@@ -933,7 +895,6 @@ async fn a_final_invoice_bills_five_reported_hours_of_three_planned() {
 
     release_invoice(&ctx, &ceo, invoice["id"].as_str().unwrap()).await;
     assert_eq!(service_status(&ctx.pool, case.service_id).await, "invoiced");
-    // Nothing is left to bill of the quote, no negative remainder.
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
     assert_eq!(
         money(&quote["line_items"][0]["remaining_quantity"]),
@@ -955,7 +916,6 @@ async fn a_final_invoice_bills_two_reported_hours_of_three_planned_and_closes_th
         money(&quote["line_items"][0]["final_quantity"]),
         Decimal::from(2)
     );
-    // Without a selection the final invoice takes the proposal.
     let (status, invoice) = call(
         &ctx.app,
         "POST",
@@ -976,8 +936,6 @@ async fn a_final_invoice_bills_two_reported_hours_of_three_planned_and_closes_th
     release_invoice(&ctx, &ceo, invoice["id"].as_str().unwrap()).await;
     assert_eq!(service_status(&ctx.pool, case.service_id).await, "invoiced");
 
-    // The final settles the line: the hour not delivered is not billed by
-    // an interim invoice afterwards.
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
     assert_eq!(
         money(&quote["line_items"][0]["remaining_quantity"]),
@@ -1001,8 +959,6 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
     };
     let ceo = bearer(ctx.admin_id, "ceo");
     let case = interpreter_case(&ctx, &ceo, 3).await;
-    // Two visits: the first report takes the planned line, the second adds
-    // a line of its own; a transfer was booked without the quote.
     report_hours(&ctx, &ceo, &case, 3.0, 2).await;
     report_hours(&ctx, &ceo, &case, 1.5, 1).await;
     let transfer_id: Uuid = sqlx::query_scalar(
@@ -1070,7 +1026,6 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
     assert_eq!(money(&invoice["total_gross"]), expected);
     let invoice_id = invoice["id"].as_str().unwrap().to_string();
 
-    // The same service cannot go on a second invoice meanwhile.
     let (status, refused) = call(
         &ctx.app,
         "POST",
@@ -1089,8 +1044,6 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
 
-    // An interim invoice may take services outside the quote (QA3 C S3-13);
-    // this one is refused for its estimate line, billed in full already.
     let (status, refused) = call(
         &ctx.app,
         "POST",
@@ -1105,7 +1058,6 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
 
-    // The draft editor keeps the services when only the quote lines change.
     let (status, edited) = call(
         &ctx.app,
         "PUT",
@@ -1138,7 +1090,6 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
         "{quote:?}"
     );
 
-    // A Storno gives the services back.
     let (status, cancelled) = call(
         &ctx.app,
         "POST",
@@ -1151,9 +1102,6 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
     assert_eq!(service_status(&ctx.pool, transfer_id).await, "approved");
 }
 
-/// QA 2026-12-08 T4-10: a manual line (no catalogue service) of 4 h
-/// delivered on two days, 3 h + 1 h. The second day is offered under its
-/// estimate line, and the line cannot bill the day a second time.
 #[tokio::test]
 async fn split_delivery_of_a_manual_line_counts_against_its_estimate_line() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1199,8 +1147,6 @@ async fn split_delivery_of_a_manual_line_counts_against_its_estimate_line() {
     assert_eq!(extras[0]["order_leistung_id"], second_day.to_string());
     assert_eq!(extras[0]["quote_line_index"], 0, "{extras:?}");
 
-    // The whole 4 h on the estimate line beside the day on its own row would
-    // bill 5 h: refused.
     let (status, refused) = call(
         &ctx.app,
         "POST",
@@ -1216,7 +1162,6 @@ async fn split_delivery_of_a_manual_line_counts_against_its_estimate_line() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(refused["error"], "final_line_counts_separate_service");
 
-    // The proposal bills the 4 h delivered, each day once.
     let (status, invoice) = call(
         &ctx.app,
         "POST",
@@ -1276,7 +1221,6 @@ async fn advances_above_a_smaller_final_invoice_are_previewed_and_the_rest_stays
     .await;
     assert_eq!(status, StatusCode::CREATED, "{paid:?}");
 
-    // Much less was delivered: one hour.
     report_hours(&ctx, &ceo, &case, 1.0, 1).await;
     let final_gross = gross_of(Decimal::ONE, case.unit_price);
     let (status, preview) = call(
@@ -1308,12 +1252,9 @@ async fn advances_above_a_smaller_final_invoice_are_previewed_and_the_rest_stays
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
     let released = release_invoice(&ctx, &ceo, invoice["id"].as_str().unwrap()).await;
-    // The release deducts what the preview said.
     assert_eq!(money(&released["prepayment_applied_amount"]), final_gross);
     assert_eq!(money(&released["balance_due"]), Decimal::ZERO);
 
-    // The rest of the advance stays the patient's money: the existing
-    // close-rest path credits it and makes it refundable.
     let rest = Decimal::from(300) - final_gross;
     let (status, advance) = call(
         &ctx.app,
@@ -1404,7 +1345,6 @@ async fn a_credited_final_above_the_quote_gives_back_its_lines_and_services() {
         .unwrap()
         .to_string();
 
-    // The quote and the service outside it are open again.
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
     assert_eq!(
         money(&quote["line_items"][0]["final_quantity"]),
@@ -1426,7 +1366,6 @@ async fn a_credited_final_above_the_quote_gives_back_its_lines_and_services() {
     assert_eq!(status, StatusCode::CREATED, "{second:?}");
     assert_eq!(money(&second["total_gross"]), money(&first["total_gross"]));
 
-    // Reversing the credit note now would bill the hours twice.
     let (status, refused) = call(
         &ctx.app,
         "POST",
@@ -1443,9 +1382,6 @@ async fn a_credited_final_above_the_quote_gives_back_its_lines_and_services() {
     assert_eq!(refused["error"], "credit_note_rebilled");
 }
 
-/// Owner decision 2026-11-17: the release of the final invoice cancels the
-/// planned estimate lines it leaves out and waives the delivered services it
-/// bills at 0, so the order can close; its Storno gives both back.
 #[tokio::test]
 async fn a_released_final_cancels_lines_left_out_and_waives_services_billed_at_zero() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1464,7 +1400,6 @@ async fn a_released_final_cancels_lines_left_out_and_waives_services_billed_at_z
     .fetch_one(&ctx.pool)
     .await
     .unwrap();
-    // The estimate now names both services.
     let (status, quote) = call(
         &ctx.app,
         "POST",
@@ -1483,7 +1418,6 @@ async fn a_released_final_cancels_lines_left_out_and_waives_services_billed_at_z
         .unwrap();
     let hours_line = 1 - transfer_line;
     report_hours(&ctx, &ceo, &case, 2.0, 1).await;
-    // Delivered beyond the estimate, given for free.
     let goodwill_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
@@ -1539,7 +1473,6 @@ async fn a_released_final_cancels_lines_left_out_and_waives_services_billed_at_z
     .await
     .unwrap();
     assert_eq!((status.as_str(), waived), ("approved", true));
-    // Nothing approved is left unbilled: the order can close.
     let open: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM order_leistungen
            WHERE order_id = $1 AND status = 'approved' AND billing_waived_at IS NULL"#,
@@ -1558,7 +1491,6 @@ async fn a_released_final_cancels_lines_left_out_and_waives_services_billed_at_z
     .unwrap();
     assert_eq!(audited, 1);
 
-    // The Storno gives both back.
     let (status, cancelled) = call(
         &ctx.app,
         "POST",
@@ -1630,7 +1562,6 @@ async fn invoice_detail(ctx: &support::TestSuiteContext, token: &str, invoice_id
     invoice
 }
 
-/// A released prepayment advance of `amount` with `paid` received.
 async fn paid_prepayment_advance(
     ctx: &support::TestSuiteContext,
     token: &str,
@@ -1674,7 +1605,6 @@ async fn paid_prepayment_advance(
     advance_id
 }
 
-/// "1.234,56" as the printed invoice writes money.
 fn de_money(value: Decimal) -> String {
     let text = format!("{value:.2}");
     let (whole, cents) = text.split_once('.').unwrap();
@@ -1701,12 +1631,6 @@ async fn cancel_invoice(ctx: &support::TestSuiteContext, token: &str, invoice_id
     cancelled
 }
 
-/// Owner decision 2026-11-17 (verify2-A S2-1/S2-3, V2A-1-like data): the
-/// advance paid own services (19 %) in full; the final bills one hour of
-/// them and a pass-through cost. The 19 % share no service takes is corrected
-/// by a credit note on the advance and its money is set off against the
-/// pass-through cost as a payment: one amount to pay, in preview, release,
-/// PDF and XML alike. The Storno gives all of it back; a new final repeats it.
 #[tokio::test]
 async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives_it_back() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1766,7 +1690,6 @@ async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives
     .await;
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
     let final_id = invoice["id"].as_str().unwrap().to_string();
-    // The draft asks what the release will ask.
     let draft = invoice_detail(&ctx, &ceo, &final_id).await;
     assert_eq!(money(&draft["expected_prepayment_gross"]), one + rest);
     let released = release_invoice(&ctx, &ceo, &final_id).await;
@@ -1775,11 +1698,9 @@ async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives
     let detail = invoice_detail(&ctx, &ceo, &final_id).await;
     assert_eq!(money(&detail["release_advance_rest_gross"]), rest);
     assert_eq!(money(&detail["paid_amount"]), rest);
-    // No second figure, no dead offer.
     assert_eq!(money(&detail["advance_credit_available"]), Decimal::ZERO);
     assert_eq!(detail["available_prepayments"], json!([]), "{detail:?}");
 
-    // The advance: its unused 19 % share corrected, its money moved on.
     let advance = invoice_detail(&ctx, &ceo, &advance_id).await;
     assert_eq!(money(&advance["credited_amount"]), rest);
     assert_eq!(money(&advance["refundable_cash_amount"]), Decimal::ZERO);
@@ -1811,7 +1732,6 @@ async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives
     .unwrap();
     assert_eq!(audited, 1);
 
-    // The issued invoice states one amount to pay.
     let (status, pdf) = raw_get(&ctx.app, &format!("/api/v1/invoices/{final_id}/pdf"), &ceo).await;
     assert_eq!(status, StatusCode::OK);
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
@@ -1839,8 +1759,6 @@ async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives
         "{xml}"
     );
 
-    // Storno: the money goes back to the advance, the credit note is
-    // reversed, the advance asks what it asked before the final.
     cancel_invoice(&ctx, &ceo, &final_id).await;
     let advance = invoice_detail(&ctx, &ceo, &advance_id).await;
     assert_eq!(
@@ -1867,9 +1785,6 @@ async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives
         Decimal::ZERO
     );
 
-    // A new final sets off the same; «Оплата уже поступила» without an
-    // amount takes what is left after the deduction AND the rest (fix-102
-    // B-2 with fix-103).
     body["payment_received"] = json!({
         "received_on": gmed_server::app_time::today().to_string(),
         "payment_method": "bank_transfer",
@@ -1901,9 +1816,6 @@ async fn the_paid_advance_rest_no_category_takes_is_set_off_and_the_storno_gives
     assert_eq!(noted, Some(due));
 }
 
-/// verify2-A S2-3 (V2A-2/V2A-4-like): the release closes the unpaid part of
-/// a partly paid advance by credit note; the Storno of the final reverses it
-/// and the advance asks for its open rest again.
 #[tokio::test]
 async fn the_storno_of_a_final_reopens_the_unpaid_rest_of_its_advance() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1955,9 +1867,6 @@ async fn the_storno_of_a_final_reopens_the_unpaid_rest_of_its_advance() {
     assert!(credit_reversed, "{credit_number} reversed with the Storno");
 }
 
-/// verify2-A S2-4: the Leistungsdatum of interpreter hours is the day of the
-/// visit, not the day the report was approved; the dialog proposes the
-/// period the issued invoice prints.
 #[tokio::test]
 async fn interpreter_hours_are_dated_by_the_visit_not_by_the_approval() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2039,11 +1948,6 @@ fn discounted(
     gmed_server::money::line_amounts(quantity, unit_price, Decimal::from(19), discount)
 }
 
-/// Owner 2026-11-18: the order's tariff for a service is its price and its
-/// discount. The quote, an hour reported later on a line of its own and the
-/// final invoice from the actual quantities all bill 60,00 € less 10 %, not
-/// the catalogue price; the final prints the discount per line and its
-/// Storno reverses exactly what it billed.
 #[tokio::test]
 async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2053,7 +1957,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
     let price = Decimal::from(60);
     let discount = Decimal::from(10);
     let case = interpreter_case_with_tariff(&ctx, &ceo, 3, Some(price), discount).await;
-    // The order's tariff is not the catalogue's price.
     let catalog_price: Decimal =
         sqlx::query_scalar("SELECT unit_price FROM agency_service_catalog WHERE id = $1")
             .bind(case.catalog_id)
@@ -2073,14 +1976,12 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
         assert_eq!(status, StatusCode::OK, "{order:?}");
         order["process_gates"]["estimate_outdated"].clone()
     };
-    // The stale-estimate rule reads an accepted estimate.
     sqlx::query("UPDATE quotes SET status = 'accepted' WHERE id = $1::uuid")
         .bind(&case.quote_id)
         .execute(&ctx.pool)
         .await
         .unwrap();
     assert!(outdated().await.is_null());
-    // A changed discount makes the estimate outdated like a changed price.
     sqlx::query("UPDATE order_leistungen SET discount_percent = 15 WHERE id = $1")
         .bind(case.service_id)
         .execute(&ctx.pool)
@@ -2094,7 +1995,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
         .unwrap();
     assert!(outdated().await.is_null());
 
-    // The quote: 3 × 60,00 = 180,00 − 18,00 = 162,00 net, 30,78 VAT.
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
     let line = &quote["line_items"][0];
     assert_eq!(line["discount_percent"], "10", "{line:?}");
@@ -2108,8 +2008,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
         .unwrap();
     assert_eq!(order_total, Decimal::new(19278, 2));
 
-    // 3 h take the planned line; 1,5 h more come as a line of their own,
-    // priced with the order's tariff, not the catalogue's.
     report_hours(&ctx, &ceo, &case, 3.0, 2).await;
     report_hours(&ctx, &ceo, &case, 1.5, 1).await;
     let (extra_id, extra_price, extra_discount): (Uuid, Decimal, Decimal) = sqlx::query_as(
@@ -2139,7 +2037,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
     assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
     let lines = invoice["line_items"].as_array().unwrap();
     assert_eq!(lines.len(), 2, "{lines:?}");
-    // 1,5 × 60,00 = 90,00 − 9,00 = 81,00 net, 15,39 VAT.
     assert_eq!(lines[1]["discount_percent"], "10", "{lines:?}");
     assert_eq!(lines[1]["discount_amount"], "9", "{lines:?}");
     assert_eq!(money(&lines[1]["line_net"]), Decimal::from(81));
@@ -2160,7 +2057,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
     .unwrap();
     assert_eq!(allocated, discount);
 
-    // The PDF prints the discount under each discounted position.
     let (status, pdf) = raw_get(
         &ctx.app,
         &format!("/api/v1/invoices/{invoice_id}/pdf"),
@@ -2172,7 +2068,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
     assert!(text.contains("Rabatt 10 %: -18,00 € netto"), "{text}");
     assert!(text.contains("Rabatt 10 %: -9,00 € netto"), "{text}");
 
-    // The Storno reverses exactly the discounted amounts.
     let cancelled = cancel_invoice(&ctx, &ceo, &invoice_id).await;
     assert_eq!(cancelled["status"], "cancelled", "{cancelled:?}");
     let storno_gross: Decimal = sqlx::query_scalar(
@@ -2185,9 +2080,6 @@ async fn a_discounted_tariff_is_kept_by_later_lines_and_the_final_invoice() {
     assert_eq!(storno_gross.abs(), Decimal::new(28917, 2));
 }
 
-/// An advance of the whole discounted quote, then the final: the final bills
-/// the discounted amount and the advance covers it to the cent; a credit note
-/// on the discounted line takes back its discounted gross.
 #[tokio::test]
 async fn an_advance_and_the_final_of_a_discounted_order_settle_to_the_cent() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2197,7 +2089,6 @@ async fn an_advance_and_the_final_of_a_discounted_order_settle_to_the_cent() {
     let price = Decimal::new(3333, 2);
     let discount = Decimal::new(3333, 2);
     let case = interpreter_case_with_tariff(&ctx, &ceo, 3, Some(price), discount).await;
-    // 3 × 33,33 = 99,99 − 33,33 = 66,66 net, 12,67 VAT, 79,33 gross.
     let whole = discounted(Decimal::from(3), price, discount);
     assert_eq!(whole.gross, Decimal::new(7933, 2));
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
@@ -2237,7 +2128,6 @@ async fn an_advance_and_the_final_of_a_discounted_order_settle_to_the_cent() {
         "{advance:?}"
     );
 
-    // A credit note of the whole discounted line credits its gross.
     let (status, credit) = call(
         &ctx.app,
         "POST",
@@ -2255,8 +2145,6 @@ async fn an_advance_and_the_final_of_a_discounted_order_settle_to_the_cent() {
     assert_eq!(money(&credit["amount_gross"]), whole.gross, "{credit:?}");
 }
 
-/// A discount is 0–100 % with two decimals, never on a pass-through cost, and
-/// a changed discount is a change of the order's services.
 #[tokio::test]
 async fn order_line_discounts_are_validated_and_change_the_order_terms() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2312,11 +2200,8 @@ async fn order_line_discounts_are_validated_and_change_the_order_terms() {
             .await
             .unwrap()
     };
-    // 4 h × 95,00 (452,20) + 2 × 180,00 − 10 % (385,56).
     assert_eq!(total().await, Decimal::new(83776, 2));
 
-    // The same line again with another discount is a change (upsert):
-    // 2 × 180,00 − 25 % = 270,00 net, 321,30 gross.
     let (status, changed) = call(&ctx.app, "POST", &path, &ceo, Some(add(json!(25)))).await;
     assert!(status.is_success(), "{changed:?}");
     assert_eq!(total().await, Decimal::new(77350, 2));
@@ -2331,7 +2216,6 @@ async fn order_line_discounts_are_validated_and_change_the_order_terms() {
             .iter()
             .any(|line| line.get("discount_percent").is_some())
     );
-    // A line without a discount keeps the shape it was signed with.
     assert!(
         lines
             .iter()
@@ -2339,10 +2223,6 @@ async fn order_line_discounts_are_validated_and_change_the_order_terms() {
     );
 }
 
-/// Owner 2026-11-18 (interim invoices offered again): an advance, then an
-/// interim invoice for part of a discounted line, then the final for the
-/// rest. The interim and the final bill the discounted line to the cent and
-/// the paid advance is set off exactly once across them.
 #[tokio::test]
 async fn advance_interim_and_final_of_a_discounted_line_settle_to_the_cent() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2352,7 +2232,6 @@ async fn advance_interim_and_final_of_a_discounted_line_settle_to_the_cent() {
     let price = Decimal::from(60);
     let discount = Decimal::from(10);
     let case = interpreter_case_with_tariff(&ctx, &ceo, 3, Some(price), discount).await;
-    // 3 × 60,00 − 10 % = 162,00 net, 192,78 gross.
     let whole = discounted(Decimal::from(3), price, discount);
     assert_eq!(whole.gross, Decimal::new(19278, 2));
     let advance_paid = Decimal::from(100);
@@ -2408,8 +2287,6 @@ async fn advance_interim_and_final_of_a_discounted_line_settle_to_the_cent() {
         money(&preview["due_gross"]),
         "{released:?}"
     );
-    // Interim + final bill the whole discounted line; the advance is set off
-    // once: what stays open on both is the line less the advance.
     assert_eq!(
         money(&interim["total_gross"]) + money(&released["total_gross"]),
         whole.gross
@@ -2435,9 +2312,6 @@ fn line_by_description<'a>(invoice: &'a Value, description: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no line {description}: {invoice:?}"))
 }
 
-/// QA 2026-11-19, S1-1 / S1-2: a clinic cost added during the order as a
-/// pass-through bills 0 % (its 19 % is the purchase VAT), and the estimated
-/// outlays never delivered are not proposed on the final invoice.
 #[tokio::test]
 async fn a_final_bills_a_pass_through_added_later_at_zero_and_skips_undelivered_outlays() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2491,7 +2365,6 @@ async fn a_final_bills_a_pass_through_added_later_at_zero_and_skips_undelivered_
         .clone();
     assert_eq!(money(&extra["vat_rate"]), Decimal::ZERO, "{extra:?}");
 
-    // Without a selection: the delivered hours only, no outlays.
     let (status, proposal) = call(
         &ctx.app,
         "POST",
@@ -2549,7 +2422,6 @@ async fn a_final_bills_a_pass_through_added_later_at_zero_and_skips_undelivered_
         gross_of(Decimal::from(3), Decimal::from(95)) + Decimal::from(1200)
     );
     let released = release_invoice(&ctx, &ceo, invoice["id"].as_str().unwrap()).await;
-    // VAT only on the 3 h: 285,00 × 19 % = 54,15.
     assert_eq!(
         money(&released["total_vat"]),
         Decimal::new(5415, 2),
@@ -2557,9 +2429,6 @@ async fn a_final_bills_a_pass_through_added_later_at_zero_and_skips_undelivered_
     );
 }
 
-/// QA 2026-11-19, S1-4: 6 h × 95,00 at 10 %; the interim bills 3 h, the
-/// final the other 3 h. Both are 256,50 + 48,74 = 305,24 (VAT per line),
-/// not the quote's rest 305,23.
 #[tokio::test]
 async fn the_rest_of_a_line_on_the_final_rounds_its_vat_per_line() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2609,8 +2478,6 @@ async fn the_rest_of_a_line_on_the_final_rounds_its_vat_per_line() {
     release_invoice(&ctx, &ceo, invoice["id"].as_str().unwrap()).await;
 }
 
-/// QA 2026-11-19, B S2-1: 1,5 h delivered, staff bill 2 h on the final. The
-/// dialog allows it, so the release does too (owner 2026-11-17).
 #[tokio::test]
 async fn a_final_above_the_recorded_delivery_is_released() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2645,8 +2512,6 @@ async fn tax_profile_id(pool: &PgPool, key: &str) -> Uuid {
         .unwrap()
 }
 
-/// Owner 2026-11-19: every order position carries an explicit tax profile;
-/// a pass-through cost carries «Durchlaufender Posten 0 %» and bills 0 %.
 #[tokio::test]
 async fn order_positions_carry_their_tax_profile() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2676,7 +2541,6 @@ async fn order_positions_carry_their_tax_profile() {
         }
     };
 
-    // «Индивидуальная услуга», ticked transit, 19 % typed: the profile and 0 %.
     let (status, clinic) = add(json!({
         "description": "Klinik MRT Zusatz",
         "quantity": 1,
@@ -2692,7 +2556,6 @@ async fn order_positions_carry_their_tax_profile() {
     assert_eq!(vat, Decimal::ZERO);
     assert_eq!(source, "tax_profile");
 
-    // A manual 19 % service takes the one 19 % profile.
     let (status, own) = add(json!({
         "description": "Beratung",
         "quantity": 1,
@@ -2704,7 +2567,6 @@ async fn order_positions_carry_their_tax_profile() {
     let own_id = Uuid::parse_str(own["id"].as_str().unwrap()).unwrap();
     assert_eq!(stored(own_id).await.0, Some(standard));
 
-    // A profile that does not fit the position is refused.
     for (passthrough, profile) in [(true, standard), (false, pass_through)] {
         let (status, body) = add(json!({
             "description": "Falsches Profil",
@@ -2718,7 +2580,6 @@ async fn order_positions_carry_their_tax_profile() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
     }
 
-    // A chosen profile sets the rate: 7 % typed, the standard profile bills 19 %.
     let (status, chosen) = add(json!({
         "description": "Beratung 2",
         "quantity": 1,
@@ -2742,11 +2603,6 @@ async fn line_profile(pool: &PgPool, id: Uuid) -> (Option<Uuid>, Decimal) {
     .unwrap()
 }
 
-/// qa-fix-113: every path that creates an order position stores its tax
-/// profile — an order line written without one (repeat orders, service
-/// groups, amendments), the line an interpreter report adds, the line a
-/// completed appointment adds from a legacy price version without a profile
-/// («Organisation der Behandlung», QA2 tester C), and a pass-through cost.
 #[tokio::test]
 async fn every_line_creation_path_stores_its_tax_profile() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2756,13 +2612,11 @@ async fn every_line_creation_path_stores_its_tax_profile() {
     let standard = tax_profile_id(&ctx.pool, "standard_vat").await;
     let pass_through = tax_profile_id(&ctx.pool, "pass_through_0").await;
     let case = interpreter_case(&ctx, &ceo, 3).await;
-    // A line written without a profile takes the catalogue item's.
     assert_eq!(
         line_profile(&ctx.pool, case.service_id).await.0,
         Some(standard)
     );
 
-    // Reported hours beyond the planned ones add a line of their own.
     report_hours(&ctx, &ceo, &case, 3.0, 2).await;
     report_hours(&ctx, &ceo, &case, 2.0, 1).await;
     let report_lines: Vec<(Option<Uuid>, Decimal)> = sqlx::query_as(
@@ -2779,8 +2633,6 @@ async fn every_line_creation_path_stores_its_tax_profile() {
         assert_eq!(vat, Decimal::from(19));
     }
 
-    // A line from a legacy price version, written without a profile: the
-    // catalogue item's profile.
     let (organisation_id, organisation_profile): (Uuid, Option<Uuid>) = sqlx::query_as(
         r#"SELECT id, tax_profile_id FROM agency_service_catalog
            WHERE service_key = 'treatment_organization' ORDER BY created_at LIMIT 1"#,
@@ -2821,8 +2673,6 @@ async fn every_line_creation_path_stores_its_tax_profile() {
         (organisation_profile, Decimal::ZERO)
     );
 
-    // A pass-through cost written with its purchase VAT: «Durchlaufender
-    // Posten 0 %» at 0 %.
     let clinic: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (
                order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
@@ -2840,7 +2690,6 @@ async fn every_line_creation_path_stores_its_tax_profile() {
         (Some(pass_through), Decimal::ZERO)
     );
 
-    // The order screen reads the profile of each position.
     let (status, order) = call(
         &ctx.app,
         "GET",
@@ -2859,9 +2708,6 @@ async fn every_line_creation_path_stores_its_tax_profile() {
     assert_eq!(clinic_line["tax_profile_category"], "pass_through");
 }
 
-/// qa-fix-113: quote, interim, final, credit note and XML bill the rate and
-/// category of the position's profile; a pass-through with the 19 % profile
-/// is refused.
 #[tokio::test]
 async fn invoices_bill_the_rate_and_category_of_the_line_profile() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -2994,7 +2840,6 @@ async fn invoices_bill_the_rate_and_category_of_the_line_profile() {
         "{xml}"
     );
 
-    // A credit note of the pass-through line credits it at 0 %.
     let lines = final_invoice["line_items"].as_array().unwrap();
     let clinic_line_index = lines
         .iter()
@@ -3025,9 +2870,6 @@ async fn invoices_bill_the_rate_and_category_of_the_line_profile() {
     assert_eq!(stored[0]["vat_rate"], "0", "{stored:?}");
 }
 
-/// QA2 D S2-2: after interim invoices billed every estimate line a final
-/// invoice still closes the order — one line at 0,00 € naming the interims,
-/// payable 0, a valid e-invoice.
 #[tokio::test]
 async fn a_closing_final_after_interims_bills_nothing_and_names_them() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -3090,7 +2932,6 @@ async fn a_closing_final_after_interims_bills_nothing_and_names_them() {
         xml.contains("<ram:CategoryCode>S</ram:CategoryCode>"),
         "{xml}"
     );
-    // A second final is refused: the order's billing is closed.
     let (status, again) = call(
         &ctx.app,
         "POST",
@@ -3102,8 +2943,6 @@ async fn a_closing_final_after_interims_bills_nothing_and_names_them() {
     assert!(status.is_client_error(), "{again:?}");
 }
 
-/// QA2 B S2-4: the statement counts a service a final billed outside the
-/// estimate as billed, and lists no cancelled service.
 #[tokio::test]
 async fn the_statement_counts_a_billed_extra_line_and_skips_cancelled_ones() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -3174,9 +3013,6 @@ async fn the_statement_counts_a_billed_extra_line_and_skips_cancelled_ones() {
     );
 }
 
-/// Owner 2026-11-19: a service added during the order gets a discount and a
-/// choosable tax profile; a change of a position not billed yet reaches the
-/// final, a billed position keeps its terms (409).
 #[tokio::test]
 async fn a_service_added_during_the_order_bills_its_discount_and_profile() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -3215,7 +3051,6 @@ async fn a_service_added_during_the_order_bills_its_discount_and_profile() {
     .await
     .unwrap();
 
-    // Not billed yet: the discount changes to 20 %.
     let terms = format!(
         "/api/v1/orders/{}/leistungen/{added_id}/terms",
         case.order_id
@@ -3250,7 +3085,6 @@ async fn a_service_added_during_the_order_bills_its_discount_and_profile() {
     assert_eq!(billed["line_gross"], "440");
     release_invoice(&ctx, &ceo, final_invoice["id"].as_str().unwrap()).await;
 
-    // Billed: discount and profile stay as billed.
     let (status, refused) = call(
         &ctx.app,
         "POST",
@@ -3263,9 +3097,6 @@ async fn a_service_added_during_the_order_bills_its_discount_and_profile() {
     assert_eq!(refused["error"], "order_line_already_invoiced");
 }
 
-/// Owner 2026-12-10: Billing splits delivered services and prepares draft
-/// invoices on a signed order. None of that changes what the client signed:
-/// the order keeps both signatures and its Einzelauftrag stays current.
 #[tokio::test]
 async fn a_split_delivery_and_a_draft_invoice_keep_the_order_signature_and_documents() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -3274,7 +3105,6 @@ async fn a_split_delivery_and_a_draft_invoice_keep_the_order_signature_and_docum
     let ceo = bearer(ctx.admin_id, "ceo");
     let (patient_id, order_id, service_id, quote_id) =
         seed_quoted_order(&ctx.app, &ctx.pool, ctx.admin_id, &ceo).await;
-    // An Einzelauftrag generated for the terms, signed by both sides.
     let document_id = Uuid::new_v4();
     sqlx::query(
         r#"INSERT INTO documents (
@@ -3325,7 +3155,6 @@ async fn a_split_delivery_and_a_draft_invoice_keep_the_order_signature_and_docum
     };
     assert!(signature_kept(ctx.pool.clone()).await);
 
-    // 4 h delivered on two days: a split.
     let today = gmed_server::app_time::today();
     let (status, delivered) = call(
         &ctx.app,
@@ -3349,7 +3178,6 @@ async fn a_split_delivery_and_a_draft_invoice_keep_the_order_signature_and_docum
             .await
             .unwrap();
 
-    // A draft final invoice of both days.
     let (status, invoice) = call(
         &ctx.app,
         "POST",

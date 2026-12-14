@@ -13,7 +13,6 @@ import { leadRequestText } from "./lead-request-text";
 
 type ChildForm = { id: string; name: string; submitted: boolean };
 
-/** Entry from the parent's own account or dashboard. Only the request API grants access to a form. */
 export function ChildQuestionnairePanel() {
   const { user } = useAuth();
   const lang = useInterfaceLang();

@@ -223,9 +223,6 @@ fn is_valid_xml_invoice_result(result: &Value) -> bool {
     !has_currency_mismatch
 }
 
-// Invoice XML is the only exception to the shared active-document upload ban.
-// Re-validate the exact bytes server-side before storing them as a binary
-// download. Preview state supplied by the browser is never trusted here.
 pub(crate) async fn validate_xml_invoice_source(data: &[u8]) -> Result<(), Response> {
     if data.len() > 5 * 1024 * 1024 || !supported_signature("application/xml", data) {
         return Err(error(
@@ -267,8 +264,6 @@ async fn proxy_invoice(url: &str, key: &str, mime: &str, data: Vec<u8>) -> Resul
             "invoice_parser_unavailable",
         ));
     };
-    // Configuration is server-owned; the browser never receives this credential
-    // and cannot choose an OCR destination. Redirects must not forward the key.
     let client = shared_invoice_client().map_err(|_| {
         error(
             StatusCode::SERVICE_UNAVAILABLE,

@@ -265,10 +265,8 @@ describe("OrderSupplierInvoicesPanel rendering", () => {
     expect(html).toContain("Зарегистрировать внешний счёт");
     expect(html).toContain("Подтвердить счёт");
     expect(html).toContain("К выплате партнёру");
-    // Unpaid chip and "Срок оплаты: Не указано" are suppressed
     expect(html).not.toContain("Не оплачено");
     expect(html).not.toContain("Срок оплаты: Не указано");
-    // Zero-value summary tiles are suppressed
     expect(html).not.toContain("Просрочено:");
     expect(html).not.toContain("Не распределено");
   });
@@ -330,7 +328,6 @@ describe("OrderSupplierInvoicesPanel rendering", () => {
       />,
     );
 
-    // Only the unlinked invoice keeps its cancel button.
     expect(html.match(/data-testid="external-invoice-cancel"/g)).toHaveLength(1);
   });
 });

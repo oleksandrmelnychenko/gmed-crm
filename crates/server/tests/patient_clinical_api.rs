@@ -43,7 +43,6 @@ async fn json_request(
     (status, payload)
 }
 
-/// A request whose answer may be a PDF: the status and the body as lossy text.
 async fn raw_request(
     app: &axum::Router,
     method: &str,
@@ -606,8 +605,6 @@ async fn applied_import_rescan_creates_auditable_attempt_and_atomically_replaces
     .await
     .unwrap();
 
-    // Completion is fail-closed until every reviewed replacement row exists.
-    // The old active observation must remain visible after the rolled-back try.
     let (status, incomplete) = json_request(
         &app,
         "POST",
@@ -3123,7 +3120,6 @@ async fn patient_passport_round_trips_and_flags_expiry() {
     seed_patient_assignment(&pool, patient_id, ceo_id, admin_id).await;
     let ceo_bearer = auth_header_for(ceo_id, "ceo");
 
-    // Record a passport that expired in the past.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3151,7 +3147,6 @@ async fn patient_passport_round_trips_and_flags_expiry() {
     );
     assert_eq!(detail["passport_status"], "expired");
 
-    // Renew to a future date -> no longer expired; number preserved when omitted.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3179,7 +3174,6 @@ async fn patient_passport_round_trips_and_flags_expiry() {
     assert_eq!(detail["passport_expired"], false);
     assert_eq!(detail["passport_status"], "valid");
 
-    // A malformed date is rejected.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -3219,8 +3213,6 @@ async fn patient_profile_rejects_invalid_email_and_phone_like_the_lead_wizard() 
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
 
-    // The profile editor sends the contact list; the legacy fields alone are
-    // checked the same way.
     for (payload, message) in [
         (
             json!({ "contacts": [{ "contact_kind": "email", "value": "bad@x" }] }),
@@ -3261,7 +3253,6 @@ async fn patient_profile_rejects_invalid_email_and_phone_like_the_lead_wizard() 
     assert_eq!(phone.as_deref(), Some("+49 151 1234567"));
     assert_eq!(email.as_deref(), Some("anna@example.com"));
 
-    // Optional contacts may stay empty.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -3296,7 +3287,6 @@ async fn patient_passport_expiring_soon_is_a_non_blocking_compliance_warning() {
     seed_patient_assignment(&pool, patient_id, ceo_id, admin_id).await;
     let ceo_bearer = auth_header_for(ceo_id, "ceo");
 
-    // A passport expiring inside the 90-day warning window (30 days out).
     let soon = (gmed_server::app_time::today() + chrono::Duration::days(30)).to_string();
     let (status, _) = json_request(
         &app,
@@ -3308,7 +3298,6 @@ async fn patient_passport_expiring_soon_is_a_non_blocking_compliance_warning() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Patient detail flags it as expiring, not expired.
     let (status, detail) = json_request(
         &app,
         "GET",
@@ -3323,7 +3312,6 @@ async fn patient_passport_expiring_soon_is_a_non_blocking_compliance_warning() {
     assert_eq!(detail["passport_expiring"], true);
     assert!(detail["passport_days_until_expiry"].as_i64().unwrap() <= 30);
 
-    // The compliance re-check surfaces the same status without blocking orders.
     let (status, recheck) = json_request(
         &app,
         "GET",
@@ -3455,8 +3443,6 @@ async fn patient_vitals_round_trip_and_clinical_warnings_flow_through_profile() 
     assert!(items[0]["source_candidate_id"].is_null());
     assert_eq!(items[1]["measured_at"], "2026-04-13T08:15:00+00:00");
 
-    // Laboratory observations form an append-only, unit-preserving history:
-    // a repeated analyte adds a new dated point and new analytes need no schema change.
     for payload in [
         json!({
             "measured_at": "2026-04-12",
@@ -3549,8 +3535,6 @@ async fn patient_vitals_round_trip_and_clinical_warnings_flow_through_profile() 
     assert!(latest_title.contains("175 cm"), "{latest_title}");
 }
 
-/// QA F-2 2026-11-30: the profile's «Предупреждения CAVE» text reaches the
-/// clinical record as the CAVE note, not as an allergy or a CAVE table row.
 #[tokio::test]
 async fn profile_cave_warning_reaches_the_clinical_record_as_cave() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -3593,11 +3577,9 @@ async fn profile_cave_warning_reaches_the_clinical_record_as_cave() {
     .await;
     assert_eq!(status, StatusCode::OK, "{clinical}");
     assert_eq!(clinical["cave_note"], "Antikoagulation: Marcumar");
-    // Not an allergy, and not copied into the CAVE list (saved replace-all).
     assert_eq!(clinical["allergien"], json!([]));
     assert_eq!(clinical["cave"], json!([]));
 
-    // Billing reads no clinical record at all.
     let billing_id = seed_user(&pool, &format!("{tag}-billing"), "billing").await;
     let (status, _) = json_request(
         &app,
@@ -4132,7 +4114,6 @@ async fn patient_clinical_master_round_trip_with_provider_doctor() {
         .map(|(id, _)| id.to_string())
         .collect::<Vec<_>>();
 
-    // ---- Diagnoses (main with ICD + provider/doctor, plus a secondary) ----
     let (status, _) = json_request(
         &app,
         "POST",
@@ -4164,7 +4145,6 @@ async fn patient_clinical_master_round_trip_with_provider_doctor() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // ---- Medications (Medikationsplan) ----
     let (status, _) = json_request(
         &app,
         "POST",
@@ -4196,7 +4176,6 @@ async fn patient_clinical_master_round_trip_with_provider_doctor() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // ---- Examinations / Befunde ----
     let (status, _) = json_request(
         &app,
         "POST",
@@ -4220,7 +4199,6 @@ async fn patient_clinical_master_round_trip_with_provider_doctor() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // ---- GET aggregated clinical profile ----
     let (status, body) = json_request(
         &app,
         "GET",
@@ -4287,7 +4265,6 @@ async fn patient_clinical_master_round_trip_with_provider_doctor() {
     );
     assert_eq!(examinations[0]["red_flags"], "Akute Entsättigung");
 
-    // ---- Replace-all clears the diagnoses section without touching the others ----
     let (status, _) = json_request(
         &app,
         "POST",
@@ -4584,7 +4561,6 @@ async fn patient_clinical_rejects_invalid_provider_doctor_attribution() {
 
     let provider_id = seed_provider(&pool, &tag).await;
     let other_provider_id = seed_provider(&pool, &format!("{tag}-other")).await;
-    // Doctor that belongs to `other_provider_id`, not `provider_id`.
     let foreign_doctor_id = seed_provider_doctor(&pool, other_provider_id, &tag).await;
 
     let post_diagnosis = |attribution: serde_json::Value| {
@@ -4607,15 +4583,12 @@ async fn patient_clinical_rejects_invalid_provider_doctor_attribution() {
         }
     };
 
-    // Unknown provider id (well-formed UUID, no matching row) -> 422.
     let status = post_diagnosis(json!({ "provider_id": Uuid::new_v4().to_string() })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Unknown doctor id -> 422.
     let status = post_diagnosis(json!({ "doctor_id": Uuid::new_v4().to_string() })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Doctor that belongs to a different provider -> 422.
     let status = post_diagnosis(json!({
         "provider_id": provider_id.to_string(),
         "doctor_id": foreign_doctor_id.to_string(),
@@ -4623,11 +4596,9 @@ async fn patient_clinical_rejects_invalid_provider_doctor_attribution() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Malformed (non-empty, non-UUID) id -> 422 rather than a silent NULL.
     let status = post_diagnosis(json!({ "provider_id": "not-a-uuid" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Nothing was persisted by any of the rejected saves.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -4768,7 +4739,6 @@ async fn patient_clinical_narrative_upserts() {
         .map(|(id, _)| id.to_string())
         .collect::<Vec<_>>();
 
-    // Before any save the narrative is absent.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -4861,7 +4831,6 @@ async fn patient_clinical_narrative_upserts() {
         body["narrative"]["specializations"][0]["assessment_text"],
         "Zeitnahe kardiologische Abklärung."
     );
-    // The checklist answers come back as stored; a specialization without one has null.
     assert_eq!(
         body["narrative"]["specializations"][0]["checklist"]["answers"]["0"]["fields"]["field1"],
         "20"
@@ -4874,8 +4843,6 @@ async fn patient_clinical_narrative_upserts() {
             .contains_key("verlauf")
     );
 
-    // Second narrative save creates a new Anamnese version; Verlauf is a
-    // separate dated entity and is no longer accepted as an Anamnese field.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -4907,7 +4874,6 @@ async fn patient_clinical_narrative_upserts() {
             .expect("narrative object")
             .contains_key("verlauf")
     );
-    // Fields omitted from the second payload are cleared by the upsert.
     assert!(body["narrative"]["beurteilung"].is_null());
 
     let provider_id = seed_provider(&pool, &tag).await;
@@ -4976,8 +4942,6 @@ async fn patient_clinical_narrative_upserts() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    // Anamnese is now versioned: the second save keeps the old (inactive) row
-    // and adds a new active one, so two rows remain (not one upsert).
     assert_eq!(count, 2);
 
     let (status, body) = json_request(
@@ -5129,7 +5093,6 @@ async fn patient_procedures_round_trip_with_ops_code() {
     assert_eq!(procedures[0]["provider_name"], format!("Provider {tag}"));
     assert_eq!(procedures[0]["doctor_name"], format!("Doctor {tag}"));
 
-    // Replace-all clears the section.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -5164,7 +5127,6 @@ async fn procedure_keeps_the_chosen_clinic_for_a_doctor_of_its_department() {
     seed_patient_assignment(&pool, patient_id, ceo_id, admin_id).await;
     let ceo_bearer = auth_header_for(ceo_id, "ceo");
 
-    // The doctor is linked only to the clinic's department, not to the clinic.
     let clinic_id = seed_provider(&pool, &format!("{tag}-clinic")).await;
     let department_id = seed_provider(&pool, &format!("{tag}-department")).await;
     sqlx::query("UPDATE providers SET parent_provider_id = $1 WHERE id = $2")
@@ -5217,7 +5179,6 @@ async fn procedure_keeps_the_chosen_clinic_for_a_doctor_of_its_department() {
     );
     assert_eq!(procedures[0]["doctor_id"], doctor_id.to_string());
 
-    // A provider outside the doctor's branch is still refused.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -5549,7 +5510,6 @@ async fn patient_medication_pdf_exports_only_current_prescriptions() {
         }
     }
 
-    // A reader without clinical access must not download the same document.
     let concierge_id = seed_user(&pool, &format!("{tag}-concierge"), "concierge").await;
     let request = Request::builder()
         .method("GET")
@@ -5581,11 +5541,6 @@ async fn patient_medication_pdf_exports_only_current_prescriptions() {
     assert_eq!(body["message"], "medication_plan_empty");
 }
 
-/// The clinical routes are gated by `patients.medical.view` / `patients.medical.edit`
-/// plus the patient assignment: an assigned patient manager reads and writes, an
-/// unassigned patient manager and billing see 403. The interpreter never opens
-/// the clinical record or its PDFs, even with a manual assignment (owner
-/// decision 2026-09-28): its medical scope is the briefing of its appointments.
 #[tokio::test]
 async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -5630,12 +5585,10 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
         ]
     };
 
-    // Assigned patient manager: full read and write.
     for path in read_paths(patient_id) {
         let (status, _) = json_request(&app, "GET", &path, &manager_bearer, None).await;
         assert_eq!(status, StatusCode::OK, "patient_manager GET {path}");
     }
-    // The PDFs open for the manager (an empty medication plan is a 422, not a 403).
     for path in pdf_paths(patient_id) {
         let (status, _) = raw_request(&app, "GET", &path, &manager_bearer).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "patient_manager GET {path}");
@@ -5665,7 +5618,6 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
     let (status, _) = json_request(&app, "GET", "/api/v1/doctors", &manager_bearer, None).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Same patient manager, a patient they are not assigned to: 403 everywhere.
     for path in read_paths(other_patient_id) {
         let (status, _) = json_request(&app, "GET", &path, &manager_bearer, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "unassigned GET {path}");
@@ -5689,8 +5641,6 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Interpreter with a manual assignment: no clinical record, no medical PDF,
-    // no case anamnesis; the patient itself stays visible.
     for path in read_paths(patient_id)
         .into_iter()
         .chain(pdf_paths(patient_id))
@@ -5755,7 +5705,6 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Billing holds neither capability, assignment or not.
     seed_patient_assignment(&pool, patient_id, billing_id, admin_id).await;
     for path in read_paths(patient_id) {
         let (status, _) = json_request(&app, "GET", &path, &billing_bearer, None).await;
@@ -5764,7 +5713,6 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
     let (status, _) = json_request(&app, "GET", "/api/v1/doctors", &billing_bearer, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // CEO stays unaffected, including on patients nobody assigned to them.
     for path in read_paths(other_patient_id) {
         let (status, _) = json_request(&app, "GET", &path, &ceo_bearer, None).await;
         assert_eq!(status, StatusCode::OK, "ceo GET {path}");
@@ -5780,9 +5728,6 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// Owner decision 2026-10-11: the patient manager imports clinical documents
-/// for the patients assigned to it, like the rest of its medical data; an
-/// unassigned patient, the interpreter and billing stay refused.
 #[tokio::test]
 async fn patient_manager_imports_clinical_documents_only_for_assigned_patients() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -5823,7 +5768,6 @@ async fn patient_manager_imports_clinical_documents_only_for_assigned_patients()
     let own_document = document_of(own_import).await;
     let other_document = document_of(other_import).await;
 
-    // Assigned: the history, the draft and the medication import history open.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -5847,8 +5791,6 @@ async fn patient_manager_imports_clinical_documents_only_for_assigned_patients()
         let (status, body) = json_request(&app, "GET", &path, &manager, None).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
-    // Starting an import passes the access check; the seeded document has no
-    // stored file, so the request ends at the file, not at the permission.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -5859,7 +5801,6 @@ async fn patient_manager_imports_clinical_documents_only_for_assigned_patients()
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // Not assigned: every import route answers 403.
     for path in [
         format!("/api/v1/patients/{other_patient}/clinical-document-imports"),
         format!("/api/v1/patients/{other_patient}/clinical-document-imports/{other_import}"),
@@ -5889,7 +5830,6 @@ async fn patient_manager_imports_clinical_documents_only_for_assigned_patients()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Other roles stay outside the import, assigned or not.
     for (user_id, role) in [(interpreter_id, "interpreter"), (billing_id, "billing")] {
         let (status, _) = json_request(
             &app,
@@ -5903,9 +5843,6 @@ async fn patient_manager_imports_clinical_documents_only_for_assigned_patients()
     }
 }
 
-/// Owner decision 2026-10-11: the CEO assistant reads everything and writes
-/// nothing — the clinical record and its PDFs open, a clinical save does not,
-/// and the clinical import (a write workflow) stays closed.
 #[tokio::test]
 async fn ceo_assistant_reads_the_clinical_record_but_never_writes_it() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -5946,9 +5883,6 @@ async fn ceo_assistant_reads_the_clinical_record_but_never_writes_it() {
         let (status, _) = json_request(&app, "POST", &path, &assistant, Some(body)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "assistant POST {path}");
     }
-    // The import history is part of the card the assistant reads (owner
-    // decision 2026-10-11, QA 2026-10-12 E2-02); starting an import is a
-    // write and stays closed.
     for path in [
         format!("/api/v1/patients/{patient_id}/clinical-document-imports"),
         format!("/api/v1/patients/{patient_id}/medication-import-history"),

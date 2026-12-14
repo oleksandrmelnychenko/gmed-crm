@@ -52,7 +52,6 @@ export type ConciergeExpenseItem = {
   reviewed_by: ConciergeExpenseActor | null;
   submitted_at: string;
   reviewed_at: string | null;
-  /** Submission, review and storno events, with the reviewer's reason. */
   history?: ConciergeExpenseHistoryEvent[];
 };
 
@@ -63,10 +62,6 @@ export type ConciergeExpenseHistoryEvent = {
   created_at: string | null;
 };
 
-/**
- * Net and gross total of the receipts Billing posted for a service (not
- * rejected, not reversed, not waiting), in cents to stay exact.
- */
 export function postedReceiptTotals(items: Pick<ConciergeExpenseItem, "status" | "amount_net" | "amount_gross">[]) {
   let netCents = 0;
   let grossCents = 0;
@@ -80,11 +75,6 @@ export function postedReceiptTotals(items: Pick<ConciergeExpenseItem, "status" |
   return { count, netCents, grossCents };
 }
 
-/**
- * The concierge types the «actual cost» freely; it should match the posted
- * receipts (net or gross). A mismatch warns, never blocks (QA 2026-11-12 C-9).
- * An empty field does not warn.
- */
 export function actualCostMismatch(
   actualCost: number,
   totals: { count: number; netCents: number; grossCents: number },
@@ -94,11 +84,6 @@ export function actualCostMismatch(
   return actualCents !== totals.netCents && actualCents !== totals.grossCents;
 }
 
-/**
- * Whether the role may read a Concierge service's receipts — the server's
- * rule (finance roles, or the service's own concierge). Other roles that open
- * the edit form skip the call instead of drawing a 403 (QA 2026-11-13, F-B3).
- */
 export function readsServiceReceipts(
   role: string | null | undefined,
   userId: string | null | undefined,
@@ -115,11 +100,6 @@ const EXPENSE_SUBMIT_ERRORS: Record<string, Record<Lang, string>> = {
   },
 };
 
-/**
- * The refusal of a receipt submission in the dialog's language; the
- * server's English text only for refusals without a translation (release QA
- * 2026-11-13, F-B2).
- */
 export function conciergeExpenseSubmitErrorMessage(error: unknown, lang: Lang, fallback: string) {
   const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
   const translated = typeof code === "string" ? EXPENSE_SUBMIT_ERRORS[code]?.[lang] : undefined;
@@ -127,10 +107,6 @@ export function conciergeExpenseSubmitErrorMessage(error: unknown, lang: Lang, f
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/**
- * Why Billing rejected or reversed a receipt, shown to the concierge in the
- * task (QA 2026-11-12 C-7); null for other states or without a reason.
- */
 export function expenseDecisionReason(item: Pick<ConciergeExpenseItem, "status" | "history">) {
   if (item.status !== "rejected" && item.status !== "reversed") return null;
   const event = [...(item.history ?? [])].reverse().find((entry) => entry.action === item.status);
@@ -230,7 +206,6 @@ export function validateConciergeExpenseReceiptFile(
 }
 
 export function moneyStringToMinorUnits(value: string): number | null {
-  // Typed as "1.234,56", "1234,56" or "1234.56" (owner 2026-11-11, German money format).
   const normalized = normalizeMoneyInput(value) ?? "";
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
   const [whole, fraction = ""] = normalized.split(".");
@@ -288,7 +263,6 @@ export type ConciergeExpenseConsequencePreview = {
   patientReceivableGross: string;
   providerLiabilityGross: string;
   companyPaidGross: string;
-  /** The patient's share is only booked once the service is delivered. */
   patientReceivableAfterDelivery?: boolean;
 };
 
@@ -313,8 +287,6 @@ export function conciergeExpenseConsequencePreview(
       companyPaidGross: normalized,
     };
   }
-  // Not yet paid: the partner is owed the amount and the patient's share is
-  // the same amount, booked once the service is delivered.
   return {
     patientReceivableGross: normalized,
     providerLiabilityGross: normalized,

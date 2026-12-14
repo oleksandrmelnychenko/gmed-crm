@@ -2,21 +2,12 @@ import { readUserPreference, writeUserPreference } from "@/lib/secure-persist";
 
 import type { ColumnDef, DensityLevel, FilterPredicate, SortStack } from "./types";
 
-/**
- * A table's view as the signed-in user left it: hidden/shown columns, frozen
- * columns, density, sort and filters (owner 2026-12-13: «щоб зберігались»).
- * Only what differs from the table's defaults is stored, so a later change of
- * a default still reaches users who never touched that part.
- */
 export type StoredTablePreferences = {
-  /** Language the filters were set in: enum filters hold shown labels. */
   lang?: string;
   density?: DensityLevel;
   filters?: FilterPredicate[];
   frozen?: string[];
-  /** Columns the user hid that are shown by default. */
   hidden?: string[];
-  /** Columns hidden by default that the user showed. */
   shown?: string[];
   sort?: SortStack;
 };
@@ -26,11 +17,6 @@ export const TABLE_PREFERENCES_VERSION = 1;
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const DENSITIES: readonly DensityLevel[] = ["comfortable", "compact", "condensed"];
 
-/**
- * One key per table, not per record: «Документы» of every patient share one
- * view. A page's own `storageKey` wins; otherwise the route (ids folded) and
- * the table's first columns name it.
- */
 export function tablePreferenceScope(
   storageKey: string | undefined,
   columnIds: readonly string[],
@@ -102,12 +88,6 @@ export function writeTablePreferences(scope: string, preferences: StoredTablePre
 
 const EMPTY_VALUE_OPERATORS = new Set(["is_empty", "is_not_empty"]);
 
-/**
- * Whether a filter may be stored. No typed text (names, numbers people search
- * for) and no choice from a list built out of the rows themselves (patient or
- * provider names): a fixed list, dates, numbers and yes/no only. A filter on a
- * column that is not there yet stays as it was stored.
- */
 export function isPersistableFilter<T>(
   predicate: FilterPredicate,
   column: ColumnDef<T> | undefined,

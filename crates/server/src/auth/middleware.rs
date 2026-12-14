@@ -22,7 +22,6 @@ use gmed_domain::role::Role;
 
 #[derive(Debug, Clone)]
 pub struct AuthUser {
-    /// Request-local portal context, always checked against active assignments.
     pub selected_patient_id: Option<Uuid>,
     pub user_id: Uuid,
     pub role: Role,
@@ -32,7 +31,6 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
-    /// The CEO always passes by design.
     #[allow(clippy::result_large_err)]
     pub fn require_any_role(&self, allowed: &[Role]) -> Result<(), Response> {
         if self.role.has_full_access() {
@@ -48,7 +46,6 @@ impl AuthUser {
         if found { Ok(()) } else { Err(forbidden()) }
     }
 
-    /// Strict check — full-access roles do NOT auto-pass.
     #[allow(clippy::result_large_err)]
     pub fn require_exact_role(&self, allowed: &[Role]) -> Result<(), Response> {
         let mut found = false;
@@ -61,18 +58,14 @@ impl AuthUser {
         if found { Ok(()) } else { Err(forbidden()) }
     }
 
-    /// Whether the signed-in role holds `capability` (see
-    /// `gmed_domain::access::capabilities`). The CEO holds every capability.
     pub fn can(&self, capability: Capability) -> bool {
         self.role.can(capability)
     }
 
-    /// Whether the signed-in role holds at least one of `capabilities`.
     pub fn can_any(&self, capabilities: &[Capability]) -> bool {
         self.role.can_any(capabilities)
     }
 
-    /// 403 unless the role holds `capability`.
     #[allow(clippy::result_large_err)]
     pub fn require_capability(&self, capability: Capability) -> Result<(), Response> {
         if self.can(capability) {
@@ -82,7 +75,6 @@ impl AuthUser {
         }
     }
 
-    /// 403 unless the role holds at least one of `capabilities`.
     #[allow(clippy::result_large_err)]
     pub fn require_any_capability(&self, capabilities: &[Capability]) -> Result<(), Response> {
         if self.can_any(capabilities) {
@@ -117,12 +109,6 @@ fn extract_bearer_token(req: &Request) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-/// Authenticates the request and leaves an [`AuthUser`] in the extensions.
-///
-/// Authorization is decided per route through [`AuthUser::require_capability`]
-/// and the row-level policies; there is no role-wide "empty workspace" gate
-/// any more, every staff role reaches exactly the endpoints its capabilities
-/// allow.
 pub async fn require_auth(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let Some(token) = extract_bearer_token(&req) else {
         return unauthorized();
@@ -187,17 +173,10 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
             };
     }
 
-    // Forced password change (Stage 1 of the role cabinets plan): the session
-    // is valid but confined to the self-service password endpoints until the
-    // password is replaced. Checked before the workspace policy so the answer
-    // is the same for every role. Kept separate from the capability model.
     if gates.password_change_required && !is_password_change_allowed_path(req.uri().path()) {
         return password_change_required_response();
     }
 
-    // Mandatory second factor (owner decision 2026-10-11): a session of a
-    // role that must use one, without an enrolled factor, reaches only the
-    // two-factor setup (`auth::mfa_policy`).
     if gates.totp_enrolment_required
         && !super::mfa_policy::is_totp_enrolment_allowed_path(req.uri().path())
     {
@@ -213,24 +192,17 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
     next.run(req).await
 }
 
-/// What the current session may reach beyond its capabilities; read by `/me`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SessionScope {
-    /// Only the two-factor setup, identity and sign-out (`mfa_enrol` claim).
     pub totp_enrolment_required: bool,
 }
 
-/// Gates of a valid session that confine it to a few self-service endpoints.
 #[derive(Debug, Clone, Copy, Default)]
 struct SessionGates {
     password_change_required: bool,
     totp_enrolment_required: bool,
 }
 
-/// Keeps "last activity" of the session current for every request, not only
-/// for token refreshes, so "my sessions" shows when the session was really
-/// used (QA E-18). At most one write per session and minute, off the request
-/// path.
 fn touch_session_activity(state: &AppState, family_id: Uuid) {
     let db = state.db.clone();
     tokio::spawn(async move {
@@ -260,10 +232,6 @@ pub async fn auth_user_from_access_token(
     Ok(auth)
 }
 
-/// Like [`auth_user_from_access_token`], but a pending forced password change
-/// or second-factor enrolment is reported instead of rejecting the token.
-/// Only the HTTP middleware uses this; WebSocket transports keep rejecting
-/// such sessions.
 #[allow(clippy::result_large_err)]
 async fn auth_user_status_from_access_token(
     state: &AppState,
@@ -310,9 +278,6 @@ async fn auth_user_status_from_access_token(
     ))
 }
 
-/// Whether the account must replace its password before using the workspace:
-/// an administrator forced a reset, or the password is older than the expiry
-/// configured in the system settings (0 disables expiry).
 pub fn password_change_required(
     password_reset_required: bool,
     password_changed_at: Option<DateTime<Utc>>,
@@ -325,15 +290,11 @@ pub fn password_change_required(
     password_reset_required || password_expired
 }
 
-/// Endpoints non-admin users may still call while maintenance mode is active
-/// (inspecting own status or signing out).
 fn is_maintenance_allowed_path(path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     matches!(path, "/me" | "/auth/logout" | "/auth/logout-all")
 }
 
-/// Endpoints a session may still call while a password change is pending:
-/// identity, the change itself, and leaving.
 pub(crate) fn is_password_change_allowed_path(path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     matches!(
@@ -373,8 +334,6 @@ pub async fn revalidate_auth_user(state: &AppState, auth: &AuthUser) -> Result<A
     Ok(auth)
 }
 
-/// Revalidate the token against the database and report whether a password
-/// change is pending instead of treating it as an invalid session.
 #[allow(clippy::result_large_err)]
 async fn revalidate_auth_user_status(
     state: &AppState,
@@ -479,9 +438,6 @@ pub(crate) async fn authenticate_websocket(
     Ok(auth)
 }
 
-/// Enforces runtime access policies (IP allow-list and maintenance mode) on
-/// WebSocket connections, both right after auth and on periodic/event
-/// revalidation ticks.
 pub(crate) async fn websocket_policy_allows(
     state: &AppState,
     role: Role,
@@ -496,11 +452,6 @@ pub(crate) async fn websocket_policy_allows(
     !(settings.maintenance_mode && !matches!(role, Role::Ceo | Role::ItAdmin))
 }
 
-/// Shared transport decision used by the public WebSocket routes, which
-/// authenticate after the upgrade and must call this after authentication and
-/// after periodic revalidation. The event stream is open to every signed-in
-/// account (events are filtered per class below); the chat socket needs the
-/// chat workspace.
 pub(crate) fn release_workspace_allows_path(role: Role, path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     match path {
@@ -509,10 +460,6 @@ pub(crate) fn release_workspace_allows_path(role: Role, path: &str) -> bool {
     }
 }
 
-/// Coarse realtime filter: an event class is delivered only to roles holding
-/// a capability for its module, so a technical admin never receives task,
-/// patient, finance or chat events even when it is targeted directly. Unknown
-/// event classes fail closed.
 pub(crate) fn release_workspace_allows_realtime_event(role: Role, event_type: &str) -> bool {
     if role == Role::Patient {
         return true;
@@ -532,9 +479,6 @@ pub(crate) fn release_workspace_allows_realtime_event(role: Role, event_type: &s
 
 fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]> {
     use Capability as C;
-    // Clinical and medication events require explicit medical view access so
-    // non-clinical roles with PatientsView (Billing, Concierge, Interpreter)
-    // never receive live clinical PHI notifications.
     if matches!(
         event_type,
         "patient.clinical_updated" | "patient.bmp_import_confirmed"
@@ -555,8 +499,6 @@ fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]
         | "scan"
         | "report" => &[C::PatientsView],
         "lead" => &[C::LeadsView],
-        // The live header count and list chips of open portal requests: the
-        // handlers, who hold `patients.edit` (as `/portal-requests/summary`).
         "portal_request" => &[C::PatientsEdit],
         "order" | "order_intake_documents" | "order_intake_catalog" => &[C::OrdersView],
         "invoice"
@@ -714,7 +656,6 @@ mod tests {
                 .require_any_role(&[Role::PatientManager])
                 .is_err()
         );
-        // CEO auto-passes
         assert!(
             user(Role::Ceo)
                 .require_any_role(&[Role::PatientManager])
@@ -902,7 +843,6 @@ mod tests {
             "invoice.created"
         ));
 
-        // Open portal requests reach their handlers live (header count, list chips).
         for role in [Role::Ceo, Role::PatientManager] {
             assert!(
                 release_workspace_allows_realtime_event(role, "portal_request.changed"),
@@ -937,7 +877,6 @@ mod tests {
                 "{event}"
             );
         }
-        // Chat with PM, Billing and the CEO (matrix «Комунікація»).
         assert!(release_workspace_allows_realtime_event(
             Role::ItAdmin,
             "messages.new"
@@ -959,7 +898,6 @@ mod tests {
             "announcement.created"
         ));
 
-        // Clinical & medication events require PatientsMedicalView.
         assert!(release_workspace_allows_realtime_event(
             Role::PatientManager,
             "patient.medication_expiry_flagged"
@@ -981,7 +919,6 @@ mod tests {
             "case.updated"
         ));
 
-        // Privacy requests require compliance access, not generic PatientsView.
         assert!(release_workspace_allows_realtime_event(
             Role::Ceo,
             "privacy_request.created"
@@ -999,7 +936,6 @@ mod tests {
             "privacy_request.created"
         ));
 
-        // Unknown event modules fail closed.
         assert!(!release_workspace_allows_realtime_event(
             Role::PatientManager,
             "unknown_future_module.created"

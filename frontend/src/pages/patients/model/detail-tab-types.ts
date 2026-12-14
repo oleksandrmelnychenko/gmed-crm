@@ -16,7 +16,6 @@ export type OrderItem = {
   repeat_lead_id?: string | null;
   phase: string;
   status: string;
-  /** Set for the team lead's projection: no needs, amounts or signatures. */
   read_scope?: string | null;
   needs_description?: string | null;
   created_at: string;
@@ -37,17 +36,14 @@ export type AppointmentItem = {
   end_date?: string | null;
   time_start?: string | null;
   apt_type: string;
-  /** `null` on a blocked slot. */
   care_path_kind: string | null;
   status: string;
   provider_name?: string | null;
   doctor_name?: string | null;
   order_id?: string | null;
   order_number?: string | null;
-  /** The booked interpreter and their answer; `null` on a blocked slot. */
   interpreter_id?: string | null;
   interpreter_response?: string | null;
-  /** A medical appointment shown to the concierge without its details. */
   is_blocked?: boolean;
 };
 
@@ -67,22 +63,11 @@ export type RelationItem = {
   address_zip?: string | null;
   address_city?: string | null;
   address_country?: string | null;
-  /** ISO date of a separate contact; null for a linked patient or an organisation. */
   birth_date?: string | null;
-  /** ISO alpha-2 codes of a separate contact (several allowed, client decision 2026-11-02). */
   citizenships?: string[] | null;
-  /** Receives the patient's invoices unless an order names another payer. */
   is_default_payer?: boolean;
-  /**
-   * A separate contact is an organisation (box in the relation dialog); for a row without an
-   * answer the server says how it is screened (legal form in the name). False for a linked record.
-   */
   is_organisation?: boolean;
   created_at: string;
-  /**
-   * The one patient record this unlinked relation names by full name and date of birth
-   * (owner decision 2026-10-28): offered to staff to link, never linked by itself.
-   */
   link_suggestion?: { patient_id: string; patient_pid?: string | null; name: string } | null;
 };
 
@@ -97,16 +82,13 @@ export type PatientLookupItem = {
 export type DocumentItem = {
   id: string;
   document_number?: string | null;
-  /** Source document when this row is a saved translation (tree view). */
   translation_source_document_id?: string | null;
   generated_template_id?: string | null;
   order_id?: string | null;
   version_root_document_id?: string | null;
   replaces_document_id?: string | null;
   version_number?: number | null;
-  /** `false`: the order or its terms changed after this PDF was made (`document_terms_current`). */
   terms_current?: boolean | null;
-  /** Optional «Gültig bis» and its server status (owner 2026-11-15); null = not tracked. */
   valid_until?: string | null;
   validity_status?: "valid" | "expiring" | "expired" | null;
   validity_days_left?: number | null;
@@ -116,7 +98,6 @@ export type DocumentItem = {
   compliance_kind?: string | null;
   mime_type?: string | null;
   filename: string;
-  /** The unified document name the document list shows too. */
   auto_name?: string | null;
   category?: string | null;
   status?: string | null;
@@ -128,7 +109,6 @@ export type DocumentItem = {
   document_variant?: string | null;
   document_language?: string | null;
   access_category?: string | null;
-  /** Specialty subcategory under `medical` (owner 2026-12-13). */
   medical_specialty?: string | null;
   document_date?: string | null;
   source_person?: string | null;
@@ -142,10 +122,8 @@ export type DocumentItem = {
   created_at: string;
   is_latest_version?: boolean;
   signed_at?: string | null;
-  /** `not_sent` / `sent` / `signed` of a document made to be signed (fix-98); null otherwise. */
   signature_state?: DocumentSignatureState | null;
   signature_sent_at?: string | null;
-  /** The earlier versions the caller may open, newest first (fix-98). */
   previous_versions?: DocumentItem[];
 };
 
@@ -196,30 +174,23 @@ export type ContractItem = {
 };
 
 export type InvoiceItem = {
-  /** Days a release without a due date adds to the invoice date. */
   payment_term_days?: number;
   id: string;
   patient_id?: string;
   invoice_number: string;
   invoice_type: string;
   status: string;
-  /** `credited` for an issued invoice fully covered by credit notes. */
   display_status?: string;
   issued_at: string;
   released_at?: string | null;
   due_date?: string | null;
   currency?: string | null;
-  /** Total as issued, before credit notes. */
   total_gross?: string | null;
   credited_amount?: string | null;
-  /** Total after credit notes. */
   adjusted_total_gross?: string | null;
-  /** Cash received (journal), without credited advances. */
   paid_amount?: string | null;
-  /** Advance money credited into this invoice. */
   prepayment_applied_amount?: string | null;
   balance_due?: string | null;
-  /** Money beyond the corrected total (patient credit). */
   credit_balance?: string | null;
   order_number?: string | null;
   quote_number?: string | null;
@@ -336,16 +307,11 @@ export type PatientAccountStatementItem = {
   patient_receivable?: string | null;
   allocated_receivable?: string | null;
   remaining_receivable?: string | null;
-  /** Part of a supplier cost GMED bears instead of re-billing it. */
   waived_receivable?: string | null;
   provider_liability?: string | null;
-  /** Open amount net of unapplied advances and overpayments: what is left to transfer. */
   amount_due?: string | null;
-  /** What the document itself still asks for — the open amount of the invoice list. */
   invoice_balance_due?: string | null;
-  /** Paid advance not applied yet that is set against this row. */
   advance_credit?: string | null;
-  /** Overpayment on other invoices that is set against this row. */
   credit_applied?: string | null;
   quantity?: string | null;
   invoiced_quantity?: string | null;
@@ -363,7 +329,6 @@ export type PatientAccountMovement = {
     | "payment_reversal"
     | "refund"
     | "refund_reversal"
-    /** Credit moved to / from another invoice of the patient: no money moved (QA D3-05). */
     | "credit_transfer_out"
     | "credit_transfer_in"
     | "credit_transfer_out_reversal"
@@ -373,14 +338,10 @@ export type PatientAccountMovement = {
     | "external_receivable"
     | "external_allocation"
     | "external_allocation_reversal"
-    /** Part of a supplier cost GMED bears instead of re-billing it (re-billing waiver). */
     | "external_rebilling_waived"
     | "external_rebilling_waiver_reversal"
-    /** Accrued but not yet invoiced amount of an open termination settlement. */
     | "termination_uninvoiced"
-    /** Cancellation document (Stornorechnung) of a cancelled released invoice. */
     | "storno"
-    /** Invoiced in advance, never delivered: owed back by a termination settlement. */
     | "termination_to_credit";
   direction: "debit" | "credit";
   entry_date: string;
@@ -433,10 +394,8 @@ export type PatientAccountStatement = {
     cash_paid: string;
     prepayment_applied: string;
     available_prepayment: string;
-    /** Cash beyond what invoices ask for (overpayments, credit notes after payment). */
     credit_balance?: string;
     invoice_due: string;
-    /** Open invoices net of unapplied paid advances and credit balances. */
     amount_to_pay?: string;
     external_receivable: string | null;
     total_due: string | null;
@@ -488,10 +447,8 @@ export type PatientServicePackageItem = {
   remaining_quantity: string;
   overage_quantity: string;
   pending_overage_quantity?: string;
-  /** Gross of the pending overage: what an approval bills. */
   pending_overage_gross?: string;
   approved_overage_quantity?: string;
-  /** Approved and on no invoice yet: can still be taken back with a reason. */
   unbilled_approved_overage_quantity?: string;
   declined_overage_quantity?: string;
   pending_consumption_count?: number;
@@ -505,12 +462,10 @@ export type DunningEvent = {
   level: "first" | "second" | "collections";
   note?: string | null;
   due_date_snapshot?: string | null;
-  /** New payment deadline the letter set (`YYYY-MM-DD`). */
   payment_due_date?: string | null;
   balance_due: string;
   sent_at: string;
   created_at: string;
-  /** Sent by the automatic run: no author, the UI words the note (QA D2-12). */
   automatic?: boolean;
   created_by_name: string | null;
   created_by_role: string | null;

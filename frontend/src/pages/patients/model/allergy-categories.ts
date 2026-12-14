@@ -1,12 +1,3 @@
-/**
- * Medical classification for patient allergies:
- * - Medically critical categories (`medication`, `plaster`, `contrast_media`,
- *   `iodine`, `latex`) always sort first and are highlighted prominently so
- *   life-critical clinical allergies are never buried under general allergies.
- * - General allergies (`other`) and legacy uncategorized entries (`null`) stay
- *   in a calm neutral block below.
- */
-
 import type { ClinicalWarning } from "@/pages/patients/data/patient-clinical";
 
 export const CRITICAL_ALLERGY_CATEGORIES = [
@@ -178,7 +169,6 @@ const CATEGORY_RANK: Record<AllergyCategory, number> = {
   other: 5,
 };
 
-/** The documented answer «no known allergies» (client list 2026-12-10). */
 export const NO_KNOWN_ALLERGIES = "none" as const;
 
 export const NO_KNOWN_ALLERGIES_TEXT: Record<AllergyDisplayLang, string> = {
@@ -192,7 +182,6 @@ export function isNoKnownAllergies(item: { allergy_category?: string | null }): 
   return item.allergy_category?.trim().toLowerCase() === NO_KNOWN_ALLERGIES;
 }
 
-/** The allergies themselves, without a «no known allergies» entry. */
 export function withoutNoKnownAllergies<T extends { allergy_category?: string | null }>(
   items: readonly T[],
 ): T[] {
@@ -252,7 +241,6 @@ export function resolveAllergyChecklistLabel(
   return defaultAllergyLabelForCategory(category, lang);
 }
 
-/** Stably sorts allergies with medically critical categories first. */
 export function sortAllergiesCriticalFirst<T extends { allergy_category?: string | null }>(
   items: readonly T[],
 ): T[] {
@@ -267,7 +255,6 @@ export function sortAllergiesCriticalFirst<T extends { allergy_category?: string
     .map(({ item }) => item);
 }
 
-/** Splits allergies into medically critical (sorted) and other/legacy (sorted). */
 export function splitAllergiesByPriority<T extends { allergy_category?: string | null }>(
   items: readonly T[],
 ): { critical: T[]; other: T[] } {

@@ -38,7 +38,6 @@ describe("plan release controls", () => {
     expect(held).toContain('data-testid="order-plan-release-blocker"');
     expect(held).toContain('disabled=""');
 
-    // Nothing released yet, only drafts: the blocker still says why.
     const draftsOnly = renderToStaticMarkup(
       <PlanReleaseButton count={0} busy={false} lang="de" pendingDrafts={1} onRelease={() => {}} />,
     );

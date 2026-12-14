@@ -1,14 +1,3 @@
-/**
- * Identity document data entered by staff from the uploaded scan (trigger
- * flow 2026-10-07: the lead only uploads the document). One source on the
- * server (`lead_gwg_declarations` / `lead_representatives`): the GwG sheet,
- * the portal state and the conversion read it. A past "valid until" is
- * stored (it counts as trigger T12, like "Ausweis unleserlich"), but such a
- * document never identifies: confirming the GwG sheet is refused.
- *
- * The rules are the server's (`services/identity_document.rs`), so a field
- * error shows at the field before the save and the same 422 never comes back.
- */
 import { ApiRequestError } from "@/lib/api";
 import { appDateKeyOf, formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { COUNTRY_CODES, countryCodeFromStoredValue } from "@/components/ui/country-select";
@@ -19,7 +8,6 @@ import type { LeadStaffIdDataMarks } from "./lead-risk-intake";
 
 export const ID_DOCUMENT_TYPES = ["passport", "id_card", "residence_permit"] as const;
 
-/** The stored values the form starts from (the portal state's identification or a representative). */
 export type IdentityDocumentSource = {
   id_document_type: string | null;
   id_document_number: string | null;
@@ -41,10 +29,8 @@ export type IdentityDocumentDraft = {
 
 export type IdentityDocumentField = "type" | "number" | "authority" | "country" | "issuedOn" | "validUntil";
 
-/** What a complete document needs (the server's `REQUIRED_FIELDS`, in form order). */
 export const ID_DOCUMENT_REQUIRED: readonly IdentityDocumentField[] = ["type", "number", "authority", "country", "validUntil"];
 
-/** The server's key of a form field and back. */
 const SERVER_FIELD: Record<IdentityDocumentField, keyof IdentityDocumentDataInput> = {
   type: "id_document_type",
   number: "id_document_number",
@@ -64,13 +50,6 @@ export const ID_NUMBER_MAX_CHARS = 30;
 
 const dateKey = (value: string | null | undefined) => appDateKeyOf(value);
 
-/**
- * The form values of a stored document; `fallbackValidUntil` is the wizard's
- * old "passport valid until", read only while staff never entered document
- * data in the new place (`id_data_entered_at` unset; it is never written
- * again). A date staff cleared and stored stays empty (DEV 2026-10-24: the
- * old date came back after the save). A stored country name becomes its code.
- */
 export function identityDocumentDraft(
   source: IdentityDocumentSource | null | undefined,
   fallbackValidUntil = "",
@@ -87,14 +66,12 @@ export function identityDocumentDraft(
   };
 }
 
-/** A document number as stored: spaces collapsed, upper case. */
 export function normalizeDocumentNumber(value: string): string {
   return value.trim().split(/\s+/).filter(Boolean).join(" ").toUpperCase();
 }
 
 const orNull = (value: string) => (value.trim() ? value.trim().split(/\s+/).join(" ") : null);
 
-/** The PUT body: empty fields are null, the number normalised. */
 export function identityDocumentInput(draft: IdentityDocumentDraft): IdentityDocumentDataInput {
   return {
     id_document_type: orNull(draft.type),
@@ -111,17 +88,14 @@ export function identityDocumentDraftChanged(current: IdentityDocumentDraft, sav
   return JSON.stringify(identityDocumentInput(current)) !== JSON.stringify(identityDocumentInput(saved));
 }
 
-/** Whether the document has expired on `today` (Berlin date key); the last day still counts. */
 export function identityDocumentExpired(draft: IdentityDocumentDraft, today: string): boolean {
   return Boolean(draft.validUntil) && draft.validUntil < today;
 }
 
-/** An issue date on or after the expiry date is a typing error. */
 export function identityDocumentDatesInvalid(draft: IdentityDocumentDraft): boolean {
   return Boolean(draft.issuedOn && draft.validUntil) && draft.issuedOn >= draft.validUntil;
 }
 
-/** Codes of a field that breaks a rule (the server's 422 codes). */
 export type IdentityDocumentErrorCode =
   | "id_document_number_invalid"
   | "id_document_number_too_short"
@@ -135,7 +109,6 @@ export type IdentityDocumentErrorCode =
 
 export type IdentityDocumentErrors = Partial<Record<IdentityDocumentField, IdentityDocumentErrorCode>>;
 
-/** The rules of each filled field, the same as the server's; empty fields are no error. */
 export function identityDocumentFieldErrors(
   draft: IdentityDocumentDraft,
   { today, birthDate }: { today: string; birthDate?: string | null },
@@ -159,20 +132,12 @@ export function identityDocumentFieldErrors(
   return errors;
 }
 
-/**
- * What a save may send: the typed values, except a field that breaks a rule,
- * which keeps its stored value (it stays typed in the form with its error).
- * One wrong field never holds back the others (DEV 2026-10-22: the number,
- * the authority and the country never reached the server). `null` when even
- * the stored values do not fit together with the typed ones.
- */
 export function identityDocumentSavableDraft(
   draft: IdentityDocumentDraft,
   stored: IdentityDocumentDraft,
   rules: { today: string; birthDate?: string | null },
 ): IdentityDocumentDraft | null {
   let candidate = draft;
-  // A replaced date can make the other date wrong: a few rounds settle it.
   for (let round = 0; round < 3; round += 1) {
     const fields = Object.keys(identityDocumentFieldErrors(candidate, rules)) as IdentityDocumentField[];
     if (fields.length === 0) return candidate;
@@ -183,7 +148,6 @@ export function identityDocumentSavableDraft(
   return Object.keys(identityDocumentFieldErrors(candidate, rules)).length === 0 ? candidate : null;
 }
 
-/** The required fields still empty, in form order. */
 export function identityDocumentMissing(draft: IdentityDocumentDraft): IdentityDocumentField[] {
   return ID_DOCUMENT_REQUIRED.filter((field) => !draft[field].trim());
 }
@@ -205,7 +169,6 @@ export function identityFieldLabel(field: IdentityDocumentField, tx: Tx): string
   }
 }
 
-/** The sentence under a field that breaks a rule. */
 export function identityFieldErrorText(code: string, tx: Tx): string {
   switch (code) {
     case "id_document_number_invalid":
@@ -231,7 +194,6 @@ export function identityFieldErrorText(code: string, tx: Tx): string {
   }
 }
 
-/** A 422 of the save as a field error (`field` and `code` of the server), else `null`. */
 export function identityDocumentServerError(error: unknown): { field: IdentityDocumentField | null; code: string } | null {
   if (!(error instanceof ApiRequestError) || error.status !== 422) return null;
   const body = error.body as { field?: unknown; code?: unknown; error?: unknown } | null | undefined;
@@ -239,7 +201,6 @@ export function identityDocumentServerError(error: unknown): { field: IdentityDo
   return { field: identityDocumentFieldOf(body?.field), code };
 }
 
-/** Where the person's document stands: one status per card, and the next step. */
 export type IdentityDocumentStatus =
   | { kind: "no_scan" }
   | { kind: "unreadable" }
@@ -261,7 +222,6 @@ export function identityDocumentStatus(
   return { kind: "complete", validUntil: draft.validUntil };
 }
 
-/** "Данные не заполнены: номер, кем выдан", "Документ действителен до 31.01.2031", … */
 export function identityDocumentStatusText(status: IdentityDocumentStatus, tx: Tx): string {
   switch (status.kind) {
     case "no_scan":
@@ -279,13 +239,6 @@ export function identityDocumentStatusText(status: IdentityDocumentStatus, tx: T
   }
 }
 
-/**
- * Which source is newer: `true` when `candidate` is older than `known` (a
- * late reload). A source without an entry time after a known one is no late
- * reload but a reset («Убрать данные GwG» cleared the document): it is taken
- * (DEV 2026-10-24: the form kept the old data and the next keystroke stored
- * the whole document again).
- */
 export function identityDocumentSourceIsStale(candidate: string | null | undefined, known: string | null | undefined): boolean {
   if (!known || !candidate) return false;
   const candidateTime = Date.parse(candidate);
@@ -293,12 +246,10 @@ export function identityDocumentSourceIsStale(candidate: string | null | undefin
   return Number.isFinite(candidateTime) && Number.isFinite(knownTime) && candidateTime < knownTime;
 }
 
-/** The server cleared the document (no entry time) after one was known here: the form starts over. */
 export function identityDocumentSourceIsReset(candidate: string | null | undefined, known: string | null | undefined): boolean {
   return Boolean(known) && !candidate;
 }
 
-/** "Внесено сотрудником: Ben Muster · 07.10.2026 12:00"; "" while staff entered nothing. */
 export function identityDocumentEnteredLine(marks: LeadStaffIdDataMarks | null | undefined, tx: Tx): string {
   if (!marks?.id_data_entered_by_name && !marks?.id_data_entered_at) return "";
   const parts = [marks.id_data_entered_by_name, formatAppDateTime(marks.id_data_entered_at ?? null)].filter(Boolean);

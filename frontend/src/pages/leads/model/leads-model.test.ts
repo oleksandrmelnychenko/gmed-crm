@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { t as translateCatalog } from "@/lib/i18n";
@@ -32,7 +32,6 @@ import {
 import { LEAD_SOURCE_SELECT_OPTIONS, guardianOwnLoginError, leadSourceLabel } from "./leads-model";
 import { ApiRequestError } from "@/lib/api";
 
-// Mirrors the readiness payload built in crates/server/src/routes/leads.rs.
 const SERVER_READINESS_CHECK_KEYS = [
   "lead_qualified",
   "compliance_completed",
@@ -61,7 +60,6 @@ const SERVER_READINESS_CHECK_KEYS = [
   "cost_estimate_document_generated",
   "debt_clear",
   "prepayment_ready",
-  // QA 2026-11-10: a confirmed sanctions match (E F-5), a parent who waits for «Принято к сведению» (C-F4).
   "sanctions_clear",
   "uncounted_parents_acknowledged",
 ];
@@ -130,9 +128,18 @@ describe("lead readiness labels", () => {
   });
 
   it("uses the server's exact words for the reasons added on 2026-11-10", () => {
-    const leads = readFileSync(new URL("../../../../../crates/server/src/routes/leads.rs", import.meta.url), "utf8");
+    const routesDir = new URL("../../../../../crates/server/src/routes/", import.meta.url);
+    const parts = [readFileSync(new URL("leads.rs", routesDir), "utf8")];
+    const leadsDir = new URL("leads/", routesDir);
+    if (existsSync(leadsDir)) {
+      for (const file of readdirSync(leadsDir)
+        .filter((entry) => entry.endsWith(".rs") && entry !== "tests.rs")
+        .sort()) {
+        parts.push(readFileSync(new URL(file, leadsDir), "utf8"));
+      }
+    }
+    const leads = parts.join("\n");
     for (const reason of [SANCTIONS_CONFIRMED_REASON, UNCOUNTED_PARENT_UNACKNOWLEDGED_REASON]) {
-      // rustfmt may break the constant over two lines: compare without the layout.
       expect(leads.replace(/\s+/g, " "), reason).toContain(`"${reason}"`);
     }
     expect(leadReadinessReasonLabel(SANCTIONS_CONFIRMED_REASON, translateCatalog("ru"))).toContain("санкционным списком");
@@ -148,7 +155,6 @@ describe("lead readiness labels", () => {
   });
 });
 
-// Every transition_kind crates/server/src/routes/leads.rs writes to the lead history.
 const SERVER_LEAD_TRANSITION_KINDS = [
   "created",
   "status_change",
@@ -189,7 +195,6 @@ describe("lead release permissions", () => {
     });
   });
 
-  // Owner 2026-10-11: the CEO Assistant reads everything and changes nothing (QA 2026-11-10, E F-2).
   it("lets the CEO assistant open the lead card without any mutation right", () => {
     expect(leadPermissions("ceo_assistant")).toEqual({
       canViewPage: true,
@@ -198,7 +203,6 @@ describe("lead release permissions", () => {
       canCreate: false,
       canConvert: false,
     });
-    // Without the right to see leads at all the card stays closed.
     expect(leadPermissions({ role: "ceo_assistant", capabilities: [] }).canOpen).toBe(false);
   });
 
@@ -291,16 +295,13 @@ describe("lead questionnaire services", () => {
 
 describe("lead received timestamp", () => {
   it("formats both the date and minute-level time", () => {
-    // 09:45 in Berlin (CEST, UTC+2).
     expect(formatDateTime("2026-04-02T07:45:00Z", "de-DE", "-")).toBe(
       "02.04.2026 09:45",
     );
   });
 
   it("shows Berlin time whatever the browser zone", () => {
-    // 23:30 in Berlin, already 28 Sep in Kyiv.
     expect(formatDateTime("2026-09-27T21:30:00Z", "de-DE", "-")).toBe("27.09.2026 23:30");
-    // 00:30 in Berlin, still 27 Sep in UTC.
     expect(formatDateTime("2026-09-27T22:30:00Z", "de-DE", "-")).toBe("28.09.2026 00:30");
     expect(formatDate("2026-09-27T22:30:00Z", "de-DE", "-")).toBe(formatDate("2026-09-28", "de-DE", "-"));
   });
@@ -357,7 +358,6 @@ describe("lead errors", () => {
   });
 
   it("names the real reason when a converted lead rejects intake work", () => {
-    // The backend answers 409, whose generic text ("data changed, reload") would mislead.
     const conflict = Object.assign(new Error("Converted lead must use its patient context"), { status: 409 });
     expect(leadErrorMessage(conflict, ru)).toContain("Лид уже конвертирован в пациента");
     expect(leadErrorMessage(conflict, de)).toContain("bereits in einen Patienten umgewandelt");
@@ -390,7 +390,6 @@ describe("lead errors", () => {
     expect(leadErrorMessage(new Error("Case intake is incomplete"), de)).toBe(
       "Anliegen und Anamnese vollständig ausfüllen",
     );
-    // A parent's access on a converted lead is managed on the patient record (H6).
     expect(leadErrorMessage(new Error("The lead is converted; manage the access on the patient record"), de))
       .toContain("Patientenakte");
     expect(leadErrorMessage(new Error("Invalid legal_sex"), ru)).toBe(
@@ -488,10 +487,8 @@ it("«Создать пациента» runs when only the qualification blocks:
   expect(leadConversionRunnable({ conversion_ready: true, blocking_reasons: [] }, "qualified")).toBe(true);
   expect(leadConversionRunnable(blocked(LEAD_QUALIFICATION_REASON), "in_progress")).toBe(true);
   expect(leadConversionRunnable(blocked(LEAD_QUALIFICATION_REASON), "new")).toBe(true);
-  // Any other blocker keeps it disabled.
   expect(leadConversionRunnable(blocked(LEAD_QUALIFICATION_REASON, "Patient form is not signed"), "in_progress")).toBe(false);
   expect(leadConversionRunnable(blocked("Patient form is not signed"), "qualified")).toBe(false);
-  // A lead out of work is not qualified by the conversion.
   expect(leadConversionRunnable(blocked(LEAD_QUALIFICATION_REASON), "not_qualified")).toBe(false);
   expect(leadConversionRunnable(blocked(), "in_progress")).toBe(false);
   expect(leadConversionRunnable(null, "in_progress")).toBe(false);
@@ -502,7 +499,6 @@ it("the «what is left» list leaves out the qualification the conversion does i
   expect(leadOpenBlockingReasons(readiness(LEAD_QUALIFICATION_REASON), "in_progress")).toEqual([]);
   expect(leadOpenBlockingReasons(readiness(LEAD_QUALIFICATION_REASON, "Patient form is not signed"), "new"))
     .toEqual(["Patient form is not signed"]);
-  // A lead out of work is not qualified by the conversion: the blocker stays.
   expect(leadOpenBlockingReasons(readiness(LEAD_QUALIFICATION_REASON), "not_qualified")).toEqual([LEAD_QUALIFICATION_REASON]);
   expect(leadOpenBlockingReasons(null, "new")).toEqual([]);
 });
@@ -523,17 +519,13 @@ describe("QA 2026-10-25 lead texts", () => {
     expect(guardianOwnLoginError(plain)).toEqual({ href: null, target: null });
     const conflict = (body: Record<string, unknown>) =>
       new ApiRequestError("x", { status: 409, code: "use_patient_access", body: { error: "use_patient_access", ...body } });
-    // The own request first, opened in the wizard …
     expect(guardianOwnLoginError(conflict({ own_lead_id: "lead-7", patient_id: "patient-3" })))
       .toEqual({ href: "/leads?lead=lead-7&view=wizard", target: "lead" });
-    // … else the patient record …
     expect(guardianOwnLoginError(conflict({ own_lead_id: null, patient_id: "patient-3" })))
       .toEqual({ href: "/patients/patient-3", target: "patient" });
-    // … else only the message.
     expect(guardianOwnLoginError(conflict({ own_lead_id: null, patient_id: null }))).toEqual({ href: null, target: null });
     expect(leadErrorMessage(conflict({ own_lead_id: "lead-7" }), tx)).toBe("У этого человека своя заявка — выдайте пароль в его заявке.");
     expect(guardianOwnLoginError(new ApiRequestError("x", { status: 409, code: "other", body: {} }))).toBeNull();
-    // As the server sends it: `error: "Conflict"`, the code beside it.
     const real = new ApiRequestError("x", { status: 409, code: "Conflict", body: { error: "Conflict", code: "use_patient_access", own_lead_id: null, patient_id: "patient-9" } });
     expect(guardianOwnLoginError(real)).toEqual({ href: "/patients/patient-9", target: "patient" });
   });
@@ -576,7 +568,6 @@ describe("leadPassportNameError (QA T9-13, T6-19)", () => {
   it("takes passport spellings and leaves an empty or unchanged stored name alone", () => {
     expect(leadPassportNameError("Zoë Müller-Łukasz O'Neil", "", tx)).toBeNull();
     expect(leadPassportNameError("  ", "", tx)).toBeNull();
-    // A name stored before the rule still saves with the rest of the step.
     expect(leadPassportNameError(" T9  Adam ", "T9 Adam", tx)).toBeNull();
   });
 });

@@ -1,5 +1,3 @@
-//! Completeness of an initial lead's signing packet, independently of which
-//! PDFs still need a signature. Existing signatures never disappear from it.
 use super::*;
 use serde::Serialize;
 
@@ -21,9 +19,6 @@ pub(super) struct Item {
     pub pending_elsewhere: bool,
 }
 
-/// The expected documents; the patient form only where
-/// [`crate::lead_self_disclosure::required`] (owner decision 2026-10-23). The
-/// consent slot is always the last one.
 fn slots(minor: bool, self_disclosure_required: bool) -> Vec<&'static [&'static str]> {
     let mut slots = vec![
         &["framework_contract"][..],
@@ -56,8 +51,6 @@ pub(super) async fn manifest(
     let Some(lead_id) = source.get::<Option<Uuid>, _>("lead_id") else {
         return Ok(None);
     };
-    // A repeat order is exempt only with a signed, currently effective
-    // framework contract. Merely having a previous patient is insufficient.
     let initial: bool = sqlx::query_scalar(
         "SELECT converted_patient_id IS NULL AND NOT EXISTS(
            SELECT 1 FROM framework_contracts f WHERE f.patient_id=l.repeat_patient_id
@@ -85,16 +78,12 @@ pub(super) async fn manifest(
             .await
             .map_err(db_error)?
             .unwrap_or_default();
-        // The same rule as the generation: while no custody is stated either
-        // form counts, never a demand for the single form.
         let consent =
             package::consent_forms_for_custody(loaded.representation.answers.custody.as_deref());
         if let Some(slot) = slots.last_mut() {
             *slot = consent;
         }
     }
-    // Keep the current version even if it is archived, inaccessible or lacks
-    // a PDF. Falling back to an older signed version would hide the problem.
     let docs = sqlx::query(
         "SELECT id,generated_template_id,order_id FROM documents d
         WHERE lead_id=$1 AND patient_id IS NULL
@@ -157,8 +146,6 @@ pub(super) async fn manifest(
                             WHERE m.request_id=r.id AND m.document_id=$1)))")
                         .bind(id).fetch_one(&state.db).await.map_err(db_error)?;
                     let signed = row.get::<Option<DateTime<Utc>>, _>("signed_at").is_some();
-                    // Existing consent evidence must still match the person's
-                    // current recorded choices. Never manufacture those choices.
                     let changed = crate::consent_choices::changed_since_generation(
                         &state.db,
                         template_of(&row).as_deref(),
@@ -175,8 +162,6 @@ pub(super) async fn manifest(
                             })
                             .or(changed)
                             .or_else(|| {
-                                // A valid paper scan may be JPG/PNG. It satisfies
-                                // the legal slot but cannot be re-sent as a PDF.
                                 row.get::<Option<String>, _>("storage_key")
                                     .is_none()
                                     .then_some("document_unavailable")
@@ -255,7 +240,6 @@ mod tests {
             );
         }
         assert_eq!(slots(false, repeat).len(), 5);
-        // The consents stay the last slot, where a minor's custody variant goes.
         assert_eq!(
             slots(true, repeat).last().copied(),
             Some(&["consent_data_release_child", "consent_data_release_single"][..])

@@ -1,24 +1,3 @@
-//! Optional validity date of a document, «Действует до» / «Gültig bis»
-//! (owner decision 2026-11-15).
-//!
-//! `documents.valid_until` is never required: a document without it is not
-//! tracked at all — no status, no warning, no notice. With a date the status
-//! follows the German calendar day ([`crate::app_time::today`]):
-//!
-//! - `valid`: more than [`EXPIRING_DAYS`] days left,
-//! - `expiring`: [`EXPIRING_DAYS`] days or fewer left (0 = the last day),
-//! - `expired`: the date has passed.
-//!
-//! It is independent of «Устарел» (`document_terms_current`); a document can
-//! be both. Identity documents and cost estimates get the date the records
-//! already know when they are stored (trigger `documents_prefill_valid_until`,
-//! migration 20261115120006).
-//!
-//! Once a day ([`spawn_scheduler`], hourly ticks, idempotent) the patient's
-//! managers get an in-app notice [`EXPIRING_DAYS`] days before and on the last
-//! day — once per document, stage and date (`document_validity_notices`), so a
-//! changed date is told again and a repeated run sends nothing.
-
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -27,19 +6,14 @@ use uuid::Uuid;
 use crate::audit;
 use crate::state::AppState;
 
-/// Days before the date from which a document counts as expiring.
 pub const EXPIRING_DAYS: i64 = 30;
-/// `user_notifications.kind` of the notice.
 pub const NOTIFICATION_KIND: &str = "document_validity";
-/// Audit action of a notice the job sent.
 pub const NOTIFIED_ACTION: &str = "notify_document_validity";
 
-/// Status codes the API returns (`validity_status`).
 pub const STATUS_VALID: &str = "valid";
 pub const STATUS_EXPIRING: &str = "expiring";
 pub const STATUS_EXPIRED: &str = "expired";
 
-/// Status code and days left (negative once passed); `None` without a date.
 pub fn validity(valid_until: Option<NaiveDate>, today: NaiveDate) -> Option<(&'static str, i64)> {
     let valid_until = valid_until?;
     let days_left = (valid_until - today).num_days();
@@ -53,8 +27,6 @@ pub fn validity(valid_until: Option<NaiveDate>, today: NaiveDate) -> Option<(&'s
     Some((status, days_left))
 }
 
-/// `validity_status` and `validity_days_left` of a document for the API:
-/// both `null` without a date.
 pub fn validity_fields(valid_until: Option<NaiveDate>) -> (Value, Value) {
     match validity(valid_until, crate::app_time::today()) {
         Some((status, days)) => (json!(status), json!(days)),
@@ -62,8 +34,6 @@ pub fn validity_fields(valid_until: Option<NaiveDate>) -> (Value, Value) {
     }
 }
 
-/// The filter of the document lists: `expired`, `expiring` or `attention`
-/// (both). `Err` for an unknown value, `Ok(None)` for none.
 #[allow(clippy::result_unit_err)]
 pub fn parse_filter(value: Option<&str>) -> Result<Option<&'static str>, ()> {
     match value.map(str::trim).filter(|value| !value.is_empty()) {
@@ -75,8 +45,6 @@ pub fn parse_filter(value: Option<&str>) -> Result<Option<&'static str>, ()> {
     }
 }
 
-/// The notice stage due for a date on `today`: `expired` from the last day
-/// on, `expiring` within the window before it.
 pub fn due_stage(valid_until: NaiveDate, today: NaiveDate) -> Option<&'static str> {
     let days_left = (valid_until - today).num_days();
     if days_left <= 0 {
@@ -88,19 +56,12 @@ pub fn due_stage(valid_until: NaiveDate, today: NaiveDate) -> Option<&'static st
     }
 }
 
-/// What one run did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ValidityNoticeReport {
     pub documents: usize,
     pub notifications: usize,
 }
 
-/// Staff told about a document of a patient: the patient managers assigned
-/// to the patient, else every patient manager, else the CEO (the recipients
-/// of the other patient notices, [`crate::services::coming_of_age`]). Tried
-/// tier by tier; a recipient whose explicit rules deny the patient or the
-/// document is not a candidate, so the next tier is told instead
-/// (security review 2026-12-11, F-067).
 const RECIPIENT_TIERS_SQL: [&str; 3] = [
     r#"SELECT u.id FROM patient_assignments pa
        JOIN users u ON u.id = pa.user_id
@@ -140,10 +101,6 @@ async fn resolve_recipients(
     Ok(Vec::new())
 }
 
-/// Documents of patients whose date is within the window or passed and
-/// that were not told at the stage due. Only the newest version of an active
-/// document with its file; not for anonymised or restricted records. A signed
-/// Kostenvoranschlag is an accepted offer and never expires (QA 2026-12-08 T1-12).
 const CANDIDATES_SQL: &str = r#"
     SELECT d.id
     FROM documents d
@@ -164,7 +121,6 @@ const CANDIDATES_SQL: &str = r#"
       )
     ORDER BY d.valid_until, d.id"#;
 
-/// Runs the notices for the German calendar day `today`.
 pub async fn run_on(
     state: &AppState,
     today: NaiveDate,
@@ -192,17 +148,12 @@ pub async fn run_on(
                 }
             }
             Ok(_) => {}
-            // One document's failure never blocks the others; the next run
-            // picks it up again.
             Err(error) => tracing::warn!(%error, %document_id, "document validity notice"),
         }
     }
     Ok(report)
 }
 
-/// One document, in its own transaction: re-checks under the lock, stores
-/// the notices with the marker row and the audit event. Returns
-/// `(recipient, notification id)` for the realtime events after the commit.
 async fn notify_document(
     state: &AppState,
     document_id: Uuid,
@@ -237,7 +188,6 @@ async fn notify_document(
         tx.rollback().await?;
         return Ok(Vec::new());
     };
-    // The marker first: a second instance or a repeated run stops here.
     let marked = sqlx::query(
         r#"INSERT INTO document_validity_notices (document_id, stage, valid_until)
            VALUES ($1, $2, $3)
@@ -328,9 +278,6 @@ async fn notify_document(
     Ok(notices)
 }
 
-/// Hourly ticks, the first five minutes after boot; the run is idempotent,
-/// so a restart or a failed run is caught up on the next tick (a daily
-/// interval restarted with every deploy, see `spawn_lead_purger`).
 pub fn spawn_scheduler(state: AppState) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(300)).await;

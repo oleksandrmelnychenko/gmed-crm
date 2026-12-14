@@ -51,8 +51,6 @@ describe("roleDashboardDefinition", () => {
     "shows pending interpreter reports on the %s dashboard",
     (role) => {
       const keys = roleDashboardDefinition(role, "ru").metrics.map((metric) => metric.key);
-      // The approval rate compares approved with submitted hours, so a pending
-      // report can no longer read as "100 % approved".
       expect(keys).toContain("pending_reports");
       expect(keys).toContain("hours_approval_rate_pct");
       expect(keys).not.toContain("utilization_rate_pct");

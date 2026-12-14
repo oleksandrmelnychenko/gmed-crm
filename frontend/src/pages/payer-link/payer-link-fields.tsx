@@ -5,17 +5,13 @@ import { CountrySelect } from "@/components/ui/country-select";
 import { Input } from "@/components/ui/input";
 import { inputClass, selectClass, textareaClass } from "@/components/record-workspace/primitives/design-tokens";
 import { cn } from "@/lib/utils";
-import { asLeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
+import { asLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 
 import type { PayerDocument, PayerType } from "./payer-link-api";
 import type { FundsSource, OwnerField, PayerDraft, PayerField, PayerTextField } from "./payer-link-model";
 import { LabeledField } from "./payer-link-parts";
 import { fieldLabel, type PayerLinkText } from "./payer-link-text";
 
-// The fields the steps of the payer page are built from: each reads one key
-// of the draft, shows its label and the server's objection.
-
-/** The draft with what the server refused, as the steps use it. */
 export type AnswersForm = {
   draft: PayerDraft;
   set: <Field extends keyof PayerDraft>(field: Field, value: PayerDraft[Field]) => void;
@@ -23,38 +19,28 @@ export type AnswersForm = {
   errorFor: (field: PayerField) => string | undefined;
 };
 
-/** What every step needs. */
 export type StepContext = {
   form: AnswersForm;
   text: PayerLinkText;
   lang: string;
   payerType: PayerType;
   required: (field: PayerField) => boolean;
-  /** The sources of funds offered, in form order (the server's list for the payer type). */
   fundsSources: readonly FundsSource[];
-  /**
-   * The server knows block E of an organisation (legal form, VAT id, why it
-   * pays; trigger flow 2026-10-07): it sends the keys. Absent on an older server.
-   */
   organisationExtras?: boolean;
-  /** The identity document's data are asked (staff's paper form); the payer's own link asks for the copy only. */
   documentData?: boolean;
 };
 
-/** Uploads of one kind, as the form runs them. */
 export type UploadControl = {
   documents: readonly PayerDocument[];
   busy: boolean;
   errors: readonly string[];
   upload: (files: File[]) => void;
   remove: (documentId: string) => void;
-  /** Reads the machine readable zone of an uploaded identity copy (the server's raw answer); identity copies only. */
   recognize?: (documentId: string) => Promise<unknown>;
 };
 
 export const fieldId = (field: string) => `payer-link-${field}`;
 
-/** The id of a field of the beneficial owner at `index` (owners have no id of their own). */
 export const ownerFieldId = (index: number, field: OwnerField) => `payer-link-owner-${index}-${field}`;
 
 export function controlProps(form: AnswersForm, field: PayerField) {
@@ -66,7 +52,6 @@ export function controlProps(form: AnswersForm, field: PayerField) {
   };
 }
 
-/** A field with its label and the server's objection. */
 export function Field({
   context,
   field,
@@ -130,7 +115,6 @@ export function TextArea({ context, field, describedBy }: { context: StepContext
     <textarea
       {...props}
       aria-describedby={[describedBy, props["aria-describedby"]].filter(Boolean).join(" ") || undefined}
-      // 16 px on touch devices and small/medium viewports: smaller text triggers iOS auto-zoom.
       className={cn(textareaClass, "text-base lg:text-sm pointer-coarse:text-base")}
       rows={3}
       maxLength={2000}

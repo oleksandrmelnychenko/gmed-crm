@@ -279,8 +279,6 @@ async fn provider_people_returns_doctors_staff_counts_and_patient_filter() {
     .execute(&pool)
     .await
     .unwrap();
-    // A patient manager sees the linked patients of their own patients only,
-    // the same scope as the provider detail page.
     for linked_patient_id in [patient_id, diagnosis_patient_id] {
         sqlx::query(
             r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
@@ -294,8 +292,6 @@ async fn provider_people_returns_doctors_staff_counts_and_patient_filter() {
         .unwrap();
     }
 
-    // Another patient manager without these patients gets neither the
-    // patients nor the aggregate counts (QA 2026-11-12 system-D F6).
     let other_pm_id = seed_user(&pool, &format!("{tag}-other"), "patient_manager").await;
     let (status, other_body) = json_request(
         &app,
@@ -1311,7 +1307,6 @@ async fn provider_people_rejects_patient_role() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"], "subscription_required");
 
-    // An active package unlocks patient services, never the staff directory.
     support::seed_subscribed_patient_for_user(&pool, patient_user_id, admin_id).await;
     let (status, body) = json_request(&app, "GET", "/api/v1/provider-people", &bearer, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

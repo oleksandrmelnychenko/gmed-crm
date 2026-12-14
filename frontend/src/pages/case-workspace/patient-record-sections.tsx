@@ -53,7 +53,6 @@ type RecordScope = "episode" | "all";
 
 type EpisodeEntry = { id?: string | null; case_id?: string | null };
 
-/** New (id-less) entries created inside a case get attributed to that episode. */
 function stampEpisode<T extends EpisodeEntry>(items: T[], caseUuid: string): T[] {
   return items.map((item) =>
     item.id ? item : { ...item, case_id: item.case_id ?? caseUuid },
@@ -64,10 +63,6 @@ function inEpisode(item: EpisodeEntry, caseUuid: string): boolean {
   return item.case_id === caseUuid;
 }
 
-/**
- * Scope-filtered replace-all: the visible (episode) subset is edited, entries
- * outside the episode are carried through the save untouched.
- */
 function mergeScoped<T extends EpisodeEntry>(
   full: readonly T[],
   nextScoped: T[],
@@ -104,8 +99,7 @@ function usePatientRecord(patientId: string | null) {
 
   useEffect(() => {
     if (!patientId) return;
-    const controller = new AbortController();
-    const { signal } = controller;
+    let active = true;
     setState((current) => ({ ...current, loading: current.profile == null, error: "" }));
     Promise.all([
       fetchPatientClinical(patientId),
@@ -113,7 +107,7 @@ function usePatientRecord(patientId: string | null) {
       fetchAllDoctors().catch(() => [] as AllDoctorOption[]),
     ])
       .then(([profile, providers, allDoctors]) => {
-        if (signal.aborted) return;
+        if (!active) return;
         setState((current) => ({
           ...current,
           profile,
@@ -123,14 +117,16 @@ function usePatientRecord(patientId: string | null) {
         }));
       })
       .catch((err: unknown) => {
-        if (signal.aborted) return;
+        if (!active) return;
         setState((current) => ({
           ...current,
           error: err instanceof Error ? err.message : String(err),
           loading: false,
         }));
       });
-    return () => controller.abort();
+    return () => {
+      active = false;
+    };
   }, [patientId, version]);
 
   async function runSave(action: () => Promise<unknown>): Promise<boolean> {
@@ -462,11 +458,6 @@ type ScopedListSectionProps<T extends EpisodeEntry> = {
   }) => ReactNode;
 };
 
-/**
- * Patient-record list projected into the episode: default scope shows only
- * entries attributed to this case; edits always re-save the full record with
- * out-of-scope entries carried through untouched.
- */
 function ScopedListSection<T extends EpisodeEntry>({
   title,
   full,

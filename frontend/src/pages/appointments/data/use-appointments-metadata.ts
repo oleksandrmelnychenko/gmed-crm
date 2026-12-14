@@ -12,10 +12,6 @@ import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
 
 type UseAppointmentsMetadataOptions = {
   failedLoadMessage: string;
-  /**
-   * Leave out providers under this taxonomy group (the order visit editor:
-   * no pharmacies, QA T2-28). Unset: every provider, as on the appointments page.
-   */
   excludeTaxonomyCode?: string;
 };
 

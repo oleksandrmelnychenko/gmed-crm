@@ -19,13 +19,6 @@ import {
 import type { Tx } from "../model/lead-payer";
 import { withPaperIdentityCopies } from "../model/lead-payer-paper";
 
-/**
- * Staff transcribe the payer's signed paper Selbstauskunft into the payer's
- * own questionnaire (owner rule 2026-10-29, DEV QA 2026-10-30): the payer
- * page's form, bound to staff's routes. What is sent counts like the payer's
- * own send — risk blocks C/D, the GwG sheet, the payer's documents — and is
- * marked «внёс сотрудник».
- */
 const NO_COPIES: readonly DocumentItem[] = [];
 
 export function LeadPayerPaperQuestionnaireDialog({
@@ -41,10 +34,8 @@ export function LeadPayerPaperQuestionnaireDialog({
   lang: "de" | "ru";
   tx: Tx;
   errorText: (error: unknown) => string;
-  /** The answers changed on the server: the wizard reads the payer afresh. */
   onChanged: () => void;
   onClose: () => void;
-  /** The payer's copies filed on the paper path: listed with the identity copies, read on request. */
   paperIdentityCopies?: readonly DocumentItem[];
 }) {
   const client = useMemo(() => createStaffPayerClient(leadId), [leadId]);
@@ -111,12 +102,9 @@ export function LeadPayerPaperQuestionnaireDialog({
               <PayerLinkForm
                 questionnaire={questionnaire}
                 client={client}
-                // No code went out on paper: the address is staff's entry (QA 2026-10-31).
                 text={{ ...text, emailConfirmed: tx("указан сотрудником", "von Mitarbeitenden erfasst") }}
                 lang={lang}
-                // Staff copy what the paper says and may go on past an answer it leaves open.
                 softNext
-                // The identity document's data are staff's entry (owner 2026-11-21).
                 documentData
                 onQuestionnaire={changed}
                 onLinkProblem={() => setError(tx("Анкета сейчас недоступна — обновите страницу", "Fragebogen derzeit nicht verfügbar – Seite neu laden"))}

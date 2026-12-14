@@ -1,12 +1,5 @@
 type L = (key: string) => string;
 
-/**
- * Document categories and types from the server dictionary
- * (`ref_document_categories`) and the generated-document templates that are
- * labelled as `document_category_<key>` in the UI catalogs. The server only
- * sends English and German names, so the UI localises by the stable key and
- * falls back to the server label for keys added later.
- */
 const DOCUMENT_CATEGORY_LABEL_KEYS = [
   "official",
   "personal",
@@ -90,7 +83,6 @@ const DOCUMENT_CATEGORY_LABEL_KEYS = [
   "personal_birth_certificate",
 ] as const;
 
-/** Document type (`art`) codes the server writes, labelled as `document_art_<code>`. */
 const DOCUMENT_ART_LABEL_CODES = [
   "document",
   "arztbrief",
@@ -134,7 +126,6 @@ const DOCUMENT_ART_LABEL_CODES = [
   "patient_payer_statement",
   "payer_cost_estimate",
   "consent_data_release",
-  // Types the type list showed in English (QA 2026-11-16 S3-2).
   "befund",
   "followup_plan",
   "insurance_guarantee",
@@ -210,8 +201,6 @@ export function localizeRequiredDocumentLabel(
 ): string {
   const direct = DOC_LABEL_MAP[key];
   if (direct) return l(direct);
-  // Fallback: normalize key (or the label) to snake_case for lookup, because
-  // backend sometimes sends the human form ("Consent form") as both key and label.
   const normalizedKey = key.trim().toLowerCase().replace(/[\s-]+/g, "_");
   const byKey = DOC_LABEL_MAP[normalizedKey];
   if (byKey) return l(byKey);
@@ -223,11 +212,6 @@ export function localizeRequiredDocumentLabel(
   return label;
 }
 
-// Translate a free-form art / category / auto-name code. Maps known codes to
-// localized strings; unknown values fall back to a humanized form
-// (underscores → spaces + title case).
-// Accepts both snake_case ("consent_form") and human forms ("Consent form")
-// — normalizes to the canonical key before lookup.
 export function localizeDocumentCode(
   value: string | null | undefined,
   l: L,
@@ -238,14 +222,12 @@ export function localizeDocumentCode(
   const normalized = trimmed.toLowerCase().replace(/[\s-]+/g, "_");
   const entry = DOC_LABEL_MAP[normalized];
   if (entry) return l(entry);
-  // Unknown snake_case code → humanize. Already human text → leave as-is.
   if (/^[a-z0-9][a-z0-9_-]*$/.test(trimmed)) {
     return humanizeFallback(trimmed);
   }
   return trimmed;
 }
 
-/** The UI label of a known document code, or undefined when the UI has none. */
 export function knownDocumentCodeLabel(
   value: string | null | undefined,
   l: L,
@@ -255,7 +237,6 @@ export function knownDocumentCodeLabel(
   return entry ? l(entry) : undefined;
 }
 
-/** A category entry as `/documents/meta/categories` returns it. */
 export type DocumentCategoryLabelSource = {
   key: string;
   label?: string;
@@ -266,11 +247,6 @@ export type DocumentCategoryLabelSource = {
   breadcrumb_label_de?: string;
 };
 
-/**
- * Label of a category from the server's document dictionary: the UI label for
- * its key, else the server name (German for DE; the server has no Russian
- * names). `withPath` prefixes the parent category ("Medizinisch / Arztbrief").
- */
 export function localizeDocumentCategory(
   category: DocumentCategoryLabelSource,
   lang: "de" | "ru",

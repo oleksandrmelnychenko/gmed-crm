@@ -88,7 +88,6 @@ describe("signature package composer rules", () => {
 
   it("has the Kostenübernehmer sign the cost coverage declaration in its own role", () => {
     const payer: Signer = { first_name: "Paul", last_name: "Zahler", email: "payer@example.org", role: "payer" };
-    // Everybody invited reads the whole PDF: nothing else goes with the payer's documents (QA 2026-10-31).
     for (const other of ["flexible", "both_parties", "client_only"] as const) {
       expect(combinedSignerPolicy(["payer_and_agency", other])).toBe("conflict");
     }
@@ -147,8 +146,6 @@ describe("signature package composer rules", () => {
     const markup = renderToStaticMarkup(<SignaturePackageComposer documentId="consent" candidates={candidates([missing])} previewedDocumentIds={[]}
       selection={emptyPackageSelection("consent")} onChange={() => undefined} />);
     expect(markup).toContain("oder nutzen Sie die Unterschrift auf Papier");
-    // QA 2026-10-12: a choice without the three consents (A2-02) and the signer who did not
-    // choose (A2-06) are named in words, never as codes.
     const incomplete = candidate("consent", { ineligible_reason: "consent_choice_incomplete" });
     const incompleteMarkup = renderToStaticMarkup(<SignaturePackageComposer documentId="consent" candidates={candidates([incomplete])} previewedDocumentIds={[]}
       selection={emptyPackageSelection("consent")} onChange={() => undefined} />);
@@ -180,7 +177,6 @@ describe("signature package composer rules", () => {
     const otherEstimate = candidate("other", { template: "order_cost_estimate", order_id: "o2", companion: "cost_estimate" });
     const calculation = { id: "calc", title: "Vorläufige Kostenkalkulation", template: "cost_estimate", art: "cost_estimate", version: 1, order_id: "o1", size: 10 };
 
-    // The calculation of the same order is attached; another order's is not offered.
     const pool = candidates([order, estimate, otherEstimate], [calculation]);
     const withCalculation = resolvePackage(pool, { ...emptyPackageSelection("order"), documentIds: ["order", "estimate"] });
     expect(withCalculation.required).toEqual(["cost_estimate"]);
@@ -189,13 +185,11 @@ describe("signature package composer rules", () => {
     expect(withCalculation.withoutCostCalculation).toBe(false);
     expect(withCalculation.orderEstimates).toEqual([]);
 
-    // No calculation for the order: nothing is required and the package can go.
     const withoutCalculation = resolvePackage(candidates([order, estimate]), { ...emptyPackageSelection("order"), documentIds: ["order", "estimate"] });
     expect(withoutCalculation.required).toEqual([]);
     expect(withoutCalculation.complete).toBe(true);
     expect(withoutCalculation.withoutCostCalculation).toBe(true);
 
-    // An order without its estimate: the composer offers to add the eligible one.
     const orderOnly = resolvePackage(pool, emptyPackageSelection("order"));
     expect(orderOnly.orderEstimates).toEqual([{ orderDocumentId: "order", estimateId: "estimate" }]);
     expect(resolvePackage(candidates([order, { ...estimate, ineligible_reason: "signature_already_pending" }]), emptyPackageSelection("order")).orderEstimates).toEqual([]);
@@ -254,7 +248,6 @@ describe("signature request members", () => {
   it("lists every document with its pages and marks the current one", () => {
     const markup = renderToStaticMarkup(<SignatureRequestMembers request={request} documentId="consent" onPreview={() => {}} />);
     expect(markup).toContain("Paket aus 3 Dokumenten");
-    // One row per document: number, title and version, then the chips.
     const rows = [...markup.matchAll(/<li[^>]*data-signature-member="([^"]+)"[^>]*>(.*?)<\/li>/g)]
       .map(match => [match[1], match[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()]);
     expect(rows).toEqual([
@@ -262,7 +255,6 @@ describe("signature request members", () => {
       ["order", "2. Dokument ohne Zugriff S. 3"],
       ["consent", "3. Einwilligung · v1 dieses Dokument S. 4–6"],
     ]);
-    // Every document is printed in the foreground colour, not only the current one.
     expect(markup).not.toMatch(/<li[^>]*class="[^"]*text-muted-foreground/);
     const attachments = /<section[^>]*data-signature-attachments[^>]*>(.*?)<\/section>/.exec(markup)?.[1] ?? "";
     const attachmentRows = [...attachments.matchAll(/<li\b[^>]*>(.*?)<\/li>/g)].map(match => match[1]);
@@ -281,9 +273,7 @@ describe("signature request members", () => {
 
 describe("expiry date bounds of a signature package", () => {
   it("count from the Berlin calendar day, not from UTC", () => {
-    // 23.10.2026 22:30 UTC is already 24.10.2026 00:30 in Berlin.
     expect(expiryDateBounds(30, new Date("2026-10-23T22:30:00Z"))).toEqual({ min: "2026-10-25", max: "2026-11-23" });
-    // Across the change to winter time (25.10.2026) a day stays a calendar day.
     expect(expiryDateBounds(1, new Date("2026-10-24T23:30:00Z"))).toEqual({ min: "2026-10-26", max: "2026-10-26" });
   });
 });

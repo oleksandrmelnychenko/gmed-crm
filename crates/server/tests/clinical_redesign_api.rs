@@ -67,7 +67,6 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// Seed a patient and return the CEO release actor used for clinical round-trips.
 async fn seed_clinical_patient(pool: &PgPool, admin_id: Uuid, tag: &str) -> (Uuid, String) {
     let patient_id = seed_patient(pool, admin_id, tag).await;
     (patient_id, auth_header_for(admin_id, "ceo"))
@@ -99,10 +98,6 @@ async fn seed_provider_doctor(pool: &PgPool, provider_id: Uuid, tag: &str) -> Uu
     .unwrap()
 }
 
-// ---------------------------------------------------------------------------
-// Diagnoses tree (POST /patients/:id/diagnoses { items: [...] } -> GET clinical)
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn patient_diagnoses_tree_round_trips_with_nesting_and_certainty() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -112,8 +107,6 @@ async fn patient_diagnoses_tree_round_trips_with_nesting_and_certainty() {
     let tag = unique_tag("diagnoses-tree");
     let (patient_id, pm_bearer) = seed_clinical_patient(&pool, admin_id, &tag).await;
 
-    // A Haupt (main) with a Neben (secondary) child and a Prozedur child.
-    // Items are ordered parent-before-child; cid/parent_cid stitch the tree.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -166,7 +159,6 @@ async fn patient_diagnoses_tree_round_trips_with_nesting_and_certainty() {
     let diagnoses = body["diagnoses"].as_array().expect("diagnoses array");
     assert_eq!(diagnoses.len(), 3);
 
-    // Insertion order is preserved (sort_order), so [0] is the Haupt parent.
     let parent = &diagnoses[0];
     assert_eq!(parent["kind"], "main");
     assert_eq!(parent["label"], "Ambulant erworbene Pneumonie");
@@ -199,7 +191,6 @@ async fn patient_diagnoses_reject_diagnosis_nested_under_procedure() {
     let tag = unique_tag("diagnoses-nesting");
     let (patient_id, pm_bearer) = seed_clinical_patient(&pool, admin_id, &tag).await;
 
-    // A "main"/"secondary" diagnosis whose parent is a "prozedur" is rejected.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -231,7 +222,6 @@ async fn patient_diagnoses_reject_diagnosis_nested_under_procedure() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The rejected save is rolled back: nothing is persisted.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -402,10 +392,6 @@ async fn patient_diagnoses_validate_treating_doctor() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-// ---------------------------------------------------------------------------
-// Medication (new Medikationsplan fields + on-hold) round-trip.
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn patient_medication_new_fields_and_hold_round_trip() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -480,10 +466,6 @@ async fn patient_medication_new_fields_and_hold_round_trip() {
     assert_eq!(med["hold_note"], "Pause bis Kontrolle");
 }
 
-// ---------------------------------------------------------------------------
-// Allergien / CAVE (POST /patients/:id/clinical-warnings, kind-scoped replace).
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn patient_clinical_warnings_allergie_and_cave_round_trip_kind_scoped() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -493,7 +475,6 @@ async fn patient_clinical_warnings_allergie_and_cave_round_trip_kind_scoped() {
     let tag = unique_tag("clinical-warnings");
     let (patient_id, pm_bearer) = seed_clinical_patient(&pool, admin_id, &tag).await;
 
-    // Save an Allergie list.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -514,7 +495,6 @@ async fn patient_clinical_warnings_allergie_and_cave_round_trip_kind_scoped() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Save a CAVE list.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -533,7 +513,6 @@ async fn patient_clinical_warnings_allergie_and_cave_round_trip_kind_scoped() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Both lists appear, split by kind.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -552,7 +531,6 @@ async fn patient_clinical_warnings_allergie_and_cave_round_trip_kind_scoped() {
     assert_eq!(cave.len(), 1);
     assert_eq!(cave[0]["label"], "Niereninsuffizienz");
 
-    // Re-saving the Allergie list (replace-all) does NOT wipe the CAVE list.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -580,15 +558,10 @@ async fn patient_clinical_warnings_allergie_and_cave_round_trip_kind_scoped() {
     let allergien = body["allergien"].as_array().expect("allergien array");
     assert_eq!(allergien.len(), 1);
     assert_eq!(allergien[0]["label"], "Latex");
-    // CAVE list survives the kind-scoped allergie replace-all.
     let cave = body["cave"].as_array().expect("cave array");
     assert_eq!(cave.len(), 1);
     assert_eq!(cave[0]["label"], "Niereninsuffizienz");
 }
-
-// ---------------------------------------------------------------------------
-// Recommendations lifecycle (create / list / validation / delete).
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn patient_recommendation_lifecycle_create_list_and_delete() {
@@ -599,7 +572,6 @@ async fn patient_recommendation_lifecycle_create_list_and_delete() {
     let tag = unique_tag("recommendation-lifecycle");
     let (patient_id, pm_bearer) = seed_clinical_patient(&pool, admin_id, &tag).await;
 
-    // Create with the lifecycle/reminder/outcome fields populated.
     let (status, created) = json_request(
         &app,
         "POST",
@@ -632,7 +604,6 @@ async fn patient_recommendation_lifecycle_create_list_and_delete() {
     assert_eq!(created["note_intern"], "Intern: Patient erinnern");
     let recommendation_id = created["id"].as_str().expect("recommendation id");
 
-    // GET lists the new recommendation.
     let (status, list) = json_request(
         &app,
         "GET",
@@ -647,7 +618,6 @@ async fn patient_recommendation_lifecycle_create_list_and_delete() {
     assert_eq!(items[0]["id"], recommendation_id);
     assert_eq!(items[0]["lifecycle_status"], "aktiv");
 
-    // Delete removes it.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -679,8 +649,6 @@ async fn patient_recommendation_rejects_invalid_date_and_lead_days() {
     let tag = unique_tag("recommendation-validation");
     let (patient_id, pm_bearer) = seed_clinical_patient(&pool, admin_id, &tag).await;
 
-    // A malformed date in a validate_optional_date field is rejected with 422.
-    // (The validator enforces the YYYY-MM-DD shape; this value is the wrong length.)
     let (status, _) = json_request(
         &app,
         "POST",
@@ -694,7 +662,6 @@ async fn patient_recommendation_rejects_invalid_date_and_lead_days() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // reminder_lead_days outside the 0..=365 window is rejected with 422.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -708,7 +675,6 @@ async fn patient_recommendation_rejects_invalid_date_and_lead_days() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Neither rejected create persisted anything.
     let (status, list) = json_request(
         &app,
         "GET",

@@ -220,7 +220,6 @@ async fn release_router_limits_security_analytics_to_technical_admins() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{role}");
     }
 
-    // The technical admin owns the security cabinet on the production router.
     let (status, body) = json_request(
         &app.suite.release_app,
         "GET",
@@ -231,7 +230,6 @@ async fn release_router_limits_security_analytics_to_technical_admins() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // ...but never the patient workspace.
     let (status, _) = json_request(
         &app.suite.release_app,
         "GET",
@@ -332,7 +330,6 @@ async fn audit_analytics_surfaces_summary_recent_events_and_top_readers() {
             .iter()
             .any(|item| item["reason"] == "Off-hours sensitive read")
     );
-    // The UI translates the stable reason code (QA E-06), not the English text.
     for (action, code) in [
         ("refresh_token_theft", "token_theft"),
         ("login_failure", "login_failure"),
@@ -368,10 +365,6 @@ async fn audit_analytics_surfaces_summary_recent_events_and_top_readers() {
     );
 }
 
-/// QA E2-01 (2026-10-12): the security analytics follow the activity log —
-/// a lead or patient reading their own file is not named to the IT admin
-/// (no name, no account id, no record id); the CEO still sees who it was.
-/// Sign-in events name the endpoint they came from (QA E2-06).
 #[tokio::test]
 async fn audit_analytics_hides_portal_readers_from_the_it_admin() {
     let Some(app) = test_context().await else {
@@ -431,7 +424,6 @@ async fn audit_analytics_hides_portal_readers_from_the_it_admin() {
     assert!(!raw.contains(&own_record.to_string()), "{raw}");
 
     let readers = body["top_sensitive_readers"].as_array().expect("readers");
-    // Both portal logins collapse into one anonymous row.
     let portal_rows: Vec<&Value> = readers
         .iter()
         .filter(|row| row["user_role"] == "patient")
@@ -440,7 +432,6 @@ async fn audit_analytics_hides_portal_readers_from_the_it_admin() {
     assert_eq!(portal_rows[0]["user_id"], Value::Null);
     assert_eq!(portal_rows[0]["user_name"], Value::Null);
     assert_eq!(portal_rows[0]["event_count"], 3);
-    // Staff readers stay named.
     assert!(
         readers
             .iter()
@@ -465,7 +456,6 @@ async fn audit_analytics_hides_portal_readers_from_the_it_admin() {
     assert_eq!(unknown["route"], "/api/v1/auth/login");
     assert_eq!(unknown["context"]["reason"], "unknown_email");
 
-    // The CEO sees who read what.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -486,8 +476,6 @@ async fn audit_analytics_hides_portal_readers_from_the_it_admin() {
     );
 }
 
-/// QA final-C S3-C4 (2026-11-13): like the activity log, the security
-/// analytics name no patient record id to the IT admin; the CEO sees it.
 #[tokio::test]
 async fn audit_analytics_hides_patient_record_ids_from_the_it_admin() {
     let Some(app) = test_context().await else {
@@ -543,10 +531,6 @@ async fn audit_analytics_hides_patient_record_ids_from_the_it_admin() {
     assert_eq!(event["entity_id"], patient_record.to_string(), "{event}");
 }
 
-/// QA final-C S2-C7 (2026-11-13): the activity log names no patient, lead
-/// or document id to the IT admin (it resolves patient ids in the DSGVO
-/// lookup) and its search does not find a row by such an id; technical rows
-/// keep their id, the CEO sees every id.
 #[tokio::test]
 async fn activity_log_hides_business_record_ids_from_the_it_admin() {
     let Some(app) = test_context().await else {
@@ -619,7 +603,6 @@ async fn activity_log_hides_business_record_ids_from_the_it_admin() {
         "{staff_row}"
     );
 
-    // The search is no oracle for a hidden id.
     let (status, found) = json_request(
         &app,
         "GET",
@@ -631,7 +614,6 @@ async fn activity_log_hides_business_record_ids_from_the_it_admin() {
     assert_eq!(status, StatusCode::OK, "{found}");
     assert_eq!(found["total"], 0, "{found}");
 
-    // The CEO sees and finds the record ids.
     let (status, found) = json_request(
         &app,
         "GET",
@@ -652,9 +634,6 @@ async fn activity_log_hides_business_record_ids_from_the_it_admin() {
     );
 }
 
-/// QA E-14: "Datenänderungen 24 h" counted only rows with an HTTP write
-/// method, so domain events (`update_lead`, `create_invoice`, ...) never
-/// counted. Reads, downloads, sign-ins and technical rows still do not.
 #[tokio::test]
 async fn activity_data_change_kpi_counts_domain_writes_but_not_reads() {
     let Some(app) = test_context().await else {
@@ -754,8 +733,6 @@ async fn activity_access_category_returns_only_account_and_permission_events() {
     );
     assert_eq!(body["total"], 5);
 
-    // Without the parameter the stream keeps its previous shape: every
-    // meaningful action, technical requests excluded.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -785,7 +762,6 @@ async fn activity_access_category_returns_only_account_and_permission_events() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The stream is limited to `admin.activity` holders.
     let billing_id = seed_user(&pool, "admin_security_api", "billing").await;
     let (status, _) = json_request(
         &app,
@@ -798,8 +774,6 @@ async fn activity_access_category_returns_only_account_and_permission_events() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// QA E3-01: the activity search also finds rows by the translated label
-/// the reader sees; the UI sends the codes whose label matches.
 #[tokio::test]
 async fn activity_search_finds_rows_by_their_translated_labels() {
     let Some(app) = test_context().await else {
@@ -828,7 +802,6 @@ async fn activity_search_finds_rows_by_their_translated_labels() {
             .collect()
     };
 
-    // The label text alone matches no stored code …
     let (status, body) = json_request(
         &app,
         "GET",
@@ -839,7 +812,6 @@ async fn activity_search_finds_rows_by_their_translated_labels() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(actions(&body).is_empty(), "{body}");
-    // … the codes whose label matches find the rows.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -864,7 +836,6 @@ async fn activity_search_finds_rows_by_their_translated_labels() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(actions(&body), ["create_internal_note"], "{body}");
-    // Without a search text the label codes filter nothing.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -877,9 +848,6 @@ async fn activity_search_finds_rows_by_their_translated_labels() {
     assert_eq!(body["total"], 3, "{body}");
 }
 
-/// QA 2026-11-10 (E F-7): an account change names the affected person and
-/// carries its before/after values, and the person's e-mail or name finds
-/// every event about the account, not only the one that stored the address.
 #[tokio::test]
 async fn activity_names_the_affected_account_and_finds_it_by_name() {
     let Some(app) = test_context().await else {
@@ -932,9 +900,6 @@ async fn activity_names_the_affected_account_and_finds_it_by_name() {
     assert!(items[1]["old_value"].is_null(), "{body}");
 }
 
-/// QA E-45 (2026-10-11): the activity log does not hand the IT admin
-/// sanctions decisions, lead e-mails or other patient data; the CEO reads
-/// everything.
 #[tokio::test]
 async fn activity_log_redacts_business_payloads_for_the_it_admin() {
     let Some(app) = test_context().await else {
@@ -994,16 +959,13 @@ async fn activity_log_redacts_business_payloads_for_the_it_admin() {
             "{action}"
         );
     }
-    // A portal login acting in its cabinet stays anonymous.
     let portal_row = by_action("lead_portal_update_step1");
     assert_eq!(portal_row["user_name"], "");
     assert_eq!(portal_row["user_email"], "");
-    // Technical settings keep their context.
     assert_eq!(
         by_action("update_setting")["context"]["key"],
         "access_token_minutes"
     );
-    // The search does not find what is hidden … apart from technical rows.
     let (status, found) = json_request(
         &app,
         "GET",
@@ -1021,7 +983,6 @@ async fn activity_log_redacts_business_payloads_for_the_it_admin() {
         .collect();
     assert_eq!(found_actions, ["update_setting"], "{found}");
 
-    // The CEO reads every payload.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1041,8 +1002,6 @@ async fn activity_log_redacts_business_payloads_for_the_it_admin() {
     assert_eq!(body["total"], 5, "{body}");
 }
 
-/// QA E-42 (2026-10-11): interpreters never get the clinical record; the
-/// matrix shows those fields locked and nobody can open them.
 #[tokio::test]
 async fn interpreter_clinical_fields_are_locked_hidden() {
     let Some(app) = test_context().await else {
@@ -1087,10 +1046,6 @@ async fn interpreter_clinical_fields_are_locked_hidden() {
     }
 }
 
-/// Owner decision 2026-10-11: the CEO Assistant reads everything (read-only),
-/// the clinical record, insurance, internal notes and labels included. The
-/// matrix shows those fields as read access, system locked, and nobody can
-/// hide or change them there.
 #[tokio::test]
 async fn ceo_assistant_fields_show_locked_read_access() {
     let Some(app) = test_context().await else {
@@ -1172,7 +1127,6 @@ async fn access_policy_matrix_exposes_it_admin_as_locked_hidden() {
         "ceo stays implicit full and is not a matrix row"
     );
 
-    // The column is not editable, not even by the CEO.
     let ceo_id = seed_user(&app.suite.pool, "admin_security_api", "ceo").await;
     for bearer in [bearer, auth_header_for("ceo", ceo_id)] {
         let (status, body) = json_request(
@@ -1198,7 +1152,6 @@ async fn access_policy_matrix_exposes_it_admin_as_locked_hidden() {
     .unwrap();
     assert_eq!(level, "hidden");
 
-    // A reset restores the locked column together with the editable defaults.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1217,8 +1170,6 @@ async fn access_policy_matrix_exposes_it_admin_as_locked_hidden() {
     assert_eq!(locked_rows, 14);
 }
 
-/// The technical admin manages every account except the CEO; the security
-/// and session screens must not open a side door to the CEO account.
 #[tokio::test]
 async fn it_admin_security_actions_cannot_target_the_ceo() {
     let Some(app) = test_context().await else {

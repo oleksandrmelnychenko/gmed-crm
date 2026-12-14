@@ -32,10 +32,6 @@ import { ReasonDialog, RowIconAction, categoryLabel, usePersonnelLabels } from "
 
 type DueDocument = PersonnelRetentionDue["documents"][number];
 
-/**
- * Archive settings (late threshold, TSA, deletion switch), retention periods
- * per category and the documents whose retention period has ended.
- */
 export function SettingsTab({
   categories,
   onCategoriesChanged,

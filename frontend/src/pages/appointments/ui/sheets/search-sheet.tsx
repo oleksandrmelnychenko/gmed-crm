@@ -86,8 +86,6 @@ function SearchSheet({
   const { t, lang } = useLang();
   const tr = t as unknown as Record<string, string>;
 
-  // Every field of the search sheet is a filter, i.e. reading: it stays usable
-  // for a role that sees the appointments read-only.
   return (
     <WritableScope>
     <AppointmentEditorSheet
@@ -273,7 +271,6 @@ function SearchSheet({
       </Field>
       <Field
         label={
-          // Interpreters are "Переводчик" here, not the generic "Сотрудник" role name.
           appointmentText("appointments_interpreter")
         }
       >

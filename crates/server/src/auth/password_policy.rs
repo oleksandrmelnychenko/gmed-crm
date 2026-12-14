@@ -1,16 +1,9 @@
-//! Password policy and history shared by the administrator reset
-//! (`POST /users/{id}/reset-password`) and the self-service change
-//! (`PUT /me/password`). Both paths must apply exactly the same rules, so the
-//! policy check, the recent-history check and the column update live here.
-
 use rand::RngExt;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::password;
 
-/// How many previous hashes (including the current one) a new password is
-/// compared against.
 pub const PASSWORD_HISTORY_LIMIT: i64 = 5;
 
 const PASSWORD_POLICY_MESSAGE: &str =
@@ -19,10 +12,7 @@ const PASSWORD_REUSED_MESSAGE: &str = "Password was used recently; choose a new 
 
 #[derive(Debug)]
 pub enum PasswordChangeError {
-    /// The new password violates the policy or repeats a recent one. The
-    /// message is safe to show to the caller.
     Rejected(&'static str),
-    /// No user row was updated.
     NotFound,
     Internal,
 }
@@ -37,13 +27,8 @@ impl PasswordChangeError {
     }
 }
 
-/// Length of a server-generated one-time password.
 pub const ONE_TIME_PASSWORD_LENGTH: usize = 16;
 
-/// Character groups for generated passwords: one character from every group is
-/// guaranteed so the result always satisfies [`validate_password_policy`].
-/// Ambiguous glyphs (`0/O`, `1/l/I`) are left out because the password is read
-/// out or copied by hand once.
 const ONE_TIME_PASSWORD_GROUPS: &[&[u8]] = &[
     b"ABCDEFGHJKLMNPQRSTUVWXYZ",
     b"abcdefghijkmnopqrstuvwxyz",
@@ -51,8 +36,6 @@ const ONE_TIME_PASSWORD_GROUPS: &[&[u8]] = &[
     b"!@#$%&*+-_=",
 ];
 
-/// A strong random password for onboarding or an administrator reset. The
-/// caller hands it over out of band and must never log it.
 pub fn generate_one_time_password() -> String {
     let mut rng = rand::rng();
     let alphabet: Vec<u8> = ONE_TIME_PASSWORD_GROUPS.concat();
@@ -63,7 +46,6 @@ pub fn generate_one_time_password() -> String {
     while chars.len() < ONE_TIME_PASSWORD_LENGTH {
         chars.push(alphabet[rng.random_range(0..alphabet.len())]);
     }
-    // Fisher-Yates so the guaranteed characters do not sit at fixed positions.
     for index in (1..chars.len()).rev() {
         let swap_with = rng.random_range(0..=index);
         chars.swap(index, swap_with);
@@ -117,8 +99,6 @@ pub fn validate_password_policy_with_rules(
     Ok(())
 }
 
-/// Load effective password policy rules from `system_settings` (falling back
-/// to the baseline defaults when settings are absent or unparseable).
 pub async fn load_password_policy_rules(conn: &mut PgConnection) -> PasswordPolicyRules {
     let rows: Vec<(String, String)> = sqlx::query_as(
         r#"SELECT key, value::TEXT
@@ -140,7 +120,6 @@ pub async fn load_password_policy_rules(conn: &mut PgConnection) -> PasswordPoli
             }
             "password_require_uppercase" => {
                 if let Ok(parsed) = trimmed.parse::<bool>() {
-                    // Never weaken below the mandatory baseline policy: if admin sets true it stays true.
                     rules.require_uppercase = parsed || true;
                 }
             }
@@ -155,7 +134,6 @@ pub async fn load_password_policy_rules(conn: &mut PgConnection) -> PasswordPoli
     rules
 }
 
-/// The current hash plus the most recent history entries, newest first.
 async fn recent_password_hashes(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -180,17 +158,6 @@ async fn recent_password_hashes(
     .await
 }
 
-/// Validate `new_password` against the policy and the user's recent history,
-/// then store its hash. The previous hash is appended to `password_history`,
-/// `password_changed_at` is refreshed and the login lockout counters are reset.
-/// `require_change_at_next_login` sets `password_reset_required`: an
-/// administrator reset hands over a temporary password that the person must
-/// replace at the first login, a self-service change clears the flag. Session
-/// revocation and auditing are left to the caller because they differ between
-/// the two paths.
-///
-/// Runs on a connection of the pool outside a transaction; a caller that
-/// couples the change with its audit row uses [`replace_password_in_tx`].
 pub async fn replace_password(
     db: &PgPool,
     user_id: Uuid,
@@ -210,9 +177,6 @@ pub async fn replace_password(
     .await
 }
 
-/// [`replace_password`] on the caller's connection or transaction: the new
-/// hash is stored by `conn` and becomes final with the caller's commit, so a
-/// failed audit row or session revocation after it leaves the old password.
 pub async fn replace_password_in_tx(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -223,8 +187,6 @@ pub async fn replace_password_in_tx(
     validate_password_policy_with_rules(new_password, rules)
         .map_err(PasswordChangeError::Rejected)?;
 
-    // The history was recorded on every reset but never consulted, so the 90-day
-    // expiry could be satisfied by setting the same password again.
     let previous_hashes = recent_password_hashes(conn, user_id)
         .await
         .map_err(|error| {

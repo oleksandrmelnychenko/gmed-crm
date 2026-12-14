@@ -71,7 +71,7 @@ export function PatientSheetScaffold({
           <div className={cn("min-w-0 space-y-3", bodyWrapperClassName)}>{children}</div>
         </div>
         {footer ? (
-          <div className="shrink-0 border-t border-border/50 bg-card pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
+          <div className="shrink-0 border-t border-border/50 bg-card">
             <SheetActionsFooter error={footerError}>{footer}</SheetActionsFooter>
           </div>
         ) : null}
@@ -82,7 +82,7 @@ export function PatientSheetScaffold({
         <DialogContent
           overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
           className={cn(
-            "flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:w-[calc(100vw-2rem)] sm:pb-0",
+            "flex max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right))] sm:pb-0",
             maxWidthClassName ?? SHEET_WIDTH_BY_PRESET[width],
           )}
         >
@@ -108,9 +108,7 @@ export function PatientSheetScaffold({
       bodyWrapperClassName={bodyWrapperClassName}
       footer={
         footer ? (
-          <div className="pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
-            <SheetActionsFooter error={footerError}>{footer}</SheetActionsFooter>
-          </div>
+          <SheetActionsFooter error={footerError}>{footer}</SheetActionsFooter>
         ) : undefined
       }
     >

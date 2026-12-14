@@ -1,16 +1,3 @@
-//! Imported document templates of the agency (owner request 2026-11-10).
-//!
-//! Staff import a Word (.docx) or plain-text file on the documents page. The
-//! server keeps the text only — the document is printed on the GMED
-//! letterhead like "Freies Dokument" — checks its `{{variables}}`, shows a
-//! preview with sample data and offers the template in "generate from
-//! template" once it is activated. The built-in legal templates (contract,
-//! consents, GwG sheets, cost estimates) are not replaceable here: their
-//! texts stay in the code (owner decision 2026-11-10).
-//!
-//! One row is one version; the text of an activated version never changes,
-//! so a generated document keeps naming exactly what it was made from.
-
 #![allow(clippy::result_large_err)]
 
 use std::collections::BTreeMap;
@@ -40,31 +27,19 @@ use crate::file_sniff::validate_upload_magic_bytes;
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// Who imports, checks, activates and disables templates: the CEO only
-/// (owner decision 2026-11-10). Generating from an active template stays with
-/// the roles of `generate_document`. Keep the frontend mirror
-/// `canImportTemplates` (documents page) aligned.
 const TEMPLATE_ROLES: &[Role] = &[Role::Ceo];
 
 pub(crate) const PUBLIC_ID_PREFIX: &str = "agency_template:";
 const MAX_TEMPLATE_FILE_BYTES: usize = 2 * 1024 * 1024;
-/// The unpacked `word/document.xml`; a larger one is refused (zip bomb guard).
 const MAX_DOCX_XML_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_DOCX_XML_EVENTS: usize = 400_000;
-/// Below the 30 000 characters of a generated manual text, with room for the
-/// values that replace the variables.
 const MAX_TEMPLATE_BODY_CHARS: usize = 20_000;
 const MAX_LABEL_CHARS: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 1_000;
-/// No Ukrainian template is imported or changed to it any more (owner
-/// 2026-12-09, QA T9-15); one imported before keeps its language and loads.
 const LANGUAGES: &[&str] = &["de", "en", "ru"];
 const ENTITY_TYPE: &str = "agency_document_template";
 
-/// The variables a template may use as `{{key}}`, with the sample value of
-/// the preview. The frontend names them from its own catalog by key.
 const VARIABLES: &[(&str, &str)] = &[
-    // On a lead its request number (LEAD-…) prints here (owner 2026-11-11).
     ("patient_id", "P-0001"),
     ("patient_name", "Max Mustermann"),
     ("patient_first_name", "Max"),
@@ -142,21 +117,14 @@ pub(crate) fn parse_public_id(value: &str) -> Option<Uuid> {
         .and_then(|raw| Uuid::parse_str(raw.trim()).ok())
 }
 
-// ---------------------------------------------------------------------------
-// Variables
-// ---------------------------------------------------------------------------
-
 fn is_known_variable(key: &str) -> bool {
     VARIABLES.iter().any(|(known, _)| *known == key)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct VariableCheck {
-    /// Known variables the text uses, in the order of the catalog.
     used: Vec<String>,
-    /// `{{...}}` whose name is not in the catalog, as written.
     unknown: Vec<String>,
-    /// A `{{` without its `}}`.
     unclosed: bool,
 }
 
@@ -166,9 +134,6 @@ impl VariableCheck {
     }
 }
 
-/// Walks the `{{name}}` marks of a text: `on_variable` gets the trimmed name
-/// and returns the replacement, or `None` to keep the mark as written.
-/// Returns the new text and whether a `{{` stayed open.
 fn walk_variables(
     body: &str,
     mut on_variable: impl FnMut(&str) -> Option<String>,
@@ -179,8 +144,6 @@ fn walk_variables(
     while let Some(start) = rest.find("{{") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 2..];
-        // A mark never spans lines: an unclosed `{{` must not swallow the
-        // rest of the document.
         let line_end = after.find('\n').unwrap_or(after.len());
         match after[..line_end].find("}}") {
             Some(end) => {
@@ -226,7 +189,6 @@ fn check_variables(body: &str) -> VariableCheck {
     }
 }
 
-/// Replaces the known variables; anything else stays as written.
 fn render_body(body: &str, values: &BTreeMap<&str, String>) -> String {
     walk_variables(body, |name| values.get(name).cloned()).0
 }
@@ -238,17 +200,12 @@ fn sample_values() -> BTreeMap<&'static str, String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// File → text
-// ---------------------------------------------------------------------------
-
 fn extension_of(file_name: Option<&str>) -> Option<String> {
     let name = file_name?.trim();
     let (_, extension) = name.rsplit_once('.')?;
     Some(extension.to_ascii_lowercase())
 }
 
-/// Line endings, trailing blanks and runs of empty lines of an imported text.
 fn normalize_template_text(text: &str) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = Vec::<String>::new();
@@ -265,14 +222,6 @@ fn normalize_template_text(text: &str) -> String {
     lines.join("\n")
 }
 
-// ---------------------------------------------------------------------------
-// Line marks: the little formatting a template keeps
-// ---------------------------------------------------------------------------
-
-/// How a line of a template is printed. The marks are plain text at the
-/// start of a line, so the CEO sees and corrects them in the draft:
-/// `# ` a heading (centred, bold, large), `>< ` centred, `>> ` right-aligned;
-/// a line wrapped in `**` is bold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TemplateLineKind {
     Heading,
@@ -317,8 +266,6 @@ pub(crate) fn parse_template_line(line: &str) -> TemplateLine<'_> {
     }
 }
 
-/// Whether the text opens with its own heading, so the template name is not
-/// printed above it a second time.
 pub(crate) fn template_text_starts_with_heading(text: &str) -> bool {
     text.lines()
         .map(str::trim)
@@ -326,14 +273,11 @@ pub(crate) fn template_text_starts_with_heading(text: &str) -> bool {
         .is_some_and(|line| parse_template_line(line).kind == TemplateLineKind::Heading)
 }
 
-/// What a Word paragraph carries over: its alignment and whether all of its
-/// text is bold or large.
 #[derive(Default)]
 struct DocxParagraph {
     text: String,
     align: Option<TemplateLineKind>,
     heading_style: bool,
-    /// Runs with visible text: (bold, size in half-points).
     runs: Vec<(bool, Option<u32>)>,
 }
 
@@ -341,7 +285,6 @@ impl DocxParagraph {
     fn marked_lines(&self) -> String {
         let all_bold = !self.runs.is_empty() && self.runs.iter().all(|(bold, _)| *bold);
         let size = self.runs.iter().filter_map(|(_, size)| *size).max();
-        // 14 pt and larger in bold, or a heading style, is a heading.
         let heading = self.heading_style || (all_bold && size.is_some_and(|size| size >= 28));
         let prefix = if heading {
             HEADING_MARK
@@ -381,7 +324,6 @@ fn docx_attribute(event: &BytesStart<'_>, name: &str) -> Option<String> {
     })
 }
 
-/// `<w:b/>` switches on; `<w:b w:val="0"/>` (or "false") switches off.
 fn docx_toggle_on(event: &BytesStart<'_>) -> bool {
     !matches!(
         docx_attribute(event, "val").as_deref(),
@@ -389,7 +331,6 @@ fn docx_toggle_on(event: &BytesStart<'_>) -> bool {
     )
 }
 
-/// The run being read: whether it is bold, its size and whether it has text.
 #[derive(Default)]
 struct DocxRun {
     open: bool,
@@ -398,7 +339,6 @@ struct DocxRun {
     has_text: bool,
 }
 
-/// The paragraph and run properties the import keeps.
 fn docx_property(
     event: &BytesStart<'_>,
     paragraph: &mut DocxParagraph,
@@ -419,7 +359,6 @@ fn docx_property(
                 .to_ascii_lowercase();
             paragraph.heading_style = style == "title" || style.starts_with("heading");
         }
-        // The paragraph mark has run properties of its own: only a run counts.
         "b" if run.open && !in_paragraph_properties => run.bold = docx_toggle_on(event),
         "sz" if run.open && !in_paragraph_properties => {
             run.size = docx_attribute(event, "val").and_then(|value| value.parse().ok());
@@ -428,11 +367,6 @@ fn docx_property(
     }
 }
 
-/// The text of `word/document.xml`: one line per paragraph, in reading
-/// order. Of the formatting only headings, bold paragraphs and the centred
-/// or right alignment are kept (as line marks); tables' borders, fonts,
-/// images, headers and footers are not carried over, and a table cell is a
-/// line of its own.
 fn docx_xml_to_text(xml: &str) -> Result<String, &'static str> {
     const INVALID: &str = "The Word file could not be read";
     let mut reader = Reader::from_str(xml);
@@ -468,7 +402,6 @@ fn docx_xml_to_text(xml: &str) -> Result<String, &'static str> {
                 match event.local_name().as_ref() {
                     "tab" => paragraph.text.push(' '),
                     "br" | "cr" => paragraph.text.push('\n'),
-                    // An empty paragraph is an empty line.
                     "p" => out.push('\n'),
                     _ => {}
                 }
@@ -547,8 +480,6 @@ fn plain_text_to_text(bytes: &[u8]) -> Result<String, &'static str> {
         .map_err(|_| "The text file must be saved as UTF-8")
 }
 
-/// The template text of an uploaded file. Only .docx and .txt are accepted,
-/// and the content has to be what the name says.
 fn template_text_from_file(
     file_name: Option<&str>,
     declared_mime: Option<&str>,
@@ -566,7 +497,6 @@ fn template_text_from_file(
             docx_to_text(bytes).map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?
         }
         Some("txt") => {
-            // A renamed binary (PDF, image, archive) is not a text file.
             if bytes.starts_with(b"PK") || bytes.starts_with(b"%PDF") {
                 return Err(unsupported);
             }
@@ -625,9 +555,6 @@ fn normalize_language(value: Option<&str>) -> Result<&'static str, &'static str>
         .ok_or("Unknown template language")
 }
 
-/// The language a document is generated in from a stored template: one
-/// imported in Ukrainian before generates as German (owner 2026-12-09, QA
-/// T9-15).
 fn generation_language(stored: String) -> String {
     if LANGUAGES.contains(&stored.as_str()) {
         stored
@@ -635,10 +562,6 @@ fn generation_language(stored: String) -> String {
         "de".to_string()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Rows
-// ---------------------------------------------------------------------------
 
 const TEMPLATE_SELECT: &str = r#"
     SELECT t.id, t.family_id, t.version_number, t.label, t.description, t.language,
@@ -683,7 +606,6 @@ fn template_json(row: &sqlx::postgres::PgRow) -> Value {
         "unknown_variables": check.unknown,
         "unclosed_variable": check.unclosed,
         "can_activate": check.is_clean(),
-        // A Word template is printed from its file, as it looks in Word.
         "exact_layout": row.try_get::<bool, _>("exact_layout").unwrap_or(false),
         "body": body,
     })
@@ -709,8 +631,6 @@ fn variables_json() -> Value {
         .collect()
 }
 
-/// The active templates as entries of the "generate from template" catalog
-/// (`GET /documents/templates`). They print like "Freies Dokument".
 pub(crate) async fn catalog_entries(state: &AppState) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT id, label, description, language
@@ -743,43 +663,44 @@ pub(crate) async fn catalog_entries(state: &AppState) -> Result<Vec<Value>, sqlx
         .collect())
 }
 
-// ---------------------------------------------------------------------------
-// Generation
-// ---------------------------------------------------------------------------
-
-/// Whom a document is generated for: a patient, or a lead that is not a
-/// patient yet.
 #[derive(Clone, Copy)]
 pub(crate) enum TemplateSubject {
     Patient(Uuid),
     Lead(Uuid),
 }
 
-/// An active template filled with the data of the patient, order and
-/// appointment a document is generated for.
 pub(crate) struct RenderedAgencyTemplate {
     pub(crate) public_id: String,
     pub(crate) label: String,
     pub(crate) language: String,
     pub(crate) text: String,
     pub(crate) patient_name: String,
-    /// The template's Word file with the data filled in and the page set
-    /// for the letterhead; `None` for a text template.
     pub(crate) docx: Option<Vec<u8>>,
 }
 
-/// The Word file of a template made ready for printing: the letterhead's
-/// page and the variables replaced by `values`.
-fn prepared_docx(
-    source: &[u8],
-    values: &BTreeMap<&str, String>,
+async fn prepared_docx(
+    source: Vec<u8>,
+    values: BTreeMap<&'static str, String>,
 ) -> Result<Vec<u8>, axum::response::Response> {
-    crate::docx_render::prepare_docx(
-        source,
-        super::documents::AGENCY_TEMPLATE_PAGE_FRAME,
-        Some(&|text: &str| render_body(text, values)),
-    )
-    .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))
+    match tokio::task::spawn_blocking(move || {
+        crate::docx_render::prepare_docx(
+            &source,
+            super::documents::AGENCY_TEMPLATE_PAGE_FRAME,
+            Some(&|text: &str| render_body(text, &values)),
+        )
+    })
+    .await
+    {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(message)) => Err(err(StatusCode::UNPROCESSABLE_ENTITY, message)),
+        Err(error) => {
+            tracing::error!(error = %error, "prepare agency Word template task");
+            Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to prepare Word template",
+            ))
+        }
+    }
 }
 
 fn format_date(value: Option<NaiveDate>) -> String {
@@ -796,8 +717,6 @@ fn text_column(row: &sqlx::postgres::PgRow, column: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Fills an active template for `generate_document`. The caller has already
-/// checked the role and the access to the patient.
 pub(crate) async fn render_for_generation(
     state: &AppState,
     template_id: Uuid,
@@ -821,9 +740,6 @@ pub(crate) async fn render_for_generation(
         )
     })?;
 
-    // A lead answers under the same field names as a patient (owner request
-    // 2026-11-11, confirmed again the same day): its request number stands for
-    // the patient number, as in the other documents generated for a lead.
     let patient = match subject {
         TemplateSubject::Patient(patient_id) => sqlx::query(
             r#"SELECT patient_id, title, first_name, last_name, birth_date,
@@ -858,7 +774,7 @@ pub(crate) async fn render_for_generation(
     let last_name = text_column(&patient, "last_name");
     let patient_name = format!("{first_name} {last_name}").trim().to_string();
 
-    let mut values = BTreeMap::<&str, String>::new();
+    let mut values = BTreeMap::<&'static str, String>::new();
     values.insert("patient_id", text_column(&patient, "patient_id"));
     values.insert("patient_name", patient_name.clone());
     values.insert("patient_first_name", first_name);
@@ -892,8 +808,6 @@ pub(crate) async fn render_for_generation(
                 .await
                 .map_err(|error| db_error("load agency template order", error))?
         }
-        // A document made on the lead card names no order: the lead's own
-        // order (the newest one that is not cancelled) is its order.
         None => match subject {
             TemplateSubject::Lead(lead_id) => sqlx::query_scalar::<_, String>(
                 r#"SELECT order_number FROM orders
@@ -958,23 +872,20 @@ pub(crate) async fn render_for_generation(
     values.insert("today", format_date(Some(crate::app_time::today())));
 
     let body: String = template.get("body");
+    let text = render_body(&body, &values);
     let docx = match template.get::<Option<Vec<u8>>, _>("source_docx") {
-        Some(source) => Some(prepared_docx(&source, &values)?),
+        Some(source) => Some(prepared_docx(source, values).await?),
         None => None,
     };
     Ok(RenderedAgencyTemplate {
         public_id: public_id(template.get::<Uuid, _>("id")),
         label: template.get("label"),
         language: generation_language(template.get("language")),
-        text: render_body(&body, &values),
+        text,
         patient_name,
         docx,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 async fn list_templates(
     State(state): State<AppState>,
@@ -999,8 +910,6 @@ async fn list_templates(
         "variables": variables_json(),
         "max_file_bytes": MAX_TEMPLATE_FILE_BYTES,
         "max_body_chars": MAX_TEMPLATE_BODY_CHARS,
-        // Without LibreOffice (a developer's stack) a Word template prints
-        // as text on the letterhead instead of looking as in Word.
         "exact_layout_available": crate::docx_render::converter_available().await,
     }))
     .into_response()
@@ -1094,23 +1003,43 @@ async fn import_template(
             );
         }
     }
-    let body = match template_text_from_file(file_name.as_deref(), declared_mime.as_deref(), &bytes)
+    let file_name_for_parse = file_name.clone();
+    let declared_mime_for_parse = declared_mime.clone();
+    let (body, source_docx, source_sha256) = match tokio::task::spawn_blocking(move || {
+        let body = template_text_from_file(
+            file_name_for_parse.as_deref(),
+            declared_mime_for_parse.as_deref(),
+            &bytes,
+        )?;
+        let source_sha256 = hex::encode(Sha256::digest(&bytes));
+        let source_docx = if extension_of(file_name_for_parse.as_deref()).as_deref() == Some("docx")
+        {
+            let samples = sample_values();
+            crate::docx_render::prepare_docx(
+                &bytes,
+                super::documents::AGENCY_TEMPLATE_PAGE_FRAME,
+                Some(&|text: &str| render_body(text, &samples)),
+            )
+            .map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?;
+            Some(bytes)
+        } else {
+            None
+        };
+        Ok::<_, (StatusCode, &'static str)>((body, source_docx, source_sha256))
+    })
+    .await
     {
-        Ok(value) => value,
-        Err((status, message)) => return err(status, message),
-    };
-    // A Word file is kept: the document is printed from it, as it looks in
-    // Word. It has to survive the preparation every print repeats.
-    let source_docx = if extension_of(file_name.as_deref()).as_deref() == Some("docx") {
-        if let Err(response) = prepared_docx(&bytes, &sample_values()) {
-            return response;
+        Ok(Ok(parsed)) => parsed,
+        Ok(Err((status, message))) => return err(status, message),
+        Err(error) => {
+            tracing::error!(error = %error, "parse imported document template task");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to process template file",
+            );
         }
-        Some(bytes.clone())
-    } else {
-        None
     };
 
-    // A file name is shown to staff only: keep its last path segment.
     let source_filename = file_name
         .as_deref()
         .map(|name| name.rsplit(['/', '\\']).next().unwrap_or(name).trim())
@@ -1121,14 +1050,12 @@ async fn import_template(
         .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem))
         .unwrap_or("Vorlage")
         .to_string();
-    let source_sha256 = hex::encode(Sha256::digest(&bytes));
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => return db_error("begin agency template import", error),
     };
 
-    // A new version of a known template keeps its name unless one is given.
     let (family_id, version_number, family_label) = match family_id {
         Some(family_id) => {
             let latest = match sqlx::query(
@@ -1242,8 +1169,6 @@ struct UpdateTemplateRequest {
     body: Option<String>,
 }
 
-/// Corrects a draft: its name, description, language and text. An activated
-/// or disabled version is never edited — a changed text is a new version.
 async fn update_template(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1307,8 +1232,6 @@ async fn update_template(
             if let Err(message) = validate_body(&value) {
                 return err(StatusCode::UNPROCESSABLE_ENTITY, message);
             }
-            // The text of a Word template is its file: it is changed in
-            // Word and uploaded again, not typed over here.
             if value != old_body && current.get::<bool, _>("exact_layout") {
                 return err(
                     StatusCode::CONFLICT,
@@ -1370,7 +1293,6 @@ async fn update_template(
     Json(json!({ "template": template })).into_response()
 }
 
-/// The template as a PDF on the GMED letterhead, filled with sample data.
 async fn preview_template(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1395,7 +1317,7 @@ async fn preview_template(
     let samples = sample_values();
     let text = render_body(&body, &samples);
     let docx = match row.get::<Option<Vec<u8>>, _>("source_docx") {
-        Some(source) => match prepared_docx(&source, &samples) {
+        Some(source) => match prepared_docx(source, samples).await {
             Ok(prepared) => Some(prepared),
             Err(response) => return response,
         },
@@ -1425,8 +1347,6 @@ async fn preview_template(
         .into_response()
 }
 
-/// Offers a checked draft (or a disabled version again) in "generate from
-/// template"; the version of the same template that was active steps back.
 async fn activate_template(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1530,8 +1450,6 @@ async fn activate_template(
     Json(json!({ "template": template, "replaced_template_ids": replaced })).into_response()
 }
 
-/// Takes a template out of "generate from template" (or drops a draft). The
-/// documents already generated from it stay as they are.
 async fn disable_template(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1650,14 +1568,11 @@ mod tests {
             "Bescheinigung\n\nHiermit bestätigen wir, dass {{patient_name}}, geboren am \
              {{ birth_date }}, M&M  betreut wird.\nZeile 1\nZeile 2"
         );
-        // A variable Word split into two runs is still one variable.
         let check = check_variables(&text);
         assert_eq!(check.used, vec!["patient_name", "birth_date"]);
         assert!(check.is_clean());
     }
 
-    /// The owner's sample of 2026-11-10: a centred bold 18 pt title, a date
-    /// against the right margin, body paragraphs, one bold and one centred.
     #[test]
     fn docx_keeps_heading_bold_and_alignment_as_line_marks() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1706,8 +1621,6 @@ mod tests {
             parse_template_line("**Fett**"),
             line(TemplateLineKind::Plain, true, "Fett")
         );
-        // Not marks: no space after the sign, bold only inside the line, an
-        // empty bold pair.
         assert_eq!(
             parse_template_line("#1 Nummer"),
             line(TemplateLineKind::Plain, false, "#1 Nummer")
@@ -1736,7 +1649,6 @@ mod tests {
             let (status, _) = template_text_from_file(Some(name), None, bytes).unwrap_err();
             assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{name}");
         }
-        // A zip that is not a Word document.
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
         archive
             .start_file("other.txt", zip::write::SimpleFileOptions::default())
@@ -1796,7 +1708,6 @@ mod tests {
                 "{{patient_name}} / {{ today }} / {{unknown}} / {{offen",
                 &values
             ),
-            // A value is never expanded a second time.
             "Erika {{today}} Muster / 10.11.2026 / {{unknown}} / {{offen"
         );
     }

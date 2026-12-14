@@ -3,11 +3,6 @@ import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-/**
- * Progressive-disclosure card built on GMed's native `.t-acc` CSS animation
- * tokens (`index.css`). Completed blocks and technical reference sections
- * collapse to a crisp one-line summary so the active task stands out clearly.
- */
 export function WizardCollapsibleCard({
   id,
   testId,

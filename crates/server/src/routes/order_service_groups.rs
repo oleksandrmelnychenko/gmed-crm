@@ -102,8 +102,6 @@ struct AppointmentDoctorParticipantInput {
 #[derive(Deserialize)]
 struct GenerateLinesRequest {
     override_duplicates: Option<bool>,
-    /// Confirms that new lines on an order the client signed reset the order
-    /// signatures (QA C3-01).
     #[serde(default)]
     confirm_signature_reset: bool,
 }
@@ -639,8 +637,6 @@ async fn list_appointment_doctor_participants(
     Extension(auth): Extension<AuthUser>,
     Path(appointment_id): Path<Uuid>,
 ) -> axum::response::Response {
-    // The CEO Assistant reads every appointment, read-only (owner decision
-    // 2026-10-11, QA final-C S3-C5); the write below stays CEO and PM only.
     if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo, Role::CeoAssistant])
     {
         return resp;
@@ -815,7 +811,6 @@ async fn replace_participants_in_tx(
         let role_label = normalize_optional_text(participant.role_label);
         let quantity_override = optional_decimal(participant.quantity_override);
         let unit_price_override = optional_decimal(participant.unit_price_override);
-        // An override is rounded and bound like the amount it replaces.
         let (quantity, unit_price, _) = service_line_amounts(
             quantity_override.unwrap_or(Decimal::ONE),
             unit_price_override.unwrap_or(Decimal::ZERO),
@@ -924,9 +919,6 @@ fn unique_participant_doctor_ids(
     Ok(ids)
 }
 
-/// A participant that is new to the group (or moves to another provider)
-/// needs an active, not archived provider; kept participants stay (owner
-/// decision 2026-09-28, Q11).
 async fn ensure_new_participant_provider_active_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     service_group_id: Uuid,
@@ -1182,9 +1174,6 @@ fn participant_json(row: sqlx::postgres::PgRow) -> serde_json::Value {
     })
 }
 
-/// Service groups are read like the commercial side of an order: by everyone
-/// who reads whole orders, on the orders they reach, so also by Billing and
-/// the CEO Assistant (QA 2026-10-31). Writes stay with the PM and the CEO.
 async fn ensure_order_read_access(
     state: &AppState,
     auth: &AuthUser,
@@ -1199,8 +1188,6 @@ async fn ensure_order_read_access(
     }
 }
 
-/// A completed or cancelled order takes no new planned work (`add_leistung`).
-/// The status is read under the row lock, so a cancellation running now is seen.
 async fn ensure_order_open_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     order_id: Uuid,
@@ -1223,7 +1210,6 @@ async fn ensure_order_open_in_tx(
         Some("completed" | "cancelled") => {
             Err(crate::routes::orders::order_closed_for_new_services())
         }
-        // A paused order takes no new planned work either (QA T2-34).
         Some("paused") => Err(crate::routes::orders::order_paused_for_new_work()),
         Some(_) => Ok(()),
     }
@@ -1264,8 +1250,6 @@ async fn ensure_order_access(
         )
     })?;
     let Some(patient_id) = patient_id else {
-        // A lead-stage order is written only by the manager who owns it, as
-        // it is read (owner decision 2026-12-09; security review F-009).
         let has_lead = row
             .try_get::<Option<Uuid>, _>("source_lead_id")
             .unwrap_or_default()
@@ -1339,9 +1323,6 @@ async fn ensure_appointment_access(
     }
 }
 
-/// An explicit deny on the patient (with `change`, also a deny of editing)
-/// closes the order's service groups even with an active assignment
-/// (security review F-009).
 async fn ensure_patient_not_denied(
     state: &AppState,
     auth: &AuthUser,

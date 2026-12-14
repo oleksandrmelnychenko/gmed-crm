@@ -34,7 +34,6 @@ import {
 import type { ContractItem } from "../model/types";
 
 type TerminateContractDialogProps = {
-  /** The contract to terminate; `null` closes the dialog. */
   contract: Pick<ContractItem, "id" | "contract_number"> | null;
   lang: Lang;
   onClose: () => void;
@@ -46,12 +45,6 @@ type PreviewState =
   | { status: "ready"; orders: TerminationPreviewOrder[] }
   | { status: "failed" };
 
-/**
- * Confirms a framework contract termination ("Kündigung"). The contract is
- * open-ended; after termination a new contract must be created and signed.
- * Open orders under the contract are stopped by the termination: the dialog
- * previews the final settlement per order and summarises the result.
- */
 export function TerminateContractDialog({
   contract,
   lang,
@@ -112,7 +105,6 @@ export function TerminateContractDialog({
       const { settlements = [], ...updated } = await terminateContract(contract.id, reason.trim());
       toast.success(tx("Договор расторгнут.", "Vertrag gekündigt."));
       if (settlements.length > 0) {
-        // Keep the summary on screen; the parent refreshes when it is dismissed.
         setResult({ contract: updated, settlements });
       } else {
         await onTerminated(updated);
@@ -295,7 +287,6 @@ export function TerminateContractDialog({
   );
 }
 
-/** Terminated-contract facts for a detail view: date, who, and why. */
 export function contractTerminationSummary(
   contract: Pick<ContractItem, "terminated_at" | "terminated_by_name" | "termination_reason">,
 ) {
@@ -333,11 +324,6 @@ export function ContractTerminationNote({
   );
 }
 
-/**
- * The appointments a termination cancels with the order (QA 2026-10-11 C-15):
- * upcoming ones and past ones that never took place (QA T2-06), how many and
- * when, before staff confirm.
- */
 export function CancelledAppointmentsNote({
   appointments,
   lang,

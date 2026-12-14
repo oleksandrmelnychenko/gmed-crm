@@ -125,7 +125,6 @@ async fn explicit_patient_deny_blocks_invoices_and_service_packages_for_billing_
     .await
     .unwrap();
 
-    // Baseline: all three can read patient invoices & service packages before DENY.
     for (uid, role) in [
         (billing_id, "billing"),
         (assistant_id, "ceo_assistant"),
@@ -156,7 +155,6 @@ async fn explicit_patient_deny_blocks_invoices_and_service_packages_for_billing_
         );
     }
 
-    // Apply explicit per-user DENY on the patient record.
     for (uid, role) in [
         (billing_id, "billing"),
         (assistant_id, "ceo_assistant"),
@@ -165,7 +163,6 @@ async fn explicit_patient_deny_blocks_invoices_and_service_packages_for_billing_
         seed_patient_deny(&pool, uid, role, admin_id, patient_id).await;
     }
 
-    // Explicit DENY must now refuse both invoices and service-packages.
     for (uid, role) in [
         (billing_id, "billing"),
         (assistant_id, "ceo_assistant"),
@@ -219,7 +216,6 @@ async fn capability_alignment_blocks_sales_create_order_and_fixes_work_types_tas
     let interpreter_bearer = auth_header_for(interpreter_id, "interpreter");
     let assistant_bearer = auth_header_for(assistant_id, "ceo_assistant");
 
-    // Sales does not hold `orders.edit` and must not create orders.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -230,12 +226,9 @@ async fn capability_alignment_blocks_sales_create_order_and_fixes_work_types_tas
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Sales holds `tasks.use` and can list tasks (scoped to own assignments).
     let (status, _) = json_request(&app, "GET", "/api/v1/tasks", &sales_bearer, None).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Specialization work types follow `providers.view`: ItAdmin denied, Interpreter allowed.
-    // An existing specialization: an unknown one is 404 for everyone.
     let spec_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM medical_specializations WHERE deleted_at IS NULL ORDER BY id LIMIT 1",
     )
@@ -262,7 +255,6 @@ async fn capability_alignment_blocks_sales_create_order_and_fixes_work_types_tas
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // CEO Assistant has read-only access to case snippets and case doctors.
     let (status, _) = json_request(
         &app,
         "GET",
@@ -302,7 +294,6 @@ async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
     .await
     .unwrap();
 
-    // 1. Login with X-Auth-Transport: cookie -> HttpOnly cookie set, JSON omits refresh_token.
     let login_req = Request::builder()
         .method("POST")
         .uri("/api/v1/auth/login")
@@ -338,7 +329,6 @@ async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
         "cookie transport login must omit refresh_token from JSON body"
     );
 
-    // 2. Cross-origin cookie refresh is rejected by CSRF origin check.
     let csrf_req = Request::builder()
         .method("POST")
         .uri("/api/v1/auth/refresh")
@@ -350,7 +340,6 @@ async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
     let csrf_resp = app.clone().oneshot(csrf_req).await.unwrap();
     assert_eq!(csrf_resp.status(), StatusCode::FORBIDDEN);
 
-    // 3. Same-origin cookie refresh with empty JSON body rotates the cookie and returns a new access token.
     let refresh_req = Request::builder()
         .method("POST")
         .uri("/api/v1/auth/refresh")
@@ -376,7 +365,6 @@ async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
     assert!(refresh_json["access_token"].as_str().is_some());
     assert!(refresh_json.get("refresh_token").is_none());
 
-    // 4. Logout clears the HttpOnly cookie via Max-Age=0.
     let logout_req = Request::builder()
         .method("POST")
         .uri("/api/v1/auth/logout")
@@ -394,8 +382,6 @@ async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
     assert!(cleared_cookie.contains("Max-Age=0"));
 }
 
-/// Security review F-013: with the access token gone, the refresh cookie
-/// alone ends the server session; the cookie no longer refreshes afterwards.
 #[tokio::test]
 async fn refresh_cookie_alone_ends_the_session() {
     let Some((app, pool, _admin_id)) = test_context().await else {

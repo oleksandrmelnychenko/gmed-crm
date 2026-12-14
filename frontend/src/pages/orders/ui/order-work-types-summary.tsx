@@ -60,7 +60,8 @@ export function SelectedWorkTypesSummary({
 }: SelectedWorkTypesSummaryProps) {
   if (workTypes.length === 0) return null;
 
-  const totalDuration = workTypes.filter(item => !selection || selection.ids.includes(item.id)).reduce(
+  const selectedWorkTypeIds = selection ? new Set(selection.ids) : null;
+  const totalDuration = workTypes.filter(item => !selectedWorkTypeIds || selectedWorkTypeIds.has(item.id)).reduce(
     (sum, workType) => sum + Math.max(1, workType.duration_hours),
     0,
   );

@@ -7,7 +7,6 @@ import { ALL_CAPABILITIES, ROLE_CAPABILITIES } from "./permissions";
 import { ROLE_PRIMARY_MODULES, primaryModuleIds, primaryModulesFor } from "./role-cabinets";
 import { ALL_STAFF_ROLES, canAccessStaffRoute } from "./staff-route-access";
 
-/** Capability names of the generated server snapshot. */
 function snapshotCapabilities(): Set<string> {
   const path = resolve(__dirname, "../../../docs/backlog/02_rbac-capability-snapshot.md");
   const names = new Set<string>();
@@ -28,7 +27,6 @@ describe("role cabinets", () => {
       expect(ROLE_PRIMARY_MODULES[role]?.length ?? 0, role).toBeGreaterThanOrEqual(1);
       expect(primaryModulesFor(role).length, role).toBeGreaterThanOrEqual(1);
     }
-    // The CEO lands on the executive map and keeps the full navigation.
     expect(ROLE_PRIMARY_MODULES.ceo).toEqual([]);
   });
 
@@ -104,7 +102,6 @@ describe("role cabinets", () => {
     expect(primaryModulesFor("concierge", ["leads.view"]).map((module) => module.id)).toEqual([
       "leads",
     ]);
-    // A role without a cabinet has no links even with capabilities.
     expect(primaryModulesFor("unknown", ROLE_CAPABILITIES.ceo)).toEqual([]);
     expect(primaryModulesFor("patient")).toEqual([]);
   });

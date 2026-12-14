@@ -30,7 +30,6 @@ type ProviderTaxonomyCarrier = {
   taxonomy_node?: ProviderTaxonomyPathItem | null;
   taxonomy_path?: ProviderTaxonomyPathItem[];
   taxonomy_node_ids?: string[];
-  /** Assigned nodes + all their ancestors; used for parent-category filtering. */
   taxonomy_filter_ids?: string[];
 };
 

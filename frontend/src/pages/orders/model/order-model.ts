@@ -82,11 +82,6 @@ export const EXTERNAL_INVOICE_STATUSES: ExternalInvoiceStatus[] = [
   "cancelled",
 ];
 
-/**
- * Next statuses the order page offers. Approving and recording a payment are
- * finance decisions (CEO, billing): without them only receipt and
- * cancellation remain, as the server enforces.
- */
 export function externalInvoiceStatusTransitions(
   current: ExternalInvoiceStatus,
   canDecidePayment = true,
@@ -112,10 +107,6 @@ export function isExternalInvoicePaymentDecision(status: ExternalInvoiceStatus) 
   return status === "approved" || status === "paid" || status === "overdue";
 }
 
-/**
- * Statuses a new supplier invoice may start in for this actor. Never
- * approved or overdue: approval is its own step (owner 2026-12-09, QA T5-40).
- */
 export function externalInvoiceCreateStatuses(canDecidePayment: boolean): ExternalInvoiceStatus[] {
   return EXTERNAL_INVOICE_STATUSES.filter((status) => status !== "approved" && status !== "overdue"
     && (canDecidePayment || !isExternalInvoicePaymentDecision(status)));
@@ -140,7 +131,6 @@ export function orderPermissions(actor?: Actor): OrdersPermissions {
     canAddLeistung: canEdit,
     canApproveLeistung: canEdit,
     canCancelLeistung: canEdit || hasCapability(actor, "invoices.finance"),
-    // Provider (external) invoices: the order owner or finance.
     canManageExternalInvoices: canEdit || hasCapability(actor, "invoices.finance"),
     canDecideExternalInvoicePayment: hasCapability(actor, "invoices.finance"),
     canManageEconomics: hasCapability(actor, "orders.economics"),
@@ -150,13 +140,6 @@ export function orderPermissions(actor?: Actor): OrdersPermissions {
   };
 }
 
-/**
- * Whether the signed-in user may press «Завершить» on an order checklist item.
- * Mirrors `complete_order_workflow_item` (workflow_checklists.rs): the CEO and
- * the patient manager complete any item, billing only an item assigned to them;
- * every other role (the read-only CEO assistant, QA F-C10) gets a 403, so the
- * control is not offered.
- */
 export function canCompleteOrderChecklistItem(
   actor: (CapabilityHolder & { id?: string }) | null | undefined,
   item: { owner_user_id: string | null },
@@ -170,11 +153,6 @@ export function canCompleteOrderChecklistItem(
   );
 }
 
-/**
- * The text shown when an order checklist change fails: a translated server
- * error stays, a refusal for the role reads `forbidden`, anything else the
- * translated `fallback` — never the raw English server message (QA F-C10).
- */
 export function workflowChecklistErrorText(
   error: unknown,
   texts: { fallback: string; forbidden: string },
@@ -186,10 +164,6 @@ export function workflowChecklistErrorText(
   return texts.fallback;
 }
 
-/**
- * `orders.view` without any commercial capability: the concierge and the
- * interpreter team lead read a projection of their part of an order.
- */
 export function readsOnlyOrderPart(actor?: Actor) {
   return (
     hasCapability(actor, "orders.view") &&
@@ -199,7 +173,6 @@ export function readsOnlyOrderPart(actor?: Actor) {
   );
 }
 
-/** Whether an order payload is a partial projection (see `readsOnlyOrderPart`). */
 export function isPartialOrderRead(detail: { read_scope?: OrderReadScope } | null | undefined) {
   return Boolean(detail?.read_scope && detail.read_scope !== "full");
 }
@@ -214,21 +187,10 @@ export function blankCreateOrderForm(): CreateOrderFormState {
   };
 }
 
-/**
- * The planned / estimate services of an order («Услуги и сметы»): basket
- * actuals (`basket_item === true`) are delivered billing records managed in
- * «Корзина» and must not duplicate into the estimate list or inflate its total.
- */
 export function estimateServices(leistungen: readonly Leistung[] | undefined): Leistung[] {
   return (leistungen ?? []).filter((line) => !line.basket_item);
 }
 
-/**
- * The tariff the order already has for a catalogue service (owner 2026-11-18):
- * the price version, price, VAT and discount of its first line that is not
- * cancelled. A later line of the same service takes it, not the catalogue's
- * current price. `null` when the order has no line of the service.
- */
 export function orderServiceTariff(
   leistungen: readonly Leistung[] | undefined,
   agencyServiceId: string,
@@ -255,13 +217,6 @@ export function orderServiceTariff(
   };
 }
 
-/**
- * The order lines a supplier invoice can be linked to («Связанная услуга»):
- * pass-through costs and a provider's line with a planned partner cost — a
- * clinic bills those. GMED's own services (also «Organisation der Behandlung»
- * or a hand-typed line with a doctor) are never on a supplier invoice
- * (QA 2026-11-19, QA3 C S3-5). The line already linked stays.
- */
 export function supplierInvoiceServiceOptions(
   leistungen: readonly Leistung[] | undefined,
   linkedId?: string | null,
@@ -274,20 +229,10 @@ export function supplierInvoiceServiceOptions(
   ));
 }
 
-/**
- * A supplier invoice of an order with pass-through lines names the order
- * service it pays (owner 2026-11-30); the server refuses it without one
- * (422 `external_invoice_service_required`).
- */
 export function supplierInvoiceServiceRequired(leistungen: readonly Leistung[] | undefined): boolean {
   return (leistungen ?? []).some((line) => line.is_cost_passthrough && line.status !== "cancelled");
 }
 
-/**
- * The text of a supplier invoice change the server refused because the
- * order service would be removed or stay missing (owner 2026-11-30);
- * `null` for any other error.
- */
 export function supplierInvoiceServiceRequiredText(error: unknown, lang: string): string | null {
   if (!(error instanceof ApiRequestError) || error.code !== "external_invoice_service_required") return null;
   return lang === "de"
@@ -295,7 +240,6 @@ export function supplierInvoiceServiceRequiredText(error: unknown, lang: string)
     : "Выберите услугу заказа, которую оплачивает этот счёт.";
 }
 
-/** A tax profile an order position can carry (`GET /tax-profiles`). */
 export type PositionTaxProfile = {
   id: string;
   profile_key: string;
@@ -305,11 +249,6 @@ export type PositionTaxProfile = {
   is_active: boolean;
 };
 
-/**
- * The service form after «транзит» is ticked or cleared (owner 2026-11-19):
- * a pass-through cost carries «Durchlaufender Posten 0 %», billed at 0 %;
- * clearing it leaves the profile to staff or the server's default.
- */
 export function withCostPassthrough(
   form: LeistungFormState,
   checked: boolean,
@@ -323,7 +262,6 @@ export function withCostPassthrough(
   return { ...form, isCostPassthrough: false, externalDocumentId: "", taxProfileId: keepProfile ? form.taxProfileId : "" };
 }
 
-/** The form with a tax profile picked: its rate is the position's VAT. */
 export function withTaxProfile(
   form: LeistungFormState,
   profileId: string,
@@ -549,10 +487,6 @@ export function optString(value: string) {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-// Dates in the order workspace read DD.MM.YYYY in every staff language
-// (docs/architecture/patient-order-wizard-plan_ua.md). A calendar date
-// ("2026-09-27") is never shifted through a time zone, and a date-only value
-// stored as a UTC-midnight timestamp shows no time of day ("03:00").
 const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const UTC_MIDNIGHT = /^(\d{4})-(\d{2})-(\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)$/;
 
@@ -561,7 +495,6 @@ function calendarDateLabel(value: string): string | null {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : null;
 }
 
-/** DD.MM.YYYY of a calendar date or of a timestamp's Berlin date. */
 export function formatDate(
   value: string | null | undefined,
   _locale = "de-DE",
@@ -595,7 +528,6 @@ export function formatNumber(value: unknown, locale = "de-DE") {
 export function formatCurrency(value: unknown, currency = "EUR", _locale = "de-DE") {
   void _locale;
   const parsed = numberFromUnknown(value);
-  // Unparseable values still render in the unified money style, never "0 EUR".
   return formatMoneyAmount(parsed ?? 0, currency);
 }
 
@@ -610,10 +542,6 @@ export function formatOptionalCurrency(
     : formatCurrency(value, currency, locale);
 }
 
-/**
- * "DD.MM.YYYY HH:mm" of a timestamp in Berlin time; a date-only value (a
- * calendar date or a UTC-midnight timestamp) shows the date alone.
- */
 export function formatDateTime(
   value: string | null | undefined,
   _locale = "de-DE",
@@ -624,7 +552,6 @@ export function formatDateTime(
   return calendarDateLabel(value) ?? (formatAppDateTime(value) || value);
 }
 
-/** DD.MM.YYYY; the same rules as {@link formatDate}. */
 export function formatDateOnly(
   value: string | null | undefined,
   locale = "de-DE",
@@ -637,7 +564,6 @@ function toDateTimeInputValue(value: string | null | undefined) {
   return isoToBerlinLocalInput(value);
 }
 
-/** A `datetime-local` value, read as Berlin time, as an API timestamp; null when empty or invalid. */
 export function inputDateTimeToApiValue(value: string) {
   return berlinLocalInputToIso(value);
 }
@@ -659,7 +585,6 @@ export function nextPhase(current: string) {
   return ORDER_PHASES[index + 1];
 }
 
-/** Net total of the order's service lines; cancelled lines no longer count. */
 export function sumLeistungTotals(items: Leistung[]) {
   return items.reduce((sum, item) => {
     if (item.status === "cancelled") return sum;
@@ -667,11 +592,6 @@ export function sumLeistungTotals(items: Leistung[]) {
   }, 0);
 }
 
-/**
- * Net, VAT and gross of one order service line, rounded like quotes and
- * invoices (pass-through costs carry no VAT). The gross is what the line adds
- * to the order total.
- */
 export function leistungLineAmounts(item: Leistung): MoneyLineAmounts {
   const quantity = numberFromUnknown(item.quantity) ?? 0;
   const unitPrice =
@@ -683,11 +603,6 @@ export function leistungLineAmounts(item: Leistung): MoneyLineAmounts {
   return moneyLineAmounts(quantity, unitPrice, vatRate, discount);
 }
 
-/**
- * The VAT shown for an order service: the rate it is billed with. A
- * pass-through line (e.g. a hotel bought at 7 %) is re-billed at 0 %; its
- * purchase rate is named as information only ("0 % (закупка 7 %)").
- */
 export function leistungVatLabel(item: Leistung, locale = "de-DE", lang = "ru") {
   const stored = numberFromUnknown(item.vat_rate_snapshot) ?? numberFromUnknown(item.vat_rate) ?? 0;
   if (!item.is_cost_passthrough) return `${formatNumber(stored, locale)} %`;
@@ -696,23 +611,14 @@ export function leistungVatLabel(item: Leistung, locale = "de-DE", lang = "ru") 
   return lang === "de" ? `0 % (Einkauf ${purchase})` : `0 % (закупка ${purchase})`;
 }
 
-/** Delivered: marked delivered (or approved), also when invoiced afterwards. */
 function leistungDelivered(item: Leistung) {
   return item.status === "delivered" || item.status === "approved" || Boolean(item.delivered_at);
 }
 
-/** Approved: approved, also when invoiced afterwards. */
 function leistungApproved(item: Leistung) {
   return item.status === "approved" || Boolean(item.approved_at);
 }
 
-/**
- * Counters of the order services. Cancelled lines are left out of the totals
- * and counted separately. The counters read the same facts as each line
- * ("Оказано" / "Утверждено"): an invoiced service counts as delivered or
- * approved only when it was (QA D3-07: a service invoiced in advance is not
- * delivered); "awaiting approval" is delivered but not yet approved.
- */
 export function summarizeLeistungMetrics(items: Leistung[]) {
   const active = items.filter((item) => item.status !== "cancelled");
   return {
@@ -726,10 +632,6 @@ export function summarizeLeistungMetrics(items: Leistung[]) {
   };
 }
 
-/**
- * Gross total of the order services that are not cancelled — the order total
- * the server reports as `total_estimated` for an order with services.
- */
 export function sumLeistungGross(items: Leistung[]) {
   return roundCents(
     items.reduce(
@@ -739,12 +641,6 @@ export function sumLeistungGross(items: Leistung[]) {
   );
 }
 
-/**
- * The delivered part of the order total (QA T2-09): the lines the server's
- * `order_service_total_gross` counts (not cancelled, billed to the patient;
- * basket items only while the order has no such estimate line) that are
- * delivered. Pass all order services.
- */
 export function sumDeliveredLeistungGross(items: readonly Leistung[] | undefined) {
   const counted = (items ?? []).filter(
     (item) => item.status !== "cancelled" && item.patient_billable !== false,
@@ -761,11 +657,6 @@ export function sumDeliveredLeistungGross(items: readonly Leistung[] | undefined
   );
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useOrderLabels()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const ORDER_LANGUAGE_HELPERS = {
   recheckMissingFieldLabel,
   workflowChecklistLabel,

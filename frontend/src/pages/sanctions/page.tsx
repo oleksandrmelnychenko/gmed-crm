@@ -1,8 +1,3 @@
-/**
- * CEO review of possible EU sanctions list matches (/sanctions): side-by-side
- * comparison, decisions with a reason, manual FiSaLis check, country blocks
- * and the list itself. See docs/architecture/sanctions-screening_ua.md.
- */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -69,20 +64,12 @@ import {
 } from "./model";
 
 type Tab = "open" | "decided" | "countries" | "list" | "risk";
-/**
- * Relations the kind label already names (`lead_payer`, `lead_recipient`, `patient_relation`,
- * `payer_contact`).
- */
 const HIDDEN_RELATIONS = new Set<string>([
   "payer",
   "invoice_recipient",
   ...PATIENT_RELATION_ROLES,
   PAYER_CONTACT_RELATION,
 ]);
-/**
- * The stored relation of a screened person ("mother", "father; payer",
- * "guardian; invoice_recipient") in words, not as codes (QA 2026-11-04 A-4).
- */
 function sanctionsRelationLabel(relation: string, lang: "ru" | "de"): string {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   return relation
@@ -125,8 +112,6 @@ function SubjectDetails({
   t: Translations;
   lang: "ru" | "de";
 }) {
-  // An organisation has no birth date and no citizenship (QA 2026-10-10): its country is the seat.
-  // A bank's country is the country of the account (owner decision 2026-10-11).
   const organisation = subject.organisation;
   return (
     <dl className="space-y-2">
@@ -152,7 +137,6 @@ function SubjectDetails({
           {countryList(subject.residence, lang)}
         </Row>
       ) : null}
-      {/* The kind label already says "payer" or "invoice recipient". */}
       {subject.relation && !HIDDEN_RELATIONS.has(subject.relation) && !bank ? (
         <Row label={t.sanctions_field_relation}>{sanctionsRelationLabel(subject.relation, lang)}</Row>
       ) : null}
@@ -175,7 +159,6 @@ export function HitCard({
   const subject = hit.current_subject ?? hit.subject_snapshot;
   const changed = subjectChanged(hit);
   const entry = hit.list_entry;
-  // For a bank FiSaLis is searched by the bank's name as well.
   const name = fisalisSearchText(subject);
   const bank = hit.subject_kind === "lead_bank";
   const ownerLabel = sanctionsHitOwnerLabel(hit, name, t);
@@ -186,7 +169,6 @@ export function HitCard({
   const dobMatch = dobMatchLabel(hit.match_details.dob, t);
 
   const openFisalis = () => {
-    // The name goes to the clipboard, never into the URL; FiSaLis opens empty.
     const copying = copyText(name, cardRef.current);
     window.open(FISALIS_URL, "_blank", "noopener,noreferrer");
     void copying.then((ok) => {
@@ -216,7 +198,6 @@ export function HitCard({
             <span className="text-sm font-semibold" data-testid="sanctions-hit-kind">
               {subjectKindLabel(hit.subject_kind, t, hit.subject_ref, subject.relation)}
             </span>
-            {/* The matched person first, then whose record it is (QA F-x4). */}
             {name ? <span className="text-sm font-medium" data-testid="sanctions-hit-person">· {name}</span> : null}
             {ownerLabel ? <span className="text-sm text-muted-foreground" data-testid="sanctions-hit-owner">· {ownerLabel}</span> : null}
             {hit.patient_number ? <span className="font-mono text-xs text-muted-foreground">{hit.patient_number}</span> : null}
@@ -264,7 +245,6 @@ export function HitCard({
             {entry.subject_type === "entity" ? null : (
               <Row label={t.sanctions_field_dob}>
                 {listBirthDates}
-                {/* A real space, not a margin: copied or read text must not run together (QA N-07). */}
                 {dobMatch ? (
                   <>
                     {listBirthDates ? " " : null}
@@ -341,7 +321,6 @@ export function HitCard({
           ) : null}
         </div>
       ) : hit.status === "no_longer_matches" ? (
-        // Closed by re-screening itself (owner 2026-11-16): no CEO decision.
         <p className="text-xs text-muted-foreground" data-testid="sanctions-hit-auto-closed">
           {formatUiText(t.sanctions_auto_closed, {
             date: hit.decided_at ? formatAppDateTime(hit.decided_at) : "",
@@ -375,10 +354,6 @@ export function HitCard({
   );
 }
 
-/**
- * The hits of one tab. Every load (also the one after a decision) reports the
- * counts, so the tab label never shows a stale number (QA 2026-10-11 N-05).
- */
 function HitsTab({
   status,
   onCounts,
@@ -433,7 +408,6 @@ function HitsTab({
   );
 }
 
-/** One lead or patient of the «Страны» tab. */
 type CountryBlockItem = {
   kind: "lead" | "patient";
   id: string;
@@ -446,7 +420,6 @@ type CountryBlockItem = {
   subjects: CountrySubject[];
 };
 
-/** "Default payer: Beispiel GmbH (organisation) — Russia". */
 function countrySubjectLine(subject: CountrySubject, t: Translations, lang: Lang): string {
   const role =
     subject.kind === "paying_patient"
@@ -490,8 +463,6 @@ function CountriesTab() {
   const [data, setData] = useState<CountryBlocksResponse | null>(null);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
-  // The whole row: the lift dialog names the patient or lead and who carries
-  // the blocked country (QA 2026-10-12 B3-13).
   const [lifting, setLifting] = useState<CountryBlockItem | null>(null);
   const [revoking, setRevoking] = useState<{ overrideId: string } | null>(null);
 
@@ -601,7 +572,6 @@ function CountriesTab() {
         onClose={() => setLifting(null)}
       >
         {lifting ? (
-          // Whose block is lifted and who carries the country (QA 2026-10-12 B3-13).
           <div
             className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-sm"
             data-testid="sanctions-country-lift-subject"
@@ -660,9 +630,6 @@ export function SanctionsPage() {
   const requested = params.get("tab") as Tab | null;
   const tab: Tab = requested && TABS.includes(requested) ? requested : "open";
   const [openCount, setOpenCount] = useState<number | null>(null);
-  // Leads that wait for a risk decision: counted on the tab and announced on
-  // the other tabs, where "Совпадений нет" used to be all the page said
-  // while a decision was waiting (QA 2026-11-10, E F-6).
   const [riskWaiting, setRiskWaiting] = useState<number | null>(null);
   const navigationRef = useRef<HTMLElement>(null);
   const showsHits = tab === "open" || tab === "decided";
@@ -694,7 +661,6 @@ export function SanctionsPage() {
   }, [tab]);
 
   useEffect(() => {
-    // The hit tabs report the counts with every load of their list.
     if (showsHits) return undefined;
     let cancelled = false;
     sanctionsApi
@@ -711,7 +677,6 @@ export function SanctionsPage() {
   }, [tab, showsHits]);
 
   useEffect(() => {
-    // The risk tab reports its queue with every load of its own.
     if (tab === "risk") return undefined;
     let cancelled = false;
     riskConfigApi
@@ -759,8 +724,6 @@ export function SanctionsPage() {
             variant="ghost"
             data-workspace-tab
             aria-current={entry === tab ? "page" : undefined}
-            // A tab is never narrower than its label (release QA E F-7: the
-            // German «Risikobewertung (3)» ran over its cell on a phone).
             className="h-9 flex-1 shrink-0 rounded-lg px-3 text-xs"
             onClick={() => setParams(entry === "open" ? {} : { tab: entry }, { replace: true })}
           >

@@ -1,11 +1,4 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-/**
- * "GwG-Unterweisung (§ 6 Abs. 2 GwG)" in "SOP и обучение": the CEO documents
- * the yearly AML instruction and the reliability check per employee; the
- * generated sheet and its signed scan live in the personnel file. An employee
- * with a personnel file sees the own records. See
- * docs/architecture/gwg-staff-training_ua.md.
- */
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
@@ -98,7 +91,6 @@ function DueBadge({ t }: { t: Translations }) {
   );
 }
 
-/** Open / upload buttons of one record. */
 function RecordActions({
   record,
   t,
@@ -163,7 +155,6 @@ function RecordActions({
   );
 }
 
-/** The employees with their last instruction, status and due warning. */
 export function GwgTrainingTable({
   employees,
   t,
@@ -288,7 +279,6 @@ export function GwgTrainingTable({
   );
 }
 
-/** One record in a history list (CEO sheet and the employee's own view). */
 function RecordList({
   records,
   t,
@@ -387,7 +377,6 @@ function Labeled({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The fields of the instruction form, in the order of the sheet. */
 export function GwgTrainingFormFields({
   form,
   employee,
@@ -856,10 +845,6 @@ function GwgOwnTrainingsView() {
   );
 }
 
-/**
- * The CEO (personnel capabilities) manages every employee's records; an
- * employee with a personnel file sees the own ones; everyone else nothing.
- */
 export function GwgTrainingSection() {
   const { user } = useAuth();
   if (hasCapability(user, "personnel.view")) return <GwgTrainingManager />;

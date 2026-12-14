@@ -5,7 +5,6 @@ import { normalizeIdentityRecognition } from "@/pages/leads/model/identity-recog
 import { defaultRecognitionSelection, recognitionRows } from "./lead-request-identity-recognition";
 import { leadRequestText } from "./lead-request-text";
 
-// Synthetic values of the ICAO Doc 9303 specimen ("Utopia"), never a real document.
 const answer = (status: "verified" | "unverified", checks: Partial<Record<string, boolean>> = {}) =>
   normalizeIdentityRecognition({
     status,
@@ -49,7 +48,6 @@ describe("the cabinet's proposal from the scan", () => {
 
   it("ticks nothing a failed check digit covers", () => {
     const rows = recognitionRows(answer("unverified", { document_number: false, composite: false }), empty, text, "de");
-    // The type and the country need the whole zone; the date has its own digit.
     expect(defaultRecognitionSelection(rows)).toEqual(["id_valid_until"]);
   });
 

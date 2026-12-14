@@ -383,9 +383,6 @@ async fn patient_can_export_own_data_via_me_export() {
 
     seed_patient_assignment(&pool, patient_id, patient_user_id, admin_id).await;
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
-    // QA T6-07: the address, the citizenships and the medical record as the
-    // portal shows it belong to the patient's own copy; the staff note of a
-    // diagnosis does not.
     sqlx::query(
         r#"UPDATE patients
            SET address_street = 'Musterweg 1', address_zip = '86150',
@@ -459,7 +456,6 @@ async fn patient_can_download_own_data_export_bundle_as_zip() {
     assert!(audit_count >= 1);
 }
 
-/// A document with a stored row only, shared with `login` on the portal.
 async fn seed_shared_document(
     pool: &PgPool,
     patient_id: Uuid,
@@ -501,8 +497,6 @@ async fn seed_shared_document(
     document_id
 }
 
-/// A chat message; `patient` `None` is a legacy message from before the
-/// patient tag that the backfill could not attribute.
 async fn seed_chat_message(
     pool: &PgPool,
     from_user: Uuid,
@@ -531,10 +525,6 @@ fn listed_ids(export: &Value, section: &str) -> Vec<String> {
         .collect()
 }
 
-/// QA 2026-10-31: the patient's own Art. 15 download holds what the login sees
-/// in the portal. AML evidence and a third party's papers stay out even with
-/// a share (§ 47 GwG), and so do what staff did not release, staff notes,
-/// the other parent's uploads and chat.
 #[tokio::test]
 async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -563,7 +553,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
         .await
         .unwrap();
 
-    // Staff file three documents; only the first goes to the portal.
     let mut filed = Vec::new();
     for name in ["released", "unreleased", "signed-off"] {
         let (status, body) = multipart_upload(
@@ -598,7 +587,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Each parent uploads a document of their own.
     let mut uploads = Vec::new();
     for bearer in [&mother_bearer, &father_bearer] {
         let (status, body) = multipart_upload(
@@ -615,8 +603,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
         uploads.push(body["id"].as_str().unwrap().to_string());
     }
 
-    // The portal takes documents only (global QA 2026-11-10: `.exe` and `.sh`
-    // were stored and shown to staff).
     for (file_name, bytes) in [
         ("qa-test.exe", b"MZ\x90\x00synthetic".as_slice()),
         ("qa-script.sh", b"#!/bin/sh\necho synthetic".as_slice()),
@@ -639,7 +625,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
         );
     }
 
-    // Released by mistake, they are still closed.
     for (art, category) in [
         ("enhanced_due_diligence", "compliance_aml"),
         ("gwg_identification", "compliance_aml"),
@@ -649,7 +634,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
         seed_shared_document(&pool, patient_id, mother, manager, art, category).await;
     }
 
-    // Issued, a draft, hidden, and issued without the amounts.
     let issued = seed_invoice(&pool, order_id, patient_id, admin_id, &format!("{tag}-1")).await;
     let draft = seed_invoice_with_status(
         &pool,
@@ -684,7 +668,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     .await
     .unwrap();
 
-    // A quote sent, a draft, and one of the order whose amounts are hidden.
     let quoted_order = seed_order(&pool, patient_id, admin_id, &format!("{tag}-quoted")).await;
     let mut quotes = Vec::new();
     for (suffix, order, quote_status) in [
@@ -728,8 +711,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     assert!(!payload.contains("STAFF-NOTE"), "{payload}");
     assert!(!payload.contains("CHAT-of-the-father"), "{payload}");
     assert!(payload.contains("CHAT-of-the-mother"), "{payload}");
-    // An untagged legacy message is not bound to this child: not exported
-    // to the portal (security review F-017).
     assert!(!payload.contains("LEGACY-of-the-mother"), "{payload}");
 
     let mut documents = listed_ids(&export, "documents");
@@ -788,7 +769,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
         assert!(export.get(section).is_none(), "{section}: {export}");
     }
 
-    // The ZIP holds the same files and no others.
     let (status, bytes) =
         bytes_request(&app, "GET", "/api/v1/me/export?format=zip", &mother_bearer).await;
     assert_eq!(status, StatusCode::OK);
@@ -802,7 +782,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     files.sort();
     assert_eq!(files, ["mine.pdf", "released.pdf"], "{files:?}");
 
-    // The staff handler still gets the whole file and reviews it.
     let path = format!("/api/v1/admin/compliance/patient/{patient_id}/export");
     let (status, full) = json_request(&app, "GET", &path, &manager_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{full}");
@@ -814,8 +793,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     assert!(payload.contains("CHAT-of-the-father"), "{payload}");
     assert_eq!(full["messages_manual_review"], json!([]), "{full}");
 
-    // A parent with another child: his chat concerns that child too, so it
-    // is named for manual handling instead of going into this patient's file.
     let sibling = seed_patient(&pool, admin_id, &format!("{tag}-sibling")).await;
     seed_patient_assignment(&pool, sibling, father, admin_id).await;
     let (status, full) = json_request(&app, "GET", &path, &manager_bearer, None).await;
@@ -828,7 +805,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     assert_eq!(manual[0]["user_id"], father.to_string(), "{full}");
     assert_eq!(manual[0]["message_count"], 1, "{full}");
 
-    // So is a login whose access to the patient ended.
     sqlx::query(
         "UPDATE patient_assignments SET revoked_at = now() WHERE patient_id = $1 AND user_id = $2",
     )
@@ -839,8 +815,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     .unwrap();
     let (status, full) = json_request(&app, "GET", &path, &manager_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{full}");
-    // Its untagged messages go to manual review; one tagged with this
-    // patient stays in the patient's file.
     assert!(!full.to_string().contains("LEGACY-of-the-mother"), "{full}");
     assert!(full.to_string().contains("CHAT-of-the-mother"), "{full}");
     assert_eq!(
@@ -850,11 +824,6 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     );
 }
 
-/// QA 2026-11-13 F-B2: the staff's Art. 15 export holds the patient's own data
-/// only, like the patient's own download: the payer's GwG sheet (person or
-/// organisation), the payer's Selbstauskunft, the declaration on the third
-/// party's cost coverage and a representative's ID scan are named as not
-/// included, without their name, notes or file.
 #[tokio::test]
 async fn the_staff_export_leaves_out_other_persons_documents() {
     use std::io::Read;
@@ -998,7 +967,6 @@ async fn the_staff_export_leaves_out_other_persons_documents() {
     assert!(!readme.contains("selbstauskunft"), "{readme}");
 }
 
-/// QA 2026-10-31: the staff's note on an order event stays with the staff.
 #[tokio::test]
 async fn an_order_event_reaches_the_patient_without_the_staff_note() {
     let Some(suite) = support::suite_context(TEST_SECRET).await else {
@@ -1044,8 +1012,6 @@ async fn an_order_event_reaches_the_patient_without_the_staff_note() {
     assert!(!staff.0.contains(&login), "{events:?}");
 }
 
-/// F-029: supplier invoice amounts and settlement figures of an order stay
-/// with the staff; the patient's login gets only the portal's order fields.
 #[tokio::test]
 async fn a_portal_login_gets_no_supplier_amounts_of_an_order() {
     let Some(suite) = support::suite_context(TEST_SECRET).await else {
@@ -1090,8 +1056,6 @@ async fn a_portal_login_gets_no_supplier_amounts_of_an_order() {
         }),
     )
     .await;
-    // An overdue supplier invoice that is no receivable of the patient (here:
-    // none at all) is GMED's own cost and stays with the staff.
     gmed_server::realtime::publish_order_event(
         &suite.state,
         None,
@@ -1399,7 +1363,6 @@ async fn patient_can_upload_document_for_self_and_download_it() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["id"], document_id);
     assert_eq!(items[0]["art"], "patient_medical_upload");
-    // QA 2026-10-31: staff write the same column, so it stays out.
     assert!(items[0].get("notes").is_none(), "{body}");
 
     let (status, bytes) = bytes_request(
@@ -1467,7 +1430,6 @@ async fn patient_identity_upload_is_stored_as_a_passport_scan() {
     let items = body.as_array().expect("patient uploads");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["id"], document_id);
-    // The type and category the required "passport" document accepts.
     assert_eq!(items[0]["art"], "passport_scan");
     assert_eq!(items[0]["category"], "identity");
     assert_eq!(items[0]["is_medical"], false);
@@ -1873,10 +1835,7 @@ async fn patient_sees_staff_processing_updates_for_portal_service_and_loses_canc
     .await;
     assert_eq!(status, StatusCode::OK, "{booked}");
     assert_eq!(booked["service"]["status"], "booked");
-    // The name the patient gave stays; the partner booking fills only an
-    // empty vendor name (concierge QA 2026-11-12 D-5).
     assert_eq!(booked["service"]["vendor_name"], "Airport Hilton");
-    // The patient is told that the booking was requested (D-3 / B S2-1).
     let booking_notices: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM user_notifications
            WHERE user_id = $1
@@ -1960,10 +1919,6 @@ async fn patient_sees_staff_processing_updates_for_portal_service_and_loses_canc
     );
 }
 
-/// Release QA S2-1 (owner decision 2026-11-11): staff keep an internal note,
-/// write a separate note for the patient, and never change the patient's
-/// own request note; the portal API carries none of the internal text and
-/// no amount of the internal calculation.
 #[tokio::test]
 async fn portal_service_api_never_carries_internal_staff_text() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -1979,7 +1934,6 @@ async fn portal_service_api_never_carries_internal_staff_text() {
     let patient_bearer = auth_header_for(patient_user_id, "patient");
     let pm_bearer = auth_header_for(patient_manager_id, "patient_manager");
 
-    // A staff-created service with every kind of staff text.
     let (status, staff_created) = json_request(
         &app,
         "POST",
@@ -2009,7 +1963,6 @@ async fn portal_service_api_never_carries_internal_staff_text() {
         "Your driver waits at exit B."
     );
 
-    // A patient request whose own note staff then try to overwrite.
     let (status, requested) = json_request(
         &app,
         "POST",
@@ -2025,8 +1978,6 @@ async fn portal_service_api_never_carries_internal_staff_text() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{requested}");
     assert_eq!(requested["patient_note"], "Ground floor room, please.");
-    // The patient's budget has its own field (owner 2026-11-11); the internal
-    // estimate is not prefilled from it.
     assert_eq!(requested["patient_budget"], "450.00");
     assert!(requested.get("cost_estimate").is_none(), "{requested}");
     let request_id = requested["id"].as_str().expect("request id").to_string();
@@ -2061,12 +2012,9 @@ async fn portal_service_api_never_carries_internal_staff_text() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["service_notes"], "INTERNAL-NOTE second request");
     assert_eq!(saved["patient_note"], "Ground floor room, please.");
-    // Staff set their own estimate; the patient's budget stays as requested.
     assert_eq!(saved["cost_estimate"], "123.45");
     assert_eq!(saved["patient_budget"], "450.00");
 
-    // Owner decision 2026-11-12: the concierge may change the internal
-    // estimate too; it stays internal like the PM's.
     let concierge_id = seed_user(&pool, &format!("{tag}-concierge"), "concierge").await;
     seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
@@ -2151,7 +2099,6 @@ async fn portal_service_api_never_carries_internal_staff_text() {
         .expect("patient request");
     assert_eq!(hotel["patient_note"], "Ground floor room, please.");
     assert!(hotel["patient_visible_note"].is_null());
-    // «Ваш бюджет»: the patient's own amount, unchanged by the staff save.
     assert_eq!(hotel["patient_budget"], "450.00");
     assert!(transfer["patient_budget"].is_null());
 }
@@ -2338,9 +2285,6 @@ async fn me_reports_the_role_capabilities() {
     assert!(!capabilities.contains(&"patients.view"), "{capabilities:?}");
 }
 
-/// Owner 2026-10-26: the idle sign-out is a CEO setting (15–720 minutes,
-/// 0 = off) that every signed-in client, patient logins included, reads from
-/// `GET /me`.
 #[tokio::test]
 async fn me_carries_the_idle_logout_minutes_the_ceo_set() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2416,7 +2360,6 @@ fn ids_of(list: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The portal lists the closure test reads, with the number of entries each.
 async fn portal_counts(app: &axum::Router, bearer: &str) -> Vec<(&'static str, usize, Value)> {
     let mut seen = Vec::new();
     for path in [
@@ -2440,7 +2383,6 @@ async fn portal_counts(app: &axum::Router, bearer: &str) -> Vec<(&'static str, u
     seen
 }
 
-/// The other portal reads the closed cabinet filters; each answers 200.
 async fn portal_reads(app: &axum::Router, bearer: &str) -> Value {
     let mut seen = serde_json::Map::new();
     for path in [
@@ -2458,7 +2400,6 @@ async fn portal_reads(app: &axum::Router, bearer: &str) -> Value {
         "/api/v1/notifications/unread-count",
     ] {
         let (status, body) = json_request(app, "GET", path, bearer, None).await;
-        // A record without clinical data answers 404 open and closed alike.
         if !(path == "/api/v1/me/clinical" && status == StatusCode::NOT_FOUND) {
             assert_eq!(status, StatusCode::OK, "{path}: {body}");
         }
@@ -2467,11 +2408,6 @@ async fn portal_reads(app: &axum::Router, bearer: &str) -> Value {
     Value::Object(seen)
 }
 
-/// Owner decision 2026-11-30: staff close the patient cabinet. The portal
-/// login then sees none of the patient's documents, invoices, tariffs,
-/// visits, recommendations, conversations or notifications — except the
-/// items staff kept in the closing dialog — and opening lifts the gate. Each
-/// switch writes its audit row in the same transaction.
 #[tokio::test]
 async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_it() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2534,7 +2470,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .await
     .unwrap();
 
-    // Open: everything shows.
     let open = portal_counts(&app, &patient_bearer).await;
     for (path, count, body) in &open {
         assert!(*count > 0, "open cabinet shows {path}: {body}");
@@ -2557,7 +2492,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     );
     assert_eq!(open_reads["/api/v1/notifications/unread-count"]["count"], 1);
 
-    // Only the CEO and patient managers switch it.
     let closure_path = format!("/api/v1/patients/{patient_id}/portal-closure");
     let (status, _) = json_request(
         &app,
@@ -2569,7 +2503,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The dialog lists what the portal shows now.
     let (status, closure) = json_request(&app, "GET", &closure_path, &manager_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{closure}");
     assert_eq!(closure["closed"], false);
@@ -2599,7 +2532,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     }
     assert!(listed.iter().any(|(kind, _)| kind == "order"), "{closure}");
 
-    // An item the portal does not show cannot be kept.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2613,7 +2545,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Close, keeping one document and the conversation with the manager.
     let (status, closure) = json_request(
         &app,
         "POST",
@@ -2644,7 +2575,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
         "{}",
         closed[5].2
     );
-    // The other reads answer with their normal empty states.
     let closed_reads = portal_reads(&app, &patient_bearer).await;
     assert!(
         !closed_reads["/api/v1/me/account-statement"]
@@ -2705,7 +2635,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
         concierge_unread, 1,
         "a hidden conversation is not marked read"
     );
-    // A portal login reads no closure state, not even its own.
     let (status, _) = json_request(&app, "GET", &closure_path, &patient_bearer, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(
@@ -2729,11 +2658,9 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
         json_request(&app, "GET", "/api/v1/me/export", &patient_bearer, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "portal_closed");
-    // Sign-in and the account stay.
     let (status, _) = json_request(&app, "GET", "/api/v1/me", &patient_bearer, None).await;
     assert_eq!(status, StatusCode::OK);
 
-    // The switch is audited in the same transaction, with the kept items.
     let (closed_rows, kept_in_audit): (i64, Option<i64>) = sqlx::query_as(
         r#"SELECT count(*), max(jsonb_array_length(context -> 'keep_visible'))::bigint
            FROM audit_log
@@ -2747,7 +2674,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .unwrap();
     assert_eq!((closed_rows, kept_in_audit), (1, Some(2)));
 
-    // Opening lifts the gate and clears the kept items.
     let (status, closure) = json_request(
         &app,
         "POST",
@@ -2776,8 +2702,6 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     assert_eq!(opened_rows, 1);
 }
 
-/// Client list 2026-12-10: notes on diagnoses and medications reach the
-/// portal only when staff mark them for the patient.
 #[tokio::test]
 async fn a_clinical_note_reaches_the_patient_only_when_staff_mark_it() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2851,7 +2775,6 @@ async fn a_clinical_note_reaches_the_patient_only_when_staff_mark_it() {
         .unwrap();
     assert_eq!(listed["note"], "Mit Essen einnehmen");
 
-    // A save that leaves the note out keeps it and its mark; a null clears it.
     let mut medications = staff_view["medications"].as_array().unwrap().clone();
     for row in &mut medications {
         let object = row.as_object_mut().unwrap();
@@ -2876,7 +2799,6 @@ async fn a_clinical_note_reaches_the_patient_only_when_staff_mark_it() {
     );
     assert_eq!(staff_view["medications"][1]["note"], Value::Null);
 
-    // Staff take the mark back: the note stays with them.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -2918,10 +2840,6 @@ async fn appointment_request_notification_count(
     .unwrap()
 }
 
-/// Owner 2026-12-10: a medical request of a patient with only an assigned CEO
-/// reached that one CEO; a service request reached every CEO. Every portal
-/// request now has the same recipients, the list chip, the header count and a
-/// live event.
 #[tokio::test]
 async fn patient_portal_requests_notify_like_service_requests_and_count_for_staff() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -2933,7 +2851,6 @@ async fn patient_portal_requests_notify_like_service_requests_and_count_for_staf
     let other_ceo = seed_user(&pool, &format!("{tag}-b"), "ceo").await;
     let manager = seed_user(&pool, &tag, "patient_manager").await;
 
-    // A patient with only an assigned CEO (the DEV case): every CEO hears.
     let lonely_patient = seed_patient(&pool, admin_id, &format!("{tag}-1")).await;
     let lonely_user = seed_user(&pool, &format!("{tag}-1"), "patient").await;
     seed_patient_assignment(&pool, lonely_patient, lonely_user, admin_id).await;
@@ -2977,7 +2894,6 @@ async fn patient_portal_requests_notify_like_service_requests_and_count_for_staf
     assert_eq!(params["appointment_type"], "medical");
     assert_eq!(params["specialty"], "Cardiology");
 
-    // A patient with a manager: the manager hears, an unassigned CEO not.
     let managed_patient = seed_patient(&pool, admin_id, &format!("{tag}-2")).await;
     let managed_user = seed_user(&pool, &format!("{tag}-2"), "patient").await;
     seed_patient_assignment(&pool, managed_patient, managed_user, admin_id).await;
@@ -3018,7 +2934,6 @@ async fn patient_portal_requests_notify_like_service_requests_and_count_for_staf
         0
     );
 
-    // The header count: the manager's own patients only.
     let manager_bearer = auth_header_for(manager, "patient_manager");
     let (status, body) = json_request(
         &app,
@@ -3051,7 +2966,6 @@ async fn patient_portal_requests_notify_like_service_requests_and_count_for_staf
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The list chip and the header filter.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -3067,7 +2981,6 @@ async fn patient_portal_requests_notify_like_service_requests_and_count_for_staf
     assert_eq!(rows[0]["open_portal_requests"][0]["kind"], "medical");
     assert_eq!(rows[0]["open_portal_requests"][0]["id"], managed_request);
 
-    // The live event for the grid and the header.
     let events: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM realtime_events
            WHERE event_type = 'portal_request.changed'
@@ -3079,7 +2992,6 @@ async fn patient_portal_requests_notify_like_service_requests_and_count_for_staf
     .unwrap();
     assert!(events >= 1);
 
-    // Withdrawn: the manager hears, the count drops, another event.
     let (status, body) = json_request(
         &app,
         "POST",

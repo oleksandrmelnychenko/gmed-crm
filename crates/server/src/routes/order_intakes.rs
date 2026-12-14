@@ -1,5 +1,3 @@
-//! Repeat-patient order preparation. Lead conversion and acquisition data do
-//! not participate in this workflow.
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
 use axum::{
     Json, Router,
@@ -59,9 +57,6 @@ struct Facts {
     insurance_number: String,
     phone_primary: String,
     email: String,
-    /// Left out of the stored copies when empty: the facts, drafts and
-    /// document contexts saved before this field existed have no such key, and
-    /// they are compared with the current facts as JSON.
     #[serde(skip_serializing_if = "String::is_empty")]
     address_supplement: String,
     address_street: String,
@@ -77,10 +72,6 @@ struct Facts {
     representative_authority: String,
 }
 
-/// The [`Facts`] copied from the patient's record that the Art. 17 erasure
-/// clears on the record (`anonymize_patient_identity`): insurance, phone,
-/// e-mail and address. The GwG answers (PEP, representative) stay with the
-/// record's `legal_status` and so with its copies (§ 8 Abs. 4 GwG).
 const ERASED_FACT_FIELDS: [&str; 10] = [
     "insurance_type",
     "insurance_provider",
@@ -94,17 +85,8 @@ const ERASED_FACT_FIELDS: [&str; 10] = [
     "address_country",
 ];
 
-/// Copies of the person in a stored context: the identity of the patient
-/// ([`context_tx`]) and the patient and lead of a repeat order's document
-/// context (`repeat_order_document_context`).
 const ERASED_CONTEXT_PERSONS: [&str; 3] = ["identity", "patient", "lead"];
 
-/// Clears the copied record fields of one stored facts object
-/// (`baseline_facts`, `confirmed_facts`, a review's `before_facts` /
-/// `after_facts`) for the Art. 17 erasure. Only fields present are touched,
-/// and they become empty text, as [`facts`] reads an erased record; the
-/// address supplement goes, as [`Facts`] stores no empty one. Whether
-/// anything changed.
 pub(crate) fn erase_personal_facts(facts: &mut Value) -> bool {
     let Some(object) = facts.as_object_mut() else {
         return false;
@@ -121,12 +103,6 @@ pub(crate) fn erase_personal_facts(facts: &mut Value) -> bool {
     changed
 }
 
-/// Clears the person in a stored draft (`data`, `prepared_data`), document
-/// context (`documents.order_intake_context`) or confirmation snapshot for the
-/// Art. 17 erasure: the copied facts ([`erase_personal_facts`]) and the
-/// identity copies become empty, in nested `data` and `context` too. The
-/// order's content (dates, lines, prices, prepayment) stays. Whether anything
-/// changed.
 pub(crate) fn erase_personal_data(value: &mut Value) -> bool {
     let Some(object) = value.as_object_mut() else {
         return false;
@@ -159,19 +135,14 @@ struct Line {
     quantity: String,
     unit_price: String,
     vat_rate: String,
-    /// Discount in percent (owner 2026-11-18); empty is none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     discount_percent: String,
     agency_service_id: Option<Uuid>,
     agency_service_price_version_id: Option<Uuid>,
-    /// The position's tax profile staff chose (owner 2026-11-19); none takes
-    /// the catalogue's or the one profile of the rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tax_profile_id: Option<Uuid>,
 }
 
-/// Normalizes German decimal comma inputs (e.g. `"500,00"`, `"1,5"`, `"1.234,56"`)
-/// into dot-decimal strings accepted by `Decimal::from_str`.
 fn normalize_decimal_input(value: &str) -> String {
     let trimmed = value.trim().replace([' ', '\u{00a0}'], "");
     if let Some(last_comma) = trimmed.rfind(',')
@@ -185,8 +156,6 @@ fn normalize_decimal_input(value: &str) -> String {
     trimmed
 }
 
-/// The discount of an intake line: empty is none, else 0–100 % with two
-/// decimals.
 fn line_discount(line: &Line) -> Result<Decimal, Response> {
     let normalized = normalize_decimal_input(&line.discount_percent);
     crate::money::discount_percent_input(Some(&Value::String(normalized))).map_err(invalid)
@@ -252,8 +221,6 @@ enum Action {
 }
 
 async fn access(state: &AppState, auth: &AuthUser, patient_id: Uuid) -> Result<(), Response> {
-    // These roles use the unrestricted patient editor. Other roles must not
-    // receive insurance or compliance data through this endpoint.
     auth.require_capability(Capability::OrdersEdit)?;
     if !super::patients::has_patient_edit_access(state, auth, patient_id).await? {
         return Err(error(StatusCode::FORBIDDEN, "Insufficient permissions"));
@@ -274,9 +241,6 @@ async fn order_patient(state: &AppState, auth: &AuthUser, id: Uuid) -> Result<Uu
     Ok(patient)
 }
 
-/// Whether the order is an order wizard draft the caller may discard. Every
-/// operational route refuses drafts (`can_access_order`), so «Удалить черновик»
-/// failed with 403 for everyone (QA 2026-10-31): the wizard's own rule decides.
 pub(crate) async fn can_discard_draft(
     state: &AppState,
     auth: &AuthUser,
@@ -352,7 +316,6 @@ async fn create(
 ) -> ApiResult {
     access(&state, &auth, patient).await?;
     let mut tx = state.db.begin().await.map_err(db_error)?;
-    // Serializes retries before generating a number or changing a patient.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(body.request_id.to_string())
         .execute(&mut *tx)
@@ -397,8 +360,6 @@ async fn create(
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
-    // The third party the patient's payer declaration names pays the new
-    // order (unless staff set a default payer relation).
     super::lead_payer::preset_order_payer_from_patient(
         &mut tx,
         body.request_id,
@@ -551,9 +512,6 @@ fn validate_facts(f: &Facts) -> Result<(), Response> {
     Ok(())
 }
 
-/// A framework contract is concluded for an unlimited term and ends only by
-/// termination (§ 6 of the client template): once signed it covers every
-/// order, whatever the order dates, until it is terminated.
 pub(crate) fn contract_usable(status: &str) -> bool {
     status == "signed"
 }
@@ -586,7 +544,6 @@ async fn save(
         }
         return Err(conflict("Order preparation is already completed"));
     }
-    // A discarded draft stays discarded.
     if row.try_get::<String, _>("order_status").map_err(db_error)? == "cancelled" {
         return Err(conflict("Order preparation was discarded"));
     }
@@ -754,7 +711,6 @@ async fn save(
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
-            // The automatic signature is audited with the status change.
             if let (Some(previous_status), Some(contract_id)) = (signed, body.data.contract_id) {
                 audit::write_in_transaction(
                     &mut tx,
@@ -777,7 +733,6 @@ async fn save(
         }
     }
     if body.action == Action::Confirm {
-        // Readiness uses the same transaction and locks as the confirmation.
         let context = context_tx(&mut tx, id).await?;
         let checks = checks_tx(&state, &mut tx, id, patient, &body.data, &context).await?;
         if checks.iter().any(|v| v["status"] == "blocked") {
@@ -871,8 +826,6 @@ async fn save(
 }
 
 async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(), Response> {
-    // This order has never entered execution or invoicing. The database guards
-    // prevent financial records from attaching until confirmation.
     let mut total = Decimal::ZERO;
     let mut ids = Vec::new();
     for l in &d.lines {
@@ -892,8 +845,6 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
             }
         }
         let discount = line_discount(l)?;
-        // The position's tax profile (owner 2026-11-19): staff's choice, else
-        // the catalogue item's, else the one of the rate.
         let catalog_profile = match l.agency_service_id {
             Some(service) => sqlx::query_scalar::<_, Option<Uuid>>(
                 "SELECT tax_profile_id FROM agency_service_catalog WHERE id = $1",
@@ -918,7 +869,6 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
             Ok(profile) => profile,
             Err(message) => return Err(invalid(message)),
         };
-        // When staff picks an explicit tax profile, its rate governs the line.
         let effective_vat = if l.tax_profile_id.is_some()
             && let Some(profile) = profile.as_ref()
         {
@@ -954,14 +904,9 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
             .await
             .map_err(db_error)?;
             if !exact_match {
-                // Staff customized unit price or switched the tax profile (e.g.
-                // 0 % exemption on a 19 % catalog service): detach the stale
-                // catalog price version instead of rejecting with 422.
                 effective_price_version_id = None;
             }
         }
-        // A catalogue profile whose rate is not the line's (an older price)
-        // is not forced onto it: the INSERT trigger takes the one of the rate.
         let profile_id = profile
             .filter(|profile| l.tax_profile_id.is_some() || profile.vat_rate == line_rate)
             .map(|profile| profile.id);
@@ -990,8 +935,6 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
                 };
                 (!template.is_empty()).then(|| catalog_description(template, &json!(d)))
             });
-        // vat_source: a catalog line's rate comes from the catalog, any other
-        // line was priced in the wizard (not the "legacy" column default).
         let service_id = sqlx::query_scalar::<_,Uuid>("INSERT INTO order_leistungen(order_id,description,quantity,unit_price,vat_rate,client_reference,agency_service_id,agency_service_price_version_id,patient_id,notes,vat_source,discount_percent,tax_profile_id)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,(SELECT patient_id FROM orders WHERE id=$1),$9,CASE WHEN $11::uuid IS NOT NULL THEN 'tax_profile' WHEN $7::uuid IS NULL THEN 'manual' ELSE 'catalog' END,$10,$11) ON CONFLICT(order_id,client_reference)
             DO UPDATE SET description=EXCLUDED.description,quantity=EXCLUDED.quantity,unit_price=EXCLUDED.unit_price,vat_rate=EXCLUDED.vat_rate,discount_percent=EXCLUDED.discount_percent,
@@ -1023,8 +966,6 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
     Ok(())
 }
 
-// A stable document context excludes UI step, revision counters, and signature
-// timestamps. It changes when the actual content or selected contract changes.
 async fn context_tx(conn: &mut PgConnection, id: Uuid) -> Result<Value, Response> {
     let row = sqlx::query("SELECT i.data,i.prepared_data,i.confirmed_facts,o.patient_id,
         p.legal_status->'aml_enhanced_due_diligence' AS aml,
@@ -1169,7 +1110,6 @@ fn passport_check(
         Some(date) if (date - today).num_days() <= 90 => "expiring",
         Some(_) => "valid",
     };
-    // Passport validity remains advisory; it must not prevent draft preparation.
     json!({"key":"passport","status":if reason == "valid" {"passed"} else {"warning"},
         "step":0,"reason":reason,"expiry":expiry})
 }
@@ -1212,7 +1152,6 @@ async fn workspace(state: &AppState, id: Uuid) -> ApiResult {
     Ok(Json(result))
 }
 
-/// Called by PDF generation. None preserves the legacy document workflow.
 pub(crate) async fn document_context(
     state: &AppState,
     id: Option<Uuid>,
@@ -1390,22 +1329,16 @@ mod erasure_tests {
         assert_eq!(erased.email, "");
         assert_eq!(erased.address_street, "");
         assert_eq!(erased.phone_primary, "");
-        // No empty supplement is stored, so the erased copy equals the facts
-        // read from the erased record.
         assert!(facts.get("address_supplement").is_none(), "{facts}");
         assert_eq!(erased.address_supplement, "");
         assert_eq!(erased.pep_contract_partner, Some(false));
         assert_eq!(erased.representative_name, "Ben Muster");
-        // Erasing twice changes nothing more; an empty object stays empty.
         assert!(!erase_personal_facts(&mut facts));
         let mut empty = json!({});
         assert!(!erase_personal_facts(&mut empty));
         assert_eq!(empty, json!({}));
     }
 
-    /// Facts, drafts and document contexts stored before the address
-    /// supplement existed are compared with the current facts as JSON: a
-    /// patient without one must give the same object as before.
     #[test]
     fn facts_without_an_address_supplement_are_stored_as_before_the_field_existed() {
         let without = Facts {
@@ -1453,14 +1386,12 @@ mod erasure_tests {
             "Kardiologische Abklärung"
         );
         assert_eq!(context["contract"]["number"], "RV-1");
-        // The draft still reads as a draft.
         let mut data = draft;
         assert!(erase_personal_data(&mut data));
         let erased: Draft = serde_json::from_value(data).unwrap();
         assert_eq!(erased.facts.address_city, "");
         assert_eq!(erased.facts.representative_authority, "Vollmacht");
 
-        // A repeat order's document context names the patient and the lead.
         let mut repeat = json!({
             "kind": "repeat-order-v2",
             "patient": { "first_name": "Anna", "insurance_number": "A123456789" },

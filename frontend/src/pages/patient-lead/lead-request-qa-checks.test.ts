@@ -5,18 +5,14 @@ import { germanZipRefused, nameCorrected, payerBornAfterPatient, type SubmitFiel
 import { draftFromPayerQuestionnaire, withRepresentativeLegalAnswers } from "./lead-request-payer-questionnaire-model";
 import { LEAD_CABINET_LANGS, leadRequestText, submitFieldLabel } from "./lead-request-text";
 
-// The checks and messages added after the browser QA of 2026-11-10 (results-A, findings 4, 8, 10, 11, 15, 16).
-
 describe("a date the field does not take says what is wrong (finding 4)", () => {
   it("names a date that does not exist, one in the future and one before the first allowed day", () => {
     const today = "2026-11-10";
     expect(dateRefusalMessage("ru", "invalidDate", {}, today)).toBe("Такой даты нет, или дата введена не полностью. Проверьте день, месяц и год.");
-    // The last allowed day is today: "in the future"; another limit is named as a date.
     expect(dateRefusalMessage("ru", "maxDate", { max: today }, today)).toBe("Дата не может быть в будущем.");
     expect(dateRefusalMessage("de", "maxDate", { max: "2030-12-31" }, today)).toBe("Das Datum darf nicht nach dem 31.12.2030 liegen.");
     expect(dateRefusalMessage("en", "minDate", { min: "1900-01-01" }, today)).toBe("The date cannot be earlier than 01.01.1900.");
     expect(dateRefusalMessage("uk", "minDate", { min: today }, today)).toBe("Дата не може бути в минулому.");
-    // An unknown language reads Russian, an unknown reason reads as "no such date".
     expect(dateRefusalMessage("fr", "shouldDisableDate", {}, today)).toBe(dateRefusalMessage("ru", "invalidDate", {}, today));
   });
 
@@ -43,7 +39,6 @@ describe("loose input checks (finding 10)", () => {
     expect(germanZipRefused({ country: "DE", zip_code: "ABCDE!!" })).toBe(true);
     expect(germanZipRefused({ country: "DE", zip_code: "1011" })).toBe(true);
     expect(germanZipRefused({ country: "DE", zip_code: " 10115 " })).toBe(false);
-    // Missing is said by the list of missing fields, not as a wrong format.
     expect(germanZipRefused({ country: "DE", zip_code: "" })).toBe(false);
     expect(germanZipRefused({ country: "AT", zip_code: "1010" })).toBe(false);
     expect(germanZipRefused({ country: "", zip_code: "SW1A 1AA" })).toBe(false);
@@ -54,7 +49,6 @@ describe("loose input checks (finding 10)", () => {
     expect(payerBornAfterPatient({ payer_kind: "third_party", relationship_kind: "parent", date_of_birth: "2015-01-01" }, patient)).toBe(true);
     expect(payerBornAfterPatient({ payer_kind: "third_party", relationship_kind: "grandparent", date_of_birth: patient }, patient)).toBe(true);
     expect(payerBornAfterPatient({ payer_kind: "third_party", relationship_kind: "parent", date_of_birth: "1975-06-01" }, patient)).toBe(false);
-    // Another relationship, an unknown date on either side, or no third party: nothing to compare.
     expect(payerBornAfterPatient({ payer_kind: "third_party", relationship_kind: "child", date_of_birth: "2015-01-01" }, patient)).toBe(false);
     expect(payerBornAfterPatient({ payer_kind: "third_party", relationship_kind: "parent", date_of_birth: "" }, patient)).toBe(false);
     expect(payerBornAfterPatient({ payer_kind: "third_party", relationship_kind: "parent", date_of_birth: "2015-01-01" }, null)).toBe(false);
@@ -69,13 +63,11 @@ describe("a corrected name is the same payer (finding 11)", () => {
     expect(nameCorrected("Paul Testzahler", " paul  testzahler ")).toBe(true);
     expect(nameCorrected("Paul Testzahler", "Paula Testzahlerin")).toBe(true);
     expect(nameCorrected("Anna Meier", "Anne Meyer")).toBe(true);
-    // Another person, or no name yet.
     expect(nameCorrected("Old Payer", "Another Recipient")).toBe(false);
     expect(nameCorrected("Old Payer", "A")).toBe(false);
     expect(nameCorrected("Paul Testzahler", "Maria Testzahler")).toBe(false);
     expect(nameCorrected("", "Paul")).toBe(false);
     expect(nameCorrected("Paul", "")).toBe(false);
-    // A short name allows one letter only.
     expect(nameCorrected("Li Wu", "Li Wo")).toBe(true);
     expect(nameCorrected("Li Wu", "Lo Wo")).toBe(false);
   });
@@ -87,16 +79,13 @@ describe("the paying parent's three legal answers start from the same person's a
     const filled = withRepresentativeLegalAnswers(empty, { pep_self: false, pep_related: true, sanctions_links: null });
     expect(filled.pep_self).toBe("no");
     expect(filled.pep_related).toBe("yes");
-    // Not answered there: still open here; the words to a "yes" are typed here.
     expect(filled.sanctions_links).toBe("");
     expect(filled.pep_related_details).toBe("");
-    // An answer the payer already gave is never replaced.
     const own = { ...empty, pep_self: "yes", pep_self_details: "Minister 2010–2014" };
     const kept = withRepresentativeLegalAnswers(own, { pep_self: false, pep_related: false, sanctions_links: false });
     expect(kept.pep_self).toBe("yes");
     expect(kept.pep_self_details).toBe("Minister 2010–2014");
     expect(kept.pep_related).toBe("no");
-    // Nothing to take over: the same draft, so nothing looks changed.
     expect(withRepresentativeLegalAnswers(empty, undefined)).toBe(empty);
     expect(withRepresentativeLegalAnswers(empty, {})).toBe(empty);
   });
@@ -120,11 +109,9 @@ describe("the lists of what is missing name the field and address the right pers
     const own = submitFieldLabel(ru, "rep1_pep_self" as SubmitField, true, null, true, who);
     const other = submitFieldLabel(ru, "rep2_pep_self" as SubmitField, true, null, true, who);
     expect(own).toContain(ru.payerLegalFields.pep_self);
-    // About the other parent the topic is named: no "you" under "Other parent".
     expect(other).toContain(ru.legalTopics.pep_self);
     expect(other).not.toContain(ru.payerLegalFields.pep_self);
     expect(other.toLocaleLowerCase()).not.toContain(" вы ");
-    // A login that is none of the persons reads the topic for everybody.
     expect(submitFieldLabel(ru, "rep1_sanctions_links" as SubmitField, false, null, false, {})).toContain(ru.legalTopics.sanctions_links);
   });
 
@@ -140,7 +127,6 @@ describe("the lists of what is missing name the field and address the right pers
       const confirm = text.recipient.parentChangeConfirm("Anna Muster", "Ben Muster", true);
       expect(confirm).toContain("Anna Muster");
       expect(confirm).toContain("Ben Muster");
-      // Without "and pays" when somebody else is the payer.
       expect(text.recipient.parentChangeConfirm("Anna Muster", "Ben Muster", false).length).toBeLessThan(confirm.length);
     }
   });

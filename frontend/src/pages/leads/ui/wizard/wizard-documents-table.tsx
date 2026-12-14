@@ -45,27 +45,19 @@ export type DocumentPackRow = {
   id: string;
   anchorId?: string;
   testId?: string;
-  /** Optional extra `data-*` attributes applied to the row container (e.g. `data-available`, `data-requirement`). */
   dataAttrs?: Record<string, string | undefined>;
   title: string;
-  /** The row's own icon; by default the one of its document type ({@link DOCUMENT_PACK_ROW_ICONS}). */
   icon?: LucideIcon;
   required: boolean;
   state: DocumentPackRowState;
   stateLabel: string;
-  /** Short hint or blocking/outdated reason shown cleanly below the title. */
   note?: ReactNode;
-  /** Latest active/archived documents belonging to this row. */
   documents: DocumentItem[];
-  /** Primary/secondary action button(s) rendered on the right of the row. */
   action?: ReactNode;
-  /** Extra content rendered inside the expanded row (e.g., WizardDocumentRows, errors, GwG actions). */
   details?: ReactNode;
-  /** Expand by default when the row needs immediate attention (outdated, error, or extra inline controls). */
   defaultExpanded?: boolean;
 };
 
-/** One icon per document type of the set, by row id (owner 2026-11-30). */
 const DOCUMENT_PACK_ROW_ICONS: Partial<Record<string, LucideIcon>> = {
   framework_contract: Handshake,
   single_order: ClipboardList,
@@ -100,13 +92,6 @@ function StateIcon({ state }: { state: DocumentPackRowState }) {
   return <Info aria-hidden="true" />;
 }
 
-/**
- * Unified Document Pack table for Step 4B (`order_docs` → `docs`).
- * Replaces 10+ scattered document walls with a single scannable checklist where:
- * - Each row clearly shows document name, requirement level, version/status, and action
- * - Existing versions & file actions expand smoothly in place (and rows needing action start open)
- * - "Проверить комплект" summarizes ready vs missing vs outdated without creating stray versions
- */
 export function WizardDocumentsPackTable({
   rows,
   tx,
@@ -210,15 +195,8 @@ function latestPackDocument(documents: DocumentItem[]) {
     ?? null;
 }
 
-/** Whether a row is open, and the newest document it was decided for. */
 export type DocumentPackRowExpansion = { expanded: boolean; latestId: string | null };
 
-/**
- * A row opens by itself when it needs attention or holds documents; a click
- * decides until a new document arrives, which opens the row with its file and
- * actions (release QA 2026-11-30: a just-created document showed only the
- * «Создан» chip until a reload).
- */
 export function documentPackRowExpansion(
   previous: DocumentPackRowExpansion | null,
   row: Pick<DocumentPackRow, "defaultExpanded" | "state" | "documents">,
@@ -251,8 +229,6 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
       className="px-3 py-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        {/* The sub-lines (chips, note) start under the title text: the chevron
-            (3.5) + icon (4) + two gaps (1.5) hang into the left padding. */}
         <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
           <div className="flex flex-wrap items-center gap-2">
             {hasDetails ? (
@@ -311,7 +287,6 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
   );
 }
 
-/** Small action button helper for document pack rows with calm secondary styling by default. */
 export function DocumentPackActionButton({
   busy,
   disabled,

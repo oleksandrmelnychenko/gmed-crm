@@ -67,7 +67,6 @@ export function matchingInvoice(summary: CheckSummary, existing: DocumentCheck[]
   return current ? existing.find((row) => row.summary && key(row.summary.fields) === current) : undefined;
 }
 
-// Deliberately omit source text, recipients, patient suggestions and file bytes.
 export function documentCheckReport(rows: DocumentCheck[], generatedAt = new Date().toISOString()) {
   return {
     schema_version: "1.0", report_type: "gmed_invoice_import_preflight", generated_at: generatedAt,

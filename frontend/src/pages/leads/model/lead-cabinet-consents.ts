@@ -2,13 +2,8 @@ import { staffRecordedLabel } from "./lead-portal-consents";
 
 type Tx = (ru: string, de: string) => string;
 
-/** How the client gave a consent staff recorded in the client's form. */
 export type CabinetConsentRecord = { how: string | null; note: string | null };
 
-/**
- * The active consents of the client's form the wizard shows beside its own paper toggles (adult
- * lead or parent / guardian), with how the client gave a consent staff recorded (owner 2026-10-30).
- */
 export type CabinetConsents = {
   privacy: boolean;
   healthcare: boolean;
@@ -25,7 +20,6 @@ function record(value: unknown): CabinetConsentRecord | null {
   return { how: raw.how, note: typeof raw.note === "string" ? raw.note : null };
 }
 
-/** The server's view of the active consents of the client's form (`readiness.cabinet_consents`). */
 export function cabinetConsentsOf(
   readiness: {
     cabinet_consents?: {
@@ -45,7 +39,6 @@ export function cabinetConsentsOf(
   };
 }
 
-/** «в кабинете» or «Записал сотрудник · лично · примечание» for a consent of the client's form. */
 export function cabinetConsentWay(recorded: CabinetConsentRecord | null | undefined, tx: Tx): string {
   return staffRecordedLabel(
     recorded ? { recorded_how: recorded.how, recorded_note: recorded.note } : null,
@@ -53,27 +46,17 @@ export function cabinetConsentWay(recorded: CabinetConsentRecord | null | undefi
   ) ?? tx("в кабинете", "im Kundenkabinett");
 }
 
-/**
- * The label of the wizard's request-consent toggle: «получено на бумаге» records a paper consent;
- * a consent of the client's form shows how it came instead (owner 2026-10-30: staff recorded it
- * «лично», the wizard said «на бумаге»).
- */
 export function privacyConsentToggleLabel(consents: CabinetConsents, tx: Tx): string {
   return consents.privacy
     ? `${tx("Согласие на обработку запроса получено", "Einwilligung zur Bearbeitung der Anfrage liegt vor")} · ${cabinetConsentWay(consents.privacyRecorded, tx)}`
     : tx("Согласие на обработку запроса получено на бумаге", "Einwilligung zur Bearbeitung der Anfrage auf Papier erhalten");
 }
 
-/** The label of the wizard's health-data toggle, with how a consent of the client's form came. */
 export function healthcareConsentToggleLabel(consents: CabinetConsents, tx: Tx): string {
   const label = tx("Получено согласие на обработку медицинских данных", "Einwilligung zur Verarbeitung von Gesundheitsdaten liegt vor");
   return consents.healthcare ? `${label} · ${cabinetConsentWay(consents.healthcareRecorded, tx)}` : label;
 }
 
-/**
- * The note under the toggles while the client's form holds a consent: it names the cabinet only for
- * the client's own consent, staff's record with its way (owner 2026-10-30). Null without one.
- */
 export function cabinetConsentsNote(consents: CabinetConsents, tx: Tx): string | null {
   const staff = Boolean(consents.privacy && consents.privacyRecorded) || Boolean(consents.healthcare && consents.healthcareRecorded);
   if (consents.privacy && consents.healthcare) {
@@ -103,7 +86,6 @@ export function cabinetConsentsNote(consents: CabinetConsents, tx: Tx): string |
   return null;
 }
 
-/** «да (кабинет)» / «да (Записал сотрудник · лично)» in the wizard's summary of a consent of the client's form. */
 export function cabinetConsentSummaryValue(recorded: CabinetConsentRecord | null | undefined, tx: Tx): string {
   return recorded ? `${tx("да", "ja")} (${cabinetConsentWay(recorded, tx)})` : tx("да (кабинет)", "ja (Kundenkabinett)");
 }

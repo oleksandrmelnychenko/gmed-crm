@@ -5,7 +5,6 @@
  * and Russian.
  */
 export const portalQaUiDe = {
-  // Server refusals of the portal (lib/care-api-errors.ts)
   "api_feedback_visit_not_held": "Bewertet werden kann nur ein Termin, der stattgefunden hat: Dieser Termin wurde abgesagt oder liegt noch in der Zukunft.",
   "api_appointment_request_dates_inverted": "Das Datum „bis“ liegt vor dem Datum „ab“. Bitte prüfen Sie den Wunschzeitraum.",
   "api_appointment_request_date_in_past": "Das Wunschdatum darf nicht in der Vergangenheit liegen. Bitte wählen Sie heute oder ein späteres Datum.",
@@ -17,7 +16,6 @@ export const portalQaUiDe = {
   "api_portal_upload_no_file": "Es wurde keine Datei empfangen oder die Datei ist leer. Bitte wählen Sie eine Datei und senden Sie sie erneut.",
   "api_portal_upload_type_not_allowed": "Dieser Dateityp kann nicht hochgeladen werden. Möglich sind PDF, Bilder (JPG, PNG, GIF, WEBP, HEIC), Word- und Excel-Dokumente, TXT, CSV und DICOM.",
   "api_portal_upload_content_mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ oder ihrer Endung. Bitte speichern Sie das Dokument erneut als PDF oder Bild und laden Sie es noch einmal hoch.",
-  // Every upload (lib/api.ts, server file_sniff.rs) and stored files
   "api_upload_active_content": "HTML-, SVG- und XML-Dateien können nicht hochgeladen werden. Bitte speichern Sie das Dokument als PDF oder Bild.",
   "api_upload_blocked_type": "Programme, Skripte, Installationsdateien und Office-Dateien mit Makros können nicht hochgeladen werden.",
   "api_upload_content_mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ oder ihrer Endung. Bitte speichern Sie das Dokument erneut und laden Sie es noch einmal hoch.",
@@ -29,31 +27,25 @@ export const portalQaUiDe = {
   "api_receipt_file_type_not_allowed": "Ein Beleg muss eine PDF-, JPEG-, PNG- oder WEBP-Datei sein.",
   "api_document_file_missing": "Die Datei dieses Dokuments ist nicht verfügbar: Sie wurde im Speicher nicht gefunden.",
   "api_concierge_service_period_inverted": "Das Ende muss nach dem Beginn liegen. Bitte prüfen Sie Datum und Uhrzeit.",
-  // Document upload
   "portal_upload_type_not_allowed": "Dieser Dateityp kann nicht hochgeladen werden. Möglich sind PDF, Bilder (JPG, PNG, GIF, WEBP, HEIC), Word- und Excel-Dokumente, TXT, CSV und DICOM.",
   "portal_upload_empty_file": "Die Datei ist leer. Bitte wählen Sie eine andere Datei.",
   "portal_upload_too_large": "Die Datei ist zu groß: höchstens 25 MB.",
   "portal_upload_types_hint": "PDF, Bilder (JPG, PNG, GIF, WEBP, HEIC), Word, Excel, TXT, CSV oder DICOM, höchstens 25 MB.",
-  // Required documents: a consent is signed, not uploaded
   "portal_documents_own_complete_consents_pending": "Ihre Unterlagen sind vollständig. Offen sind nur noch Einwilligungen, die GMED Ihnen zur Unterschrift schickt.",
-  // Translation request: the languages a patient may need
   "portal_translation_language_ru": "Russisch",
   "portal_translation_language_uk": "Ukrainisch",
   "portal_translation_language_en": "Englisch",
   "portal_translation_language_es": "Spanisch",
   "portal_translation_language_de": "Deutsch",
-  // Satisfaction survey
   "feedback_score_not_chosen": "Nicht gewählt",
   "feedback_optional_scores_hint": "Bewerten Sie nur, was Sie beurteilen können – die übrigen Skalen bleiben leer. Ein erneuter Klick auf die gewählte Bewertung entfernt sie.",
   "feedback_required_scores_missing": "Bitte wählen Sie die Gesamtbewertung und die NPS-Bewertung (0–10): Ohne sie kann die Rückmeldung nicht gesendet werden.",
   "feedback_required_scale": "Pflichtangabe",
   "feedback_rateable_visits_hint": "Bewertet werden kann nur ein Termin, der bereits stattgefunden hat. Abgesagte und bevorstehende Termine erscheinen nicht in der Liste.",
-  // Visits and requests
   "portal_appointment_request_title_medical": "Medizinische Anfrage",
   "portal_appointment_request_title_non_medical": "Nicht medizinische Anfrage",
   "portal_request_visit_cancelled_badge": "Termin abgesagt",
   "portal_request_visit_cancelled_note": "Der Termin „{title}“ am {date} wurde abgesagt. Wenn Sie weiterhin einen Termin wünschen, senden Sie bitte eine neue Anfrage.",
-  // Recommendations
   "portal_recommendation_recommended_on": "Empfohlen am {date}",
   "portal_recommendation_valid_period": "Gültig vom {from} bis {to}",
   "portal_recommendation_valid_to": "Gültig bis {date}",
@@ -63,17 +55,12 @@ export const portalQaUiDe = {
   "portal_recommendation_decline_confirm_yes": "Ja, ablehnen",
   "portal_recommendation_decline_confirm_no": "Nicht ablehnen",
   "portal_recommendation_declined_note": "Sie haben diese Empfehlung abgelehnt. Wenn Sie es sich anders überlegt haben, wählen Sie „Beratung nötig“: Die Empfehlung wird wieder aktiv und Ihr Team meldet sich bei Ihnen.",
-  // Privacy requests
   "portal_privacy_data_copy_hint": "Die Kopie wird der Anfrage nicht beigefügt: Laden Sie sie mit „Meine Daten exportieren“ herunter (auch auf der Startseite des Portals).",
-  // Chat
   "chat_connection_own_hint": "Ihre Verbindung zum Chat: Neue Nachrichten kommen sofort an. Das ist nicht der Status Ihres Gesprächspartners.",
-  // Paused subscription (owner decision 2026-11-10)
   "portal_paused_appointments_note": "Ihr Abonnement ist pausiert: Bereits vereinbarte Termine sehen Sie hier weiterhin, neue Anfragen und Änderungen sind bis zur Fortsetzung nicht möglich. Bei Fragen schreiben Sie Ihrem Manager im Chat.",
   "portal_paused_services_note": "Ihr Abonnement ist pausiert: Ihre Serviceanfragen sehen Sie hier weiterhin, und eine offene Anfrage können Sie stornieren. Neue Anfragen sind bis zur Fortsetzung nicht möglich. Bei Fragen schreiben Sie Ihrem Manager im Chat.",
   "portal_paused_subscriptions_note": "Ihr Abonnement ist pausiert. Neue Termin- und Serviceanfragen sind bis zur Fortsetzung geschlossen; vereinbarte Termine, Dokumente, Rechnungen und der Chat mit Ihrem Manager bleiben verfügbar.",
-  // No order tariff (owner decision 9, 2026-11-13)
   "portal_services_tariff_note": "Die für Sie gebuchten Services sehen Sie hier. Neue Serviceanfragen und der Chat mit dem Team sind mit einem Tarif in Ihrem Auftrag möglich (GMED One, Reserve oder Behandlung). Bitte wenden Sie sich an GMED.",
-  // Account
   "account_profile_error_name_required": "Bitte geben Sie Ihren Namen an.",
 } as const satisfies Record<string, string>;
 

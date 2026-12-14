@@ -33,13 +33,9 @@ type ProviderSelectWithTaxonomyFilterProps<TProvider extends ProviderTaxonomyCar
   providerSelectClassName?: string;
   taxonomyLabel?: ReactNode;
   providerSelectLabel?: ReactNode;
-  /** Shown under the provider select when a category is chosen but no provider matches it. */
   noProvidersLabel?: ReactNode;
-  /** When true, the category dropdown only lists categories that actually have a provider of the current type. */
   restrictTaxonomyToAvailable?: boolean;
-  /** When true, adds an insurance dropdown that filters providers by accepted insurance. */
   showInsuranceFilter?: boolean;
-  /** Controlled selected insurance id (optional; falls back to internal state). */
   insuranceValue?: string;
   insurancePlaceholder?: string;
   insuranceLabel?: ReactNode;
@@ -117,8 +113,6 @@ export function ProviderSelectWithTaxonomyFilter<TProvider extends ProviderTaxon
     filteredProviders.length === 0 &&
     selectedTaxonomyValue.trim() !== "";
 
-  // Only offer categories that actually contain a matching provider (empty categories like
-  // pharmacies on a medical appointment are never shown). See selectAvailableTaxonomyNodes.
   const availableTaxonomyNodes = useMemo(
     () =>
       restrictTaxonomyToAvailable
@@ -236,8 +230,6 @@ export function ProviderSelectWithTaxonomyFilter<TProvider extends ProviderTaxon
         containerClassName,
       )}
     >
-      {/* No space-y here: the combobox renders a hidden fixed input after the
-          trigger, which space-y would count as a sibling and pad the trigger. */}
       {taxonomyLabel ? (
         <div>
           <label htmlFor={taxonomySelectId} className={cn(tokens.text.label, "mb-1.5 block")}>

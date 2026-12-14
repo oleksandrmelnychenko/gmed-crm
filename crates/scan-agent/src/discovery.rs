@@ -1,6 +1,3 @@
-//! Find eSCL scanners on the local network through Bonjour / mDNS
-//! (`_uscan._tcp` for HTTP, `_uscans._tcp` for HTTPS).
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -14,17 +11,12 @@ const SERVICE_TYPES: [(&str, &str); 2] = [
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoundScanner {
-    /// Stable identity: the announced UUID, else the service name. Both
-    /// survive a new IP address.
     pub id: String,
     pub name: String,
     pub model: Option<String>,
-    /// eSCL root URLs, HTTPS first, e.g. `https://192.168.1.20:443/eSCL/`.
     pub urls: Vec<String>,
 }
 
-/// Browse for `timeout` and return every scanner that answered, one entry
-/// per device.
 pub fn discover(timeout: Duration) -> Result<Vec<FoundScanner>> {
     let daemon = ServiceDaemon::new().context("start mDNS discovery")?;
     let receivers = SERVICE_TYPES
@@ -64,7 +56,6 @@ pub fn discover(timeout: Duration) -> Result<Vec<FoundScanner>> {
                     .next()
                     .unwrap_or_default()
                     .replace("\\032", " ");
-                // One device announces both services; the UUID ties them.
                 let key = service
                     .get_property_val_str("UUID")
                     .map(str::to_ascii_lowercase)
@@ -90,8 +81,6 @@ pub fn discover(timeout: Duration) -> Result<Vec<FoundScanner>> {
     Ok(found.into_values().collect())
 }
 
-/// What to check when no scanner answers or a scanner cannot be reached:
-/// macOS silently blocks the local network for Terminal without permission.
 pub fn local_network_hint() -> &'static str {
     if cfg!(target_os = "macos") {
         " On macOS, Terminal needs the Local Network permission: System Settings > Privacy & Security > Local Network."

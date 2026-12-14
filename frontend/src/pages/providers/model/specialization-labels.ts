@@ -74,22 +74,12 @@ function knownSpecializationLabelsForItem(item: SpecializationLabelItem) {
   );
 }
 
-/**
- * The name of a catalogue specialisation in the UI language. The catalogue
- * (/specializations, `medical_specializations`) is the one source of names
- * (QA C3-05: pickers showed "Дерматология и венерология" while the catalogue
- * says "Дерматовенерология"); the built-in list only fills in an item without
- * a name in that language and bare legacy values.
- */
 export function specializationLabelForItem(
   item: SpecializationLabelItem,
   lang: SpecializationLabelLang,
 ) {
   const ownName = (lang === "de" ? item.name_de : item.name_ru)?.trim();
   const knownLabels = knownSpecializationLabelsForItem(item);
-  // A Russian name that only repeats the German one is no translation: the
-  // built-in list fills it in («Vorsorge» in the Russian UI, QA 2026-11-12
-  // system-D F7).
   const untranslated =
     lang === "ru" &&
     Boolean(ownName) &&

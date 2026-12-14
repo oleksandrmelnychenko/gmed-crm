@@ -8,10 +8,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-// Fixed dropdowns render into document.body: a stacking context around their trigger
-// (the table toolbar's `relative z-30`) otherwise keeps them under the side navigation
-// (z-40) wherever they overlap it (client report 2026-12-13). Inside a modal dialog or
-// sheet they stay in place, because the dialog dismisses on a press outside its popup.
 const FloatingLayerInlineContext = createContext(false);
 
 const FOCUSABLE =
@@ -30,8 +26,6 @@ export function FloatingLayer({ children }: { children: ReactNode }) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
-  // At the end of <body> the panel is no longer next to its trigger in the tab order:
-  // move focus into it once it is visible, and back to the trigger when it closes.
   useLayoutEffect(() => {
     if (inline) return;
     const layer = layerRef.current;
@@ -51,7 +45,6 @@ export function FloatingLayer({ children }: { children: ReactNode }) {
     };
   }, [inline]);
 
-  // Tab past the last control continues after the trigger; Shift+Tab before the first returns to it.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const layer = layerRef.current;
     const opener = openerRef.current;

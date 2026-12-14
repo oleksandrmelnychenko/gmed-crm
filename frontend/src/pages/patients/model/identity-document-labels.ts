@@ -1,4 +1,3 @@
-/** The passport texts of the catalog; the editor passes its loose dictionary. */
 type PassportDictionary = Partial<
   Record<
     | "patient_profile_editor_passport"
@@ -10,22 +9,12 @@ type PassportDictionary = Partial<
 >;
 
 export type IdentityDocumentLabels = {
-  /** Heading of the block. */
   title: string;
-  /** Label of the document number. */
   number: string;
   expired: string;
   expiring: string;
 };
 
-/**
- * Labels of the identity-document block of the patient card.
- *
- * The record names its document type (`id_document_type`, read from the scan
- * at the lead). An ID card or a residence permit must not be called a
- * passport ("Паспорт / Номер паспорта", QA 2026-11-10); a passport and an
- * older record without a type keep the passport wording.
- */
 export function identityDocumentLabels(
   documentType: string | null | undefined,
   lang: string,

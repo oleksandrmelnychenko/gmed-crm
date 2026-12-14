@@ -1,8 +1,5 @@
-//! DEV workflow evidence, separate from the legal effects of a live signature.
 use super::*;
 
-/// Only archived, completed DEMO signatures on unchanged current sources count.
-/// This never writes a signed flag or calls the provider.
 pub(crate) async fn current_documents(
     state: &AppState,
     lead_id: Uuid,

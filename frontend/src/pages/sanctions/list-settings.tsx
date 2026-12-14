@@ -1,7 +1,3 @@
-/**
- * CEO card: EU sanctions list status, manual upload / refresh and the blocked
- * countries. Available on the dedicated sanctions page.
- */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ExternalLink,
@@ -60,8 +56,6 @@ export function SanctionsListSettings({ className }: { className?: string }) {
       setFlash(await action());
       await load();
     } catch (actionError) {
-      // A refused list file is named in the reader's language, not in the
-      // server's English sentence.
       setError(
         kind === "upload"
           ? listUploadErrorText(actionError, t, t.common_error)

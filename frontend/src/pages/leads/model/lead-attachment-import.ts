@@ -6,11 +6,6 @@ type Tx = (ru: string, de: string) => string;
 
 type LeadAttachmentLike = LeadDetail["attachments"][number];
 
-/**
- * Why the import of a questionnaire file was refused, in words
- * (`import_refusal_code` of the attachment, `crates/server/src/routes/leads.rs`).
- * An unknown code still reads as "not imported".
- */
 export function attachmentImportRefusalText(code: string | null | undefined, tx: Tx): string {
   switch (code) {
     case "unsupported_file_type":
@@ -28,7 +23,6 @@ export function attachmentImportRefusalText(code: string | null | undefined, tx:
   }
 }
 
-/** "не импортирован — <reason>" for a refused row of the attachment list; null for an imported or pending file. */
 export function attachmentImportRefusalLabel(
   attachment: Pick<LeadAttachmentLike, "import_refused_at" | "import_refusal_code" | "imported_at">,
   tx: Tx,
@@ -37,11 +31,6 @@ export function attachmentImportRefusalLabel(
   return `${tx("не импортирован", "nicht übernommen")} — ${attachmentImportRefusalText(attachment.import_refusal_code, tx)}`;
 }
 
-/**
- * The refused files of a lead: what the attachments carry (persisted) joined
- * with the answer of the import that just ran (the attachments of the lead
- * loaded before it do not know the refusal yet). One row per file.
- */
 export function refusedLeadAttachments(
   attachments: readonly LeadAttachmentLike[] | null | undefined,
   fresh: readonly LeadAttachmentImportRefusal[] | null | undefined,

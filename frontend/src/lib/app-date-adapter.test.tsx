@@ -7,10 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppAdapterDayjs } from "./app-date-adapter";
 
-// The suite runs in whatever zone the machine has (Europe/Kyiv on the dev
-// machine, UTC in CI). 21:30Z on 27 Sep is still the 27th in Berlin but
-// already the 28th in Kyiv; 22:30Z on 30 Sep is 1 Oct in Berlin but still
-// 30 Sep in UTC. A picker that reads the browser day fails in one of them.
 const BERLIN_27_KYIV_28 = new Date("2026-09-27T21:30:00Z");
 const BERLIN_OCT_1_UTC_SEP_30 = new Date("2026-09-30T22:30:00Z");
 
@@ -67,7 +63,7 @@ describe("AppAdapterDayjs", () => {
   });
 
   it("opens an empty calendar on the Berlin month", () => {
-    vi.setSystemTime(new Date("2026-09-30T21:30:00Z")); // 30 Sep in Berlin, 1 Oct in Kyiv
+    vi.setSystemTime(new Date("2026-09-30T21:30:00Z"));
     expect(renderCalendar()).toContain("September 2026");
 
     vi.setSystemTime(BERLIN_OCT_1_UTC_SEP_30);

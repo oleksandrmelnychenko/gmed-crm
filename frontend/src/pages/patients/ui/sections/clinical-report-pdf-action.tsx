@@ -53,10 +53,15 @@ export function ClinicalReportPdfAction({ patientId, className }: { patientId: s
   }
 
   function toggle(key: ClinicalReportSectionKey) {
-    setSelected((current) => current.includes(key)
-      ? current.filter((item) => item !== key)
-      : allKeys.filter((item) => item === key || current.includes(item)));
+    setSelected((current) => {
+      if (current.includes(key)) {
+        return current.filter((item) => item !== key);
+      }
+      const selectedSet = new Set(current);
+      return allKeys.filter((item) => item === key || selectedSet.has(item));
+    });
   }
+  const selectedKeySet = new Set(selected);
 
   async function download() {
     if (!patientId || selected.length === 0 || pending.current) return;
@@ -125,7 +130,7 @@ export function ClinicalReportPdfAction({ patientId, className }: { patientId: s
 
             <div className="grid sm:grid-cols-2">
               {CLINICAL_REPORT_SECTIONS.map((section) => {
-                const checked = selected.includes(section.key);
+                const checked = selectedKeySet.has(section.key);
                 return <label
                   key={section.key}
                   className={cn(

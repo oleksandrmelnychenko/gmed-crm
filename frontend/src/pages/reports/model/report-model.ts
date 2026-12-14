@@ -14,7 +14,6 @@ export function formatMoneyMetric(value?: string | number | null, _locale = "de-
   return formatMoneyAmount(value);
 }
 
-/** "DD.MM.YYYY" in every language. */
 export function formatReportDate(
   value: string | null | undefined,
   _locale = "de-DE",
@@ -25,7 +24,6 @@ export function formatReportDate(
   return formatAppDate(value) || emptyLabel;
 }
 
-// One decimal, German style ("2,5") in every language, like the money figures.
 const ONE_DECIMAL = new Intl.NumberFormat("de-DE", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -48,13 +46,11 @@ function formatOneDecimal(value: number, lang: Lang) {
   }).format(value);
 }
 
-/** "3,4 ч" / "3,4 Std." (QA E-25: no English unit, decimal comma). */
 export function formatHours(value?: number | null, emptyLabel = "-", lang: Lang = "ru") {
   if (typeof value !== "number" || Number.isNaN(value)) return emptyLabel;
   return `${formatOneDecimal(value, lang)} ${lang === "de" ? "Std." : "ч"}`;
 }
 
-/** "2,3 дн." / "2,3 Tage" (QA E-25: no English unit, decimal comma); never negative. */
 export function formatDays(value?: number | null, emptyLabel = "-", lang: Lang = "ru") {
   if (typeof value !== "number" || Number.isNaN(value)) return emptyLabel;
   return `${formatOneDecimal(Math.max(value, 0), lang)} ${lang === "de" ? "Tage" : "дн."}`;
@@ -75,11 +71,6 @@ export function roleCanOpenReports(actor?: Actor) {
   return hasCapability(actor, "reports.view");
 }
 
-/**
- * Name of a "top lead countries" bar (QA E3-06): the server sends ISO codes,
- * shown as the localized country name ("Германия" / "Deutschland"); the text
- * of a value naming no known country as stored; "not specified" translated.
- */
 export const BLOB_URL_REVOKE_DELAY_MS = 60_000;
 
 export function triggerBlobDownload(blob: Blob, filename: string) {

@@ -42,7 +42,6 @@ describe("the identity copies the lead detail lists", () => {
     expect(groups.map((group) => [group.kind, group.title, group.subtitle])).toEqual([
       ["patient", "Пациент", ""],
       ["representative", "Anna Muster", "Мать"],
-      // A representative without a name is called by the role.
       ["representative", "Уполномоченный представитель", ""],
       ["payer", "Otto Zahler", "Плательщик"],
     ]);

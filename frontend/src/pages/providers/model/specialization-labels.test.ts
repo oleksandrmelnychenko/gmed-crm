@@ -14,10 +14,8 @@ describe("specializationLabelForItem", () => {
       .toBe("Внутренние болезни");
     expect(specializationLabelForItem({ code: "kinder_und_jugendmedizin", name_de: "Kinder- und Jugendmedizin", name_ru: "Педиатрия" }, "de"))
       .toBe("Kinder- und Jugendmedizin");
-    // An edited catalogue name wins over the built-in list.
     expect(specializationLabelForItem({ code: "kardiologie", name_ru: "Кардиология (взрослые)" }, "ru"))
       .toBe("Кардиология (взрослые)");
-    // Without a name in the language the built-in list fills in.
     expect(specializationLabelForItem({ code: "kardiologie", name_en: "Cardiology" }, "ru")).toBe("Кардиология");
   });
 });

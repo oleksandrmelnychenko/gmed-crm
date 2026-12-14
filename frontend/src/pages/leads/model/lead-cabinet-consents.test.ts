@@ -11,8 +11,6 @@ import {
 const ru = (text: string) => text;
 const de = (_ru: string, text: string) => text;
 
-// Owner 2026-10-30: a consent staff recorded «лично» in the client's form showed as «получено на
-// бумаге» next to «Оба согласия даны в кабинете» — also in a minor's (guardian) request.
 describe("consents of the client's form in the wizard", () => {
   const byStaff = cabinetConsentsOf({
     cabinet_consents: {
@@ -49,7 +47,6 @@ describe("consents of the client's form in the wizard", () => {
     const none = cabinetConsentsOf({ cabinet_consents: { privacy_practices: false, healthcare: false } });
     expect(privacyConsentToggleLabel(none, ru)).toBe("Согласие на обработку запроса получено на бумаге");
     expect(cabinetConsentsNote(none, ru)).toBeNull();
-    // Staff recorded it on paper: the paper way is named as such.
     const paper = cabinetConsentsOf({ cabinet_consents: { privacy_practices: true, healthcare: false, privacy_practices_recorded: { how: "paper", note: null } } });
     expect(privacyConsentToggleLabel(paper, ru)).toBe("Согласие на обработку запроса получено · Записал сотрудник · на бумаге");
     expect(cabinetConsentsNote(paper, ru)).toContain("Согласие на обработку запроса: Записал сотрудник · на бумаге.");

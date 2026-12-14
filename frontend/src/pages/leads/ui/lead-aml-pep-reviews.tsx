@@ -18,7 +18,6 @@ type ToggleProps = { checked: boolean; label: string; onChange: (checked: boolea
 
 export type LeadAmlPepReviewsProps = {
   persons: readonly PepPerson[];
-  /** The patient's staff fields of the form. */
   patient: { pepContractPartner: boolean; pepBeneficialOwner: boolean; pepStatusChecked: boolean };
   disabled: boolean;
   tx: Tx;
@@ -56,11 +55,6 @@ function reviewLabel(review: PepReviewEntry, tx: Tx) {
   return `${parts.join(" ")} — ${tx("итог", "Ergebnis")}: ${result}`;
 }
 
-/**
- * Who answered what, and staff's PEP review of each person (owner decision
- * 2026-10-23): the person's answers are display-only; staff's review is a
- * layer of its own, per person.
- */
 export function LeadAmlPepReviews({ persons, patient, disabled, tx, Toggle, onPatientChange, onReviewChange }: LeadAmlPepReviewsProps) {
   return (
     <div className="space-y-3" data-testid="lead-aml-pep-persons">

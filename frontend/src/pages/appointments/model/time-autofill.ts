@@ -2,20 +2,6 @@ import { useState } from "react";
 
 import { normalizeAppointmentEndDate } from "./appointment-span";
 
-/**
- * The end time of an appointment follows its start (owner 2026-11-14):
- * entering a start fills an empty end with start + the visit's duration
- * (60 minutes when the form knows no duration), moving the start moves an
- * end that was filled automatically or loaded with a known duration, and an
- * end the person typed stays as typed. A visit without an end date never
- * runs past 23:59 of its day: a longer end is cut to 23:59 and the form says
- * so (`endCapped`). With an end date on a later day the end time lies on
- * that day: it may be earlier than the start, a moved start leaves it alone
- * and nothing is cut.
- *
- * Times are naive Europe/Berlin wall-clock "HH:MM" strings, as everywhere in
- * the appointment forms.
- */
 export const DEFAULT_APPOINTMENT_DURATION_MINUTES = 60;
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -25,7 +11,6 @@ const HH_MM = /^(\d{2}):(\d{2})/;
 export type AppointmentTimePair = {
   timeStart: string;
   timeEnd: string;
-  /** The visit's day and end date, when the form has them (see above). */
   date?: string;
   endDate?: string;
 };
@@ -35,17 +20,9 @@ function endsOnLaterDay(pair: AppointmentTimePair): boolean {
 }
 
 export type AppointmentEndAutofillState = {
-  /** The person typed or cleared the end themselves: a moved start leaves it alone. */
   endManual: boolean;
-  /** The visit length the end follows; null = take it from the current pair. */
   durationMinutes: number | null;
-  /** The last automatic end was cut to 23:59. */
   endCapped: boolean;
-  /**
-   * The end this state was made for. When the form's end differs (the form
-   * was reset, a slot was picked, another record loaded) the state no longer
-   * applies and counts as fresh.
-   */
   lastEnd: string | null;
 };
 
@@ -75,7 +52,6 @@ function minutesToAppointmentTime(total: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/** Start + duration as "HH:MM", cut to 23:59 when it would reach the next day. */
 export function addAppointmentDuration(
   timeStart: string,
   durationMinutes: number,
@@ -89,7 +65,6 @@ export function addAppointmentDuration(
   return { timeEnd: minutesToAppointmentTime(end), capped: false };
 }
 
-/** Minutes between start and end when the end lies after the start. */
 function pairDurationMinutes(timeStart: string, timeEnd: string): number | null {
   const start = appointmentTimeToMinutes(timeStart);
   const end = appointmentTimeToMinutes(timeEnd);
@@ -104,7 +79,6 @@ function currentState(
   return state.lastEnd === timeEnd ? state : INITIAL_APPOINTMENT_END_AUTOFILL;
 }
 
-/** The person set (or cleared) the start. */
 export function applyAppointmentStartChange(
   pair: AppointmentTimePair,
   state: AppointmentEndAutofillState,
@@ -117,7 +91,6 @@ export function applyAppointmentStartChange(
   const keepsManualEnd = current.endManual && Boolean(pair.timeEnd);
   const laterDay = endsOnLaterDay(pair);
 
-  // The end lies on a later day and has its own time there.
   if (laterDay && pair.timeEnd) {
     return {
       timeStart: nextStart,
@@ -134,8 +107,6 @@ export function applyAppointmentStartChange(
         state: { ...current, endCapped: false, lastEnd: pair.timeEnd },
       };
     }
-    // A cleared start takes the automatic end with it; the length is kept
-    // for the next start.
     return {
       timeStart: nextStart,
       timeEnd: "",
@@ -157,7 +128,6 @@ export function applyAppointmentStartChange(
   }
 
   const durationMinutes = knownDuration ?? defaultDurationMinutes;
-  // On a later day the time of day is all that is filled: no 23:59 limit.
   const filled = laterDay
     ? {
         timeEnd: minutesToAppointmentTime(
@@ -181,11 +151,6 @@ export function applyAppointmentStartChange(
   };
 }
 
-/**
- * The person set or cleared the end. Their end stays as typed (validation
- * still checks it); a cleared end with a start keeps the pair error until a
- * start is entered again or the end is typed.
- */
 export function applyAppointmentEndChange(
   pair: AppointmentTimePair,
   state: AppointmentEndAutofillState,
@@ -215,10 +180,6 @@ export function isAppointmentEndCapped(
   return state.endCapped && state.lastEnd === timeEnd && Boolean(timeEnd);
 }
 
-/**
- * Per-form state of the end autofill. The handlers take the form's current
- * pair and return the next one for the form to store.
- */
 export function useAppointmentEndAutofill(
   defaultDurationMinutes = DEFAULT_APPOINTMENT_DURATION_MINUTES,
 ) {
@@ -234,7 +195,6 @@ export function useAppointmentEndAutofill(
       setState(next.state);
       return { timeStart: next.timeStart, timeEnd: next.timeEnd };
     },
-    /** Whether the end was cut to 23:59; never with an end date on a later day. */
     isEndCapped(timeEnd: string, span?: { date?: string; endDate?: string }) {
       return (
         isAppointmentEndCapped(state, timeEnd) &&

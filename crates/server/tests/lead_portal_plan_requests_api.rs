@@ -1,4 +1,3 @@
-//! Catalog interest must create actionable staff work, never a paid subscription.
 use crate::support;
 
 use axum::{
@@ -151,8 +150,6 @@ async fn catalog_variants_and_concurrent_interest_create_one_task_without_activa
             .await
             .unwrap();
     assert_eq!(assignments, 0);
-    // The open request: a chip in the leads grid, the header count and a live
-    // event (owner 2026-12-10).
     let ceo = bearer(suite.admin_id, "ceo");
     let leads_list = suite
         .app
@@ -208,7 +205,6 @@ async fn catalog_variants_and_concurrent_interest_create_one_task_without_activa
     .await
     .unwrap();
     assert!(lead_events >= 1);
-    // Closing the staff task closes the receipt and permits a new intentional request.
     sqlx::query("UPDATE tasks SET status='completed',completed_at=clock_timestamp() WHERE id=$1")
         .bind(rows[0].get::<Uuid, _>("task_id"))
         .execute(&suite.pool)
@@ -397,7 +393,6 @@ async fn unavailable_catalog_and_unroutable_interest_never_create_acknowledgemen
         .0,
         StatusCode::UNPROCESSABLE_ENTITY
     );
-    // No internal recipient means no fake success/receipt/task. Patient stays active.
     sqlx::query("UPDATE users SET is_active=false WHERE role<>'patient'")
         .execute(&suite.pool)
         .await

@@ -1,8 +1,3 @@
-//! Data minimisation at the provider (Art. 5 Abs. 1 lit. c, Art. 28 DSGVO):
-//! once the signed PDF and the report are archived in GMED, the request can be
-//! deleted at the provider. Off by default: the provider's delete endpoint and
-//! its effect on the signers' copies must first be verified on the demo
-//! account. GMED keeps its own archive (evidence, report, signed PDF).
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -26,8 +21,6 @@ async fn setting(state: &AppState, key: &str) -> Option<String> {
     .flatten()
 }
 
-/// Deletes up to ten finished, archived requests at the provider. Returns how
-/// many were deleted; nothing happens while the setting is off.
 pub async fn delete_archived_at_provider(state: &AppState) -> Result<u64, &'static str> {
     if setting(state, DELETION_ENABLED_SETTING).await.as_deref() != Some("true") {
         return Ok(0);

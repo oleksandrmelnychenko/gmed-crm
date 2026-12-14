@@ -1,11 +1,3 @@
-/**
- * Search in the wizard's patient pickers («Рекомендовавший клиент», a
- * guardian who is a patient). The server searches too, but the list shown is
- * always filtered by what is typed now (QA 2026-10-11, N-16: typing «Anna
- * Portal» still listed every patient): a slow or stale response for an older
- * query never shows patients that do not match.
- */
-
 type SearchablePatient = {
   patient_id: string;
   title?: string | null;
@@ -13,7 +5,6 @@ type SearchablePatient = {
   last_name: string;
 };
 
-/** Lower case with German umlauts spelt out, as the server's `de_normalize`. */
 export function normalizePatientSearch(value: string): string {
   return value
     .toLocaleLowerCase("de-DE")
@@ -25,10 +16,6 @@ export function normalizePatientSearch(value: string): string {
     .trim();
 }
 
-/**
- * What a patient option is found by: the patient number and the name in
- * both orders, as typed and with umlauts spelt out.
- */
 export function patientSearchText(patient: SearchablePatient): string {
   const parts = (values: Array<string | null | undefined>) =>
     values.map((value) => value?.trim()).filter(Boolean).join(" ");
@@ -38,7 +25,6 @@ export function patientSearchText(patient: SearchablePatient): string {
   return `${raw} ${normalizePatientSearch(raw)}`;
 }
 
-/** Every word typed must occur in the patient's number or name; an empty query matches all. */
 export function matchesPatientSearch(patient: SearchablePatient, query: string): boolean {
   const words = normalizePatientSearch(query).split(" ").filter(Boolean);
   if (words.length === 0) return true;

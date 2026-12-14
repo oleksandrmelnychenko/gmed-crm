@@ -3,12 +3,9 @@ import { addDaysToDateKey, appDayStart } from "@/lib/app-time-zone";
 import { availableConciergeTaskStatuses, canDeleteConciergeTask, conciergeTaskInterval, isConciergeTaskOverdue, type ConciergeTask } from "./model";
 import { orderedTaskHierarchy, taskOccursOnDay, taskTimelineColumns, taskTimelineSpan } from "./task-calendar";
 
-// Instants are UTC strings (Berlin is UTC+2 in September) and calendar days are
-// Berlin midnights, so the tests behave the same in any machine time zone.
 const berlinDay = (key: string) => appDayStart(key);
 
 const task = (overrides: Partial<ConciergeTask> = {}) => ({
-  // 10 Sep 09:00 until 12 Sep 00:00 in Berlin.
   id: "parent", kind: "task", starts_at: "2026-09-10T07:00:00Z", due_at: "2026-09-11T22:00:00Z", ends_at: null,
   status: "open", assigned_by: "manager", assigned_by_role: "ceo", assigned_to: "worker", archived_at: null,
   comment_count: 0, checklist_total: 0, attachment_count: 0, ...overrides,
@@ -22,7 +19,6 @@ describe("Work Center intervals and hierarchy", () => {
     expect(taskOccursOnDay(task(), berlinDay("2026-09-12"))).toBe(false);
   });
   it("places a task on its Berlin day, whatever the browser zone", () => {
-    // 27 Sep 23:30 in Berlin (28 Sep in Kyiv) and 28 Sep 00:30 in Berlin (27 Sep in UTC).
     const lateSunday = task({ starts_at: null, due_at: "2026-09-27T21:30:00Z" });
     const earlyMonday = task({ starts_at: null, due_at: "2026-09-27T22:30:00Z" });
     expect(taskOccursOnDay(lateSunday, berlinDay("2026-09-27"))).toBe(true);
@@ -60,7 +56,6 @@ describe("Work Center intervals and hierarchy", () => {
 });
 
 describe("Work Center timeline spans", () => {
-  // Monday 21 Sep 12:00 in Berlin; the visible week runs Monday 21 to Sunday 27 Sep.
   const now = new Date("2026-09-21T10:00:00Z");
   const days = Array.from({ length: 7 }, (_, index) => berlinDay(addDaysToDateKey("2026-09-21", index)));
   it("runs an overdue open task from its creation up to today", () => {
@@ -82,10 +77,8 @@ describe("Work Center timeline spans", () => {
     expect(taskTimelineColumns(taskTimelineSpan(task({ starts_at: "2026-10-05T07:00:00Z", due_at: "2026-10-06T07:00:00Z" }), now)!, days)).toBeNull();
   });
   it("draws a bar on the Berlin day it belongs to near midnight", () => {
-    // Completed 27 Sep 23:30 in Berlin (28 Sep in Kyiv): the bar ends on Sunday, inside the week.
     const lateSunday = taskTimelineSpan(task({ status: "completed", starts_at: "2026-09-26T08:00:00Z", completed_at: "2026-09-27T21:30:00Z", due_at: null }), now)!;
     expect(taskTimelineColumns(lateSunday, days)).toEqual({ from: 5, to: 6, continuesBefore: false, continuesAfter: false });
-    // Starts 28 Sep 00:30 in Berlin (27 Sep in UTC): outside the week.
     expect(taskTimelineColumns(taskTimelineSpan(task({ starts_at: "2026-09-27T22:30:00Z", due_at: "2026-09-28T08:00:00Z" }), now)!, days)).toBeNull();
   });
   it("has no bar for a task without any date at all", () => {

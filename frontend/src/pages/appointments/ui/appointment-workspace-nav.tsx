@@ -59,8 +59,6 @@ export function AppointmentWorkspaceNav() {
     },
     {
       key: "clinical",
-      // The interpreter report lives here: the tab names it (QA C-17). An
-      // interpreter sees only the report in this tab.
       label: isInterpreter
         ? l("appointments_workspace_tab_interpreter_report")
         : l("appointments_workspace_tab_clinical_report"),

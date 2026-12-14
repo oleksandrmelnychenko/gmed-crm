@@ -1,19 +1,3 @@
-/**
- * The reading of an identity scan (`POST /documents/{id}/identity-recognition`):
- * the server reads the machine readable zone of a passport, an ID card or a
- * residence permit and verifies its check digits. What it reads is a
- * PROPOSAL: staff see each value next to the one in the form, tick what to
- * take, and only then the form's own save stores it. An empty field is
- * ticked when the check digits hold; a field that already holds another
- * value is never ticked by itself; nothing is ticked when a check digit
- * fails.
- *
- * The zone holds no issuing authority, no date of issue and no place of
- * birth. The first two the server reads from the printed part of the page
- * (owner 2026-11-14): no check digit covers them, so the date is ticked by
- * itself only when it fits the zone's date of expiry, the authority only
- * when it was read surely under its label. Names are Latin transliterations.
- */
 import { countryLabel } from "@/components/ui/country-select";
 import { formatAppDate } from "@/lib/app-time-zone";
 
@@ -30,36 +14,25 @@ export {
   type IdentityRecognitionStatus,
 } from "./identity-recognition-result";
 
-/** The fields of the document form the zone can fill. */
 export type RecognizedDocumentField = "type" | "number" | "authority" | "country" | "issuedOn" | "validUntil";
 export const RECOGNIZED_DOCUMENT_FIELDS: readonly RecognizedDocumentField[] = ["type", "number", "authority", "country", "issuedOn", "validUntil"];
-/** Read from the printed part of the page, not from the zone. */
 export const PRINTED_DOCUMENT_FIELDS: readonly RecognizedDocumentField[] = ["authority", "issuedOn"];
 
-/**
- * `fill`: the form's field is empty. `same`: it already holds this value.
- * `differs`: it holds another value (taking the read one replaces it).
- */
 export type RecognitionRowState = "fill" | "same" | "differs";
 
 export type RecognitionRow<Field extends string> = {
   field: Field;
   label: string;
-  /** What the form holds now, as shown; empty when nothing. */
   current: string;
-  /** What the scan says, as shown. */
   proposed: string;
-  /** The value to put into the form. */
   value: string;
   state: RecognitionRowState;
-  /** Whether a check digit of the zone covers this value and holds. */
   verified: boolean;
 };
 
 const rowState = (current: string, proposed: string): RecognitionRowState =>
   !current ? "fill" : current === proposed ? "same" : "differs";
 
-/** One row per document field the scan gave a value for. */
 export function recognitionDocumentRows(
   result: IdentityRecognition,
   draft: IdentityDocumentDraft,
@@ -84,14 +57,10 @@ export function recognitionDocumentRows(
     validUntil: tx("Действителен до", "Gültig bis"),
   };
   const verified: Record<RecognizedDocumentField, boolean> = {
-    // Type and country are covered by no check digit: they count as read
-    // right only when the whole zone holds.
     type: all,
     country: all,
     number: result.checks.document_number,
     validUntil: result.checks.valid_until,
-    // The printed values: the date by the zone's date of expiry, the
-    // authority by how surely it was read.
     authority: all && result.visual.authorityConfident,
     issuedOn: result.checks.valid_until && result.visual.issuedOnConfirmed,
   };
@@ -120,23 +89,19 @@ export function recognitionDocumentRows(
   });
 }
 
-/** The rows of the fields a form has; every row without a limit. */
 export function onlyFields<Field extends string>(
   rows: RecognitionRow<Field>[],
   fields: readonly Field[] | undefined,
 ): RecognitionRow<Field>[] {
-  return fields ? rows.filter((row) => fields.includes(row.field)) : rows;
+  if (!fields) return rows;
+  const fieldSet = new Set(fields);
+  return rows.filter((row) => fieldSet.has(row.field));
 }
 
-/**
- * The rows ticked when the proposal opens: empty fields whose value a check
- * digit confirms. A field that holds another value is left to staff.
- */
 export function defaultRecognitionSelection<Field extends string>(rows: readonly RecognitionRow<Field>[]): Field[] {
   return rows.filter((row) => row.state === "fill" && row.verified).map((row) => row.field);
 }
 
-/** The patch of the form for the ticked rows; rows that change nothing are left out. */
 export function recognitionDocumentPatch(
   rows: readonly RecognitionRow<RecognizedDocumentField>[],
   selected: ReadonlySet<RecognizedDocumentField>,
@@ -149,7 +114,6 @@ export function recognitionDocumentPatch(
   return patch;
 }
 
-/** What the form knows about the person the document belongs to. */
 export type RecognitionHolderCurrent = {
   lastName?: string | null;
   firstName?: string | null;
@@ -160,7 +124,6 @@ export type RecognitionHolderCurrent = {
 
 export type RecognizedHolderField = "lastName" | "firstName" | "birthDate" | "legalSex" | "citizenship";
 
-/** A name as compared: case, diacritics, hyphens and spacing do not count (the zone has none). */
 export function comparableName(value: string | null | undefined): string {
   return (value ?? "")
     .normalize("NFD")
@@ -174,11 +137,6 @@ export function comparableName(value: string | null | undefined): string {
 const sexLabel = (value: string, tx: Tx) =>
   value === "female" ? tx("Женский", "Weiblich") : value === "male" ? tx("Мужской", "Männlich") : value;
 
-/**
- * The holder's data of the scan next to the person's data in the form. A
- * name in another script (Cyrillic) cannot be compared with the zone's Latin
- * one: it shows as `differs` and staff decide.
- */
 export function recognitionHolderRows(
   result: IdentityRecognition,
   current: RecognitionHolderCurrent,
@@ -215,7 +173,6 @@ export function recognitionHolderRows(
       verified: result.checks.birth_date,
     });
   }
-  // A person without a sex in the form (a representative) gets no row: nothing could take it.
   if (holder.legal_sex && current.legalSex !== undefined) {
     const now = (current.legalSex ?? "").trim();
     rows.push({
@@ -229,7 +186,6 @@ export function recognitionHolderRows(
     });
   }
   if (holder.citizenship) {
-    // Several citizenships: the document's one is added, never a replacement.
     const codes = (current.citizenships ?? []).map((code) => code.trim().toUpperCase()).filter(Boolean);
     rows.push({
       field: "citizenship",
@@ -244,13 +200,11 @@ export function recognitionHolderRows(
   return rows;
 }
 
-/** The person's data to take over, by the ticked rows. */
 export type RecognitionHolderPatch = {
   lastName?: string;
   firstName?: string;
   birthDate?: string;
   legalSex?: string;
-  /** A citizenship to ADD to the person's list. */
   citizenship?: string;
 };
 
@@ -266,7 +220,6 @@ export function recognitionHolderPatch(
   return patch;
 }
 
-/** The check digits that failed, in words. */
 export function recognitionFailedChecks(result: IdentityRecognition, tx: Tx): string[] {
   const failed: string[] = [];
   if (!result.checks.document_number) failed.push(tx("номер документа", "Dokumentnummer"));
@@ -276,13 +229,9 @@ export function recognitionFailedChecks(result: IdentityRecognition, tx: Tx): st
   return failed;
 }
 
-/** The message of a reading that failed, by the server's code. */
 export function recognitionErrorText(code: string | null | undefined, tx: Tx): string {
   switch (code) {
     case "unsupported_file":
-      // The server looks at the content, not the name: a file called «….pdf»
-      // whose content is no PDF or image (damaged, or another format renamed)
-      // lands here (QA 2026-11-11, B-11).
       return tx(
         "Содержимое файла не читается как PDF или изображение (возможно, файл повреждён). Введите данные вручную или загрузите скан заново.",
         "Der Inhalt der Datei ist kein lesbares PDF oder Bild (die Datei ist möglicherweise beschädigt). Bitte manuell eingeben oder den Scan neu hochladen.",

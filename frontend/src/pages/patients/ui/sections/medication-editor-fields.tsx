@@ -70,7 +70,6 @@ export function MedicationEditorFields({ draft, onChange, lang, dateRangeValid, 
           </NativeComboboxSelect>
         </Field>
         <Field required label={tx("Форма выпуска", "Darreichungsform")}>
-          {/* Labels in the UI language, the stored value stays the code (QA B3-03). */}
           <NativeComboboxSelect value={draft.form ?? ""} required aria-label={tx("Форма выпуска", "Darreichungsform")} className={controlClass} onChange={event => onChange({form:nullable(event.target.value)})}>
             <option value="">—</option>
             {formOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

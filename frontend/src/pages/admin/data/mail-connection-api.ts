@@ -1,17 +1,9 @@
 import { apiFetch } from "@/lib/api";
 
-/**
- * The e-mail connection (eusend) of the API connections page. The key is never
- * returned, only `key_hint` ("…" and its last four characters).
- */
 export type MailConnection = {
   provider: "eusend";
   configured: boolean;
   reason_code: string;
-  /** `database`: saved on this page; `environment`: server configuration;
-   *  `disconnected`: switched off here, or the key was dropped at the move to
-   *  eusend (`reason_code` `mail_api_key_missing`, sender kept); `none`:
-   *  nothing set up. */
   source: "database" | "environment" | "disconnected" | "none";
   sender: string | null;
   reply_to: string | null;
@@ -22,7 +14,6 @@ export type MailConnection = {
 export const fetchMailConnection = () =>
   apiFetch<MailConnection>("/mail/connection", { forceFresh: true });
 
-/** An empty `api_key` keeps the saved key (changing only the addresses). */
 export const saveMailConnection = (body: { api_key: string; sender: string; reply_to: string }) =>
   apiFetch<MailConnection>("/mail/connection", {
     method: "POST",

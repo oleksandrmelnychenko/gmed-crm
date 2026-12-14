@@ -14,7 +14,6 @@ import { changeToSend, consentDraftOf, coreConsentsMissing, draftChanged, onlyWi
 import { consentText, CoreConsentFields } from "./patient-consent-choices";
 import { ConsentCard, ConsentRecordFields, focusConsentRecordHow } from "./patient-consent-parts";
 
-/** The templates that print the consent choice (the Einverständniserklärung, the minor's forms). */
 export const CONSENT_CHOICE_TEMPLATES = ["privacy_consents", "consent_data_release_child", "consent_data_release_single"];
 
 export function printsConsentChoice(templateId: string | null | undefined): boolean {
@@ -22,16 +21,9 @@ export function printsConsentChoice(templateId: string | null | undefined): bool
 }
 
 export type ConsentEditorHandle = {
-  /** Saves a change before the document is made: `false` keeps the dialog open (the error shows). */
   commit: () => Promise<boolean>;
 };
 
-/**
- * «Согласия» inside the generate / «Новая версия» dialogs of the Einverständniserklärung (owner
- * 2026-11-16): the channels and the trusted persons, prefilled with the patient's newest choice,
- * and how the client told GMED. «Сгенерировать документ» first saves the change (removals apply at
- * once, additions once the new version is signed), then the form prints it.
- */
 export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId: string; handle: Ref<ConsentEditorHandle> }) {
   const { lang } = useLang();
   const text = consentText(lang);

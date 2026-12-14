@@ -12,22 +12,17 @@ export type PatientProfileValidationMessages = {
   required: string;
   invalidEmail: string;
   invalidPhone: string;
-  /** The message for an address whose domain is already known to receive no mail (no check without it). */
   noMailEmail?: (email: string) => string;
-  /** A birth date after today (QA 2026-11-11 V-15); `today` is the Berlin date "YYYY-MM-DD". */
   futureBirthDate: string;
-  /** A birth date before 1900 (QA 2026-12-08 T6-16); the server refuses it too. */
   earlyBirthDate: string;
   today: string;
 };
 
-/** Whether a birth date "YYYY-MM-DD" lies after `today`; a future date is no minor. */
 export function isFutureBirthDate(birthDate: string, today: string): boolean {
   const value = birthDate.trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && value > today;
 }
 
-/** Whether a birth date "YYYY-MM-DD" lies before 1900, a typing error. */
 export function isTooEarlyBirthDate(birthDate: string): boolean {
   const value = birthDate.trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && value < "1900-01-01";
@@ -37,11 +32,6 @@ function noMailError(email: string, messages: PatientProfileValidationMessages):
   return messages.noMailEmail && isKnownNoMailEmail(email) ? messages.noMailEmail(email) : undefined;
 }
 
-/**
- * Where a pencil of the profile card opens the profile dialog: the field or
- * section marked `data-profile-focus` (QA T6-12: every pencil opened the
- * dialog at the top).
- */
 export type ProfileEditorFocus =
   | "citizenships"
   | "residenceCountry"
@@ -57,7 +47,6 @@ export type ProfileEditorFocus =
   | "addressZip"
   | "addressCountry";
 
-/** Field keys of the profile editor that can carry an error. */
 export const patientProfileFieldKey = {
   firstName: "firstName",
   lastName: "lastName",
@@ -69,13 +58,6 @@ export const patientProfileFieldKey = {
   trustedEmail: (contactId: string) => `trusted-email:${contactId}`,
 } as const;
 
-/**
- * Checks the patient profile the way the lead wizard checks its master data,
- * with the app's own messages instead of the browser's: required personal
- * data, e-mail addresses and phone numbers (empty optional contacts are
- * allowed), and a named trusted contact, with phone or e-mail for a minor. Returns
- * the message per field key; an empty object means the profile can be saved.
- */
 export function validatePatientProfileForm(
   form: Pick<PatientEditFormState, "firstName" | "lastName" | "birthDate" | "gender">,
   contacts: PatientContactFormState[],
@@ -107,7 +89,6 @@ export function validatePatientProfileForm(
     const name = contact.name.trim();
     const phone = contact.phone.trim();
     const email = contact.email.trim();
-    // A blank row is dropped on save.
     if (!name && !phone && !email && !contact.notes.trim()) continue;
     if (!name) errors[patientProfileFieldKey.trustedName(contact.id)] = messages.required;
     if (isMinor && !phone && !email) errors[patientProfileFieldKey.trustedPhone(contact.id)] = messages.required;
@@ -122,11 +103,9 @@ export function validatePatientProfileForm(
 }
 
 const GERMAN_POSTAL_CODE = /^\d{5}$/;
-// Letters and digits, inner spaces and hyphens ("SW1A 1AA", "00-950").
 const POSTAL_CODE = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,8}[A-Za-z0-9])?$/;
 const GERMANY_VALUES = new Set(["de", "deu", "germany", "deutschland", "германия", "німеччина"]);
 
-/** Whether an address country (ISO code, or an older stored name) is Germany. */
 export function isGermanyCountry(country: string | null | undefined) {
   return GERMANY_VALUES.has((country ?? "").trim().toLowerCase());
 }
@@ -136,11 +115,6 @@ export type PostalCodeMessages = {
   zipInvalid: string;
 };
 
-/**
- * The postal-code check of an address: a German PLZ has five digits; other
- * countries' codes have letters, digits, spaces and hyphens (at most ten
- * characters). An empty code is no error — the address is optional.
- */
 export function postalCodeError(
   zip: string,
   country: string | null | undefined,
@@ -154,11 +128,6 @@ export function postalCodeError(
   return POSTAL_CODE.test(value) ? undefined : messages.zipInvalid;
 }
 
-/**
- * The trusted contacts of a minor as the form shows them: the relation field
- * offers mother, father, parent and guardian and shows "guardian" for any other stored
- * relation, so that is what is checked and saved.
- */
 export function withMinorGuardianRelations(
   contacts: PatientTrustedContactFormState[],
   isMinor: boolean,
@@ -171,7 +140,6 @@ export function withMinorGuardianRelations(
   );
 }
 
-/** Field keys of the new-patient form beyond the profile ones. */
 export const newPatientFieldKey = {
   ...patientProfileFieldKey,
   addressZip: "addressZip",
@@ -183,11 +151,6 @@ export type NewPatientValidationMessages = PatientProfileValidationMessages &
     minorNeedsGuardian: string;
   };
 
-/**
- * The new-patient form's checks with the app's own messages (the form has
- * `noValidate`, so the browser shows none): the profile checks, an explicit
- * sex, the postal code, and for a minor a parent or guardian with a contact.
- */
 export function validateNewPatientForm(
   form: PatientFormState,
   isMinor: boolean,

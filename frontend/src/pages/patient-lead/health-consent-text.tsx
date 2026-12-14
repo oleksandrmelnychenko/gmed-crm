@@ -2,12 +2,6 @@ import { useEffect, useState } from "react";
 
 import { buildApiUrl } from "@/lib/api";
 
-/**
- * The phrase of the portal health consent that names the deletion deadline
- * (`health_consent_text` in `lead_portal_intake.rs`). The wording is a
- * versioned consent text and stays as it is; the frontend only links the
- * phrase to the retention section of the privacy notice (client 2026-11-02).
- */
 const RETENTION_PHRASES = [
   "angegebenen Frist",
   "указанного срока",
@@ -15,12 +9,10 @@ const RETENTION_PHRASES = [
   "stated deadline",
 ] as const;
 
-/** The retention section ("Speicherdauer" / «Срок хранения») of the form privacy notice on the legal page. */
 export function retentionNoticeHref(lang: string) {
   return `/legal?notice=form&lang=${encodeURIComponent(lang)}#form-privacy-section-9`;
 }
 
-/** The consent split around its deadline phrase, or `null` when the text names none. */
 export function splitRetentionPhrase(text: string): { before: string; phrase: string; after: string } | null {
   for (const phrase of RETENTION_PHRASES) {
     const index = text.indexOf(phrase);
@@ -31,7 +23,6 @@ export function splitRetentionPhrase(text: string): { before: string; phrase: st
   return null;
 }
 
-/** The consent text exactly as the server sent it, its deadline phrase linked to the retention section. */
 export function HealthConsentText({ text, lang }: { text: string; lang: string }) {
   const parts = splitRetentionPhrase(text);
   if (!parts) return <>{text}</>;
@@ -54,7 +45,6 @@ export function HealthConsentText({ text, lang }: { text: string; lang: string }
 
 export type AgencyContact = { email: string; phone: string };
 
-/** GMED's e-mail and phone as the legal page shows them (company settings, `GET /public/legal`). */
 export function useAgencyContact(): AgencyContact | null {
   const [contact, setContact] = useState<AgencyContact | null>(null);
   useEffect(() => {
@@ -75,7 +65,6 @@ export function useAgencyContact(): AgencyContact | null {
   return contact;
 }
 
-/** The contact line under the consent; nothing while the company has no e-mail or phone. */
 export function AgencyContactLine({ contact, label }: { contact: AgencyContact | null; label: string }) {
   if (!contact || (!contact.email && !contact.phone)) return null;
   return (

@@ -1,11 +1,3 @@
-//! Scan intake for personnel files.
-//!
-//! The scan station (or anyone handling incoming paper) drops scanned files
-//! here; the CEO then assigns each to an employee, a category and a period,
-//! which archives it under its generated name. The intake is a write-only
-//! drop box for scan accounts: they can submit files but never list or open
-//! them. The time a file arrived is kept as the document's `received_at`.
-
 use axum::{
     Json,
     extract::{Extension, Multipart, Path, State},
@@ -30,8 +22,6 @@ use crate::{
 };
 use gmed_domain::access::capabilities::Capability;
 
-/// Who may drop files into the intake: the CEO, and the accounts that run
-/// the scan station (document intake).
 fn may_submit(auth: &AuthUser) -> bool {
     auth.can_any(&[Capability::PersonnelUpload, Capability::DocumentsIntake])
 }
@@ -112,7 +102,6 @@ pub(crate) async fn upload_intake(
         return internal(error, "commit intake");
     }
     notify_ceos_of_intake(&state).await;
-    // The submitter learns only that the file arrived.
     (
         StatusCode::CREATED,
         Json(json!({ "id": item_id, "status": "pending" })),
@@ -120,7 +109,6 @@ pub(crate) async fn upload_intake(
         .into_response()
 }
 
-/// One notification per CEO while unread intake notifications exist.
 async fn notify_ceos_of_intake(state: &AppState) {
     let rows = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type)
@@ -303,7 +291,6 @@ pub(crate) async fn archive_intake(
         Ok(value) => value,
         Err(response) => return response,
     };
-    // The blob must still be what arrived.
     if let Err(problem) = read_verified(
         item_id,
         &item.storage_key,
@@ -349,8 +336,6 @@ pub(crate) async fn archive_intake(
     )
     .await
     {
-        // The blob now belongs to the archived document; it is not removed
-        // on failure because the intake item still points at it.
         Ok(document) => (StatusCode::CREATED, Json(document)).into_response(),
         Err(response) => response,
     }
@@ -361,8 +346,6 @@ pub(crate) struct DiscardIntakeRequest {
     reason: String,
 }
 
-/// Drops a scan that does not belong in any personnel file (wrong page,
-/// duplicate). It was never archived, so its blob is removed.
 pub(crate) async fn discard_intake(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

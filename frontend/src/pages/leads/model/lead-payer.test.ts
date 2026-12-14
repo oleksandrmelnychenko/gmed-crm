@@ -69,7 +69,6 @@ const thirdParty: PayerDeclaration = {
   payer_informed_by: "00000000-0000-0000-0000-000000000001",
 };
 
-/** The same person as a server that stores the payer type answers. */
 const typedPerson: PayerDeclaration = {
   ...thirdParty,
   payer_type: "person",
@@ -79,7 +78,6 @@ const typedPerson: PayerDeclaration = {
   contact_consent_at: "2026-10-05T09:30:00Z",
 };
 
-/** A company: a name and a seat, no personal identity. */
 const company: PayerDeclaration = {
   ...thirdParty,
   payer_type: "company",
@@ -127,21 +125,18 @@ describe("payer declaration form", () => {
   });
 
   it("shows the own-account question unanswered until someone answered it", () => {
-    // The stored default "true" of a third party nobody asked is no answer: nothing ticked, nothing sent.
     const unanswered = payerDeclarationToForm({ ...thirdParty, acts_on_own_account: true, own_account_answered: false });
     expect(unanswered.actsOnOwnAccount).toBeNull();
     expect(payerDeclarationPayload(unanswered)).not.toHaveProperty("acts_on_own_account");
     expect(payerDeclarationPayload(unanswered).beneficial_owner_name).toBeNull();
     expect(payerFormMissing(unanswered)).toEqual([]);
     expect(EMPTY_PAYER_DECLARATION_FORM.actsOnOwnAccount).toBeNull();
-    // Answered: the answer is shown and sent; "no" needs the beneficial owner.
     const yes = payerDeclarationToForm({ ...thirdParty, own_account_answered: true });
     expect(yes.actsOnOwnAccount).toBe(true);
     expect(payerDeclarationPayload(yes).acts_on_own_account).toBe(true);
     const no = { ...unanswered, actsOnOwnAccount: false, beneficialOwnerName: " Viktor Zahler " };
     expect(payerDeclarationPayload(no)).toMatchObject({ acts_on_own_account: false, beneficial_owner_name: "Viktor Zahler" });
     expect(payerFormMissing({ ...no, beneficialOwnerName: "" })).toEqual(["payer_beneficial_owner_missing"]);
-    // An older server without the flag keeps showing the stored value.
     expect(payerDeclarationToForm(thirdParty).actsOnOwnAccount).toBe(true);
   });
 
@@ -151,7 +146,6 @@ describe("payer declaration form", () => {
     expect(payload.first_name).toBeNull();
     expect(payload.citizenships).toEqual([]);
     expect(payload.payer_informed).toBe(false);
-    // One source per person (2026-10-23): staff's own choice is not the patient's funds.
     expect(payload.source_of_funds).toBeNull();
     expect(payload).not.toHaveProperty("self_funds_source");
   });
@@ -177,7 +171,6 @@ describe("payer type: person, company, organisation or insurer", () => {
     expect(declaredPayerType(thirdParty)).toBe("person");
     expect(declaredPayerType({ ...thirdParty, payer_type: null })).toBe("person");
     expect(declaredPayerType(company)).toBe("company");
-    // Nobody but the patient pays: there is no payer to have a type.
     expect(declaredPayerType({ ...company, payer_kind: "self" })).toBeNull();
     expect(declaredPayerType(null)).toBeNull();
   });
@@ -254,7 +247,6 @@ describe("payer type: person, company, organisation or insurer", () => {
       citizenships: [],
       street: "Hauptstr. 1",
     });
-    // Switching back before the save brings the person back.
     expect(payerDeclarationPayload({ ...form, payerType: "person" })).toMatchObject({
       payer_type: "person",
       organisation_name: null,
@@ -283,14 +275,12 @@ describe("payer type: person, company, organisation or insurer", () => {
   });
 
   it("sends none of the new keys to an older server", () => {
-    // `thirdParty` has no `payer_type` key: the server does not know it.
     const form = payerDeclarationToForm(thirdParty);
     expect(form).toMatchObject({ payerType: "person", relationshipKind: "", payerTypeSupport: "unsupported" });
     const payload = payerDeclarationPayload(form);
     for (const key of ["payer_type", "organisation_name", "relationship_kind"]) {
       expect(payload).not.toHaveProperty(key);
     }
-    // The form is the one for a person, whatever its state says.
     const forced = { ...form, payerType: "company" as const, organisationName: "Beispiel GmbH", relationshipKind: "employer" as const };
     expect(isOrganisationPayerForm(forced)).toBe(false);
     const forcedPayload = payerDeclarationPayload(forced);
@@ -329,13 +319,11 @@ describe("payer type: person, company, organisation or insurer", () => {
       relationship_kind: "other",
       relationship: "Nachbarin",
     });
-    // A kind that says it all drops the text, also one typed a moment ago.
     expect(payerDeclarationPayload({ ...form, relationshipKind: "spouse", relationship: "Nachbarin" })).toMatchObject({
       relationship_kind: "spouse",
       relationship: null,
     });
 
-    // Typed by staff before the kinds existed: shown and kept until a kind replaces it.
     const earlier: PayerDeclaration = { ...typedPerson, relationship_kind: null, relationship: "Tochter" };
     const earlierForm = payerDeclarationToForm(earlier);
     expect(earlierForm).toMatchObject({ relationshipKind: "", relationship: "Tochter" });
@@ -344,10 +332,8 @@ describe("payer type: person, company, organisation or insurer", () => {
     expect(payerDeclarationPayload(earlierForm)).toMatchObject({ relationship_kind: null, relationship: "Tochter" });
     expect(payerRelationshipTextShown({ ...earlierForm, relationshipKind: "child" }, earlier)).toBe(false);
 
-    // Nothing stored and nothing typed: only the select.
     const blank: PayerDeclaration = { ...typedPerson, relationship_kind: null, relationship: null };
     expect(payerRelationshipTextShown(payerDeclarationToForm(blank), blank)).toBe(false);
-    // An older server has only the text.
     expect(payerRelationshipTextShown(payerDeclarationToForm(thirdParty), thirdParty)).toBe(true);
   });
 
@@ -359,7 +345,6 @@ describe("payer type: person, company, organisation or insurer", () => {
       expect(payerFormMissing({ ...form, [key]: "" })).toEqual(["payer_identity_incomplete"]);
     }
     expect(payerFormMissing({ ...form, payerInformed: false })).toEqual(["payer_not_informed"]);
-    // A person still needs the personal identity; a name of an organisation does not help.
     const person = { ...form, payerType: "person" as const };
     expect(payerFormMissing(person)).toEqual(["payer_identity_incomplete"]);
     expect(payerFormMissing({ ...payerDeclarationToForm(typedPerson), citizenships: [] }))
@@ -376,7 +361,6 @@ describe("payer type: person, company, organisation or insurer", () => {
     }
     expect(payerReasonLabel("payer_identity_incomplete", de, "company"))
       .toBe("Angaben zur zahlenden Person ergänzen: Name und Sitz (Anschrift)");
-    // Without the type (readiness list, signature gate) the text covers both.
     const neutral = payerReasonLabel("payer_identity_incomplete", tx);
     expect(neutral).toContain("гражданство");
     expect(neutral).toContain("название и юридический адрес");
@@ -408,15 +392,11 @@ describe("payer type: person, company, organisation or insurer", () => {
       relationship_kind: "employer",
       contact_consent_at: null,
     });
-    // The seat of an organisation still feeds the AML country risk.
     expect(payerAmlCountries(normalized)).toEqual(["DE"]);
-    // An older response stays without the key, so the form knows the server.
     const older = normalizePayerDeclarationResponse({ declaration: thirdParty, status: {} });
     expect(older?.declaration).not.toHaveProperty("payer_type");
   });
 
-  // QA 2026-11-10, C-F6: the response was read without `funds`, so the AML form never
-  // showed the payer's own answer (several sources, staff's entry from paper included).
   it("keeps the effective funds per person of a server response", () => {
     const normalized = normalizePayerDeclarationResponse({
       declaration: thirdParty,
@@ -448,13 +428,11 @@ describe("payer type: person, company, organisation or insurer", () => {
       proof_documents: [{ id: "doc-1", file_name: "nachweis.pdf", uploaded_at: null }],
     });
     expect(normalized?.funds?.relevant).toBe("payer");
-    // No declaration: null. An older server without the key: the key stays absent.
     expect(normalizePayerDeclarationResponse({ declaration: null, status: {}, funds: null })?.funds).toBeNull();
     expect(normalizePayerDeclarationResponse({ declaration: thirdParty, status: {} })).not.toHaveProperty("funds");
   });
 });
 
-/** The same company on a server that stores sections 7–8: the lead chose "to me", staff typed the VAT id. */
 const billed: PayerDeclaration = {
   ...company,
   invoice_to: "self",
@@ -490,7 +468,6 @@ describe("USt-IdNr. / Steuernummer of the invoice recipient (section 7, staff fi
       invoice_vat_id: "DE123456789",
       invoice_tax_number: null,
     });
-    // Cleared by staff: sent as null, which clears it on the server.
     expect(payerDeclarationPayload({ ...form, invoiceVatId: "  " })).toMatchObject({ invoice_vat_id: null, invoice_tax_number: null });
   });
 
@@ -505,14 +482,12 @@ describe("USt-IdNr. / Steuernummer of the invoice recipient (section 7, staff fi
   });
 
   it("sends neither field to an older server and does not offer the inputs", () => {
-    // `company` has no `invoice_vat_id` key: the server does not know it.
     const form = payerDeclarationToForm(company);
     expect(form).toMatchObject({ invoiceVatId: "", invoiceTaxNumber: "", invoiceTaxSupport: "unsupported" });
     expect(invoiceTaxFieldsShown(form)).toBe(false);
     const payload = payerDeclarationPayload({ ...form, invoiceVatId: "DE123456789" });
     expect(payload).not.toHaveProperty("invoice_vat_id");
     expect(payload).not.toHaveProperty("invoice_tax_number");
-    // The key present with null still means "known".
     expect(payerDeclarationToForm({ ...company, invoice_vat_id: null }).invoiceTaxSupport).toBe("supported");
   });
 
@@ -551,7 +526,6 @@ describe("USt-IdNr. / Steuernummer of the invoice recipient (section 7, staff fi
     expect(invoiceToLabel("payer", de)).toBe("an die zahlende Person / Organisation");
     expect(invoiceToLabel("other", de)).toBe("an eine andere Adresse");
     expect(invoiceToLabel("parents", de)).toBe("parents");
-    // A minor never receives the invoice (legacy rows without the step-3 answer).
     expect(invoiceToLabel("self", tx, true)).toBe("родителю / законному представителю");
     expect(invoiceToLabel("self", de, true)).toBe("Elternteil / gesetzliche Vertretung");
     expect(invoiceToLabel("payer", tx, true)).toBe("плательщику");
@@ -584,7 +558,6 @@ describe("payer AML and signing order", () => {
     expect(payerStatusBadge(status({ complete: false, missing: ["cost_assumption_missing"] }), de).label).toBe(
       "wartet auf Kostenübernahmeerklärung",
     );
-    // What is missing is named beside the badge (DEV QA 2026-10-30).
     expect(payerStatusBadge(status({ complete: false, missing: ["payer_not_informed", "cost_assumption_missing"] }), tx))
       .toEqual({
         tone: "warning",
@@ -598,7 +571,6 @@ describe("payer AML and signing order", () => {
   it("feeds residence and citizenships of a third party into the AML risk", () => {
     expect(payerAmlCountries({ declaration: thirdParty, status: status() })).toEqual(["DE", "IR"]);
     expect(payerAmlCountries({ declaration: { ...thirdParty, payer_kind: "self" }, status: status() })).toEqual([]);
-    // A legacy third-party row naming a parent: the parent is screened as a representative, not as a payer.
     expect(payerAmlCountries({ declaration: thirdParty, status: status({ paying_parent: true }) })).toEqual([]);
     expect(payerAmlCountries(null)).toEqual([]);
   });
@@ -656,7 +628,6 @@ describe("payer AML and signing order", () => {
         de,
       ).label,
     ).toBe("wartet auf Unterschrift des Zahlers");
-    // Something else missing, or the package not out: as before.
     expect(out("pending", ["payer_not_informed", "cost_assumption_unsigned"]).label).toBe("Не заполнено");
     expect(out("prepared", ["cost_assumption_missing"]).label).toBe("ждёт заявления о принятии расходов");
     expect(out("declined", ["cost_assumption_unsigned"]).label).toBe("Не заполнено");
@@ -684,7 +655,6 @@ describe("payer AML and signing order", () => {
       prefix: "Согласие на передачу сметы плательщику: ",
       value: "дано 06.10.2026",
     });
-    // Staff recorded it for the client: how it was given (owner 2026-10-30).
     expect(line({
       ...typedPerson,
       cost_estimate_consent_at: "2026-10-06T08:00:00Z",
@@ -697,9 +667,7 @@ describe("payer AML and signing order", () => {
       value: "noch nicht erteilt",
     });
     expect(line({ ...typedPerson, cost_estimate_consent_at: null }, false)?.value).toBe("не требуется (платит родитель)");
-    // The consent key alone tells a newer server.
     expect(line({ ...typedPerson, cost_estimate_consent_at: null })?.state).toBe("missing");
-    // An older server, or the patient pays: nothing.
     expect(line(typedPerson)).toBeNull();
     expect(line({ ...typedPerson, payer_kind: "self", cost_estimate_consent_at: null }, true)).toBeNull();
     expect(costEstimateConsentLine(null, tx)).toBeNull();
@@ -717,7 +685,6 @@ describe("the self-payer's source of funds from the cabinet", () => {
     ...thirdParty,
     payer_kind: "self",
     source_of_funds: null,
-    // The extra step asks one choice (two-stage form 2026-10-07).
     self_funds_source: "other",
     self_funds_description: "Stipendium",
   };
@@ -728,7 +695,6 @@ describe("the self-payer's source of funds from the cabinet", () => {
     expect(leadSelfFundsStated({ ...own, self_funds_source: "savings", self_funds_description: null })).toBe(true);
     expect(leadSelfFundsStated({ ...own, self_funds_source: null })).toBe(false);
     expect(leadSelfFundsStated({ ...own, payer_kind: "third_party" })).toBe(false);
-    // An older server does not send the keys.
     expect(leadSelfFundsStated({ ...thirdParty, payer_kind: "self" })).toBe(false);
     expect(leadSelfFundsStated(null)).toBe(false);
   });
@@ -739,10 +705,8 @@ describe("the self-payer's source of funds from the cabinet", () => {
     expect(form.selfFundsDescription).toBe("Stipendium");
     expect(form.selfFundsTouched).toBe(false);
     expect(payerFormMissing(form)).toEqual([]);
-    // Untouched: never sent, so a save of another field keeps a newer answer of the lead.
     expect(payerDeclarationPayload(form)).not.toHaveProperty("self_funds_source");
     expect(payerDeclarationPayload(form)).not.toHaveProperty("selfFundsTouched");
-    // Staff correct it: both keys go, staff's own choice never does.
     const corrected = withPayerDeclarationField(form, "selfFundsSource", "income");
     expect(corrected.selfFundsTouched).toBe(true);
     expect(payerDeclarationPayload(corrected)).toMatchObject({
@@ -750,19 +714,14 @@ describe("the self-payer's source of funds from the cabinet", () => {
       self_funds_description: "Stipendium",
       source_of_funds: null,
     });
-    // "Other" without the words is not stated.
     const words = withPayerDeclarationField(form, "selfFundsDescription", " ");
     expect(payerFormMissing(words)).toEqual(["payer_source_of_funds_missing"]);
     expect(payerDeclarationPayload(words).self_funds_description).toBeNull();
-    // Another payer: the patient's funds are not sent for it, and staff's
-    // entry for the payer starts empty.
     const third = withPayerDeclarationField(corrected, "kind", "third_party");
     expect(third.selfFundsTouched).toBe(false);
     expect(third.sourceOfFunds).toBe("");
     expect(payerDeclarationPayload(third)).not.toHaveProperty("self_funds_source");
-    // A third party states its own source; the lead's does not count for it.
     expect(payerFormMissing({ ...form, kind: "third_party" })).toContain("payer_source_of_funds_missing");
-    // The payer's sent statement counts, staff need not enter one.
     expect(payerFormMissing({ ...form, kind: "third_party" }, true, false, false, true))
       .not.toContain("payer_source_of_funds_missing");
     expect(payerFormMissing(payerDeclarationToForm({ ...own, self_funds_source: null }))).toEqual([
@@ -789,7 +748,6 @@ describe("the third-party payer's messenger / WhatsApp number", () => {
     expect(form.messengerSupport).toBe("supported");
     expect(payerDeclarationPayload({ ...form, messenger: "  +49 160 1111111 " })).toMatchObject({ messenger: "+49 160 1111111" });
     expect(payerDeclarationPayload({ ...form, messenger: "" })).toMatchObject({ messenger: null });
-    // The patient pays: nothing of a third party's number is kept.
     expect(payerDeclarationPayload({ ...form, kind: "self" })).toMatchObject({ messenger: null });
   });
 
@@ -829,7 +787,6 @@ describe("a repeat intake starts from the patient's declaration (QA B-18)", () =
     expect(form.firstName).toBe("Erika");
     expect(form.sourceOfFunds).toBe("savings");
     expect(form.actsOnOwnAccount).toBe(true);
-    // Art. 14 DSGVO is confirmed per request; the file is the earlier lead's.
     expect(form.payerInformed).toBe(false);
     expect(form.sourceOfFundsDocumentId).toBe("");
   });
@@ -844,7 +801,6 @@ describe("a repeat intake starts from the patient's declaration (QA B-18)", () =
     });
     expect(form.selfFundsSource).toBe("inheritance_gift");
     expect(form.selfFundsDescription).toBe("Erbe der Großmutter");
-    // Written with the first save (staff checked it), staff's old choice is not.
     expect(form.selfFundsTouched).toBe(true);
     expect(form.sourceOfFunds).toBe("");
     expect(payerDeclarationPayload(form)).toMatchObject({
@@ -852,7 +808,6 @@ describe("a repeat intake starts from the patient's declaration (QA B-18)", () =
       self_funds_description: "Erbe der Großmutter",
       source_of_funds: null,
     });
-    // Nothing stated before: nothing to write.
     expect(payerDeclarationPrefillForm({
       ...thirdParty,
       payer_kind: "self",
@@ -868,13 +823,10 @@ describe("a repeat intake starts from the patient's declaration (QA B-18)", () =
     });
     const earlier = { ...thirdParty, payer_kind: "representative" as const, payer_representative_id: "old-contact" };
     const current = [person("relation-anna", "Anna", "1985-03-02"), person("relation-ben", "Ben", null)];
-    // The earlier contact id is not this lead's: matched by name and date of birth.
     expect(payerDeclarationPrefillForm(earlier, { previous: person("old-contact", "Anna", "1985-03-02"), current }).representativeId)
       .toBe("relation-anna");
-    // No match: staff choose (the server would refuse the old id).
     expect(payerDeclarationPrefillForm(earlier, { previous: person("old-contact", "Clara", null), current }).representativeId).toBe("");
     expect(payerDeclarationPrefillForm(earlier).representativeId).toBe("");
-    // The same id on the repeat lead stays.
     expect(payerDeclarationPrefillForm({ ...earlier, payer_representative_id: "relation-ben" }, { current }).representativeId)
       .toBe("relation-ben");
   });
@@ -937,7 +889,6 @@ describe("an organisation payer's legal form and register number (staff, 2026-10
       organisationLegalForm: "GmbH",
     });
     expect(person).not.toHaveProperty("organisation_register_number");
-    // Before the first save only what staff entered.
     expect(payerDeclarationPayload({ ...organisation, organisationRegisterNumber: "HRB 1" })).toMatchObject({
       organisation_register_number: "HRB 1",
     });

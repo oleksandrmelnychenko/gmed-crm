@@ -85,11 +85,6 @@ export function clinicalDocumentPreviewPage(
   return 1;
 }
 
-/**
- * Builds a stable one-based page model from the OCR text envelope.
- * Form-feed is the parser's page delimiter and empty segments are meaningful:
- * they represent real PDF pages where OCR found no usable text.
- */
 export function clinicalDocumentTextPages(
   draft: ClinicalDocumentImportDraft | null | undefined,
 ): ClinicalDocumentTextPage[] {
@@ -134,7 +129,6 @@ export type ClinicalDocumentImportStatus =
   | "applying"
   | "applied"
   | "failed"
-  // An `applying` import given up with a reason (owner decision 2026-09-28).
   | "abandoned";
 
 export type ClinicalDocumentImportSummary = {
@@ -212,7 +206,6 @@ export type ImportedMedicationPayload = {
   verordnet_am?: string | null;
   einnahme_von?: string | null;
   einnahme_bis?: string | null;
-  /** Clinical/document date that anchors this reviewed regimen in the medication history. */
   source_date?: string | null;
   status?: string | null;
   on_hold?: boolean;
@@ -379,11 +372,6 @@ function apiErrorText(error: unknown): string {
   return error instanceof Error ? error.message : "";
 }
 
-/**
- * The reason a clinical import request was refused, in the UI language.
- * The server answers in English (`clinical_document_imports.rs`); the user
- * never sees those texts (QA B-02/B-05, 2026-10-11).
- */
 export function clinicalImportErrorReason(error: unknown, lang: ClinicalImportLang): string {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const status = apiErrorStatus(error);
@@ -437,17 +425,12 @@ function capitalize(text: string) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 
-/** A refused import or history request, as a full sentence. */
 export function clinicalImportStartErrorMessage(error: unknown, lang: ClinicalImportLang): string {
   return lang === "de"
     ? `Erkennung nicht gestartet: ${clinicalImportErrorReason(error, lang)}`
     : `Распознавание не запущено: ${clinicalImportErrorReason(error, lang)}`;
 }
 
-/**
- * The upload stored the file as a patient document, but the import itself was
- * refused: the user has to know the file stays in the patient's documents.
- */
 export function clinicalImportStoredDocumentMessage(error: unknown, lang: ClinicalImportLang): string {
   const reason = capitalize(clinicalImportErrorReason(error, lang));
   return lang === "de"
@@ -486,7 +469,6 @@ export function deleteClinicalDocumentImport(patientId: string, importId: string
   );
 }
 
-/** Gives up an import stuck in the apply stage; the reason is audited. */
 export function abandonClinicalDocumentImport(patientId: string, importId: string, reason: string) {
   return apiFetch<ClinicalDocumentImport>(
     `/patients/${patientId}/clinical-document-imports/${importId}/abandon`,

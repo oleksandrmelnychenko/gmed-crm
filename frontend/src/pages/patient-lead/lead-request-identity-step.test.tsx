@@ -11,9 +11,6 @@ import { CabinetStaffModeContext } from "./lead-request-staff-mode";
 import { IdentityStep, type StepNav } from "./lead-request-step-forms";
 import { leadRequestText, submitFieldLabel } from "./lead-request-text";
 
-// Owner report 2026-10-21: a parent uploaded "my passport and my child's" on step
-// "Document" — only the child's copy existed there, so only that one arrived.
-
 const document = (id: string, name: string) => ({
   id,
   file_name: name,
@@ -98,10 +95,8 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     const html = render(request({ guardian: true, minor: true, representatives: [mother] }));
     expect(html).toContain("Документ ребёнка");
     expect(html).toContain("Ваш документ (родитель / законный представитель)");
-    // The child's copy: the lead's own upload.
     expect(html).toContain("lead-request-identity-upload");
     expect(html).toContain("pass-kind.jpg");
-    // The parent's copy: the same upload as in the representative's block.
     expect(html).toContain("lead-request-rep1-identity-upload");
     expect(html).toContain("pass-mutter.jpg");
     expect(html).not.toContain("lead-request-own-document-needs-person");
@@ -126,7 +121,6 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     expect(html).toContain('data-testid="lead-request-own-document-go"');
     expect(html).toContain('data-target-step="person"');
     expect(html).toContain('data-target-anchor="lead-request-section-representatives"');
-    // The other parent's files are not offered as the viewer's own.
     expect(html).not.toContain("lead-request-rep2-identity-upload");
   });
 
@@ -141,7 +135,6 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     expect(html).toContain("lead-request-rep1-identity-upload");
     expect(html).toContain("lead-request-rep2-identity-upload");
     expect(html).toContain("pass-mutter.jpg");
-    // Staff are none of the parents: no "your own document".
     expect(html).not.toContain("Ваш документ");
     expect(html).not.toContain("lead-request-own-document");
   });
@@ -180,7 +173,6 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     } as LeadRequest;
 
     const html = render(lead, "ru");
-    // Child card is required; mother card shows reused badge + confirmation + file; father card is optional.
     expect(html).toContain('data-testid="lead-request-identity-status" data-identity-status="required"');
     expect(html).toContain("Обязательно");
     expect(html).toContain('data-testid="lead-request-own-document-status" data-identity-status="reused"');
@@ -190,7 +182,6 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     expect(html).toContain("passport-oksana.pdf");
     expect(html).toContain("Из вашей другой заявки");
     expect(html).toContain("Загрузить другой файл");
-    // Accessible button label remains intact for existing E2E selectors.
     expect(html).toContain('aria-label="Фото или скан документа, удостоверяющего личность: Выбрать файлы"');
     expect(html).toContain('data-testid="lead-request-other-parent-document-status" data-identity-status="optional"');
     expect(html).toContain("Необязательно сейчас");
@@ -253,7 +244,6 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     expect(html).toContain("Из другой заявки");
     expect(html).not.toContain("Из вашей другой заявки");
 
-    // The parent's own reused document keeps «your»; staff never read «your».
     const motherReused = { ...mother, identity_documents: [fromOwnRequest("doc-mother-own", "pass-anna.jpg")] };
     const own = render(request({ guardian: true, minor: true, representatives: [motherReused] }), "ru");
     expect(own).toContain("Из вашей другой заявки");
@@ -281,9 +271,7 @@ describe("a box that names another section", () => {
     expect(html).toContain('data-testid="lead-request-payer-missing-representatives-go"');
     expect(html).toContain('data-testid="lead-request-payer-missing-payer-go"');
     expect(html).toContain('data-testid="lead-request-payer-missing-payment-route-go"');
-    // The own questions are answered right here: no button.
     expect(html).not.toContain("lead-request-payer-missing-own-go");
-    // Every item answered elsewhere is a link to its field there (owner 2026-10-21); the own ones are not.
     expect(html).toContain('data-field="id_document_upload"');
     expect(html).toContain('data-field="relationship_kind"');
     expect(html).toContain('data-field="payment_method"');
@@ -344,8 +332,6 @@ describe("the legal questions of a minor", () => {
   });
 });
 
-// Owner 2026-11-21 (reverses 2026-11-10): the client's form asks for the photo or scan of the
-// identity document only; type, number, authority, country and dates are entered by staff.
 describe("the client uploads the identity document only", () => {
   const dataFields = ["id_document_type", "id_document_number", "id_issuing_authority", "id_issuing_country", "id_issued_on", "id_valid_until"];
   const sent = { ...request({ guardian: false, minor: false }), submitted_at: "2026-11-10T10:00:00Z" } as LeadRequest;
@@ -357,7 +343,6 @@ describe("the client uploads the identity document only", () => {
         expect(html).toContain("lead-request-identity-upload");
         expect(html).not.toContain("lead-request-identity-data");
         for (const field of dataFields) expect(html).not.toContain(`id="lead-request-${field}"`);
-        // No mistranslated «exhibition» country anywhere (owner 2026-11-21).
         expect(html).not.toMatch(/выставк|виставк/i);
       }
     }
@@ -377,7 +362,6 @@ describe("the client uploads the identity document only", () => {
       expect(html).toContain(`id="lead-request-${field}"`);
     }
     expect(html).toContain("Страна выдачи");
-    // Staff keep editing after the send (QA 2026-11-13 D-08).
     expect(render(sent, "ru", true)).toContain("lead-request-identity-data");
   });
 });

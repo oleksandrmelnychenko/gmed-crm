@@ -101,9 +101,6 @@ fn can_manage_provider_settlements(role: Role) -> bool {
     role.can(Capability::CompanyFinanceEdit)
 }
 
-/// Payout history and provider statements are read by every company-finance
-/// reader, the CEO Assistant included (QA D2-07); payments and reversals keep
-/// `company_finance.edit`.
 fn can_view_provider_settlements(role: Role) -> bool {
     role.can(Capability::CompanyFinanceEdit) || role.can(Capability::CompanyFinanceView)
 }
@@ -390,9 +387,6 @@ async fn get_provider_statement(
         }
     };
 
-    // Explicit patient deny rules (security review F-215): every movement
-    // and sum stays on the provider statement, the denied patient's
-    // identity is blanked.
     let patient_shown =
         match crate::routes::patients::patient_not_denied_sql(&state, &auth, "patient.id").await {
             Ok(sql) => sql,
@@ -906,9 +900,6 @@ async fn create_provider_payment(
             "External invoice is not approved for payment",
         );
     }
-    // Locked for update: a payment from a cash account checks its balance
-    // below, and no other movement may slip in between (see
-    // `company_financial_accounts::account_balance`).
     let account = match sqlx::query(
         r#"SELECT currency, opening_balance_on, is_active, account_type
            FROM company_financial_accounts
@@ -958,8 +949,6 @@ async fn create_provider_payment(
             "Provider payment exceeds the outstanding amount",
         );
     }
-    // A cash box never pays out more than it holds (same rule as transfers
-    // and reconciliation outflows).
     if account
         .try_get::<String, _>("account_type")
         .unwrap_or_default()
@@ -1011,7 +1000,6 @@ async fn create_provider_payment(
     }
 
     let new_paid = (already_paid + input.amount_gross).round_cents();
-    // Cumulative VAT prevents 1-cent rounding drift across partial settlements.
     let already_booked_vat: Decimal = match sqlx::query_scalar(
         r#"SELECT COALESCE(SUM(
                   CASE WHEN direction = 'expense' THEN amount_vat ELSE -amount_vat END
@@ -1126,8 +1114,6 @@ async fn create_provider_payment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    // A full payment also moves the supplier invoice to paid: the audit row
-    // commits with the payment and that status change.
     if let Err(error) = audit::write_in_transaction(
         &mut transaction,
         &audit::domain_event(
@@ -1363,9 +1349,6 @@ async fn reverse_provider_payment(
         );
     }
 
-    // Mirror the exact net/VAT split booked on the original payment entry so
-    // partial payment reversals never leave a cumulative +/-0.01 EUR VAT drift
-    // in EUR/DATEV books.
     let original_entry = sqlx::query(
         r#"SELECT amount_net, amount_vat, amount_gross
            FROM accounting_entries
@@ -1490,8 +1473,6 @@ async fn reverse_provider_payment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    // The reversal may reopen the supplier invoice: audited in the same
-    // transaction.
     if let Err(error) = audit::write_in_transaction(
         &mut transaction,
         &audit::domain_event(

@@ -290,8 +290,6 @@ function mergeCategories(
   currentCategory: string,
   lang: "de" | "ru",
 ) {
-  // A legacy duplicate (medical_report, conclusion, lab_analysis) is offered
-  // only to the document already filed under it (QA 2026-10-12 B-12).
   const merged = categories.filter(
     (category) => category.selectable !== false || category.key === currentCategory,
   );
@@ -317,7 +315,6 @@ function mergeCategories(
       sort_order: -1,
     });
   }
-  // Tree order: each category right under its own parent (QA 2026-10-11 B-12).
   return orderCategoryTree(merged);
 }
 
@@ -333,12 +330,6 @@ function categoryLabel(
   return `${indent}${prefix}${label}`;
 }
 
-/**
- * A free-text field whose stored value may be a system code
- * ("confidentiality_release", "patient_portal", "template:…"): it shows the
- * code's label (QA 2026-10-11 B-06, B-12) and keeps the code as long as the
- * text is not changed; a picked suggestion stores its code.
- */
 function CodedTextField({
   id,
   label,
@@ -358,8 +349,6 @@ function CodedTextField({
   required?: boolean;
   onChange: (value: string) => void;
 }) {
-  // The sheet remounts the field per document and language (its key), so the
-  // stored code and its label are those the field opened with.
   const [initial] = useState(() => ({ value, shown: displayValue(value) }));
   const [text, setText] = useState(initial.shown);
   const listId = options.length > 0 ? `${id}-options` : undefined;
@@ -400,7 +389,6 @@ type EditForm = {
   autoName: string;
   art: string;
   category: string;
-  /** Specialty subcategory under `medical` (owner 2026-12-13), or "". */
   medicalSpecialty: string;
   status: DocumentStatus;
   visibility: DocumentVisibility;
@@ -422,7 +410,6 @@ type EditForm = {
   paymentDueDate: string;
   paymentDate: string;
   paymentMethod: DocumentPaymentMethod | "";
-  /** «Действует до» (owner 2026-11-15), YYYY-MM-DD or "". */
   validUntil: string;
 };
 
@@ -474,8 +461,6 @@ export function PatientDocumentEditSheet({
   const canViewProviders = hasCapability(user, "providers.view");
   const { lang, t } = useLang();
   const copy = COPY[lang];
-  // After a signature the open sheet follows the document's new current
-  // version (the signed scan) instead of the stale draft (QA 2026-10-11 B-07).
   const [followed, setFollowed] = useState<{ from: string; to: string } | null>(null);
   const activeDocumentId =
     followed && documentId && followed.from === documentId ? followed.to : documentId;
@@ -563,8 +548,6 @@ export function PatientDocumentEditSheet({
     () => mergeCategories(categories, form?.category ?? "", lang),
     [categories, form?.category, lang],
   );
-  // Specialty is its own field (owner 2026-12-13); the category picker no
-  // longer lists the specialties.
   const categoryOptions = useMemo(
     () => orderCategoryTree(categoriesWithoutSpecialties(mergedCategories)),
     [mergedCategories],
@@ -577,16 +560,12 @@ export function PatientDocumentEditSheet({
     }
     return specialties;
   }, [form?.medicalSpecialty, mergedCategories]);
-  // Suggestions for the type: known codes by their label, other types as
-  // typed (QA 2026-10-11: no raw codes in the sheet).
   const artOptions = useMemo(() => documentTypeOptions(arts, lang), [arts, lang]);
   const artLabel = (value: string) =>
     localizeDocumentCode(value, (key) => uiText(key, lang));
   const sourceLabel = (value: string) =>
     value.trim() ? formatDocumentSourceLabel(value, t) : "";
 
-  // A signature (paper scan or electronic) stores a new version: the list
-  // refreshes and the sheet switches to the current version.
   async function handleSignatureDone() {
     onSaved();
     if (!activeDocumentId || !documentId) return;
@@ -599,7 +578,7 @@ export function PatientDocumentEditSheet({
         setFollowed({ from: documentId, to: current.id });
       }
     } catch {
-      // The refreshed list shows the new version all the same.
+      void 0;
     }
   }
 
@@ -685,7 +664,6 @@ export function PatientDocumentEditSheet({
         ? {
             ...current,
             medicalSpecialty: value,
-            // A document with a specialty is medical data.
             ...(value ? { isMedical: true, accessCategory: "medical" as const } : {}),
           }
         : current,
@@ -694,7 +672,6 @@ export function PatientDocumentEditSheet({
 
   function handleCategoryChange(value: string) {
     const selected = categoryOptions.find((option) => option.key === value);
-    // A LAB or RAD type names its specialty when none is chosen yet.
     const impliedSpecialty = specialtyOfCategory(value, mergedCategories);
     setForm((current) =>
       current
@@ -1182,7 +1159,6 @@ function visibilityOptions(lang: "de" | "ru"): Array<[string, string]> {
         ["internal", "Intern"],
         ["released_internal", "Intern freigegeben"],
         ["released_external", "Extern freigegeben"],
-        // The portal shows a document only after a release (QA 2026-10-11).
         ["patient_visible", "Zur Patientenfreigabe bereit"],
       ]
     : [
@@ -1268,7 +1244,6 @@ function paymentMethodOptions(
   ];
 }
 
-/** Every ISO 639-1 language, DE/EN/RU first (owner 2026-12-13: «всі мови»). */
 function languageOptions(current: string, lang: string): Array<[string, string]> {
   const pinned = ["de", "en", "ru"];
   const label = (item: (typeof LANGUAGE_OPTIONS)[number]) => (lang === "de" ? item.labelDe : item.labelRu);

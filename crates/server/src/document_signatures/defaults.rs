@@ -45,7 +45,6 @@ fn normalize_defaults(signers: Vec<Signer>) -> Result<Vec<Signer>, &'static str>
     normalize_signers(signers)
 }
 
-/// GMED's default signers (the agency side of every request).
 pub(super) async fn load(state: &AppState) -> Result<Vec<Signer>, Response> {
     let value: Option<Value> =
         sqlx::query_scalar("SELECT signers FROM signature_signer_defaults WHERE singleton=true")
@@ -158,9 +157,6 @@ fn contact_signer(contact: &Value) -> Option<Signer> {
     })
 }
 
-/// Every recorded guardian with an e-mail address, once each: under joint
-/// custody both parents represent the child together (§ 1629 Abs. 1 BGB) and
-/// both sign; one signs when only one is recorded.
 fn guardian_signers(contacts: &Value) -> Vec<Signer> {
     let mut signers: Vec<Signer> = Vec::new();
     for contact in contacts.as_array().into_iter().flatten() {
@@ -176,7 +172,6 @@ fn guardian_signers(contacts: &Value) -> Vec<Signer> {
     signers
 }
 
-/// A signer of a representative with a name and an e-mail address.
 fn named_signer(first_name: &str, last_name: &str, email: Option<&str>) -> Option<Signer> {
     let email = email.map(str::trim).filter(|email| !email.is_empty())?;
     let (first_name, last_name) = (first_name.trim(), last_name.trim());
@@ -192,7 +187,6 @@ fn named_signer(first_name: &str, last_name: &str, email: Option<&str>) -> Optio
     })
 }
 
-/// Each signer once, by e-mail address.
 fn unique_signers(signers: impl IntoIterator<Item = Signer>) -> Vec<Signer> {
     let mut unique: Vec<Signer> = Vec::new();
     for signer in signers {
@@ -203,8 +197,6 @@ fn unique_signers(signers: impl IntoIterator<Item = Signer>) -> Vec<Signer> {
     unique
 }
 
-/// The representatives of a minor lead who contract: the first parent, the
-/// second one only under joint custody (the places of the form).
 fn lead_contracting_signers(
     representation: &crate::routes::lead_representatives::Representation,
 ) -> Vec<Signer> {
@@ -223,9 +215,6 @@ fn lead_contracting_signers(
     )
 }
 
-/// The representatives of a minor patient who contract
-/// (`contracting_party::resolve`: the order's choice, else the relations the
-/// conversion stored on the patient, else every recorded parent).
 fn patient_contracting_signers(
     representatives: &[crate::services::contracting_party::Representative],
 ) -> Vec<Signer> {
@@ -240,22 +229,13 @@ fn patient_contracting_signers(
     }))
 }
 
-/// Who signs a minor's document when the parents represent the child (owner
-/// rule 2026-11-18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MinorSigners {
-    /// The Einverständniserklärung der Sorgeberechtigten and the
-    /// Schweigepflichtsentbindung: every custody parent.
     BothParents,
-    /// Rahmenvertrag, Einzelauftrag, Kostenvoranschlag: the party the PDF
-    /// prints — the paying parent alone (map item 94), else every parent of
-    /// the party block.
     ContractParty,
-    /// Every other document: one parent, the one with access to the form.
     FormParent,
 }
 
-/// The [`MinorSigners`] rule of a document, by its template, else its type.
 pub(crate) fn minor_signers(template: Option<&str>, art: &str) -> MinorSigners {
     match super::legal::document_kind(template, art) {
         "consent_data_release_child"
@@ -269,8 +249,6 @@ pub(crate) fn minor_signers(template: Option<&str>, art: &str) -> MinorSigners {
     }
 }
 
-/// The parents represent the minor lead (no Vormund): the
-/// [`MinorSigners::FormParent`] rule applies.
 pub(crate) fn parents_represent(
     representation: &crate::routes::lead_representatives::Representation,
 ) -> bool {
@@ -284,11 +262,6 @@ pub(crate) fn parents_represent(
             .any(|person| person.is_guardian_of_minor(custody))
 }
 
-/// The contact ids of a minor lead's parents in the order they are preferred
-/// as the one signer of a [`MinorSigners::FormParent`] document: the parent
-/// who made the document's consent choice (`chooser_emails`), the parent who
-/// holds the cabinet login (the first login issued: the representatives are
-/// sorted by it), then the paying parent.
 pub(crate) fn form_parent_preference(
     representation: &crate::routes::lead_representatives::Representation,
     chooser_emails: &[String],
@@ -316,13 +289,6 @@ pub(crate) fn form_parent_preference(
         .collect()
 }
 
-/// Narrows the parents of a minor's document to its signers
-/// ([`minor_signers`]): every one for the consents, the party the PDF prints
-/// for a contract document — `contract_parent`, the paying parent else the
-/// form parent ([`crate::routes::documents::contracting_parent_contact`]) —
-/// and for any other document one parent — the first of `preference` who has
-/// an e-mail address, else the first who has one. Unchanged when `parents` is
-/// false (a Vormund) or nobody can be invited.
 pub(crate) fn narrow_minor_signers<T>(
     people: Vec<T>,
     kind: MinorSigners,
@@ -334,7 +300,6 @@ pub(crate) fn narrow_minor_signers<T>(
 ) -> Vec<T> {
     match kind {
         MinorSigners::BothParents => people,
-        // A Vormund represents the child whoever pays (the party block).
         MinorSigners::ContractParty if !parents => people,
         MinorSigners::ContractParty => {
             crate::routes::documents::only_paying_parent(people, contract_parent, contact_id)
@@ -359,14 +324,6 @@ pub(crate) fn narrow_minor_signers<T>(
     }
 }
 
-/// A minor lead's document signed by one parent ([`MinorSigners::FormParent`])
-/// whose PDF names another parent than the one who signs it now: the
-/// signature line and frame print the parent with access to the form when it
-/// was made (owner 2026-11-18), and a login issued or revoked since, a
-/// custody or contact change moved the signature to the other parent. Like a
-/// contract whose Auftraggeber changed, a new version is made and sent
-/// (`SIGNER_CHANGED`). Documents without recorded frame persons are not
-/// judged.
 pub(crate) async fn form_signer_changed(
     conn: &mut sqlx::PgConnection,
     row: &PgRow,
@@ -424,7 +381,6 @@ pub(crate) async fn form_signer_changed(
     ))
 }
 
-/// The persons the numbered frames of a document record, in lower case.
 fn printed_guardians(anchors: &[crate::routes::documents::SignatureAnchor]) -> Vec<String> {
     let mut printed: Vec<String> = anchors
         .iter()
@@ -438,7 +394,6 @@ fn printed_guardians(anchors: &[crate::routes::documents::SignatureAnchor]) -> V
     printed
 }
 
-/// Whether the persons printed in the frames are not exactly the signers.
 fn signer_differs<'a>(printed: &[String], signers: impl IntoIterator<Item = &'a str>) -> bool {
     let mut signers: Vec<String> = signers
         .into_iter()
@@ -450,20 +405,14 @@ fn signer_differs<'a>(printed: &[String], signers: impl IntoIterator<Item = &'a 
     printed != signers.as_slice()
 }
 
-/// The reason a document whose printed signer changed is not sent.
 pub(crate) const SIGNER_CHANGED: &str = "document_signer_changed";
 
-/// The consent choice's chooser addresses a generated document recorded.
 pub(crate) fn chooser_emails(bindings: Option<&Value>) -> Vec<String> {
     crate::consent_choices::OwnConsentChoice::from_bindings(bindings)
         .map(|choice| choice.chosen_by_emails)
         .unwrap_or_default()
 }
 
-/// Who signs for a minor; `None` when nothing is recorded beyond the legacy
-/// trusted contacts of a patient. `kind` is the document's rule
-/// ([`minor_signers`]), `chooser` the addresses of the person who made its
-/// consent choice.
 async fn contracting_signers(
     state: &AppState,
     patient_id: Option<Uuid>,
@@ -569,8 +518,6 @@ fn guardian_signer(contacts: &Value) -> Option<Signer> {
     guardian_signers(contacts).into_iter().next()
 }
 
-/// The payer of the order a Kostenübernahmeerklärung belongs to: the
-/// Kostenübernehmer signs it, not the patient.
 async fn order_payer_signer(state: &AppState, source: &PgRow) -> Result<Option<Signer>, Response> {
     let template = source
         .try_get::<Option<String>, _>("generated_template_id")
@@ -584,10 +531,6 @@ async fn order_payer_signer(state: &AppState, source: &PgRow) -> Result<Option<S
     else {
         return Ok(None);
     };
-    // A lead's order has no patient yet: its payer (from the lead's payer
-    // declaration) is a contact that needs none. The Kostenübernehmer chain,
-    // not the recipient one: where the lead wants the invoice sent does not
-    // change who joins the debt and signs.
     let patient_id = source
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default()
@@ -604,10 +547,6 @@ async fn order_payer_signer(state: &AppState, source: &PgRow) -> Result<Option<S
         return Ok(None);
     }
     let record = &inherited.record;
-    // A minor's paying parent is the contracting party, never a
-    // Kostenübernehmer who signs as `payer` (owner decision 2026-10-19): an
-    // order payer in that role, or the parent the open lead's declaration
-    // names (also a third-party row of before that names that parent).
     if record.payer_role.as_deref()
         == Some(crate::routes::invoices::payer::PAYER_ROLE_CONTRACTING_PARTY)
         || crate::routes::lead_payer::representative_pays(&mut conn, None, Some(order_id))
@@ -632,7 +571,6 @@ async fn order_payer_signer(state: &AppState, source: &PgRow) -> Result<Option<S
     .fetch_one(&mut *conn)
     .await
     .map_err(db_error)?;
-    // The Kostenübernehmer has its own role and signature frame (`payer`).
     Ok(recipient
         .as_ref()
         .and_then(contact_signer)
@@ -642,8 +580,6 @@ async fn order_payer_signer(state: &AppState, source: &PgRow) -> Result<Option<S
         }))
 }
 
-// Called only after checking this document's send permissions. Document access
-// alone does not grant access to the linked patient's contact details.
 pub(super) async fn suggested(
     state: &AppState,
     auth: &AuthUser,
@@ -654,8 +590,6 @@ pub(super) async fn suggested(
     let patient_id: Option<Uuid> = source.get("patient_id");
     let lead_id: Option<Uuid> = source.get("lead_id");
     let row = match (patient_id, lead_id) {
-        // These roles can read unmasked profile fields. IT administrators can
-        // configure signatures, but profile field policies may hide contacts.
         (Some(id), None)
             if matches!(auth.role, Role::Ceo | Role::PatientManager)
                 && patients::has_patient_access(state, auth, id).await? => {
@@ -677,8 +611,6 @@ pub(super) async fn suggested(
                       FROM patients p WHERE p.id=$1 AND p.is_active=true"#)
                 .bind(id).fetch_optional(&state.db).await.map_err(db_error)?
         }
-        // Callers already passed the CEO/PM document check (Sales and Concierge
-        // never reach this point).
         (None, Some(id)) if matches!(auth.role, Role::Ceo | Role::PatientManager) => {
             sqlx::query("SELECT first_name,last_name,email,date_of_birth AS birth_date,COALESCE(trusted_contacts,'[]'::jsonb) AS guardian_contacts FROM leads WHERE id=$1 AND qualification_status<>'archived'")
                 .bind(id).fetch_optional(&state.db).await.map_err(db_error)?
@@ -688,10 +620,6 @@ pub(super) async fn suggested(
     if let Some(row) = row {
         let birth_date = row.get::<Option<NaiveDate>, _>("birth_date");
         if is_minor(birth_date) {
-            // The representatives who contract for the child sign (owner
-            // decision 2026-10-19), as many as the document needs (owner
-            // rule 2026-11-18, `minor_signers`): the recorded parents only
-            // for old patients nobody resolved.
             let template = source
                 .try_get::<Option<String>, _>("generated_template_id")
                 .unwrap_or_default();
@@ -722,9 +650,6 @@ pub(super) async fn suggested(
                 clients = guardians;
             }
         } else {
-            // An adult under rechtliche Betreuung: the Betreuer acts and
-            // signs in the adult's name (owner decision 2026-10-25, DEV QA
-            // F-G1), as the contracts and the adult's forms print them.
             let betreuer = {
                 let mut conn = state.db.acquire().await.map_err(db_error)?;
                 crate::routes::documents::adult_betreuer(
@@ -750,9 +675,6 @@ pub(super) async fn suggested(
             }
         }
     }
-    // The consent form declares the choice of the person who made it in the
-    // cabinet: that parent or guardian signs first (the form names them
-    // first, QA 2026-10-12 A2-06), and must sign (`create_request`).
     if let Some(choice) = crate::consent_choices::OwnConsentChoice::from_bindings(
         source
             .try_get::<Option<Value>, _>("generated_bindings")
@@ -767,9 +689,6 @@ pub(super) async fn suggested(
         let chooser = clients.remove(position);
         clients.insert(0, chooser);
     }
-    // The Kostenübernehmer signs the cost coverage declaration, in its own
-    // `payer` role. Only for roles that may read the patient's payer data
-    // (same as above).
     let mut payer = None;
     if let Some(id) = patient_id
         && matches!(auth.role, Role::Ceo | Role::PatientManager)
@@ -784,7 +703,6 @@ pub(super) async fn suggested(
     }
     let mut signers = match policy {
         SignerPolicy::AgencyOnly => Vec::new(),
-        // The payer's own documents: never the patient side.
         SignerPolicy::PayerAndAgency | SignerPolicy::PayerPackage => {
             vec![payer.unwrap_or_else(|| empty("payer"))]
         }
@@ -802,18 +720,6 @@ pub(super) async fn suggested(
     Ok(signers)
 }
 
-/// The signers a package suggests: the union of every document's suggestion
-/// (`suggested`), deduplicated by e-mail, the first document's signers first
-/// (owner rule map 94 follow-up 2026-10-25). A minor's contract names only the
-/// paying parent, any other document but the consents the parent with access
-/// to the form, the child's consents both custody parents (owner rule
-/// 2026-11-18): a package with both suggests both. The parent who contracts
-/// leads the client signers, so
-/// the bundle gives the contract's `client` frame to that parent and the other
-/// parent only the `guardian_N` frames of the documents they sign
-/// (`package::visual_positions`). A document of the payer suggests the payer
-/// and GMED, any other the patient side and GMED; the composer keeps what the
-/// package's policy allows.
 pub(super) async fn suggested_for_package(
     state: &AppState,
     auth: &AuthUser,
@@ -847,9 +753,6 @@ fn normalized_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-/// Adds one document's suggested signer to the package's list: a known e-mail
-/// is skipped, a named signer fills an empty placeholder of its role, a new
-/// signer joins after the last one of its role (the agency stays last).
 fn merge_signer(merged: &mut Vec<Signer>, signer: Signer) {
     let email = normalized_email(&signer.email);
     if email.is_empty() {
@@ -888,8 +791,6 @@ fn insertion_point(merged: &[Signer], role: &str) -> usize {
     merged.len()
 }
 
-/// Moves the client signers who sign a contract document ahead of the other
-/// client signers, keeping every other position and order.
 fn lead_with_contracting_clients(merged: &mut [Signer], contracting: &[String]) {
     if contracting.is_empty() {
         return;
@@ -974,7 +875,6 @@ mod tests {
     #[test]
     fn a_minor_leads_signers_follow_the_custody() {
         use crate::routes::lead_representatives::Representation;
-        // Joint custody: both places sign.
         let joint = Representation {
             minor: true,
             answers: Default::default(),
@@ -993,7 +893,6 @@ mod tests {
             emails(lead_contracting_signers(&joint)),
             vec!["ioann@example.org", "maria@example.org"]
         );
-        // Sole custody: the second parent on file has no place and does not sign.
         let sole = Representation {
             representatives: vec![
                 lead_parent(Some("rep1"), "Ioann", Some("ioann@example.org")),
@@ -1005,14 +904,11 @@ mod tests {
             emails(lead_contracting_signers(&sole)),
             vec!["ioann@example.org"]
         );
-        // Without an e-mail address nobody can be invited.
         let no_email = Representation {
             representatives: vec![lead_parent(Some("rep1"), "Ioann", None)],
             ..joint.clone()
         };
         assert!(lead_contracting_signers(&no_email).is_empty());
-        // The contract documents: the paying parent signs alone (map 94); the
-        // consents and every document of another kind keep both.
         let maria = joint.representatives[1].id;
         let contract_only = Representation {
             representatives: crate::routes::documents::only_paying_parent(
@@ -1039,7 +935,6 @@ mod tests {
             height_mm: 1.0,
             email: email.map(str::to_string),
         };
-        // The Patientenformular printed for Berta, the login now Carl's.
         let printed = printed_guardians(&[
             anchor("guardian_1", Some(" Berta@Example.org ")),
             anchor("agency", Some("staff@example.org")),
@@ -1047,13 +942,11 @@ mod tests {
         assert_eq!(printed, ["berta@example.org"]);
         assert!(!signer_differs(&printed, ["berta@example.org"]));
         assert!(signer_differs(&printed, ["carl@example.org"]));
-        // A form of before the rule, printed for both parents.
         let both = printed_guardians(&[
             anchor("guardian_1", Some("berta@example.org")),
             anchor("guardian_2", Some("carl@example.org")),
         ]);
         assert!(signer_differs(&both, ["berta@example.org"]));
-        // Frames without a recorded person are not judged.
         assert!(printed_guardians(&[anchor("guardian_1", None)]).is_empty());
     }
 
@@ -1067,7 +960,6 @@ mod tests {
         ] {
             assert_eq!(minor_signers(Some(kind), ""), MinorSigners::BothParents);
         }
-        // An uploaded Schweigepflichtsentbindung without a template.
         assert_eq!(
             minor_signers(None, "confidentiality_release"),
             MinorSigners::BothParents
@@ -1116,23 +1008,18 @@ mod tests {
             .map(|person| person.first_name)
             .collect::<Vec<_>>()
         };
-        // Nobody holds a login and nobody pays: the first parent.
         assert_eq!(
             narrow(&joint, MinorSigners::FormParent, &[], None),
             ["Ioann"]
         );
-        // The consents: both parents.
         assert_eq!(
             narrow(&joint, MinorSigners::BothParents, &[], Some(maria.id)),
             ["Ioann", "Maria"]
         );
-        // Without a login the paying parent signs.
         assert_eq!(
             narrow(&joint, MinorSigners::FormParent, &[], Some(maria.id)),
             ["Maria"]
         );
-        // The parent with the form's login signs, whoever pays; the contract
-        // stays with the paying parent, the party the PDF prints.
         let mut with_login = joint.clone();
         with_login.representatives[1].login_user_ids = vec![Uuid::new_v4()];
         with_login.representatives.swap(0, 1);
@@ -1145,9 +1032,6 @@ mod tests {
             narrow(&with_login, MinorSigners::ContractParty, &[], ioann_pays),
             ["Ioann"]
         );
-        // Without a paying parent the contract's party is the form parent
-        // (owner 2026-11-18): the login holder, else the first parent with an
-        // e-mail address, else the first parent.
         let form_parent = |representation: &Representation, logins: &[Uuid]| {
             crate::routes::documents::form_parent_contact(representation, logins)
         };
@@ -1162,7 +1046,6 @@ mod tests {
             ),
             ["Maria"]
         );
-        // A later login of the other parent does not take it over.
         assert_eq!(
             form_parent(&with_login, &[maria_id, ioann.id]),
             Some(maria_id)
@@ -1177,13 +1060,11 @@ mod tests {
         let mut nobody_with_email = first_without_email.clone();
         nobody_with_email.representatives[1].email = None;
         assert_eq!(form_parent(&nobody_with_email, &[]), Some(ioann.id));
-        // One parent, a Vormund or an adult: no narrowing.
         let single = Representation {
             representatives: vec![joint.representatives[0].clone()],
             ..joint.clone()
         };
         assert_eq!(form_parent(&single, &[]), None);
-        // The parent who made the document's consent choice signs it.
         assert_eq!(
             narrow(
                 &with_login,
@@ -1193,14 +1074,12 @@ mod tests {
             ),
             ["Ioann"]
         );
-        // A form parent without an e-mail address: the next choice.
         let mut no_email = with_login.clone();
         no_email.representatives[0].email = None;
         assert_eq!(
             narrow(&no_email, MinorSigners::FormParent, &[], None),
             ["Ioann"]
         );
-        // A Vormund: unchanged.
         ioann.relation = Some("Vormund".into());
         let guardians = Representation {
             representatives: vec![ioann, maria],
@@ -1212,7 +1091,6 @@ mod tests {
             narrow(&guardians, MinorSigners::FormParent, &[], None),
             ["Ioann", "Maria"]
         );
-        // An adult: unchanged.
         let adult = Representation {
             minor: false,
             ..joint
@@ -1229,7 +1107,6 @@ mod tests {
             role: role.into(),
             positions: Vec::new(),
         };
-        // Started from the consent: both parents, the father chose first.
         let mut merged = Vec::new();
         for s in [
             signer("bernd@example.org", "client"),
@@ -1238,14 +1115,12 @@ mod tests {
         ] {
             merge_signer(&mut merged, s);
         }
-        // The contract: the paying mother alone; the agency is now named.
         for s in [
             signer("Anna@Example.org ", "client"),
             signer("max@example.org", "agency"),
         ] {
             merge_signer(&mut merged, s);
         }
-        // A cost coverage declaration adds its payer before the agency.
         merge_signer(&mut merged, signer("payer@example.org", "payer"));
         lead_with_contracting_clients(&mut merged, &["anna@example.org".into()]);
         let listed: Vec<(&str, &str)> = merged

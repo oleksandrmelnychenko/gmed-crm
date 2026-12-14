@@ -40,13 +40,11 @@ type DocumentClassificationSuggestion = {
 export type DocumentItem = {
   id: string;
   document_number?: string;
-  /** Source document when this row is a saved translation (tree view). */
   translation_source_document_id?: string | null;
   patient_id: string | null;
   lead_id?: string | null;
   lead_name?: string | null;
   has_active_patient_portal_user: boolean;
-  /** An active release to the patient portal exists (the portal shows it). */
   has_active_portal_release?: boolean;
   order_id: string | null;
   appointment_id: string | null;
@@ -71,7 +69,6 @@ export type DocumentItem = {
   document_variant: DocumentVariant | null;
   document_language: string | null;
   access_category: DocumentAccessCategory | null;
-  /** Specialty subcategory under `medical` (owner 2026-12-13), e.g. medical_derma. */
   medical_specialty?: string | null;
   document_date: string | null;
   source_person: string | null;
@@ -84,29 +81,19 @@ export type DocumentItem = {
   payment_due_date: string | null;
   payment_date: string | null;
   payment_method: DocumentPaymentMethod | null;
-  /** Optional «Gültig bis» (owner 2026-11-15); null = not tracked. */
   valid_until?: string | null;
-  /** Server status by the Berlin day; null without a date. */
   validity_status?: DocumentValidityStatus | null;
   validity_days_left?: number | null;
   generated_template_id: string | null;
-  /**
-   * Generated order documents only: `false` when the order's client terms (or
-   * the prepayment terms of an estimate) changed after this PDF was made, so a
-   * signature would cover stale terms; `null`/absent for other documents.
-   */
   terms_current?: boolean | null;
-  /** An open order: no manual new version of this order or contract document (owner 2026-11-16). */
   manual_version_locked?: boolean;
   generated_bindings?: Record<string, unknown> | null;
   generated_manual_text?: string | null;
   notes: string | null;
   signed_at?: string | null;
   signed_by?: string | null;
-  /** `not_sent` / `sent` / `signed` of a document made to be signed (fix-98); null otherwise. */
   signature_state?: "not_sent" | "sent" | "signed" | null;
   signature_sent_at?: string | null;
-  /** The earlier versions the caller may open, newest first (fix-98). */
   previous_versions?: DocumentItem[];
   compliance_kind?: string | null;
   uploaded_by_name: string | null;
@@ -123,7 +110,6 @@ export type DocumentItem = {
   created_at: string;
   updated_at: string;
   share_count: number;
-  /** Data of the document was taken into the clinical record (import applied). */
   clinical_import_applied?: boolean;
   shared_to_current: boolean;
   deletion_protected: boolean;
@@ -178,12 +164,7 @@ export type TranslationRequest = {
   document_category?: string | null;
   patient_pid?: string | null;
   patient_name?: string | null;
-  /**
-   * Queue only: false when the request is shown to the team lead for
-   * distribution and he does not open the document itself (owner 2026-11-12).
-   */
   can_open_document?: boolean;
-  /** Queue only: the medical flag of the document (assignee choice). */
   document_is_medical?: boolean | null;
 };
 
@@ -264,7 +245,6 @@ export type CategoryOption = {
   short_code?: string | null;
   access_category?: DocumentAccessCategory | null;
   aliases?: string[];
-  /** false: a legacy duplicate that documents keep but the picker no longer offers. */
   selectable?: boolean;
   breadcrumb_label?: string;
   breadcrumb_label_de?: string;
@@ -325,11 +305,8 @@ export type FiltersState = {
   documentVariant: string;
   accessCategory: string;
   financialStatus: string;
-  /** `attention` | `expired` | `expiring` | "" (`GET /documents?validity=`). */
   validity: string;
-  /** `not_sent` / `sent` / `signed` (fix-98); empty = every document. */
   signatureState?: string;
-  /** `document_date`: by the date on the document; empty = newest upload first. */
   sort?: string;
 };
 
@@ -341,7 +318,6 @@ export type UploadFormState = {
   autoName: string;
   art: string;
   category: string;
-  /** Specialty subcategory under `medical` (owner 2026-12-13), or "". */
   medicalSpecialty: string;
   status: DocumentStatus;
   visibility: DocumentVisibility;
@@ -363,14 +339,8 @@ export type UploadFormState = {
   paymentDate: string;
   paymentMethod: DocumentPaymentMethod | "";
   notes: string;
-  /** «Действует до», YYYY-MM-DD or "" (none). */
   validUntil: string;
-  /**
-   * «Загрузить новый» (QA 2026-11-16 S2-2): the upload is the next version of
-   * this document (same chain, type and patient; the old one is archived).
-   */
   replacesDocumentId?: string;
-  /** Its name, shown in the upload sheet. */
   replacesDocumentName?: string;
 };
 
@@ -381,7 +351,6 @@ export type EditFormState = {
   autoName: string;
   art: string;
   category: string;
-  /** Specialty subcategory under `medical` (owner 2026-12-13), or "". */
   medicalSpecialty: string;
   status: DocumentStatus;
   visibility: DocumentVisibility;
@@ -403,7 +372,6 @@ export type EditFormState = {
   paymentDate: string;
   paymentMethod: DocumentPaymentMethod | "";
   notes: string;
-  /** «Действует до», YYYY-MM-DD or "" (none). */
   validUntil: string;
 };
 
@@ -418,9 +386,7 @@ export type ShareFormState = {
 
 export type DocumentTemplate = {
   id: string;
-  /** `agency`: imported on the documents page (`agency_template:<id>`). */
   template_kind?: "builtin" | "provider" | "agency";
-  /** Generated only for a lead (GwG sheet, patient form, payer package). */
   lead_only?: boolean;
   provider_id?: string | null;
   provider_name?: string | null;
@@ -449,11 +415,6 @@ export type TemplateCatalogResponse = {
   text_blocks: TemplateTextBlock[];
 };
 
-/**
- * Manual "binding socket" overrides for generated agency/legal documents.
- * Keys mirror the backend `bindings` field names (snake_case); the two
- * `*_text` keys are multiline editors parsed into arrays on submit.
- */
 export type DocumentBindingForm = Record<string, string>;
 
 export type GenerateFormState = {
@@ -500,7 +461,6 @@ export type GenerateDocumentResponse = {
   file_size: number;
   language?: string;
   generated_template_id?: string;
-  /** GwG sheet only: what confirming its signature would still miss. */
   signature_details?: { missing: string[]; scope?: "person" | "payer" | "contract" } | null;
   version_number?: number;
   preview_html?: string;

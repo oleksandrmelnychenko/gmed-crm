@@ -1,15 +1,3 @@
-//! Capability registry: the screen/button-level permission model.
-//!
-//! A capability answers "may this role open this module or press this
-//! button". Row-level questions ("may this role see *this* record") stay with
-//! [`crate::access::policy`], assignments and share status.
-//!
-//! The role → capability table below is the code form of the product matrix
-//! in `docs/backlog/02_rbac-matrix_ua.md` and the target cabinets in
-//! `docs/role-cabinets-plan-2026-09-20_ua.md` (section 2). A rendered snapshot
-//! lives in `docs/backlog/02_rbac-capability-snapshot.md` and is pinned by a
-//! test so the code and the documentation cannot drift apart silently.
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -19,7 +7,6 @@ use crate::role::Role;
 
 macro_rules! capabilities {
     ($( $variant:ident => $name:literal ),+ $(,)?) => {
-        /// A screen- or action-level permission with a stable wire name.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         #[non_exhaustive]
         pub enum Capability {
@@ -27,10 +14,8 @@ macro_rules! capabilities {
         }
 
         impl Capability {
-            /// Every capability, in registry order.
             pub const ALL: &'static [Capability] = &[ $( Capability::$variant, )+ ];
 
-            /// Stable snake_case wire name (`module.action`).
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $( Capability::$variant => $name, )+
@@ -52,47 +37,34 @@ macro_rules! capabilities {
 }
 
 capabilities! {
-    // Patients
     PatientsView => "patients.view",
     PatientsEdit => "patients.edit",
     PatientsAssign => "patients.assign",
     PatientsMedicalView => "patients.medical.view",
     PatientsMedicalEdit => "patients.medical.edit",
-    // Leads
     LeadsView => "leads.view",
     LeadsEdit => "leads.edit",
     LeadsConvert => "leads.convert",
-    // Orders
     OrdersView => "orders.view",
     OrdersEdit => "orders.edit",
     OrdersEconomics => "orders.economics",
-    // Contracts and quotes
     ContractsView => "contracts.view",
     ContractsEdit => "contracts.edit",
     ContractsTerminate => "contracts.terminate",
-    // Invoices and payments
     InvoicesView => "invoices.view",
     InvoicesCreate => "invoices.create",
     InvoicesFinance => "invoices.finance",
     InvoicesVisibility => "invoices.visibility",
-    // Who an order or draft invoice is addressed to and paid by (Zahler,
-    // Rechnungsempfänger). The recipient of a released invoice never changes.
     InvoicesPayer => "invoices.payer",
     AccountingView => "accounting.view",
-    // Company finance and price catalog
     CompanyFinanceView => "company_finance.view",
     CompanyFinanceEdit => "company_finance.edit",
-    // Documents
     DocumentsView => "documents.view",
     DocumentsUpload => "documents.upload",
     DocumentsManage => "documents.manage",
     DocumentsIntake => "documents.intake",
     DocumentsTranslate => "documents.translate",
-    // Share trail of a document (recipients, channel, cover message). Data
-    // minimisation: a role that may open a document does not automatically
-    // learn to whom and with which message it was sent.
     DocumentsSharesView => "documents.shares.view",
-    // Appointments
     AppointmentsView => "appointments.view",
     AppointmentsEdit => "appointments.edit",
     AppointmentsDelete => "appointments.delete",
@@ -100,41 +72,32 @@ capabilities! {
     AppointmentsAssignInterpreter => "appointments.assign_interpreter",
     AppointmentsReportSubmit => "appointments.report.submit",
     AppointmentsReportApprove => "appointments.report.approve",
-    // Providers and clinics
     ProvidersView => "providers.view",
     ProvidersEdit => "providers.edit",
     ProvidersRegistry => "providers.registry",
-    // Concierge services and hotels
     ServicesView => "services.view",
     ServicesEdit => "services.edit",
     HotelsView => "hotels.view",
     HotelsEdit => "hotels.edit",
-    // Interpreters: profiles, reports and hours
     InterpretersView => "interpreters.view",
     InterpretersManage => "interpreters.manage",
     InterpretersHoursSubmit => "interpreters.hours.submit",
     InterpretersHoursApprove => "interpreters.hours.approve",
-    // SOP / learning
     SopsView => "sops.view",
     SopsCreate => "sops.create",
     SopsReview => "sops.review",
-    // Feedback and risk
     FeedbackView => "feedback.view",
     FeedbackCapture => "feedback.capture",
-    // Reports and KPI
     ReportsView => "reports.view",
     ReportsFinance => "reports.finance",
     ReportsMarket => "reports.market",
-    // Task manager and chat
     TasksUse => "tasks.use",
     TasksAssignAny => "tasks.assign_any",
     ChatUse => "chat.use",
     VideoCallsUse => "video_calls.use",
-    // Users and roles
     UsersView => "users.view",
     UsersManage => "users.manage",
     UsersManageCeo => "users.manage_ceo",
-    // Technical administration
     AdminSettings => "admin.settings",
     AdminSecurity => "admin.security",
     AdminSessions => "admin.sessions",
@@ -143,27 +106,14 @@ capabilities! {
     AdminAnnouncements => "admin.announcements",
     AdminCustomFields => "admin.custom_fields",
     AdminCompliance => "admin.compliance",
-    // Reading the DSGVO register: privacy requests and their history,
-    // consents and revocations, Art. 19 recipients, the security incident
-    // register and the patient lookup of the page. The CEO Assistant reads
-    // everything and writes nothing (owner rule; QA 2026-10-12 B3-11).
     ComplianceView => "compliance.view",
     AdminHealth => "admin.health",
     AdminActivity => "admin.activity",
-    // DATEV
     DatevAdmin => "datev.admin",
     DatevRead => "datev.read",
-    // Security incidents
     IncidentsManage => "incidents.manage",
-    // EU sanctions list screening: possible matches, decisions, list file,
-    // blocked countries and their per-lead lift (CEO only, decision 2026-10-03).
     SanctionsReview => "sanctions.review",
-    // Points-based risk assessment of leads: decide release / request more /
-    // reject (four eyes at level 3). CEO by role; deputies are named in the
-    // configuration (owner spec 2026-10-07).
     RiskReview => "risk.review",
-    // Personnel files (Personalakte); the employee's own file is an
-    // ownership check, not a capability.
     PersonnelView => "personnel.view",
     PersonnelUpload => "personnel.upload",
     PersonnelManage => "personnel.manage",
@@ -172,7 +122,6 @@ capabilities! {
     PersonnelRetention => "personnel.retention",
 }
 
-/// Returned when a wire name does not match any registered capability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownCapability(pub String);
 
@@ -204,12 +153,10 @@ impl<'de> Deserialize<'de> for Capability {
 }
 
 impl Capability {
-    /// Module prefix of the wire name (`patients` for `patients.medical.view`).
     pub fn module(self) -> &'static str {
         self.as_str().split('.').next().unwrap_or_default()
     }
 
-    /// Whether the capability grants a change rather than a view.
     pub fn is_write(self) -> bool {
         matches!(
             self.as_str().rsplit('.').next().unwrap_or_default(),
@@ -332,7 +279,6 @@ const INTERPRETER: &[Capability] = &[
 const TEAMLEAD_INTERPRETER: &[Capability] = &[
     C::PatientsView,
     C::PatientsMedicalView,
-    // Read-only, interpreter part of the order only (server projection).
     C::OrdersView,
     C::DocumentsView,
     C::DocumentsUpload,
@@ -358,7 +304,6 @@ const TEAMLEAD_INTERPRETER: &[Capability] = &[
 const CONCIERGE: &[Capability] = &[
     C::PatientsView,
     C::LeadsView,
-    // Read-only, service/logistics part of the order only (server projection).
     C::OrdersView,
     C::DocumentsView,
     C::DocumentsUpload,
@@ -418,8 +363,6 @@ const SALES: &[Capability] = &[
 
 const IT_ADMIN: &[Capability] = &[
     C::SopsView,
-    // Matrix column «Комунікація»: with PM, billing and the CEO only — never
-    // with patients (peer rule in `routes/messages.rs`, QA E-03 2026-10-11).
     C::ChatUse,
     C::VideoCallsUse,
     C::UsersView,
@@ -439,10 +382,6 @@ const IT_ADMIN: &[Capability] = &[
 ];
 
 impl Role {
-    /// Capabilities granted to the role by the product matrix.
-    ///
-    /// The CEO holds every capability; the patient portal holds none (its
-    /// access is modelled through share status and ownership instead).
     pub fn capabilities(self) -> &'static [Capability] {
         match self {
             Role::Ceo => Capability::ALL,
@@ -458,18 +397,15 @@ impl Role {
         }
     }
 
-    /// Whether the role holds `capability`.
     pub fn can(self, capability: Capability) -> bool {
         self.capabilities().contains(&capability)
     }
 
-    /// Whether the role holds at least one of `capabilities`.
     pub fn can_any(self, capabilities: &[Capability]) -> bool {
         capabilities.iter().any(|capability| self.can(*capability))
     }
 }
 
-/// Staff roles in matrix order (the patient portal is not a cabinet).
 pub const STAFF_ROLES: &[Role] = &[
     Role::Ceo,
     Role::CeoAssistant,
@@ -497,8 +433,6 @@ fn role_code(role: Role) -> &'static str {
     }
 }
 
-/// Renders the role × capability table as Markdown. This is the exact content
-/// of `docs/backlog/02_rbac-capability-snapshot.md`.
 pub fn render_snapshot() -> String {
     let mut out = String::new();
     out.push_str("# RBAC capability snapshot\n\n");
@@ -613,7 +547,6 @@ mod tests {
             assert_ne!(*capability, C::UsersManageCeo);
         }
         assert!(!Role::ItAdmin.can(C::PatientsView));
-        // Chat with PM, billing and the CEO (matrix «Комунікація»).
         assert!(Role::ItAdmin.can(C::ChatUse));
         assert!(!Role::ItAdmin.can(C::TasksUse));
         assert!(!Role::ItAdmin.can(C::AppointmentsView));
@@ -964,8 +897,6 @@ mod tests {
         panic!("{report}");
     }
 
-    /// Rewrites the Markdown snapshot from the registry. Ignored by default so
-    /// the ordinary test run never touches the working tree.
     #[test]
     #[ignore]
     fn regenerate_rbac_capability_snapshot() {

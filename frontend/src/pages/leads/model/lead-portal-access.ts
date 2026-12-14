@@ -3,14 +3,6 @@ import { formatRoleLabel } from "@/lib/role-labels";
 
 import { isMinor } from "./lead-wizard.model";
 
-/**
- * State of the patient login created with a lead (owner decision 2026-10-03):
- * - `none`: the lead has no login (older leads, or created without e-mail)
- * - `disabled`: the lead was deleted, so the login was switched off
- * - `never_logged_in`: the issued password has not been used yet
- * - `password_pending`: an administrator forced a password change that is still open
- * - `active`: signed in
- */
 export type LeadPortalStatus =
   | "none"
   | "disabled"
@@ -57,12 +49,10 @@ export function leadPortalStatusTone(
   }
 }
 
-/** Only the CEO and patient managers see or issue a one-time password. */
 export function canIssueLeadPortalPassword(role: string | null | undefined): boolean {
   return role === "ceo" || role === "patient_manager";
 }
 
-/** Owner of an address a lead may not take, from a 409 `portal_email_taken`. */
 export type PortalEmailOwner = {
   name: string | null;
   role: string | null;
@@ -81,7 +71,6 @@ export function portalEmailOwnerFromError(error: unknown): PortalEmailOwner | nu
   return owner && typeof owner === "object" ? (owner as PortalEmailOwner) : null;
 }
 
-/** "Anna Müller · пациент P-00123", "Max Muster · сотрудник (Отдел продаж)", … */
 export function portalEmailOwnerLabel(owner: PortalEmailOwner, lang: Lang): string {
   const de = lang === "de";
   if (owner.patient_id) {
@@ -99,7 +88,6 @@ export function portalEmailOwnerLabel(owner: PortalEmailOwner, lang: Lang): stri
   return `${owner.name ?? ""} · ${de ? "Patientenkonto" : "аккаунт пациента"}`;
 }
 
-/** Where the owner of a taken address can be opened, if anywhere. */
 export function portalEmailOwnerHref(owner: PortalEmailOwner): string | null {
   if (owner.patient_id) return `/patients/${owner.patient_id}`;
   if (owner.lead_id) return `/leads?lead=${owner.lead_id}`;
@@ -170,10 +158,6 @@ const DELIVERY_LABELS: Record<LoginEmailDeliveryStatus, { ru: string; de: string
   unknown: { ru: "Статус неизвестен", de: "Status unbekannt" },
 };
 
-/**
- * Delivery state of the last sign-in e-mail (eusend, checked by the server):
- * label, badge tone and, when the person did not get it, what to do.
- */
 export function loginEmailDelivery(status: LoginEmailDeliveryStatus, lang: Lang) {
   const de = lang === "de";
   const label = de ? DELIVERY_LABELS[status].de : DELIVERY_LABELS[status].ru;
@@ -219,7 +203,6 @@ export function loginEmailDelivery(status: LoginEmailDeliveryStatus, lang: Lang)
   }
 }
 
-/** Localized reason a sign-in e-mail was not sent, from the server's code. */
 export function loginEmailErrorMessage(error: unknown, lang: Lang): string | null {
   if (!error || typeof error !== "object") return null;
   const record = error as { status?: unknown; code?: unknown; body?: Record<string, unknown> | null };
@@ -235,29 +218,16 @@ export function loginEmailErrorMessage(error: unknown, lang: Lang): string | nul
   return lang === "de" ? message.de : message.ru;
 }
 
-/** A message language; "uk" only for the texts and the e-mails sent in it before (owner 2026-12-09, QA T9-15). */
 export type PatientMessageLanguage = "de" | "en" | "ru" | "uk";
 
-/** Resolves the lead's language to one of the offered message templates (German fallback, Ukrainian included). */
 export function patientMessageLanguage(language: string | null | undefined): PatientMessageLanguage {
   const code = (language ?? "").trim().toLowerCase().split(/[-_]/)[0];
   if (code === "en" || code === "ru") return code;
   return "de";
 }
 
-/**
- * Whose login a password is for: the patient's own, or a parent's — a legal
- * representative who fills in the request of a minor child.
- */
 export type PortalCredentialsAudience = "patient" | "parent";
 
-/**
- * Text the staff member sends to the patient (messenger, SMS) together with
- * the password. The password is never put into a URL. The lead keeps this
- * password: the cabinet neither forces nor offers a change (owner decision
- * 2026-10-05); a lost one is replaced by staff. A parent's login is told
- * about the child's request, like the e-mail of that login.
- */
 export function portalCredentialsMessage(input: {
   firstName: string;
   email: string;
@@ -313,13 +283,6 @@ export function portalCredentialsMessage(input: {
   }
 }
 
-/**
- * Whether the lead of the portal row is a minor. The portal intake decides
- * (`undefined` while it loads, `null` when it could not be read); without
- * it a date of birth under 18 on the Berlin date of `today` still makes the
- * row a minor's, so it shows the parents' wording and never the adult
- * "no e-mail, no access" text.
- */
 export function leadPortalMinor(
   intakeMinor: boolean | null | undefined,
   dateOfBirth: string | null | undefined,

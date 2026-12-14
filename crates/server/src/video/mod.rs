@@ -1,11 +1,3 @@
-//! Video calls through a self-hosted LiveKit server (owner 2026-12-13,
-//! docs/superpowers/specs/2026-12-13-video-calls-design.md).
-//!
-//! LiveKit carries media only. GMED issues the short-lived join tokens,
-//! checks the signature of LiveKit's webhooks and asks the room API who is
-//! in a room. The API secret is exposed only where a token is signed or
-//! verified; no token, secret or response body goes into a log or an error.
-
 use std::fmt;
 use std::time::Duration;
 
@@ -53,7 +45,6 @@ impl VideoService {
         Self { config, client }
     }
 
-    /// The 2-minute token one person joins one room with.
     pub fn join_token(&self, room: &str, user_id: Uuid, now: DateTime<Utc>) -> String {
         token::join_token(
             &self.config.api_key,
@@ -64,8 +55,6 @@ impl VideoService {
         )
     }
 
-    /// Checks the `Authorization` value LiveKit sends with a webhook against
-    /// the raw request body.
     pub fn verify_webhook(
         &self,
         authorization: &str,

@@ -14,17 +14,13 @@ import {
   normalizeOrderSectionKey,
 } from "@/pages/orders/sections";
 
-/** The orders page announces the order it holds; the rail renders from it. */
 export const ORDER_LOADED_EVENT = "gmed:order-loaded";
-/** The rail asks the page for the order it already holds (after a remount). */
 export const ORDER_NAV_REQUEST_EVENT = "gmed:order-nav-request";
-/** A phase change the page applied, before its reload lands. */
 export const ORDER_PHASE_CHANGED_EVENT = "gmed:order-phase-changed";
 
 export type OrderLoadedDetail = {
   orderId: string;
   phase: string;
-  /** A partial projection (interpreter, concierge): one fixed view. */
   partialRead: boolean;
 };
 
@@ -52,9 +48,6 @@ const PHASE_LABEL_KEY: Record<OrderPhase, string> = {
   followup: "orders_nachsorge",
 };
 
-// Sections whose work starts in a later phase, marked as not reached until
-// the order gets there. None since 2026-12-01: the owner wants every section
-// open in every phase («Визиты и исполнение» explains inside what is missing).
 const SECTION_PHASE: Partial<Record<OrderSectionKey, OrderPhase>> = {};
 
 export type OrderWorkspaceNavContext = {
@@ -90,8 +83,6 @@ export function OrderWorkspaceNav({ mobile = false }: { mobile?: boolean }) {
     };
     window.addEventListener(ORDER_LOADED_EVENT, handleLoaded);
     window.addEventListener(ORDER_PHASE_CHANGED_EVENT, handlePhaseChange);
-    // The page may already hold this order (back/forward navigation); it
-    // answers with another "loaded" event.
     window.dispatchEvent(
       new CustomEvent(ORDER_NAV_REQUEST_EVENT, { detail: { orderId } }),
     );
@@ -139,10 +130,6 @@ export function OrderWorkspaceNavView({
   const { t, lang } = useLang();
   const mobileStripRef = useRef<HTMLDivElement>(null);
 
-  // The mobile strip scrolls sideways; centre the active chip in it. Only the
-  // strip scrolls (not the page, which scrollIntoView would also move). The
-  // chips widen as the web fonts arrive and the strip narrows once the page
-  // grows a scrollbar, so follow both sizes.
   useEffect(() => {
     if (!mobile) return;
     const strip = mobileStripRef.current;
@@ -155,8 +142,6 @@ export function OrderWorkspaceNavView({
         chipRect.left - stripRect.left - (strip.clientWidth - chipRect.width) / 2;
     };
     reveal();
-    // Font subsets arrive one by one; a background tab delivers no resize
-    // notifications, so also realign when the fonts settle and once later.
     let active = true;
     const revealIfActive = () => {
       if (active) reveal();
@@ -194,8 +179,6 @@ export function OrderWorkspaceNavView({
     ? ORDER_PHASE_ORDER.indexOf(orderPhase as OrderPhase)
     : -1;
   const phaseTitle = (phase: OrderPhase) => t.uiText[PHASE_LABEL_KEY[phase]] ?? phase;
-  // A section is reached once the order is in its phase or past it; an
-  // unknown phase keeps every section open.
   const notReachedPhase = (sectionKey: OrderSectionKey): OrderPhase | null => {
     const phase = SECTION_PHASE[sectionKey];
     if (!phase || phaseIndex < 0) return null;
@@ -206,8 +189,6 @@ export function OrderWorkspaceNavView({
       ? `Öffnet sich in der Phase „${phaseTitle(phase)}“`
       : `Откроется на этапе «${phaseTitle(phase)}»`;
 
-  // A partial projection (interpreter, concierge) is one fixed view; the
-  // other sections would all show the same thing.
   const sections = partialRead
     ? ORDER_WORKSPACE_SECTIONS.filter((item) => item.key === "overview")
     : ORDER_WORKSPACE_SECTIONS;

@@ -53,9 +53,6 @@ describe("isOrderReadinessGateApplicable", () => {
 });
 
 describe("resolveOrderBlockingReason", () => {
-  // Every reason of the existing-customer re-check (crates/server/src/routes/
-  // patients.rs, "blocking_reasons.push"): none may show "Неизвестное значение"
-  // in the create-order sheet (QA 2026-10-11 C-06, D-67).
   it("translates every existing-customer re-check reason", () => {
     for (const reason of [
       "Primary contact is missing",
@@ -74,7 +71,6 @@ describe("resolveOrderBlockingReason", () => {
     ]) {
       expect(resolveOrderBlockingReason(reason), reason).not.toBeNull();
     }
-    // A revoked consent names the day (owner decision 2026-10-12).
     expect(resolveOrderBlockingReason("DSGVO consent was revoked on 12.10.2026")).toEqual({
       key: "orders_blocking_dsgvo_consent_revoked",
       values: { date: "12.10.2026" },
@@ -211,7 +207,6 @@ describe("orderBlockingReasonSection", () => {
       key: "orders_blocking_patient_invoice_unpaid",
       values: { number: "RE-2026-0007" },
     });
-    // Named in the completion warning (QA T2-01).
     expect(
       resolveOrderBlockingReason("3 billable concierge service(s) are not invoiced yet"),
     ).toEqual({
@@ -231,7 +226,6 @@ describe("orderBlockingReasonSection", () => {
       key: "orders_blocking_package_overage_pending_count",
       values: { count: 2 },
     });
-    // No quote or no price: not an invoices' matter, the blocker says what to do.
     const noQuote = "1 approved package overage(s) have no quote to bill them";
     expect(isPatientInvoiceBlockingReason(noQuote)).toBe(false);
     expect(resolveOrderBlockingReason(noQuote)).toEqual({
@@ -297,7 +291,6 @@ describe("orderBlockingReasonSection", () => {
     ]) {
       expect(orderBlockingReasonAnchor(reason), reason).toBe("order-planning-control");
     }
-    // Missing patient documents have no control inside the section.
     expect(orderBlockingReasonAnchor("2 required patient document(s) are missing")).toBeNull();
     expect(orderBlockingReasonAnchor("Order signatures are still incomplete")).toBeNull();
   });

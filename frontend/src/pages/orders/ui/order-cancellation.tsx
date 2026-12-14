@@ -35,11 +35,6 @@ function bilingual(lang: Lang): Bilingual {
   return (ru, de) => (lang === "de" ? de : ru);
 }
 
-/**
- * The amounts that stay on a cancelled order: what accrued (delivered or
- * invoiced services, third-party costs), what was invoiced and paid, and the
- * resulting final step — a final invoice or a refund.
- */
 export function OrderCancellationBasis({
   settlement,
   lang,
@@ -139,7 +134,6 @@ export function OrderCancellationBasis({
   );
 }
 
-/** Banner of a cancelled order (not a contract termination): reason and billing basis. */
 export function OrderCancellationBanner({
   reason,
   cancelledAtLabel,
@@ -167,11 +161,6 @@ export function OrderCancellationBanner({
   );
 }
 
-/**
- * Cancels the order with a required reason. Shows first what the cancellation
- * does: planned services, upcoming appointments and open quotes that are
- * cancelled, and what stays as the basis for final billing or a refund.
- */
 export function OrderCancellationDialog({
   orderId,
   open,

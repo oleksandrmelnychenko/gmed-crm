@@ -4,11 +4,6 @@ export type FixedDropdownAlign = "start" | "end";
 
 type FixedDropdownPosition = { left: number; top: number };
 
-/**
- * Positions a dropdown with `position: fixed` next to its anchor so it can
- * escape clipping ancestors (e.g. the table toolbar's `overflow-x-auto`).
- * Returns `null` until the first measurement — render the menu invisible then.
- */
 export function useFixedDropdownPosition(
   anchorRef: RefObject<HTMLElement | null>,
   menuRef: RefObject<HTMLElement | null>,

@@ -25,7 +25,6 @@ import {
 } from "./time-autofill";
 import type { CalendarView } from "./types";
 
-/** Today's clinic date in Europe/Berlin. */
 export function currentDateInput(date = new Date()): string {
   return appDateKey(date);
 }
@@ -57,11 +56,6 @@ export function normalizeAppointmentTimePair(
   return { timeStart, timeEnd };
 }
 
-/**
- * The times a new visit sends: none for an all-day visit, which says so with
- * `all_day` (client list 2026-12-10); a visit with times leaves the mark out.
- * The appointment form and the order grid's batch send them alike.
- */
 export function appointmentCreateTimes(
   allDay: boolean | null | undefined,
   timeStart: string | null | undefined,
@@ -75,10 +69,6 @@ export function appointmentCreateTimes(
   };
 }
 
-/**
- * The times an update sends: none for an all-day visit, which says so with
- * `all_day` (client list 2026-12-10); a visit with times sends `false`.
- */
 export function appointmentUpdateTimes(
   allDay: boolean | null | undefined,
   timeStart: string | null | undefined,
@@ -116,11 +106,6 @@ export function readStoredCalendarView(): CalendarView {
   return "timeGridWeek";
 }
 
-/**
- * The week last looked at is kept for the browser tab only: a new sign-in
- * opens the calendar on today, not on a week somebody browsed weeks ago
- * (owner 2026-11-28).
- */
 export function readStoredCalendarDate(): string {
   if (typeof window === "undefined") return currentDateInput();
   try {
@@ -137,18 +122,12 @@ export function storeCalendarDate(date: string): void {
   if (typeof window === "undefined") return;
   try {
     window.sessionStorage.setItem(CALENDAR_STORAGE_DATE_KEY, date);
-    // The date older versions kept for good.
     window.localStorage.removeItem(CALENDAR_STORAGE_DATE_KEY);
   } catch {
-    // Storage blocked: the calendar opens on today.
+    void 0;
   }
 }
 
-/**
- * "YYYY-MM-DD" of a FullCalendar date. The calendar runs in its default
- * "local" zone with naive (offset-less) Berlin wall times, so its Date objects
- * carry the Berlin wall clock in their local fields — read them locally.
- */
 export function toDateInput(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     .toISOString()
@@ -180,7 +159,6 @@ export function initialCalendarVisibleRange(
   return { dateFrom: startOfMonthKey(anchorDate), dateTo: endOfMonthKey(anchorDate) };
 }
 
-/** FullCalendar's visible range (exclusive end) as an inclusive API date range. */
 export function inclusiveCalendarVisibleRange(
   start: Date,
   exclusiveEnd: Date,
@@ -191,7 +169,6 @@ export function inclusiveCalendarVisibleRange(
   };
 }
 
-/** A timestamp as a `datetime-local` value in Berlin time. */
 export function toDateTimeLocalInput(
   dateTime: string | null | undefined,
 ): string {
@@ -200,10 +177,6 @@ export function toDateTimeLocalInput(
 
 const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/;
 
-/**
- * Moves a naive Berlin "YYYY-MM-DDTHH:mm" value by whole days and months and
- * keeps its wall-clock time; a month step clamps to the month's last day.
- */
 export function shiftLocalDateTime(
   localDateTime: string,
   adjustment: { days?: number; months?: number },
@@ -220,10 +193,6 @@ export function shiftLocalDateTime(
   return `${date}T${match[2]}`;
 }
 
-/**
- * The same time slot moved by a calendar offset: start and end shift
- * together, so the new slot keeps the original duration.
- */
 export function shiftAppointmentSlot(
   slot: { date: string; timeStart?: string | null; timeEnd?: string | null },
   adjustment: { days?: number; months?: number },
@@ -244,7 +213,6 @@ export function shiftAppointmentSlot(
   };
 }
 
-/** "HH:mm" of a FullCalendar date (Berlin wall clock in its local fields, see `toDateInput`). */
 export function toTimeInput(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     .toISOString()
@@ -253,17 +221,11 @@ export function toTimeInput(date: Date): string {
 
 export type CalendarRangeSlot = {
   date: string;
-  /** The last day when the range ends on a later day; "" otherwise. */
   endDate: string;
   timeStart: string;
   timeEnd: string;
 };
 
-/**
- * The slot of a FullCalendar range (a selection, a dropped or resized event).
- * An all-day range ends exclusively, on the day after its last day; a timed
- * range that reaches into a later day ends there at its time.
- */
 export function calendarRangeSlot(range: {
   start: Date;
   end: Date | null | undefined;
@@ -289,11 +251,6 @@ export function calendarRangeSlot(range: {
   };
 }
 
-/**
- * Where a visit lands after its calendar event was dragged or resized. An
- * event the calendar gives no end for keeps the visit's end time and its
- * length in days.
- */
 export function rescheduledAppointmentSlot(
   source: AppointmentSpanSource,
   range: { start: Date; end: Date | null | undefined; allDay: boolean },

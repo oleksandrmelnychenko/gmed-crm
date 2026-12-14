@@ -1,4 +1,18 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+
+function readRustRouteModule(name: string): string {
+  const routesDir = new URL("../../../crates/server/src/routes/", import.meta.url);
+  const parts = [readFileSync(new URL(`${name}.rs`, routesDir), "utf8")];
+  const subDir = new URL(`${name}/`, routesDir);
+  if (existsSync(subDir)) {
+    for (const file of readdirSync(subDir)
+      .filter((entry) => entry.endsWith(".rs") && entry !== "tests.rs")
+      .sort()) {
+      parts.push(readFileSync(new URL(file, subDir), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
 import { describe, expect, it } from "vitest";
 import {
   followUpReminderStoredNote,
@@ -9,7 +23,6 @@ import {
 import { uiText } from "./i18n";
 
 describe("generated workflow task labels", () => {
-  // Exercise the actual server templates so new untranslated steps fail this check.
   const source = readFileSync(new URL("../../../crates/server/src/routes/workflow_checklists.rs", import.meta.url), "utf8");
   const templates = [...source.matchAll(/item_key: "([^"]+)",\s+item_text: "([^"]+)"/g)];
 
@@ -37,8 +50,7 @@ describe("generated workflow task labels", () => {
   });
 
   it.each(["de", "ru"] as const)("localizes the appointment's generated concierge work in %s", (lang) => {
-    // Exercise the actual server constants so new untranslated texts fail here.
-    const appointments = readFileSync(new URL("../../../crates/server/src/routes/appointments.rs", import.meta.url), "utf8");
+    const appointments = readRustRouteModule("appointments");
     const checklistBlock = appointments.match(/const CONCIERGE_CHECKLIST_ITEMS[^=]*= \[([\s\S]*?)\];/)?.[1] ?? "";
     const checklistTexts = [...checklistBlock.matchAll(/"(?:preparation|execution|followup)",\s*"([^"]+)"/g)].map((match) => match[1]);
     expect(checklistTexts).toHaveLength(4);
@@ -76,8 +88,7 @@ describe("generated workflow task labels", () => {
   });
 
   it("stores titles the order follow-up gate counts", () => {
-    // orders.rs counts reminders by these title patterns (ILIKE '1-week follow-up check-in%' …).
-    const orders = readFileSync(new URL("../../../crates/server/src/routes/orders.rs", import.meta.url), "utf8");
+    const orders = readRustRouteModule("orders");
     for (const preset of ["post_1w", "post_1m", "post_6m"]) {
       const title = followUpReminderStoredTitle(preset) ?? "";
       expect(orders).toContain(`r.title ILIKE '${title}%'`);

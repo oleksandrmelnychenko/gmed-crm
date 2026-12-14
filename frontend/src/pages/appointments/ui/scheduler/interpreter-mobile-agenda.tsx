@@ -86,10 +86,8 @@ type InterpreterMobileAgendaProps = {
   onOpenDetail: (id: string) => void;
 };
 
-/** Days with visits shown at once on the phone agenda, and per «Показать ещё». */
 const MOBILE_AGENDA_DAY_PAGE = 8;
 
-/** "1 приём", "2 приёма", "5 приёмов" in the day header (QA D-17). */
 const APPOINTMENT_COUNT_WORDS: PluralWords = {
   ru: ["приём", "приёма", "приёмов"],
   de: ["Termin", "Termine"],
@@ -169,7 +167,6 @@ function MobileAgendaCard({
   onOpen,
 }: {
   item: AppointmentListItem;
-  /** The day the card stands under: a later day of a longer visit shows its end. */
   day: string;
   onOpen: () => void;
 }) {
@@ -292,8 +289,6 @@ export function InterpreterMobileAgenda({
 }: InterpreterMobileAgendaProps) {
   const { lang } = useLang();
   const { appointmentText } = useAppointmentLabels();
-  // Days are shown in pages of 8 with «Показать ещё», never cut silently
-  // (concierge QA 2026-11-12, E F3). A new scope starts at the first page.
   const sectionsKey = sections.map((section) => section.date).join("|");
   const [paging, setPaging] = useState({ key: sectionsKey, count: MOBILE_AGENDA_DAY_PAGE });
   const visibleDayCount =

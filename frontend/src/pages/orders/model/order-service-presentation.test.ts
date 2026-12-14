@@ -26,7 +26,6 @@ describe("priceVersionDisplayName", () => {
     expect(priceVersionDisplayName({ ...price, name: "2026-04-13 · 550.00 EUR" })).toBeNull();
     expect(priceVersionDisplayName({ ...price, name: "2026-04-13 · 550 EUR" })).toBeNull();
     expect(priceVersionDisplayName({ ...price, name: "Tarif ab 2026-04-13" })).toBe("Tarif ab 13.04.2026");
-    // Another date or price is a real name: kept, dates rewritten.
     expect(priceVersionDisplayName({ ...price, name: "2026-01-01 · 500.00 EUR" })).toBe("01.01.2026 · 500.00 EUR");
     expect(priceVersionDisplayName({ ...price, name: "  " })).toBeNull();
     expect(priceVersionDisplayName({ ...price, name: null })).toBeNull();

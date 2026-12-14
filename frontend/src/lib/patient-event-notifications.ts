@@ -38,7 +38,6 @@ function pick(texts: Texts, lang: Lang): string {
   return lang === "de" ? texts.de : texts.ru;
 }
 
-/** The first fact of `params` that is set, by any of its usual names. */
 function fact(item: PatientEventNotice, ...keys: string[]): string | null {
   for (const key of keys) {
     const value = item.params?.[key];
@@ -48,7 +47,6 @@ function fact(item: PatientEventNotice, ...keys: string[]): string | null {
   return null;
 }
 
-/** "2026-11-13" → "13.11.2026"; an instant → Berlin date and time; other text as is. */
 function when(value: string | null, time?: string | null): string {
   if (!value) return "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -65,11 +63,9 @@ function hasWord(kind: string, pattern: RegExp): boolean {
 
 type Family = "appointment" | "service" | "money";
 
-/** Which of the three families a notice belongs to, or null. */
 export function patientEventFamily(item: Pick<PatientEventNotice, "kind" | "entity_type">): Family | null {
   const kind = item.kind.toLowerCase();
   const entity = (item.entity_type ?? "").toLowerCase();
-  // Requests have their own notices (`appointment_request_update`).
   if (entity === "appointment_request" || kind.includes("appointment_request")) return null;
   if (entity === "concierge_service" || /concierge_service|patient_service(?!_package)/.test(kind)) return "service";
   if (entity === "appointment" || kind.includes("appointment")) return "appointment";
@@ -81,10 +77,6 @@ export function patientEventFamily(item: Pick<PatientEventNotice, "kind" | "enti
   }
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Visits
-// ---------------------------------------------------------------------------
 
 function appointmentCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy {
   const kind = item.kind.toLowerCase();
@@ -117,10 +109,6 @@ function appointmentCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy
   return { title: pick(heading, lang), body: facts || item.body };
 }
 
-// ---------------------------------------------------------------------------
-// Concierge services
-// ---------------------------------------------------------------------------
-
 function serviceStatusLabel(status: string, tr: Translations): string {
   const label = tr[`portal_status_${status}` as keyof Translations];
   return typeof label === "string" ? label : status;
@@ -134,8 +122,6 @@ function serviceCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy {
   const current = when(fact(item, "new_starts_at", "starts_at"));
   const previous = when(fact(item, "old_starts_at", "previous_starts_at"));
   const moved = Boolean(previous && current && previous !== current);
-  // A service staff added (`patient_service_added`, concierge_services.rs)
-  // carries its first status too; it is news, not a status change (QA N1).
   const added = hasWord(kind, /creat|(^|_)add(ed)?($|_)|(^|_)new($|_)/);
 
   let heading: Texts;
@@ -159,10 +145,6 @@ function serviceCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy {
   const facts = [title, status ? serviceStatusLabel(status, tr) : null, timing].filter(Boolean).join(" · ");
   return { title: pick(heading, lang), body: facts || item.body };
 }
-
-// ---------------------------------------------------------------------------
-// Invoices and payments
-// ---------------------------------------------------------------------------
 
 function moneyCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy {
   const kind = item.kind.toLowerCase();
@@ -188,17 +170,6 @@ function moneyCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy {
   return { title: pick(heading, lang), body: facts || item.body };
 }
 
-// ---------------------------------------------------------------------------
-// Documents, recommendations, subscriptions (exact codes of the server)
-// ---------------------------------------------------------------------------
-
-/**
- * Notices with a fixed code: a released document was withdrawn
- * (`documents.rs`), a recommendation was changed or withdrawn
- * (`patient_recommendations.rs`), a subscription was assigned, paused,
- * resumed or ended (`service_packages.rs`). `fact` is the name the notice
- * carries in `params`.
- */
 const FIXED_PATIENT_NOTICES: Record<string, { title: Texts; body: Texts; fact: string }> = {
   document_release_revoked: {
     title: { ru: "Документ отозван", de: "Dokument zurückgezogen" },
@@ -255,7 +226,6 @@ const FIXED_PATIENT_NOTICES: Record<string, { title: Texts; body: Texts; fact: s
   },
 };
 
-/** The codes above, for the report and the tests. */
 export const FIXED_PATIENT_NOTICE_KINDS = Object.keys(FIXED_PATIENT_NOTICES);
 
 function fixedNoticeCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy | null {
@@ -266,10 +236,6 @@ function fixedNoticeCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy
   return { title: pick(notice.title, lang), body: name ? `${name}. ${body}` : body };
 }
 
-/**
- * The portal wording of a visit, service or money notice, or null for a code
- * outside these families (the caller shows the stored text then).
- */
 export function patientEventNotificationCopy(item: PatientEventNotice, lang: Lang): PatientEventCopy | null {
   const fixed = fixedNoticeCopy(item, lang);
   if (fixed) return fixed;
@@ -285,10 +251,6 @@ export function patientEventNotificationCopy(item: PatientEventNotice, lang: Lan
   }
 }
 
-/**
- * Where a patient's notice of a new entity type leads: the page of its
- * family. Known entity types have their own links (`notificationHrefForRole`).
- */
 export function patientEventHref(item: Pick<PatientEventNotice, "kind" | "entity_type">): string | null {
   switch (patientEventFamily(item)) {
     case "appointment":

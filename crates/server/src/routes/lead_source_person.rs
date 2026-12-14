@@ -1,35 +1,3 @@
-//! «Нова заявка для цієї особи» (owner decision 2026-10-25): a parent,
-//! guardian or other relation recorded on a patient (`patient_relations`) or
-//! on an open request (`leads.trusted_contacts[]`) becomes a lead of their
-//! own with the identity data GMED already holds pre-filled.
-//!
-//! `POST /leads` takes `source_person` (`{patient_id, relation_id}` or
-//! `{lead_id, contact_id}`). The server
-//!
-//! - needs, besides `leads.create`, read access to the source patient
-//!   ([`super::patients::has_patient_access`]) or edit access to the source
-//!   lead (the same capability as the request itself);
-//! - refuses with 409 `existing_parent_patient_use_repeat_intake` when the
-//!   relation / contact already points to an own patient record;
-//! - merges the person first-non-empty: the relation row (or the trusted
-//!   contact) first, then the `lead_representatives` row of the child's
-//!   request ([`crate::services::lead_guardian_identity::load_contact`]),
-//!   where the identity document and the birth place live;
-//! - fills ONLY the empty fields of the new lead (the request body wins) and
-//!   the identity block of `lead_gwg_declarations` (COALESCE upsert, as the
-//!   repeat intake does), audits `lead_prefilled_from_relation` with the
-//!   field names — never the values — and the source ids;
-//! - remembers the source on the lead (`source_relation_id`,
-//!   `source_contact_lead_id` + `source_contact_id`), so the conversion points
-//!   the relation / the contact at the new patient record
-//!   ([`super::lead_portal_account::link_source_person_in_tx`]).
-//!
-//! Data reuse only. Never copied: PEP / sanctions answers, scans, the relation
-//! type, custody, consents, signatures, guardian grants, the child's payer
-//! declaration, payment route or funds, risk decisions, medical data,
-//! `legal_sex`. The child's own PEP / sanctions answers about this person are
-//! returned as read-only `hints` for staff; the cabinet asks again.
-
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -42,12 +10,9 @@ use crate::auth::middleware::AuthUser;
 use crate::services::lead_guardian_identity::{self, CanonicalGuardianIdentity};
 use crate::state::AppState;
 
-/// The 409 code shared with the guardian-login case of `create_lead`.
 pub(crate) const EXISTING_PATIENT_CODE: &str = "existing_parent_patient_use_repeat_intake";
-/// The audit action of the pre-fill (field names only).
 pub(crate) const AUDIT_ACTION: &str = "lead_prefilled_from_relation";
 
-/// `source_person` of `POST /leads`.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub(crate) struct SourcePersonRequest {
     #[serde(default)]
@@ -60,17 +25,13 @@ pub(crate) struct SourcePersonRequest {
     pub contact_id: Option<Uuid>,
 }
 
-/// Where the person is recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourcePerson {
-    /// A `patient_relations` row of `patient_id`.
     PatientRelation { patient_id: Uuid, relation_id: Uuid },
-    /// A `trusted_contacts[]` entry of `lead_id`.
     LeadContact { lead_id: Uuid, contact_id: Uuid },
 }
 
 impl SourcePersonRequest {
-    /// One of the two id pairs, complete.
     pub(crate) fn resolve(self) -> Result<SourcePerson, &'static str> {
         match (
             self.patient_id,
@@ -94,7 +55,6 @@ impl SourcePersonRequest {
 }
 
 impl SourcePerson {
-    /// The ids for the audit row and the response.
     pub(crate) fn ids(&self) -> Value {
         match self {
             SourcePerson::PatientRelation {
@@ -109,13 +69,10 @@ impl SourcePerson {
     }
 }
 
-/// The child's own answers about this person, shown to staff, never written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Hints {
     pub pep_self: Option<bool>,
     pub sanctions_links: Option<bool>,
-    /// The person's identity scan on the child's request; staff may look at
-    /// it, the new request gets its own upload.
     pub identity_document_id: Option<Uuid>,
 }
 
@@ -137,7 +94,6 @@ impl Hints {
     }
 }
 
-/// The person as GMED knows them, merged first-non-empty.
 #[derive(Clone, Debug)]
 pub(crate) struct SourcePersonData {
     pub source: SourcePerson,
@@ -150,9 +106,7 @@ pub(crate) struct SourcePersonData {
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
-    /// ISO 3166-1 alpha-2.
     pub country: Option<String>,
-    /// ISO codes, each once.
     pub citizenships: Vec<String>,
     pub birth_place: Option<String>,
     pub birth_country: Option<String>,
@@ -162,13 +116,8 @@ pub(crate) struct SourcePersonData {
     pub id_issuing_country: Option<String>,
     pub id_issued_on: Option<NaiveDate>,
     pub id_valid_until: Option<NaiveDate>,
-    /// Lower-cased e-mails of the source record itself — the child's lead or
-    /// patient e-mail and their own portal login: never copied to the person.
     pub record_emails: Vec<String>,
-    /// The source record as owner of an e-mail or phone: a lead ...
     pub record_lead_ids: Vec<Uuid>,
-    /// ... or a patient. The identity check lets these owners through: the
-    /// person's contact data on the child's record are the person's own.
     pub record_patient_ids: Vec<Uuid>,
     pub hints: Hints,
 }
@@ -203,27 +152,21 @@ impl SourcePersonData {
         }
     }
 
-    /// Whether `email` is the source record's own address (lower-cased
-    /// comparison): such an address is skipped.
     pub(crate) fn is_record_email(&self, email: &str) -> bool {
         let email = email.trim().to_lowercase();
         self.record_emails.contains(&email)
     }
 
-    /// The e-mail to offer for the new lead: the person's own, well formed,
-    /// and not the child's own address.
     fn offered_email(&self) -> Option<String> {
         let email = super::lead_portal_account::normalize_portal_email(self.email.as_deref())?;
         (!self.is_record_email(&email)).then_some(email)
     }
 
-    /// Whether the identity check may ignore a conflict with this owner.
     pub(crate) fn owns(&self, owner_lead: Option<Uuid>, owner_patient: Option<Uuid>) -> bool {
         owner_lead.is_some_and(|id| self.record_lead_ids.contains(&id))
             || owner_patient.is_some_and(|id| self.record_patient_ids.contains(&id))
     }
 
-    /// Whether anything for `lead_gwg_declarations` is known.
     fn has_declaration_data(&self) -> bool {
         self.birth_place.is_some()
             || self.birth_country.is_some()
@@ -245,7 +188,6 @@ impl SourcePersonData {
     }
 }
 
-/// The body fields of `POST /leads` the source may complete.
 pub(crate) struct BodyFields<'a> {
     pub first_name: &'a mut String,
     pub last_name: &'a mut String,
@@ -286,9 +228,6 @@ fn iso_codes(values: &[String]) -> Vec<String> {
     codes
 }
 
-/// An address written on one line, as the repeat intake and the cabinet
-/// write it ("Musterstr. 1, 10115 Berlin, DE"): the parts it clearly has.
-/// Anything else stays the street line — staff edit everything in the wizard.
 pub(crate) fn split_address_text(
     text: &str,
 ) -> (
@@ -342,9 +281,6 @@ pub(crate) fn split_address_text(
     }
 }
 
-/// Fills the empty body fields from the source; returns the names of the
-/// fields filled (the body wins where it says anything). A malformed e-mail
-/// or phone on the source is not offered; the child's own e-mail never is.
 pub(crate) fn fill_body(data: &SourcePersonData, body: BodyFields<'_>) -> Vec<&'static str> {
     let mut filled = Vec::new();
     if body.first_name.trim().is_empty()
@@ -431,9 +367,6 @@ fn failed(error: sqlx::Error, what: &str) -> axum::response::Response {
     )
 }
 
-/// 409: the person already has a patient record of their own — open it or
-/// start a repeat intake there. The id is given to an actor who may see the
-/// record, as the guardian-login case does.
 async fn existing_patient_response(
     state: &AppState,
     auth: &AuthUser,
@@ -457,7 +390,6 @@ async fn existing_patient_response(
         .into_response()
 }
 
-/// Loads and merges the person; checks access and the own-record rule.
 pub(crate) async fn load(
     state: &AppState,
     auth: &AuthUser,
@@ -549,7 +481,6 @@ async fn load_patient_relation(
         None => None,
     };
 
-    // The relation first, the child's request second.
     let (contact, extras) = identity
         .as_ref()
         .map(|identity| (identity.contact.clone(), identity.extras.clone()))
@@ -607,8 +538,6 @@ async fn load_lead_contact(
     lead_id: Uuid,
     contact_id: Uuid,
 ) -> Result<SourcePersonData, axum::response::Response> {
-    // Editing the source lead takes the capability the request itself needs
-    // (`leads.create` = `LeadsEdit`), checked by `create_lead` already.
     let Some(lead) = sqlx::query(
         r#"SELECT l.email, l.converted_patient_id, l.prospect_patient_id, l.repeat_patient_id,
                   l.trusted_contacts, u.email AS login_email
@@ -734,7 +663,6 @@ async fn load_lead_contact(
     Ok(data)
 }
 
-/// The identity block of the child's `lead_representatives` row.
 fn take_declaration(data: &mut SourcePersonData, extras: &Value) {
     data.birth_place = text(extras, "birth_place");
     data.birth_country = text(extras, "birth_country")
@@ -751,10 +679,6 @@ fn take_declaration(data: &mut SourcePersonData, extras: &Value) {
     data.id_valid_until = date(extras, "id_valid_until");
 }
 
-/// The child's request that knows the relation `relation_id` of `patient_id`
-/// as a trusted contact (by the relation's `source_contact_id` or its own id):
-/// `(lead_id, contact_id)`, the newest one with a `lead_representatives` row
-/// first — the identity document and the birth place live there.
 async fn childs_request_contact(
     pool: &sqlx::PgPool,
     patient_id: Uuid,
@@ -792,11 +716,6 @@ async fn childs_request_contact(
     }))
 }
 
-/// `source_pep_hint` of `GET /leads/{id}`: the child's own PEP answer about
-/// the person a lead was pre-filled from — the same value as
-/// `prefilled_from_source.hints.pep_self` at creation, read again from the
-/// source (`source_contact_lead_id` + `source_contact_id`, else
-/// `source_relation_id`). `None` without a source or an answer.
 pub(crate) async fn source_pep_hint(
     pool: &sqlx::PgPool,
     source_relation_id: Option<Uuid>,
@@ -831,13 +750,10 @@ pub(crate) async fn source_pep_hint(
     }
 }
 
-/// `"yes"` / `"no"` / `null`, as the creation's `hints` answer.
 pub(crate) fn hint_json(value: Option<bool>) -> Value {
     Hints::answer(value)
 }
 
-/// The child's own answers about this person and the person's identity scan
-/// on the child's request.
 async fn hints(pool: &sqlx::PgPool, lead_id: Uuid, contact_id: Uuid) -> Result<Hints, sqlx::Error> {
     let row = sqlx::query(
         r#"SELECT r.country_questions ->> 'pep_self' AS pep_self,
@@ -872,8 +788,6 @@ async fn hints(pool: &sqlx::PgPool, lead_id: Uuid, contact_id: Uuid) -> Result<H
     })
 }
 
-/// The child's own e-mails and requests: the patient's address, the
-/// addresses of their requests and their own logins.
 async fn record_of_patient(
     pool: &sqlx::PgPool,
     data: &mut SourcePersonData,
@@ -910,10 +824,6 @@ async fn record_of_patient(
     Ok(())
 }
 
-/// Writes what the body could not carry — the address, the identity block
-/// of the GwG sheet — only where the new lead is still empty, remembers the
-/// source on the lead and audits the field names. Returns every field filled
-/// (`filled_in_body` plus these), for the response.
 pub(crate) async fn apply_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
@@ -1032,8 +942,6 @@ pub(crate) async fn apply_in_tx(
             }
         }
     }
-    // Field names and source ids only: the values are personal data of the
-    // person and stay on the lead.
     audit::write_in_transaction(
         tx,
         &audit::domain_event(
@@ -1048,7 +956,6 @@ pub(crate) async fn apply_in_tx(
     Ok(fields)
 }
 
-/// `prefilled_from_source` of the `POST /leads` response.
 pub(crate) fn response_fragment(data: &SourcePersonData, fields: &[&str]) -> Value {
     json!({
         "fields": fields,

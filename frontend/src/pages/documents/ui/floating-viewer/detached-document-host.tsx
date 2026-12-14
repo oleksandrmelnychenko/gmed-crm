@@ -22,7 +22,6 @@ function previewKind(contentType: string): "image" | "pdf" | "other" {
   return "other";
 }
 
-/** Arrow keys page the window only when nothing else on the page wants them. */
 function arrowKeyIsFree(event: KeyboardEvent) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
   const active = typeof document === "undefined" ? null : document.activeElement;
@@ -33,11 +32,6 @@ function arrowKeyIsFree(event: KeyboardEvent) {
   return !active || active === document.body;
 }
 
-/**
- * The movable document window of the staff app (owner 2026-11-30), mounted
- * once in the shell: any document preview can be detached into it and it
- * stays open across pages and dialogs until closed.
- */
 export function DetachedDocumentHost() {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -72,7 +66,6 @@ export function DetachedDocumentHost() {
     return () => { active = false; };
   }, [documentId]);
 
-  // The shell clears the store on logout; the file URL goes with the host.
   useEffect(() => () => {
     if (urlRef.current) revokeDocumentPreviewObjectUrl(urlRef.current);
     urlRef.current = null;
@@ -87,7 +80,9 @@ export function DetachedDocumentHost() {
     openDetachedDocument({ documentId: next.id, title: next.title, list });
   };
   const goToRef = useRef(goTo);
-  goToRef.current = goTo;
+  useEffect(() => {
+    goToRef.current = goTo;
+  });
   const pageable = Boolean(page);
   useEffect(() => {
     if (!pageable) return;

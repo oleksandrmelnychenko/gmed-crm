@@ -29,7 +29,6 @@ const textareaClassName = cn(
 type EnhancedDueDiligenceBindingFieldsProps = {
   bindings: DocumentBindingForm;
   lang: "de" | "ru";
-  /** The patient the form is generated for; the proofs of asset origin are filed under it. */
   patientId?: string | null;
   onChange: (key: string, value: string) => void;
 };
@@ -138,9 +137,6 @@ export function EnhancedDueDiligenceBindingFields({
                 const tier = event.target.value;
                 const required = enhancedDueDiligenceTierRequiresCheck(tier);
                 onChange("riskTier", tier);
-                // The finding follows the tier: "Interne Risikoanalyse" only
-                // when the rule requires the check, otherwise the individual
-                // review of the case (QA 2026-10-11, as the server prints it).
                 onChange("internalRiskAnalysis", String(required));
                 onChange("individualReview", String(Boolean(tier) && !required));
               }}

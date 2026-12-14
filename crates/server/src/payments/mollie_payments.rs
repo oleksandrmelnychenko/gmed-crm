@@ -1,12 +1,3 @@
-//! Mollie payments of invoices: start (portal button or pay link), the
-//! webhook, the status the return page reads, and periodic reconciliation.
-//!
-//! The amount is always the server's amount to pay
-//! ([`invoice_amount_to_pay`]), never the client's. Mollie's webhook carries
-//! only the payment id; GMED reads the payment back from Mollie with its own
-//! key and books a paid one once
-//! ([`crate::routes::invoices::online_payment::book_mollie_payment`]).
-
 use axum::{
     Extension, Form, Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -34,11 +25,8 @@ use crate::routes::invoices::online_payment::{
 };
 use crate::state::AppState;
 
-/// Fallback window to reuse a verified-open checkout when Mollie omits `expiresAt`.
 const REUSE_FALLBACK_MINUTES: i64 = 15;
-/// Do not hand out a checkout URL that expires within this safety margin.
 const REUSE_EXPIRY_MARGIN_SECS: i64 = 120;
-/// Look back this far when checking for unsettled payments (covers SEPA bank transfers).
 const ACTIVE_PAYMENT_LOOKBACK_DAYS: i32 = 14;
 
 pub fn router() -> Router<AppState> {
@@ -59,11 +47,8 @@ pub fn public_router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(8 * 1024))
 }
 
-/// Where Mollie sends the payer back.
 pub enum ReturnTo<'a> {
-    /// The invoice in «Мои счета».
     Portal,
-    /// The pay link page of this token.
     PayLink(&'a str),
 }
 
@@ -74,11 +59,8 @@ pub struct StartedPayment {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncTrigger {
-    /// Mollie webhook callback (`POST /public/mollie/webhook`).
     Webhook,
-    /// Interactive return/status poll (portal or pay link).
     StatusPoll,
-    /// Periodic background reconciler for missed webhooks.
     Reconciler,
 }
 
@@ -110,7 +92,6 @@ fn not_connected() -> Response {
     )
 }
 
-/// Mollie cannot call a local stack; there the return page reads the status.
 fn reachable_from_mollie(console_url: &str) -> bool {
     let host = console_url
         .trim_start_matches("https://")
@@ -135,8 +116,6 @@ fn checkout_still_usable(created_at: DateTime<Utc>, expires_at: Option<DateTime<
     }
 }
 
-/// Creates (or reuses after verifying with Mollie) the Mollie payment of the
-/// invoice's amount to pay.
 pub async fn start_invoice_payment(
     state: &AppState,
     invoice_id: Uuid,
@@ -166,9 +145,6 @@ pub async fn start_invoice_payment(
         expires_at: Option<DateTime<Utc>>,
     }
 
-    // Sync all unsettled payments for this invoice across all channels
-    // first so we never reuse a canceled/expired checkout or start a duplicate
-    // payment while one is already pending/authorized/unbooked paid at Mollie.
     let mut reusable: Option<ReusableCheckout> = None;
     let active_rows = sqlx::query(
         r#"SELECT id, mollie_id, amount_gross, currency, mode, source,
@@ -429,20 +405,13 @@ pub async fn start_invoice_payment(
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SyncOutcome {
-    /// No payment of GMED has this id.
     Unknown,
-    /// The status Mollie reports now (`paid`, `open`, `canceled`, …), plus any
-    /// booking problem preventing automatic settlement on the invoice.
     Status {
         status: String,
         booking_problem: Option<String>,
     },
 }
 
-/// Inserts a billing/CEO notification for a Mollie payment that needs manual
-/// review (unbooked payment, chargeback, external refund, manual capture)
-/// inside the caller's transaction and returns `(notification_id, user_id)`
-/// pairs for post-commit realtime delivery.
 async fn insert_staff_mollie_notifications_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
@@ -513,8 +482,6 @@ async fn publish_staff_mollie_alerts(
     .await;
 }
 
-/// Notes why a payment is not on its invoice, auditing and notifying billing/CEO
-/// once per distinct reason inside one transaction. Best effort.
 pub async fn mark_booking_problem(
     state: &AppState,
     row_id: Uuid,
@@ -601,8 +568,6 @@ pub async fn mark_booking_problem(
     }
 }
 
-/// Persists post-booking Mollie refund/chargeback deltas under a row lock and
-/// notifies billing/CEO when money was clawed back or refunded in Mollie.
 async fn sync_post_booking_changes(
     state: &AppState,
     row_id: Uuid,
@@ -752,8 +717,6 @@ async fn sync_post_booking_changes(
     Ok(())
 }
 
-/// Alerts staff when a freshly booked payment already carries an external
-/// refund or chargeback (e.g. synced after a delayed webhook).
 async fn alert_initial_post_booking_anomalies(
     state: &AppState,
     invoice_id: Uuid,
@@ -835,8 +798,6 @@ async fn alert_initial_post_booking_anomalies(
     }
 }
 
-/// Reads the payment back from Mollie, stores its status and books it when
-/// paid (defaulting to [`SyncTrigger::StatusPoll`]).
 pub async fn sync_mollie_payment(
     state: &AppState,
     mollie_id: &str,
@@ -844,8 +805,6 @@ pub async fn sync_mollie_payment(
     sync_mollie_payment_with(state, mollie_id, SyncTrigger::StatusPoll).await
 }
 
-/// Reads the payment back from Mollie, handling booking, manual-capture
-/// `authorized` payments, and post-booking chargeback/refund webhooks.
 pub async fn sync_mollie_payment_with(
     state: &AppState,
     mollie_id: &str,
@@ -875,8 +834,6 @@ pub async fn sync_mollie_payment_with(
         .get::<Option<Uuid>, _>("payment_transaction_id")
         .is_some()
     {
-        // On a webhook for an already-booked payment, re-read Mollie so
-        // chargebacks and dashboard refunds are audited and flagged to billing.
         if trigger == SyncTrigger::Webhook {
             match mollie_connection::current(state).await {
                 Ok(Some(connected)) if connected.mode == row_mode => {
@@ -924,8 +881,6 @@ pub async fn sync_mollie_payment_with(
         });
     }
 
-    // Permanent booking problem decided earlier: billing already has it in the
-    // audit and notifications; asking Mollie again changes nothing.
     let existing_problem: Option<String> = row.get("booking_problem");
     if let Some(problem) = existing_problem.as_deref()
         && !matches!(problem, "unverified" | "authorized_capture_required")
@@ -936,7 +891,6 @@ pub async fn sync_mollie_payment_with(
         });
     }
 
-    // Only the key the payment was made with can read it.
     let connected = match mollie_connection::current(state).await {
         Ok(Some(connected)) if connected.mode == row_mode => connected,
         _ => {
@@ -950,7 +904,6 @@ pub async fn sync_mollie_payment_with(
     let mut payment = match connected.client.get_payment(mollie_id).await {
         Ok(payment) => payment,
         Err(MollieError::Rejected { status: 404, .. }) => {
-            // Another Mollie profile's key: this one does not know the payment.
             if trigger != SyncTrigger::StatusPoll {
                 mark_booking_problem(state, row_id, invoice_id, mollie_id, "unverified", None)
                     .await;
@@ -960,11 +913,6 @@ pub async fn sync_mollie_payment_with(
         Err(error) => return Err(mollie_error(error)),
     };
 
-    // Methods using manual capture (e.g. Klarna or manual-capture cards) stop
-    // at `authorized` until captured. Claim capture_requested_at atomically so
-    // an accepted auto-capture fires at most once per authorized payment; if
-    // Mollie still leaves it `authorized`, flag billing so it never silently
-    // expires.
     let should_attempt_capture = payment.status == "authorized"
         && payment.capture_mode.as_deref() != Some("automatic")
         && !(trigger == SyncTrigger::StatusPoll
@@ -1115,7 +1063,6 @@ pub async fn sync_mollie_payment_with(
                 booking_problem: Some("amount_mismatch".to_string()),
             });
         }
-        // A test checkout moves no money: never a receipt on PROD.
         if payment.mode != "live" && mollie_connection::is_production(state) {
             mark_booking_problem(
                 state,
@@ -1131,9 +1078,6 @@ pub async fn sync_mollie_payment_with(
                 booking_problem: Some("test_on_production".to_string()),
             });
         }
-        // Book and transition `status = 'paid'` atomically inside one DB
-        // transaction so a transient DB error never leaves a `paid` row with
-        // `payment_transaction_id IS NULL`.
         match book_mollie_payment(
             state,
             &OnlineReceipt {
@@ -1177,8 +1121,6 @@ pub async fn sync_mollie_payment_with(
         }
     }
 
-    // Non-paid statuses (`open`, `pending`, `canceled`, `expired`, `failed`):
-    // clear any transient `unverified` marker now that Mollie answered cleanly.
     let updated = sqlx::query(
         r#"UPDATE mollie_payments
            SET status = $2,
@@ -1215,8 +1157,6 @@ pub async fn sync_mollie_payment_with(
     })
 }
 
-/// Reconciles unsettled Mollie payments whose webhooks may have been missed or
-/// delayed (e.g. server downtime > 26h or slow SEPA bank transfers).
 pub async fn reconcile_pending_payments(state: &AppState, min_age_seconds: i32) -> usize {
     let Ok(Some(connected)) = mollie_connection::current(state).await else {
         return 0;
@@ -1265,7 +1205,6 @@ pub async fn reconcile_pending_payments(state: &AppState, min_age_seconds: i32) 
     synced
 }
 
-/// Spawns the periodic Mollie reconciler (every 5 minutes, first pass 60s after boot).
 pub fn spawn_reconciler(state: AppState) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -1280,7 +1219,6 @@ pub fn spawn_reconciler(state: AppState) {
     });
 }
 
-/// `POST /me/invoices/{invoice_id}/mollie-payment`: the patient's pay button.
 async fn start_from_portal(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1301,9 +1239,6 @@ async fn start_from_portal(
     })))
 }
 
-/// `GET /me/invoices/{invoice_id}/mollie-payment/{payment_id}`: the status
-/// after the return from Mollie (books a paid payment the webhook could not
-/// deliver, e.g. on a local stack).
 async fn portal_payment_status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1340,9 +1275,6 @@ struct WebhookBody {
     id: String,
 }
 
-/// `POST /public/mollie/webhook`: Mollie says a payment changed. 200 for an
-/// unknown id (Mollie's rule, and no answer tells a guesser anything); an
-/// error makes Mollie retry later.
 async fn webhook(State(state): State<AppState>, Form(body): Form<WebhookBody>) -> Response {
     match sync_mollie_payment_with(&state, body.id.trim(), SyncTrigger::Webhook).await {
         Ok(_) => StatusCode::OK.into_response(),

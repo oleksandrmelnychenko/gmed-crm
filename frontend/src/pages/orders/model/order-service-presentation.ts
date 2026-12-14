@@ -32,12 +32,6 @@ export function germanDateLabel(value: string | null | undefined) {
   return `${match[3]}.${match[2]}.${match[1]}`;
 }
 
-/**
- * The name of a catalogue price version as shown beside its price and period:
- * `null` for the automatic name "YYYY-MM-DD · 550.00 EUR" (the migration's
- * default, which only repeats the start date and the price), otherwise the
- * name with ISO dates written DD.MM.YYYY (owner rule: DD.MM.YYYY everywhere).
- */
 export function priceVersionDisplayName(
   price: { name?: string | null; valid_from?: string | null; unit_price?: unknown; currency?: string | null },
 ): string | null {
@@ -67,7 +61,6 @@ export function resolveServiceDescriptionTemplate(
   context: {
     dateFrom: string;
     dateTo: string;
-    /** `null`: not known to the reader (no medical access), the placeholders stay. */
     specialties: string[] | null;
   },
 ) {
@@ -99,11 +92,6 @@ export function resolveServiceDescriptionItems(
   return items.map((item) => ({ ...item, text: resolveServiceDescriptionTemplate(item.text, context) }));
 }
 
-/**
- * The catalogue text of an order's service with the order's programme period
- * and specialties, as the lead wizard and the documents print it: the line
- * keeps the catalogue text with its placeholders (release QA 2026-11-30).
- */
 export function orderServiceDescriptionText(
   text: string | null | undefined,
   order: { date_from?: string | null; date_to?: string | null; specialty_names?: string[] | null },
@@ -126,8 +114,6 @@ type ServiceBillingUnitKind =
   | "package"
   | "other";
 
-// Catalog unit labels are free text: English keys from the seed catalog
-// ("ride", "item"), German or Russian labels typed by staff.
 const SERVICE_BILLING_UNIT_PATTERNS: ReadonlyArray<[Exclude<ServiceBillingUnitKind, "other">, RegExp]> = [
   ["hour", /^(std\.?|stunde(?:n)?|hour(?:s)?|ч\.?|час(?:а|ов)?)$/u],
   ["day", /^(tag(?:e)?\.?|day(?:s)?|день|дня|дней)$/u],
@@ -143,7 +129,6 @@ function serviceBillingUnitKind(unitLabel: string | null | undefined): ServiceBi
   return SERVICE_BILLING_UNIT_PATTERNS.find(([, pattern]) => pattern.test(normalized))?.[0] ?? "other";
 }
 
-/** Localized billing unit of a catalog service; unknown custom labels stay as typed. */
 export function serviceBillingUnitLabel(
   unitLabel: string | null | undefined,
   tx: Tx,
@@ -178,14 +163,12 @@ const SERVICE_BILLING_UNIT_WORDS: Record<Exclude<ServiceBillingUnitKind, "other"
   package: { ru: ["пакет", "пакета", "пакетов"], de: ["Paket", "Pakete"] },
 };
 
-/** The unit in the form its count takes: «2 дня», «5 дней», «2 Tage» (QA T3-21: «2 день»). */
 export function serviceBillingUnitCountLabel(unitLabel: string | null | undefined, count: number, lang: Lang) {
   const kind = serviceBillingUnitKind(unitLabel);
   if (kind === "other") return unitLabel?.trim() || pluralWord(lang, count, SERVICE_BILLING_UNIT_WORDS.unit);
   return pluralWord(lang, count, SERVICE_BILLING_UNIT_WORDS[kind]);
 }
 
-/** The unit on its own badge, in sentence case («Единица», QA round 14); inline («/ единица») stays lowercase. */
 export function serviceBillingUnitBadgeLabel(
   unitLabel: string | null | undefined,
   tx: Tx,

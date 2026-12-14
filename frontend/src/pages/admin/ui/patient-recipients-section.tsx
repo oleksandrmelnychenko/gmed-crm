@@ -13,15 +13,9 @@ function day(value: string | null) {
   return value ? formatAppDate(value) || value : "";
 }
 
-/**
- * Art. 19 DSGVO: who received the patient's data. The officer uses this list
- * to pass on a rectification, erasure or restriction and records that step on
- * the request.
- */
 export function PatientRecipientsSection({ patientId }: { patientId: string }) {
   const { t, lang } = useLang();
   const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
-  // `detail` is a share channel, a staff role or a signature status key.
   const detailLabel = useCallback(
     (recipient: PatientRecipient) => {
       const detail = recipient.detail ?? "";

@@ -1,25 +1,3 @@
-//! An existing patient changes the consent form options and the trusted
-//! persons (owner request 2026-11-16): «Изменить согласия» in the patient
-//! card (CEO, Patient Manager with the patient; the same who make the
-//! patient's documents) with how the client told GMED, and the same in the
-//! portal for the patient (or the parent with access) without that choice.
-//!
-//! Every change is a new row of `consent_form_choices` owned by the patient
-//! ([`patient::SOURCE_STAFF`] / [`patient::SOURCE_PORTAL`]); the lead the
-//! patient came from stays frozen. A removal applies at once, an addition
-//! once the new version of the consent form is signed
-//! ([`patient::effective_consent`]). The consent form of the patient
-//! (`privacy_consents`, or the minor's form) then needs a new version: the
-//! answer names it (`documents[].needs_new_version`) and staff make it with
-//! the replace path of the documents (`POST /documents/generate` with
-//! `replace_document_id`), then send it for signature or pass it to the
-//! client. A change the patient makes in the portal renews the form on the
-//! server at once (owner 2026-11-16, [`renew_consent_forms`]: the same
-//! replace path, no actor in the trail) and releases it to the portal with a
-//! confirmation asked; the manager is told to send it for signature (the
-//! portal itself signs nothing). Trusted persons are never sanctions-screened (owner decision
-//! 2026-10-12); names stay out of the audit trail.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, Query, State},
@@ -40,8 +18,6 @@ use crate::routes::lead_portal_intake::{coded, staff_consent_record};
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// The languages a consent choice is read and given in; no Ukrainian any more
-/// (owner 2026-12-09, QA T9-15).
 const LANGUAGES: [&str; 3] = ["de", "ru", "en"];
 
 pub fn router() -> Router<AppState> {
@@ -81,14 +57,6 @@ fn not_found() -> Response {
         .into_response()
 }
 
-/// Who may read (`write = false`) or change the consent choices of a
-/// patient: CEO; Patient Manager with an active assignment; CEO Assistant
-/// reads. Everyone else — interpreters, Sales, Billing, Concierge, IT Admin —
-/// is refused, as for the patient's consent documents. Explicit
-/// `staff_user_access_rules` DENY / ALLOW rules on the patient are enforced
-/// here (`patients::has_patient_access` + explicit `Patient::Edit`), while
-/// DSGVO Art. 18 processing restrictions are checked in `save_change` so
-/// Art. 7(3) withdrawals stay possible on restricted patients.
 async fn require_staff_access(
     state: &AppState,
     auth: &AuthUser,
@@ -162,8 +130,6 @@ fn language_of(value: Option<&str>) -> String {
     }
 }
 
-/// The patient's birth date and whether the record exists (anonymised and
-/// deleted records do not count).
 async fn patient_birth_date<'e, E>(
     executor: E,
     patient_id: Uuid,
@@ -183,8 +149,6 @@ where
         .await
 }
 
-/// The patient's current consent forms (the newest version of each), with
-/// whether they print the newest choice.
 async fn consent_documents(
     state: &AppState,
     patient_id: Uuid,
@@ -227,9 +191,6 @@ async fn consent_documents(
         .collect())
 }
 
-/// The patient's current consent forms released to this portal login: the
-/// portal links them (the documents page signs nothing; GMED sends the
-/// invitation, the patient confirms the receipt there).
 async fn portal_consent_documents(
     state: &AppState,
     patient_id: Uuid,
@@ -274,8 +235,6 @@ async fn portal_consent_documents(
         .collect())
 }
 
-/// The screen's view of the patient's consent choices. The portal (`staff =
-/// false`) gets no staff names and notes.
 async fn state_json(
     state: &AppState,
     patient_id: Uuid,
@@ -375,9 +334,6 @@ async fn get_staff_state(
     }
 }
 
-/// The portal login's patient and how it acts: `guardian` for a parent's
-/// access to a child (`patient_assignments.source = 'lead_guardian'`),
-/// otherwise `self`.
 async fn portal_patient(state: &AppState, auth: &AuthUser) -> Result<(Uuid, String), Response> {
     if auth.role != Role::Patient {
         return Err(forbidden());
@@ -425,9 +381,7 @@ async fn get_portal_state(
     .await
     {
         Ok(mut body) => {
-            // A minor's own login reads; a parent or the guardian chooses.
             body["can_edit"] = json!(!(minor && access_kind == "self"));
-            // The portal lists only the consent forms released to this login.
             match portal_consent_documents(&state, patient_id, auth.user_id).await {
                 Ok(documents) => body["documents"] = json!(documents),
                 Err(error) => return failed(error, "load released consent forms"),
@@ -441,19 +395,13 @@ async fn get_portal_state(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChangeRequest {
-    /// The options; `named_recipients` follows the persons.
     choices: ConsentChoices,
-    /// The whole list of trusted persons, at most five.
     #[serde(default)]
     recipients: Vec<ConsentRecipient>,
-    /// The explicit consent to the named persons and scopes; needed when a
-    /// person or a scope is added.
     #[serde(default)]
     consent_given: bool,
-    /// [`consent_choices::TEXT_VERSION`] of the texts shown.
     version: String,
     language: String,
-    /// Staff: how the client told GMED (phone, in person, e-mail, letter).
     #[serde(default)]
     recorded_how: Option<String>,
     #[serde(default)]
@@ -566,9 +514,6 @@ async fn save_change(
         );
     }
     let mut choices = body.choices;
-    // Withdrawing the consents the service runs on is a withdrawal of the
-    // whole consent: the privacy request «Отзыв согласия на передачу третьим
-    // лицам» (`third_party_revoke`), not a change here.
     if !choices.has_core() {
         return refusal(
             consent_choices::CORE_REQUIRED,
@@ -625,9 +570,6 @@ async fn save_change(
     if loaded.requested.is_some() && choices == before_choices && recipients == before_recipients {
         return refusal("nothing_changed", "Nothing was changed", json!({}));
     }
-    // A person named or edited now needs the phone number they call from,
-    // the date of birth (not an institution) and a scope (owner 2026-10-26);
-    // an unchanged person saved before keeps a legacy contact.
     let today = crate::app_time::today();
     for (index, person) in recipients.iter().enumerate() {
         if before_recipients.contains(person) {
@@ -658,9 +600,6 @@ async fn save_change(
     }
     let withdraws_only = loaded.requested.is_some()
         && patient::only_withdraws(&choices, &recipients, &before_choices, &before_recipients);
-    // Art. 18 / Art. 17 DSGVO: adding new consents or trusted recipients is
-    // blocked while the patient record is processing-restricted or anonymised;
-    // pure withdrawals under Art. 7(3) DSGVO remain allowed.
     if !withdraws_only
         && let Err(response) =
             crate::routes::patients::ensure_patient_processing_not_restricted(state, patient_id)
@@ -668,8 +607,6 @@ async fn save_change(
     {
         return response;
     }
-    // Adding a person or a scope needs the explicit consent to the named
-    // persons; a removal keeps the earlier decision for the rest.
     if choices.named_recipients && !withdraws_only && !body.consent_given {
         return refusal(
             consent_choices::DISCLOSURE_REQUIRED,
@@ -779,7 +716,6 @@ async fn save_change(
             Some(auth.user_id),
             "patient",
             Some(patient_id),
-            // Names stay out of the audit trail (erasure); the row keeps them.
             json!({
                 "consent_form_choice_id": choice_id,
                 "source": actor.source(),
@@ -825,9 +761,6 @@ async fn save_change(
             .await;
         });
     }
-    // The patient's own change (owner 2026-11-16): the consent form gets its
-    // new version at once, made by the server and released to the portal;
-    // the patient's manager is told to send it for signature.
     let renewed = if matches!(actor, Actor::Portal { .. }) {
         let renewed = renew_consent_forms(
             state,
@@ -899,17 +832,11 @@ fn option_keys(choices: &ConsentChoices) -> Vec<&'static str> {
     .collect()
 }
 
-/// A consent form the server renewed after a portal change.
 struct RenewedForm {
     document_id: Uuid,
     released: bool,
 }
 
-/// Makes the new version of each current consent form that does not print
-/// the choice `choice_id` (owner 2026-11-16: the same replace path as the
-/// staff save, system actor, audited) and releases it to the portal. Best
-/// effort after the commit: a refusal is logged and leaves the version to
-/// staff («Создать новую версию» in the patient card), as before.
 async fn renew_consent_forms(
     state: &AppState,
     patient_id: Uuid,
@@ -953,8 +880,6 @@ async fn renew_consent_forms(
                 continue;
             }
         };
-        // The patient's change made it, no staff member: the trail names
-        // no actor and who triggered it.
         let audited = async {
             let mut tx = state.db.begin().await?;
             audit::write_in_transaction(
@@ -990,10 +915,6 @@ async fn renew_consent_forms(
     renewed
 }
 
-/// The patient changed the consents in the portal: the patient's managers
-/// (or, without one, the CEO) are told. The new version of the consent form
-/// is made already (`renewed`): they send it for signature; otherwise they
-/// make it.
 async fn notify_staff(state: &AppState, patient_id: Uuid, renewed: &[RenewedForm]) {
     let (body, params) = match renewed.first() {
         Some(first) => (

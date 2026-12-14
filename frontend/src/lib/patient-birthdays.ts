@@ -2,20 +2,12 @@ import { useEffect, useState } from "react";
 
 import { addDaysToDateKey, appDateKey, appDayStart } from "@/lib/app-time-zone";
 
-/**
- * Patients' birthdays for staff (owner request 2026-12-10): the header
- * «День рождения · N», the list filter `?birthday=today` and the chip of the
- * list row. The rule mirrors crates/server/src/services/patient_birthdays.rs:
- * same month and day on the Berlin calendar day, one year old at least; born
- * on 29 February, on 28 February in other years.
- */
 export const PATIENT_BIRTHDAYS_TODAY_PATH = "/patients/birthdays/today";
 export const PATIENTS_BIRTHDAY_TODAY_HREF = "/patients?birthday=today";
 export const BIRTHDAY_NOTIFICATION_KIND = "patient_birthday";
 
 const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-/** The age the patient turns on `todayKey`, or null when it is not the birthday. */
 export function birthdayAgeOn(
   birthDate: string | null | undefined,
   todayKey: string,
@@ -35,16 +27,11 @@ export function birthdayAgeOn(
   return sameDay || leapDayMoved ? age : null;
 }
 
-/** Delay until a few seconds after the next Berlin midnight. */
 export function msUntilNextBerlinDay(now: Date = new Date()): number {
   const next = appDayStart(addDaysToDateKey(appDateKey(now), 1)).getTime() + 3_000;
   return Math.max(1_000, next - now.getTime());
 }
 
-/**
- * Today's Berlin date key; changes just after Berlin midnight, and on focus
- * or when the tab becomes visible again (timers of a hidden tab stall).
- */
 export function useAppToday(): string {
   const [today, setToday] = useState(() => appDateKey());
 

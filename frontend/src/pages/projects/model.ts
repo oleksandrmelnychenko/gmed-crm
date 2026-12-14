@@ -40,7 +40,6 @@ export type ProjectWorkflowDependency = {
   created_at: string;
 };
 
-/** The CEO assistant reads and never changes (owner decision 2026-09-20); the server refuses it too. */
 export function canCreateProject(role: string | null | undefined) {
   return Boolean(role) && role !== "ceo_assistant";
 }
@@ -52,11 +51,6 @@ export function canManageProject(project: Project, actor: { id: string; role: st
     || Boolean(project.members?.some(member => member.id === actor.id && member.member_role === "manager"));
 }
 
-/**
- * Whether the actor may add a task to the project. A concierge reads the
- * projects of its team (owner decision 2026-11-12) but adds tasks only to a
- * project it created; the server refuses the rest (422).
- */
 export function canAddProjectTask(project: Project, actor: { id: string; role: string }) {
   if (actor.role === "concierge") return project.created_by === actor.id;
   return true;
@@ -74,13 +68,8 @@ export type ProjectFormValue = {
   member_ids: string[];
 };
 
-/** From this many staff members on, the project team picker offers a search. */
 export const PROJECT_MEMBER_SEARCH_FROM = 8;
 
-/**
- * Team picker rows matching the search (name, e-mail); the people already
- * chosen stay visible so a search never hides a ticked box.
- */
 export function filterProjectMemberOptions<T extends { id: string; name: string; email?: string | null }>(
   options: T[],
   query: string,

@@ -4,50 +4,29 @@ import type { PayerDocument } from "@/pages/payer-link/payer-link-api";
 
 import type { Tx } from "./lead-payer";
 
-/**
- * The staff paper path of a third-party payer (DEV re-check V-A7): a payer
- * without e-mail, or who prefers paper, is identified without the payer
- * link — staff upload the payer's identity document ("Ausweis (Zahler/in)")
- * and file the Selbstauskunft generated as a paper form and signed by hand
- * («Подписано на бумаге»). The server counts both for the readiness check
- * `payer_identified` (`lead_payer.rs`, `payer_identified`).
- */
-
-/** `status.identification` of `GET /leads/{id}/payer-declaration`; null without a third-party payer of his own. */
 export type PayerIdentificationStatus = {
-  /** The lead's risk asks the payer to identify himself (level 2 or a trigger of the payer's person). */
   required: boolean;
   identified: boolean;
-  /** The questionnaire was sent through the link (or adopted). */
   statement_sent: boolean;
-  /** A signed Selbstauskunft is on file (QES or the scan of the paper copy). */
   self_disclosure_signed: boolean;
   identity_document: boolean;
-  /** Staff entered the sent answers from the paper Selbstauskunft (owner 2026-10-30); absent on an older server. */
   statement_by_staff?: boolean;
-  /** When the payer named now was named; absent on an older server. */
   payer_since?: string | null;
-  /** A counted Selbstauskunft or Ausweis dates from before the person named now (owner 2026-11-01). */
   papers_predate_payer?: boolean;
 };
 
-/** The anchor the readiness reason `payer_not_identified` focuses. */
 export const PAYER_PAPER_PATH_ID = "lead-wizard-payer-paper-path";
 
-/** The payer's identity document types the paper form offers. */
 export const PAYER_ID_DOCUMENT_TYPES = ["passport", "id_card", "residence_permit"] as const;
 
 export type PayerIdDocumentType = (typeof PAYER_ID_DOCUMENT_TYPES)[number];
 
-/** The optional data of the payer's identity document staff read from the copy. */
 export type PayerIdentityFields = {
   type: PayerIdDocumentType | "";
   number: string;
   issuingCountry: string;
   validUntil: string;
-  /** An organisation: whose document it is (the contact person / representative). */
   holder?: string;
-  /** An organisation: the copy is its commercial register extract, not a person's ID. */
   registerExtract?: boolean;
 };
 
@@ -77,15 +56,9 @@ export function payerIdDocumentTypeLabel(type: PayerIdDocumentType, tx: Tx): str
   }
 }
 
-/**
- * The optional ID data as the document's note, in German like every
- * document of the lead ("Reisepass Nr. P123, Ausstellungsstaat DE, gültig bis
- * 31.12.2031"); null when nothing was entered.
- */
 export function payerIdentityNotes(fields: PayerIdentityFields): string | null {
   const parts: string[] = [];
   const holder = fields.holder?.trim() ?? "";
-  // The server knows a register extract by this note (owner 2026-10-30: enough for an organisation).
   if (fields.registerExtract) return holder ? `Handelsregisterauszug, vorgelegt von ${holder}` : "Handelsregisterauszug";
   const number = fields.number.trim();
   const kind = fields.type ? ID_DOCUMENT_TYPE_DE[fields.type] : "";
@@ -93,18 +66,10 @@ export function payerIdentityNotes(fields: PayerIdentityFields): string | null {
   const country = fields.issuingCountry.trim().toUpperCase();
   if (country) parts.push(`Ausstellungsstaat ${country}`);
   if (fields.validUntil) parts.push(`gültig bis ${formatAppDate(fields.validUntil)}`);
-  // Last: the GwG sheet reads the type and number from the first part (F3, DEV QA 2026-10-30).
   if (holder) parts.push(`Inhaber/in ${holder}`);
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
-/**
- * The document's German name: a person's ID, an organisation's contact
- * person's ID ("Ausweisdokument – vertretungsberechtigte Person Vera Muster
- * für Kostenübernehmer Beispiel GmbH") or the organisation's commercial
- * register extract (DEV QA 2026-10-30: the copy named the GmbH as the ID's
- * holder).
- */
 export function payerIdentityDocumentName(payerName: string, fields: PayerIdentityFields, organisation = false): string {
   const name = payerName.trim();
   if (!organisation) return name ? `Ausweisdokument – Zahler/in ${name}` : "Ausweisdokument – Zahler/in";
@@ -114,7 +79,6 @@ export function payerIdentityDocumentName(payerName: string, fields: PayerIdenti
   return `Ausweisdokument – vertretungsberechtigte Person${holder ? ` ${holder}` : ""}${name ? ` für Zahler/in ${name}` : ""}`;
 }
 
-/** The multipart body of `POST /documents/upload` for the payer's identity document on the lead. */
 export function payerIdentityUploadForm(
   leadId: string,
   file: File,
@@ -139,7 +103,6 @@ export function payerIdentityUploadForm(
   return form;
 }
 
-/** The body of `POST /documents/generate` for the paper Selbstauskunft (a new version replaces `replaceDocumentId`). */
 export function paperSelfDisclosurePayload(leadId: string, replaceDocumentId?: string | null) {
   return {
     template_id: "payer_self_disclosure",
@@ -157,12 +120,6 @@ export function paperSelfDisclosurePayload(leadId: string, replaceDocumentId?: s
 const usable = (document: DocumentItem) =>
   document.status !== "archived" && !document.file_deleted_at;
 
-/**
- * The payer's paper documents of the lead: the current Selbstauskunft and the
- * identity documents, and apart from them what was filed before the payer
- * named now (`payerSince`): the replaced payer's papers stay on file as the
- * record, but they are not the new payer's (QA 2026-11-01, W2 N2).
- */
 export function payerPaperDocuments(allDocuments: readonly DocumentItem[], payerSince?: string | null): {
   selfDisclosure: DocumentItem | null;
   identity: DocumentItem[];
@@ -181,7 +138,6 @@ export function payerPaperDocuments(allDocuments: readonly DocumentItem[], payer
   return { selfDisclosure, identity, previous };
 }
 
-/** The papers count for the gate as they are; staff decide (owner decision 2026-11-01). */
 export function payerPapersPredateText(tx: Tx): string {
   return tx(
     "Эти бумаги оформлены до смены плательщика",
@@ -189,7 +145,6 @@ export function payerPapersPredateText(tx: Tx): string {
   );
 }
 
-/** The status line while only the replaced payer's papers are on file: the next step for the new payer. */
 export function payerPreviousPapersLine(tx: Tx): { tone: "warning"; text: string } {
   return {
     tone: "warning",
@@ -200,10 +155,6 @@ export function payerPreviousPapersLine(tx: Tx): { tone: "warning"; text: string
   };
 }
 
-/**
- * The readiness reason / 422 `payer_not_identified` (re-check V-A7): the
- * link or the paper path.
- */
 export function payerNotIdentifiedHint(tx: Tx): string {
   return tx(
     "Заполните анкету плательщика по ссылке или загрузите подписанную на бумаге Selbstauskunft и документ плательщика",
@@ -211,7 +162,6 @@ export function payerNotIdentifiedHint(tx: Tx): string {
   );
 }
 
-/** One line of the paper path's state, or null while nothing is asked. */
 export function payerIdentificationLine(
   identification: PayerIdentificationStatus | null | undefined,
   tx: Tx,
@@ -230,7 +180,6 @@ export function payerIdentificationLine(
   };
 }
 
-/** `status.identification` as the server sent it; null for anything else. */
 export function normalizePayerIdentification(value: unknown): PayerIdentificationStatus | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
@@ -246,13 +195,6 @@ export function normalizePayerIdentification(value: unknown): PayerIdentificatio
   };
 }
 
-/**
- * Whether the wizard opens «Анкета плательщика» on the paper path: staff
- * entered the answers from paper, or the payer answered on paper only (a
- * signed paper Selbstauskunft, no link statement), or paper documents of the
- * payer are on file while no link answers exist. The choice is derived, so a
- * reload keeps it (DEV QA 2026-10-30).
- */
 export function payerPaperPathDerived(
   identification: PayerIdentificationStatus | null | undefined,
   paperDocumentCount: number,
@@ -264,12 +206,6 @@ export function payerPaperPathDerived(
   return identification.self_disclosure_signed || paperDocumentCount > 0;
 }
 
-/**
- * The ID data an uploaded copy carries, as the questionnaire's keys: they
- * fill the payer's identity document — the contact person's for an
- * organisation — in the paper answers (DEV QA 2026-10-30). Empty fields are
- * left out.
- */
 export function payerIdentityAnswersPatch(fields: PayerIdentityFields): Record<string, string> {
   const patch: Record<string, string> = {};
   if (fields.registerExtract) return patch;
@@ -282,14 +218,6 @@ export function payerIdentityAnswersPatch(fields: PayerIdentityFields): Record<s
   return patch;
 }
 
-/**
- * The staff questionnaire with the payer's ID copies filed on the paper path
- * among its identity copies (owner 2026-11-13: recognition wherever ID data
- * are typed). Staff transcribe the paper answers next to the copy the payer
- * handed over, so «Распознать со скана» reads it there too; staff's route
- * checks the same access as the download. A register extract stays one, a
- * copy already listed is not listed twice, nothing can be removed here.
- */
 export function withPaperIdentityCopies<Questionnaire extends { identity_documents: PayerDocument[] | null }>(
   questionnaire: Questionnaire,
   copies: readonly DocumentItem[],

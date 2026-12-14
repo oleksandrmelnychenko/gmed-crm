@@ -306,10 +306,6 @@ function LinkedRecordsSheet({
 
 export const MemoizedLinkedRecordsSheet = memo(LinkedRecordsSheet);
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   linkedCategoryLabel,
   linkedStatusLabel,

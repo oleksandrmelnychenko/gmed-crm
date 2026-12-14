@@ -1,8 +1,3 @@
-//! Integration tests for the login row of the patients table (owner request
-//! 2026-10-05): the patient's portal login with a generated password, its
-//! sign-in e-mail through eusend, and the order tariff that becomes the
-//! patient's account type. Synthetic data only.
-
 use crate::support;
 
 use std::collections::HashMap;
@@ -183,7 +178,6 @@ async fn the_patients_table_issues_and_emails_the_login_and_shows_the_order_tari
     assert_eq!(row["portal_account"], Value::Null);
     assert_eq!(row["subscription"], Value::Null);
 
-    // Only the CEO and patient managers issue a login.
     let path = format!("/api/v1/patients/{patient_id}/portal-account");
     let (status, _) = json_request(&app, "POST", &path, &sales, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -200,7 +194,6 @@ async fn the_patients_table_issues_and_emails_the_login_and_shows_the_order_tari
     assert_eq!(row["portal_account"]["is_active"], true);
     assert_eq!(row["portal_account"]["last_login_at"], Value::Null);
 
-    // The sign-in e-mail speaks of the patient portal, not of a request.
     let mail_path = format!("/api/v1/patients/{patient_id}/portal-login-email");
     let (status, info) = json_request(&app, "GET", &mail_path, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{info}");
@@ -227,7 +220,6 @@ async fn the_patients_table_issues_and_emails_the_login_and_shows_the_order_tari
     let (_, list) = json_request(&app, "GET", "/api/v1/patients", &manager, None).await;
     assert!(listed(&list, patient_id)["portal_account"]["login_emailed_at"].is_string());
 
-    // A new password replaces the old one; the old one is not sent any more.
     let (status, renewed) = json_request(&app, "POST", &path, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{renewed}");
     assert_eq!(renewed["created"], false);
@@ -243,7 +235,6 @@ async fn the_patients_table_issues_and_emails_the_login_and_shows_the_order_tari
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "portal_password_outdated");
 
-    // The order's tariff becomes the patient's account type.
     let one = seed_package(pool, &format!("gmed_one_{tag}"), "GMED One Programm").await;
     let reserve = seed_package(
         pool,
@@ -299,7 +290,6 @@ async fn the_patients_table_issues_and_emails_the_login_and_shows_the_order_tari
     assert_eq!(row["subscription"]["kind"], "gmed_one");
     assert_eq!(row["subscription"]["name"], "GMED One Programm");
 
-    // Another tariff replaces it; none removes it.
     let (status, tariff) = json_request(
         &app,
         "POST",

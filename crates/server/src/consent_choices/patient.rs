@@ -1,24 +1,3 @@
-//! What of a patient's consent choices applies (owner request 2026-11-16).
-//!
-//! After the conversion an existing patient may change the options of the
-//! Einverständniserklärung and the trusted persons it names: staff in the
-//! patient card ([`SOURCE_STAFF`], with how the client told them) or the
-//! patient in the portal ([`SOURCE_PORTAL`]). Every change is a new row of
-//! `consent_form_choices`; the newest row is what the next consent form
-//! prints and the person signs ([`super::current_for`]).
-//!
-//! What applies is derived from the history ([`effective_consent`]):
-//!
-//! * a removed person, a narrower scope or an unticked option is a
-//!   (partial) withdrawal and applies at once;
-//! * an added person, a wider scope or a newly ticked option applies only
-//!   once a consent form that records that choice is signed; until then the
-//!   state signed before applies ([`pending_additions`]).
-//!
-//! The rows of the lead the patient came from count as applying, as they
-//! did before (the lead's rules). Trusted persons are never
-//! sanctions-screened (owner decision 2026-10-12).
-
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -28,35 +7,26 @@ use uuid::Uuid;
 
 use super::{CHILD_TEMPLATES, ConsentChoices, ConsentRecipient, DisclosureDecision, TEMPLATE};
 
-/// Source of a change staff record in the patient card.
 pub const SOURCE_STAFF: &str = "patient_staff";
-/// Source of a change the patient (or a parent with access) makes in the portal.
 pub const SOURCE_PORTAL: &str = "patient_portal";
 
-/// The scopes `all` stands for.
 const DETAILED_SCOPES: [&str; 3] = ["medical", "organisational", "financial"];
 
-/// One saved choice, oldest first, as the derivation reads it.
 #[derive(Debug, Clone)]
 pub struct ChoiceStep {
     pub id: Uuid,
     pub choices: ConsentChoices,
     pub recipients: Vec<ConsentRecipient>,
-    /// A change after the conversion ([`SOURCE_STAFF`] / [`SOURCE_PORTAL`]).
     pub patient_change: bool,
-    /// A signed consent form records this choice.
     pub signed: bool,
 }
 
-/// The options and persons that apply now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct EffectiveConsent {
     pub choices: ConsentChoices,
     pub recipients: Vec<ConsentRecipient>,
 }
 
-/// Who a trusted person is, independent of how to reach them: the name
-/// (case and spacing ignored) and the date of birth.
 fn person_key(person: &ConsentRecipient) -> (String, Option<NaiveDate>) {
     (
         person
@@ -69,9 +39,6 @@ fn person_key(person: &ConsentRecipient) -> (String, Option<NaiveDate>) {
     )
 }
 
-/// The detailed scopes a person may be told; a person without codes (named
-/// before 2026-10-19, a free text) counts as told everything, as the lead's
-/// rules printed it.
 fn scope_set(person: &ConsentRecipient) -> BTreeSet<&'static str> {
     if person.scope_codes.is_empty() || person.scope_codes.iter().any(|code| code == "all") {
         return DETAILED_SCOPES.into_iter().collect();
@@ -127,11 +94,6 @@ fn named(step: &ChoiceStep) -> &[ConsentRecipient] {
     }
 }
 
-/// What applies after `steps` (oldest first): the newest step that applies
-/// in full — a lead's choice, or one a signed form records — narrowed by
-/// every later change. A person stays while every later change still names
-/// them, with the scopes all of them allow and the contact data of the
-/// newest; a person a later change adds is not there.
 pub fn effective_consent(steps: &[ChoiceStep]) -> EffectiveConsent {
     let base = steps
         .iter()
@@ -181,13 +143,9 @@ pub fn effective_consent(steps: &[ChoiceStep]) -> EffectiveConsent {
     effective
 }
 
-/// What the newest choice adds to what applies, waiting for a signature.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PendingAdditions {
-    /// Options ticked in the newest choice that do not apply yet.
     pub options: Vec<&'static str>,
-    /// For each person of the newest choice: whether they (or a scope of
-    /// theirs) wait for the signature.
     pub recipients: Vec<bool>,
 }
 
@@ -197,7 +155,6 @@ impl PendingAdditions {
     }
 }
 
-/// The additions of `requested` (the newest choice) over `effective`.
 pub fn pending_additions(
     requested_choices: &ConsentChoices,
     requested_recipients: &[ConsentRecipient],
@@ -226,8 +183,6 @@ pub fn pending_additions(
     }
 }
 
-/// Whether `after` only withdraws from `before`: no option is ticked that
-/// was not, nobody is named who was not, and no scope is wider.
 pub fn only_withdraws(
     after: &ConsentChoices,
     after_recipients: &[ConsentRecipient],
@@ -255,8 +210,6 @@ pub fn only_withdraws(
     })
 }
 
-/// How many persons of `before` are no longer named (with their key) in
-/// `after`, and how many of `after` are new.
 pub fn person_changes(before: &[ConsentRecipient], after: &[ConsentRecipient]) -> (usize, usize) {
     let removed = before
         .iter()
@@ -277,7 +230,6 @@ pub fn person_changes(before: &[ConsentRecipient], after: &[ConsentRecipient]) -
     (removed, added)
 }
 
-/// One row of the history as the screens show it.
 #[derive(Debug, Clone, Serialize)]
 pub struct HistoryEntry {
     pub id: Uuid,
@@ -292,14 +244,11 @@ pub struct HistoryEntry {
     pub signed: bool,
 }
 
-/// A patient's consent history with the derived state.
 #[derive(Debug, Clone)]
 pub struct PatientConsentState {
-    /// The newest choice: what the next consent form prints.
     pub requested: Option<RequestedChoice>,
     pub effective: EffectiveConsent,
     pub pending: PendingAdditions,
-    /// Newest first.
     pub history: Vec<HistoryEntry>,
 }
 
@@ -311,9 +260,6 @@ pub struct RequestedChoice {
     pub disclosure: Option<DisclosureDecision>,
 }
 
-/// The rows of a patient's choices, the same selection as
-/// [`super::current_for`] (a minor's own choice does not count), oldest
-/// first, each with whether a signed consent form records it.
 const STEPS_SQL: &str = r#"
     SELECT c.id, c.choices, c.recipients, c.disclosure, c.source, c.access_kind,
            c.recorded_how, c.recorded_note, c.chosen_at, u.name AS chosen_by_name,
@@ -339,7 +285,6 @@ const STEPS_SQL: &str = r#"
       )
     ORDER BY c.seq ASC"#;
 
-/// The consent forms whose signature confirms a choice.
 pub fn consent_form_templates() -> Vec<String> {
     std::iter::once(TEMPLATE)
         .chain(CHILD_TEMPLATES)
@@ -347,7 +292,6 @@ pub fn consent_form_templates() -> Vec<String> {
         .collect()
 }
 
-/// Loads the history of a patient's choices and derives what applies.
 pub async fn load_state<'e, E>(
     executor: E,
     patient_id: Uuid,
@@ -421,7 +365,6 @@ where
     })
 }
 
-/// The label of a history source in the four portal languages.
 fn source_label(source: &str) -> Value {
     let (de, ru, uk, en) = match source {
         "lead_portal" => ("Anfrage", "Заявка", "Заявка", "Request"),
@@ -439,7 +382,6 @@ fn source_label(source: &str) -> Value {
     serde_json::json!({ "de": de, "ru": ru, "uk": uk, "en": en })
 }
 
-/// How the client told staff, in the four portal languages.
 fn recorded_how_label(how: &str) -> Value {
     let (de, ru, uk, en) = match how {
         "phone" => ("telefonisch", "по телефону", "телефоном", "by phone"),
@@ -451,7 +393,6 @@ fn recorded_how_label(how: &str) -> Value {
     serde_json::json!({ "de": de, "ru": ru, "uk": uk, "en": en })
 }
 
-/// The options ticked in `choices`.
 fn ticked_keys(choices: &ConsentChoices) -> Vec<&'static str> {
     ticked(choices)
         .into_iter()
@@ -460,12 +401,6 @@ fn ticked_keys(choices: &ConsentChoices) -> Vec<&'static str> {
         .collect()
 }
 
-/// The consent-choice history of a patient for the data export (Art. 15
-/// DSGVO, owner 2026-11-16), oldest first: who changed what when, the
-/// channels and the trusted persons of each version, what changed against
-/// the version before and whether a signed consent form records it. The
-/// patient's own download (`staff = false`) names no staff member ("GMED")
-/// and leaves the staff's note out, as the portal shows the history.
 pub async fn export_history<'e, E>(
     executor: E,
     patient_id: Uuid,
@@ -621,7 +556,6 @@ mod tests {
         let pending = pending_additions(&change.choices, &change.recipients, &effective);
         assert_eq!(pending.options, vec!["channel_email"]);
         assert_eq!(pending.recipients, vec![false, true]);
-        // Signed: the addition applies.
         change.signed = true;
         let effective = effective_consent(&[lead, change.clone()]);
         assert_eq!(effective.recipients.len(), 2);

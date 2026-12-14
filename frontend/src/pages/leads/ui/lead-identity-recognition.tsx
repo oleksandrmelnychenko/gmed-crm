@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckCheck, ContactRound, IdCard, LoaderCircle, ScanLine, ScanText, ShieldAlert, ShieldCheck } from "lucide-react";
 
 import { checkboxClass } from "@/components/ui-shell";
@@ -32,10 +32,8 @@ import type { Tx } from "../model/lead-payer";
 const ATTEMPTED_KEY = "gmed.identity-recognition.attempted";
 const APPLIED_KEY = "gmed.identity-recognition.applied";
 
-/** One file of the person's identity document, as the list above the form names it. */
 export type RecognitionScan = { id: string; name: string };
 
-/** Every state but `idle` names the one file it is about. */
 type RunState =
   | { kind: "idle" }
   | { kind: "running"; scanId: string }
@@ -44,16 +42,10 @@ type RunState =
   | { kind: "result"; scanId: string; result: IdentityRecognition }
   | { kind: "applied"; scanId: string };
 
-/**
- * A form of GMED itself that was uploaded among the identity files (DEV
- * 2026-11-10: the sheet «Durchführung verstärkter Sorgfaltspflichten» of
- * another lead): it has no machine readable zone and is never offered.
- */
 export function looksLikeInternalForm(name: string): boolean {
   return /sorgfaltspflicht|dokumentationsbogen|selbstauskunft|(^|[^a-z])gwg([^a-z]|$)/i.test(name);
 }
 
-/** Which file the values in the form were taken from, and when (this browser's note; no value of the document). */
 function appliedMarks(): Record<string, string> {
   try {
     const raw = JSON.parse(window.localStorage.getItem(APPLIED_KEY) ?? "{}") as unknown;
@@ -68,11 +60,10 @@ function rememberApplied(scanId: string, at: string) {
     const entries = Object.entries(appliedMarks()).filter(([id]) => id !== scanId).slice(-199);
     window.localStorage.setItem(APPLIED_KEY, JSON.stringify(Object.fromEntries([...entries, [scanId, at]])));
   } catch {
-    // Without storage the note lives until the form is closed.
+    void 0;
   }
 }
 
-/** The file the form's values were last taken from, among the files still listed. */
 function lastApplied(scans: readonly RecognitionScan[]): { scan: RecognitionScan; at: string } | null {
   const marks = appliedMarks();
   let found: { scan: RecognitionScan; at: string } | null = null;
@@ -83,7 +74,6 @@ function lastApplied(scans: readonly RecognitionScan[]): { scan: RecognitionScan
   return found;
 }
 
-/** The scan sets a reading already started for by itself in this tab: it starts once, not at every opening. */
 function attempted(key: string): boolean {
   try {
     return (window.sessionStorage.getItem(ATTEMPTED_KEY) ?? "").split("\n").includes(key);
@@ -97,7 +87,7 @@ function rememberAttempt(key: string) {
     const keys = (window.sessionStorage.getItem(ATTEMPTED_KEY) ?? "").split("\n").filter(Boolean);
     if (!keys.includes(key)) window.sessionStorage.setItem(ATTEMPTED_KEY, [...keys.slice(-50), key].join("\n"));
   } catch {
-    // Without storage the reading simply starts again at the next opening.
+    void 0;
   }
 }
 
@@ -178,18 +168,6 @@ function Rows<Field extends string>({
   );
 }
 
-/**
- * «Распознать со скана» of one person's identity document: the server reads
- * the machine readable zone of the uploaded scan and this panel shows the
- * values as a proposal. Nothing reaches the form before staff press
- * «Подставить»; a field that already holds another value is never ticked by
- * itself.
- *
- * One file is read at a time and every line names it (owner 2026-11-10: with
- * two files nobody could tell which one was read): with several files staff
- * choose the file; the reading starts by itself only when there is exactly one
- * file and the document fields are still empty.
- */
 export function LeadIdentityRecognition({
   scans,
   draft,
@@ -202,20 +180,11 @@ export function LeadIdentityRecognition({
   testId,
   documentFields,
 }: {
-  /**
-   * The document fields the form has (the patient card keeps number and
-   * "valid until" only); all four when not given. A value the form cannot
-   * take is not offered.
-   */
   documentFields?: readonly RecognizedDocumentField[];
-  /** The files of this person's identity document, in the order of the list above the form. */
   scans: readonly RecognitionScan[];
   draft: IdentityDocumentDraft;
-  /** Puts the ticked document values into the form (the form's own save stores them). */
   onApply: (patch: Partial<IdentityDocumentDraft>) => void;
-  /** The person's data in the form, to show what the document says differently. */
   holder?: RecognitionHolderCurrent;
-  /** Takes the ticked data of the person; without it they are only compared. */
   onApplyHolder?: (patch: RecognitionHolderPatch) => void;
   tx: Tx;
   lang: string;
@@ -228,15 +197,15 @@ export function LeadIdentityRecognition({
   const runRef = useRef(0);
   const mountedRef = useRef(true);
   const txRef = useRef(tx);
-  txRef.current = tx;
   const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const holderRef = useRef(holder);
-  holderRef.current = holder;
   const langRef = useRef(lang);
-  langRef.current = lang;
   const fieldsRef = useRef(documentFields);
-  fieldsRef.current = documentFields;
+  useLayoutEffect(() => {
+    txRef.current = tx;
+    draftRef.current = draft;
+    langRef.current = lang;
+    fieldsRef.current = documentFields;
+  }, [tx, draft, lang, documentFields]);
   const scanKey = scans.map((scan) => scan.id).join(",");
   const readable = useMemo(() => scans.filter((scan) => !looksLikeInternalForm(scan.name)), [scans]);
   const skipped = useMemo(() => scans.filter((scan) => looksLikeInternalForm(scan.name)), [scans]);
@@ -244,7 +213,6 @@ export function LeadIdentityRecognition({
   const [appliedFrom, setAppliedFrom] = useState(() => lastApplied(scans));
   useEffect(() => {
     setAppliedFrom(lastApplied(scans));
-    // Only another set of files changes the note.
   }, [scanKey]);
 
   useEffect(() => {
@@ -266,7 +234,6 @@ export function LeadIdentityRecognition({
         return;
       }
       setDocumentSelection(new Set(defaultRecognitionSelection(onlyFields(recognitionDocumentRows(result, draftRef.current, txRef.current, langRef.current), fieldsRef.current))));
-      // The person's data are never ticked by themselves: they are entered elsewhere.
       setHolderSelection(new Set());
       setState({ kind: "result", scanId, result });
     } catch (error) {
@@ -276,14 +243,11 @@ export function LeadIdentityRecognition({
     }
   }, []);
 
-  // Once per set of scans, while nothing of the document is entered yet, and
-  // only with one file: among several, staff say which one to read.
   const empty = !draft.type && !draft.number.trim() && !draft.country && !draft.validUntil && !draft.unreadable;
   useEffect(() => {
     if (!onlyScanId || disabled || !empty || attempted(scanKey)) return;
     rememberAttempt(scanKey);
     void run(onlyScanId);
-    // Only a new set of scans starts a reading; typing into the form does not.
   }, [scanKey, onlyScanId, disabled]);
 
   const result = state.kind === "result" ? state.result : null;
@@ -336,7 +300,6 @@ export function LeadIdentityRecognition({
           <Button
             type="button"
             size="sm"
-            // As «Добавить файл» and «Подтвердить документ» of the same block (owner 2026-11-10).
             variant="default"
             className="h-8 rounded-lg"
             aria-busy={running}

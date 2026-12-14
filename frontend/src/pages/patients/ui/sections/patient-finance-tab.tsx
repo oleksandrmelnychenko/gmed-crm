@@ -93,7 +93,7 @@ export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: st
   }, [data, range, patientId, currency]);
   const effectiveCurrency = data?.currency ?? currency ?? "EUR";
   const amount = useCallback((value: bigint) => formatMoneyAmount(financeAmount(value), effectiveCurrency || "EUR"), [effectiveCurrency]);
-  const monthLabel = useCallback((value: string) => appDateTimeFormat(lang === "de" ? "de-DE" : "ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}-01T12:00:00Z`)).replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase()), [lang]); // «Январь 2026 г.» (QA round 14)
+  const monthLabel = useCallback((value: string) => appDateTimeFormat(lang === "de" ? "de-DE" : "ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}-01T12:00:00Z`)).replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase()), [lang]);
   const balanceLabel = (value: bigint) => value > 0n ? l.debt : value < 0n ? l.credit : l.settled;
   const periods = report.periods;
   const totals = periods.reduce((sum, period) => ({ invoices: sum.invoices + period.invoices, payments: sum.payments + period.payments, refunds: sum.refunds + period.refunds, adjustments: sum.adjustments + period.adjustments }), { invoices: 0n, payments: 0n, refunds: 0n, adjustments: 0n });
@@ -118,8 +118,6 @@ export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: st
     { id: "date", label: l.date, accessor: row => row.entry_date, filterType: "date", width: 130, sortable: true, render: row => <span className="whitespace-nowrap">{formatAppDate(row.entry_date)}</span> },
     { id: "kind", label: l.kind, accessor: row => row.id.startsWith("payment-balance:") ? l.imported : (l[row.kind as keyof typeof l] ?? l.unknown), width: 235 },
     { id: "document", label: l.document, accessor: row => row.document_number ?? "", width: 190, render: row => <span className="font-mono text-xs">{row.document_number || "—"}</span> },
-    // Why the amount moved: the waiver's reason, a credit note's reason, the
-    // cancelled invoice — in the UI language (QA D2-04, D2-05).
     { id: "description", label: l.description, accessor: row => localizeFinancialDescription(row.description ?? "", lang), width: 280, searchable: true, render: row => { const value = localizeFinancialDescription(row.description ?? "", lang); return <span className="block truncate text-xs" title={value || undefined}>{value || "—"}</span>; } },
     { id: "order", label: l.order, accessor: row => row.order_number ?? "", width: 180, render: row => <span className="font-mono text-xs">{row.order_number || "—"}</span> },
     ...(["debit", "credit", "balance_after"] as const).map(id => ({
@@ -135,7 +133,6 @@ export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: st
           <h2 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={WalletCards}>{l.title}</SectionHeading><span role="status">{busy ? <><LoaderCircle className="size-3 animate-spin text-muted-foreground" /><span className="sr-only">{data ? l.updating : l.loading}</span></> : null}</span></h2>
           <Button type="button" size="sm" variant="outline" onClick={onOpenInvoices}>{l.invoicesLink}<ArrowRight /></Button>
         </div>
-        {/* The period and the currency are reading: usable on a read-only patient. */}
         <WritableScope>
         <div className="space-y-2 p-3">
           <div className="flex flex-wrap gap-1.5">

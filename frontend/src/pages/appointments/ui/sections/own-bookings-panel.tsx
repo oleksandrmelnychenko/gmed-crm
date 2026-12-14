@@ -27,7 +27,6 @@ import {
   type OwnBookingRow,
 } from "@/pages/appointments/model/own-bookings";
 
-/** A booking or an answer reaches the interpreter as these events. */
 const BOOKING_EVENTS = [
   "realtime.connected",
   "realtime.resync_required",
@@ -40,21 +39,13 @@ const BOOKING_EVENTS = [
 const BOOKING_ROLES = new Set(["interpreter", "teamlead_interpreter"]);
 const DEFAULT_VISIBLE_BOOKINGS = 3;
 
-/**
- * The interpreter's own bookings of the next weeks with the answer to each,
- * those still waiting first, answered right in the row (owner 2026-11-28):
- * above the calendar, which shows one week, and in the work center, where an
- * interpreter has no other tasks.
- */
 export function OwnInterpreterBookingsPanel({
   onOpenAppointment,
   onChanged,
   reloadToken,
 }: {
   onOpenAppointment: (appointmentId: string) => void;
-  /** After an answer given here, so the page around reloads its own list. */
   onChanged?: () => void;
-  /** Changes whenever the page around reloaded its appointments. */
   reloadToken?: unknown;
 }) {
   const { user } = useAuth();
@@ -159,7 +150,6 @@ export function OwnInterpreterBookingsPanel({
           <>
             <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
               {visibleBookings.map((booking) => {
-                // A visit over several days names both days in one chip.
                 const span = {
                   date: booking.date,
                   end_date: booking.endDate,

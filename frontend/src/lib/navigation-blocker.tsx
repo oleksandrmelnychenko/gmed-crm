@@ -13,11 +13,6 @@ import { UNSAFE_DataRouterContext, useBlocker } from "react-router-dom";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { useLang } from "@/lib/i18n";
 
-/**
- * Auth-enforcement and sign-out destinations that must never be trapped by a
- * stale unsaved-changes guard (explicit logout, 401 session expiration, idle
- * logout, forced password change or 2FA enrolment).
- */
 const AUTH_BYPASS_PATHS = new Set([
   "/login",
   "/account/password-required",
@@ -33,12 +28,6 @@ export type NavigationLocationLike = {
   search: string;
 };
 
-/**
- * Pure decision rule for in-app navigation blocking:
- * - ignores clean state;
- * - never traps forced auth/logout redirects;
- * - ignores no-op same-URL navigations (including hash-only changes).
- */
 export function shouldBlockInAppNavigation({
   currentLocation,
   nextLocation,
@@ -69,11 +58,6 @@ export type InAppNavigationBlockerRegistry = {
   subscribe: (listener: () => void) => () => void;
 };
 
-/**
- * Coordinates every active unsaved-changes guard under one React Router
- * `useBlocker` instance so simultaneous dirty overlays/forms never stack
- * multiple confirmation dialogs.
- */
 export function createInAppNavigationBlockerRegistry(): InAppNavigationBlockerRegistry {
   const entries = new Set<BlockerEntry>();
   const listeners = new Set<() => void>();
@@ -144,9 +128,6 @@ function DataRouterBlockerBridge({ registry }: { registry: InAppNavigationBlocke
     ),
   );
 
-  // If a form/overlay saved and closed in the same synchronous tick as a post-save
-  // navigation (e.g. `setCreateOpen(false); showInvoice(...)`), proceed automatically
-  // once React commits the clean state instead of showing a false prompt.
   useEffect(() => {
     if (blocker.state === "blocked" && !hasDirty) {
       blocker.proceed();
@@ -178,10 +159,6 @@ function DataRouterBlockerBridge({ registry }: { registry: InAppNavigationBlocke
   );
 }
 
-/**
- * Mounts a single React Router v7 Data Router navigation blocker for the subtree.
- * Gracefully no-ops when rendered outside a Data Router (e.g. `<MemoryRouter>` in unit tests).
- */
 export function InAppNavigationBlockerProvider({ children }: { children: ReactNode }) {
   const [registry] = useState(createInAppNavigationBlockerRegistry);
   const inDataRouter = Boolean(useContext(UNSAFE_DataRouterContext));
@@ -195,16 +172,10 @@ export function InAppNavigationBlockerProvider({ children }: { children: ReactNo
 }
 
 export type InAppNavigationBlockerOptions = {
-  /** Optional reactive value that notifies the blocker host when ref-backed dirty state changes. */
   signal?: unknown;
-  /** Optional cleanup run right before a user-confirmed navigation proceeds. */
   onBeforeProceed?: () => void;
 };
 
-/**
- * Registers an unsaved-changes guard with the app's Data Router navigation blocker.
- * Safe to call anywhere — gracefully no-ops when no Data Router / provider is mounted.
- */
 export function useInAppNavigationBlocker(
   when: boolean | (() => boolean),
   options?: InAppNavigationBlockerOptions,
@@ -235,7 +206,6 @@ export function useInAppNavigationBlocker(
   }, [registry, when, signal, onBeforeProceed]);
 }
 
-/** Returns a stable callback to re-evaluate ref-backed dirty guards after async saves settle. */
 export function useNavigationBlockerNotifier(): () => void {
   const registry = useContext(InAppNavigationBlockerContext);
   return useCallback(() => {

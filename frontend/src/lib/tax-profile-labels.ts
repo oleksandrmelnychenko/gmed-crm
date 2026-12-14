@@ -1,8 +1,3 @@
-/**
- * The tax profiles the migration seeds carry English names and descriptions.
- * As long as nobody renamed them, they are shown in the UI language — in the
- * finance catalogue and on the invoice card ("Источник НДС", QA D-12/D-44).
- */
 const SEED_TAX_PROFILE_TEXTS: Record<
   string,
   { name: string; description: string; ru: [string, string]; de: [string, string] }
@@ -46,10 +41,6 @@ export function seedTaxProfileText(
   return field === "name" ? texts[0] : texts[1];
 }
 
-/**
- * The name of a seeded profile when only its stored English name is known
- * (an invoice line's snapshot may lack the profile key).
- */
 export function seedTaxProfileNameByText(value: string | null | undefined, lang: string): string | null {
   const trimmed = (value ?? "").trim();
   for (const [key, seed] of Object.entries(SEED_TAX_PROFILE_TEXTS)) {

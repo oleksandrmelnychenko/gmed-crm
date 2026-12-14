@@ -11,7 +11,6 @@ export function profileNumbersValid(profile: DatevProfile) {
       && Number(profile.client_number) > 0);
 }
 
-// These checks describe declared preparation, never externally granted access.
 export function datevReadiness(profile: DatevProfile): ReadinessCheck[] {
   return [
     { id: "company", complete: Boolean(profile.company_name.trim()) },

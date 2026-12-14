@@ -1,4 +1,3 @@
-//! DATEV read connector. Only allowlisted accounting GET operations are exposed.
-mod provider;
+use gmed_shared::datev_provider as provider;
 mod routes;
 pub use routes::{public_router, router};

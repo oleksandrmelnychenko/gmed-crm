@@ -1,11 +1,3 @@
-//! Import of documents already kept on an employee's interpreter profile
-//! (employment contract / AVV, work permit, confidentiality, credentials)
-//! into the personnel file.
-//!
-//! The file is copied into its own sealed blob, so the archive does not
-//! depend on the profile document's lifecycle; `source_document_id` records
-//! where it came from and keeps a profile document from being imported twice.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -27,11 +19,8 @@ use crate::{
 };
 use gmed_domain::access::capabilities::Capability;
 
-/// The personnel category a profile document most likely belongs to; the
-/// CEO confirms or changes it when importing.
 pub(crate) fn suggested_category(kind: &str) -> &'static str {
     match kind {
-        // The profile labels this kind "AVV / Arbeitsvertrag".
         "avv" => "arbeitsvertrag",
         _ => "sonstiges",
     }
@@ -61,7 +50,6 @@ const PROFILE_DOCUMENTS: &str = r#"SELECT d.id, d.auto_name, d.original_filename
        WHERE ipd.interpreter_id = $1
          AND d.file_deleted_at IS NULL"#;
 
-/// Profile documents of the employee's linked account.
 pub(crate) async fn list_importable(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

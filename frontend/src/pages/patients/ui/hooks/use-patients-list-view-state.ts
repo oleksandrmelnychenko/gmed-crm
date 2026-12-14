@@ -35,12 +35,6 @@ function isValidPersistedFilters(value: unknown): value is PersistedPatientFilte
   );
 }
 
-/**
- * Initial patient list filters from URL params and remembered filters.
- * A «Passwort vergessen?» deep-link (`?access=<id>&q=<number>`) clears conflicting
- * remembered filters and switches status to All (`""`) so both active and inactive
- * patients remain visible.
- */
 export function resolveInitialPatientFilters(
   params: URLSearchParams,
   persisted: PersistedPatientFilters,
@@ -74,11 +68,6 @@ export function resolveInitialPatientFilters(
   };
 }
 
-/**
- * Normalizes URL params for a `?access=<id>` deep-link in a single `setSearchParams`
- * write: removes the one-shot `access` flag and conflicting filter params, and sets
- * `active=` ("All") so the URL reflects the unfiltered list (QA T6-15).
- */
 export function buildPatientAccessSearchParams(params: URLSearchParams): URLSearchParams {
   const next = writeDataTableState(new URLSearchParams(params), { filters: [] });
   next.delete("access");
@@ -152,7 +141,6 @@ export function usePatientsListViewState() {
   const detailOpen = Boolean(patientParam);
   const selectedId = patientParam;
 
-  // null removes a parameter; "" keeps it empty («?active=» is the status «Все»).
   const syncQuery = useCallback(
     (next: QueryPatch, options: QuerySyncOptions = {}) => {
       const params = new URLSearchParams(searchParams);
@@ -168,9 +156,6 @@ export function usePatientsListViewState() {
     [searchParams, setSearchParams],
   );
 
-  // A «Passwort vergessen?» notice (`?access=<id>&q=<number>`) clears conflicting
-  // filters and normalizes the URL in a single write; otherwise remembered filters
-  // from the last visit are synced into the address bar (QA T6-15).
   const accessParam = searchParams.get("access");
   const [accessTarget, setAccessTarget] = useState<{ id: string; seq: number } | null>(null);
   const restoredFiltersSynced = useRef(false);

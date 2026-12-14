@@ -1,16 +1,3 @@
-//! Vaccinations («Impfungen») of the patient's clinical record (staff side).
-//!
-//! One row per dose in `patient_vaccinations`; the per-disease status
-//! overview is computed from those rows and the disease's dose scheme on
-//! read ([`dose_scheme`], [`computed_status`]); it lists only diseases with
-//! a recorded dose (owner 2026-12-10: no default rows, no preset statuses).
-//! The former manual statuses (`patient_vaccination_status_overrides`) are
-//! no longer read or written. Access follows the other clinical
-//! sections: reading needs the clinical record (never interpreters) and the
-//! patient; writing needs `PatientsMedicalEdit` and edit access to the
-//! patient. Every write logs a `vaccinations` version and an audit row inside
-//! its own transaction.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -53,8 +40,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Target diseases of the selection list («Impfung gegen»), plus `other`
-/// with a free name.
 pub(crate) const DISEASES: &[&str] = &[
     "tetanus",
     "diphtheria",
@@ -113,7 +98,6 @@ fn unprocessable(message: &str) -> Response {
     err(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-/// One dose as the computation sees it.
 #[derive(Debug, Clone)]
 pub(crate) struct DoseFact {
     pub dose_type: String,
@@ -121,9 +105,6 @@ pub(crate) struct DoseFact {
     pub next_booster_due: Option<NaiveDate>,
 }
 
-/// Dose scheme of one disease: the doses of the basic immunisation
-/// («Grundimmunisierung»), the years after which a booster
-/// («Auffrischung») is due, or a yearly («saisonal») vaccination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DoseScheme {
     pub primary_doses: u8,
@@ -149,12 +130,6 @@ fn years_between(from: NaiveDate, to: NaiveDate) -> Option<u32> {
     to.years_since(from)
 }
 
-/// The scheme of a disease after the STIKO calendar (standard vaccinations)
-/// and, for travel and indication vaccines, the usual product schemes
-/// (GMED defaults, 2026-12-10). `birth_date` and the first recorded dose
-/// pick the age-dependent variants: pneumococci and MenB in infancy, HPV
-/// started from 15, COVID-19 and influenza yearly from 60, TBE boosters
-/// every 3 instead of 5 years from 60.
 pub(crate) fn dose_scheme(
     disease: &str,
     birth_date: Option<NaiveDate>,
@@ -167,8 +142,6 @@ pub(crate) fn dose_scheme(
         .and_then(|(born, first)| years_between(born, first));
     match disease {
         "tetanus" | "diphtheria" => primary(3, Some(10)),
-        // Adults get pertussis once more with a Td booster (Tdap), not every
-        // ten years.
         "pertussis" | "polio" | "hib" | "hepatitis_b" => primary(3, None),
         "pneumococcus" => match age_at_start {
             Some(age) if age < 2 => primary(3, None),
@@ -209,9 +182,6 @@ pub(crate) fn dose_scheme(
     }
 }
 
-/// The basic-immunisation doses a disease counts: the highest primary dose
-/// or the number of primary doses, whichever is more; a booster means the
-/// basic immunisation was complete. Capped at the scheme's dose count.
 pub(crate) fn primary_done(doses: &[DoseFact], scheme: DoseScheme) -> u8 {
     if doses.iter().any(|dose| dose.dose_type == "booster") {
         return scheme.primary_doses;
@@ -230,10 +200,6 @@ pub(crate) fn primary_done(doses: &[DoseFact], scheme: DoseScheme) -> u8 {
     highest.max(count).min(scheme.primary_doses)
 }
 
-/// When the next dose is due: the date staff entered on the latest dose, or,
-/// once the basic immunisation is complete, its date plus the scheme's
-/// booster interval (a year for seasonal vaccines). `None` without a dose,
-/// while the series is incomplete, or without an interval.
 pub(crate) fn booster_due(doses: &[DoseFact], scheme: DoseScheme) -> Option<NaiveDate> {
     let latest = doses.iter().max_by_key(|dose| dose.vaccinated_on)?;
     if latest.next_booster_due.is_some() {
@@ -251,11 +217,6 @@ pub(crate) fn booster_due(doses: &[DoseFact], scheme: DoseScheme) -> Option<Naiv
         .checked_add_months(chrono::Months::new(years * 12))
 }
 
-/// Status of one disease from its doses and scheme: no dose → `unknown`;
-/// fewer basic-immunisation doses than the scheme asks → `incomplete`;
-/// complete but the next dose overdue (entered or from the interval) →
-/// `incomplete`; otherwise `vaccinated`. «nicht geimpft» is never derived:
-/// staff set it as the disease's status.
 pub(crate) fn computed_status(
     doses: &[DoseFact],
     scheme: DoseScheme,
@@ -401,7 +362,6 @@ fn normalize(input: VaccinationInput, today: NaiveDate) -> Result<Vaccination, R
     if input.doctor_id.is_some() && input.provider_id.is_none() {
         return Err(unprocessable("doctor_id needs provider_id"));
     }
-    // From our directory: the provider (and doctor) replace the free texts.
     let (administered_by, administered_doctor) = if input.provider_id.is_some() {
         (None, None)
     } else {
@@ -482,7 +442,6 @@ fn vaccination_json(row: &PgRow) -> Value {
     })
 }
 
-/// Overview key of a disease: the code, plus the lower-cased name for `other`.
 fn disease_key(disease: &str, disease_other: Option<&str>) -> (String, String) {
     let other = if disease == "other" {
         disease_other.unwrap_or("").trim().to_lowercase()
@@ -497,8 +456,6 @@ struct OverviewGroup {
     doses: Vec<DoseFact>,
 }
 
-/// The per-disease overview of the diseases with a recorded dose and the
-/// date of the section's last change.
 pub(crate) async fn load_overview(
     db: &sqlx::PgPool,
     patient_id: Uuid,
@@ -518,7 +475,6 @@ pub(crate) async fn load_overview(
             .fetch_optional(db)
             .await?
             .flatten();
-    // The last change of the section, deletions and status resets included.
     let last_updated = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
         r#"SELECT max(created_at) FROM patient_clinical_versions
            WHERE patient_id = $1 AND section = 'vaccinations'"#,
@@ -630,7 +586,6 @@ async fn list_vaccinations(
     }
 }
 
-/// The proof must be a stored document of this patient.
 async fn proof_belongs_to_patient(
     tx: &mut Tx,
     patient_id: Uuid,
@@ -648,7 +603,6 @@ async fn proof_belongs_to_patient(
     .await
 }
 
-/// Audit facts of an entry: codes, dates and flags, never the free texts.
 fn audit_facts(vaccination: &Vaccination) -> Value {
     json!({
         "disease": vaccination.disease,
@@ -665,7 +619,6 @@ fn audit_facts(vaccination: &Vaccination) -> Value {
 
 type Tx = sqlx::Transaction<'static, sqlx::Postgres>;
 
-/// Opens the write transaction and snapshots the section before the change.
 async fn begin_versioned(state: &AppState, patient_id: Uuid) -> Result<(Tx, Value), Response> {
     let mut tx = state.db.begin().await.map_err(|error| {
         tracing::error!(%error, %patient_id, "begin vaccination transaction");
@@ -681,8 +634,6 @@ async fn begin_versioned(state: &AppState, patient_id: Uuid) -> Result<(Tx, Valu
     Ok((tx, old_value))
 }
 
-/// Snapshots the section after the change, writes the version row and the
-/// audit row in the same transaction, commits and tells open cards.
 async fn finish_versioned(
     state: &AppState,
     auth: &AuthUser,
@@ -735,7 +686,6 @@ async fn finish_versioned(
     Ok(())
 }
 
-/// A provider (and its doctor) from the directory must exist.
 async fn check_provider(tx: &mut Tx, vaccination: &Vaccination) -> Result<(), Response> {
     let Some(provider_id) = vaccination.provider_id else {
         return Ok(());
@@ -837,7 +787,6 @@ async fn create_vaccination(
     run.await.unwrap_or_else(|response| response)
 }
 
-/// Locks a live entry of this patient and returns its audit facts.
 async fn lock_entry(
     tx: &mut Tx,
     patient_id: Uuid,

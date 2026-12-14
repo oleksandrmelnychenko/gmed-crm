@@ -131,10 +131,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         } else {
             Value::Null
         };
-        // Billing may read published DATEV data (datev.read) but never administer
-        // the connection; the read attempt passes authorization and fails on
-        // the missing confirmation instead. The connection state and the
-        // history are readable for it (QA E-39: no 403 page).
         let expected = if path == "read" {
             StatusCode::UNPROCESSABLE_ENTITY
         } else if method == "GET" {
@@ -203,8 +199,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         .bind(json!({"company_name":"Synthetic company","consultant_number":"29098","client_number":"55003"}))
         .execute(&pool).await.unwrap();
     let expected = json!({"revision":saved["revision"],"generation":saved["generation"],"mode":"sandbox","profile_revision":profile_revision,"consultant_number":29098,"client_number":55003});
-    // Deliberately unreadable tokens prove a stale confirmation is rejected
-    // before decrypting credentials or contacting any external endpoint.
     sqlx::query("UPDATE datev_read_connection SET status='connected', token_ciphertext=decode('00','hex'), token_nonce=nonce, token_key_id=key_id")
         .execute(&pool).await.unwrap();
     for path in ["check", "read"] {
@@ -253,8 +247,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         .await;
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert_eq!(body["error"], "datev_decryption_failed");
-        // A server-side profile edit invalidates the open popup even when the
-        // company numbers did not change (including an A -> B -> A edit).
         sqlx::query("UPDATE datev_integration_setup SET revision=$1")
             .bind(Uuid::new_v4())
             .execute(&pool)
@@ -364,8 +356,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         .0,
         StatusCode::CONFLICT
     );
-    // Revocation must be resolved before credentials or authorization change,
-    // even when no tokens are left. Disconnect does not require a company profile.
     sqlx::query("UPDATE datev_read_connection SET status='revocation_pending'")
         .execute(&pool)
         .await
@@ -467,7 +457,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         .1
         .into_owned();
     let callback = format!("/datev/oauth/callback?state={state_value}&error=access_denied");
-    // Missing browser cookie cannot consume another browser's pending authorization.
     let (_, headers, _) = call(&app, None, "GET", &callback, Value::Null, None).await;
     assert_eq!(headers["location"], "/admin/datev?datev_result=failed");
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM datev_oauth_pending")
@@ -484,7 +473,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
     assert_eq!(count, 0);
     let (_, headers, _) = call(&app, None, "GET", &callback, Value::Null, Some(&cookie)).await;
     assert_eq!(headers["location"], "/admin/datev?datev_result=failed");
-    // A pending callback cannot resurrect a deliberately disconnected connection.
     let (_, headers, started) = call(
         &app,
         Some(auth.clone()),
@@ -531,8 +519,6 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
     )
     .await;
     assert_eq!(headers["location"], "/admin/datev?datev_result=failed");
-    // The latest disconnected session can replace credentials successfully.
-    // This uses the same revision as the pending OAuth but its new generation.
     let (_, _, current) = call(
         &app,
         Some(auth.clone()),
@@ -676,7 +662,6 @@ async fn long_term_access_is_company_bound_and_failed_revocation_is_not_a_dead_e
     let target =
         json!({"revision":saved["revision"],"generation":saved["generation"],"mode":"sandbox"});
 
-    // DATEV requires a verified company before the two-year token is requested.
     let (status, body) = post("authorize", json!({"expected":target,"long_term":true})).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "datev_check_required");
@@ -696,7 +681,6 @@ async fn long_term_access_is_company_bound_and_failed_revocation_is_not_a_dead_e
             .contains("offline_access")
     );
 
-    // A long-term token never follows the profile to another company.
     sqlx::query("UPDATE datev_read_connection SET status='connected', long_term=true, bound_consultant=29098, bound_client=1, token_ciphertext=decode('00','hex'), token_nonce=nonce, token_key_id=key_id")
         .execute(&pool).await.unwrap();
     let confirmed = json!({"revision":saved["revision"],"generation":saved["generation"],"mode":"sandbox","profile_revision":profile_revision,"consultant_number":29098,"client_number":55003});
@@ -704,8 +688,6 @@ async fn long_term_access_is_company_bound_and_failed_revocation_is_not_a_dead_e
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "datev_company_bound");
 
-    // Unreadable tokens cannot be revoked. The first attempt must fail even
-    // when forced; only a repeated, forced attempt discards them locally.
     let (status, body) = post("disconnect", json!({"expected":target,"force":true})).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body["error"], "datev_decryption_failed");

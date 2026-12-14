@@ -30,6 +30,60 @@ import { deleteMedicationCatalogItem, fetchMedicationCatalog, saveMedicationCata
 const EMPTY_PAGE: MedicationCatalogPage = { items: [], total: 0, page: 1, page_size: 50 };
 const cleanName = (value: string) => value.trim().replace(/\s+/gu, " ");
 
+function MedicationEditableCell({
+  field,
+  label,
+  item,
+  draft,
+  busy,
+  showInvalid,
+  onChangeValue,
+  onSave,
+  onCancel,
+}: {
+  field: "handelsname" | "wirkstoff";
+  label: string;
+  item: MedicationCatalogItem;
+  draft: MedicationCatalogItem | null;
+  busy: boolean;
+  showInvalid: boolean;
+  onChangeValue: (field: "handelsname" | "wirkstoff", value: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  if (draft?.id === item.id) {
+    return (
+      <Input
+        aria-label={label}
+        value={draft[field]}
+        autoFocus={field === "handelsname"}
+        required={field === "wirkstoff"}
+        maxLength={500}
+        disabled={busy}
+        aria-invalid={field === "wirkstoff" && showInvalid && !draft.wirkstoff.trim()}
+        className={cn(inputClass, "h-8 w-full min-w-0 rounded-md text-xs")}
+        onChange={(event) => onChangeValue(field, event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") { event.preventDefault(); onSave(); }
+          if (event.key === "Escape") { event.preventDefault(); onCancel(); }
+        }}
+      />
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "line-clamp-2 break-words text-sm leading-5 sm:text-xs sm:leading-4",
+        field === "handelsname" && "font-medium",
+        !item[field] && "text-muted-foreground",
+      )}
+      title={item[field]}
+    >
+      {item[field] || "—"}
+    </span>
+  );
+}
+
 export function MedicationsPage() {
   const { lang, t } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
@@ -44,7 +98,6 @@ export function MedicationsPage() {
   const [saveError, setSaveError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<MedicationCatalogItem | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  // The empty ACT field turns red once saving was tried, not before input (QA T3-20).
   const [showInvalid, setShowInvalid] = useState(false);
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const pending = useRef(false);
@@ -144,33 +197,56 @@ export function MedicationsPage() {
   }
 
   const rows = draft?.id === "new" ? [draft, ...data.items] : data.items;
+  const updateDraftField = (field: "handelsname" | "wirkstoff", value: string) => {
+    setDraft((current) => (current ? { ...current, [field]: value } : null));
+  };
+  const handelsnameLabel = tx("Торговое название", "Handelsname");
+  const wirkstoffLabel = tx("ACT-значение", "ACT-Bedeutung");
   const columns: ColumnDef<MedicationCatalogItem>[] = [
-    ...(["handelsname", "wirkstoff"] as const).map((field) => ({
-      id: field,
-      label: field === "handelsname" ? tx("Торговое название", "Handelsname") : tx("ACT-значение", "ACT-Bedeutung"),
-      accessor: (item: MedicationCatalogItem) => item[field],
+    {
+      id: "handelsname",
+      label: handelsnameLabel,
+      accessor: (item: MedicationCatalogItem) => item.handelsname,
       minWidth: 260,
-      required: field === "wirkstoff",
+      required: false,
       sortable: false,
       cellClassName: "whitespace-normal",
-      render: (item: MedicationCatalogItem) => draft?.id === item.id ? (
-        <Input
-          aria-label={field === "handelsname" ? tx("Торговое название", "Handelsname") : tx("ACT-значение", "ACT-Bedeutung")}
-          value={draft[field]}
-          autoFocus={field === "handelsname"}
-          required={field === "wirkstoff"}
-          maxLength={500}
-          disabled={busy}
-          aria-invalid={field === "wirkstoff" && showInvalid && !draft.wirkstoff.trim()}
-          className={cn(inputClass, "h-8 w-full min-w-0 rounded-md text-xs")}
-          onChange={(event) => setDraft((current) => current ? { ...current, [field]: event.target.value } : null)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") { event.preventDefault(); void save(); }
-            if (event.key === "Escape") { event.preventDefault(); cancel(); }
-          }}
+      render: (item: MedicationCatalogItem) => (
+        <MedicationEditableCell
+          field="handelsname"
+          label={handelsnameLabel}
+          item={item}
+          draft={draft}
+          busy={busy}
+          showInvalid={showInvalid}
+          onChangeValue={updateDraftField}
+          onSave={() => void save()}
+          onCancel={cancel}
         />
-      ) : <span className={cn("line-clamp-2 break-words text-sm leading-5 sm:text-xs sm:leading-4", field === "handelsname" && "font-medium", !item[field] && "text-muted-foreground")} title={item[field]}>{item[field] || "—"}</span>,
-    })),
+      ),
+    },
+    {
+      id: "wirkstoff",
+      label: wirkstoffLabel,
+      accessor: (item: MedicationCatalogItem) => item.wirkstoff,
+      minWidth: 260,
+      required: true,
+      sortable: false,
+      cellClassName: "whitespace-normal",
+      render: (item: MedicationCatalogItem) => (
+        <MedicationEditableCell
+          field="wirkstoff"
+          label={wirkstoffLabel}
+          item={item}
+          draft={draft}
+          busy={busy}
+          showInvalid={showInvalid}
+          onChangeValue={updateDraftField}
+          onSave={() => void save()}
+          onCancel={cancel}
+        />
+      ),
+    },
   ];
 
   return <div className="min-w-0 space-y-4">

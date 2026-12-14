@@ -115,12 +115,10 @@ describe("credit transfers in the statement", () => {
     expect(localizeFinancialDescription("External receivable allocation reversed", "ru")).toBe(
       "Распределение внешнего долга сторнировано",
     );
-    // A waiver's reason is staff text: shown as written.
     expect(localizeFinancialDescription("Kulanz, Labor trägt GMED", "ru")).toBe("Kulanz, Labor trägt GMED");
   });
 });
 
-// QA D3-05: moving credit between two invoices is no refund.
 describe("credit transfers in the statement", () => {
   it("names both legs as a credit transfer, never a refund or payment", () => {
     expect(accountMovementKindLabel({ kind: "credit_transfer_out", description: "" }, "ru")).toBe(

@@ -44,7 +44,6 @@ describe("Concierge expense receipt model", () => {
   it("uses exact minor units and calculates VAT from a percentage", () => {
     expect(moneyStringToMinorUnits("12,30")).toBe(1_230);
     expect(moneyStringToMinorUnits("0.07")).toBe(7);
-    // German thousands dots (owner 2026-11-11): "12.345" is 12.345,00 €; three decimals are refused.
     expect(moneyStringToMinorUnits("12.345")).toBe(1_234_500);
     expect(moneyStringToMinorUnits("1.234,56")).toBe(123_456);
     expect(moneyStringToMinorUnits("12,345")).toBeNull();

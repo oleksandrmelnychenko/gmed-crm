@@ -494,7 +494,7 @@ function useDataTableContent<T>({
     <div data-slot="data-table" className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm", className)}>
       <div
         ref={scrollRef}
-        className="relative hidden min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 md:block [@media(pointer:coarse)_and_(max-height:500px)]:hidden"
+        className="relative hidden min-h-0 flex-1 overflow-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 md:block [@media(pointer:coarse)_and_(max-height:500px)]:hidden"
         role="table"
         aria-rowcount={rows.length}
         tabIndex={0}

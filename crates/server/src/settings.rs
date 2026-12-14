@@ -9,7 +9,6 @@ pub const PATIENT_PORTAL_DEFAULT_THEME: &str = "patient_portal_default_theme";
 pub const GUARDIAN_PORTAL_DEFAULT_THEME: &str = "guardian_portal_default_theme";
 pub const LEAD_PORTAL_DEFAULT_THEME: &str = "lead_portal_default_theme";
 
-/// Cached system settings loaded from the `system_settings` table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenSettings {
     pub access_token_minutes: i64,
@@ -17,8 +16,6 @@ pub struct TokenSettings {
     pub max_sessions_per_user: i64,
     pub session_idle_days: i64,
     pub password_expire_days: i64,
-    /// The browser signs out after this many minutes without input (0 = off).
-    /// Sent to every signed-in client in `GET /me`.
     pub idle_logout_minutes: i64,
     pub maintenance_mode: bool,
     pub maintenance_message: String,
@@ -41,7 +38,6 @@ impl Default for TokenSettings {
     }
 }
 
-/// Thread-safe settings cache.
 #[derive(Clone)]
 pub struct SettingsCache {
     inner: Arc<RwLock<TokenSettings>>,
@@ -133,14 +129,10 @@ pub async fn load_from_db(pool: &PgPool) -> Result<TokenSettings, sqlx::Error> {
     })
 }
 
-/// Minutes without input before the browser signs out (owner 2026-10-26:
-/// default 120, 15–720, 0 = off). A business decision: changed by the CEO.
 pub const IDLE_LOGOUT_MINUTES_SETTING: &str = "idle_logout_minutes";
 pub const DEFAULT_IDLE_LOGOUT_MINUTES: i64 = 120;
 pub const IDLE_LOGOUT_MINUTES_RANGE: std::ops::RangeInclusive<i64> = 15..=720;
 
-/// A stored value outside the allowed values (edited in the database) falls
-/// back to the default instead of reaching the browser.
 fn idle_logout_minutes_or_default(value: i64) -> i64 {
     if value == 0 || IDLE_LOGOUT_MINUTES_RANGE.contains(&value) {
         value
@@ -149,16 +141,8 @@ fn idle_logout_minutes_or_default(value: i64) -> i64 {
     }
 }
 
-/// Settings owned by the personnel file module.
 pub const PERSONNEL_SETTING_PREFIX: &str = "personnel_";
 
-/// Technical settings the IT admin (`admin.settings`) changes: sessions,
-/// passwords, lockout, maintenance and technical housekeeping. Every other
-/// key is a business or legal decision — the agency profile with the bank
-/// account printed on invoices, VAT and tax numbers, retention periods,
-/// access periods, document rules, dunning and service lead times — and is
-/// changed by the CEO only (QA E-31, 2026-10-11). New keys are CEO-only until
-/// they are listed here.
 pub const TECHNICAL_SETTING_KEYS: &[&str] = &[
     "access_token_minutes",
     "refresh_token_days",
@@ -179,13 +163,10 @@ pub const TECHNICAL_SETTING_KEYS: &[&str] = &[
     crate::document_signatures::closure::STUCK_DAYS_SETTING,
 ];
 
-/// Whether the IT admin may change `key` (see [`TECHNICAL_SETTING_KEYS`]).
 pub fn is_technical_setting(key: &str) -> bool {
     TECHNICAL_SETTING_KEYS.contains(&key)
 }
 
-/// Whether `key` exists for the settings page: personnel settings and the
-/// blocked countries have their own CEO pages and are not part of it.
 pub async fn is_listed_setting(pool: &PgPool, key: &str) -> Result<bool, sqlx::Error> {
     if key.starts_with(PERSONNEL_SETTING_PREFIX)
         || key == crate::sanctions::policy::BLOCKED_COUNTRIES_SETTING
@@ -198,9 +179,6 @@ pub async fn is_listed_setting(pool: &PgPool, key: &str) -> Result<bool, sqlx::E
         .await
 }
 
-/// List all settings as key-value pairs (for admin UI). `business_editable`:
-/// the caller may change business and legal settings too (the CEO); every
-/// row says whether this caller may change it.
 pub async fn list_all(
     pool: &PgPool,
     business_editable: bool,
@@ -229,7 +207,6 @@ pub async fn list_all(
     Ok(settings)
 }
 
-/// Update a single setting.
 pub async fn update_setting(
     pool: &PgPool,
     key: &str,
@@ -238,13 +215,9 @@ pub async fn update_setting(
     can_manage_ceo: bool,
     can_manage_portal: bool,
 ) -> Result<(), UpdateError> {
-    // Personnel file settings (deletion switch, TSA) belong to the CEO and are
-    // changed through `/personnel/settings`, not the IT admin settings page.
     if key.starts_with(PERSONNEL_SETTING_PREFIX) {
         return Err(UpdateError::NotFound);
     }
-    // The blocked countries belong to the CEO (`PUT /sanctions/settings/
-    // blocked-countries`), not to the IT admin settings page.
     if key == crate::sanctions::policy::BLOCKED_COUNTRIES_SETTING {
         return Err(UpdateError::NotFound);
     }
@@ -318,9 +291,6 @@ pub async fn update_setting(
         return Err(UpdateError::NotFound);
     }
 
-    // When additional roles are made mandatory for TOTP, immediately revoke
-    // active sessions of unenrolled users in those roles so the next sign-in
-    // enters the enrolment-only flow (AUTH-02).
     if key == "mfa_totp_required_roles"
         && let Some(roles) = json_value.as_array()
     {
@@ -360,7 +330,6 @@ pub async fn update_setting(
         }
     }
 
-    // Audit in the same transaction.
     sqlx::query!(
         "INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
          VALUES ($1, 'update_setting', 'system_settings', NULL, $2)",
@@ -384,12 +353,9 @@ pub struct SettingRow {
     pub value: String,
     pub description: Option<String>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
-    /// The signed-in administrator may change this setting.
     pub editable: bool,
 }
 
-/// Publish just the selected palette. An imported theme stays available to the
-/// portal even if the CEO later removes it from their own account.
 async fn portal_theme_snapshot(
     pool: &PgPool,
     user_id: uuid::Uuid,
@@ -415,9 +381,6 @@ async fn portal_theme_snapshot(
     Ok(serde_json::json!({ "selectedId": id, "themes": themes }))
 }
 
-/// Length of an IBAN per country (ISO 13616 registry, SEPA countries and the
-/// usual non-SEPA partners). An unknown country falls back to the generic
-/// 15–34 character rule; the checksum is always verified.
 const IBAN_LENGTHS: &[(&str, usize)] = &[
     ("AD", 24),
     ("AE", 23),
@@ -462,9 +425,6 @@ const IBAN_LENGTHS: &[(&str, usize)] = &[
     ("VA", 22),
 ];
 
-/// Validates an IBAN (country code, length, ISO 7064 mod 97-10 checksum).
-/// Spaces are allowed for readability; the value is stored in the usual
-/// printed form: upper case, groups of four.
 pub fn normalize_iban(value: &str) -> Result<String, &'static str> {
     let compact: String = value
         .chars()
@@ -516,21 +476,13 @@ pub fn normalize_iban(value: &str) -> Result<String, &'static str> {
     Ok(grouped)
 }
 
-/// The BIC has neither 8 nor 11 characters.
 pub const BIC_LENGTH_ERROR: &str =
     "BIC must have 8 or 11 characters: bank code, country, location and optional branch";
-/// Characters 1–4 (bank code) are not all letters.
 pub const BIC_BANK_CODE_ERROR: &str = "BIC bank code (characters 1-4) must be letters";
-/// Characters 5–6 (country) are not letters.
 pub const BIC_COUNTRY_ERROR: &str = "BIC country code (characters 5-6) must be letters";
-/// Location or branch hold other characters than letters and digits.
 pub const BIC_LOCATION_ERROR: &str =
     "BIC location and branch (characters 7-11) may contain only letters and digits";
 
-/// Validates a BIC (ISO 9362): 4 letters bank code, 2 letters country,
-/// 2 letters or digits location, optionally 3 letters or digits branch.
-/// Each failure has its own message, so the form names the wrong part
-/// instead of always blaming the length (QA R3-04).
 pub fn normalize_bic(value: &str) -> Result<String, &'static str> {
     let compact: String = value
         .chars()
@@ -553,28 +505,16 @@ pub fn normalize_bic(value: &str) -> Result<String, &'static str> {
     Ok(compact)
 }
 
-/// The USt-IdNr. is not a country prefix of an EU member state followed by
-/// that state's number.
 pub const VAT_ID_FORMAT_ERROR: &str =
     "VAT ID must be an EU country code followed by its number, for example DE123456789";
-/// A German USt-IdNr. is `DE` and nine digits.
 pub const VAT_ID_GERMAN_ERROR: &str = "VAT ID of Germany must be DE followed by 9 digits";
-/// The Steuernummer has none of the German forms.
 pub const TAX_NUMBER_FORMAT_ERROR: &str = "Tax number must be a German Steuernummer: 10 or 11 digits as the tax office writes it (for example 143/123/12345) or the 13 digits of the federal form";
 
-/// Country prefixes of the EU VAT identification numbers (VIES): the member
-/// states — Greece as `EL` — and Northern Ireland as `XI`.
 const VAT_ID_COUNTRIES: &[&str] = &[
     "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE", "IT",
     "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "XI",
 ];
 
-/// Validates a USt-IdNr.: the country prefix of an EU member state and its
-/// number — for Germany exactly nine digits, for the other states 2 to 12
-/// letters and digits with at least one digit (the widest national pattern).
-/// Spaces, dots and dashes are allowed for readability; the value is stored
-/// compact and upper case, as invoices and the e-invoice print it. The check
-/// digit is not verified.
 pub fn normalize_vat_id(value: &str) -> Result<String, &'static str> {
     let compact: String = value
         .chars()
@@ -603,10 +543,6 @@ pub fn normalize_vat_id(value: &str) -> Result<String, &'static str> {
     Ok(compact)
 }
 
-/// Validates a German Steuernummer: digits, grouped with slashes or spaces as
-/// the tax office writes it — 10 or 11 digits in the forms of the federal
-/// states (`143/123/12345`, `21/815/08150`, `93815/08152`) or the 13 digits of
-/// the federal form (`9143012312345`). Stored as entered, with single spaces.
 pub fn normalize_tax_number(value: &str) -> Result<String, &'static str> {
     let cleaned = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let digits = cleaned.chars().filter(char::is_ascii_digit).count();
@@ -622,11 +558,6 @@ pub fn normalize_tax_number(value: &str) -> Result<String, &'static str> {
     Ok(cleaned)
 }
 
-/// GMED's own USt-IdNr. or Steuernummer, printed on every invoice and written
-/// into the e-invoice (§ 14 Abs. 4 Nr. 2 UStG): empty, or in its format (QA
-/// 2026-11-10, D-06 and E F-3 — any text was stored and unlocked invoicing).
-/// Only a change is validated: the value already stored may be saved again as
-/// it is, so an older entry does not block the settings form.
 async fn validate_tax_registration_setting(
     pool: &PgPool,
     key: &str,
@@ -700,7 +631,6 @@ fn validate_positive_integer_setting(key: &str, value: &str) -> Result<Value, Up
         }
         return Ok(Value::from(parsed));
     }
-    // 0 sends the first automatic reminder the day after the due date.
     if key == "auto_dunning_grace_days" {
         if !(0..=90).contains(&parsed) {
             return Err(UpdateError::InvalidValue(
@@ -995,7 +925,6 @@ fn validate_required_patient_documents_setting(value: &str) -> Result<Value, Upd
                     .into(),
             ));
         }
-        // `signed`: only a signed document fulfils the rule (the consent form).
         let signed = match object.get("signed") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(value)) => *value,
@@ -1030,8 +959,6 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    /// The consent form asks for a signed document (QA 2026-10-11 B-06); the
-    /// flag survives an administrator's save and must be a boolean.
     #[test]
     fn required_patient_documents_keep_the_signed_flag() {
         let saved = validate_required_patient_documents_setting(
@@ -1106,13 +1033,10 @@ mod tests {
             normalize_bic("C0BADEFFXXX"),
             Err(super::BIC_BANK_CODE_ERROR)
         );
-        // QA R3-04: eleven characters, but a digit in the country part.
         assert_eq!(normalize_bic("COBA1EFFXXX"), Err(super::BIC_COUNTRY_ERROR));
         assert_eq!(normalize_bic("COBADE-FXXX"), Err(super::BIC_LOCATION_ERROR));
     }
 
-    /// QA 2026-11-10 (D-06, E F-3): "XX12" was stored as the agency's
-    /// USt-IdNr. and unlocked invoicing.
     #[test]
     fn vat_id_is_an_eu_country_prefix_with_its_number() {
         assert_eq!(
@@ -1302,7 +1226,6 @@ mod tests {
         }
     }
 
-    /// Owner 2026-10-26: 15 to 720 minutes, 0 switches the idle sign-out off.
     #[test]
     fn idle_logout_minutes_allow_zero_or_fifteen_to_seven_hundred_twenty() {
         for (raw, value) in [("0", 0), ("15", 15), ("120", 120), ("720", 720)] {

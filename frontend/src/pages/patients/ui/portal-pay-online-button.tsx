@@ -8,11 +8,6 @@ import { cn } from "@/lib/utils";
 import { startPortalMolliePayment } from "@/pages/patients/data/portal-api";
 import type { PortalInvoiceItem } from "@/pages/patients/model/portal-shared";
 
-/**
- * «Оплатить онлайн» through Mollie (owner 2026-11-28): leaves for Mollie's
- * checkout; Mollie brings the patient back to «Мои счета». Shown only when the
- * server says the invoice is payable online by this viewer.
- */
 export function PortalPayOnlineButton({
   invoice,
   className,

@@ -36,12 +36,9 @@ type OrderPlanAgreementProps = {
   lang: string;
   status: TreatmentPlanStatus;
   note: string | null | undefined;
-  /** Who set the current status and when (planning payload). */
   statusUpdatedAt?: string | null;
   statusUpdatedByName?: string | null;
-  /** Creation time of the newest appointment of the plan. */
   appointmentsLastAddedAt?: string | null;
-  /** CEO or patient manager on an open order: may generate the PDF and record steps. */
   canEdit: boolean;
   reloadNonce: number;
   onChanged: () => void;
@@ -64,7 +61,6 @@ function latestPlanDocument(documents: DocumentItem[], orderId: string) {
   );
 }
 
-/** The step buttons of the agreement; exported for the static UI test. */
 export function PlanAgreementSteps({
   status,
   lang,
@@ -100,11 +96,6 @@ export function PlanAgreementSteps({
   );
 }
 
-/**
- * Plan for the patient in the planning section (stage 4): the treatment plan
- * PDF and the manual agreement status with its note, next to the appointment
- * list, so the plan is made, shown, sent and agreed in one place.
- */
 export function OrderPlanAgreement({
   orderId,
   patientId,
@@ -124,8 +115,6 @@ export function OrderPlanAgreement({
   const [noteDraft, setNoteDraft] = useState(note ?? "");
   const [busy, setBusy] = useState<"pdf" | "step" | "note" | null>(null);
   const [confirmRevertFinalized, setConfirmRevertFinalized] = useState(false);
-  // Set synchronously: a double click must not record a step twice before
-  // the disabled buttons render.
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const noteId = useId();
@@ -152,12 +141,13 @@ export function OrderPlanAgreement({
     };
   }, [orderId, patientId, reloadNonce]);
 
-  // The plan PDF opens in the preview popup from the eye (owner 2026-12-01).
   const [planPreview, setPlanPreview] = useState<DocumentPreviewObjectUrl | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const mountedRef = useRef(true);
   const planPreviewRef = useRef<DocumentPreviewObjectUrl | null>(null);
-  planPreviewRef.current = planPreview;
+  useEffect(() => {
+    planPreviewRef.current = planPreview;
+  }, [planPreview]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -208,7 +198,6 @@ export function OrderPlanAgreement({
     "Сначала запланируйте хотя бы один приём заказа — план формируется из приёмов.",
     "Zuerst mindestens einen Termin des Auftrags planen – der Plan entsteht aus den Terminen.",
   );
-  // No visit was ever added to the order: there is nothing to put in the plan.
   const noVisits = !appointmentsLastAddedAt;
 
   const generatePdf = async () => {
@@ -221,7 +210,6 @@ export function OrderPlanAgreement({
         template_id: "treatment_plan",
         order_id: orderId,
         patient_id: patientId,
-        // The treatment plan template is German only.
         language: "de",
         replace_document_id: planDocument?.id,
       });
@@ -243,7 +231,6 @@ export function OrderPlanAgreement({
       onChanged();
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
-      // The plan is built from the order's visits: say so instead of the server's English.
       setError(
         message.includes("Treatment plan template requires at least one appointment")
           ? noVisitsText

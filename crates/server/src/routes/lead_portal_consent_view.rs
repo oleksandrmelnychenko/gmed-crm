@@ -1,7 +1,3 @@
-//! Read-only staff view of the patient's Anlage 1 choices.
-//! Older installations have no choice store; that absence is not a refusal.
-//! The caller applies the same authorization as the other cabinet statements.
-
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -63,8 +59,6 @@ pub(super) async fn load(
     if !supported {
         return Ok(Value::Null);
     }
-    // Same selection rule as consent_choices::current_for: a minor's own
-    // choice does not become the guardian's consent. seq orders append-only saves.
     let row = sqlx::query(
         r#"
         SELECT c.choices, c.text_version, c.chosen_at, c.chosen_by, c.access_kind,
@@ -91,87 +85,116 @@ pub(super) async fn load(
     let choices: Value = row.try_get("choices")?;
     let chooser: Option<Uuid> = row.try_get("chosen_by")?;
     let access_kind: String = row.try_get("access_kind")?;
-    let mut name = (access_kind == "self")
-        .then(|| subject_name.trim().to_string())
-        .filter(|name| !name.is_empty() && chooser.is_some());
-    let mut role = None;
-    if access_kind == "guardian"
-        && let Some(user_id) = chooser
-    {
-        let contact: Option<Option<Uuid>> = sqlx::query_scalar(
-            r#"
-            SELECT trusted_contact_id FROM lead_portal_access
-            WHERE lead_id = $1 AND user_id = $2 AND kind = 'guardian'
-            ORDER BY (revoked_at IS NULL) DESC, created_at DESC LIMIT 1
-        "#,
-        )
-        .bind(lead_id)
-        .bind(user_id)
-        .fetch_optional(db)
-        .await?;
-        if let Some(contact_id) = contact.flatten() {
-            let mut conn = db.acquire().await?;
-            if let Some(loaded) = super::lead_representatives::load(&mut conn, lead_id).await?
-                && let Some(person) = loaded.representation.find(contact_id)
-            {
-                name = Some(person.name()).filter(|name| !name.is_empty());
-                role = Some(representative_role(
-                    loaded.representation.minor,
-                    person.role,
-                    person.is_guardian_of_minor(loaded.representation.answers.custody()),
-                ));
-            }
-        }
-        if name.is_none() {
-            name = sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1")
-                .bind(user_id)
-                .fetch_optional(db)
-                .await?
-                .map(|name| name.trim().to_string())
-                .filter(|name| !name.is_empty());
-        }
-    }
     let recorded_how: Option<String> = row.try_get("recorded_how")?;
     let recorded_note: Option<String> = row.try_get("recorded_note")?;
     let mut disclosure: Option<Value> = row.try_get("disclosure")?;
-    // The trusted persons keep the way of the save that recorded them: a later
-    // change of the options carries the disclosure over with its own way.
-    if let Some(d) = disclosure.as_mut().filter(|d| d.is_object())
-        && let Some(chosen_at) = d
-            .get("chosen_at")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    {
-        let origin: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-            r#"
-            SELECT c.recorded_how, c.recorded_note FROM consent_form_choices c
-            WHERE c.template_id = 'privacy_consents' AND c.lead_id = $1
-              AND to_jsonb(c) -> 'disclosure' ->> 'chosen_at' = $2
-            ORDER BY c.seq ASC LIMIT 1
-        "#,
+
+    let guardian_user_id = (access_kind == "guardian").then_some(chooser).flatten();
+    let disclosure_chosen_at = disclosure
+        .as_ref()
+        .filter(|d| d.is_object())
+        .and_then(|d| d.get("chosen_at"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let disclosure_user_id = disclosure
+        .as_ref()
+        .filter(|d| d.get("chosen_by_name").is_none())
+        .and_then(|d| d.get("chosen_by"))
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+
+    let (guardian_identity, disclosure_origin, disclosure_chooser_name) = tokio::try_join!(
+        async {
+            let Some(user_id) = guardian_user_id else {
+                return Ok::<(Option<String>, Option<&'static str>), sqlx::Error>((None, None));
+            };
+            let contact: Option<Option<Uuid>> = sqlx::query_scalar(
+                r#"
+                SELECT trusted_contact_id FROM lead_portal_access
+                WHERE lead_id = $1 AND user_id = $2 AND kind = 'guardian'
+                ORDER BY (revoked_at IS NULL) DESC, created_at DESC LIMIT 1
+            "#,
+            )
+            .bind(lead_id)
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+            let mut guardian_name = None;
+            let mut guardian_role = None;
+            if let Some(contact_id) = contact.flatten() {
+                let mut conn = db.acquire().await?;
+                if let Some(loaded) = super::lead_representatives::load(&mut conn, lead_id).await?
+                    && let Some(person) = loaded.representation.find(contact_id)
+                {
+                    guardian_name = Some(person.name()).filter(|name| !name.is_empty());
+                    guardian_role = Some(representative_role(
+                        loaded.representation.minor,
+                        person.role,
+                        person.is_guardian_of_minor(loaded.representation.answers.custody()),
+                    ));
+                }
+            }
+            if guardian_name.is_none() {
+                guardian_name =
+                    sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1")
+                        .bind(user_id)
+                        .fetch_optional(db)
+                        .await?
+                        .map(|name| name.trim().to_string())
+                        .filter(|name| !name.is_empty());
+            }
+            Ok((guardian_name, guardian_role))
+        },
+        async {
+            let Some(chosen_at) = disclosure_chosen_at.as_deref() else {
+                return Ok::<Option<(Option<String>, Option<String>)>, sqlx::Error>(None);
+            };
+            sqlx::query_as(
+                r#"
+                SELECT c.recorded_how, c.recorded_note FROM consent_form_choices c
+                WHERE c.template_id = 'privacy_consents' AND c.lead_id = $1
+                  AND to_jsonb(c) -> 'disclosure' ->> 'chosen_at' = $2
+                ORDER BY c.seq ASC LIMIT 1
+            "#,
+            )
+            .bind(lead_id)
+            .bind(chosen_at)
+            .fetch_optional(db)
+            .await
+        },
+        async {
+            let Some(user_id) = disclosure_user_id else {
+                return Ok::<Option<Option<String>>, sqlx::Error>(None);
+            };
+            sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1")
+                .bind(user_id)
+                .fetch_optional(db)
+                .await
+                .map(Some)
+        },
+    )?;
+
+    let (name, role) = if guardian_user_id.is_some() {
+        guardian_identity
+    } else {
+        (
+            (access_kind == "self")
+                .then(|| subject_name.trim().to_string())
+                .filter(|name| !name.is_empty() && chooser.is_some()),
+            None,
         )
-        .bind(lead_id)
-        .bind(&chosen_at)
-        .fetch_optional(db)
-        .await?;
-        if let Some((Some(how), note)) = origin {
-            d["recorded_how"] = json!(how);
-            d["recorded_note"] = json!(note);
-        }
+    };
+    if let Some(d) = disclosure.as_mut().filter(|d| d.is_object())
+        && let Some((Some(how), note)) = disclosure_origin
+    {
+        d["recorded_how"] = json!(how);
+        d["recorded_note"] = json!(note);
     }
     if let Some(d) = disclosure
         .as_mut()
         .filter(|d| d.get("chosen_by_name").is_none())
-        && let Some(user_id) = d
-            .get("chosen_by")
-            .and_then(Value::as_str)
-            .and_then(|s| Uuid::parse_str(s).ok())
+        && let Some(original_name) = disclosure_chooser_name
     {
-        let original_name: Option<String> =
-            sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
-                .bind(user_id)
-                .fetch_optional(db)
-                .await?;
         d["chosen_by_name"] = json!(original_name);
     }
     let core_unanswered = disclosure.is_some()
@@ -180,8 +203,6 @@ pub(super) async fn load(
     Ok(json!({
         "version": row.try_get::<String, _>("text_version")?,
         "choices": if core_unanswered { Value::Null } else { choice_values(&choices) },
-        // The persons named for "named recipients" (owner 2026-10-12); not
-        // sanctions-screened.
         "recipients": row.try_get::<Value, _>("recipients")?,
         "disclosure": disclosure,
         "chosen_at": row.try_get::<DateTime<Utc>, _>("chosen_at")?,
@@ -189,7 +210,6 @@ pub(super) async fn load(
         "chosen_by_name": name,
         "chosen_by_role": role,
         "access_kind": access_kind,
-        // How the client gave the choice staff recorded (owner 2026-10-29).
         "recorded_how": recorded_how,
         "recorded_note": recorded_note,
     }))

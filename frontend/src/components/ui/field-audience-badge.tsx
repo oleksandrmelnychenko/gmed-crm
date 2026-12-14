@@ -26,11 +26,6 @@ export function fieldAudienceMeta(
   };
 }
 
-/**
- * Subtle surface tint for inputs/textareas paired with `<FieldAudienceBadge>`
- * so staff can tell at a glance while typing whether the field stays internal
- * to GMED or is shown to the patient.
- */
 export function fieldAudienceInputClass(audience: FieldAudience): string {
   if (audience === "patient") {
     return "bg-sky-50/55 border-sky-200/80 focus-visible:border-sky-400/80 dark:bg-sky-950/25 dark:border-sky-800/60";
@@ -38,10 +33,6 @@ export function fieldAudienceInputClass(audience: FieldAudience): string {
   return "bg-muted/45 border-border/80 dark:bg-muted/25";
 }
 
-/**
- * Compact visibility chip placed beside staff form labels so staff immediately
- * see whether a field stays internal to GMED or is shown to the patient.
- */
 export function FieldAudienceBadge({
   audience,
   lang,
@@ -74,7 +65,6 @@ export function FieldAudienceBadge({
   );
 }
 
-/** Inline field label paired with a `<FieldAudienceBadge>` for `<Field label={...}>`. */
 export function FieldLabelWithAudience({
   children,
   audience,

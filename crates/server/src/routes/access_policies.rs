@@ -53,13 +53,9 @@ struct ResetRequest {
 
 const VALID_ACCESS_LEVELS: &[&str] = &["full", "masked", "hidden", "conditional"];
 
-/// Clinical fields of the patient record that interpreters never see, under
-/// any assignment (owner rule 2026-09-28; QA E-42 2026-10-11).
 const INTERPRETER_CLOSED_CLINICAL_FIELDS: &[&str] =
     &["diagnosis", "medications", "allergies", "vitals"];
 
-/// Whether a policy change would open a clinical field to an interpreter role.
-/// Refused regardless of the row's lock flag.
 fn opens_clinical_record_to_interpreters(
     role: &str,
     entity_type: &str,
@@ -103,8 +99,6 @@ const DEFAULT_PATIENT_POLICIES: &[DefaultPatientPolicy] = &[
     ("teamlead_interpreter", "nationality", "full", None, false),
     ("teamlead_interpreter", "languages", "full", None, false),
     ("teamlead_interpreter", "insurance", "hidden", None, false),
-    // The clinical record is closed to interpreters under any assignment
-    // (owner rule 2026-09-28): hidden and system locked (QA E-42).
     ("teamlead_interpreter", "diagnosis", "hidden", None, true),
     ("teamlead_interpreter", "medications", "hidden", None, true),
     ("teamlead_interpreter", "allergies", "hidden", None, true),
@@ -280,11 +274,6 @@ const DEFAULT_PATIENT_POLICIES: &[DefaultPatientPolicy] = &[
     ("ceo_assistant", "email", "full", None, false),
     ("ceo_assistant", "nationality", "full", None, false),
     ("ceo_assistant", "languages", "full", None, false),
-    // The CEO Assistant reads everything, the clinical record and the medical
-    // PDFs included (`patients.medical.view`), and changes nothing (no
-    // `patients.edit` / `patients.medical.edit`; owner decision 2026-10-11).
-    // The matrix shows that read access, system locked, so it cannot be
-    // narrowed or widened into something the server does not do.
     ("ceo_assistant", "insurance", "full", None, true),
     ("ceo_assistant", "diagnosis", "full", None, true),
     ("ceo_assistant", "medications", "full", None, true),
@@ -303,8 +292,6 @@ type DefaultPolicyColumns = (
     Vec<bool>,
 );
 
-/// `DEFAULT_PATIENT_POLICIES` as parallel columns for a single `UNNEST`
-/// round-trip: per-row INSERTs took ~16s through the DEV tunnel.
 fn default_patient_policy_columns() -> DefaultPolicyColumns {
     let mut roles: Vec<String> = Vec::with_capacity(DEFAULT_PATIENT_POLICIES.len());
     let mut fields: Vec<String> = Vec::with_capacity(DEFAULT_PATIENT_POLICIES.len());
@@ -496,8 +483,6 @@ async fn update_policy(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update policy")
     })?;
 
-    // The cell before the change, for the activity log ("old → new", QA
-    // 2026-11-12 S3-3). A failed read only leaves the old side empty.
     let previous = sqlx::query_as::<_, (String, Option<String>)>(
         "SELECT access_level, condition_type FROM field_access_policies
          WHERE role = $1 AND entity_type = $2 AND field_name = $3
@@ -539,7 +524,6 @@ async fn update_policy(
         ));
     };
 
-    // Audit in the same transaction so the matrix never changes without its row.
     audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(
@@ -626,8 +610,6 @@ async fn reset_entity(
         }
     };
 
-    // How many editable cells differ from the defaults right now: the audit
-    // row names what the reset actually changed (QA 2026-11-12 E-3).
     let changed = match sqlx::query_scalar::<_, i64>(
         r#"
         SELECT count(*)
@@ -711,8 +693,6 @@ async fn reset_entity(
         }
     };
 
-    // The reset is an access change like a single cell edit: it is audited in
-    // the same transaction, so the matrix never changes without its row.
     if let Err(e) = audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(
@@ -878,7 +858,6 @@ mod tests {
                 .expect("default policy");
             assert!(policy.4, "must be system locked: {policy:?}");
         }
-        // The role reads and writes nothing.
         assert!(Role::CeoAssistant.can(Capability::PatientsMedicalView));
         assert!(!Role::CeoAssistant.can(Capability::PatientsMedicalEdit));
         assert!(!Role::CeoAssistant.can(Capability::PatientsEdit));

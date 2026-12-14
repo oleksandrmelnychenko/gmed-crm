@@ -1,30 +1,10 @@
-//! Personnel files (Personalakte / Entgeltunterlagen).
-//!
-//! From 01.01.2027 every document that proves employment and social
-//! insurance is kept digitally, unchanged, promptly and under a
-//! self-explaining name (§ 8 BVV). This module keeps one file per employee:
-//!
-//! * [`documents`]: the append-only archive (upload, versions, download,
-//!   legal hold, deletion after the retention period);
-//! * [`intake`]: scanned files waiting to be assigned to an employee;
-//! * [`profile_import`]: copies of documents from the interpreter profile;
-//! * [`completeness`]: which monthly documents are missing or were archived
-//!   late, and the monthly reminder;
-//! * [`export`]: the ZIP handed to an auditor or the payroll office;
-//! * [`integrity`] and [`tsa`]: hash-chain verification and the daily
-//!   RFC 3161 time stamp.
-//!
-//! Only the CEO holds the `personnel.*` capabilities. An employee with a
-//! login sees their own file (an ownership check, not a capability).
-//! See `docs/personnel-files-plan-2026-09-30_ua.md`.
-
 pub mod completeness;
 pub mod documents;
 pub mod export;
 pub mod intake;
 pub mod integrity;
 pub mod profile_import;
-pub mod tsa;
+pub use gmed_shared::tsa;
 
 use axum::{
     Json, Router,
@@ -130,10 +110,6 @@ pub fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_FILE_SIZE + 1024 * 1024))
 }
 
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
 pub(crate) fn err(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
@@ -146,8 +122,6 @@ pub(crate) fn internal(error: impl std::fmt::Display, context: &str) -> Response
     )
 }
 
-/// Appends one row to the personnel journal through the caller's connection
-/// (inside its transaction when it has one).
 pub(crate) async fn record_event(
     conn: &mut PgConnection,
     employee_id: Option<Uuid>,
@@ -170,8 +144,6 @@ pub(crate) async fn record_event(
     .map(|_| ())
 }
 
-/// Journal row outside a transaction; a failure is logged, not returned,
-/// because the read it records has already happened.
 pub(crate) async fn record_event_logged(
     state: &AppState,
     employee_id: Option<Uuid>,
@@ -230,7 +202,6 @@ async fn setting_text(state: &AppState, key: &str) -> Option<String> {
 
 pub(crate) const DEFAULT_LATE_DAYS: i64 = 7;
 
-/// Days after the end of a month before a document counts as late.
 pub(crate) async fn late_days(state: &AppState) -> i64 {
     setting_text(state, "personnel_late_days")
         .await
@@ -245,7 +216,6 @@ pub(crate) async fn deletion_enabled(state: &AppState) -> bool {
         .is_some_and(|value| value.trim() == "true")
 }
 
-/// The configured time-stamping authority, if any.
 pub(crate) async fn tsa_url(state: &AppState) -> Option<String> {
     setting_text(state, "personnel_tsa_url")
         .await
@@ -253,7 +223,6 @@ pub(crate) async fn tsa_url(state: &AppState) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Parses `YYYY-MM` into the first day of that month.
 pub(crate) fn parse_month(value: &str) -> Option<NaiveDate> {
     let (year, month) = value.trim().split_once('-')?;
     let year = year.parse::<i32>().ok()?;
@@ -278,7 +247,6 @@ fn trimmed(value: Option<String>, max: usize) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// A category row.
 #[derive(Debug, Clone)]
 pub(crate) struct Category {
     pub code: String,
@@ -344,7 +312,6 @@ pub(crate) async fn load_category(
     Ok(row.as_ref().map(Category::from_row))
 }
 
-/// An employee row.
 #[derive(Debug, Clone)]
 pub(crate) struct Employee {
     pub id: Uuid,
@@ -449,7 +416,6 @@ pub(crate) async fn employee_for_user(
     Ok(row.as_ref().map(Employee::from_row))
 }
 
-/// Whether the signed-in user has a personnel file of their own.
 pub async fn has_own_file(state: &AppState, user_id: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM employees WHERE user_id = $1)")
         .bind(user_id)
@@ -458,15 +424,10 @@ pub async fn has_own_file(state: &AppState, user_id: Uuid) -> bool {
         .unwrap_or(false)
 }
 
-// ---------------------------------------------------------------------------
-// Categories and settings
-// ---------------------------------------------------------------------------
-
 async fn list_categories(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> Response {
-    // Labels are needed by the own-file view too; they carry no personal data.
     if !auth.can(Capability::PersonnelView) && !has_own_file(&state, auth.user_id).await {
         return err(StatusCode::FORBIDDEN, "Forbidden");
     }
@@ -573,9 +534,6 @@ struct UpdateSettingsRequest {
     tsa_url: Option<String>,
 }
 
-/// Accepts an empty value (time stamps off) or an absolute `https` URL of a
-/// public host ([`tsa::parse_tsa_url`]): the server posts to this address,
-/// so it must not name the server's own network.
 fn valid_tsa_url(value: &str) -> bool {
     value.is_empty()
         || (value.len() <= 500
@@ -655,11 +613,6 @@ async fn update_settings(
     Json(settings_json(&state).await).into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Employees
-// ---------------------------------------------------------------------------
-
-/// Active staff accounts that are not linked to a personnel file yet.
 async fn list_linkable_users(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -780,8 +733,6 @@ struct EmployeeRequest {
     notes: Option<String>,
 }
 
-/// Validated employee fields. `None` in an optional field of an update means
-/// "unchanged"; an empty string clears it.
 struct EmployeeFields {
     salutation: Option<String>,
     first_name: Option<String>,
@@ -843,7 +794,6 @@ fn parse_employee_fields(body: EmployeeRequest) -> Result<EmployeeFields, Respon
     })
 }
 
-/// Maps constraint violations of the employees table to client errors.
 fn employee_write_error(error: sqlx::Error) -> Response {
     if let sqlx::Error::Database(db_error) = &error {
         match db_error.constraint() {
@@ -1204,7 +1154,6 @@ mod tests {
         assert!(!valid_tsa_url("ftp://tsa.example.org"));
         assert!(!valid_tsa_url("tsa.example.org"));
         assert!(!valid_tsa_url("https://tsa example.org"));
-        // The server's own network is not a time-stamping authority.
         assert!(!valid_tsa_url("https://postgres:5432"));
         assert!(!valid_tsa_url("https://localhost/tsa"));
         assert!(!valid_tsa_url("https://127.0.0.1/tsa"));

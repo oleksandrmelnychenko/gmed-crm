@@ -1,4 +1,3 @@
-/** A category of the document dictionary as the tree needs it. */
 export type TreeCategory = {
   key: string;
   parent_key?: string | null;
@@ -6,7 +5,6 @@ export type TreeCategory = {
 };
 
 export type OrderedTreeCategory<T extends TreeCategory> = T & {
-  /** 0 for a top-level category, 1 for its children, … */
   depth: number;
 };
 
@@ -15,14 +13,6 @@ function bySortOrder(left: TreeCategory, right: TreeCategory) {
   return order !== 0 ? order : left.key.localeCompare(right.key);
 }
 
-/**
- * The categories in tree order: every top-level category followed by its
- * children (depth-first), siblings by their sort order. A category whose
- * parent is unknown is shown on the top level, so nothing is lost; the
- * sort order of one level never moves a child under another parent
- * (QA 2026-10-11 B-12: a flat sort put "Labor / Analyse" under ADMIN and
- * "PERS · Reisepass" under UEB).
- */
 export function orderCategoryTree<T extends TreeCategory>(
   categories: readonly T[],
 ): Array<OrderedTreeCategory<T>> {
@@ -51,8 +41,6 @@ export function orderCategoryTree<T extends TreeCategory>(
     }
   };
   for (const root of [...roots].sort(bySortOrder)) visit(root, 0);
-  // A cycle in the parents (never written by the migrations) still shows
-  // every category once.
   for (const category of [...categories].sort(bySortOrder)) visit(category, 0);
   return ordered;
 }

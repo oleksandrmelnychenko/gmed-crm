@@ -46,7 +46,6 @@ describe("LeadPayerPaperPath (re-check V-A7)", () => {
       "Заполните анкету плательщика по ссылке или загрузите подписанную на бумаге Selbstauskunft и документ плательщика",
     );
     expect(html).toContain('data-testid="lead-payer-paper-upload-open"');
-    // Short button labels under the «Бумажный путь» title (owner polish 2026-10-29).
     expect(html).toContain("Загрузить документ</button>");
     expect(html).toContain('data-testid="lead-payer-paper-generate"');
     expect(html).toContain("Создать анкету</button>");
@@ -71,9 +70,7 @@ describe("LeadPayerPaperPath (re-check V-A7)", () => {
     expect(entered).toContain("внесены сотрудником с бумажной анкеты");
     expect(entered).toContain("Открыть ответы</button>");
     expect(entered).not.toContain("Анкета отправлена плательщиком по ссылке");
-    // The signed paper form is still to be filed.
     expect(entered).toContain('data-testid="lead-payer-paper-generate"');
-    // Read-only staff see the state, not the button.
     expect(render(missing, { canEdit: false })).not.toContain("lead-payer-paper-answers-open");
   });
 

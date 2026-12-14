@@ -71,8 +71,6 @@ type CorrectionBuildResult =
   | { ok: true; payload: PatientLabResultCorrectionPayload }
   | { ok: false; error: PatientLabCorrectionValidationError };
 
-// Berlin wall clock with seconds and milliseconds, so an unchanged correction
-// round-trips the stored instant exactly.
 function toBerlinDateTimeInput(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -462,7 +460,6 @@ function formatCorrectionTimestamp(value: string) {
   return formatAppDateTime(value) || value;
 }
 
-/** A merge renames a value with the note «old → new» (POST lab-results/merge). */
 export function isPatientLabMerge(item: Pick<PatientLabResult, "analyte_name" | "correction_note">) {
   const note = item.correction_note?.trim() ?? "";
   const name = item.analyte_name?.trim() ?? "";
@@ -478,8 +475,6 @@ export function PatientLabCorrectionMetadata({
 }) {
   if (!item.corrected_at) return null;
   const when = formatCorrectionTimestamp(item.corrected_at);
-  // One line inside the table row, so the source document above it stays in
-  // view after a merge (owner 2026-12-13); who and why are in the tooltip.
   const details = [when, item.corrected_by_name, item.correction_note].filter(Boolean).join(" · ");
   return (
     <span

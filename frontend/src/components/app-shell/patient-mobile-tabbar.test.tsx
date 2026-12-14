@@ -199,7 +199,6 @@ describe("PatientMobileTabbar virtual keyboard detection", () => {
     const harness = createKeyboardHarness({ innerHeight: 844, vvHeight: 844, vvScale: 1 });
     expect(harness.latest()).toBe(false);
 
-    // Pinch-zooming to 1.6x shrinks visualViewport.height by >130px but must NOT hide the tabbar.
     harness.vv.scale = 1.6;
     harness.vv.height = 527;
     harness.fireResize();
@@ -212,17 +211,13 @@ describe("PatientMobileTabbar virtual keyboard detection", () => {
     const textInput = { tagName: "INPUT", type: "text" } as unknown as EventTarget;
     const harness = createKeyboardHarness({ innerHeight: 844, vvHeight: 844, vvScale: 1, coarse: true });
 
-    // Tapping a text field on a coarse-pointer device opens the keyboard.
     harness.fireFocusIn(textInput);
     expect(harness.latest()).toBe(true);
 
-    // Keyboard shrinks visualViewport.
     harness.vv.height = 510;
     harness.fireResize();
     expect(harness.latest()).toBe(true);
 
-    // Android Back hides the keyboard: visualViewport returns to full height while
-    // activeElement remains on the text input.
     harness.vv.height = 844;
     harness.fireResize();
     expect(harness.latest()).toBe(false);
@@ -238,11 +233,9 @@ describe("PatientMobileTabbar virtual keyboard detection", () => {
     harness.fireFocusIn(firstInput);
     expect(harness.latest()).toBe(true);
 
-    // Moving focus directly to another text entry element keeps keyboardOpen true without flicker.
     harness.fireFocusOut(firstInput, secondInput);
     expect(harness.latest()).toBe(true);
 
-    // Blurring to non-input clears keyboardOpen once the deferred animation frame runs.
     harness.fireFocusOut(secondInput, null);
     expect(harness.latest()).toBe(true);
     harness.flushFrames();

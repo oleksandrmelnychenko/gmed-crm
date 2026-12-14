@@ -29,10 +29,6 @@ import {
   type ConciergeQueuePatientOption,
 } from "./model";
 
-/**
- * Number of concierge services ready to bill, for the tab badge. 0 for roles
- * without the list or when it cannot be loaded.
- */
 export function useConciergeBillingQueueCount(reloadToken: number): number {
   const { user } = useAuth();
   const allowed = canReadConciergeBillingQueue(user?.role);
@@ -54,7 +50,6 @@ export function useConciergeBillingQueueCount(reloadToken: number): number {
   return allowed ? count : 0;
 }
 
-/** Billing work list: concierge services with billing status «ready». */
 export function ConciergeBillingQueue({
   initialPatientId = "",
   reloadToken = 0,
@@ -320,7 +315,6 @@ export function ConciergeBillingQueue({
         rowsGrowWithContent
         storageKey="invoices-concierge-billing-queue"
         toolbarClassName="items-center"
-        // Opens the price dialog, billing dialog, or invoice sheet right here without redirecting away.
         onRowClick={runRowAction}
         mobilePrimaryColumnId="service"
         mobileDetailColumnIds={["patient", "order", "date", "sale_price", "action"]}

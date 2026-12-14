@@ -1,11 +1,16 @@
+import { Suspense, lazy } from "react";
 import { Activity } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { appDateKeyOf, formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { PortalSection as Section } from "./portal-page-layout";
+import type { PortalVitalsChartSeries } from "./portal-vitals-trends-chart";
 
-/** One measurement as `GET /me/clinical` sends it in `vitals_history` (oldest first). */
+const LazyPortalVitalsTrendsChart = lazy(() => import("./portal-vitals-trends-chart"));
+
+const DE_NUMBER_FORMAT = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const RU_NUMBER_FORMAT = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+
 export type PortalVitalPoint = {
   measured_at: string;
   weight_kg: number | string | null;
@@ -17,8 +22,7 @@ export type PortalVitalPoint = {
   oxygen_saturation: number | null;
 };
 
-type Series = { key: string; label: string; dashed?: boolean };
-type Metric = { id: string; title: string; unit: string; series: Series[] };
+type Metric = { id: string; title: string; unit: string; series: PortalVitalsChartSeries[] };
 
 function day(value: string): string {
   const key = appDateKeyOf(value);
@@ -38,11 +42,6 @@ function num(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/**
- * How the patient's measurements changed over time (owner 2026-11-28): one
- * small line chart per measure, each on its own scale. A measure with a single
- * value shows the value alone; one never measured is left out.
- */
 export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
   const { lang } = useLang();
   const de = lang === "de";
@@ -90,7 +89,8 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
     }))
     .filter((chart) => chart.data.length > 0);
   if (charts.length === 0) return null;
-  const format = (value: number) => new Intl.NumberFormat(de ? "de-DE" : "ru-RU", { maximumFractionDigits: 1 }).format(value);
+  const formatter = de ? DE_NUMBER_FORMAT : RU_NUMBER_FORMAT;
+  const format = (value: number) => formatter.format(value);
 
   return (
     <Section icon={Activity} title={de ? "Verlauf der Messwerte" : "Динамика показателей"} data-testid="portal-vitals-trends">
@@ -113,44 +113,15 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
               </p>
               {data.length > 1 ? (
                 <div className="mt-1 h-32 min-w-0 touch-pan-y sm:h-28">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer>
-                      <CartesianGrid stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
-                      <XAxis
-                        dataKey="xKey"
-                        tickFormatter={(key: string) => rowByKey.get(key)?.compactDate ?? key}
-                        tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
-                        tickLine={false}
-                        axisLine={false}
-                        interval="preserveStartEnd"
-                        padding={{ left: 8, right: 8 }}
-                        minTickGap={24}
-                      />
-                      <YAxis width={34} domain={["auto", "auto"]} tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} tickFormatter={(value: number) => format(value)} />
-                      <Tooltip
-                        allowEscapeViewBox={{ x: false, y: false }}
-                        wrapperStyle={{ pointerEvents: "none", zIndex: 10 }}
-                        labelFormatter={(key) => rowByKey.get(String(key))?.tooltipLabel ?? String(key)}
-                        formatter={(value, name) => [`${format(Number(value))}${metric.unit ? ` ${metric.unit}` : ""}`, name]}
-                        contentStyle={{ fontSize: 11, padding: "4px 8px", borderRadius: 8, background: "var(--card)", borderColor: "var(--border)", color: "var(--foreground)" }}
-                      />
-                      {metric.series.map((series) => (
-                        <Line
-                          key={series.key}
-                          type="monotone"
-                          dataKey={series.key}
-                          name={series.label}
-                          stroke="var(--foreground)"
-                          strokeWidth={2}
-                          strokeDasharray={series.dashed ? "5 4" : undefined}
-                          dot={{ r: 3, fill: "var(--foreground)", stroke: "var(--background)", strokeWidth: 2 }}
-                          activeDot={{ r: 5 }}
-                          connectNulls
-                          isAnimationActive={false}
-                        />
-                      ))}
-                    </LineChart>
-                  </ResponsiveContainer>
+                  <Suspense fallback={<div className="h-full w-full rounded bg-muted/30" />}>
+                    <LazyPortalVitalsTrendsChart
+                      data={data}
+                      series={metric.series}
+                      unit={metric.unit}
+                      rowByKey={rowByKey}
+                      formatValue={format}
+                    />
+                  </Suspense>
                 </div>
               ) : null}
               {metric.series.length > 1 ? (

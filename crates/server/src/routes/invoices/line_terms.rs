@@ -1,16 +1,3 @@
-//! The unit and the VAT exemption of each stored invoice line, as the printed
-//! documents and the e-invoice state them (QA3, qa-fix-115):
-//!
-//! * the unit code (BT-130) follows the line's unit; lines billed from a quote
-//!   carry no unit of their own, so the order position's catalogue unit is
-//!   read through `source_order_leistung_id` (an interim's «Dolmetscherbetreuung»
-//!   was `C62` instead of `HUR`);
-//! * the reason for a line without VAT is its tax profile's
-//!   ([`crate::tax_exemptions`]).
-//!
-//! Credit notes and Stornorechnungen take the terms of the invoice line they
-//! correct.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -21,24 +8,17 @@ use crate::tax_exemptions::{Exemption, ExemptionCatalog};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InvoiceLineTerms {
-    /// The unit label of the line (`hour`, `Std.`, `day`, …).
     pub unit: Option<String>,
-    /// Why the line carries no VAT; `None` for a taxed line.
     pub exemption: Option<Exemption>,
-    /// The German name of a catalogue line stored with the Russian UI name
-    /// (QA3: «Услуги переводчика QA2-C form» on a German invoice); `None`
-    /// keeps the stored description.
     pub german_description: Option<String>,
 }
 
-/// The catalogue texts of an order position a line was billed from.
 struct SourceLine {
     unit: Option<String>,
     name_de: Option<String>,
     name_ru: Option<String>,
 }
 
-/// The terms of each line of `line_items` (same order).
 pub(crate) async fn invoice_line_terms(
     conn: &mut PgConnection,
     line_items: &Value,
@@ -99,9 +79,6 @@ pub(crate) async fn invoice_line_terms(
         .collect())
 }
 
-/// The German wording of a line stored with the catalogue's Russian UI name:
-/// the Russian name gives way to the German
-/// one; anything typed after it stays. `None` for any other description.
 fn german_description(
     description: &str,
     name_ru: Option<&str>,
@@ -124,7 +101,6 @@ fn german_description(
     })
 }
 
-/// The unit a stored line names itself; the placeholder `unit` names none.
 fn own_unit(line: &Value) -> Option<&str> {
     line.get("unit")
         .and_then(Value::as_str)

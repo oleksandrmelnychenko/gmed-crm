@@ -16,7 +16,6 @@ import type {
   PatientAssignment,
 } from "@/pages/appointments/model/types";
 
-/** A `datetime-local` value (Berlin wall clock) as a UTC instant for the API. */
 export function toRfc3339(localDateTime: string) {
   return berlinLocalInputToIso(localDateTime) ?? "";
 }
@@ -52,16 +51,11 @@ export function buildServiceDraft(
     endsAt: toDateTimeLocalInput(service.ends_at),
     actualCost: service.actual_cost ?? "",
     currency: service.currency || "EUR",
-    // System notes ("Automatisch aus nichtmedizinischem Termin erstellt") in the UI language.
     serviceNotes: localizeTaskNote(service.service_notes, getLang()),
     billingNotes: service.billing_notes ?? "",
   };
 }
 
-/**
- * The moment follow-up deadlines count from: the visit's end, which for a
- * visit over several days lies on its last day.
- */
 export function appointmentAnchorDateTime(detail: AppointmentDetail) {
   const time = detail.time_end ?? detail.time_start ?? "09:00";
   const day =
@@ -134,11 +128,6 @@ export function buildHandoffStakeholders(
   );
 }
 
-/**
- * The helpers of this module that read the UI language themselves.
- * Components and hooks take them from `useAppointmentWorkflowHelpers()`, which binds them to
- * the current language, so their text follows a live language switch.
- */
 export const APPOINTMENT_WORKFLOW_LANGUAGE_HELPERS = {
   buildHandoffStakeholders,
   buildServiceDraft,

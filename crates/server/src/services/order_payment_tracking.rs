@@ -4,8 +4,6 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-/// Staff-only payment notices. A durable snapshot deduplicates unchanged states;
-/// no state in this tracker prevents conversion, booking, or execution.
 pub async fn sync_notifications(
     state: &AppState,
     order_id: Option<Uuid>,
@@ -42,12 +40,6 @@ pub async fn sync_notifications(
         let due: Option<chrono::DateTime<chrono::Utc>> = row.try_get("prepayment_due_at")?;
         let signed: bool = row.try_get("signed")?;
         changed_orders.push((order, row.try_get::<Option<Uuid>, _>("source_lead_id")?));
-        // On first rollout, seed settled/unrequired orders silently. Pending
-        // signed orders and subsequent changes are actionable for finance.
-        // An order without a required prepayment has nothing to track: its
-        // payments are followed on the invoices, so no "prepayment status"
-        // notice is sent for them (QA D2-11: "Предоплата не требуется ·
-        // Остаток 0,00 €" on every payment while 400 € were still owed).
         if status != "not_required"
             && (previous.is_some()
                 || status != "paid"

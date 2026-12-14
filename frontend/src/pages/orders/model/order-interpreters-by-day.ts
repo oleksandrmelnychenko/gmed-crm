@@ -1,15 +1,10 @@
 import type { OrderPipelineAppointment } from "./order-pipeline";
 import { groupAppointmentsByDay, type PlannedAppointmentGroup } from "./order-planned-appointments";
 
-/** A completed appointment takes no new interpreter (server rule). */
 export function canTakeInterpreter(appointment: OrderPipelineAppointment) {
   return appointment.status !== "completed" && appointment.status !== "cancelled";
 }
 
-/**
- * Whether the planning readiness counts the appointment as still without an
- * interpreter: an open medical visit with nobody booked, or a declined booking.
- */
 export function needsInterpreter(appointment: OrderPipelineAppointment) {
   if (
     appointment.appointment_type !== "medical"
@@ -22,13 +17,10 @@ export function needsInterpreter(appointment: OrderPipelineAppointment) {
 }
 
 export type InterpreterDay = PlannedAppointmentGroup & {
-  /** Appointments of the day that can still take an interpreter. */
   assignableIds: string[];
-  /** Open medical appointments of the day without an interpreter. */
   missingCount: number;
 };
 
-/** The order's planned appointments by day, with what the day still needs. */
 export function interpreterDays(
   appointments: readonly OrderPipelineAppointment[],
 ): InterpreterDay[] {
@@ -39,11 +31,6 @@ export function interpreterDays(
   }));
 }
 
-/**
- * The appointments a day action preselects: those without an interpreter (or
- * with a declined booking); when every one is covered, all open ones, so the
- * day can be handed to another interpreter in one step.
- */
 export function defaultDaySelection(day: InterpreterDay): string[] {
   const open = day.appointments.filter(canTakeInterpreter);
   const uncovered = open.filter(
@@ -58,7 +45,6 @@ export type BatchFailure = {
   appointment_id: string;
   code?: string;
   message?: string;
-  /** Overlaps of a `schedule_conflict`, as the appointment form receives them. */
   conflicts?: unknown;
 };
 
@@ -85,11 +71,6 @@ const BATCH_FAILURE_TEXT: Record<string, { ru: string; de: string }> = {
   },
 };
 
-/**
- * One refusal of the batch in the UI language. A schedule conflict is worded
- * by the appointment form's own conflict formatter (passed in, bound to the
- * current language), so both places say the same.
- */
 export function batchFailureMessage(
   failure: BatchFailure,
   lang: string,
@@ -111,7 +92,6 @@ export function batchFailureMessage(
   return failure.message ?? failure.code ?? "";
 }
 
-/** Per-appointment refusals from a 403/409 of the batch endpoint. */
 export function batchFailures(body: unknown): BatchFailure[] {
   if (!body || typeof body !== "object") return [];
   const failures = (body as { failures?: unknown }).failures;

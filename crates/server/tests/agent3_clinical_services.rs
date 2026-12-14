@@ -183,8 +183,6 @@ async fn interpreter_suggestions_prefer_history_and_exclude_avoid_without_langua
     .await
     .unwrap();
 
-    // A cancelled and a future visit with the preferred interpreter do not
-    // count as "worked before" (concierge QA 2026-11-12, E F5).
     sqlx::query(
         r#"INSERT INTO appointments (
                 patient_id, interpreter_id, appointment_type, title, date, time_start,
@@ -200,8 +198,6 @@ async fn interpreter_suggestions_prefer_history_and_exclude_avoid_without_langua
     .await
     .unwrap();
 
-    // The neutral interpreter is booked for another patient at the same time
-    // (E F2): marked busy and never ranked above a free interpreter.
     let other_patient_id = seed_patient(&pool, admin_id, &format!("{tag}-other")).await;
     sqlx::query(
         r#"INSERT INTO appointments (

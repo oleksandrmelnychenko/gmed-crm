@@ -108,12 +108,6 @@ const copy = {
   },
 } as const;
 
-/**
- * Who may change the files of a task. The creator or a higher role manages
- * every file (`canModify`); the assignee adds files to its task and removes
- * only the ones it uploaded itself (`canUpload` + `currentUserId`). The server
- * enforces the same rule.
- */
 export function canRemoveTaskAttachment(
   attachment: Pick<ConciergeTaskAttachment, "uploaded_by">,
   access: { canModify: boolean; canUpload?: boolean; currentUserId?: string | null },
@@ -134,7 +128,6 @@ export function ConciergeTaskAttachments({
   taskId: string;
   lang: Lang;
   canModify: boolean;
-  /** The assignee may attach files even without `canModify`. */
   canUpload?: boolean;
   currentUserId?: string | null;
 }) {

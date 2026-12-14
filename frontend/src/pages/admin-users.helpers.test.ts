@@ -131,7 +131,6 @@ describe("admin users page model", () => {
     );
     const itAdminRoles = getAssignableAdminUserRoles(false);
     expect(itAdminRoles).not.toContain("ceo");
-    // Owner decision 2026-09-20: the IT admin manages every user but the CEO.
     expect(itAdminRoles).toContain("ceo_assistant");
     expect(itAdminRoles).toEqual(
       ADMIN_USER_ROLE_KEYS.filter((role) => role !== "ceo" && role !== "patient"),
@@ -141,7 +140,6 @@ describe("admin users page model", () => {
   it("never offers the patient role and keeps a portal account on its role", () => {
     expect(getAssignableAdminUserRoles(true)).not.toContain("patient");
     expect(getAssignableAdminUserRoles(false, "billing")).not.toContain("patient");
-    // QA E-30: a portal login never becomes a staff login.
     expect(getAssignableAdminUserRoles(true, "patient")).toEqual(["patient"]);
     expect(getAssignableAdminUserRoles(false, "patient")).toEqual(["patient"]);
   });
@@ -256,7 +254,6 @@ describe("admin users page model", () => {
 
     const actions = getAdminUserActions(paused, { canManageCeo: false, currentUserId: "it-admin", now });
     expect(actions).toMatchObject({ isLocked: false, isLoginPaused: true, canUnlock: true });
-    // A paused CEO stays with the CEO.
     const ceoPaused = getAdminUserActions(
       user({ role: "ceo", login_paused_until: "2026-11-10T15:30:00Z" }),
       { canManageCeo: false, currentUserId: "it-admin", now },
@@ -309,7 +306,6 @@ describe("admin users page model", () => {
         withEmailText,
       ),
     ).toBe("Адрес уже занят");
-    // An older server sends only the English sentence.
     expect(describeAdminUserError(new Error("Email already exists"), withEmailText)).toBe("Адрес уже занят");
     expect(describeAdminUserError(new Error("Email already exists"), guardMessages)).toBe(
       "Email already exists",

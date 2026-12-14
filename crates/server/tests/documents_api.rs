@@ -71,11 +71,6 @@ async fn bytes_request(
     (status, bytes)
 }
 
-/// Extract text from a generated PDF for content assertions. PDF word-wrapping
-/// inserts line breaks mid-phrase (so e.g. a label and its value land on
-/// separate lines), which `pdf_extract` surfaces as newlines. We collapse every
-/// run of whitespace to a single space so `contains(...)` checks assert on
-/// content rather than on where the layout happens to wrap.
 fn extract_pdf_text(bytes: &[u8]) -> String {
     let raw = pdf_extract::extract_text_from_mem(bytes).unwrap();
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -171,8 +166,6 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     .unwrap()
 }
 
-/// A patient under 18: the child consent forms are generated only for a
-/// minor (QA 2026-10-12 B2-05).
 async fn seed_minor_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     let patient_id = seed_patient(pool, created_by, tag).await;
     make_minor(pool, patient_id).await;
@@ -187,7 +180,6 @@ async fn make_minor(pool: &PgPool, patient_id: Uuid) {
         .unwrap();
 }
 
-/// Whether the template is one of the child consent forms.
 fn is_child_consent_template(template_id: &str) -> bool {
     matches!(
         template_id,
@@ -354,8 +346,6 @@ async fn seed_appointment(
     .await
 }
 
-/// An all-day visit on `date`. Visits of one patient or doctor must not
-/// overlap, so a second visit of the same patient needs another day.
 async fn seed_appointment_on(
     pool: &PgPool,
     patient_id: Uuid,
@@ -532,7 +522,6 @@ async fn seed_patient_share_consent(
     .unwrap();
 }
 
-/// The stored number of a document.
 async fn detail_number(pool: &PgPool, document_id: Uuid) -> String {
     sqlx::query_scalar("SELECT document_number FROM documents WHERE id = $1")
         .bind(document_id)
@@ -541,8 +530,6 @@ async fn detail_number(pool: &PgPool, document_id: Uuid) -> String {
         .unwrap()
 }
 
-/// `<prefix>-<YYYYMMDD>-<NNNNNN>`, the one format of new document numbers
-/// (QA 2026-10-11 B-19).
 fn is_sequential_document_number(number: &str, prefix: &str) -> bool {
     let Some(rest) = number
         .strip_prefix(prefix)
@@ -561,7 +548,6 @@ fn is_sequential_document_number(number: &str, prefix: &str) -> bool {
     )
 }
 
-/// The required-document alerts of a patient as the CEO sees them.
 async fn required_document_alerts(app: &axum::Router, bearer: &str, patient_id: Uuid) -> Value {
     let (status, body) = json_request(
         app,
@@ -575,7 +561,6 @@ async fn required_document_alerts(app: &axum::Router, bearer: &str, patient_id: 
     body
 }
 
-/// Whether the rule `key` of the alerts is fulfilled.
 fn rule_fulfilled(alerts: &Value, key: &str) -> bool {
     alerts["required_documents"]
         .as_array()
@@ -1012,11 +997,6 @@ async fn document_upload_without_explicit_art_is_auto_classified_from_filename()
     );
 }
 
-/// Regression: axum's `Multipart` defaults to a 2 MB request-body limit, so an
-/// upload larger than 2 MB was rejected with 413 *before* the handler's own
-/// `MAX_FILE_SIZE` (25 MB) check could run. The `/documents/upload` route now
-/// raises that limit, so a multi-megabyte file uploaded *without* an explicit
-/// name still succeeds and is auto-named from its filename.
 #[tokio::test]
 async fn large_document_upload_without_name_succeeds_and_is_auto_named() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -1029,12 +1009,10 @@ async fn large_document_upload_without_name_succeeds_and_is_auto_named() {
     let appointment_id =
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
 
-    // 3 MB: larger than axum's 2 MB multipart default, smaller than MAX_FILE_SIZE.
     let mut big_pdf = b"%PDF-1.4\n".to_vec();
     big_pdf.resize(3 * 1024 * 1024, b' ');
     let file_name = format!("grosser-scan-{tag}.pdf");
 
-    // Deliberately omit `auto_name`: the name must be formed automatically.
     let (status, upload_body) = multipart_upload(
         &app,
         "/api/v1/documents/upload",
@@ -1135,9 +1113,6 @@ async fn intake_queue_contains(app: &axum::Router, bearer: &str, document_id: &s
         .any(|item| item["id"] == document_id)
 }
 
-/// Owner decision 2026-09-28: the intake queue is based on a missing category
-/// or document type (and draft scans), not on the origin — a classified portal
-/// upload leaves the queue.
 #[tokio::test]
 async fn classified_portal_upload_leaves_the_intake_queue() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -1165,7 +1140,6 @@ async fn classified_portal_upload_leaves_the_intake_queue() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let document_id = body["id"].as_str().unwrap().to_string();
 
-    // The patient's pick (analysis, lab category) is not a staff classification.
     assert!(intake_queue_contains(&app, &admin_bearer, &document_id).await);
     let (status, detail) = json_request(
         &app,
@@ -1193,7 +1167,6 @@ async fn classified_portal_upload_leaves_the_intake_queue() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Still a portal upload, but classified: out of the queue.
     let ursprung: Option<String> =
         sqlx::query_scalar("SELECT ursprung FROM documents WHERE id = $1")
             .bind(Uuid::parse_str(&document_id).unwrap())
@@ -1381,7 +1354,6 @@ async fn patient_manager_keeps_own_manual_intake_until_it_is_linked() {
     let own_scan = upload(uploader.clone(), format!("scan-{tag}.pdf")).await;
     let ceo_scan = upload(admin_bearer.clone(), format!("ceo-scan-{tag}.pdf")).await;
 
-    // The uploader sees, opens and downloads its own unlinked scan ...
     assert!(in_queue(uploader.clone(), own_scan).await);
     let (status, detail) = json_request(
         &app,
@@ -1403,7 +1375,6 @@ async fn patient_manager_keeps_own_manual_intake_until_it_is_linked() {
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&bytes).contains("%PDF-scan-station%"));
 
-    // ... but neither another manager's view of it nor someone else's scan.
     assert!(!in_queue(uploader.clone(), ceo_scan).await);
     assert!(!in_queue(colleague.clone(), own_scan).await);
     let (status, _) = json_request(
@@ -1416,8 +1387,6 @@ async fn patient_manager_keeps_own_manual_intake_until_it_is_linked() {
     .await;
     assert_ne!(status, StatusCode::OK);
 
-    // Review links it to the uploader's patient; from then on the usual
-    // patient assignment decides.
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     seed_patient_assignment(&pool, patient_id, uploader_id, admin_id).await;
     let (status, body) = json_request(
@@ -1474,7 +1443,6 @@ async fn concierge_multipart_upload_requires_all_allow_and_stays_nonmedical_inte
         ("is_medical", "false".to_string()),
         ("visibility", "patient_visible".to_string()),
     ];
-    // The documents page asks before it offers «Загрузить» (owner 2026-11-12).
     let upload_access = || {
         let app = &app;
         let bearer = concierge_bearer.clone();
@@ -1545,7 +1513,6 @@ async fn concierge_multipart_upload_requires_all_allow_and_stays_nonmedical_inte
         ("auto_name", format!("Medical concierge upload {tag}")),
         ("art", "medical_report".to_string()),
         ("category", "medical".to_string()),
-        // A forged false flag must not override medical art/category metadata.
         ("is_medical", "false".to_string()),
         ("visibility", "internal".to_string()),
     ];
@@ -1589,10 +1556,6 @@ async fn concierge_multipart_upload_requires_all_allow_and_stays_nonmedical_inte
     );
 }
 
-/// QA 2026-11-13 F-x2: the CEO grants the concierge the non-medical document
-/// upload rule through the access API (no 422), the documents page then offers
-/// «Загрузить», a non-medical upload works and a medical one stays refused. An
-/// all-documents view rule still crosses the medical boundary.
 #[tokio::test]
 async fn ceo_grants_concierge_non_medical_upload_rule_through_access_api() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -2199,7 +2162,6 @@ async fn interpreter_sees_only_released_medical_documents_for_assigned_patient()
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
     let interpreter_id = seed_user(&pool, &tag, "interpreter").await;
     seed_patient_assignment(&pool, patient_id, interpreter_id, admin_id).await;
-    // Documents filed on an appointment open for that appointment's interpreter.
     sqlx::query("UPDATE appointments SET interpreter_id = $2 WHERE id = $1")
         .bind(appointment_id)
         .bind(interpreter_id)
@@ -2259,8 +2221,6 @@ async fn interpreter_sees_only_released_medical_documents_for_assigned_patient()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A released document of another interpreter's visit of the same patient
-    // stays closed: the patient link does not widen the appointment scope.
     let other_interpreter_id = seed_user(&pool, &format!("{tag}-other"), "interpreter").await;
     let other_appointment_id = seed_appointment_on(
         &pool,
@@ -2310,15 +2270,12 @@ async fn interpreter_sees_only_released_medical_documents_for_assigned_patient()
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// How the interpreter is linked to the patient: a manager's manual
-/// assignment, or the link booking him on a visit grants.
 #[derive(Clone, Copy, Debug)]
 enum InterpreterPatientLink {
     Manual,
     Booking,
 }
 
-/// A patient document filed on no appointment.
 async fn seed_unfiled_document(
     pool: &PgPool,
     uploaded_by: Uuid,
@@ -2362,11 +2319,6 @@ fn listed_ids(body: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Owner decision 2026-09-28 ("only what is opened to him"): the patient
-/// link — manual or from a booking — does not open the patient's documents.
-/// The interpreter sees a document only when it is shared to him, assigned
-/// to him for translation, or filed on his own appointment (as the booked
-/// interpreter or its owner); the patient manager keeps seeing everything.
 async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterPatientLink) {
     let Some((app, pool, admin_id, _admin_bearer)) = test_context().await else {
         return;
@@ -2375,8 +2327,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let provider_id = seed_provider(&pool, &tag).await;
     let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
-    // Visits of the patient on separate days from today on, so a booking
-    // link stays inside the access window.
     let today = gmed_server::app_time::today();
     let day = |offset: u64| {
         (today + chrono::Days::new(offset))
@@ -2426,7 +2376,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         .execute(&pool)
         .await
         .unwrap();
-    // Older data may still name an interpreter as the curator of a visit.
     sqlx::query("UPDATE appointments SET owner_user_id = $2 WHERE id = $1")
         .bind(owned_visit_id)
         .bind(interpreter_id)
@@ -2449,7 +2398,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
     .await
     .unwrap();
 
-    // Closed: the patient's documents nobody opened to the interpreter.
     let internal_id = seed_unfiled_document(
         &pool,
         pm_id,
@@ -2491,7 +2439,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         &format!("{tag}-other-visit"),
     )
     .await;
-    // Unreleased medical findings of his own visit stay closed as before.
     let own_visit_internal_medical_id = seed_document(
         &pool,
         pm_id,
@@ -2504,7 +2451,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
     )
     .await;
 
-    // Open: shared to him, assigned to him for translation, filed on his visit.
     let shared_id = seed_unfiled_document(
         &pool,
         pm_id,
@@ -2547,8 +2493,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         &format!("{tag}-owned-visit"),
     )
     .await;
-    // Also open: his own upload, and the source and the result of a
-    // translation request assigned to him, once it is completed too.
     let own_upload_id = seed_unfiled_document(
         &pool,
         interpreter_id,
@@ -2579,7 +2523,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         &format!("{tag}-completed-result"),
     )
     .await;
-    // Closed: a completed request of another interpreter.
     let foreign_completed_id = seed_unfiled_document(
         &pool,
         pm_id,
@@ -2635,11 +2578,8 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         .execute(&pool)
         .await
         .unwrap();
-    // An open request nobody assigned to him does not open the document.
     let unassigned_request_id =
         seed_document_translation_request(&pool, internal_id, patient_id, pm_id).await;
-    // A colleague's request on a document shared to him, with her draft,
-    // stays hers.
     let colleague_request_id =
         seed_document_translation_request(&pool, shared_id, patient_id, pm_id).await;
     sqlx::query(
@@ -2723,8 +2663,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{link:?} detail of {id}: {body}");
-        // The seeded rows carry no file: passing the access check ends at the
-        // missing file, not at 403.
         let (status, body) = json_request(
             &app,
             "GET",
@@ -2748,9 +2686,6 @@ async fn assert_interpreter_sees_only_documents_opened_to_him(link: InterpreterP
         assert_eq!(status, StatusCode::OK, "patient manager detail of {id}");
     }
 
-    // The translation queue shows him his own requests — open and completed —
-    // not the open request on a document he cannot see, nor a colleague's
-    // request on a document shared to him.
     let queue = format!(
         "/api/v1/documents/translation-requests?patient_id={patient_id}\
          &status=pending,in_progress,completed"
@@ -2813,10 +2748,6 @@ async fn booked_interpreter_sees_only_documents_opened_to_him() {
     assert_interpreter_sees_only_documents_opened_to_him(InterpreterPatientLink::Booking).await;
 }
 
-/// QA 2026-11-01 (round 7 BUG-1, BUG-2): identity, GwG and consent papers stay
-/// closed to the interpreter and the team lead whatever appointment they hang
-/// on, and a translation request does not open them. Only a share or an
-/// assignment by name does.
 #[tokio::test]
 async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_request() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -2860,7 +2791,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
         }
     };
 
-    // On the interpreter's appointment: the translators' paper opens, a closed one not.
     let open_id = seed_document(
         &pool,
         pm_id,
@@ -2926,8 +2856,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
     assert!(body.to_string().contains(&open_id.to_string()), "{body}");
     assert!(!body.to_string().contains("payer_identity"), "{body}");
 
-    // A translation request opens a plain paper to the team lead, not a closed
-    // one, nor its translated result.
     let plain_id = seed_unfiled_document(
         &pool,
         pm_id,
@@ -2993,7 +2921,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
     assert!(body.to_string().contains(&plain_id.to_string()), "{body}");
     assert!(!body.to_string().contains(&gwg_id.to_string()), "{body}");
 
-    // An explicit share or an assignment by name is a decision and opens it.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -3018,9 +2945,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
         StatusCode::OK
     );
 
-    // QA 2026-11-01, Y1 bug 4: so does a paper of another data class. An
-    // internal administrative paper and an invoice stayed closed, the request
-    // stuck in progress and the interpreter could not update it.
     for art in ["other", "invoice"] {
         let paper_id = seed_document(
             &pool,
@@ -3062,8 +2986,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
         assert_eq!(status, StatusCode::OK, "{art}: {body}");
     }
 
-    // QA 2026-11-01, Z2: an AML paper stays out of it. An assignment neither
-    // opens it nor can be made; the share above is the way.
     for art in ["enhanced_due_diligence", "gwg_identification"] {
         let paper_id = seed_document(
             &pool,
@@ -3094,7 +3016,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
         let (status, body) = assign(pm_bearer.clone()).await;
         assert_eq!(status, StatusCode::CONFLICT, "{art}: {body}");
         assert_eq!(body["error"], "translation_aml_paper_not_assignable");
-        // One assigned before this rule stays closed.
         sqlx::query("UPDATE document_translation_requests SET assigned_to = $2 WHERE id = $1")
             .bind(request_id)
             .bind(interpreter_id)
@@ -3109,8 +3030,6 @@ async fn closed_papers_stay_closed_on_an_appointment_and_in_a_translation_reques
     }
 }
 
-/// QA 2026-11-12 A-01: the paged document list says whether older documents
-/// follow and hands them out page by page.
 #[tokio::test]
 async fn paged_document_list_reports_older_documents() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -3163,8 +3082,6 @@ async fn paged_document_list_reports_older_documents() {
     seeded.sort();
     assert_eq!(ids, seeded);
 
-    // final-D S3-3: an offset past the cap is refused instead of reading the
-    // whole table; the cap itself is still served.
     let (status, at_cap) = page(10_000).await;
     assert_eq!(status, StatusCode::OK, "{at_cap}");
     assert_eq!(at_cap["has_more"], false, "{at_cap}");
@@ -3174,7 +3091,6 @@ async fn paged_document_list_reports_older_documents() {
         assert_eq!(refused["error"], "document_list_offset_too_large");
     }
 
-    // Without `paged` the plain list as before.
     let (status, plain) = json_request(
         &app,
         "GET",
@@ -3187,9 +3103,6 @@ async fn paged_document_list_reports_older_documents() {
     assert_eq!(listed_ids(&plain).len(), 3);
 }
 
-/// QA 2026-11-12 A-02, A-03: the interpreter keeps the internal medical
-/// translation he filed himself, and a medical document is assigned for
-/// translation only to someone who may open it.
 #[tokio::test]
 async fn medical_translations_go_only_to_people_who_may_open_them() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3241,8 +3154,6 @@ async fn medical_translations_go_only_to_people_who_may_open_them() {
     let (status, body) = assign(interpreter_id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // His own internal medical result stays open to him; the same paper filed
-    // by someone else keeps the release rule.
     let own_result_id = seed_unfiled_document(
         &pool,
         interpreter_id,
@@ -3303,8 +3214,6 @@ async fn medical_translations_go_only_to_people_who_may_open_them() {
     }
 }
 
-/// Owner 2026-11-12: the interpreter opens the unreleased medical source of a
-/// translation request assigned to him while it is open, and only that one.
 #[tokio::test]
 async fn assigned_interpreter_opens_the_unreleased_medical_source_while_open() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3376,9 +3285,6 @@ async fn assigned_interpreter_opens_the_unreleased_medical_source_while_open() {
     assert_eq!(open(source_id).await, StatusCode::FORBIDDEN);
 }
 
-/// Owner 2026-11-12: the team lead sees every open translation request whose
-/// document is not medical or already released, without a patient
-/// assignment, and may hand it to a translator; nothing else changes.
 #[tokio::test]
 async fn teamlead_distributes_open_non_medical_and_released_translations() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3452,14 +3358,12 @@ async fn teamlead_distributes_open_non_medical_and_released_translations() {
             .await
         }
     };
-    // Only the assignee changes; the texts stay closed to him.
     let (status, body) = update(
         plain,
         json!({ "status": "pending", "assigned_to": interpreter_id, "note": "x" }),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // A medical document still goes only to someone who may open it.
     let (status, body) = update(
         released,
         json!({ "status": "pending", "assigned_to": lead_id }),
@@ -4959,8 +4863,6 @@ async fn ceo_assistant_can_review_translation_requests_but_cannot_mutate_them() 
     assert_eq!(body["message"], "Insufficient permissions");
 }
 
-/// The read-only CEO assistant may open the document but neither sees the
-/// share trail (recipients, cover message) nor changes it.
 #[tokio::test]
 async fn ceo_assistant_cannot_view_or_mutate_provider_share_trail() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -5278,9 +5180,6 @@ async fn patient_document_alerts_report_missing_required_documents() {
     assert!(body["missing_documents"].as_array().unwrap().is_empty());
 }
 
-/// An interpreter's required-document alerts count only the documents opened
-/// to him: a fulfilled rule or a missing count must not reveal a document
-/// closed to him (owner decision 2026-09-28).
 #[tokio::test]
 async fn interpreter_document_alerts_count_only_documents_opened_to_him() {
     let Some((app, pool, admin_id, _admin_bearer)) = test_context().await else {
@@ -5295,8 +5194,6 @@ async fn interpreter_document_alerts_count_only_documents_opened_to_him() {
     seed_patient_assignment(&pool, patient_id, interpreter_id, pm_id).await;
     let interpreter_bearer = auth_header_for(interpreter_id, "interpreter");
 
-    // The same rules as `patient_document_alerts_report_missing_required_documents`:
-    // the setting is global, so concurrent tests must agree on it.
     configure_required_patient_documents(
         &pool,
         json!([
@@ -5364,11 +5261,6 @@ async fn interpreter_document_alerts_count_only_documents_opened_to_him() {
     assert_eq!(body["missing_count"], 1);
 }
 
-/// QA 2026-10-11 B-06: the required consent form ("Einverständniserklärung")
-/// is fulfilled only by a signed consent of the DSGVO family — never by a
-/// generated draft, an unsigned copy or a patient sticker. The default rules
-/// of the migrations apply. Generated documents get the readable sequential
-/// number with their template's prefix (B-19).
 #[tokio::test]
 async fn required_consent_form_counts_only_a_signed_consent() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -5382,7 +5274,6 @@ async fn required_consent_form_counts_only_a_signed_consent() {
     assert!(!rule_fulfilled(&alerts, "passport"), "{alerts}");
     assert!(!rule_fulfilled(&alerts, "consent_form"), "{alerts}");
 
-    // A label sticker is an administrative document, not the consent form.
     let (status, sticker) = json_request(
         &app,
         "POST",
@@ -5404,8 +5295,6 @@ async fn required_consent_form_counts_only_a_signed_consent() {
     let alerts = required_document_alerts(&app, &admin_bearer, patient_id).await;
     assert!(!rule_fulfilled(&alerts, "consent_form"), "{alerts}");
 
-    // The consent as a generated draft does not count, nor once active but
-    // unsigned.
     let (status, consent) = json_request(
         &app,
         "POST",
@@ -5437,8 +5326,6 @@ async fn required_consent_form_counts_only_a_signed_consent() {
     let alerts = required_document_alerts(&app, &admin_bearer, patient_id).await;
     assert!(!rule_fulfilled(&alerts, "consent_form"), "{alerts}");
 
-    // Signed on paper (the scan is the proof, owner decision 2026-10-11),
-    // the consent fulfils the rule.
     let (status, signed) = multipart_upload(
         &app,
         &format!("/api/v1/documents/{consent_id}/paper-signature"),
@@ -5463,10 +5350,6 @@ async fn required_consent_form_counts_only_a_signed_consent() {
     assert_eq!(alerts["missing_count"], 1, "{alerts}");
 }
 
-/// QA 2026-10-11 B-11, B-18: a passport filed under the category tree's
-/// "PERS · Reisepass" fulfils the required passport, and so does the
-/// identity document a converted lead brings. Choosing the category by hand
-/// classifies a portal upload, so it leaves the intake queue.
 #[tokio::test]
 async fn required_passport_accepts_the_category_tree_and_the_converted_identity_document() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -5508,7 +5391,6 @@ async fn required_passport_accepts_the_category_tree_and_the_converted_identity_
     assert_eq!(status, StatusCode::OK, "{detail}");
     let upload_art = detail["art"].as_str().unwrap().to_string();
 
-    // The edit sheet sends the stored type with the chosen category.
     let (status, updated) = json_request(
         &app,
         "POST",
@@ -5534,8 +5416,6 @@ async fn required_passport_accepts_the_category_tree_and_the_converted_identity_
     let alerts = required_document_alerts(&app, &admin_bearer, patient_id).await;
     assert!(rule_fulfilled(&alerts, "passport"), "{alerts}");
 
-    // The identity document of a converted lead (type `identity`, category
-    // `administrative`) is the patient's passport document as well.
     let converted_patient = seed_patient(&pool, admin_id, &format!("{tag}-conv")).await;
     let identity_document = Uuid::new_v4();
     sqlx::query(
@@ -5559,11 +5439,6 @@ async fn required_passport_accepts_the_category_tree_and_the_converted_identity_
     assert!(!rule_fulfilled(&alerts, "consent_form"), "{alerts}");
 }
 
-/// Owner decision 2026-10-11: Concierge and Billing never list, open,
-/// download or read the text of a patient's consent document (here a signed
-/// Schweigepflichtsentbindung), not even with a record rule; Billing still
-/// reads the identity document scan (owner decision 2026-10-06) and the CEO
-/// keeps both.
 #[tokio::test]
 async fn concierge_and_billing_are_refused_consent_documents_but_billing_keeps_id_scans() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -5618,7 +5493,6 @@ async fn concierge_and_billing_are_refused_consent_documents_but_billing_keeps_i
         let user_id = seed_user(&pool, &format!("{tag}-{role}"), role).await;
         seed_patient_assignment(&pool, patient_id, user_id, admin_id).await;
         let bearer = auth_header_for(user_id, role);
-        // A record rule does not open a consent document for these roles.
         seed_direct_document_rule(&pool, user_id, role, consent_id, "view", "allow", admin_id)
             .await;
 
@@ -5700,11 +5574,6 @@ async fn concierge_and_billing_are_refused_consent_documents_but_billing_keeps_i
     assert_eq!(status, StatusCode::OK, "CEO: {body}");
 }
 
-/// Owner decision 2026-11-10 (QA D-15): the evidence of where a lead's or a
-/// payer's money comes from is GwG evidence, although it is filed under
-/// "finance". Billing neither lists, opens nor downloads it; the identity
-/// scan stays open to Billing (owner decision 2026-10-06) and the CEO keeps
-/// everything.
 #[tokio::test]
 async fn billing_is_refused_the_proofs_of_the_source_of_funds_but_keeps_id_scans() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -5713,8 +5582,6 @@ async fn billing_is_refused_the_proofs_of_the_source_of_funds_but_keeps_id_scans
     let tag = unique_tag("funds-proof-access");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
 
-    // Uploaded as plain identity scans, then filed as the proofs the lead's
-    // cabinet, the payer's link and the due-diligence form store.
     let mut uploaded = Vec::new();
     for name in ["self", "payer", "staff", "passport"] {
         let (status, body) = multipart_upload(
@@ -5796,7 +5663,6 @@ async fn billing_is_refused_the_proofs_of_the_source_of_funds_but_keeps_id_scans
             "billing downloads {art}: {status}"
         );
 
-        // The CEO keeps the evidence.
         let (status, body) = json_request(
             &app,
             "GET",
@@ -5817,10 +5683,6 @@ async fn billing_is_refused_the_proofs_of_the_source_of_funds_but_keeps_id_scans
     assert_eq!(status, StatusCode::OK, "billing ID scan download");
 }
 
-/// The translation of a consent document is a consent document too (owner
-/// decision 2026-10-11): Concierge and Billing neither list, open nor
-/// download it, in any of its versions; the translation of another document
-/// stays as it was, and the CEO keeps both.
 #[tokio::test]
 async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -5829,8 +5691,6 @@ async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document
     let tag = unique_tag("consent-translation-access");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let mut uploaded = Vec::new();
-    // The translations are released to the patient: without the consent rule
-    // Concierge and Billing would read them (general documents).
     for (art, category, name, visibility) in [
         (
             "confidentiality_release",
@@ -5897,15 +5757,12 @@ async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document
         uploaded[3],
         uploaded[4],
     );
-    // A translation of the translation (made from its first version).
     let second_translation = uploaded[5];
     let mut staff = Vec::new();
     for role in ["concierge", "billing"] {
         let user_id = seed_user(&pool, &format!("{tag}-{role}"), role).await;
         seed_patient_assignment(&pool, patient_id, user_id, admin_id).await;
         let bearer = auth_header_for(user_id, role);
-        // Before the link the role reads the translation like any released
-        // general document.
         for translation in [translation_v2, second_translation] {
             let (status, body) = json_request(
                 &app,
@@ -5917,7 +5774,6 @@ async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document
             .await;
             assert_eq!(status, StatusCode::OK, "{role} before the link: {body}");
         }
-        // Whether the role opens the letter's translation before it is linked.
         let (letter_status, _) = json_request(
             &app,
             "GET",
@@ -5929,8 +5785,6 @@ async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document
         staff.push((role, bearer, letter_status));
     }
 
-    // The second version replaces the first; the stored translation links the
-    // latest one, the translation request the letter's translation.
     sqlx::query(
         r#"UPDATE documents
            SET version_root_document_id = $2, replaces_document_id = $2, version_number = 2
@@ -6019,8 +5873,6 @@ async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document
                 "{role} downloads {translation}: {status}"
             );
         }
-        // The translation of another document is not a consent document:
-        // linking it changes nothing for the role.
         let (status, body) = json_request(
             &app,
             "GET",
@@ -6046,11 +5898,6 @@ async fn concierge_and_billing_are_refused_the_translation_of_a_consent_document
     assert_eq!(status, StatusCode::OK, "CEO: {body}");
 }
 
-/// Owner decision 2026-10-11 (QA 2026-10-12 B2-06): the CEO assistant reads
-/// every document of a patient — released or not, identity scans uploaded by
-/// staff and in the portal, internal and imported medical documents, the
-/// patient's medical portal upload — in both lists and as a download; it
-/// changes none of them.
 #[tokio::test]
 async fn ceo_assistant_reads_every_patient_document_read_only() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -6080,8 +5927,6 @@ async fn ceo_assistant_reads_every_patient_document_read_only() {
     )
     .await;
 
-    // Staff uploads with a stored file: an internal doctor letter, an internal
-    // non-medical report and a passport scan.
     let mut staff_uploads = Vec::new();
     for (art, category, is_medical, file) in [
         ("arztbrief", "medical", "true", "arztbrief"),
@@ -6114,8 +5959,6 @@ async fn ceo_assistant_reads_every_patient_document_read_only() {
         assert_eq!(status, StatusCode::OK, "{art}: {body}");
         staff_uploads.push(Uuid::parse_str(body["id"].as_str().unwrap()).unwrap());
     }
-    // The patient's own uploads in the portal: an identity document and a
-    // medical finding.
     let mut portal_uploads = Vec::new();
     for (kind, file) in [("general", "reisepass"), ("conclusion", "befund")] {
         let (status, body) = multipart_upload(
@@ -6173,7 +6016,6 @@ async fn ceo_assistant_reads_every_patient_document_read_only() {
         assert_eq!(status, StatusCode::OK, "download {document_id}");
     }
 
-    // Read-only: the assistant changes, uploads and deletes nothing.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -6196,11 +6038,6 @@ async fn ceo_assistant_reads_every_patient_document_read_only() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// QA 2026-10-12 B2-04: "Upload document" in the patient card honours an
-/// unticked "medical document" and sends no default type; a passport scan
-/// uploaded by staff is never medical — Billing opens it like the one the
-/// patient uploaded — while a doctor letter stays medical whatever the form
-/// sent.
 #[tokio::test]
 async fn staff_upload_honours_the_medical_flag_and_keeps_id_scans_non_medical() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -6252,7 +6089,6 @@ async fn staff_upload_honours_the_medical_flag_and_keeps_id_scans_non_medical() 
         }
     };
 
-    // Unticked, no type: a plain scan is stored as it was sent.
     let scan = upload(
         format!("scan-{tag}.pdf"),
         format!("Scan Mia {tag}"),
@@ -6263,7 +6099,6 @@ async fn staff_upload_honours_the_medical_flag_and_keeps_id_scans_non_medical() 
     assert_eq!(body["is_medical"], false, "{body}");
     assert_ne!(body["art"], "report", "{body}");
 
-    // The default tick on a passport scan: an identity document, not medical.
     let passport = upload(
         format!("reisepass-{tag}.pdf"),
         format!("Reisepass {tag}"),
@@ -6282,7 +6117,6 @@ async fn staff_upload_honours_the_medical_flag_and_keeps_id_scans_non_medical() 
     .await;
     assert_eq!(status, StatusCode::OK, "billing opens the staff ID scan");
 
-    // A doctor letter stays medical although the form sent "false".
     let letter = upload(
         format!("arztbrief-{tag}.pdf"),
         format!("Arztbrief {tag}"),
@@ -6304,8 +6138,6 @@ async fn staff_upload_honours_the_medical_flag_and_keeps_id_scans_non_medical() 
     );
 }
 
-/// QA 2026-10-12 B2-05: the consent forms for a child are not generated for
-/// an adult patient.
 #[tokio::test]
 async fn child_consent_forms_are_refused_for_an_adult_patient() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -6339,9 +6171,6 @@ async fn child_consent_forms_are_refused_for_an_adult_patient() {
     }
 }
 
-/// QA 2026-10-12 B2-07: a converted lead's signed DSGVO consent (type and
-/// compliance kind `dsgvo`) fulfils the consent form, as it sets "DSGVO" in
-/// the legal status; after a revocation only a consent signed later does.
 #[tokio::test]
 async fn a_signed_dsgvo_consent_of_any_type_fulfils_the_consent_form() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -6372,7 +6201,6 @@ async fn a_signed_dsgvo_consent_of_any_type_fulfils_the_consent_form() {
     let alerts = required_document_alerts(&app, &admin_bearer, patient_id).await;
     assert!(rule_fulfilled(&alerts, "consent_form"), "{alerts}");
 
-    // Revoked in the consent register after it was signed: no longer counted.
     sqlx::query(
         r#"UPDATE patients
            SET legal_status = COALESCE(legal_status, '{}'::jsonb)
@@ -6388,9 +6216,6 @@ async fn a_signed_dsgvo_consent_of_any_type_fulfils_the_consent_form() {
     assert!(!rule_fulfilled(&alerts, "consent_form"), "{alerts}");
 }
 
-/// QA 2026-10-12 B2-12: an upload of a lead cabinet waiting in the intake
-/// queue names its lead; B-12: the legacy duplicate categories are not
-/// offered for a new choice.
 #[tokio::test]
 async fn intake_queue_names_the_lead_and_legacy_categories_are_not_selectable() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -6589,9 +6414,6 @@ async fn document_templates_can_generate_treatment_plan_pdf_document() {
     .execute(&pool)
     .await
     .unwrap();
-    // The plan names the visit by the doctor's specialization and prints the
-    // day's preparation note, never the doctor, the clinic or the place
-    // (owner 2026-11-14).
     sqlx::query(
         r#"UPDATE appointments
            SET title = $2, time_start = '09:30', time_end = '10:30',
@@ -6703,7 +6525,6 @@ async fn document_templates_can_generate_treatment_plan_pdf_document() {
     assert!(!pdf_text.contains("Patient benötigt Dolmetscherkoordination"));
     assert!(!pdf_text.contains("Leistungserbringer"), "{pdf_text}");
     assert!(!pdf_text.contains(&format!("Doctor {tag}")), "{pdf_text}");
-    // The patient's plan is no working document (QA round 14).
     assert!(!pdf_text.contains("Arbeitsdokument"), "{pdf_text}");
 }
 
@@ -6930,8 +6751,6 @@ async fn appointment_confirmation_auto_generates_doc_id() {
     );
     assert_eq!(body["generated_template_id"], "appointment_confirmation");
     let document_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
-    // The readable sequential number every document gets (QA 2026-10-11
-    // B-19), printed as the Doc.-ID and stored as the document number.
     let expected_doc_id = body["document_number"].as_str().unwrap().to_string();
     assert!(
         is_sequential_document_number(&expected_doc_id, "DOC"),
@@ -6987,9 +6806,6 @@ async fn appointment_confirmation_auto_generates_doc_id() {
     );
 }
 
-/// Owner 2026-11-30: a generated patient document nobody signs (the
-/// Terminbestätigung) starts active and is released to the portal at once; a
-/// real draft is still refused, and a document to sign still starts a draft.
 #[tokio::test]
 async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -7058,7 +6874,6 @@ async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
         .await
         .unwrap();
     assert_eq!(stored, "active");
-    // Active is not released: the patient sees it only after the release.
     let patient_bearer = auth_header_for(portal_user, "patient");
     let portal_ids = || async {
         let (status, body) =
@@ -7082,7 +6897,6 @@ async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(portal_ids().await.contains(&document_id));
 
-    // A draft staff ask for stays unreleasable.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -7103,7 +6917,6 @@ async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The Schweigepflichtsentbindung is signed: a draft until then.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -7195,9 +7008,6 @@ async fn consent_child_autofills_guardians_from_patient_relations() {
     let tag = unique_tag("consent-guardian-autofill");
     let child_id = seed_minor_patient(&pool, admin_id, &tag).await;
 
-    // The child has two unlinked guardians recorded as relations. Their roles must
-    // remain neutral because no related patient gender is available.
-    // Short single-token names so they don't wrap in the generated PDF.
     let guardian_one = "Erikaautofillmother";
     let guardian_two = "Hansautofillfather";
     sqlx::query(
@@ -7212,7 +7022,6 @@ async fn consent_child_autofills_guardians_from_patient_relations() {
     .await
     .unwrap();
 
-    // Generate WITHOUT manual guardian bindings — they must be auto-filled from relations.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -7343,8 +7152,6 @@ async fn consent_child_keeps_linked_parent_people_without_relationship_labels() 
         !pdf_text.to_ascii_lowercase().contains("c/o"),
         "{pdf_text:?}"
     );
-    // The parents are the contracting representatives (2026-10-19): linked to
-    // their own patient records, they are printed with those records' names.
     assert!(
         pdf_text.contains("-father, geb. am 01.01.1990"),
         "{pdf_text:?}"
@@ -7365,10 +7172,6 @@ async fn ceo_can_generate_every_builtin_document_template_as_pdf() {
     };
     let tag = unique_tag("all-doc-templates");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
-    // Patient stickers render "ID: <patient_id>" as a single line; the default ~40-char
-    // test id wraps to "ID:\n<id>" and only breaks the PDF text assertion (not generation).
-    // Keep this all-template smoke fixture printable on the smallest label.
-    // Long names and overflow rejection have their own physical-format tests.
     sqlx::query(
         "UPDATE patients SET patient_id = $2,first_name='Anna',last_name='Testova' WHERE id = $1",
     )
@@ -7607,7 +7410,6 @@ async fn ceo_can_generate_every_builtin_document_template_as_pdf() {
             expected_category: "finance_cost_estimate",
             order_id: Some(order_id),
             appointment_id: None,
-            // The VKS lists medical services only, never the order's agency lines.
             bindings: json!({
                 "order_date": "2026-05-01",
                 "service_lines": [
@@ -7772,8 +7574,6 @@ async fn ceo_can_generate_every_builtin_document_template_as_pdf() {
             "{}",
             case.template_id
         );
-        // Owner 2026-11-30: a patient document with signature frames is a
-        // draft until signed; one nobody signs is active at once.
         if detail_body["visibility"] == "patient_visible" {
             let signed: bool = sqlx::query_scalar(
                 "SELECT COALESCE(generated_bindings ? '_signature_anchors', false) FROM documents WHERE id = $1",
@@ -7902,7 +7702,6 @@ async fn cost_coverage_declaration_includes_contract_obligations_and_annexes() {
     assert_eq!(status, StatusCode::OK);
     assert!(bytes.starts_with(b"%PDF-"));
     let pdf_text = extract_pdf_text(&bytes);
-    // Schuldbeitritt (owner decision 2026-10-03): the patient stays liable.
     assert!(pdf_text.contains("Schuldbeitritt und gesamtschuldnerische Haftung"));
     assert!(pdf_text.contains("Keine Bürgschaft"));
     assert!(!pdf_text.contains("Übernahme der Vertragspflichten"));
@@ -7927,8 +7726,6 @@ async fn single_order_and_order_cost_estimate_are_generated_as_separate_document
     let contract_id = seed_framework_contract(&pool, patient_id, admin_id, &tag).await;
     let order_id = seed_order_with_contract(&pool, patient_id, contract_id, admin_id, &tag).await;
     let _quote_id = seed_quote_for_order(&pool, order_id, admin_id, &tag).await;
-    // Owner decision 2026-10-11: the estimate names the prepayment set on the
-    // order as due before the start; the rest follows with the final invoice.
     sqlx::query(
         "UPDATE orders SET prepayment_required = true, prepayment_amount = 300,
                 total_estimated = 892.50 WHERE id = $1",
@@ -7997,7 +7794,6 @@ async fn single_order_and_order_cost_estimate_are_generated_as_separate_document
     assert!(pdf_text.contains(&format!("KV-{tag}")), "{pdf_text:?}");
     assert!(pdf_text.contains("separates Dokument"), "{pdf_text:?}");
     assert!(pdf_text.contains("Koordination vor stationärer Aufnahme"));
-    // A free quote line's note stays internal (QA T1-07).
     assert!(!pdf_text.contains("Vorprüfung"), "{pdf_text:?}");
     assert!(pdf_text.contains("HONORAR*"));
     assert!(!pdf_text.contains("Leistung — Einzelpreis — Menge — Summe"));
@@ -8080,9 +7876,6 @@ async fn single_order_and_order_cost_estimate_are_generated_as_separate_document
     );
 }
 
-/// QA T1-07 (owner 2026-12-09): the «Заметки» of an order service stay
-/// internal. The Einzelauftrag prints a catalogue line's description as its
-/// scope and a free line's name, never the staff notes the quote carries.
 #[tokio::test]
 async fn single_order_prints_no_staff_notes_of_the_order_services() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -8092,7 +7885,6 @@ async fn single_order_prints_no_staff_notes_of_the_order_services() {
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let contract_id = seed_framework_contract(&pool, patient_id, admin_id, &tag).await;
     let order_id = seed_order_with_contract(&pool, patient_id, contract_id, admin_id, &tag).await;
-    // The order line takes the catalogue description as its snapshot.
     let agency_service_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO agency_service_catalog (
                 service_key, service_name, description, unit_label,
@@ -8133,8 +7925,6 @@ async fn single_order_prints_no_staff_notes_of_the_order_services() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The quote lines as the quote builder stores them: catalogue description
-    // and staff notes in one `notes` text.
     sqlx::query(
         r#"INSERT INTO quotes (
                 order_id, quote_number, total_net, total_vat, total_gross,
@@ -8205,8 +7995,6 @@ async fn single_order_prints_no_staff_notes_of_the_order_services() {
     }
 }
 
-/// A non-cancelled invoice of the order addressed to a free-text payer with
-/// `role` (`cost_bearer` or `invoice_address`).
 async fn seed_invoice_with_payer(
     pool: &PgPool,
     order_id: Uuid,
@@ -8273,8 +8061,6 @@ async fn single_order_names_no_cost_bearer_for_an_invoice_to_the_partys_other_ad
         extract_pdf_text(&bytes)
     };
 
-    // The order's only invoice goes to the party at another address (the
-    // lead's "invoice to another address"): nobody joins the debt.
     let invoice_address = seed_invoice_with_payer(
         &pool,
         order_id,
@@ -8288,7 +8074,6 @@ async fn single_order_names_no_cost_bearer_for_an_invoice_to_the_partys_other_ad
     assert!(!text.contains("Kostenübernehmer"), "{text:?}");
     assert!(!text.contains("Viktor Zahler"), "{text:?}");
 
-    // An invoice to a Kostenübernehmer of the same order names him as before.
     sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id = $1")
         .bind(invoice_address)
         .execute(&pool)
@@ -8301,8 +8086,6 @@ async fn single_order_names_no_cost_bearer_for_an_invoice_to_the_partys_other_ad
     assert!(text.contains("Schuldbeitritt"), "{text:?}");
 }
 
-/// A lead with its own login-less cabinet answers: who pays, and how
-/// (section 8 of the form), as the cabinet stores them.
 async fn seed_lead_with_payment_route(
     pool: &PgPool,
     tag: &str,
@@ -8390,7 +8173,6 @@ async fn gwg_identification_sheet_prints_the_payment_route_on_the_payers_sheet()
         }
     };
 
-    // The patient pays herself by bank transfer: her sheet carries the route.
     let own = seed_lead_with_payment_route(
         &pool,
         &unique_tag("gwg-route-self"),
@@ -8405,8 +8187,6 @@ async fn gwg_identification_sheet_prints_the_payment_route_on_the_payers_sheet()
     assert!(text.contains("Bank: Musterbank"), "{text:?}");
     assert!(!text.contains("gesonderte Prüfung"), "{text:?}");
 
-    // A third party pays in cash: the patient's sheet says nothing of it,
-    // the payer's sheet carries the route with the hint.
     let paid =
         seed_lead_with_payment_route(&pool, &unique_tag("gwg-route-payer"), "third_party", "cash")
             .await;
@@ -8418,9 +8198,6 @@ async fn gwg_identification_sheet_prints_the_payment_route_on_the_payers_sheet()
     assert!(text.contains("gesonderte Prüfung"), "{text:?}");
 }
 
-/// Owner decision 2026-10-10: the representative and the legal guardian an
-/// adult named in the cabinet each get an own identification sheet; the
-/// adult's sheet keeps naming them in section 2.
 #[tokio::test]
 async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -8473,8 +8250,6 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
     .execute(&pool)
     .await
     .unwrap();
-    // Both uploaded a scan of the own identity document; the guardian's has
-    // expired (QA 2026-10-10 A5-a).
     for person in [agent, guardian] {
         let document_id = Uuid::new_v4();
         sqlx::query(
@@ -8544,8 +8319,6 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
         }
     };
 
-    // The representative's own sheet: the own data in section 1, the adult
-    // he acts for, the legal guardian with an own sheet.
     let text = sheet_text(Some(format!("representative:{agent}"))).await;
     assert!(text.contains("Vertreter, Ben"), "{text:?}");
     assert!(text.contains("Bevollmächtigte/r Vertreter/in"), "{text:?}");
@@ -8559,13 +8332,10 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
         "{text:?}"
     );
     assert!(!text.contains("Behandelte Person"), "{text:?}");
-    // His own scan with a current validity date.
     assert!(
         text.contains("[X] Die erforderliche Kopie/Fotografie"),
         "{text:?}"
     );
-    // Section 3 (QA 2026-10-10 A5-b): he acts on behalf of the adult, who is
-    // named as the beneficial owner.
     assert!(
         text.contains("[X] Der Vertragspartner handelt auf Veranlassung"),
         "{text:?}"
@@ -8587,8 +8357,6 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
         "{text:?}"
     );
 
-    // The legal guardian's own sheet: her document has expired, so the copy
-    // is not "gültig".
     let text = sheet_text(Some(format!("representative:{guardian}"))).await;
     assert!(
         text.contains("[ ] Die erforderliche Kopie/Fotografie"),
@@ -8603,7 +8371,6 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
         "{text:?}"
     );
 
-    // The adult's own sheet names both in section 2, as before.
     let text = sheet_text(None).await;
     assert!(text.contains("Muster, Anna"), "{text:?}");
     assert!(
@@ -8615,9 +8382,6 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
         "{text:?}"
     );
     assert!(!text.contains("Vertretene Person"), "{text:?}");
-    // Section 2 ticks "gültig" by the rule of section 1 (QA 2026-10-10
-    // A5-a): only the representative's current document counts, not the
-    // guardian's expired one; the adult has no scan of her own.
     assert_eq!(
         text.matches("[X] Die erforderliche Kopie/Fotografie")
             .count(),
@@ -8631,8 +8395,6 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
         "{text:?}"
     );
 
-    // An unknown id, and a representative the lead no longer names ("nobody
-    // acts for me"), have no sheet.
     sqlx::query("UPDATE lead_gwg_declarations SET has_representative = false WHERE lead_id = $1")
         .bind(lead_id)
         .execute(&pool)
@@ -8660,14 +8422,10 @@ async fn gwg_identification_sheet_of_an_adults_representative_and_legal_guardian
             "{subject}: {refused}"
         );
     }
-    // The legal guardian still has his.
     let text = sheet_text(Some(format!("representative:{guardian}"))).await;
     assert!(text.contains("Betreuerin, Carla"), "{text:?}");
 }
 
-/// Section 3 of a minor's parents' sheets (QA 2026-10-10 A5-b): the mother
-/// who pays states her own funds in the portal, so she acts in her own
-/// economic interest; the father acts for the child, who is named.
 #[tokio::test]
 async fn gwg_identification_sheets_of_a_minors_parents_name_the_beneficial_owner() {
     let Some((app, pool, _admin_id, admin_bearer)) = test_context().await else {
@@ -8695,8 +8453,6 @@ async fn gwg_identification_sheets_of_a_minors_parents_name_the_beneficial_owner
     .fetch_one(&pool)
     .await
     .unwrap();
-    // The mother pays (same e-mail as her contact) and sent the payer's
-    // questions in her section of the portal.
     sqlx::query(
         r#"INSERT INTO lead_payer_declarations (
                lead_id, payer_kind, payer_type, first_name, last_name, date_of_birth,
@@ -8779,9 +8535,6 @@ async fn gwg_identification_sheets_of_a_minors_parents_name_the_beneficial_owner
         "{text:?}"
     );
 
-    // Without the enhanced check the paying mother is not asked the payer's
-    // questions (2026-10-21): she still contracts in her own name and pays,
-    // so she acts in her own interest, never for the child (DEV 2026-10-22).
     sqlx::query("DELETE FROM lead_payer_statements WHERE lead_id = $1")
         .bind(lead_id)
         .execute(&pool)
@@ -8856,9 +8609,6 @@ async fn appointment_confirmation_autofills_clinic_and_date_from_appointment() {
     );
 }
 
-/// QA 2026-11-30 D-3: the Terminbestätigung of an order names only the
-/// clinics of its medical visits; a city tour is no «Termin für Diagnostik und
-/// Behandlung», and its day is not the first examination either.
 #[tokio::test]
 async fn order_appointment_confirmation_lists_only_medical_visits() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -8987,7 +8737,6 @@ async fn lead_cost_estimate_lists_only_the_selected_medical_work_types() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // What the lead wizard used to send without work types: the agency's own line.
     let agency_bindings = json!({
         "estimate_total": "339,15 EUR",
         "service_lines": [{
@@ -9094,7 +8843,6 @@ async fn lead_cost_estimate_lists_only_the_selected_medical_work_types() {
     assert_eq!(status, StatusCode::OK);
     let pdf_text = extract_pdf_text(&bytes);
     assert!(pdf_text.contains("Gastroskopie mit Biopsie"), "{pdf_text}");
-    // The line and the total are the same catalog range.
     assert!(pdf_text.contains("800,00 - 1.200,00 €"), "{pdf_text}");
     assert!(!pdf_text.contains("Interpreter support"), "{pdf_text}");
     assert!(!pdf_text.contains("285,00"), "{pdf_text}");
@@ -9549,8 +9297,6 @@ async fn generated_document_replacement_requires_exact_template_id() {
         "/api/v1/documents/generate",
         &admin_bearer,
         Some(json!({
-            // The consent-form variants may replace each other (custody change,
-            // QA 2026-10-12); another template never can.
             "template_id": "patient_sticker_compact",
             "patient_id": patient_id,
             "language": "de",
@@ -9650,7 +9396,6 @@ async fn document_templates_can_generate_medication_summary_pdf_document() {
         None,
     )
     .await;
-    // The form is stored as its short code (the medication form's picker).
     sqlx::query(
         "UPDATE patient_medications SET form = 'TABL' WHERE patient_id = $1 AND wirkstoff = 'Metformin'",
     )
@@ -9699,8 +9444,6 @@ async fn document_templates_can_generate_medication_summary_pdf_document() {
     assert!(preview_html.contains(&format!("Doctor {tag}-active")));
     assert!(preview_html.contains("Quelle: Medikationsplan der Patientenakte."));
     assert!(!preview_html.contains("Legacy Closed Med"));
-    // The form's name instead of its code (QA 2026-10-12 B3-07) and the
-    // owner's term ACT-Bedeutung (commit 0809211e, QA B3-04).
     assert!(
         preview_html.contains("Darreichungsform: Tabletten"),
         "{preview_html}"
@@ -10084,10 +9827,7 @@ async fn onboarding_documents_generate_for_a_lead_with_matching_human_numbers() 
                 assert!(!pdf_text.contains("Informationsblatt zum Datenschutz"));
                 assert!(pdf_text.contains("Maria Beispiel, Vertrauenskontakt"));
                 assert!(pdf_text.contains("GMED-EDV-System"));
-                // Empty boxes the person ticks, whatever was preselected
-                // (owner decision 2026-10-11).
                 assert!(!pdf_text.contains("[x]"));
-                // Threema is no longer offered (owner 2026-10-30).
                 assert!(!pdf_text.contains("Threema"));
                 assert!(pdf_text.contains("[ ] WhatsApp-Messenger"));
                 assert!(pdf_text.contains("[ ] Telegram-Messenger"));
@@ -10095,8 +9835,6 @@ async fn onboarding_documents_generate_for_a_lead_with_matching_human_numbers() 
             _ => unreachable!(),
         }
 
-        // Owner decision 2026-10-11: the generated consent is signed only with
-        // proof, never by a one-click confirmation.
         let (status, refused) = json_request(
             &app,
             "POST",
@@ -10107,7 +9845,6 @@ async fn onboarding_documents_generate_for_a_lead_with_matching_human_numbers() 
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{refused}");
         assert_eq!(refused["error"], "signature_evidence_required");
-        // The scan of the signed copy ("Подписано на бумаге") is the proof.
         let (status, signed) = multipart_upload(
             &app,
             &format!("/api/v1/documents/{document_id}/paper-signature"),
@@ -10209,9 +9946,6 @@ async fn document_templates_can_generate_patient_sticker_pdf_document() {
     };
     let tag = unique_tag("doc-sticker");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
-    // Stickers render the patient id on a single line; the default ~40-char test id wraps
-    // in the PDF, so the id/tag is not contiguous when extracted. Use a short, realistic
-    // MRN and assert on it instead of the full tag.
     let short_pid = format!("PT-{}", &tag[tag.len().saturating_sub(6)..]);
     sqlx::query("UPDATE patients SET patient_id = $2 WHERE id = $1")
         .bind(patient_id)
@@ -10258,9 +9992,6 @@ async fn document_templates_can_generate_patient_sticker_pdf_document() {
     assert_eq!(status, StatusCode::OK);
     let document_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
     let preview_html = body["preview_html"].as_str().unwrap();
-    // The sticker now mirrors the reference label: ID line, "Lastname, Firstname",
-    // "geb. am", KT1/KT2 cost-bearer labels and the agency block — the non-reference
-    // format eyebrow, Versicherer (insurance) and Land (country) lines were removed.
     assert!(preview_html.contains("ID:"));
     assert!(preview_html.contains("geb. am"));
     assert!(preview_html.contains("KT1: SZ"));
@@ -10320,8 +10051,6 @@ async fn document_templates_can_generate_visa_invitation_pdf_document() {
     let appointment_id =
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
 
-    // ISO codes as the card stores them; no country of residence recorded,
-    // so the letter names the address country (QA 2026-10-11 B-20).
     sqlx::query(
         r#"UPDATE patients
            SET nationality = 'UA',
@@ -10349,7 +10078,6 @@ async fn document_templates_can_generate_visa_invitation_pdf_document() {
             .iter()
             .any(|item| item["id"] == "visa_invitation_letter" && item["lead_only"] == false)
     );
-    // The lead's templates are marked, so the patient dialog can hide them.
     for lead_template in [
         "gwg_identification",
         "lead_self_disclosure",
@@ -10439,7 +10167,6 @@ async fn document_templates_can_generate_visa_invitation_pdf_document() {
     assert!(pdf_text.contains("Wohnsitzland: Deutschland"), "{pdf_text}");
     assert!(!pdf_text.contains(": n/a"), "{pdf_text}");
     assert!(!pdf_text.contains("Nationalität: UA"), "{pdf_text}");
-    // A generated document gets the readable number of every document.
     let visa_number = detail_number(&pool, document_id).await;
     assert!(
         is_sequential_document_number(&visa_number, "DOC"),
@@ -10607,9 +10334,6 @@ async fn confirmed_appointment_auto_sends_only_flagged_provider_template_once_to
             Some(json!({ "status": "confirmed" })),
         ),
     );
-    // The row lock serialises the two confirms: one changes the status and
-    // delivers the template, the other finds the appointment confirmed
-    // already and changes nothing.
     let mut delivering_confirms = 0;
     for (status, body) in [
         (first_status, first_body.clone()),
@@ -10750,8 +10474,6 @@ async fn document_json_reports_no_active_patient_portal_user_and_release_conflic
         &tag,
     )
     .await;
-    // With a stored file the release is refused for the missing portal
-    // login, not for a missing file.
     store_synthetic_file(&pool, document_id).await;
     let document_id = document_id.to_string();
 
@@ -11022,9 +10744,6 @@ async fn revoking_patient_portal_release_hides_document_from_me_workspace() {
     assert_eq!(body["message"], "Document not found");
 }
 
-/// Owner 2026-11-11 (QA F4): a new version of a document released to the
-/// patient is released at once, with one «document released» notice; a
-/// document never released, or whose release staff revoked, is not.
 #[tokio::test]
 async fn a_new_version_of_a_released_document_is_released_automatically() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -11042,7 +10761,6 @@ async fn a_new_version_of_a_released_document_is_released_automatically() {
         let app = app.clone();
         let admin_bearer = admin_bearer.clone();
         async move {
-            // Active: a draft is not released to the portal.
             let mut body = json!({
                 "template_id": "treatment_plan",
                 "patient_id": patient_id,
@@ -11108,7 +10826,6 @@ async fn a_new_version_of_a_released_document_is_released_automatically() {
         }
     };
 
-    // Released v1 → regenerated v2 is in the portal without a staff release.
     let released_visit = seed_appointment(
         &pool,
         patient_id,
@@ -11126,7 +10843,6 @@ async fn a_new_version_of_a_released_document_is_released_automatically() {
     assert!(!visible.contains(&v1), "{visible:?}");
     assert_eq!(notices(v2.clone()).await, 1);
 
-    // A release staff revoked is not followed by the next version.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -11140,8 +10856,6 @@ async fn a_new_version_of_a_released_document_is_released_automatically() {
     assert!(!portal_ids().await.contains(&v3));
     assert_eq!(notices(v3).await, 0);
 
-    // A document never released: its new version stays hidden. A second
-    // visit of the same patient needs another day (no overlapping visits).
     let hidden_visit = seed_appointment_on(
         &pool,
         patient_id,
@@ -11162,9 +10876,6 @@ async fn a_new_version_of_a_released_document_is_released_automatically() {
     assert_eq!(notices(u2).await, 0);
 }
 
-/// QA 2026-10-31: a withdrawn document does not come back. Staff withdraw it
-/// while one parent's assignment has ended; that parent's share ends too, the
-/// visibility goes back, and a login linked later does not get it either.
 #[tokio::test]
 async fn a_withdrawn_portal_release_ends_for_every_login_and_stays_withdrawn() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -11224,7 +10935,6 @@ async fn a_withdrawn_portal_release_ends_for_every_login_and_stays_withdrawn() {
     .unwrap();
     assert_eq!(audit_rows, 1);
 
-    // The father's access returns: nothing with it.
     seed_patient_assignment(&pool, patient_id, father, admin_id).await;
     let (status, list) = json_request(
         &app,
@@ -11238,8 +10948,6 @@ async fn a_withdrawn_portal_release_ends_for_every_login_and_stays_withdrawn() {
     assert_eq!(list, json!([]), "{list}");
 }
 
-/// QA 2026-10-31: the signed version replaces the source in the portal, with
-/// the source's release; an archived document is no longer handed out.
 #[tokio::test]
 async fn a_paper_signature_moves_the_portal_release_to_the_signed_version() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -11303,7 +11011,6 @@ async fn a_paper_signature_moves_the_portal_release_to_the_signed_version() {
     let items = list.as_array().unwrap();
     assert_eq!(items.len(), 1, "{list}");
     assert_eq!(items[0]["id"], signed_id, "{list}");
-    // The confirmation was for the unsigned file.
     assert_eq!(items[0]["requires_confirmation"], true, "{list}");
     assert_eq!(items[0]["confirmed"], false, "{list}");
     let (status, _) = json_request(
@@ -11325,7 +11032,6 @@ async fn a_paper_signature_moves_the_portal_release_to_the_signed_version() {
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&bytes).contains("signed consent scan"));
 
-    // Archived in the staff's document form, it leaves the portal.
     sqlx::query("UPDATE documents SET status = 'archived' WHERE id = $1::uuid")
         .bind(&signed_id)
         .execute(&pool)
@@ -11345,8 +11051,6 @@ async fn a_paper_signature_moves_the_portal_release_to_the_signed_version() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// QA 2026-10-31, Art. 18 DSGVO: confirming the appointment of a restricted
-/// patient stays possible, but files and releases nothing automatically.
 #[tokio::test]
 async fn a_restricted_patient_gets_no_automatic_preparation_documents() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -11475,7 +11179,6 @@ async fn deleting_unshared_document_file_removes_stored_file() {
         .unwrap();
     let stored_path = FsPath::new("uploads/documents").join(&storage_key);
     assert!(stored_path.exists());
-    // At rest the blob is sealed with the key registry, not stored as uploaded.
     let stored_bytes = std::fs::read(&stored_path).unwrap();
     assert!(
         stored_bytes.starts_with(b"GMEDENC2"),
@@ -11496,10 +11199,6 @@ async fn deleting_unshared_document_file_removes_stored_file() {
     assert!(!stored_path.exists());
 }
 
-/// QA B-16: deleting the stored file deletes what was derived from it (the
-/// extracted text, translation texts, clinical import drafts, the naming
-/// result) and keeps the metadata and history; the file-less, archived
-/// document is not released to the portal (localised refusal code).
 #[tokio::test]
 async fn deleting_a_document_file_removes_its_text_translations_and_drafts() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -11528,9 +11227,6 @@ async fn deleting_a_document_file_removes_its_text_translations_and_drafts() {
     assert_eq!(status, StatusCode::OK, "{upload}");
     let document_id = Uuid::parse_str(upload["id"].as_str().unwrap()).unwrap();
 
-    // What the system derived from the file: the extracted text, a
-    // translation request and a stored translation, a clinical import draft
-    // and the automatic naming result.
     sqlx::query(
         r#"UPDATE documents
            SET extracted_text = 'Diagnosen: I10. Medikation: Ramipril 5 mg.',
@@ -11600,7 +11296,6 @@ async fn deleting_a_document_file_removes_its_text_translations_and_drafts() {
     .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
 
-    // The text is gone from the API and the database; the metadata stays.
     let (status, extraction) = json_request(
         &app,
         "GET",
@@ -11655,7 +11350,6 @@ async fn deleting_a_document_file_removes_its_text_translations_and_drafts() {
             .unwrap();
     assert_eq!(naming_result, json!({}));
 
-    // The archived, file-less document is not released to the portal.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -11668,8 +11362,6 @@ async fn deleting_a_document_file_removes_its_text_translations_and_drafts() {
     assert_eq!(refused["error"], "document_archived_not_releasable");
 }
 
-/// Uploads a synthetic PDF for the patient and returns the document and its
-/// stored file.
 async fn upload_stored_pdf(
     app: &axum::Router,
     bearer: &str,
@@ -11708,7 +11400,6 @@ async fn upload_stored_pdf(
     (document_id, stored_path)
 }
 
-/// Gives a metadata-only document row a stored synthetic file.
 async fn store_synthetic_file(pool: &PgPool, document_id: Uuid) {
     let storage_key = format!("{document_id}_synthetic.pdf");
     std::fs::create_dir_all("uploads/documents").unwrap();
@@ -11725,11 +11416,6 @@ async fn store_synthetic_file(pool: &PgPool, document_id: Uuid) {
         .unwrap();
 }
 
-/// A translation generated as a document of its own (and its second version)
-/// is derived content of the source: deleting the source's file deletes the
-/// translation's file and texts with it. A translation that was sent or signed
-/// is delivery evidence: then the source's file is not deleted either, with a
-/// code the UI translates.
 #[tokio::test]
 async fn deleting_a_document_file_deletes_its_translation_documents_too() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -11764,8 +11450,6 @@ async fn deleting_a_document_file_deletes_its_translation_documents_too() {
         &pool,
     )
     .await;
-    // The second version of the translation replaces the first; the stored
-    // translation links the latest one, as the translation workspace does.
     sqlx::query(
         r#"UPDATE documents
            SET version_root_document_id = $2, replaces_document_id = $2, version_number = 2
@@ -11854,7 +11538,6 @@ async fn deleting_a_document_file_deletes_its_translation_documents_too() {
         );
     }
 
-    // A translation that was signed keeps itself and its source.
     let (kept_source, kept_source_path) = upload_stored_pdf(
         &app,
         &admin_bearer,
@@ -12006,7 +11689,6 @@ async fn mark_document_signed_records_evidence_and_satisfies_compliance() {
     let tag = unique_tag("doc-sign");
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
 
-    // Upload a consent document for the patient.
     let (status, upload) = multipart_upload(
         &app,
         "/api/v1/documents/upload",
@@ -12026,7 +11708,6 @@ async fn mark_document_signed_records_evidence_and_satisfies_compliance() {
     assert_eq!(status, StatusCode::OK, "{upload}");
     let document_id = upload["id"].as_str().unwrap().to_string();
 
-    // Record it as the signed DSGVO evidence.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -12039,7 +11720,6 @@ async fn mark_document_signed_records_evidence_and_satisfies_compliance() {
     assert_eq!(body["compliance_updated"], true);
     assert_eq!(body["compliance_kind"], "dsgvo");
 
-    // Signature evidence is recorded on the document.
     let doc_uuid = Uuid::parse_str(&document_id).unwrap();
     let (kind, signed_by): (Option<String>, Option<Uuid>) = sqlx::query_as(
         "SELECT compliance_kind, signed_by FROM documents WHERE id = $1 AND signed_at IS NOT NULL",
@@ -12051,7 +11731,6 @@ async fn mark_document_signed_records_evidence_and_satisfies_compliance() {
     assert_eq!(kind.as_deref(), Some("dsgvo"));
     assert_eq!(signed_by, Some(admin_id));
 
-    // The compliance flag was flipped atomically on the patient.
     let dsgvo_signed: Option<bool> = sqlx::query_scalar(
         "SELECT (legal_status->>'dsgvo_signed')::bool FROM patients WHERE id = $1",
     )
@@ -12061,7 +11740,6 @@ async fn mark_document_signed_records_evidence_and_satisfies_compliance() {
     .unwrap();
     assert_eq!(dsgvo_signed, Some(true));
 
-    // An unknown compliance kind is rejected.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -12177,8 +11855,6 @@ async fn mark_signature_result_signed_uses_its_verified_source_document_type() {
     .await
     .unwrap();
 
-    // QA 2026-10-31: a TEST signature has no legal effect, and a signature in
-    // review waits for its decision; neither becomes signed by one click.
     for (test_mode, request_status) in [(true, "completed"), (false, "needs_review")] {
         sqlx::query(
             "UPDATE document_signature_requests SET test_mode = $2, status = $3 WHERE id = $1",
@@ -12259,9 +11935,6 @@ async fn mark_signature_result_signed_uses_its_verified_source_document_type() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 }
 
-/// QA 2026-10-31: one click confirms what a paper signature could record, no
-/// more: the client's estimate needs proof, a replaced version and a document
-/// out for signature are refused.
 #[tokio::test]
 async fn mark_signed_refuses_like_a_paper_signature() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -12375,9 +12048,6 @@ async fn mark_signed_refuses_like_a_paper_signature() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// QA 2026-10-31: the framework contract document of an order without a
-/// contract link is made for the patient's latest contract; signing it signs
-/// that contract, not only the document.
 #[tokio::test]
 async fn a_signed_contract_document_signs_the_contract_of_an_unlinked_order() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -12582,10 +12252,6 @@ async fn patient_manager_cannot_mark_unassigned_document_signed() {
     assert_eq!(dsgvo_signed, None);
 }
 
-/// `GET /documents/{id}/shares` needs `documents.shares.view` (CEO, patient
-/// manager, interpreter team lead) plus the document's own row-level rule; an
-/// interpreter who may open the document does not see its recipients. Creating
-/// or revoking a share stays behind `documents.manage`.
 #[tokio::test]
 async fn document_share_trail_requires_shares_view_and_row_access() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -12610,8 +12276,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     .await;
     let interpreter_id = seed_user(&pool, &tag, "interpreter").await;
     seed_patient_assignment(&pool, patient_id, interpreter_id, admin_id).await;
-    // A document filed on an appointment opens for that appointment's
-    // interpreter only, not for every interpreter linked to the patient.
     sqlx::query("UPDATE appointments SET interpreter_id = $2 WHERE id = $1")
         .bind(appointment_id)
         .bind(interpreter_id)
@@ -12625,7 +12289,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     let unassigned_id =
         seed_user(&pool, &format!("{tag}-other-lead"), "teamlead_interpreter").await;
     let unassigned_bearer = auth_header_for(unassigned_id, "teamlead_interpreter");
-    // A medical document can only be shared with a colleague who may see it.
     let pm_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
     let pm_bearer = auth_header_for(pm_id, "patient_manager");
@@ -12645,7 +12308,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     assert_eq!(status, StatusCode::OK);
     let share_id = create_body["id"].as_str().unwrap().to_string();
 
-    // The assigned interpreter can open the document but not its share trail.
     let (status, _) = json_request(
         &app,
         "GET",
@@ -12665,7 +12327,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // The assigned patient manager sees who received the document.
     let (status, list_body) = json_request(
         &app,
         "GET",
@@ -12677,8 +12338,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     assert_eq!(status, StatusCode::OK, "{list_body}");
     assert_eq!(list_body.as_array().unwrap().len(), 1);
     assert_eq!(list_body[0]["id"], share_id);
-    // The team lead holds the capability, but the row-level rule keeps medical
-    // documents closed to that role, so their trail stays closed too.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -12689,7 +12348,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // On a document the team lead may open, the assigned team lead sees the trail.
     let general_document_id = seed_document(
         &pool,
         admin_id,
@@ -12735,7 +12393,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // `documents.manage` is still required to share or revoke.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -12761,7 +12418,6 @@ async fn document_share_trail_requires_shares_view_and_row_access() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The capability alone is not enough: an unassigned team lead is refused.
     let (status, _) = json_request(
         &app,
         "GET",
@@ -12797,7 +12453,6 @@ async fn machine_translation_draft_requires_configured_provider_and_open_request
     )
     .await;
 
-    // Without the internal translation service no draft can be produced.
     let (status, capability) = json_request(
         &app,
         "GET",
@@ -12811,7 +12466,6 @@ async fn machine_translation_draft_requires_configured_provider_and_open_request
     assert_eq!(capability["status"], "not_configured");
     assert_eq!(capability["external_calls_enabled"], false);
 
-    // German -> Russian requests are accepted alongside the existing German target.
     let (status, create_body) = json_request(
         &app,
         "POST",
@@ -12857,7 +12511,6 @@ async fn machine_translation_draft_requires_configured_provider_and_open_request
     .await;
     assert_eq!(status, StatusCode::OK, "{update_body}");
 
-    // Completed requests never produce a new machine draft.
     let (status, draft_body) = json_request(
         &app,
         "POST",
@@ -12904,7 +12557,6 @@ async fn document_translations_are_saved_as_children_with_a_translated_document(
     assert_eq!(status, StatusCode::OK, "{list_body}");
     assert_eq!(list_body.as_array().map(Vec::len), Some(0));
 
-    // Without the internal translation service the preview is unavailable.
     let (status, preview_body) = json_request(
         &app,
         "POST",
@@ -12985,21 +12637,16 @@ async fn document_translations_are_saved_as_children_with_a_translated_document(
     );
 }
 
-/// Signature frames and cache fingerprints are validated separately; business
-/// binding assertions compare the caller's values only.
 fn bindings_without_generation_metadata(bindings: &Value) -> Value {
     let mut bindings = bindings.clone();
     if let Some(object) = bindings.as_object_mut() {
         object.remove("_signature_anchors");
-        // Render metadata is validated independently; business bindings stay exact.
         object.remove("_contracting_party_fingerprint");
-        // The quote an estimate was made for (release QA 2026-11-11).
         object.remove("_quote_number");
     }
     bindings
 }
 
-/// The medical flag and access category a document is stored with.
 async fn stored_medical_classification(pool: &PgPool, document_id: Uuid) -> (bool, Option<String>) {
     let row = sqlx::query("SELECT is_medical, access_category FROM documents WHERE id = $1")
         .bind(document_id)
@@ -13009,8 +12656,6 @@ async fn stored_medical_classification(pool: &PgPool, document_id: Uuid) -> (boo
     (row.get("is_medical"), row.get("access_category"))
 }
 
-/// Audit rows of the enforced medical classification of a document
-/// (acting user, previous values), oldest first.
 async fn medical_classification_audits(
     pool: &PgPool,
     document_id: Uuid,
@@ -13090,8 +12735,6 @@ async fn medical_category_or_type_makes_a_document_medical_on_every_write() {
     let billing_bearer = auth_header_for(billing_id, "billing");
     let interpreter_bearer = auth_header_for(interpreter_id, "interpreter");
 
-    // Upload: a doctor letter ("Medical / Doctor letter") sent as non-medical
-    // is stored as medical data with the medical access category.
     let (status, uploaded) = multipart_upload(
         &app,
         "/api/v1/documents/upload",
@@ -13126,7 +12769,6 @@ async fn medical_category_or_type_makes_a_document_medical_on_every_write() {
         json!({ "is_medical": false, "access_category": "internal" })
     );
 
-    // A clinic letter is not medical: it stays as sent and assigned roles see it.
     let upload_administrative = |name: &'static str| {
         let app = app.clone();
         let bearer = admin_bearer.clone();
@@ -13171,8 +12813,6 @@ async fn medical_category_or_type_makes_a_document_medical_on_every_write() {
             .is_empty()
     );
 
-    // Update: refiled under a medical category, or given a medical document
-    // type, the document becomes medical whatever the flag in the request.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -13208,7 +12848,6 @@ async fn medical_category_or_type_makes_a_document_medical_on_every_write() {
         );
     }
 
-    // Concierge and billing no longer list, open or download them.
     for bearer in [&concierge_bearer, &billing_bearer] {
         let listed = listed_document_ids(&app, bearer, patient_id).await;
         for document_id in [letter_id, findings_id, lab_id] {
@@ -13227,9 +12866,6 @@ async fn medical_category_or_type_makes_a_document_medical_on_every_write() {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
-    // The interpreter sees only documents opened to him (owner decision
-    // 2026-09-28): the patient link alone does not open the released letter,
-    // a share to him does, and the medical release rule keeps working.
     let listed = listed_document_ids(&app, &interpreter_bearer, patient_id).await;
     assert!(!listed.contains(&letter_id.to_string()), "{listed:?}");
     share_document_with_user(&pool, letter_id, interpreter_id, admin_id).await;
@@ -13241,7 +12877,6 @@ async fn medical_category_or_type_makes_a_document_medical_on_every_write() {
     );
 }
 
-/// A share of the document to a staff user, as the share dialog records it.
 async fn share_document_with_user(pool: &PgPool, document_id: Uuid, user_id: Uuid, by: Uuid) {
     sqlx::query(
         r#"INSERT INTO document_shares (document_id, shared_with_user_id, shared_by, channel)
@@ -13299,7 +12934,6 @@ async fn intake_review_under_a_medical_category_makes_the_document_medical() {
     assert_eq!(audits[0].0, Some(admin_id));
 }
 
-/// The repair of the migration, re-run on synthetic documents.
 const MEDICAL_CLASSIFICATION_REPAIR: &str =
     include_str!("../../../migrations/20260928110000_enforce_medical_document_classification.sql");
 
@@ -13359,7 +12993,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
     let billing_bearer = auth_header_for(billing_id, "billing");
 
-    // Filed before the server enforced the classification.
     let letter_id = seed_classified_document(
         &pool,
         admin_id,
@@ -13382,7 +13015,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
         "patient_visible",
     )
     .await;
-    // Released to the patient portal.
     sqlx::query(
         r#"INSERT INTO document_shares (document_id, shared_with_user_id, shared_by, channel)
            VALUES ($1, $2, $3, 'patient_portal')"#,
@@ -13393,7 +13025,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
     .execute(&pool)
     .await
     .unwrap();
-    // Not medical, and already medical: both stay as they are.
     let clinic_letter_id = seed_classified_document(
         &pool,
         admin_id,
@@ -13417,7 +13048,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
     )
     .await;
 
-    // The exposure: concierge and billing open the doctor letter.
     assert_eq!(
         document_detail_status(&app, &concierge_bearer, letter_id).await,
         StatusCode::OK
@@ -13449,7 +13079,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
         assert_eq!(stored_visibility, visibility);
         let audits = medical_classification_audits(&pool, document_id).await;
         assert_eq!(audits.len(), 1, "{audits:?}");
-        // The migration, not a person, made the change.
         assert_eq!(audits[0].0, None);
         assert_eq!(
             audits[0].1,
@@ -13471,7 +13100,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
             .is_empty()
     );
 
-    // Re-running changes and audits nothing more.
     sqlx::raw_sql(MEDICAL_CLASSIFICATION_REPAIR)
         .execute(&pool)
         .await
@@ -13481,7 +13109,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
         1
     );
 
-    // Only the non-medical exposure goes away.
     for bearer in [&concierge_bearer, &billing_bearer] {
         let listed = listed_document_ids(&app, bearer, patient_id).await;
         assert!(!listed.contains(&letter_id.to_string()), "{listed:?}");
@@ -13495,8 +13122,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
         document_detail_status(&app, &concierge_bearer, clinic_letter_id).await,
         StatusCode::OK
     );
-    // The release to the patient and to the interpreter it is shared to keep
-    // working (an interpreter sees only documents opened to him).
     share_document_with_user(&pool, letter_id, interpreter_id, admin_id).await;
     assert_eq!(
         document_detail_status(
@@ -13525,8 +13150,6 @@ async fn medical_classification_repair_closes_non_medical_exposure_and_keeps_rel
     );
 }
 
-/// Order documents take the payer of the same order (with its full address)
-/// and never the payer of another order of the patient.
 #[tokio::test]
 async fn order_documents_name_the_payer_of_the_same_order_with_address() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -13551,7 +13174,6 @@ async fn order_documents_name_the_payer_of_the_same_order_with_address() {
         &format!("{tag}-b"),
     )
     .await;
-    // A payer on another order of the same patient must not leak.
     sqlx::query("UPDATE orders SET payer_contact_name = 'Fremder Zahler' WHERE id = $1")
         .bind(other_order)
         .execute(&pool)
@@ -13620,8 +13242,6 @@ async fn order_documents_name_the_payer_of_the_same_order_with_address() {
     assert!(!text.contains("Fremder Zahler"), "{text}");
 }
 
-/// A minor's single order names both parents as the contracting party in
-/// their own name for the child and gives each a signature frame.
 #[tokio::test]
 async fn minor_single_order_names_both_parents_and_their_signature_frames() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -13696,9 +13316,6 @@ async fn minor_single_order_names_both_parents_and_their_signature_frames() {
     assert!(text.contains("zugunsten des Patienten"), "{text}");
 }
 
-/// A minor lead under joint custody with `contacts` as its parents, each with
-/// a legal-representative row and identity proofs; `converted_patient_id`
-/// marks the lead as converted into that patient.
 async fn seed_joint_custody_lead(
     pool: &PgPool,
     admin: Uuid,
@@ -13748,9 +13365,6 @@ async fn seed_joint_custody_lead(
     lead
 }
 
-/// Step 3 of the cabinet as the lead answered it: the parent `contact` is the
-/// invoice recipient, who pays (`pays`) or not (`lead_invoice_recipients`,
-/// the one source of the recipient).
 async fn set_parent_invoice_recipient(pool: &PgPool, lead: Uuid, contact: &Value, pays: bool) {
     let id: Uuid = contact["id"].as_str().unwrap().parse().unwrap();
     let (first, last) = contact["name"].as_str().unwrap().split_once(' ').unwrap();
@@ -13772,8 +13386,6 @@ async fn set_parent_invoice_recipient(pool: &PgPool, lead: Uuid, contact: &Value
     .unwrap();
 }
 
-/// Generates a contract document and returns the PDF text with the roles of
-/// its signature frames.
 async fn generate_contract_text(
     app: &axum::Router,
     bearer: &str,
@@ -13823,13 +13435,6 @@ fn joint_custody_parents(tag: &str) -> Vec<Value> {
     ]
 }
 
-/// The parent the cabinet named as invoice recipient who also pays contracts
-/// alone (owner decision 2026-10-25, map item 94): the Rahmenvertrag and the
-/// Einzelauftrag of a minor lead name that parent as the only Auftraggeber —
-/// no Gesamtschuldner sentence, one guardian frame — while the other custody
-/// parent is no party. Once that parent no longer pays the invoice it
-/// receives, the parent with access to the form is the one party (owner
-/// 2026-11-18).
 #[tokio::test]
 async fn minor_lead_contract_names_only_the_parent_who_receives_and_pays_the_invoice() {
     let Some((app, pool, admin, bearer)) = test_context().await else {
@@ -13880,9 +13485,6 @@ async fn minor_lead_contract_names_only_the_parent_who_receives_and_pays_the_inv
         assert_eq!(roles, vec!["guardian_1", "agency"], "{template}");
     }
 
-    // The mother receives the invoice but someone else pays: no paying
-    // parent, so the parent with access to the form contracts alone (owner
-    // 2026-11-18) — without a login the first parent with an e-mail address.
     set_parent_invoice_recipient(&pool, lead, &parents[0], false).await;
     let (text, roles) = generate_contract_text(
         &app,
@@ -13896,7 +13498,6 @@ async fn minor_lead_contract_names_only_the_parent_who_receives_and_pays_the_inv
         !text.contains("Mehrere Auftraggeber haften als Gesamtschuldner"),
         "{text}"
     );
-    // § 1: the child is treated, not the parent (owner 2026-11-03).
     assert!(
         text.contains("Der Auftraggeber beabsichtigt, das Kind"),
         "{text}"
@@ -13904,9 +13505,6 @@ async fn minor_lead_contract_names_only_the_parent_who_receives_and_pays_the_inv
     assert_eq!(roles, vec!["guardian_1", "agency"]);
 }
 
-/// QA 2026-11-01, W2 N1: the paying parent changed after signature. The order
-/// named the new parent, the signed Rahmenvertrag the old one, nothing blocked,
-/// and the invoice went to the old parent.
 #[tokio::test]
 async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() {
     let Some((app, pool, admin, bearer)) = test_context().await else {
@@ -13941,7 +13539,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     .await;
     assert_eq!(status, StatusCode::OK, "{generated}");
     let old_version: Uuid = generated["id"].as_str().unwrap().parse().unwrap();
-    // QA 2026-11-01, V2: the Kostenvoranschlag prints the Auftraggeber too.
     let estimate_request = json!({"template_id":"order_cost_estimate","lead_id":lead,"order_id":order,"language":"de"});
     let (status, generated) = json_request(
         &app,
@@ -13979,7 +13576,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     assert_eq!(current(old_version).await, None);
     assert_eq!(current(old_estimate).await, Some(true));
 
-    // The same parent again changes nothing.
     let same = json!({ "payer_kind": "representative", "payer_representative_id": mother, "acts_on_own_account": true });
     let (status, body) = json_request(&app, "POST", &path, &bearer, Some(same)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -14037,7 +13633,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     .await
     .unwrap();
     assert_eq!(audited, 1);
-    // The invoice follows: "the recipient is the payer" names the father now.
     let (recipient, pays): (Option<Uuid>, Option<bool>) = sqlx::query_as(
         "SELECT representative_contact_id, recipient_is_payer FROM lead_invoice_recipients WHERE lead_id = $1",
     )
@@ -14047,7 +13642,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     .unwrap();
     assert_eq!((recipient, pays), (Some(father), Some(true)));
 
-    // The signed old version proves nothing for a manual "signed".
     sqlx::query("UPDATE documents SET signed_at = now() WHERE id = $1")
         .bind(old_version)
         .execute(&pool)
@@ -14063,7 +13657,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
 
-    // The new version names the father alone and is current.
     let (status, generated) = json_request(
         &app,
         "POST",
@@ -14087,7 +13680,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     assert!(text.contains("Boris Vater"), "{text}");
     assert!(!text.contains("Anna Mutter"), "{text}");
 
-    // So does the new estimate.
     let (status, generated) = json_request(
         &app,
         "POST",
@@ -14112,9 +13704,6 @@ async fn a_change_of_the_paying_parent_outdates_the_signed_framework_contract() 
     assert!(!text.contains("Anna Mutter"), "{text}");
 }
 
-/// The same rule for the documents of a converted patient: the answer of the
-/// lead that became the patient applies, the parent matched to the patient
-/// relation its entry made (`source_contact_id`).
 #[tokio::test]
 async fn converted_minor_contract_names_only_the_parent_who_receives_and_pays_the_invoice() {
     let Some((app, pool, admin, bearer)) = test_context().await else {
@@ -14166,8 +13755,6 @@ async fn converted_minor_contract_names_only_the_parent_who_receives_and_pays_th
         "{text}"
     );
     assert_eq!(roles, vec!["guardian_1", "agency"]);
-    // QA 2026-10-25, R-5: the card's "Vertragspartei" names the same
-    // party as the signed contract.
     assert_eq!(
         payer_summary_party_names(&app, &bearer, patient).await,
         vec!["Anna Mutter".to_string()]
@@ -14180,8 +13767,6 @@ async fn converted_minor_contract_names_only_the_parent_who_receives_and_pays_th
         json!({"template_id":"framework_contract","patient_id":patient,"order_id":order,"language":"de"}),
     )
     .await;
-    // Nobody pays: the parent with access to the form contracts alone
-    // (owner 2026-11-18), on the card as well.
     assert!(text.contains("Anna Mutter"), "{text}");
     assert!(!text.contains("Boris Vater"), "{text}");
     assert!(
@@ -14199,13 +13784,6 @@ async fn converted_minor_contract_names_only_the_parent_who_receives_and_pays_th
     );
 }
 
-/// Staff name the paying parent in the wizard ("Кто из родителей платит",
-/// payer kind `representative`; DEV re-check V-A2, map item 94 «лише
-/// платник»): without an answer of the cabinet about the invoice recipient
-/// that parent alone is the Auftraggeber of the Rahmenvertrag and the
-/// Einzelauftrag, signs them alone, and is the patient card's
-/// "Vertragspartei". A cabinet answer that names the other parent as the
-/// paying recipient wins.
 #[tokio::test]
 async fn minor_contract_names_only_the_parent_staff_named_as_payer() {
     let Some((app, pool, admin, bearer)) = test_context().await else {
@@ -14246,8 +13824,6 @@ async fn minor_contract_names_only_the_parent_staff_named_as_payer() {
         assert_eq!(roles, vec!["guardian_1", "agency"], "{template}");
     }
 
-    // The cabinet named the mother as the recipient who pays: its answer
-    // decides.
     set_parent_invoice_recipient(&pool, lead, &parents[0], true).await;
     let (text, roles) = generate_contract_text(
         &app,
@@ -14259,8 +13835,6 @@ async fn minor_contract_names_only_the_parent_staff_named_as_payer() {
     assert!(!text.contains("Boris Vater"), "{text}");
     assert_eq!(roles, vec!["guardian_1", "agency"]);
 
-    // A converted lead: the patient card's "Vertragspartei" follows the same
-    // rule, the parent matched by the relation's `source_contact_id`.
     let tag = unique_tag("spp-pat");
     let patient = seed_patient(&pool, admin, &tag).await;
     sqlx::query(
@@ -14304,8 +13878,6 @@ async fn minor_contract_names_only_the_parent_staff_named_as_payer() {
     );
 }
 
-/// The representatives the patient card shows as "Vertragspartei"
-/// (`GET /patients/{id}/payer-summary`).
 async fn payer_summary_party_names(app: &axum::Router, bearer: &str, patient: Uuid) -> Vec<String> {
     let (status, summary) = json_request(
         app,
@@ -14328,8 +13900,6 @@ async fn payer_summary_party_names(app: &axum::Router, bearer: &str, patient: Uu
         .collect()
 }
 
-/// Unconverted and repeat inquiries use their current custody and representative
-/// records, even before there is a patient (or while patient relations are stale).
 #[tokio::test]
 async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
     let Some((app, pool, admin, bearer)) = test_context().await else {
@@ -14463,14 +14033,7 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
                         assert_eq!(status, StatusCode::OK);
                         let text = extract_pdf_text(&bytes);
                         assert!(!text.contains("Veralteter Kontakt"), "{text}");
-                        // A Vormund never contracts in their own name (owner
-                        // decision 2026-10-25): the child is the Auftraggeber,
-                        // represented by the guardian, also where the order
-                        // names no party; parents contract in their own name.
                         let child_party = represented || custody == "guardian";
-                        // Nobody of the parents pays: the parent with access
-                        // to the form is the one Auftraggeber (owner
-                        // 2026-11-18) — without a login the first parent.
                         let party = if child_party {
                             &people[..]
                         } else {
@@ -14523,8 +14086,6 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
                             assert_eq!(unchanged["id"], body["id"]);
                             assert_eq!(unchanged["reused"], true);
                         }
-                        // A document made for the previous payer is not reused
-                        // once the order names another one (QA 2026-10-31).
                         if repeat && patient_entry && template == "single_order" {
                             let (status, unchanged) = json_request(
                                 &app,
@@ -14575,8 +14136,6 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
                                 );
                             }
                         }
-                        // No invoice recipient answered: one parent contracts
-                        // (owner 2026-11-18), no joint debtors.
                         if matches!(template, "framework_contract" | "single_order") && !child_party
                         {
                             assert_eq!(
@@ -14588,8 +14147,6 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
                         let anchors = detail["generated_bindings"]["_signature_anchors"]
                             .as_array()
                             .unwrap();
-                        // A numbered frame names the person who signs in it
-                        // (QA 2026-10-31).
                         if template != "cost_coverage_declaration" && !patient_entry {
                             for (index, (first, _, _)) in party.iter().enumerate() {
                                 let frame = anchors
@@ -14613,7 +14170,6 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
                             assert!(roles.contains(&"payer"), "{detail}");
                             assert!(!roles.contains(&"client"), "{detail}");
                             assert!(text.contains(&format!("Mia Kind-{scenario}")), "{text}");
-                            // The patient's name only for the payer (QA 2026-11-01).
                             assert!(!text.contains("Geburtsdatum des"), "{text}");
                             if child_party {
                                 assert!(text.contains("gesetzlich vertreten durch"), "{text}");
@@ -14704,7 +14260,6 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
                 .execute(&pool)
                 .await
                 .unwrap();
-            // The draft may not silently fall back to the child's own signature.
             sqlx::query("UPDATE leads SET trusted_contacts='[]' WHERE id=$1")
                 .bind(lead)
                 .execute(&pool)
@@ -14723,12 +14278,6 @@ async fn minor_lead_contract_documents_use_the_current_legal_representatives() {
     }
 }
 
-/// An adult under rechtliche Betreuung (owner decision 2026-10-25, DEV QA
-/// F-G1): the Betreuer acts in the adult's name. The contract names the adult
-/// as Auftraggeber "vertreten durch" the Betreuer, who signs it; Anlage 1 und
-/// 2 and the patient form carry the Betreuer's signature line; the signature
-/// package suggests the Betreuer as client signer. Staff naming the patient
-/// alone as party keeps the adult's own signature on the contract.
 #[tokio::test]
 async fn an_adult_under_betreuung_contracts_represented_by_the_betreuer() {
     let Some((app, pool, admin, bearer)) = test_context().await else {
@@ -14809,7 +14358,6 @@ async fn an_adult_under_betreuung_contracts_represented_by_the_betreuer() {
         assert_eq!(roles, vec!["guardian_1"], "{template}");
     }
 
-    // The signature package asks the Betreuer, not the adult, to sign.
     let consent: Uuid = sqlx::query_scalar(
         "SELECT id FROM documents WHERE lead_id = $1 AND generated_template_id = 'privacy_consents'",
     )
@@ -14835,7 +14383,6 @@ async fn an_adult_under_betreuung_contracts_represented_by_the_betreuer() {
         .collect();
     assert_eq!(clients, [betreuer_email.as_str()], "{candidates}");
 
-    // Staff named the patient alone as party: the adult signs the contract.
     sqlx::query("UPDATE orders SET contracting_party='patient' WHERE id=$1")
         .bind(order)
         .execute(&pool)
@@ -14851,9 +14398,6 @@ async fn an_adult_under_betreuung_contracts_represented_by_the_betreuer() {
     assert_eq!(roles, vec!["client", "agency"]);
 }
 
-/// § 15 Abs. 4 Nr. 2 GwG: the proofs of the origin of the assets are uploaded
-/// with the due-diligence form, listed in its PDF by their stored name, and
-/// must belong to the same patient.
 #[tokio::test]
 async fn enhanced_due_diligence_lists_uploaded_asset_origin_evidence() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -14934,14 +14478,12 @@ async fn enhanced_due_diligence_lists_uploaded_asset_origin_evidence() {
         }
     };
 
-    // A proof of another patient, or a document that is no proof, is refused.
     for wrong in [foreign_id, other_kind_id, Uuid::new_v4()] {
         let (status, body) = generate(json!([{ "documentId": wrong }])).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert_eq!(body["message"], "Asset origin evidence document not found");
     }
 
-    // The caller's file name is ignored; the stored one is used and printed.
     let (status, generated) = generate(json!([
         { "documentId": evidence_id, "filename": "umbenannt.pdf" },
         { "documentId": evidence_id }
@@ -14985,8 +14527,6 @@ async fn enhanced_due_diligence_lists_uploaded_asset_origin_evidence() {
     assert!(!text.contains("umbenannt.pdf"), "{text}");
 }
 
-/// TASK-A164: a passport that is already in the patient's file is confirmed as
-/// the identity document in place; it does not have to be uploaded again.
 #[tokio::test]
 async fn passport_on_file_is_confirmed_as_the_identity_document() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -15035,7 +14575,6 @@ async fn passport_on_file_is_confirmed_as_the_identity_document() {
         }
     };
 
-    // Any other document is still no identity document.
     let (status, body) = confirm(letter).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
@@ -15060,10 +14599,6 @@ async fn passport_on_file_is_confirmed_as_the_identity_document() {
     assert_eq!(identity_verified, Some(true));
 }
 
-/// Phase 3b: the payer's own documents are fixed legal templates of a lead.
-/// For a patient, for a lead without a third-party payer or before the payer
-/// sent its answers they are refused; the statement about the payer is
-/// signed by the payer alone.
 #[tokio::test]
 async fn the_payers_documents_are_lead_documents_of_a_third_party() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -15113,7 +14648,6 @@ async fn the_payers_documents_are_lead_documents_of_a_third_party() {
         assert_eq!(listed["default_visibility"], "internal");
         assert_eq!(listed["is_medical"], false);
         assert_eq!(listed["supported_languages"], json!(["de"]));
-        // Never for a patient.
         let (status, body) = json_request(
             &app,
             "POST",
@@ -15127,7 +14661,6 @@ async fn the_payers_documents_are_lead_documents_of_a_third_party() {
             StatusCode::UNPROCESSABLE_ENTITY,
             "{template}: {body}"
         );
-        // No free-form text on a fixed legal document.
         let (status, body) = json_request(
             &app,
             "POST",
@@ -15146,7 +14679,6 @@ async fn the_payers_documents_are_lead_documents_of_a_third_party() {
         );
     }
 
-    // Nobody else pays.
     for (template, code) in [
         ("payer_self_disclosure", "payer_not_submitted"),
         (
@@ -15182,8 +14714,6 @@ async fn the_payers_documents_are_lead_documents_of_a_third_party() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // A third party named by the patient: the statement about it, signed by
-    // the payer alone; the self-disclosure waits for the payer's answers.
     sqlx::query(
         r#"INSERT INTO lead_payer_declarations (
                lead_id, payer_kind, payer_type, first_name, last_name, relationship_kind,
@@ -15257,9 +14787,6 @@ async fn the_payers_documents_are_lead_documents_of_a_third_party() {
     assert!(!text.contains("Prüfstufe"), "{text}");
 }
 
-/// The lead's patient form (owner request 2026-10-08): an internal document
-/// of a lead, generated only after the lead sent the request and only from
-/// what the server stored; the reason of the request never goes into it.
 #[tokio::test]
 async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -15312,7 +14839,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     assert_eq!(listed["is_medical"], false);
     assert_eq!(listed["supported_languages"], json!(["de"]));
 
-    // Never for a patient, never with free-form text.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -15334,8 +14860,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // The lead answered in the cabinet, including the reason of the request,
-    // but has not sent the request yet.
     sqlx::query(
         r#"INSERT INTO lead_gwg_declarations (
                lead_id, salutation, birth_place, birth_country, pep_self, pep_related,
@@ -15358,8 +14882,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     .execute(&pool)
     .await
     .unwrap();
-    // The patient fills the cabinet ("Patient füllt aus"): nothing before
-    // the request is sent.
     sqlx::query(
         "UPDATE leads SET wizard_state = jsonb_set(COALESCE(wizard_state, '{}'::jsonb), '{step1_fill_mode}', '\"patient\"') WHERE id = $1",
     )
@@ -15378,8 +14900,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], "lead_request_not_sent", "{body}");
 
-    // Sent: the form is generated from the stored answers; what the client
-    // sends as bindings does not change it.
     sqlx::query("UPDATE leads SET portal_submitted_at = now() WHERE id = $1")
         .bind(lead_id)
         .execute(&pool)
@@ -15443,8 +14963,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
         "Musterweg 1, 10115 Berlin, Deutschland",
         "wird von GMED erfasst",
         "Ich zahle selbst.",
-        // The payment route of the base form (QA 2026-10-10 B5); an older
-        // expected total is no longer printed (owner 2026-10-23).
         "Bevorzugte Zahlungsart für Rechnungen Barzahlung",
         "Herkunft der Mittel Ersparnisse",
         "Ersparnisse aus dem Gehalt",
@@ -15455,7 +14973,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     ] {
         assert!(text.contains(expected), "{expected} missing in {text}");
     }
-    // No order yet: no order number; no word of a separate check of cash.
     for absent in [
         "Voraussichtlicher Gesamtbetrag",
         "Zweitmeinung",
@@ -15468,8 +14985,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     ] {
         assert!(!text.contains(absent), "{absent} in {text}");
     }
-    // DEV 2026-10-24: a second click after a network error made a second v1
-    // beside the first; another document of the form is a new version of it.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -15481,9 +14996,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "document_version_exists", "{body}");
     assert_eq!(body["document_id"], json!(document_id), "{body}");
-    // A draft edited after submission must never be printed with the old
-    // declaration timestamp. The API guard also applies to direct callers.
-    // An answer waits for a send only while GMED asks a follow-up block.
     sqlx::query(
         r#"INSERT INTO lead_risk_assessments (lead_id, started_at, status, requested_blocks)
            VALUES ($1, now(), 'awaiting_answers', ARRAY['A'])"#,
@@ -15559,9 +15071,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     assert!(fresh_text.contains("10115 Hamburg"), "{fresh_text}");
     assert!(!fresh_text.contains("10115 Berlin"), "{fresh_text}");
 
-    // PROD 2026-11-30: the lead saved a follow-up answer and did not send it;
-    // staff released the check, which closes the follow-up. Nothing can be
-    // sent any more, so the form no longer waits for a send.
     let fresh_id = Uuid::parse_str(fresh["id"].as_str().unwrap()).unwrap();
     sqlx::query(
         r#"UPDATE leads SET portal_field_updates = portal_field_updates ||
@@ -15619,9 +15128,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     .await;
     assert_eq!(status, StatusCode::OK, "{released}");
 
-    // The state that lead is in today: the released check was reassessed to
-    // «clear» at level 1 with the stored cash trigger and no requested block.
-    // Cash alone opens no cabinet block, so nothing waits for a send either.
     sqlx::query(
         r#"UPDATE lead_risk_assessments
            SET status = 'clear', level = 1, points = 3, patient_points = 3,
@@ -15657,11 +15163,6 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     assert_eq!(status, StatusCode::OK, "{cleared}");
 }
 
-/// Owner decision 2026-10-23: staff who fill the lead's data in themselves
-/// ("Ich fülle aus", no cabinet submission) make the patient form from the
-/// lead's data; it says "Angaben aufgenommen durch GMED" instead of the
-/// portal's time and carries the marker that a later cabinet submission
-/// supersedes it.
 #[tokio::test]
 async fn staff_make_the_patient_form_from_the_data_they_recorded() {
     let Some((app, pool, _admin_id, admin_bearer)) = test_context().await else {
@@ -15716,8 +15217,6 @@ async fn staff_make_the_patient_form_from_the_data_they_recorded() {
     assert!(text.contains("Angaben aufgenommen durch GMED"), "{text}");
     assert!(!text.contains("über das Patientenportal"), "{text}");
 
-    // Signed, it is the patient form of the conversion — until the lead sends
-    // the request through the cabinet: then it is made anew from that data.
     sqlx::query("UPDATE documents SET signed_at = now() WHERE id = $1")
         .bind(document_id)
         .execute(&pool)
@@ -15757,9 +15256,6 @@ async fn staff_make_the_patient_form_from_the_data_they_recorded() {
     );
 }
 
-/// Security review F-022: a translation PDF carries the original's pages, so
-/// exporting it needs the download right on the original, and the saved
-/// translation follows the original's current rules when it is downloaded.
 #[tokio::test]
 async fn translation_export_and_download_follow_the_originals_download_right() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -15775,7 +15271,6 @@ async fn translation_export_and_download_follow_the_originals_download_right() {
     let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
     let appointment_id =
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
-    // Without a stored PDF the original's text is the annex of the translation.
     let source_id = seed_document(
         &pool,
         admin_id,
@@ -15815,7 +15310,6 @@ async fn translation_export_and_download_follow_the_originals_download_right() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The manager keeps view and use of the original, but loses its download.
     seed_direct_document_rule(
         &pool,
         manager_id,
@@ -15853,7 +15347,6 @@ async fn translation_export_and_download_follow_the_originals_download_right() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // Listing the translations of the original stays open (view and use).
     let (status, listed) = json_request(
         &app,
         "GET",
@@ -15864,7 +15357,6 @@ async fn translation_export_and_download_follow_the_originals_download_right() {
     .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
 
-    // A newer version of the translation is still made from the original.
     let (status, rendered) = json_request(
         &app,
         "POST",
@@ -15890,7 +15382,6 @@ async fn translation_export_and_download_follow_the_originals_download_right() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // The CEO keeps both.
     let (status, _) = bytes_request(
         &app,
         "GET",
@@ -15901,9 +15392,6 @@ async fn translation_export_and_download_follow_the_originals_download_right() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// Security review F-081: the merged signed package carries every member
-/// document, so it is handed out only while the caller may still view and
-/// download each of them, not by the rules copied when it was signed.
 #[tokio::test]
 async fn signed_package_download_rechecks_every_member_document() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -15984,7 +15472,6 @@ async fn signed_package_download_rechecks_every_member_document() {
     };
     assert_eq!(download(manager_bearer.clone()).await, StatusCode::OK);
 
-    // A deny on one member document, added after signing, closes the package.
     seed_direct_document_rule(
         &pool,
         manager_id,
@@ -16001,7 +15488,6 @@ async fn signed_package_download_rechecks_every_member_document() {
     );
     assert_eq!(download(admin_bearer.clone()).await, StatusCode::OK);
 
-    // So does a download deny on the package's first document.
     sqlx::query(
         "UPDATE staff_user_access_rules SET revoked_at = now() WHERE user_id = $1 AND resource_id = $2",
     )
@@ -16024,9 +15510,6 @@ async fn signed_package_download_rechecks_every_member_document() {
     assert_eq!(download(manager_bearer).await, StatusCode::FORBIDDEN);
 }
 
-/// Medical specialty is its own field (owner 2026-12-13): a DERMA prescription
-/// keeps «MED · Рецепт» as its category. A specialty sent as the category
-/// (older clients, classifier suggestions) moves to the specialty field.
 #[tokio::test]
 async fn medical_specialty_is_stored_apart_from_the_category() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {

@@ -141,8 +141,6 @@ describe("credit-note selection", () => {
   });
 
   it("never offers more than the server accepts (QA D2-01)", () => {
-    // An advance of 300: 200 closed by a credit note, 100 credited into the
-    // final invoice: the line still shows 100, the server accepts 0.
     const advanceLine: InvoiceCreditableLine = {
       ...lines[0],
       line_gross: "300",
@@ -177,10 +175,8 @@ describe("credit-note selection", () => {
     expect(previewCreditNote([], { ...selection, amountGross: "400.01" }, { limit: 400 }).error).toBe(
       "limit_exceeded",
     );
-    // 19 % invoice: the VAT keeps the invoice's own share.
     expect(previewCreditNote([], { ...selection, amountGross: "119" }, { vatRatio: 19 / 119 }).vat).toBe(19);
     expect(creditNoteSelectionPayload([], selection)).toEqual({ amount_gross: "400.00" });
-    // An invoice with lines never sends the plain amount.
     expect(effectiveCreditNoteSelection(lines, null, selection).mode).toBe("lines");
   });
 });
@@ -201,7 +197,6 @@ describe("an empty credit amount is missing, not wrong (QA T4-12)", () => {
     expect(creditNoteAmountUntouched({ mode: "vat_rate", amountGross: "  " })).toBe(true);
     expect(creditNoteAmountUntouched({ mode: "amount", amountGross: "" })).toBe(true);
     expect(creditNoteAmountUntouched({ mode: "vat_rate", amountGross: "0" })).toBe(false);
-    // Lines: an empty line amount credits the rest of the line; no amount is asked.
     expect(creditNoteAmountUntouched({ mode: "lines", amountGross: "" })).toBe(false);
   });
 });

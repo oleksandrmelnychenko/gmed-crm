@@ -37,7 +37,6 @@ type PatientsTableSurfaceProps = {
   onOpenPatient: (patientId: string) => void;
   onSortChange: (value: SortStack) => void;
   rows: PatientSummary[];
-  /** The expanded login row of a patient, if open. */
   renderRowDetail?: (row: PatientSummary) => ReactNode | null;
   selectedId: string;
   sortStack: SortStack;
@@ -126,8 +125,6 @@ export function PatientsTableSurface({
         onRowClick={(patient) => onOpenPatient(patient.id)}
         loading={loading}
         emptyState={<span className="text-sm text-muted-foreground">{emptyLabel}</span>}
-        // A short list (open requests, birthdays) ends under its last row; only the
-        // split pane beside the table needs the height (owner 2026-12-13).
         className={
           viewMode === "split" && detailOpen
             ? "min-h-[400px] rounded-none border-0 shadow-none"
@@ -136,7 +133,6 @@ export function PatientsTableSurface({
         footer={
           <div className="flex items-center justify-between">
             <span className="tabular-nums">
-              {/* "1 пациент", "3 пациента", "12 / 40 пациентов": the noun follows the last number. */}
               {formatPluralCount(lang, totalCount, {
                 one: t.patients_list_count_one,
                 few: t.patients_list_count_few,

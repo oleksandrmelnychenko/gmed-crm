@@ -1,10 +1,3 @@
-//! Integration tests for the payer block of the patient card
-//! (`GET /patients/{id}/payer-summary`): who may read it, what each role gets,
-//! and the cases of the contract — self-payer, third-party person and
-//! organisation, a minor whose parent pays, a minor paid by somebody else, a
-//! patient without a lead, several converted leads, an open request.
-//! Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -102,7 +95,6 @@ async fn summary(app: &TestApp, patient_id: Uuid, role: &str) -> Value {
     body
 }
 
-/// A patient with a full postal address; `birth_date` decides adult or minor.
 async fn seed_patient(app: &TestApp, first_name: &str, birth_date: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (
@@ -126,9 +118,6 @@ async fn seed_patient(app: &TestApp, first_name: &str, birth_date: &str) -> Uuid
     .unwrap()
 }
 
-/// A lead of the patient, converted at `converted_at` (as the conversion
-/// leaves it: status `converted`, the patient linked, the status change
-/// dated). `trusted_contacts` are the parents of a minor.
 async fn seed_converted_lead(
     app: &TestApp,
     patient_id: Uuid,
@@ -157,9 +146,6 @@ async fn seed_converted_lead(
     .unwrap()
 }
 
-/// The declaration of a lead as the wizard stores it; `patient_id` links it
-/// to the patient like the conversion does. `declared_at` dates the payer
-/// named (`identity_changed_at`).
 async fn seed_declaration(
     app: &TestApp,
     lead_id: Uuid,
@@ -195,9 +181,6 @@ async fn seed_declaration(
     .execute(app.pool())
     .await
     .unwrap();
-    // Where the invoice goes (section 7) is the lead's invoice recipient
-    // (`lead_invoice_recipients`, the one source since 2026-10-23), in the row
-    // shape migration 20261023100000 gives an older request's section 7.
     sqlx::query(
         r#"INSERT INTO lead_invoice_recipients (
                lead_id, recipient, recipient_is_payer, recipient_type, first_name, last_name,
@@ -233,7 +216,6 @@ fn self_payer() -> Value {
     json!({ "payer_kind": "self", "source_of_funds": "employment" })
 }
 
-/// Viktor Zahler, an adult third party who is nobody's parent.
 fn viktor() -> Value {
     json!({
         "payer_kind": "third_party",
@@ -255,7 +237,6 @@ fn viktor() -> Value {
     })
 }
 
-/// Anna Muster, the mother who pays, as the cabinet names her.
 fn anna_pays() -> Value {
     json!({
         "payer_kind": "third_party",
@@ -306,7 +287,6 @@ async fn seed_relation(
     .unwrap()
 }
 
-/// A stored document of the patient (moved there by the conversion).
 async fn seed_patient_document(app: &TestApp, patient_id: Uuid) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
@@ -325,7 +305,6 @@ async fn seed_patient_document(app: &TestApp, patient_id: Uuid) -> Uuid {
     id
 }
 
-/// A completed live QES request on `source`, signed by `email` as `role`.
 async fn seed_qes(app: &TestApp, source: Uuid, role: &str, email: &str, signed_at: DateTime<Utc>) {
     let id = Uuid::new_v4();
     sqlx::query(
@@ -369,7 +348,6 @@ async fn the_roles_of_the_card_and_a_patient_without_a_lead() {
     let (status, body) = get(&app, &path, &app.bearer("patient")).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "subscription_required");
-    // Even with a subscription, a patient cannot read the staff payer card.
     support::seed_subscribed_patient_for_user(
         app.pool(),
         app.user_id("patient"),
@@ -377,7 +355,6 @@ async fn the_roles_of_the_card_and_a_patient_without_a_lead() {
     )
     .await;
 
-    // Roles without invoices.view, and a patient account, get nothing.
     for role in [
         "sales",
         "concierge",
@@ -390,7 +367,6 @@ async fn the_roles_of_the_card_and_a_patient_without_a_lead() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{role}: {body}");
         assert_eq!(body["error"], "forbidden", "{role}: {body}");
     }
-    // A patient manager needs an active assignment, like the statement.
     let (status, body) = get(&app, &path, &app.bearer("patient_manager")).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "forbidden");
@@ -415,8 +391,6 @@ async fn the_roles_of_the_card_and_a_patient_without_a_lead() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"], "not_found");
 
-    // Never a lead: no declaration, no source, no identification; the
-    // contracting party and the recipient follow today's rules.
     let body = summary(&app, patient_id, "ceo").await;
     assert_eq!(body["patient_id"], patient_id.to_string());
     assert_eq!(body["patient_is_minor"], false);
@@ -457,7 +431,6 @@ async fn the_roles_of_the_card_and_a_patient_without_a_lead() {
         "{body}"
     );
 
-    // A minor without any relation would receive the invoice.
     let orphan = seed_patient(&app, "Mia", "2016-04-05").await;
     let body = summary(&app, orphan, "ceo").await;
     assert_eq!(body["patient_is_minor"], true);
@@ -471,7 +444,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
     let Some(app) = test_app().await else { return };
     let pool = app.pool();
 
-    // The patient pays: the declaration says so and names nobody.
     let own = seed_patient(&app, "Ben", "1980-05-05").await;
     let converted_at = minutes_ago(60);
     let own_lead =
@@ -526,8 +498,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
     assert!(body["identification"]["payer"].is_null(), "{body}");
     assert_eq!(body["identification"]["representatives"], json!([]));
 
-    // A third party pays: the card names the payer, and the invoice goes to
-    // that payer as a cost bearer with the declared address.
     let paid = seed_patient(&app, "Carla", "1980-05-05").await;
     let paid_lead = seed_converted_lead(
         &app,
@@ -538,8 +508,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
         minutes_ago(60),
     )
     .await;
-    // The lead also said the invoice goes to the payer and how Viktor pays
-    // (section 8): the card shows the former, never the latter.
     let mut viktor_pays = viktor();
     viktor_pays["invoice_to"] = json!("payer");
     viktor_pays["invoice_vat_id"] = json!("ATU12345678");
@@ -582,7 +550,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
         }),
         "{body}"
     );
-    // No GwG answer and nothing of the payment route leaves the server.
     let text = body.to_string();
     for forbidden in [
         "date_of_birth",
@@ -603,7 +570,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
         body["invoice_recipient"],
         json!({
             "source": "payer_declaration",
-            // The wizard stored it: no cabinet marker (owner 2026-10-30).
             "entered_by": "staff",
             "role": "cost_bearer",
             "kind": "contact",
@@ -614,7 +580,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
             "city": "Wien",
             "country": "AT",
             "email": "viktor.zahler@example.com",
-            // The USt-IdNr. staff added for the recipient the lead named.
             "vat_id": "ATU12345678",
             "tax_number": null,
             "payer_patient_relation_id": null,
@@ -630,8 +595,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
         "{body}"
     );
 
-    // Billing sees the same, without the identification — the invoice
-    // recipient of section 7 and the tax fields included.
     let billing = summary(&app, paid, "billing").await;
     assert!(billing["identification"].is_null(), "{billing}");
     assert_eq!(billing["declaration"]["invoice_vat_id"], "ATU12345678");
@@ -641,8 +604,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
     let assistant = summary(&app, paid, "ceo_assistant").await;
     assert_eq!(assistant, body);
 
-    // "To another address": the invoice goes to the party at that address
-    // (role `invoice_address`), not to a Kostenübernehmer.
     let moved = seed_patient(&app, "Elsa", "1980-05-05").await;
     let moved_lead = seed_converted_lead(
         &app,
@@ -681,7 +642,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
         body["invoice_recipient"],
         json!({
             "source": "invoice_address",
-            // The wizard stored it: no cabinet marker (owner 2026-10-30).
             "entered_by": "staff",
             "role": "invoice_address",
             "kind": "contact",
@@ -702,8 +662,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
         "{body}"
     );
 
-    // "To me" with an e-mail for invoices: it replaces the patient's own
-    // e-mail on the recipient the card names, with the USt-IdNr.
     let own_invoice = seed_patient(&app, "Finn", "1980-05-05").await;
     let own_invoice_lead = seed_converted_lead(
         &app,
@@ -738,7 +696,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
     assert_eq!(body["invoice_recipient"]["vat_id"], "DE987654321");
     assert!(body["invoice_recipient"]["tax_number"].is_null());
 
-    // An organisation is named by its name; its signer's QES is the payer's.
     let company = seed_patient(&app, "Dora", "1980-05-05").await;
     let company_lead = seed_converted_lead(
         &app,
@@ -779,8 +736,6 @@ async fn a_self_payer_adult_and_a_third_party_person() {
     assert_eq!(body["invoice_recipient"]["entered_by"], "staff", "{body}");
     assert_eq!(body["invoice_recipient"]["name"], "Beispiel GmbH");
     assert_eq!(body["invoice_recipient"]["city"], "Köln");
-    // Who wrote the cabinet's "who pays" marker names who entered the
-    // recipient (owner 2026-10-30): the client, or staff in the client's form.
     for (kind, entered_by) in [
         ("self", "self"),
         ("staff", "staff"),
@@ -828,8 +783,6 @@ async fn a_minor_whose_parent_pays_and_a_minor_paid_by_a_relative() {
           "email": "ben.muster@example.com" },
     ]);
 
-    // Mia Muster, parents Anna (pays) and Ben; an older conversion that did
-    // not mark the paying parent as default payer.
     let mia = seed_patient(&app, "Mia", "2016-04-05").await;
     let anna_relation = seed_relation(
         &app,
@@ -862,8 +815,6 @@ async fn a_minor_whose_parent_pays_and_a_minor_paid_by_a_relative() {
     )
     .await;
     seed_declaration(&app, lead_id, Some(mia), anna_pays(), minutes_ago(90)).await;
-    // Anna signed the Kostenübernahmeerklärung after being named; the
-    // document moved to the patient with the conversion.
     let moved = seed_patient_document(&app, mia).await;
     let signed_at = minutes_ago(30);
     seed_qes(&app, moved, "payer", "anna.muster@example.com", signed_at).await;
@@ -884,15 +835,11 @@ async fn a_minor_whose_parent_pays_and_a_minor_paid_by_a_relative() {
     assert_eq!(anna_party["address"], "Musterweg 1, 10115 Berlin, DE");
     assert_eq!(anna_party["is_default_payer"], false);
     assert_eq!(party["representatives"][1]["name"], "Ben Muster");
-    // Without the default-payer mark the declaration decides: Anna as a
-    // free-text cost bearer.
     assert_eq!(body["invoice_recipient"]["source"], "payer_declaration");
     assert_eq!(body["invoice_recipient"]["role"], "cost_bearer");
     assert_eq!(body["invoice_recipient"]["kind"], "contact");
     assert_eq!(body["invoice_recipient"]["name"], "Anna Muster");
     assert!(body["invoice_recipient"]["payer_patient_relation_id"].is_null());
-    // The identification of the converted lead: both parents, the paying
-    // parent on the payer line, her signature on a moved document counts.
     let identification = &body["identification"];
     assert_eq!(identification["minor"], true, "{body}");
     assert_eq!(
@@ -925,8 +872,6 @@ async fn a_minor_whose_parent_pays_and_a_minor_paid_by_a_relative() {
     assert_eq!(lines[1]["name"], "Ben Muster");
     assert!(lines[1]["qes"].is_null());
 
-    // Staff set the paying parent as default payer (what the conversion does
-    // now): the invoice goes to her as contracting party.
     sqlx::query("UPDATE patient_relations SET is_default_payer = true WHERE id = $1")
         .bind(anna_relation)
         .execute(app.pool())
@@ -959,8 +904,6 @@ async fn a_minor_whose_parent_pays_and_a_minor_paid_by_a_relative() {
         body["contracting_party"]["representatives"][0]["is_default_payer"],
         true
     );
-    // Billing: the same card without the identification labels. An assigned
-    // patient manager reads everything.
     let billing = summary(&app, mia, "billing").await;
     assert!(billing["identification"].is_null(), "{billing}");
     assert_eq!(billing["invoice_recipient"], body["invoice_recipient"]);
@@ -1038,8 +981,6 @@ async fn a_relative_pays_for_a_minor_the_newest_conversion_counts_and_an_open_re
         2
     );
 
-    // A second request, converted later: its declaration counts (the
-    // patient pays now), and the source names that lead.
     let second_lead = seed_converted_lead(
         &app,
         leo,
@@ -1053,14 +994,12 @@ async fn a_relative_pays_for_a_minor_the_newest_conversion_counts_and_an_open_re
     let body = summary(&app, leo, "ceo").await;
     assert_eq!(body["source"]["lead_id"], second_lead.to_string(), "{body}");
     assert_eq!(body["declaration"]["payer_kind"], "self");
-    // Nobody declared, no default payer: the parents as contracting party.
     assert_eq!(body["invoice_recipient"]["source"], "contracting_party");
     assert_eq!(body["invoice_recipient"]["role"], "contracting_party");
     assert_eq!(body["invoice_recipient"]["kind"], "relation");
     assert_eq!(body["invoice_recipient"]["name"], "Anna Muster");
     assert!(body["open_request"].is_null(), "{body}");
 
-    // An open repeat request of the patient is named, never counted.
     let open_lead: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, email, date_of_birth, legal_sex,
                               qualification_status, compliance_status, intake_source,
@@ -1087,7 +1026,6 @@ async fn a_relative_pays_for_a_minor_the_newest_conversion_counts_and_an_open_re
     assert_eq!(body["open_request"]["has_declaration"], true, "{body}");
     assert_eq!(body["declaration"]["payer_kind"], "self", "{body}");
     assert_eq!(body["invoice_recipient"]["source"], "contracting_party");
-    // An archived request is no open request.
     sqlx::query(
         "UPDATE leads SET qualification_status = 'archived', failed_outcome_status = 'archived' WHERE id = $1",
     )
@@ -1098,8 +1036,6 @@ async fn a_relative_pays_for_a_minor_the_newest_conversion_counts_and_an_open_re
     let body = summary(&app, leo, "ceo").await;
     assert!(body["open_request"].is_null(), "{body}");
 
-    // A prospect: the request the patient record was made for is open, and
-    // there is no declaration of the patient yet.
     let prospect = seed_patient(&app, "Nora", "1980-05-05").await;
     let prospect_lead: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, email, date_of_birth, legal_sex,
@@ -1126,8 +1062,6 @@ async fn a_relative_pays_for_a_minor_the_newest_conversion_counts_and_an_open_re
     assert_eq!(body["invoice_recipient"]["source"], "none");
 }
 
-/// QA 2026-12-08, T6-06: the card names the Adresszusatz of the invoice
-/// recipient — the patient's own and that of a paying relation.
 #[tokio::test]
 async fn the_recipient_carries_the_address_supplement() {
     let Some(app) = test_app().await else { return };
@@ -1153,7 +1087,6 @@ async fn the_recipient_carries_the_address_supplement() {
     );
     assert_eq!(body["invoice_recipient"]["street"], "Patientenweg 3");
 
-    // A paying relation with its own supplement replaces the patient's.
     let relation = seed_relation(
         &app,
         patient_id,

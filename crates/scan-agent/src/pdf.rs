@@ -1,15 +1,9 @@
-//! Assemble scanned JPEG pages into PDFs without re-encoding them: each
-//! page embeds the scanner's JPEG bytes as a `DCTDecode` image.
-
 use anyhow::{Result, bail};
 use lopdf::{Document, Object, Stream, dictionary};
 
-/// Generous estimate of the PDF structure around the page images (per page
-/// and per file), used to pick how many pages fit into one part.
 const PAGE_OVERHEAD: usize = 1024;
 const FILE_OVERHEAD: usize = 4096;
 
-/// One PDF of a scan that had to be split, with its 1-based page range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PdfPart {
     pub pdf: Vec<u8>,
@@ -24,7 +18,6 @@ pub struct JpegInfo {
     pub components: u8,
 }
 
-/// Read the frame header (SOFn) of a baseline or progressive JPEG.
 pub fn jpeg_info(data: &[u8]) -> Result<JpegInfo> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
         bail!("the page is not a JPEG image");
@@ -35,7 +28,6 @@ pub fn jpeg_info(data: &[u8]) -> Result<JpegInfo> {
             bail!("corrupt JPEG marker stream");
         }
         let marker = data[position + 1];
-        // Fill bytes and standalone markers carry no length.
         if marker == 0xFF {
             position += 1;
             continue;
@@ -75,7 +67,6 @@ pub fn jpeg_info(data: &[u8]) -> Result<JpegInfo> {
     bail!("JPEG frame header not found")
 }
 
-/// Build a PDF with one page per JPEG, sized from the scan resolution.
 pub fn jpeg_pages_to_pdf(pages: &[Vec<u8>], dpi: u32) -> Result<Vec<u8>> {
     if pages.is_empty() {
         bail!("no pages to put into the PDF");
@@ -142,8 +133,6 @@ pub fn jpeg_pages_to_pdf(pages: &[Vec<u8>], dpi: u32) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Build as few PDFs as possible, in page order, each at most `max_bytes`
-/// (GMED's per-document limit), so a thick stack is never lost to it.
 pub fn jpeg_pages_to_pdf_parts(
     pages: &[Vec<u8>],
     dpi: u32,
@@ -161,7 +150,6 @@ pub fn jpeg_pages_to_pdf_parts(
             estimate += pages[end].len() + PAGE_OVERHEAD;
             end += 1;
         }
-        // The estimate is generous; shrink only if the real file is larger.
         loop {
             let pdf = jpeg_pages_to_pdf(&pages[start..end], dpi)?;
             if pdf.len() <= max_bytes {
@@ -191,8 +179,6 @@ pub fn jpeg_pages_to_pdf_parts(
 pub(crate) mod tests {
     use super::*;
 
-    /// A structurally valid JPEG header (SOI, APP0, SOF0, SOS, EOI); enough
-    /// for the parser and for embedding, not for decoding pixels.
     pub(crate) fn fake_jpeg(width: u16, height: u16, components: u8) -> Vec<u8> {
         let mut data = vec![0xFF, 0xD8];
         data.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x10]);
@@ -239,17 +225,14 @@ pub(crate) mod tests {
         let media_box = first.get(b"MediaBox").unwrap().as_array().unwrap();
         let width = media_box[2].as_float().unwrap();
         let height = media_box[3].as_float().unwrap();
-        // A4 at 300 dpi is 595 x 842 pt.
         assert!((width - 595.2).abs() < 0.5, "{width}");
         assert!((height - 841.9).abs() < 0.5, "{height}");
-        // The JPEG bytes are embedded untouched.
         assert!(
             pdf.windows(pages[0].len())
                 .any(|window| window == pages[0].as_slice())
         );
     }
 
-    /// A fake JPEG padded (after EOI) to roughly `size` bytes.
     fn jpeg_of_size(size: usize) -> Vec<u8> {
         let mut jpeg = fake_jpeg(2480, 3508, 3);
         jpeg.resize(size, 0);

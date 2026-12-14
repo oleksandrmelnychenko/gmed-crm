@@ -1,8 +1,3 @@
-//! Export of personnel files for an audit (Betriebsprüfung) or the payroll
-//! office: a ZIP with the archived files under their archive names, an
-//! index, a SHA-256 manifest, a verification report and the daily anchors
-//! with their RFC 3161 time stamps.
-
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
 
@@ -25,17 +20,13 @@ use crate::{auth::middleware::AuthUser, state::AppState};
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::personnel::name_token;
 
-/// Upper bound of the plaintext put into one export.
 const MAX_EXPORT_BYTES: i64 = 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(crate) struct ExportRequest {
-    /// Empty or missing: every employee.
     employee_ids: Option<Vec<Uuid>>,
-    /// `YYYY-MM`, inclusive; filters by period or document date.
     from: Option<String>,
     to: Option<String>,
-    /// Superseded versions too (default true; an auditor sees corrections).
     include_versions: Option<bool>,
 }
 
@@ -62,8 +53,6 @@ struct ExportDocument {
 }
 
 fn csv_field(value: &str) -> String {
-    // Semicolon-separated for German spreadsheet defaults; neutralise
-    // formula prefixes.
     let value = if value.starts_with(['=', '+', '-', '@']) {
         format!("'{value}")
     } else {
@@ -234,16 +223,12 @@ pub(crate) async fn export_archive(
         })
         .collect();
 
-    // Chains are verified in full (all documents of the exported employees),
-    // independent of the filter.
     let chain_rows = match load_chain_rows(&state, Some(&employee_ids)).await {
         Ok(value) => value,
         Err(error) => return internal(error, "load chains for export"),
     };
     let mut chain_failures = verify_links(&chain_rows);
 
-    // Precompute collision-free folder names so two employees with the same
-    // name and no personnel number never collide in the ZIP or Manifest.sha256.
     let mut base_folder_counts: HashMap<String, usize> = HashMap::new();
     for employee in &employees {
         let base = folder_name(
@@ -351,7 +336,6 @@ pub(crate) async fn export_archive(
         index.push('\n');
     }
 
-    // Anchors and their time stamps.
     let anchors = match sqlx::query(
         r#"SELECT id, anchor_date, anchor_hash, heads, tsa_status, tsa_gen_time, tsa_url, tsa_token
            FROM personnel_chain_anchors ORDER BY anchor_date"#,
@@ -401,8 +385,6 @@ pub(crate) async fn export_archive(
             stamped += 1;
         }
     }
-    // Verify anchor hashes and confirm that every anchored head of the exported
-    // employees still matches the current hash chain (detects chain truncation).
     let anchor_failures = verify_anchors(&chain_rows, &anchor_heads)
         .into_iter()
         .filter(|failure| {
@@ -471,8 +453,6 @@ pub(crate) async fn export_archive(
     files.push(("Index.csv".into(), index.into_bytes()));
     files.push(("Pruefbericht.txt".into(), report.into_bytes()));
     files.push(("LIESMICH.txt".into(), README.as_bytes().to_vec()));
-    // Every file but the manifest itself, metadata included, so an edited
-    // index or report fails `sha256sum -c`.
     let manifest = manifest_lines(&files);
     files.push(("Manifest.sha256".into(), manifest.into_bytes()));
 
@@ -519,7 +499,6 @@ pub(crate) async fn export_archive(
         .into_response()
 }
 
-/// `sha256sum` lines for every file in the export.
 fn manifest_lines(files: &[(String, Vec<u8>)]) -> String {
     files
         .iter()

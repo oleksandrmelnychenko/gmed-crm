@@ -1,8 +1,3 @@
-//! Consolidated integration test binary: `patients_suite`.
-//! Groups domain test modules into one executable to avoid linking 130
-//! separate binaries against `gmed_server` while preserving per-test
-//! process isolation under `cargo-nextest`.
-
 mod assignment_eligibility_api;
 mod care_decisions_api;
 mod case_anamnesis_api;

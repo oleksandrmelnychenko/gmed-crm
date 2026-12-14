@@ -25,11 +25,6 @@ import { categoryLabel, categoryShortLabel, usePersonnelLabels } from "./personn
 const MONTHS_BACK = 120;
 const CELL_CLASS = "inline-flex items-center justify-center rounded border text-[11px] font-semibold";
 
-/**
- * Employees × months matrix of the expected monthly documents (timesheets,
- * payslips): archived on time, late, missing, still within the grace period,
- * or not employed in that month.
- */
 export function CompletenessTab() {
   const { errorMessage } = usePersonnelLabels();
   const { t } = useLang();

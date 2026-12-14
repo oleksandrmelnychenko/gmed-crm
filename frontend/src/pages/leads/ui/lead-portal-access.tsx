@@ -60,14 +60,12 @@ import {
 
 type Lang = string;
 
-/** The languages of the sign-in message; no Ukrainian (owner 2026-12-09, QA T9-15). */
 const MESSAGE_LANGUAGES: { value: PatientMessageLanguage; label: string }[] = [
   { value: "de", label: "DE" },
   { value: "en", label: "EN" },
   { value: "ru", label: "RU" },
 ];
 
-/** One labelled fact of the portal row: small caption above, value below. */
 export function PortalFact({
   label,
   className,
@@ -87,7 +85,6 @@ export function PortalFact({
   );
 }
 
-/** Date of the last sign-in e-mail and what the mail provider reported for it. */
 export function LoginEmailFact({
   emailedAt,
   delivery,
@@ -117,10 +114,6 @@ export function LoginEmailFact({
   );
 }
 
-/**
- * The client asked for new access on the sign-in page («Passwort vergessen?»);
- * it stays until the login gets a new password.
- */
 export function AccessRequestFact({ requestedAt, lang }: { requestedAt?: string | null; lang: Lang }) {
   if (!requestedAt) return null;
   return (
@@ -133,7 +126,6 @@ export function AccessRequestFact({ requestedAt, lang }: { requestedAt?: string 
   );
 }
 
-/** Expanded row of the leads table: the state of the lead's patient login. */
 export function LeadPortalAccessDetail({
   lead,
   lang,
@@ -153,10 +145,7 @@ export function LeadPortalAccessDetail({
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [issued, setIssued] = useState<LeadPortalAccountIssued | null>(null);
-  // The password answers the client's «Passwort vergessen?»: it goes out by e-mail at once.
   const [issuedOnRequest, setIssuedOnRequest] = useState(false);
-  // `busy` reaches the button a render later: a double click issued two passwords,
-  // the mail carried the first and the dialog showed the second (QA 2026-10-31).
   const issuingRef = useRef(false);
 
   async function issue() {
@@ -182,21 +171,13 @@ export function LeadPortalAccessDetail({
 
   const lastLogin = lead.portal_account?.last_login_at;
   const intake = lead.portal_intake ?? null;
-  // Whether the lead is a minor, from the portal state the parents' block
-  // loads: `undefined` while loading, `null` when it is not known.
   const [intakeMinor, setMinor] = useState<boolean | null | undefined>(undefined);
-  // A minor by the date of birth when the intake did not load (yet).
   const minor = leadPortalMinor(intakeMinor, lead.date_of_birth);
-  // The child's own login while the parents have access (QA 2026-10-12, A3-01).
   const [ownLoginClosed, setOwnLoginClosed] = useState(false);
   const onPortalIntake = useCallback((intake: LeadPortalIntake | null) => {
     setMinor(intake ? intake.minor : null);
     setOwnLoginClosed(intake?.own_login_closed === true);
   }, []);
-  // A minor gets no login of his own (the server refuses to create one): the
-  // parents get theirs in the block below, so no access is created for the
-  // child. A login made before the date of birth was known reaches nothing
-  // once it shows a minor, and gets no new password (the server refuses it too).
   const canCreate = minor !== true && status === "none" && Boolean(lead.email);
   const canReset = status !== "none" && status !== "disabled" && !ownLoginClosed;
   const canOffer = canIssue && (canCreate || canReset);
@@ -204,17 +185,9 @@ export function LeadPortalAccessDetail({
   const [emailNotice, setEmailNotice] = useState("");
 
   const [sheetBusy, setSheetBusy] = useState(false);
-  // "Сформирован DD.MM.YYYY HH:mm" after the quick button made the sheet.
   const [sheetNotice, setSheetNotice] = useState("");
-  // A minor has no sheet of his own: each legal representative gets one, in
-  // the wizard. The quick button is for the patient's own sheet only.
   const canOfferSheet = canIssue && minor !== undefined && minor !== true;
 
-  /**
-   * The GwG identification sheet of the patient, filled by the server from
-   * what the lead entered, as a file. It replaces the current sheet as its
-   * next version, so the lead keeps one.
-   */
   async function downloadGwgSheet() {
     setSheetBusy(true);
     setError("");
@@ -228,7 +201,6 @@ export function LeadPortalAccessDetail({
           replaceDocument: currentGwgSheet(existing, "contract_partner"),
         }),
       );
-      // The sheet is saved with the lead; the row says so even when the download is blocked.
       const at = formatAppDateTime(new Date().toISOString());
       setSheetNotice(de ? `Erstellt am ${at}` : `Сформирован ${at}`);
       await downloadDocumentFile(generated.id, generated.original_filename || generated.auto_name);
@@ -242,7 +214,6 @@ export function LeadPortalAccessDetail({
 
   return (
     <div className="@container space-y-3 border-y border-border/60 bg-muted/40 px-4 py-3 text-[13px] text-foreground" data-testid="lead-portal-access">
-      {/* Portal state and grouped actions stay visually separate. */}
       <div className="grid items-center gap-3 @[64rem]:grid-cols-[minmax(0,1fr)_auto]">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <AdminSectionTitle icon={MonitorSmartphone}>{de ? "Patientenportal" : "Портал пациента"}</AdminSectionTitle>
@@ -331,7 +302,6 @@ export function LeadPortalAccessDetail({
                   </>
                 )}
               </PortalFact>
-              {/* Medical files only, as the wizard banner counts them (QA 2026-10-11, A-11). */}
               <PortalFact
                 label={medicalDocumentsFactLabel((ru, deText) => (de ? deText : ru))}
                 testId="lead-portal-medical-documents"
@@ -389,7 +359,6 @@ export function LeadPortalAccessDetail({
         </DialogContent>
       </Dialog>
 
-
       <PortalCredentialsDialog
         credentials={
           issued?.one_time_password
@@ -405,7 +374,6 @@ export function LeadPortalAccessDetail({
         }
         created={issued?.created ?? false}
         lang={lang}
-        // The dialog may have e-mailed the access: the row reloads to show it (QA T6-22).
         onClose={() => {
           setIssued(null);
           setIssuedOnRequest(false);
@@ -416,10 +384,6 @@ export function LeadPortalAccessDetail({
   );
 }
 
-/**
- * A freshly issued password; `userId` with `leadId` or `patientId` allows
- * sending it by e-mail.
- */
 export type PortalCredentials = {
   email: string;
   password: string;
@@ -427,23 +391,10 @@ export type PortalCredentials = {
   leadId?: string;
   patientId?: string;
   userId?: string;
-  /**
-   * Whose login it is: the patient's own (the default), or a parent's — a
-   * legal representative who fills in the request of a minor child.
-   */
   audience?: PortalCredentialsAudience;
-  /**
-   * The person asked for new access on the sign-in page: the password goes
-   * out by e-mail as soon as the dialog knows e-mail is set up.
-   */
   autoSend?: boolean;
 };
 
-/**
- * Shows a one-time password exactly once, with copy actions, a ready text in
- * the patient's language and, where e-mail is set up, "send by e-mail".
- * Closing it discards the password.
- */
 export function PortalCredentialsDialog({
   credentials,
   created,
@@ -459,7 +410,6 @@ export function PortalCredentialsDialog({
 }) {
   const de = lang === "de";
   const tx = (ru: string, deText: string) => (de ? deText : ru);
-  // A parent's login fills in the request of the child: the dialog speaks of the parent.
   const parent = credentials?.audience === "parent";
   return (
     <Dialog
@@ -479,7 +429,6 @@ export function PortalCredentialsDialog({
           </DialogTitle>
         </DialogHeader>
         {credentials ? (
-          // A new account/target starts with fresh state without placing the password in React keys.
           <PortalCredentialsContent
             key={`${credentials.leadId ?? ""}:${credentials.patientId ?? ""}:${credentials.userId ?? credentials.email}`}
             credentials={credentials}
@@ -495,7 +444,6 @@ export function PortalCredentialsDialog({
   );
 }
 
-/** Non-secret key scoped to an open credentials dialog (never contains the password). */
 export function portalCredentialsAutoSendKey(
   targetKind: "lead" | "patient",
   targetId: string,
@@ -504,11 +452,6 @@ export function portalCredentialsAutoSendKey(
   return `${targetKind}:${targetId}:${userId}`;
 }
 
-/**
- * Runs a portal-credentials e-mail send with dialog-scoped concurrency,
- * failure-reset, and unmount guards so a failed auto-send can be retried
- * cleanly and unmounted dialogs never call state setters.
- */
 export async function runPortalCredentialsEmailSend<TResult>(options: {
   inFlightRef: { current: boolean };
   mountedRef: { current: boolean };
@@ -551,7 +494,7 @@ function PortalCredentialsContent({
   const de = lang === "de";
   const [copied, setCopied] = useState<string | null>(null);
   const [copyFailed, setCopyFailed] = useState<string | null>(null);
-  const [messageLanguage, setMessageLanguage] = useState<PatientMessageLanguage>(
+  const [messageLanguage, setMessageLanguage] = useState<PatientMessageLanguage>(() =>
     patientMessageLanguage(defaultLanguage),
   );
   const [languageChosen, setLanguageChosen] = useState(Boolean(defaultLanguage));
@@ -561,7 +504,6 @@ function PortalCredentialsContent({
   const [emailError, setEmailError] = useState("");
   const mountedRef = useRef(true);
   const sendInFlightRef = useRef(false);
-  // Scoped to this open dialog mount (no module-level plaintext password retention).
   const autoSentKeyRef = useRef<string | null>(null);
   const { leadId, patientId, userId } = credentials;
   const targetKind = leadId ? "lead" : patientId ? "patient" : null;
@@ -589,12 +531,10 @@ function PortalCredentialsContent({
     };
   }, [targetKind, targetId, userId]);
 
-  // Without a language from the caller, the person's own language applies.
   const personLanguage = emailInfo?.default_language ?? emailInfo?.lead_language ?? null;
   const language: PatientMessageLanguage =
     !languageChosen && personLanguage ? patientMessageLanguage(personLanguage) : messageLanguage;
 
-  // On failure the text is selected so it can be copied with Ctrl+C.
   async function copy(key: string, text: string, event: { currentTarget: Element }) {
     const dialog = event.currentTarget.closest("[role='dialog']");
     if (await copyText(text, dialog)) {
@@ -647,12 +587,10 @@ function PortalCredentialsContent({
   );
   useEffect(() => {
     if (!canAutoSend || !targetKind || !targetId || !userId) return;
-    // Once per open credentials dialog, keyed without the plaintext password.
     const key = portalCredentialsAutoSendKey(targetKind, targetId, userId);
     if (autoSentKeyRef.current === key) return;
     autoSentKeyRef.current = key;
     void sendByEmail(key);
-    // sendByEmail reads this render's credentials and language; it runs once per issuance.
   }, [canAutoSend, targetKind, targetId, userId]);
 
   const loginUrl = typeof window === "undefined" ? "/login" : `${window.location.origin}/login`;
@@ -662,7 +600,6 @@ function PortalCredentialsContent({
   const mailReady = canEmail && emailInfo?.available === true;
 
   return (
-    // A long login (plus addressing) wraps instead of pushing the dialog wider (DEV 2026-10-11).
     <div className="min-w-0 space-y-3 text-sm">
       <dl className="grid grid-cols-[4rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 rounded-xl border border-border/60 bg-card p-3">
         <dt className="font-mono text-xs text-foreground/75">{de ? "Login" : "Логин"}</dt>
@@ -705,7 +642,6 @@ function PortalCredentialsContent({
           <pre className="mt-2 select-all whitespace-pre-wrap font-sans text-xs leading-5 text-foreground [overflow-wrap:anywhere]" data-copy-source="message">{message}</pre>
         </details>
         <div className="flex flex-wrap gap-2">
-          {/* The row has one action, «Новый пароль»: this window e-mails that same password (owner 2026-12-10). */}
           {mailReady ? (
             <Button
               type="button"
@@ -783,11 +719,6 @@ function CopyButton({
   );
 }
 
-/**
- * Parents' logins for a minor's request (owner decision 2026-10-03: a minor
- * has no own login). CEO and patient managers issue, renew or revoke them
- * for a trusted contact with relation parent / guardian and an e-mail.
- */
 export function LeadGuardianAccess({
   lead,
   lang,
@@ -801,7 +732,6 @@ export function LeadGuardianAccess({
   canIssue: boolean;
   refreshVersion?: number;
   onChanged?: () => void;
-  /** Receives the portal state after each load (null when it could not be read). */
   onIntake?: (intake: LeadPortalIntake | null) => void;
 }) {
   const de = lang === "de";
@@ -809,14 +739,10 @@ export function LeadGuardianAccess({
   const [intake, setIntake] = useState<LeadPortalIntake | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
-  // Where the parent's own request or patient record opens (409 `use_patient_access` naming it).
   const [errorLink, setErrorLink] = useState<{ href: string; target: "lead" | "patient" } | null>(null);
   const { staffGo } = useStaffNavigate();
-  // `name`: the parent's own, for the greeting of the message (QA 2026-10-10: "Здравствуйте!" without a name).
   const [issued, setIssued] = useState<{ email: string; password: string; created: boolean; userId: string; name: string; autoSend: boolean } | null>(null);
   const [notice, setNotice] = useState("");
-  // "Отозвать" asks in the app's own dialog, never the browser's `confirm()`,
-  // which an embedded browser dismisses silently (QA 2026-10-12, round 3).
   const [revoking, setRevoking] = useState<{ accessId: string; name: string } | null>(null);
   const onIntakeRef = useRef(onIntake);
   const intakeLoadGeneration = useRef(0);
@@ -875,7 +801,6 @@ export function LeadGuardianAccess({
       onChanged?.();
     } catch (nextError) {
       setError(leadErrorMessage(nextError, tx));
-      // The parent's own login: its password is reset in the parent's own request.
       const own = guardianOwnLoginError(nextError);
       setErrorLink(own?.href ? { href: own.href, target: own.target } : null);
     } finally {
@@ -895,7 +820,6 @@ export function LeadGuardianAccess({
         {tx("Доступ родителей (несовершеннолетний)", "Zugang der Eltern (minderjährig)")}
       </p>
       {links.map((link) => {
-        // The relation stays beside the name once the login exists (QA 2026-10-11, N-10).
         const relation = guardianLinkRelation(link, allCandidates);
         return (
           <div key={link.access_id} className="grid min-w-0 items-center gap-3 rounded-xl border border-input bg-card p-3.5 shadow-xs @[48rem]:grid-cols-[minmax(0,1fr)_auto]">
@@ -950,7 +874,6 @@ export function LeadGuardianAccess({
       })}
       {candidates.map((candidate) => {
         const contactId = candidate.trusted_contact_id;
-        // A parent who does not represent the child gets no access (QA 2026-11-30, B-1).
         const represents = candidate.represents !== false;
         return (
           <div key={contactId ?? candidate.name ?? ""} className="grid min-w-0 items-center gap-3 rounded-xl border border-input bg-card p-3.5 shadow-xs @[48rem]:grid-cols-[minmax(0,1fr)_auto]" data-testid="lead-guardian-candidate">

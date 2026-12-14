@@ -726,6 +726,7 @@ const PATIENT_PORTAL_NAV_ITEMS: readonly PatientPortalNavItem[] = [
   { id: "privacy", to: "/privacy", labelKey: "nav_my_privacy", group: "patient", hidden: true },
   { id: "account", to: "/account", labelKey: "nav_account", group: "patient", alsoActiveOn: ["/privacy", "/legal"] },
   { id: "medical_record", to: "/medical-record", labelKey: "nav_my_medical_record", group: "medicine" },
+  { id: "lab_results", to: "/lab-results", labelKey: "nav_my_lab_results", group: "medicine" },
   { id: "appointments", to: "/appointments", labelKey: "nav_my_appointments", group: "medicine" },
   // Recommendations stand on the overview (owner 2026-11-28); the page stays for the links to it.
   { id: "recommendations", to: "/recommendations", labelKey: "nav_my_recommendations", group: "medicine", hidden: true },

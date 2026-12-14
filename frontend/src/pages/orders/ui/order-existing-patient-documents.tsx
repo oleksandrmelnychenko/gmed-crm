@@ -84,16 +84,9 @@ export function OrderPatientDocumentsPortalSummary({
   );
 }
 
-/**
- * What the patient already has on file when a new order is created: the
- * signed consents, the confidentiality release, the identity document with
- * the passport validity, and the framework contracts. Nothing here has to be
- * created again; the order is attached to the selected signed contract.
- */
 export function OrderExistingPatientDocuments({ patientId, lang, selectedContractId, onSelectContract, onOpenPatient }: {
   patientId: string;
   lang: Lang;
-  /** The contract chosen for the order; `null` until the default is known. */
   selectedContractId: string | null;
   onSelectContract: (id: string | null) => void;
   onOpenPatient: () => void;
@@ -104,7 +97,6 @@ export function OrderExistingPatientDocuments({ patientId, lang, selectedContrac
   const chosen = review.contracts.some(contract => contract.id === selectedContractId && isContractUsable(contract))
     ? selectedContractId
     : fallbackId;
-  // The order is created with what the table shows as selected.
   useEffect(() => {
     if (chosen !== selectedContractId) onSelectContract(chosen);
   }, [chosen, selectedContractId, onSelectContract]);

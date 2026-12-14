@@ -19,11 +19,9 @@ export type OrderTariff = {
   status: string | null;
   starts_on: string | null;
   ends_on: string | null;
-  /** Consumption is recorded on it: another tariff starts counting at zero. */
   has_consumption?: boolean;
 };
 
-/** The order's tariff (the patient's account type) and the tariffs on offer. */
 export type OrderSubscription = {
   current: OrderTariff | null;
   options: OrderTariffOption[];
@@ -34,7 +32,6 @@ export function fetchOrderSubscription(orderId: string) {
   return apiFetch<OrderSubscription>(`/orders/${orderId}/subscription`, { forceFresh: true });
 }
 
-/** `packageId: null` removes the order's tariff. */
 export function setOrderSubscription(
   orderId: string,
   body: { package_id: string | null; starts_on?: string | null; ends_on?: string | null },
@@ -45,12 +42,6 @@ export function setOrderSubscription(
   });
 }
 
-/**
- * The picker text of each tariff: "kind · name". Tariffs with the same text
- * (QA C-07: thirty "GMED One · Synthetic Portal Subscription") add their
- * price and, if still equal, their catalogue key, so every entry can be told
- * apart.
- */
 export function orderTariffOptionLabels(
   options: readonly OrderTariffOption[],
   kindLabel: (option: OrderTariffOption) => string,

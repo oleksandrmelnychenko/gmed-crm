@@ -1,4 +1,3 @@
-//! Contracting parents have independent country follow-up answers. Synthetic data only.
 use crate::support;
 
 use axum::{
@@ -50,8 +49,6 @@ async fn fixture(first_country: &str, second_country: &str) -> Option<App> {
         sqlx::query("INSERT INTO lead_representatives(lead_id,contact_id,role,contact_origin,citizenships,country) VALUES($1,$2,'legal_representative','staff',$3,'DE')")
             .bind(lead).bind(id).bind(vec![country.to_string()]).execute(&suite.pool).await.unwrap();
     }
-    // Both parents have a billing role, so both count for the risk triggers
-    // (owner 2026-11-02): the first receives the invoices, the second pays.
     sqlx::query("INSERT INTO lead_invoice_recipients(lead_id,recipient,recipient_is_payer,representative_contact_id) VALUES($1,'self',false,$2)")
         .bind(lead).bind(first).execute(&suite.pool).await.unwrap();
     sqlx::query("INSERT INTO lead_payer_declarations(lead_id,payer_kind,payer_representative_id) VALUES($1,'representative',$2)")
@@ -243,7 +240,6 @@ async fn only_the_listed_parent_gets_a_pure_preview_without_child_questions_or_a
     assert!(staff["points"].is_null());
     assert_eq!(staff["blocks"]["R"]["open"], true);
     assert_eq!(staff["representatives"][0]["name"], "Ben Synthetic");
-    // No T13 for a minor represented by parents (owner 2026-11-02).
     assert_eq!(staff["preview"]["patient_points"], 2);
     assert_draft_pure(&app).await;
     sqlx::query("UPDATE lead_representatives SET citizenships=ARRAY['DE'] WHERE lead_id=$1 AND contact_id=$2")
@@ -456,8 +452,6 @@ async fn joint_custody_asks_each_listed_parent_and_sole_custody_keeps_only_the_a
             .iter()
             .all(|key| key.as_str().unwrap().contains(&app.second.to_string()))
     );
-    // The second parent pays: one parent alone only once the first one pays
-    // (owner 2026-11-30, custody_change_payer_role).
     sqlx::query(
         "UPDATE lead_payer_declarations SET payer_representative_id = $2 WHERE lead_id = $1",
     )
@@ -740,7 +734,6 @@ async fn parent_identity_changes_and_a_new_explicit_legal_yes_close_pending_invi
             .await
             .unwrap();
     assert_eq!(signed_status, "completed");
-    // A newly declared PEP cannot complete a still-open low-risk invitation.
     sqlx::query("UPDATE document_signature_requests SET status='pending',last_error=NULL,closed_kind=NULL,close_reason=NULL,closed_by=NULL,closed_at=NULL WHERE id=$1")
         .bind(pending).execute(&app.suite.pool).await.unwrap();
     save(&app, app.first, json!({"pep_self":true})).await;
@@ -758,7 +751,6 @@ async fn a_short_parent_form_can_send_the_child_request_but_cannot_create_a_cont
     let Some(app) = fixture("DE", "DE").await else {
         return;
     };
-    // The parent's own billing answers below name the roles.
     for table in ["lead_invoice_recipients", "lead_payer_declarations"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE lead_id = $1"
@@ -781,7 +773,6 @@ async fn a_short_parent_form_can_send_the_child_request_but_cannot_create_a_cont
         matches!(status, StatusCode::OK | StatusCode::CREATED),
         "{consent}"
     );
-    // The initial parents have no birth dates, addresses, passport data or files.
     sqlx::query("UPDATE leads SET trusted_contacts=(SELECT jsonb_agg(contact - 'birth_date') FROM jsonb_array_elements(trusted_contacts) contact) WHERE id=$1")
         .bind(app.lead).execute(&app.suite.pool).await.unwrap();
     for id in [app.first, app.second] {
@@ -794,7 +785,7 @@ async fn a_short_parent_form_can_send_the_child_request_but_cannot_create_a_cont
             Some(json!({"phone":"+49 30 000000"})),
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{body}"); // Each parent answers PEP and sanctions before the send (owner 2026-11-03).
+        assert_eq!(status, StatusCode::OK, "{body}");
         let (status, body) = request(
             &app,
             "POST",
@@ -861,7 +852,6 @@ async fn a_short_parent_form_can_send_the_child_request_but_cannot_create_a_cont
         sent["follow_up"]["required"], false,
         "T13 must not immediately undo the short intake"
     );
-    // Contract-stage gates still demand the full representative data.
     let (status, blocked) = request(
         &app,
         "POST",
@@ -939,8 +929,6 @@ async fn paper_signatures_and_countersigning_cannot_bypass_the_full_parent_stage
             body["code"], "representative_details_incomplete",
             "{path}: {body}"
         );
-        // In `fixture`, `second` (rep2) is the paying/contracting parent, so
-        // `framework_contract` checks only rep2 and does not ask for rep1.
         assert!(
             body["missing"]
                 .as_array()
@@ -956,7 +944,6 @@ async fn paper_signatures_and_countersigning_cannot_bypass_the_full_parent_stage
             "framework_contract should check only the paying/contracting parent (rep2): {path}: {body}"
         );
     }
-    // Single-order documents also check only the single contracting parent, not both.
     let order_doc = Uuid::new_v4();
     sqlx::query("INSERT INTO documents(id,version_root_document_id,lead_id,auto_name,art,category,status,visibility,is_medical,uploaded_by,generated_template_id) VALUES($1,$1,$2,'Synthetic single order','single_order','contract','active','internal',false,$3,'single_order')")
         .bind(order_doc).bind(app.lead).bind(app.pm).execute(&app.suite.pool).await.unwrap();
@@ -1015,8 +1002,6 @@ async fn paper_signatures_and_countersigning_cannot_bypass_the_full_parent_stage
     assert_eq!(status, "draft");
 }
 
-/// DEV 2026-10-19: confirming the GwG sheet of one parent was refused for the
-/// other parent's data. A person's own sheet checks only that person.
 #[tokio::test]
 async fn a_parents_gwg_sheet_checks_only_that_parents_data() {
     let Some(app) = fixture("DE", "DE").await else {
@@ -1066,7 +1051,6 @@ async fn a_parents_gwg_sheet_checks_only_that_parents_data() {
         );
     }
 
-    // The payer's or the patient's sheet needs no parent's data.
     let payer = sheet("payer".into()).await;
     let (_, body) = request(
         &app,
@@ -1079,8 +1063,6 @@ async fn a_parents_gwg_sheet_checks_only_that_parents_data() {
     .await;
     assert_ne!(body["code"], "representative_details_incomplete", "{body}");
 
-    // A contract checks only the contracting parent (in `fixture`, `second` =
-    // rep2 is the paying parent), while consents require both parents under joint custody.
     let contract = Uuid::new_v4();
     sqlx::query("INSERT INTO documents(id,version_root_document_id,lead_id,auto_name,art,category,status,visibility,is_medical,uploaded_by,generated_template_id) VALUES($1,$1,$2,'Synthetic contract','report','administrative','active','internal',false,$3,'framework_contract')")
         .bind(contract).bind(app.lead).bind(app.pm).execute(&app.suite.pool).await.unwrap();
@@ -1177,8 +1159,6 @@ async fn canonical_parent_profile_changes_close_pending_invitations_only_when_in
         .bind(source).fetch_one(&app.suite.pool).await.unwrap();
     assert_eq!(actor, Some(ceo));
 
-    // An explicit local identity wins: later canonical corrections that are
-    // not inherited must not close an otherwise unchanged invitation.
     sqlx::query("UPDATE lead_representatives SET id_document_type='passport',id_document_number='LOCAL-SYNTHETIC' WHERE lead_id=$1 AND contact_id=$2")
         .bind(app.lead).bind(app.first).execute(&app.suite.pool).await.unwrap();
     sqlx::query("UPDATE document_signature_requests SET status='pending',last_error=NULL,closed_kind=NULL,close_reason=NULL,closed_by=NULL,closed_at=NULL WHERE id=$1")

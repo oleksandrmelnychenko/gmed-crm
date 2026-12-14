@@ -51,9 +51,7 @@ type UsePatientsListDataArgs = {
   commonFailedLoad: string;
   filters: PatientFilters;
   listVersion: number;
-  /** Only patients with an open portal request (`?requests=open`). */
   openRequestsOnly?: boolean;
-  /** Only today's birthdays of active patients (`?birthday=today`), whatever the other filters. */
   birthdayToday?: boolean;
 };
 
@@ -171,8 +169,6 @@ export function usePatientsListData({
           : filters.activeOnly === "true"
             ? items.filter((patient) => patient.is_active)
           : items;
-        // "prospective" and "" pass through untouched — the server already
-        // scoped the lifecycle for those.
         startTransition(() => {
           dispatchListState({
             patients: filtered,

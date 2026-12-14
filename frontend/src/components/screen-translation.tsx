@@ -8,27 +8,17 @@ import { apiFetch } from "@/lib/api";
 import { portalText, type PortalLang } from "@/lib/portal-i18n";
 import { cn } from "@/lib/utils";
 
-/**
- * Machine translation of the staff-written texts of a screen (owner
- * 2026-11-28): recommendations and visit titles are written in German, the
- * patient reads the portal in another language. The offline service of the
- * server translates them (`POST /translations/texts`); the original stays one
- * click away and the result is marked as machine-made.
- */
 type TranslationsResponse = { translations: { source: string; text: string | null }[]; failed: number };
 
 export type ScreenTranslation = {
-  /** Texts worth translating exist and the screen is not German. */
   available: boolean;
   active: boolean;
   busy: boolean;
   failed: boolean;
   toggle: () => void;
-  /** The translation of a text while it is switched on, else the text. */
   tr: <T extends string | null | undefined>(text: T) => T | string;
 };
 
-/** Staff write in German: a German screen needs no translation. */
 const SOURCE_LANGUAGE = "de";
 
 export function useScreenTranslation(texts: (string | null | undefined)[], lang: string): ScreenTranslation {
@@ -36,7 +26,6 @@ export function useScreenTranslation(texts: (string | null | undefined)[], lang:
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [known, setKnown] = useState<Record<string, string | null>>({});
-  // The list is rebuilt on every render; its content decides.
   const signature = texts.map((text) => text?.trim() ?? "").join("\u0000");
   const wanted = useMemo(() => [...new Set(signature.split("\u0000").filter(Boolean))], [signature]);
   const cacheKey = useCallback((text: string) => `${lang}\u0000${text}`, [lang]);
@@ -156,7 +145,6 @@ export function autoTranslationLegalCopy(lang: PortalLang | string): {
   });
 }
 
-/** «Перевести» / «Показать оригинал» for a page header, with the machine-translation mark. */
 export function ScreenTranslateButton({ translation, lang }: { translation: ScreenTranslation; lang: PortalLang | string }) {
   if (!translation.available) return null;
   const copy = autoTranslationLegalCopy(lang);
@@ -193,10 +181,6 @@ export function ScreenTranslateButton({ translation, lang }: { translation: Scre
   );
 }
 
-/**
- * Legal auto-translation disclaimer banner displayed whenever automatic screen
- * translation is active, with a one-click return to the German original.
- */
 export function ScreenTranslationDisclaimer({
   translation,
   lang,

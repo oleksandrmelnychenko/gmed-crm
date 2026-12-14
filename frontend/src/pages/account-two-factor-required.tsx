@@ -7,20 +7,11 @@ import { useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { TwoFactorSection } from "@/pages/two-factor";
 
-/**
- * Gate shown when the role must use a second factor (CEO, IT Admin, Patient
- * Manager) and none is enrolled: the server answers every other call with
- * 403 `totp_enrolment_required` (owner decision 2026-10-11, QA E-17). Rendered
- * outside the app shell: only the setup, the language switch and the sign-out
- * (QA E2-07: the shell's switch is not reachable from here).
- */
 export function AccountTwoFactorRequiredPage() {
   const { user, loading, logout } = useAuth();
   const { t, lang, setLang } = useLang();
   const { staffGo } = useStaffNavigate();
 
-  // Nothing to gate (enrolled, other role, signed out): back to the shell,
-  // which sends anonymous visitors to /login and open gates to their page.
   const gateOpen =
     !loading && (!user || user.password_change_required || !user.totp_enrolment_required);
   useEffect(() => {

@@ -18,12 +18,6 @@ import { CabinetHint, LabeledField, errorBody, useAutosave, type RequestQueue } 
 import { cabinetStaffText, useCabinetStaffMode } from "./lead-request-staff-mode";
 import { identificationFieldLabel, type LeadRequestText } from "./lead-request-text";
 
-// The data of a representative's identity document, typed next to the copy.
-// Since 2026-11-21 (owner) only staff filling in the form for the client see
-// these fields: the client uploads the copy only, staff enter the data (here
-// or in the wizard). Data a client typed before stay stored and are shown to
-// staff.
-
 export const REPRESENTATIVE_ID_FIELDS = [
   "id_document_type",
   "id_document_number",
@@ -49,7 +43,6 @@ export function representativeIdDraft(person: LeadRequestRepresentative | null |
 
 type Refused = Partial<Record<RepresentativeIdField, { value: string; code: string }>>;
 
-/** What changed since the last save, without the values the server refused. */
 export function representativeIdPatch(
   saved: RepresentativeIdDraft,
   draft: RepresentativeIdDraft,
@@ -65,7 +58,6 @@ export function representativeIdPatch(
   return patch;
 }
 
-/** The fields nobody typed in follow the server; a typed one keeps its value. */
 export function mergeIncomingRepresentativeId(
   draft: RepresentativeIdDraft,
   saved: RepresentativeIdDraft,
@@ -96,14 +88,12 @@ export function RepresentativeIdentityData({
   onChange: (request: LeadRequest) => void;
 }) {
   const [draft, setDraft] = useState<RepresentativeIdDraft>(() => representativeIdDraft(person));
-  const savedRef = useRef<RepresentativeIdDraft>(representativeIdDraft(person));
+  const savedRef = useRef<RepresentativeIdDraft>(draft);
   const refusedRef = useRef<Refused>({});
   const [refused, setRefused] = useState<Refused>({});
   const byStaff = person.id_data_by_staff === true;
-  // Staff filling in the form for the client keep editing what staff entered (QA 2026-11-13 D-08).
   const staffMode = useCabinetStaffMode();
 
-  // Saved elsewhere meanwhile (the other parent, GMED): untouched fields follow.
   const incomingKey = JSON.stringify(representativeIdDraft(person));
   useEffect(() => {
     const incoming = JSON.parse(incomingKey) as RepresentativeIdDraft;
@@ -121,7 +111,6 @@ export function RepresentativeIdentityData({
         if (known && known.value === snapshot[field].trim()) rejected[field] = known;
       }
       let failed = false;
-      // Each round either saves or sets one more refused field aside.
       for (;;) {
         const patch = representativeIdPatch(savedRef.current, snapshot, rejected);
         if (Object.keys(patch).length === 0) break;
@@ -162,14 +151,11 @@ export function RepresentativeIdentityData({
     const invalid = Boolean(errorFor(field));
     return {
       id: idOf(field),
-      // Staff entries are read-only for the client; staff in the client's form keep editing them.
       disabled: byStaff && !staffMode,
       "aria-invalid": invalid || undefined,
       "aria-describedby": invalid ? `${idOf(field)}-error` : undefined,
     };
   };
-  // A date the field does not take (31.02., a date of issue in the future) says what is wrong
-  // (QA 2026-11-10, finding 4); an expired document keeps the server's own sentence.
   const issuedBounds = { min: "1900-01-01", max: appDateKey() };
   const refusals = {
     id_issued_on: useDateRefusal(lang, draft.id_issued_on, issuedBounds),
@@ -214,8 +200,6 @@ export function RepresentativeIdentityData({
           {staffMode ? cabinetStaffText(lang).idDataByStaff : text.representativeIdDataStaff}
         </CabinetHint>
       ) : null}
-      {/* Whoever may edit the fields has the copy read (owner 2026-11-13: OCR wherever ID data
-          are typed) — staff in the client's form too, also after staff entered the data. */}
       {!byStaff || staffMode ? (
         <LeadRequestIdentityRecognition
           leadId={request.lead_id}

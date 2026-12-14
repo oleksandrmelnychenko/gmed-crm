@@ -48,10 +48,6 @@ function isGuardianOrParentRelation(value: string) {
   return ["guardian", "parent", "mother", "father"].includes(value.trim());
 }
 
-/**
- * The validation messages of one form instance and the prefix of its field
- * ids (the list's detail pane and the create sheet can be open together).
- */
 type PatientFieldErrors = {
   messages: Record<string, string>;
   idPrefix: string;
@@ -61,7 +57,6 @@ function fieldDomId(fieldKey: string, fieldErrors: PatientFieldErrors) {
   return `${fieldErrors.idPrefix}-${fieldKey.replace(/[^a-zA-Z0-9-]/g, "-")}`;
 }
 
-/** id and ARIA state of a field that may carry a validation error. */
 function fieldErrorProps(fieldKey: string, fieldErrors: PatientFieldErrors) {
   const id = fieldDomId(fieldKey, fieldErrors);
   const invalid = Boolean(fieldErrors.messages[fieldKey]);
@@ -95,12 +90,10 @@ type PatientFormFieldsProps = {
   onChange: (field: keyof PatientFormState, value: string) => void;
   onContactsChange?: (contacts: PatientContactFormState[]) => void;
   onTrustedContactsChange?: (contacts: PatientTrustedContactFormState[]) => void;
-  /** Several citizenships as ISO codes (client decision 2026-11-02). */
   onCitizenshipsChange?: (citizenships: string[]) => void;
   contactMode?: "simple" | "multiple";
   includeBirthAndGender?: boolean;
   readOnly?: boolean;
-  /** Messages per field key (`newPatientFieldKey`), shown under the fields. */
   fieldErrors?: Record<string, string>;
 };
 
@@ -109,7 +102,7 @@ type PatientFormText = (key: string) => string;
 type PatientFormChange = (field: keyof PatientFormState, value: string) => void;
 
 const contactAddButtonClassName =
-  "h-8 rounded-lg px-3 shadow-sm"; // primary «add» buttons (QA T6-22: the outline variant drew them as outline)
+  "h-8 rounded-lg px-3 shadow-sm";
 
 function contactAddLabel(
   contactKind: PatientContactFormState["contactKind"],
@@ -486,7 +479,6 @@ export function PatientFormFields({
                       </NativeComboboxSelect>
                     </Field>
                   </div>
-                  {/* A separate person's identity data (client decision 2026-11-02); a linked record keeps its own. */}
                   {contact.relatedPatientId ? null : (
                     <TrustedContactIdentityFields
                       contact={contact}
@@ -606,7 +598,6 @@ function PatientPersonalDataSection({
             />
             <FieldErrorText fieldKey={newPatientFieldKey.birthDate} fieldErrors={fieldErrors} />
           </Field>
-          {/* No preselected sex: a silent default was saved when nobody looked. */}
           <Field label={t.patients_gender} required htmlFor={fieldDomId(newPatientFieldKey.gender, fieldErrors)}>
             <NativeComboboxSelect
               {...fieldErrorProps(newPatientFieldKey.gender, fieldErrors)}
@@ -634,7 +625,6 @@ function PatientPersonalDataSection({
       ) : null}
 
       <div className="grid gap-3 md:grid-cols-2">
-        {/* Several citizenships (client decision 2026-11-02); the first is saved as nationality. */}
         <Field label={citizenshipFieldLabel(lang)}>
           <CitizenshipMultiSelect
             value={form.citizenships}

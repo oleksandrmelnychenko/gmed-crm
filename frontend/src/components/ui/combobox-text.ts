@@ -1,11 +1,5 @@
 import { createContext, useContext } from "react";
 
-/**
- * The few words of the pickers themselves (search field, no match, remove a
- * chip). They come from the portal language (DE / RU) unless a page speaks a
- * language of its own: the lead cabinet and the payer's page also speak UA
- * and EN (live check 2026-10-24: an English cabinet showed "Поиск...").
- */
 export type ComboboxText = { search: string; empty: string; remove: string };
 
 export const ComboboxTextContext = createContext<ComboboxText | null>(null);

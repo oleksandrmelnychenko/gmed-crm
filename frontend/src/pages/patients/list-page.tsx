@@ -71,9 +71,7 @@ const PATIENT_REALTIME_EVENTS = [
   "patient.assignment_revoked",
   "patient.activated",
   "patient.deactivated",
-  // The 18th birthday ended the parents' access (owner request 2026-10-26).
   "patient.came_of_age",
-  // An open portal request appeared or closed: the «Новый запрос» chip.
   PORTAL_REQUEST_CHANGED_EVENT,
 ] as const;
 
@@ -253,8 +251,6 @@ function PatientsPageContent() {
     () => ({ ...filters, search: deferredSearch || filters.search }),
     [deferredSearch, filters]
   );
-  // «Запросы пациентов» in the header opens `?requests=open`: only patients
-  // with an open portal request (owner 2026-12-10).
   const [searchParams, setSearchParams] = useSearchParams();
   const openRequestsOnly = searchParams.get("requests") === "open";
   const clearOpenRequestsFilter = useCallback(() => {
@@ -298,8 +294,6 @@ function PatientsPageContent() {
     () => staff.filter((member) => canAssignTarget(user?.role, member.role)),
     [staff, user?.role]
   );
-  // Rows opened with the chevron before the name show the patient's login
-  // and account type (owner request 2026-10-05).
   const [expandedPatientIds, setExpandedPatientIds] = useState<ReadonlySet<string>>(() => new Set());
   const togglePatientExpanded = useCallback((patientId: string) => {
     setExpandedPatientIds((current) => {
@@ -309,15 +303,10 @@ function PatientsPageContent() {
       return next;
     });
   }, []);
-  // A «Passwort vergessen?» notice opens the patient's login row
-  // (`?access=<id>&q=<patient number>`), not the card. URL normalization and
-  // filter clearing live in `usePatientsListViewState` so mount writes never race.
   useEffect(() => {
     if (!accessTarget) return;
     setExpandedPatientIds((current) => new Set(current).add(accessTarget.id));
   }, [accessTarget]);
-  // «Запросы пациентов» opens a fresh list: rows opened before stay closed
-  // (owner 2026-12-13: the request list came up with every login row open).
   useEffect(() => {
     if (openRequestsOnly) setExpandedPatientIds(new Set());
   }, [openRequestsOnly]);
@@ -458,7 +447,6 @@ function PatientsPageContent() {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        {/* Title + inline tally + primary CTA */}
         <PatientsPageHeader
           canCreate={permissions.canCreateEdit}
           createLabel={t.patients_new}

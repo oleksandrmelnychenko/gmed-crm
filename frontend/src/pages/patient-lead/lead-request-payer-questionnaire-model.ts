@@ -11,12 +11,6 @@ import type {
 import { followUpShown, fundsDescriptionRequired as fundsDescriptionRequiredFor, openFollowUpBlocks } from "./lead-request-follow-up-model";
 import { SECTION_ANCHORS, type SectionAnchor, type StepId } from "./lead-request-steps";
 
-// The paying parent's own questionnaire in the lead cabinet (contract phase
-// 3a, 5.2): the parent who pays for the child answers the payer-only
-// questions here; person, address and identity document are the parent's
-// data in "legal representatives", the payment route is phase 2's section.
-
-/** The sources of funds, in the order of the form. */
 export const FUNDS_SOURCES = [
   "employment",
   "business_income",
@@ -28,14 +22,8 @@ export const FUNDS_SOURCES = [
 
 export type FundsSource = (typeof FUNDS_SOURCES)[number];
 
-/** The languages the paying person may be addressed in (no Ukrainian: owner 2026-12-09, QA T9-15). */
 export const PAYER_LANGUAGES = ["de", "en", "ru"] as const;
 
-/**
- * The legal yes/no questions, in form order, with what a "yes" asks for. No
- * question about a high-risk third country (owner 2026-10-22): GMED checks
- * the country itself from the address and the citizenships.
- */
 export const PAYER_LEGAL_QUESTIONS = ["pep_self", "pep_related", "sanctions_links"] as const;
 
 export type PayerLegalQuestion = (typeof PAYER_LEGAL_QUESTIONS)[number];
@@ -46,10 +34,6 @@ export const PAYER_LEGAL_DETAILS = {
   sanctions_links: "sanctions_links_details",
 } as const satisfies Record<PayerLegalQuestion, keyof LeadPayerAnswers>;
 
-/**
- * The keys the paying parent writes in the cabinet (contract 5.2); the
- * server refuses every other key with 422.
- */
 export const PAYER_QUESTIONNAIRE_FIELDS = [
   "salutation",
   "former_names",
@@ -68,7 +52,6 @@ export const PAYER_QUESTIONNAIRE_FIELDS = [
 
 export type PayerQuestionnaireField = (typeof PAYER_QUESTIONNAIRE_FIELDS)[number];
 
-/** Optional identity details belong to triggered checks, not the ordinary payer form. */
 export function payerAdditionalIdentityNeeded(
   questionnaire: Pick<LeadPayerQuestionnaire, "answers" | "funds_proof_required">,
   followUp?: LeadRequestFollowUp | null,
@@ -81,7 +64,6 @@ export function payerAdditionalIdentityNeeded(
     || Boolean(representativeId && followUp?.representatives?.some((person) => person.id === representativeId));
 }
 
-/** The questionnaire as the parent types it: texts, the sources as a list, answers as "yes", "no" or "". */
 export type PayerQuestionnaireDraft = {
   salutation: string;
   former_names: string;
@@ -98,7 +80,6 @@ export type PayerQuestionnaireDraft = {
   sanctions_links_details: string;
 };
 
-/** Free texts that may run over several lines: only the ends are trimmed. */
 const MULTILINE: ReadonlySet<PayerQuestionnaireField> = new Set([
   "funds_description",
   "pep_self_details",
@@ -136,10 +117,6 @@ function normalizeDocuments(value: unknown): LeadPayerDocument[] {
   });
 }
 
-/**
- * The questionnaire with every key the cabinet reads; `null` for an answer
- * that is not one (an older server, a proxy reply).
- */
 export function normalizeLeadPayerQuestionnaire(value: unknown): LeadPayerQuestionnaire | null {
   const raw = asRecord(value);
   const answers = asRecord(raw?.answers);
@@ -174,17 +151,10 @@ export function normalizeLeadPayerQuestionnaire(value: unknown): LeadPayerQuesti
     missing_for_submit: stringList(raw.missing_for_submit),
     declared_correct_at: textOrNull(raw.declared_correct_at),
     submitted_at: textOrNull(raw.submitted_at),
-    // Only when the server sends it here: otherwise the request's short form says it.
     ...("signature_package" in raw ? { signature_package: normalizePayerSignaturePackage(raw.signature_package) } : {}),
   };
 }
 
-/**
- * The payer's signature package as the payer and the paying parent see it
- * (contract phase 3b, 4.4): `sent` while it waits for the signature (also a
- * server that names the step, `sending` or `pending`), `signed` once it came
- * back; `null` for no package and for anything else.
- */
 export function normalizePayerSignaturePackage(value: unknown): LeadPayerSignaturePackage | null {
   const raw = asRecord(value);
   if (!raw) return null;
@@ -194,10 +164,6 @@ export function normalizePayerSignaturePackage(value: unknown): LeadPayerSignatu
   return { status, sent_at: textOrNull(raw.sent_at), signed_at: textOrNull(raw.signed_at) };
 }
 
-/**
- * The package of the first source that says anything about it (the key is
- * there, also as `null`); `null` when none does — an older server, as today.
- */
 export function payerSignaturePackageOf(...sources: unknown[]): LeadPayerSignaturePackage | null {
   for (const source of sources) {
     const raw = asRecord(source);
@@ -206,11 +172,6 @@ export function payerSignaturePackageOf(...sources: unknown[]): LeadPayerSignatu
   return null;
 }
 
-/**
- * The short form the request object carries, after a write of the
- * questionnaire. The signature package the request knew stays unless the
- * questionnaire says otherwise.
- */
 export function payerQuestionnaireSummary(
   questionnaire: LeadPayerQuestionnaire,
   previous?: LeadRequestPayerQuestionnaireSummary | null,
@@ -227,7 +188,6 @@ export function payerQuestionnaireSummary(
 
 const answerFrom = (value: boolean | null) => (value === null ? "" : value ? "yes" : "no");
 
-/** The sources chosen, without duplicates, in the order of the form; an unknown source stays at the end. */
 function sortedSources(values: readonly string[]): string[] {
   const unique = Array.from(new Set(values));
   const known = FUNDS_SOURCES.filter((source) => unique.includes(source));
@@ -253,21 +213,14 @@ export function draftFromPayerQuestionnaire(questionnaire: Pick<LeadPayerQuestio
   };
 }
 
-/** The comparable form of a field: what would be sent, as text. */
 export function payerQuestionnaireValue(field: PayerQuestionnaireField, draft: PayerQuestionnaireDraft): string {
   if (field === "funds_sources") return sortedSources(draft.funds_sources).join(",");
   const value = draft[field].trim();
   return MULTILINE.has(field) ? value : value.replace(/\s+/g, " ");
 }
 
-/** Values the server refused, by field; none is sent again until the parent changes it. */
 export type RejectedPayerFields = Partial<Record<PayerQuestionnaireField, string>>;
 
-/**
- * Only the keys that differ from the last saved state. A cleared text or
- * choice goes as `null`, a legal answer as `true`, `false` or `null`, the
- * sources as the whole list; a refused value is not repeated.
- */
 export function payerQuestionnairePatch(
   saved: PayerQuestionnaireDraft,
   draft: PayerQuestionnaireDraft,
@@ -285,7 +238,6 @@ export function payerQuestionnairePatch(
   return patch;
 }
 
-/** Notes that the server refused the current value of `field`; `null` for a key that is not one of the form. */
 export function withRejectedPayerField(
   rejected: RejectedPayerFields,
   field: string,
@@ -296,7 +248,6 @@ export function withRejectedPayerField(
   return { ...rejected, [key]: payerQuestionnaireValue(key, draft) };
 }
 
-/** The refusals that still apply: a value the parent changed since may be sent again. */
 export function stillRejectedPayerFields(
   rejected: RejectedPayerFields,
   draft: PayerQuestionnaireDraft,
@@ -308,12 +259,6 @@ export function stillRejectedPayerFields(
   return next;
 }
 
-/**
- * The paying parent answered the same three questions as the child's representative (step 1):
- * the payer's set starts with those answers, to be checked, instead of asking them again from
- * nothing (QA 2026-11-10, finding 15). Only a question the payer's set leaves open is filled;
- * the words to a "yes" are typed here.
- */
 export function withRepresentativeLegalAnswers(
   draft: PayerQuestionnaireDraft,
   own: Partial<Record<PayerLegalQuestion, boolean | null>> | null | undefined,
@@ -327,7 +272,6 @@ export function withRepresentativeLegalAnswers(
   return next;
 }
 
-/** The draft after the answer to a legal question: the details belong to a "yes" only (the server does the same). */
 export function withPayerLegalAnswer(
   draft: PayerQuestionnaireDraft,
   question: PayerLegalQuestion,
@@ -338,18 +282,15 @@ export function withPayerLegalAnswer(
   return next;
 }
 
-/** A source of funds switched on or off. */
 export function withFundsSource(draft: PayerQuestionnaireDraft, source: string, chosen: boolean): PayerQuestionnaireDraft {
   const rest = draft.funds_sources.filter((item) => item !== source);
   return { ...draft, funds_sources: sortedSources(chosen ? [...rest, source] : rest) };
 }
 
-/** The description is required with "other" (contract 3.5): the one rule of the server (`lead_funds::stated`). */
 export function fundsDescriptionRequired(draft: Pick<PayerQuestionnaireDraft, "funds_sources">): boolean {
   return fundsDescriptionRequiredFor(draft.funds_sources);
 }
 
-/** Keys of `missing_for_submit` the parent answers in the representatives' block: person, address, identity document. */
 const REPRESENTATIVE_KEYS: ReadonlySet<string> = new Set([
   "first_name",
   "last_name",
@@ -371,10 +312,8 @@ const REPRESENTATIVE_KEYS: ReadonlySet<string> = new Set([
   "id_document_upload",
 ]);
 
-/** Keys answered in "who pays": the relationship to the patient. */
 const PAYER_BLOCK_KEYS: ReadonlySet<string> = new Set(["relationship_kind", "relationship"]);
 
-/** Keys of section 8, answered in the payment route of phase 2. */
 const PAYMENT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "payment_method",
   "payment_method_details",
@@ -385,11 +324,6 @@ const PAYMENT_ROUTE_KEYS: ReadonlySet<string> = new Set([
   "via_third_party_details",
 ]);
 
-/**
- * What is still missing, by where it is answered: here (the notice, the
- * payer-only keys, the proof of funds), in the representatives' block, in
- * "who pays", in the payment route. The order of the server stays.
- */
 export type PayerMissingParts = {
   own: string[];
   representative: string[];
@@ -408,16 +342,8 @@ export function payerMissingParts(missing: readonly string[]): PayerMissingParts
   return parts;
 }
 
-/** Where a part of the missing list that is answered elsewhere is answered: the step and its section. */
 export type PayerElsewhereTarget = { step: StepId; anchor: SectionAnchor };
 
-/**
- * The way from the payer's "please add in the section …" box to that
- * section (owner report 2026-10-21): the parent's own data in "Legal
- * representatives" of the first step, "who pays" in the billing step, the
- * payment route in follow-up block C while that block is open, else in the
- * billing step.
- */
 export function payerElsewhereTarget(
   part: Exclude<keyof PayerMissingParts, "own">,
   request: Pick<LeadRequest, "follow_up" | "submitted_at"> & Partial<Pick<LeadRequest, "identification">>,
@@ -428,19 +354,16 @@ export function payerElsewhereTarget(
   return { step: inFollowUp ? "follow_up" : "billing", anchor: SECTION_ANCHORS.paymentRoute };
 }
 
-/** The notice is acknowledged: only then is anything else writable. */
 export function payerNoticeAcknowledged(questionnaire: Pick<LeadPayerQuestionnaire, "privacy"> | null | undefined): boolean {
   return Boolean(questionnaire?.privacy.acknowledged_at);
 }
 
-/** The questionnaire was sent: it is read-only now. */
 export function payerQuestionnaireSubmitted(
   questionnaire: Pick<LeadPayerQuestionnaire, "submitted_at" | "state"> | null | undefined,
 ): boolean {
   return Boolean(questionnaire?.submitted_at) || questionnaire?.state === "submitted";
 }
 
-/** Whether "send" may be pressed: nothing missing, confirmed, not sent yet. */
 export function canSubmitPayerQuestionnaire(
   questionnaire: Pick<LeadPayerQuestionnaire, "missing_for_submit" | "submitted_at" | "state">,
   declared: boolean,

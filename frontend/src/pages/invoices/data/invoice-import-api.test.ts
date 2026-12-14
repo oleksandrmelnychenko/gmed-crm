@@ -101,7 +101,6 @@ describe("patient invoice context", () => {
     await confirmInvoiceImport("document-1", "patient-1", "order-1", fields, "");
     expect(JSON.parse(request.mock.calls[0][1]?.body as string)).toMatchObject({ order_leistung_id: null });
 
-    // Without an order there is no service to link (the server refuses one).
     request.mockClear();
     await confirmInvoiceImport("document-1", "patient-1", "", fields, "", undefined, "service-1");
     expect(JSON.parse(request.mock.calls[0][1]?.body as string)).toMatchObject({ order_leistung_id: null });

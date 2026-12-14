@@ -83,12 +83,10 @@ describe("formatPortalAverage", () => {
   });
 });
 
-// Outside a browser the portal labels follow the default language (Russian).
 const ru = t("ru");
 
 describe("portalDocumentTypeLabels", () => {
   it("names a type and a category with the same label once", () => {
-    // "medical_report" and "report" are both "medical report" in the portal.
     expect(portalDocumentTypeLabels("medical_report", "report")).toEqual([
       portalDocumentValueLabel("medical_report"),
     ]);

@@ -106,7 +106,6 @@ const copy = {
     transferUnavailable: "Нужно минимум два активных счета в одной валюте",
     transferReversalTitle: "Сторно внутреннего перевода",
     transferReversalDescription: "Сумма вернется на исходный счет.",
-    // QA 2026-11-12 S3-5: «1 движений».
     movementCount: { one: "{count} движение", few: "{count} движения", many: "{count} движений" },
     default: "По умолчанию",
     inactive: "Неактивен",
@@ -234,8 +233,6 @@ function formatDate(value: string) {
 export function CompanyAccountsWorkspace({ payload, currency, locale, money, onChanged }: Props) {
   const { lang } = useLang();
   const text = copy[lang];
-  // CEO assistant and other read-only roles see the accounts without any
-  // control that would change them (the server refuses those anyway).
   const readOnly = useReadOnly();
   const errorText = (error: unknown) => localizeCompanyFinanceError(error, lang, text.failed, currency);
   const [createOpen, setCreateOpen] = useState(false);
@@ -316,9 +313,6 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
   const activeAccounts = payload.items.filter((account) => account.is_active);
   const transferRows = useMemo(() => payload.transfers ?? [], [payload.transfers]);
 
-  // The source account after the transfer: a cash box never goes below zero,
-  // a bank account only with an explicit confirmation (the server checks the
-  // same with the locked balance).
   const transferSource = activeAccounts.find((account) => account.id === transferForm.sourceAccountId);
   const transferAmount = amountValue(transferForm.amount);
   const transferBalanceAfter = transferSource && Number.isFinite(transferAmount)
@@ -632,8 +626,6 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
       onChanged();
     } catch (error) {
       setTransferError(errorText(error));
-      // The server saw a lower balance than this page: refresh balances and
-      // surface the confirmation warning/checkbox immediately instead of dead-ending.
       const code = companyFinanceErrorCode(error);
       if (code === "account_negative_balance_confirmation_required") {
         const available = companyFinanceErrorBalance(error, "available_balance");
@@ -795,8 +787,6 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               </div>
               <p className="mt-2 text-xs text-muted-foreground">{text.currentBalance}</p>
               <p className={cn("mt-0.5 break-words font-mono text-lg font-semibold tabular-nums", Number(account.current_balance) < 0 && "text-rose-700 dark:text-rose-400")}>{money(account.current_balance)}</p>
-              {/* Each figure is as wide as its amount and the row wraps per
-                  figure, so «10.011.347,41 €» never runs into the next one (QA C-2). */}
               <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs" data-testid="company-account-figures">
                 <div className="min-w-[calc(50%-0.5rem)] flex-auto sm:min-w-0"><dt className="text-muted-foreground">{text.opening}</dt><dd className="mt-1 whitespace-nowrap font-medium tabular-nums">{money(account.opening_balance)}</dd></div>
                 <div className="min-w-[calc(50%-0.5rem)] flex-auto sm:min-w-0"><dt className="text-muted-foreground">{text.movements}</dt><dd className="mt-1 whitespace-nowrap font-medium tabular-nums">{money(account.movement_balance)}</dd></div>

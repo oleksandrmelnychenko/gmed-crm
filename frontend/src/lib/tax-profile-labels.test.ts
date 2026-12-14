@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { seedTaxProfileNameByText, seedTaxProfileText } from "./tax-profile-labels";
 
-// QA D-12/D-44: the invoice card showed "Standard VAT" / "Termin fee 0% VAT".
 describe("seeded tax profile names on the invoice card", () => {
   it("names a seeded profile in the UI language by key or by its stored name", () => {
     expect(seedTaxProfileText("standard_vat", "Standard VAT", "name", "ru")).toBe("Стандартная ставка НДС");

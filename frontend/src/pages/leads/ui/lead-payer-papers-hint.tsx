@@ -5,12 +5,6 @@ import { Banner } from "@/components/ui-shell";
 import { fetchLeadPayerDeclaration } from "../data/lead-payer-api";
 import { payerPapersPredateText } from "../model/lead-payer-paper";
 
-/**
- * The hint of the payer block where the compliance is decided: a paper counted
- * for the payer dates from before the person named now. It blocks nothing
- * (owner decision 2026-11-01). A failed read shows no hint: the payer block
- * reports its own errors.
- */
 export function LeadPayerPapersHint({
   leadId,
   tx,
@@ -18,7 +12,6 @@ export function LeadPayerPapersHint({
 }: {
   leadId: string;
   tx: (ru: string, de: string) => string;
-  /** Optional live value from `payer.data?.status?.identification?.papers_predate_payer` so no duplicate fetch is needed. */
   predate?: boolean | null;
 }) {
   const [shown, setShown] = useState<{ leadId: string; predate: boolean } | null>(null);

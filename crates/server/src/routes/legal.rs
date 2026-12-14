@@ -1,7 +1,3 @@
-//! Public legal notices: who the controller is and how to reach the privacy
-//! contact (Art. 13 DSGVO, § 5 TMG). Read from the agency settings the
-//! documents already use, so the notice and the contracts never disagree.
-
 use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::get};
 use serde_json::{Map, Value, json};
 use sqlx::Row;
@@ -48,7 +44,6 @@ async fn legal_notice(State(state): State<AppState>) -> axum::response::Response
     for row in rows {
         let key: String = row.try_get("key").unwrap_or_default();
         let value: Value = row.try_get("value").unwrap_or(Value::Null);
-        // Settings are stored as JSON; a bare string is the common case.
         let text = match value {
             Value::String(text) => text,
             Value::Null => String::new(),

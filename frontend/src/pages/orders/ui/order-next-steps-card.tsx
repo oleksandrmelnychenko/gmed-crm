@@ -28,7 +28,6 @@ export const ORDER_LIFECYCLE_PHASES = [
   "followup",
 ] as const;
 
-/** The card's anchor: the header's «Сейчас сделать» scrolls here. */
 export const ORDER_NEXT_STEPS_ANCHOR_ID = "order-next-steps";
 
 const PHASE_TARGET_SECTION: Record<(typeof ORDER_LIFECYCLE_PHASES)[number], OrderSectionKey> = {
@@ -63,11 +62,6 @@ export type OrderNextStepsCardProps = {
   onOpenBlocker: (reason: string) => void;
 };
 
-/**
- * «Что нужно сделать»: the five phases and every open item of the next step,
- * once, in the overview (owner 2026-10-12, again 2026-12-10, QA T8-28). The
- * header above every section keeps only the count and the phase button.
- */
 export function OrderNextStepsCard({
   orderDetail,
   lang,
@@ -208,7 +202,6 @@ export function OrderNextStepsCard({
             ))}
           </ol>
         ) : orderNextStepBlocked ? (
-          // Held without a listed item (the server named none): no «nothing open».
           <p className="px-4 py-3 text-sm text-muted-foreground">
             {tx("Переход пока заблокирован.", "Der Wechsel ist noch gesperrt.")}
           </p>

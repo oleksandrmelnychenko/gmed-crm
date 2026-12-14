@@ -1,28 +1,3 @@
-//! What a final invoice proposes: the delivered quantities, not the estimate
-//! copied 1:1 (owner 2026-11-17).
-//!
-//! The order services (`order_leistungen`) are the only record of what was
-//! delivered: an approved interpreter report puts its hours on the planned
-//! line (a second report adds a line of its own), a completed appointment
-//! moves one unit of a planned treatment block to a delivered line of its
-//! own, staff mark other services delivered. So per estimate line:
-//!
-//! * the linked service, once delivered or approved, gives the actual
-//!   quantity of the line;
-//! * delivered services of the same catalogue service that no estimate line
-//!   links ("siblings": the second report, the appointment units, the
-//!   further days of a split delivery; for a manual service the same wording
-//!   and terms) are proposed as lines of their own under that estimate line;
-//! * a line whose service is still planned proposes nothing (not delivered,
-//!   QA 2026-11-19); only a line linking no service keeps the estimate
-//!   («по смете»);
-//! * delivered services matching no estimate line are proposed as lines
-//!   outside the estimate.
-//!
-//! A service line outside the estimate carries the source
-//! [`FINAL_ORDER_SERVICE_SOURCE`] and the service id, like the lines of a
-//! termination settlement.
-
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -31,24 +6,15 @@ use uuid::Uuid;
 
 use crate::money::{self, CommercialRounding};
 
-/// Invoice line source of a delivered order service a final invoice bills
-/// beside the estimate lines.
 pub(crate) const FINAL_ORDER_SERVICE_SOURCE: &str = "final_order_service";
 
-/// One not cancelled service of the order, as the proposal reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OrderServiceFact {
     pub id: Uuid,
     pub status: String,
-    /// Delivery is recorded (delivered_at or approved_at): an `invoiced`
-    /// service billed ahead of delivery has none (QA3 C S1-1).
     pub delivery_recorded: bool,
     pub quantity: Decimal,
-    /// Interpreter hours invoiced ahead of their delivery: the hours the
-    /// order's approved reports carry (owner 2026-11-29, «за фактом»).
-    /// `None` for every other service.
     pub reported_quantity: Option<Decimal>,
-    /// The days and hours of those reports, oldest first.
     pub reported_days: Vec<(chrono::NaiveDate, Decimal)>,
     pub agency_service_id: Option<Uuid>,
     pub description: String,
@@ -56,36 +22,21 @@ pub(crate) struct OrderServiceFact {
     pub unit: Option<String>,
     pub unit_price: Decimal,
     pub vat_rate: Decimal,
-    /// The line's discount in percent (owner 2026-11-18).
     pub discount_percent: Decimal,
     pub is_cost_passthrough: bool,
-    /// The position's tax profile and its category (owner 2026-11-19).
     pub tax_profile_id: Option<Uuid>,
     pub vat_category: Option<String>,
-    /// Active settlement invoices that bill the service (allocation or line).
     pub billing_invoice_ids: Vec<Uuid>,
-    /// Invoices that billed the service and are credited in full.
     pub credited_invoice_ids: Vec<Uuid>,
-    /// Waived by the release of a final invoice that did not bill it.
     pub waived: bool,
-    /// The patient is billed for it (client 2026-12-01): `false` keeps the
-    /// work for pay and statistics, never on a patient invoice.
     pub patient_billable: bool,
-    /// The remark the basket item gives its invoice position.
     pub invoice_note: Option<String>,
 }
 
 impl OrderServiceFact {
-    /// Delivery is recorded: delivered, approved, or invoiced after its
-    /// delivery. A service an interim billed while it was planned (the
-    /// estimated outlays) is not delivered: the final credits it back (QA3
-    /// C S1-1).
     pub fn delivered(&self) -> bool {
         match self.status.as_str() {
             "delivered" | "approved" => true,
-            // Only the estimated outlays placeholder is read by its recorded
-            // delivery: other services reach `invoiced` from paths that do
-            // not stamp it (an approved interpreter report).
             "invoiced" => {
                 self.delivery_recorded
                     || !(self.is_cost_passthrough
@@ -95,8 +46,6 @@ impl OrderServiceFact {
         }
     }
 
-    /// Billed by an active invoice other than `editing`. An `invoiced`
-    /// service whose invoices are all credited in full is billable again.
     pub fn billed_besides(&self, editing: Option<Uuid>) -> bool {
         self.waived
             || (self.status == "invoiced" && self.credited_invoice_ids.is_empty())
@@ -121,7 +70,6 @@ fn json_uuid(value: Option<&Value>) -> Option<Uuid> {
         .and_then(|text| Uuid::parse_str(text).ok())
 }
 
-/// Reads `order_service_delivery_facts(order)` (migration 20261117120006).
 pub(crate) fn parse_facts(value: &Value) -> Vec<OrderServiceFact> {
     value
         .as_array()
@@ -151,7 +99,6 @@ pub(crate) fn parse_facts(value: &Value) -> Vec<OrderServiceFact> {
             let vat_category = tax_profile_id
                 .and(crate::money::json_line_vat_category(item))
                 .map(ToOwned::to_owned);
-            // The profile's rate is the position's rate (owner 2026-11-19).
             let stored_rate = tax_profile_id
                 .and(json_decimal(item.get("tax_profile_vat_rate")))
                 .or_else(|| json_decimal(item.get("vat_rate")))
@@ -194,8 +141,6 @@ pub(crate) fn parse_facts(value: &Value) -> Vec<OrderServiceFact> {
                 unit_price: json_decimal(item.get("unit_price"))
                     .unwrap_or(Decimal::ZERO)
                     .round_cents(),
-                // A pass-through service stores its purchase rate; the
-                // patient is billed 0 % (QA 2026-11-19, S1-1).
                 vat_rate: money::billed_vat_rate(is_cost_passthrough, stored_rate),
                 discount_percent: money::json_discount_percent(item),
                 is_cost_passthrough,
@@ -227,10 +172,6 @@ fn normalize(value: &str) -> String {
         .to_lowercase()
 }
 
-/// The estimate line states other terms than its service has now: unit
-/// price, discount, billed VAT rate, or (when the line names one) the tax
-/// profile. Invoices bill the signed estimate (QA3 D S2-2), so such a line
-/// waits for a new estimate version.
 pub(crate) fn quote_line_terms_differ(quote_line: &Value, fact: &OrderServiceFact) -> bool {
     let cents = |value: Option<Decimal>| value.map(|value| value.round_cents());
     let rate = |value: Option<Decimal>| value.map(|value| value.round_commercial(2));
@@ -244,46 +185,24 @@ pub(crate) fn quote_line_terms_differ(quote_line: &Value, fact: &OrderServiceFac
         || quoted_profile.is_some_and(|profile| Some(profile) != fact.tax_profile_id)
 }
 
-/// What the order records as delivered for one estimate line.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LineDelivery {
-    /// Delivered quantity of the linked service; `None` while it is planned
-    /// or the line links none.
     pub linked_actual: Option<Decimal>,
-    /// Quantity of the linked service as it stands (a planned block keeps
-    /// only its units not yet delivered).
     pub linked_quantity: Option<Decimal>,
-    /// Delivered services of the same catalogue service no estimate line
-    /// links, billed or not: delivery of this line is tracked.
     pub tracked_by_siblings: bool,
-    /// The linked service no longer has the price, discount, VAT rate or
-    /// tax profile the estimate states (QA3 D S2-2): what is billed is the
-    /// signed estimate, so a new estimate version comes first.
     pub terms_changed: bool,
-    /// Days and hours of the interpreter reports that are the delivery of
-    /// hours invoiced ahead (`OrderServiceFact::reported_days`).
     pub reported_days: Vec<(chrono::NaiveDate, Decimal)>,
 }
 
 impl LineDelivery {
-    /// Delivery of the line is recorded somewhere in the order.
     pub fn tracked(&self) -> bool {
         self.linked_actual.is_some() || self.tracked_by_siblings
     }
 
-    /// What the line itself bills on a final invoice in total (billed parts
-    /// included): the delivered quantity of its service, nothing when only
-    /// siblings carry the delivery, the estimate otherwise (a planned block
-    /// at most its open units).
     pub fn final_total(&self, quoted: Decimal) -> Decimal {
         if let Some(actual) = self.linked_actual {
             return actual.round_commercial(2);
         }
-        // A service the order still has planned was not delivered: the
-        // final invoice proposes nothing for it, also for the estimated
-        // outlays («Voraussichtliche Auslagen»); staff may still type a
-        // quantity (QA 2026-11-19, S1-2). Only a line linking no service at
-        // all (a legacy quote) keeps the estimate.
         if self.tracked_by_siblings || self.linked_quantity.is_some() {
             return Decimal::ZERO;
         }
@@ -291,11 +210,9 @@ impl LineDelivery {
     }
 }
 
-/// A delivered service no estimate line links, not billed yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ExtraService {
     pub fact: OrderServiceFact,
-    /// The estimate line of the same catalogue service, if any.
     pub quote_line_index: Option<usize>,
 }
 
@@ -305,10 +222,6 @@ pub(crate) struct DeliveryPlan {
     pub extras: Vec<ExtraService>,
 }
 
-/// `fact` is the same service as `linked`, the service of an estimate line:
-/// the same catalogue service, or for a service written without one (a
-/// manual line) the same wording and terms, which a split delivery copies to
-/// its further days (QA 2026-12-08 T4-10).
 fn same_service(linked: &OrderServiceFact, fact: &OrderServiceFact) -> bool {
     match (linked.agency_service_id, fact.agency_service_id) {
         (Some(catalog), Some(other)) => catalog == other,
@@ -325,17 +238,11 @@ fn same_service(linked: &OrderServiceFact, fact: &OrderServiceFact) -> bool {
     }
 }
 
-/// Reads the delivery of each estimate line and the services outside the
-/// estimate. `editing` is a draft being rebuilt: its own lines do not count
-/// as billing a service.
 pub(crate) fn delivery_plan(
     quote_lines: &[Value],
     facts: &[OrderServiceFact],
     editing: Option<Uuid>,
 ) -> DeliveryPlan {
-    // The service each estimate line bills: the one it names, or for a line
-    // written without that link the service of the same wording (the rule
-    // of `services_outside_quote`).
     let mut linked_ids = quote_lines
         .iter()
         .filter_map(|line| json_uuid(line.get("source_order_leistung_id")))
@@ -363,8 +270,6 @@ pub(crate) fn delivery_plan(
         };
         links.push(linked);
     }
-    // The estimate line a service outside the estimate belongs to: the same
-    // service as the line's own service.
     let sibling_line = |fact: &OrderServiceFact| {
         links
             .iter()
@@ -377,10 +282,6 @@ pub(crate) fn delivery_plan(
         .map(|(linked, quote_line)| {
             let linked = *linked;
             LineDelivery {
-                // Hours invoiced ahead are delivered as far as the approved
-                // reports say, not in full (owner 2026-11-29).
-                // A service the patient is not billed for (client 2026-12-01)
-                // delivered nothing billable.
                 linked_actual: linked.filter(|fact| fact.delivered()).map(|fact| {
                     if fact.patient_billable {
                         fact.reported_quantity.unwrap_or(fact.quantity)
@@ -418,7 +319,6 @@ pub(crate) fn delivery_plan(
     DeliveryPlan { lines, extras }
 }
 
-/// The extra service as the quote API offers it to the create dialog.
 pub(crate) fn extra_service_json(extra: &ExtraService) -> Value {
     let fact = &extra.fact;
     json!({
@@ -436,7 +336,6 @@ pub(crate) fn extra_service_json(extra: &ExtraService) -> Value {
     })
 }
 
-/// One service outside the estimate picked for a final invoice.
 #[derive(serde::Deserialize)]
 pub(super) struct OrderServiceSelection {
     pub(super) order_leistung_id: Uuid,
@@ -444,7 +343,6 @@ pub(super) struct OrderServiceSelection {
     pub(super) comment: Option<String>,
 }
 
-/// The invoice line of a service outside the estimate.
 pub(crate) fn extra_service_line(
     fact: &OrderServiceFact,
     quantity: Decimal,
@@ -487,18 +385,11 @@ pub(crate) fn extra_service_line(
     (line, amounts)
 }
 
-/// Invoice line source of the credit a final invoice gives for quantities
-/// earlier invoices billed and the order never delivered (QA3 C S1-1).
 pub(crate) const NOT_DELIVERED_CREDIT_SOURCE: &str = "final_not_delivered_credit";
 
-/// Wording of that credit line on the invoice (German document language).
 pub(crate) const NOT_DELIVERED_CREDIT_SUFFIX: &str =
     "nicht erbracht – Gutschrift der Zwischenrechnung";
 
-/// The negative line crediting `credit_quantity` of `billed_quantity` an
-/// earlier invoice billed of estimate line `line_index` (amounts `billed`):
-/// the whole billed amount when nothing of it was delivered, else the
-/// proportional net with its own VAT. `None` when nothing is to credit.
 pub(crate) fn not_delivered_credit_line(
     quote_line: &Value,
     line_index: usize,
@@ -537,9 +428,6 @@ pub(crate) fn not_delivered_credit_line(
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("Leistung");
-    // Store the net discounted unit price (>= 0, EN 16931 BR-27) without a
-    // dangling discount_percent so quantity * unit_price == line_net (BR-CO-10)
-    // holds on the negative credit line.
     let positive_net = (-amounts.net).round_cents();
     let candidate_unit = (positive_net / credit_quantity).round_cents();
     let (stored_quantity, unit_price) = if candidate_unit >= Decimal::ZERO
@@ -576,10 +464,6 @@ pub(crate) fn not_delivered_credit_line(
     Some((line, amounts))
 }
 
-/// The remark of a credit for hours paid ahead and not worked: the days and
-/// hours that were worked, so the position shows what the credit is measured
-/// against («Erbracht: 2 Std. am 27.11.2026, 3 Std. am 28.11.2026»). `None`
-/// without reported days. Cut to the length of a line remark.
 pub(crate) fn reported_days_remark(days: &[(chrono::NaiveDate, Decimal)]) -> Option<String> {
     if days.is_empty() {
         return None;
@@ -607,8 +491,6 @@ pub(crate) fn reported_days_remark(days: &[(chrono::NaiveDate, Decimal)]) -> Opt
     Some(remark)
 }
 
-/// The estimated outlays placeholder of an estimate («Voraussichtliche
-/// Auslagen», a pass-through line): a planned amount, never a cost itself.
 pub(crate) fn is_estimated_outlays_line(line: &Value) -> bool {
     money::json_line_pass_through(line)
         && line
@@ -617,21 +499,13 @@ pub(crate) fn is_estimated_outlays_line(line: &Value) -> bool {
             .is_some_and(|text| text.trim() == ESTIMATED_OUTLAYS_DESCRIPTION)
 }
 
-/// Description of the estimated outlays placeholder line.
 pub(crate) const ESTIMATED_OUTLAYS_DESCRIPTION: &str = "Voraussichtliche Auslagen";
 
-/// Error code: a picked service is not a delivered, unbilled service of the
-/// order outside the quote.
 pub(super) const ORDER_SERVICE_NOT_BILLABLE: &str = "final_order_service_not_billable";
-/// Error code: the service is recorded as not billed to the patient.
 pub(super) const ORDER_SERVICE_NOT_PATIENT_BILLABLE: &str = "order_service_not_patient_billable";
 
-/// Error code: an estimate line bills more than its own service delivered
-/// while the rest of the delivery is billed on a separate line.
 pub(super) const FINAL_LINE_COUNTS_SEPARATE_SERVICE: &str = "final_line_counts_separate_service";
 
-/// Adds the picked services outside the estimate to a final invoice. Returns
-/// the services the lines bill, for [`ensure_order_services_unbilled_tx`].
 pub(super) fn append_order_service_lines(
     snapshot: &mut super::InvoiceCreationSnapshot,
     ctx: &super::QuoteInvoiceContext,
@@ -642,8 +516,6 @@ pub(super) fn append_order_service_lines(
     if selections.is_empty() {
         return Ok(Vec::new());
     }
-    // A delivered service outside the estimate goes on an interim invoice too
-    // (QA3 C S3-13); the final then no longer offers it.
     if !matches!(invoice_type, "final" | "interim") || ctx.order_contract_terminated {
         return Err(super::err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -687,7 +559,6 @@ pub(super) fn append_order_service_lines(
         if quantity == Decimal::ZERO {
             continue;
         }
-        // «Erfasst, nicht berechnen» (client 2026-12-01): never billed.
         if ctx
             .order_service_facts
             .iter()
@@ -712,8 +583,6 @@ pub(super) fn append_order_service_lines(
                 json!({ "order_leistung_id": selection.order_leistung_id }),
             ));
         };
-        // Never more than was delivered (client 2026-12-01); less is billed
-        // by splitting the item in the basket first.
         if quantity > extra.fact.quantity.round_commercial(2) {
             return Err(super::coded_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -722,8 +591,6 @@ pub(super) fn append_order_service_lines(
                 json!({ "order_leistung_id": extra.fact.id }),
             ));
         }
-        // An interim bills a service outside the estimate whole: a part would
-        // leave the rest unbillable (the service counts as billed).
         if invoice_type == "interim" && quantity != extra.fact.quantity.round_commercial(2) {
             return Err(super::coded_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -732,17 +599,11 @@ pub(super) fn append_order_service_lines(
                 json!({ "order_leistung_id": extra.fact.id }),
             ));
         }
-        // Without a comment of its own the position takes the basket item's
-        // invoice note; an explicit empty comment removes it.
         let comment = match selection.comment.as_deref() {
             None => extra.fact.invoice_note.clone(),
             Some(comment) => super::line_comments::normalize_line_comment(Some(comment))
                 .map_err(|message| super::err(StatusCode::UNPROCESSABLE_ENTITY, message))?,
         };
-        // The hours of a separate line of the same service are billed on that
-        // line: its estimate line bills no more than its own service's
-        // delivery, or they are billed twice (QA 2026-11-19, D S2-3: 4 h +
-        // 2 h delivered, the estimate line set to 6 h billed 8 h).
         if let Some(index) = extra.quote_line_index {
             let own_delivered = plan.lines.get(index).map(|delivery| {
                 let quoted = quote_lines
@@ -783,8 +644,6 @@ pub(super) fn append_order_service_lines(
     Ok(billed)
 }
 
-/// The draft's lines of services outside the quote as selections, so a
-/// rebuild that sends no services keeps them.
 pub(super) fn current_order_service_lines(line_items: &Value) -> Vec<OrderServiceSelection> {
     line_items
         .as_array()
@@ -803,13 +662,10 @@ pub(super) fn current_order_service_lines(line_items: &Value) -> Vec<OrderServic
         .collect()
 }
 
-/// A line of a delivered service outside the quote.
 pub(crate) fn is_order_service_line(line: &Value) -> bool {
     line.get("source").and_then(Value::as_str) == Some(FINAL_ORDER_SERVICE_SOURCE)
 }
 
-/// With the services locked, refuses a service another active invoice bills
-/// meanwhile (`excluded` is the draft being rebuilt).
 pub(super) async fn ensure_order_services_unbilled_tx(
     conn: &mut sqlx::PgConnection,
     excluded: Option<Uuid>,
@@ -898,8 +754,6 @@ pub(super) async fn ensure_order_services_unbilled_tx(
     Ok(())
 }
 
-/// Billed by an active settlement invoice (SQL over `service`): a quote line
-/// allocation or a line naming the service.
 const SERVICE_BILLED_SQL: &str = r#"EXISTS (
     SELECT 1
     FROM invoices billing
@@ -919,22 +773,14 @@ const SERVICE_BILLED_SQL: &str = r#"EXISTS (
       )
 )"#;
 
-/// Reason stored on a planned estimate line the final invoice did not bill.
 const NOT_DELIVERED_REASON: &str = "Nicht erbracht – nicht in der Schlussrechnung";
 
-/// What the release of a final invoice settled: planned estimate lines it
-/// did not bill (cancelled) and delivered services it did not bill (waived).
 #[derive(Debug, Default)]
 pub(super) struct SettledLeftovers {
     pub cancelled: Vec<Uuid>,
     pub waived: Vec<Uuid>,
 }
 
-/// Owner decision 2026-11-17: the release of a final invoice (not a
-/// termination settlement) closes the order's leftovers. Planned services
-/// its quote names and no active invoice bills are cancelled as not
-/// delivered; delivered or approved services no active invoice bills are
-/// waived, so they are neither owed nor block closing the order.
 pub(super) async fn settle_leftovers_tx(
     conn: &mut sqlx::PgConnection,
     invoice_id: Uuid,
@@ -995,8 +841,6 @@ pub(super) async fn settle_leftovers_tx(
     Ok(SettledLeftovers { cancelled, waived })
 }
 
-/// The Storno of a released final invoice gives back what its release
-/// settled: cancelled estimate lines are planned again, waivers are lifted.
 pub(super) async fn reopen_leftovers_tx(
     conn: &mut sqlx::PgConnection,
     invoice_id: Uuid,
@@ -1079,7 +923,6 @@ mod tests {
 
     #[test]
     fn a_line_whose_service_is_still_planned_proposes_nothing() {
-        // QA 2026-11-19, S1-2: «Voraussichtliche Auslagen» never delivered.
         let plan = delivery_plan(&[line(1, "1")], &[fact(1, "planned", "1", Some(100))], None);
         assert!(!plan.lines[0].tracked());
         assert_eq!(plan.lines[0].final_total(dec("1")), Decimal::ZERO);
@@ -1094,7 +937,6 @@ mod tests {
 
     #[test]
     fn a_pass_through_service_bills_zero_vat() {
-        // QA 2026-11-19, S1-1: the service keeps its purchase rate (19 %).
         let facts = parse_facts(&json!([{
             "id": Uuid::from_u128(9).to_string(),
             "status": "delivered",
@@ -1113,7 +955,6 @@ mod tests {
 
     #[test]
     fn delivered_units_of_a_planned_block_are_proposed_under_its_line() {
-        // 3 visits planned, 2 completed appointments took a unit each.
         let plan = delivery_plan(
             &[line(1, "3")],
             &[
@@ -1135,8 +976,6 @@ mod tests {
 
     #[test]
     fn split_delivery_of_a_manual_line_is_proposed_under_its_line() {
-        // QA 2026-12-08 T4-10: a manual service (no catalogue service)
-        // delivered 2 h + 1 h; the split copies wording and terms to day 2.
         let mut first = fact(1, "delivered", "2", None);
         first.description = "T4 Begleitung  Rabatt".to_string();
         first.discount_percent = dec("10");
@@ -1144,7 +983,6 @@ mod tests {
         second.id = Uuid::from_u128(2);
         second.quantity = dec("1");
         second.description = "t4 begleitung rabatt".to_string();
-        // Other wording, or the same wording at another price: a new service.
         let mut other = second.clone();
         other.id = Uuid::from_u128(3);
         other.description = "Begleitung Flughafen".to_string();
@@ -1163,7 +1001,6 @@ mod tests {
         assert_eq!(index_of(2), Some(Some(0)));
         assert_eq!(index_of(3), Some(None));
         assert_eq!(index_of(4), Some(None));
-        // A catalogue service never pairs with a manual one of its wording.
         let mut catalogue = fact(5, "delivered", "1", Some(100));
         catalogue.description = "T4 Begleitung Rabatt".to_string();
         catalogue.discount_percent = dec("10");
@@ -1191,7 +1028,6 @@ mod tests {
         assert_eq!(plan.extras.len(), 1);
         assert_eq!(plan.extras[0].fact.id, Uuid::from_u128(2));
         assert_eq!(plan.extras[0].quote_line_index, None);
-        // The draft billing it is being rebuilt: offered again.
         let plan = delivery_plan(&[line(1, "3")], &[billed], Some(Uuid::from_u128(77)));
         assert_eq!(plan.extras.len(), 1);
     }

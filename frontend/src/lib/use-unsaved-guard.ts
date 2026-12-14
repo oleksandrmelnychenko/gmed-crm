@@ -15,21 +15,15 @@ export {
   useInAppNavigationBlocker,
 };
 
-/**
- * Guards an autosaved draft against a closed tab or in-app SPA navigation:
- * the browser or router asks before leaving while an entry waits for its
- * delay, is being written or was not accepted, and a page hidden by the phone
- * or another tab saves at once.
- * `track` wraps every save call; a result other than `false` counts as saved.
- */
 export function useUnsavedGuard<Draft>(draft: Draft, saveNow: (snapshot: Draft) => unknown, active = true) {
   const key = JSON.stringify(draft);
   const state = useRef({ settled: key, current: key, running: 0, draft, saveNow, active });
-  state.current.current = key;
-  state.current.draft = draft;
-  state.current.saveNow = saveNow;
-  // A form that can no longer be written (sent, closed) has nothing to keep.
-  state.current.active = active;
+  useEffect(() => {
+    state.current.current = key;
+    state.current.draft = draft;
+    state.current.saveNow = saveNow;
+    state.current.active = active;
+  }, [key, draft, saveNow, active]);
 
   const notifyNavigationBlocker = useNavigationBlockerNotifier();
 

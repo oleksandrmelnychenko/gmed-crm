@@ -1,8 +1,3 @@
-//! Consolidated integration test binary: `orders_appointments_suite`.
-//! Groups domain test modules into one executable to avoid linking 130
-//! separate binaries against `gmed_server` while preserving per-test
-//! process isolation under `cargo-nextest`.
-
 mod appointment_care_path_api;
 mod appointment_multi_day_api;
 mod appointments_portal_api;

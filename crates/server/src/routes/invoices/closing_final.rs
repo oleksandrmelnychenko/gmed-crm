@@ -1,14 +1,3 @@
-//! «Schlussrechnung» with nothing left to bill (QA2 D S2-2, 2026-11-19).
-//!
-//! Interim invoices may bill every estimate line before the order ends. The
-//! final invoice still closes the order's billing (services, waivers, the
-//! order's billing state) and names the interim invoices before it. With
-//! nothing left it carries one informational line at 0,00 € so it stays an
-//! EN 16931 invoice (BR-16: at least one line): VAT category and rate of the
-//! order's own services (S 19 % with 0 basis, or E for a 0 % service), or
-//! the pass-through mapping when the estimate holds pass-through costs only.
-//! Its payable amount is 0.
-
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -17,12 +6,8 @@ use uuid::Uuid;
 use super::final_delivery;
 use crate::money;
 
-/// Invoice line source of the informational closing line.
 pub(crate) const CLOSING_LINE_SOURCE: &str = "final_closing";
 
-/// The order may be closed by a final without lines: every estimate line is
-/// billed by released interim invoices, no service outside the estimate is
-/// waiting, and no final invoice is active. Returns the interim numbers.
 pub(super) async fn closing_interims(
     db: &sqlx::PgPool,
     ctx: &super::QuoteInvoiceContext,
@@ -101,9 +86,6 @@ pub(super) async fn closing_interims(
     Ok((fully_billed && !has_final && !interims.is_empty()).then_some(interims))
 }
 
-/// The informational line: «Schlussrechnung zu Auftrag … — bereits
-/// abgerechnet mit INV-…» at 0,00 € in the VAT treatment of the order's own
-/// services (highest rate), else of its pass-through costs.
 pub(crate) fn closing_line(
     quote_lines: &[Value],
     order_number: &str,

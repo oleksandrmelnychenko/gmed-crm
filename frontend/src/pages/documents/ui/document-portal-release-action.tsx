@@ -21,18 +21,6 @@ type ReleaseState = Pick<
   "patient_id" | "has_active_patient_portal_user" | "has_active_portal_release" | "status"
 >;
 
-/**
- * «Передать клиенту»: releases a patient's document to the patient portal with
- * the release of the documents screen (`POST /documents/:id/portal-release`;
- * the server checks the role, the document ACL and the patient's portal
- * account). A new version of a released document already follows its
- * predecessor (`release_new_version_like_predecessor`): then it only says that
- * the document is in the client's portal. Nothing happens without the click.
- * A released document is taken back from the portal with «Скрыть из кабинета»
- * after a confirmation (`POST /documents/:id/portal-release/revoke`, audited;
- * the patient is told that the document is no longer there; client list
- * 2026-12-10).
- */
 export function DocumentPortalReleaseAction({
   documentId,
   onReleased,
@@ -41,15 +29,12 @@ export function DocumentPortalReleaseAction({
 }: {
   documentId: string;
   onReleased?: () => void;
-  /** Preloaded release metadata (avoids per-row N+1 fetches in tables). */
   initialState?: ReleaseState | null;
-  /** Compact icon button mode for dense table row actions. */
   compact?: boolean;
 }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const [fetchedState, setFetchedState] = useState<ReleaseState | null>(null);
-  // true: released here, false: hidden here, null: as the server said.
   const [releasedLocally, setReleasedLocally] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmHide, setConfirmHide] = useState(false);
@@ -62,7 +47,6 @@ export function DocumentPortalReleaseAction({
     let cancelled = false;
     apiFetch<DocumentItem>(`/documents/${documentId}`, { forceFresh: true })
       .then((document) => { if (!cancelled) setFetchedState(document); })
-      // Without the document's state the button stays away; the documents screen still releases it.
       .catch(() => { if (!cancelled) setFetchedState(null); });
     return () => { cancelled = true; };
   }, [documentId, initialState]);
@@ -75,7 +59,6 @@ export function DocumentPortalReleaseAction({
       }
     : null;
 
-  // A draft is never released (server 422): no release button for it.
   if (!state || !state.patient_id || state.status === "archived" || state.status === "draft") return null;
   if (state.has_active_portal_release) {
     const hideLabel = tx("Скрыть из кабинета", "Aus dem Kundenportal entfernen");

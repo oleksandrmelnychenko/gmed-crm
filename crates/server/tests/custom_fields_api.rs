@@ -106,7 +106,6 @@ async fn seed_patient_assignment(pool: &PgPool, patient_id: Uuid, user_id: Uuid,
     .unwrap();
 }
 
-/// Creates a field as the CEO and returns its id.
 async fn create_field(
     app: &axum::Router,
     ceo: &str,
@@ -132,7 +131,6 @@ async fn create_field(
     body["id"].as_str().unwrap().parse().unwrap()
 }
 
-/// The values the caller gets: field id → value, and `medical_fields_hidden`.
 async fn read_values(
     app: &axum::Router,
     bearer: &str,
@@ -178,10 +176,6 @@ async fn write_value(
     .await
 }
 
-/// Security review 2026-11-13 (final-D S3-1): the values of a medical custom
-/// field reach only the roles that read medical data of the lead or patient,
-/// and only roles with medical edit rights write them. Ordinary fields keep
-/// the rights of the card.
 #[tokio::test]
 async fn medical_custom_fields_follow_the_medical_access() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -200,7 +194,6 @@ async fn medical_custom_fields_follow_the_medical_access() {
     let patient_medical = create_field(app, &ceo, "patient", &format!("d{key_tag}_pm"), true).await;
     let patient_plain = create_field(app, &ceo, "patient", &format!("d{key_tag}_pp"), false).await;
 
-    // The CEO writes both kinds.
     for (entity, field, value) in [
         (lead_id, lead_medical, "synthetic diagnosis"),
         (lead_id, lead_plain, "synthetic clinic"),
@@ -212,7 +205,6 @@ async fn medical_custom_fields_follow_the_medical_access() {
     }
 
     let admin_id = ctx.admin_id;
-    // Assigned to the patient, so the patient card itself is open to them.
     let user = |role: &'static str| {
         let tag = tag.clone();
         async move {
@@ -227,7 +219,6 @@ async fn medical_custom_fields_follow_the_medical_access() {
     let (_, billing) = user("billing").await;
     let (_, interpreter) = user("interpreter").await;
 
-    // Lead: CEO and PM see the medical field, Sales and Concierge do not.
     for bearer in [&ceo, &pm] {
         let (fields, hidden) = read_values(app, bearer, lead_id).await;
         assert_eq!(hidden, json!(false));
@@ -244,7 +235,6 @@ async fn medical_custom_fields_follow_the_medical_access() {
         assert!(fields.contains(&(lead_plain, json!("synthetic clinic"))));
     }
 
-    // Patient: CEO and PM see it, Billing, Concierge and the interpreter not.
     for bearer in [&ceo, &pm] {
         let (fields, hidden) = read_values(app, bearer, patient_id).await;
         assert_eq!(hidden, json!(false));
@@ -260,13 +250,11 @@ async fn medical_custom_fields_follow_the_medical_access() {
         assert!(fields.contains(&(patient_plain, json!("synthetic hotel"))));
     }
 
-    // Writes: Sales keeps the ordinary lead field, never the medical one.
     let (status, body) = write_value(app, &sales, lead_id, lead_plain, "sales clinic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = write_value(app, &sales, lead_id, lead_medical, "sales text").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "custom_field_medical_forbidden");
-    // PM writes the medical fields of lead and patient.
     let (status, body) = write_value(app, &pm, lead_id, lead_medical, "pm diagnosis").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = write_value(app, &pm, patient_id, patient_medical, "pm finding").await;
@@ -281,8 +269,6 @@ async fn medical_custom_fields_follow_the_medical_access() {
     .unwrap();
     assert_eq!(stored.as_deref(), Some("pm diagnosis"));
 
-    // The definition list reports the flag; IT admin may not make a medical
-    // field ordinary again, the CEO may.
     let (status, list) = json_request(
         app,
         "GET",

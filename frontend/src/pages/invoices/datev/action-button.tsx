@@ -7,7 +7,6 @@ import { useDatevText } from "./text";
 
 const green = "border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800 focus-visible:border-emerald-600 focus-visible:ring-emerald-600/30 dark:border-emerald-600 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 h-auto min-h-8 whitespace-normal py-1.5";
 
-/** Every enabled DATEV operation is named, described and confirmed before execution. */
 export function DatevActionButton({ title, description, context, contextKey = "", onConfirm, disabled, children, className = "", type = "button", ...props }: Omit<ComponentProps<typeof Button>, "onClick" | "title"> & {
   title: string; description: string; context?: ReactNode; contextKey?: string;
   onConfirm: () => void | Promise<void>;
@@ -34,7 +33,6 @@ export function DatevActionButton({ title, description, context, contextKey = ""
           <Button type="button" className={green} disabled={disabled || working} onClick={() => {
             if (disabled || lock.current || pending !== contextKey) return;
             lock.current = true; setWorking(true); setPending(null);
-            // Consume the confirmation synchronously; double clicks cannot repeat an operation.
             void Promise.resolve().then(onConfirm).catch(() => setFailure(true)).finally(() => { lock.current = false; setWorking(false); });
           }}>{de ? "DATEV · Bestätigen" : "DATEV · Подтвердить"}</Button>
         </DialogFooter>

@@ -24,7 +24,6 @@ export type PatientSummary = {
   account_balance?: string | null;
   account_balance_currency?: string | null;
   account_balance_side?: "debit" | "credit" | "settled" | "reconciliation_required";
-  /** The card header's statement summary behind the balance (QA verify2 B-3). */
   account_balance_summary?: {
     closing_balance: string | null;
     provisional_balance?: string | null;
@@ -35,14 +34,8 @@ export type PatientSummary = {
   is_active: boolean;
   lifecycle_status?: "prospective" | "active" | "inactive" | "deleted";
   created_at: string;
-  /**
-   * The patient's portal login (`null` without one). Only sent to the CEO,
-   * the CEO assistant and patient managers — `undefined` for everyone else.
-   */
   portal_account?: PatientPortalAccountSummary | null;
-  /** The current subscription — the account type; same audience. */
   subscription?: PatientSubscriptionSummary | null;
-  /** Open requests the patient sent from the portal, oldest first; same audience. */
   open_portal_requests?: OpenPortalRequest[];
 };
 
@@ -54,11 +47,9 @@ export type PatientPortalAccountSummary = {
   last_login_at: string | null;
   login_emailed_at: string | null;
   login_email_delivery?: LoginEmailDeliveryStatus | null;
-  /** Open «Passwort vergessen?» request of the login (sign-in page). */
   access_requested_at?: string | null;
 };
 
-/** The three tariffs an order can carry (owner decision 2026-10-05). */
 export type SubscriptionKind = "gmed_one" | "gmed_reserve" | "treatment" | "other";
 
 export type PatientSubscriptionSummary = {
@@ -71,7 +62,6 @@ export type PatientSubscriptionSummary = {
 };
 
 export type PatientDetail = PatientSummary & {
-  /** Citizenships as ISO 3166-1 alpha-2 codes; `nationality` keeps the first. */
   citizenships?: string[];
   updated_at?: string;
   phone_secondary?: string | null;
@@ -89,10 +79,8 @@ export type PatientDetail = PatientSummary & {
   source_lead_id?: string | null;
   lead_snapshot?: Record<string, unknown> | null;
   passport_number?: string | null;
-  /** The identity document staff read from the scan (converted lead): passport, id_card, residence_permit. */
   id_document_type?: string | null;
   id_issuing_authority?: string | null;
-  /** ISO alpha-2 code (an older value may still be a country name). */
   id_issuing_country?: string | null;
   id_issued_on?: string | null;
   passport_expiry?: string | null;
@@ -101,23 +89,12 @@ export type PatientDetail = PatientSummary & {
   passport_expiring?: boolean;
   passport_days_until_expiry?: number | null;
   legal_status?: unknown;
-  /**
-   * The signed documents behind DSGVO consent and the confidentiality
-   * release, keyed by compliance kind (`normalizePatientLegalStatusEvidence`);
-   * sent with `legal_status` only.
-   */
   legal_status_evidence?: unknown;
   clinical_warnings?: string | null;
   notes?: string | null;
-  /**
-   * Field groups the caller's role does not receive (`patient_detail_hidden_fields`
-   * on the server): "insurance", "address", "passport", "emergency_contact",
-   * "legal_status", ... The card shows them as hidden, never as "not set".
-   */
   hidden_fields?: string[];
 };
 
-/** Whether the server left `group` out of the patient detail for the caller's role. */
 export function patientFieldHidden(
   detail: Pick<PatientDetail, "hidden_fields"> | null | undefined,
   group: string,
@@ -131,7 +108,6 @@ export type PatientAssignment = {
   user_email?: string;
   user_role: string;
   user_active: boolean;
-  /** "manual" (assigned by a manager) or "interpreter_booking" (ends with the booking). */
   source?: "manual" | "interpreter_booking" | "lead_guardian";
   assigned_by_name: string | null;
   assigned_at: string;
@@ -196,10 +172,6 @@ export type PatientTrustedContactFormState = {
   email: string;
   relation: string;
   notes: string;
-  /**
-   * The person's date of birth (YYYY-MM-DD) and ISO citizenships (client decision 2026-11-02:
-   * several may be entered). Asked only for a contact not linked to a patient record.
-   */
   birthDate?: string;
   citizenships?: string[];
 };
@@ -219,10 +191,6 @@ export type PatientFormState = {
   birthDate: string;
   gender: string;
   nationality: string;
-  /**
-   * ISO codes; several citizenships (client decision 2026-11-02). Saved as `citizenships` with
-   * `nationality` = the first one, like the profile editor.
-   */
   citizenships: string[];
   residenceCountry: string;
   languages: string;
@@ -260,14 +228,8 @@ export const DEFAULT_PATIENT_FILTERS: PatientFilters = {
   insuranceProvider: "",
 };
 
-/**
- * The list's insurance type filter: always all types, in this order. Taken from
- * the shown rows it vanished, and the toolbar jumped, whenever none of them had
- * a type (QA T6-15).
- */
 export const PATIENT_INSURANCE_TYPE_OPTIONS: readonly string[] = ["private", "public", "self_pay", "foreign"];
 
-/** Keep only patients whose insurance type matches the selection. */
 export function filterPatientsByInsuranceType<
   T extends Pick<PatientSummary, "insurance_type">,
 >(patients: readonly T[], insuranceType: string): T[] {
@@ -278,10 +240,6 @@ export function filterPatientsByInsuranceType<
   );
 }
 
-/**
- * Roles that take part in the patient assignment hierarchy (see
- * `canAssignTarget`); assignment stays role-based on top of `patients.view`.
- */
 const ASSIGNMENT_PARTICIPANT_ROLES = new Set([
   "ceo",
   "patient_manager",
@@ -311,7 +269,6 @@ export function blankPatientForm(): PatientFormState {
     firstName: "",
     lastName: "",
     birthDate: "",
-    // No default: the sex is chosen explicitly (a silent "male" got saved).
     gender: "",
     nationality: "",
     citizenships: [],
@@ -376,11 +333,6 @@ export function makePatientTrustedContactForm(
   };
 }
 
-/**
- * The identity fields of a trusted contact for the relation payload: a separate contact's date of
- * birth and citizenships; a contact linked to a patient record leaves them out, so the server keeps
- * what the relation stores.
- */
 export function patientTrustedContactIdentityPayload(
   contact: PatientTrustedContactFormState,
 ): { birth_date?: string; citizenships?: string[] } {
@@ -562,12 +514,6 @@ export function patientContactFormsToPayload(contacts: PatientContactFormState[]
   };
 }
 
-/**
- * The languages of the language picker as the server stores them, the same
- * for "New patient" and the profile editor (QA 2026-10-12 B2-13): ISO codes
- * in lower case, each once. A value an older record keeps as a name
- * ("Русский") is sent back unchanged, so the server keeps it.
- */
 export function parseLanguages(value: string) {
   const seen = new Set<string>();
   return value.split(",").flatMap((item) => {
@@ -631,7 +577,6 @@ export function computeAge(birthDate: string | null | undefined, now: Date = new
   let age = today.year - dob.year;
   const m = today.month - dob.month;
   if (m < 0 || (m === 0 && today.day < dob.day)) age -= 1;
-  // A birth date in the future has no age: it made a "minor" nobody can be (QA 2026-11-11 V-15).
   return age < 0 ? null : age;
 }
 
@@ -643,10 +588,6 @@ export function patientDisplayName(patient: Pick<PatientSummary, "first_name" | 
   return parts.join(" ").trim();
 }
 
-/**
- * The list's order by patient: first and last name as shown, without the
- * title, so «Dr.» or an old «Frau» does not group the rows (QA T6-10).
- */
 export function patientSortName(patient: Pick<PatientSummary, "first_name" | "last_name">): string {
   return [patient.first_name, patient.last_name]
     .map((part) => part?.trim() ?? "")
@@ -655,7 +596,6 @@ export function patientSortName(patient: Pick<PatientSummary, "first_name" | "la
     .toLocaleLowerCase();
 }
 
-/** The avatar's letters: first and last name, never the title (QA T6-10). */
 export function patientInitials(
   patient: Pick<PatientSummary, "first_name" | "last_name"> & { patient_id?: string | null },
 ): string {
@@ -665,15 +605,9 @@ export function patientInitials(
   return letters.toLocaleUpperCase();
 }
 
-/**
- * The titles printed before the name (the patient's `title`; the gendered
- * «Herr»/«Frau» comes from the gender, documents.rs). A list instead of free
- * text (QA T6-10); a title stored before stays offered as its own option.
- */
 export const PATIENT_TITLE_OPTIONS = ["Dr.", "Prof.", "Prof. Dr."] as const;
 
 export function patientTitleOptions(current: string | null | undefined): string[] {
-  // The stored text as it is, so the select's value finds its option.
   const value = current ?? "";
   const options: string[] = [...PATIENT_TITLE_OPTIONS];
   return value.trim() && !options.includes(value) ? [...options, value] : options;
@@ -682,11 +616,6 @@ export function patientTitleOptions(current: string | null | undefined): string[
 export function buildPatientsPath(filters: PatientFilters) {
   const params = new URLSearchParams();
   if (filters.search.trim()) params.set("search", filters.search.trim());
-  // Server defaults active_only=true, so we always pass it explicitly:
-  //   "true"        → only active rows from the server
-  //   "false"       → only inactive (server returns all, client filters)
-  //   ""            → "All" filter, also returns all from the server
-  //   "prospective" → prospect patients only (server-side lifecycle filter)
   if (filters.activeOnly === "prospective") {
     params.set("active_only", "false");
     params.set("lifecycle", "prospective");
@@ -721,7 +650,6 @@ const SUBSCRIPTION_KIND_LABELS: Record<SubscriptionKind, { ru: string; de: strin
   other: { ru: "Пакет", de: "Paket" },
 };
 
-/** "GMED Reserve", "GMED One", … for the account type of a subscription. */
 export function subscriptionKindLabel(subscription: { kind: SubscriptionKind }, lang: string): string {
   const label = SUBSCRIPTION_KIND_LABELS[subscription.kind] ?? SUBSCRIPTION_KIND_LABELS.other;
   return lang === "de" ? label.de : label.ru;

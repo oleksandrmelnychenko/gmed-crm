@@ -29,7 +29,9 @@ export function DocumentReviewStatus({
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const onProtectedRef = useRef(onProtected);
-  onProtectedRef.current = onProtected;
+  useEffect(() => {
+    onProtectedRef.current = onProtected;
+  }, [onProtected]);
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -43,7 +45,6 @@ export function DocumentReviewStatus({
       } catch { if (!cancelled) setError(true); }
     }
     void load();
-    // This row stays mounted while a signature workspace sends its package.
     const timer = setInterval(() => void load(), 10_000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [documentId, revision]);

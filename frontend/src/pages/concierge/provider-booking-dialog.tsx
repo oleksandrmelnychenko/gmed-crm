@@ -30,7 +30,6 @@ import {
   type ConciergeProvider,
 } from "./model";
 
-/** The fields of a concierge service the partner booking reads. */
 export type BookableConciergeService = {
   id: string;
   title: string;
@@ -40,7 +39,6 @@ export type BookableConciergeService = {
   provider_id: string | null;
   provider_name: string | null;
   booking_reference: string | null;
-  /** The supplier name the patient sees; the booking keeps it when set. */
   vendor_name?: string | null;
   vendor_contact: string | null;
   service_address?: string | null;
@@ -67,14 +65,8 @@ export type BookConciergeProviderResponse<TService = BookableConciergeService> =
   interaction_id: string;
 };
 
-/** Billing states after which a service is closed for new bookings. */
 const CLOSED_BILLING_STATUSES = new Set(["billed", "settled", "waived", "reversed"]);
 
-/**
- * Whether this person may book the partner for the service now: the server
- * lets the CEO and the concierge book a planned service ("Забронировано") and
- * confirm a requested booking ("Подтверждено") until the service is billed.
- */
 export function canBookConciergeService(
   service: Pick<BookableConciergeService, "status" | "billing_status">,
   role: string | null | undefined,
@@ -208,10 +200,8 @@ const SERVER_ERROR_KEYS: Record<string, keyof (typeof copy)["ru"]["errors"]> = {
   "Concierge service not found": "notFound",
 };
 
-/** The booking refusal in the UI language; the server answers in English. */
 export function conciergeBookingErrorMessage(error: unknown, lang: Lang): string {
   const errors = copy[lang].errors;
-  // A coded refusal arrives translated; its English text stays in the body (QA T7-01).
   const serverMessage = error instanceof ApiRequestError ? error.body?.message : undefined;
   const message = typeof serverMessage === "string" ? serverMessage : error instanceof Error ? error.message : "";
   const key = SERVER_ERROR_KEYS[message];
@@ -225,12 +215,6 @@ export function conciergeBookingErrorMessage(error: unknown, lang: Lang): string
   return errors.failed;
 }
 
-/**
- * What keeps «Сохранить бронь» disabled, named in the UI language
- * (QA 2026-11-12 system-D F3): the partner, the start and — without a partner
- * address — the service address. The details of a confirmed booking have
- * their own hint. Empty when nothing required is missing.
- */
 export function conciergeBookingMissingHint(
   fields: { providerId: string; startsAt: string; address: string },
   lang: Lang,
@@ -244,7 +228,6 @@ export function conciergeBookingMissingHint(
   return missing.length ? `${labels.missingPrefix} ${missing.join(", ")}` : "";
 }
 
-/** Label of the action: book a planned service, confirm a requested booking. */
 export function conciergeBookingActionLabel(status: string, lang: Lang): string {
   return status === "booked" ? copy[lang].confirm : copy[lang].book;
 }
@@ -272,12 +255,6 @@ function optional(value: string) {
   return normalized || null;
 }
 
-/**
- * Books the partner of a concierge service, or confirms a requested booking.
- * Opened from the service detail (/services), the appointment "Сервисы" tab
- * and a service task in the task manager. Pass the service when the caller
- * has it; with only `serviceId` the dialog loads it.
- */
 export function ConciergeProviderBookingDialog<TService extends BookableConciergeService>({
   service: serviceProp,
   serviceId,
@@ -351,7 +328,6 @@ export function ConciergeProviderBookingDialog<TService extends BookableConcierg
     };
   }, [open]);
 
-  // A fresh form (and request id) each time the dialog opens for a service.
   useEffect(() => {
     if (!open || !service) return;
     setRequestId(crypto.randomUUID());
@@ -603,10 +579,6 @@ const keepBookingCopy = {
   },
 } as const;
 
-/**
- * After its appointment was cancelled, a service booked with a partner waits
- * for a decision: keep the booking (this action) or cancel the service.
- */
 export function ConciergeKeepBookingAction<TService extends BookableConciergeService>({
   service,
   lang,
@@ -648,11 +620,6 @@ export function ConciergeKeepBookingAction<TService extends BookableConciergeSer
   );
 }
 
-/**
- * The booking action of a service task in the task manager: loads the task's
- * service (only for the roles that may book) and offers the booking while the
- * service is planned or booked.
- */
 export function ConciergeServiceBookingActionById({
   serviceId,
   lang,
@@ -695,10 +662,6 @@ export function ConciergeServiceBookingActionById({
   );
 }
 
-/**
- * The booking action of a concierge service: shown to the CEO and the
- * concierge while the service is planned (book) or booked (confirm).
- */
 export function ConciergeProviderBookingAction<TService extends BookableConciergeService>({
   service,
   lang,

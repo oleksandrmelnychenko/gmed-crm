@@ -63,11 +63,8 @@ type Props = {
   invoiceId: string;
   currency: string;
   lang: string;
-  /** «К оплате» of the stored draft: what an empty received amount means at the release. */
   receivedDefaultGross?: number | null;
-  /** The invoice's order: its contract budget after this invoice is shown. */
   orderId?: string | null;
-  /** The recipient is changed in its own dialog (`/invoices/{id}/payer`). */
   canEditRecipient: boolean;
   onEditRecipient: () => void;
   onSaved: () => void;
@@ -207,7 +204,6 @@ const COPY: Record<"ru" | "de", Copy> = {
   },
 };
 
-/** The editor of a draft invoice: header, quote lines or advance split. */
 export function DraftInvoiceEditorDialog({
   open,
   onOpenChange,
@@ -221,7 +217,6 @@ export function DraftInvoiceEditorDialog({
   onSaved,
 }: Props) {
   const copy = COPY[lang === "de" ? "de" : "ru"];
-  // Catalogue lines in the UI language; the invoice prints the German name (QA3).
   const uiTranslations = translationsFor((lang === "de" ? "de" : "ru") as Lang);
   const lineName = (description: string | null | undefined) => agencyServiceNameLabel(undefined, description, uiTranslations);
   const [payload, setPayload] = useState<DraftEditorPayload | null>(null);
@@ -229,12 +224,10 @@ export function DraftInvoiceEditorDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Set before the first await: two clicks in one tick sent two saves (QA 2026-12-08 T5-38).
   const busyRef = useRef(false);
   const [receivedDateRefused, setReceivedDateRefused] = useState(false);
   const [taxProfiles, setTaxProfiles] = useState<TaxProfileOption[]>([]);
   const { user } = useAuth();
-  // Money received before the invoice is noted by Billing/CEO only.
   const canRecordPayment = hasCapability(user, "invoices.finance");
 
   useEffect(() => {
@@ -272,7 +265,6 @@ export function DraftInvoiceEditorDialog({
   const linesProblem = payload && form ? draftLinesProblem(payload, form) : null;
   const freeFormProblem = payload && form ? draftFreeFormProblem(payload, form.freeFormLines) : null;
   const splitProblem = payload && form ? advanceSplitProblem(payload, form.split) : null;
-  // An empty amount is what is left to pay at the release (set by the server).
   const receivedProblem = form ? receivedPaymentProblem(form.receivedPayment, 1, today) : null;
   const receivedExcess = form ? receivedPaymentExcess(form.receivedPayment, receivedDefaultGross) : 0;
   const periodProblem = form ? servicePeriodProblem(form.servicePeriod) : null;
@@ -287,15 +279,10 @@ export function DraftInvoiceEditorDialog({
   const preview = payload && form && payload.advance ? advanceSplitPreview(payload, form.split) : null;
   const linesTotal = payload && form ? draftLinesTotal(payload, form) : null;
   const freeFormTotal = payload?.lines_mode === "free_form" && form ? draftFreeFormRunningTotals(form.freeFormLines) : null;
-  // A final draft bills the delivered quantities: estimate against actual (owner 2026-11-17).
   const finalDraft = Boolean(payload && isFinalDraft(payload));
   const finalSummary = payload && form && finalDraft ? draftFinalSummary(payload, form) : null;
-  // Own services the budget counts, the kept services outside the estimate
-  // included (verify2-A S3-9).
   const ownLinesTotal = payload && form ? draftOwnServicesTotal(payload, form) : null;
   const keptServices = payload && finalDraft ? draftKeptServices(payload) : [];
-  // A kept delivery day of an estimate line sits under it; only a service
-  // outside the estimate is listed at the end (owner 2026-12-09, QA T4-10).
   const quoteLineIndexes = new Set(payload?.quote_lines.map((line) => line.line_index) ?? []);
   const isDayOfLine = (service: (typeof keptServices)[number]) =>
     service.quote_line_index != null && quoteLineIndexes.has(service.quote_line_index);
@@ -393,7 +380,6 @@ export function DraftInvoiceEditorDialog({
                     onChange={(value) => setForm({ ...form, dueDate: value })}
                   />
                 </label>
-                {/* Shown only to those who may change the recipient (QA 2026-12-08 T4-07). */}
                 {canEditRecipient ? (
                   <div className="space-y-1.5 text-sm">
                     <span aria-hidden="true" className="hidden select-none font-medium sm:block">
@@ -593,7 +579,6 @@ export function DraftInvoiceEditorDialog({
                             value={line.unit}
                             onChange={(event) => setFreeFormLine(index, { unit: event.target.value })}
                           />
-                          {/* 0,00 is a valid price; a negative one is named once, by the form (QA 2026-12-08 T5-21). */}
                           <MoneyInput
                             allowZero
                             hideMessage

@@ -1,22 +1,11 @@
 import { apiFetch } from "@/lib/api";
 
-/**
- * The payer's signature package (contract phase 3b): one package of four
- * documents that a third-party payer (or a paying parent with a cabinet
- * login) signs with a qualified electronic signature (QES) through Skribble.
- * The server assembles it in two steps: `prepare` generates the four
- * documents, `send` creates the signature request from exactly that set.
- */
-
-/** The four documents, in the fixed order of the bundle (contract D1). */
 export const PAYER_PACKAGE_SLOTS = ["self_disclosure", "cost_coverage", "patient_statement", "cost_estimate"] as const;
 
 export type PayerPackageSlot = (typeof PAYER_PACKAGE_SLOTS)[number];
 
-/** The templates behind the slots: never listed among the wizard's other documents. */
 export const PAYER_PACKAGE_TEMPLATE_IDS = ["payer_self_disclosure", "patient_payer_statement", "payer_cost_estimate"] as const;
 
-/** The state of a package, read from its signature request (`prepared` before sending). */
 export const PAYER_PACKAGE_STATUSES = [
   "prepared",
   "sending",
@@ -31,11 +20,9 @@ export const PAYER_PACKAGE_STATUSES = [
 
 export type PayerPackageStatus = (typeof PAYER_PACKAGE_STATUSES)[number];
 
-/** Why the package cannot be prepared or sent now (first that applies, contract 4.1 and 11.4). */
 export const PAYER_PACKAGE_BLOCKED_REASONS = [
   "lead_converted",
   "lead_deleted",
-  // A minor's parent pays as the contracting party: no package (2026-10-19).
   "payer_is_representative",
   "no_third_party",
   "payer_not_submitted",
@@ -47,7 +34,6 @@ export const PAYER_PACKAGE_BLOCKED_REASONS = [
   "payer_documents_pending",
 ] as const;
 
-/** Why a prepared package no longer matches what it was built from (contract D8). */
 export const PAYER_PACKAGE_OUTDATED_REASONS = [
   "payer_answers_changed",
   "payer_changed",
@@ -58,19 +44,16 @@ export const PAYER_PACKAGE_OUTDATED_REASONS = [
   "document_replaced",
 ] as const;
 
-/** Languages of Skribble's invitation. */
 export const PAYER_PACKAGE_LANGUAGES = ["de", "en", "fr", "it"] as const;
 
 export type PayerPackageLanguage = (typeof PAYER_PACKAGE_LANGUAGES)[number];
 
-/** `link` for a third party, `cabinet` for a paying parent with a cabinet login. */
 export type PayerPackageMode = "link" | "cabinet";
 
 export type PayerPackageSigner = {
   first_name: string | null;
   last_name: string | null;
   email: string | null;
-  /** The organisation a legal representative signs for. */
   acting_for: string | null;
 };
 
@@ -82,7 +65,6 @@ export type PayerPackageDocument = {
   signed_at: string | null;
 };
 
-/** A read-only attachment of the sent request. */
 export type PayerPackageAttachment = {
   document_id: string;
   title: string | null;
@@ -98,7 +80,6 @@ export type PayerPackage = {
   sent_by_name: string | null;
   language: string | null;
   request_id: string | null;
-  /** Skribble's demo mode: archived as evidence only, without legal effect. */
   test_mode: boolean;
   signed_at: string | null;
   documents: PayerPackageDocument[];
@@ -111,21 +92,16 @@ export type PayerPackageIdentification = {
   own_account_payment_confirmed_at: string | null;
 };
 
-/** `GET /leads/{id}/payer-signature-package` (contract 4.1). */
 export type LeadPayerPackageState = {
-  /** Null when the lead has no payer who signs such a package. */
   mode: PayerPackageMode | null;
   blocked_reason: string | null;
-  /** The declaration's own reasons behind `payer_declaration_incomplete`. */
   missing: string[];
   can_prepare: boolean;
   can_send: boolean;
-  /** The risk assessment holds the send: "review" until a decision, "rejected" for good. */
   risk_hold?: "review" | "rejected" | null;
   signature_enabled: boolean;
   languages: string[];
   suggested_language: string | null;
-  /** The language the payer chose (`de`, `en`, `uk`, `ru`); null when unknown or on an older server. */
   payer_language: string | null;
   signer: PayerPackageSigner | null;
   order: { id: string; number: string | null } | null;
@@ -134,10 +110,6 @@ export type LeadPayerPackageState = {
   payer_identification: PayerPackageIdentification | null;
 };
 
-/**
- * The package as `GET /leads/{id}/payer-declaration` names it in its status
- * (contract 4.4); null while none is prepared.
- */
 export type PayerPackageSummary = {
   status: PayerPackageStatus;
   outdated: boolean;
@@ -145,22 +117,17 @@ export type PayerPackageSummary = {
   signed_at: string | null;
 };
 
-/** The body of "send": the invitation's language; no message, the default expiry. */
 export type PayerPackageSendInput = { package_id: string; language: string | null };
 
-// Four PDFs are rendered (prepare), or merged, malware-scanned and handed to
-// Skribble (send): both take longer than an ordinary request.
 const PREPARE_TIMEOUT_MS = 120_000;
 const SEND_TIMEOUT_MS = 90_000;
 
 const base = (leadId: string) => `/leads/${encodeURIComponent(leadId)}/payer-signature-package`;
 
-/** The package state; null when the answer is not one (an older backend behind a catch-all). */
 export async function fetchLeadPayerPackage(leadId: string): Promise<LeadPayerPackageState | null> {
   return normalizeLeadPayerPackageState(await apiFetch<unknown>(base(leadId), { forceFresh: true }));
 }
 
-/** Generates fresh versions of the four documents; answers with the state. */
 export async function prepareLeadPayerPackage(leadId: string): Promise<LeadPayerPackageState | null> {
   return normalizeLeadPayerPackageState(
     await apiFetch<unknown>(`${base(leadId)}/prepare`, {
@@ -171,7 +138,6 @@ export async function prepareLeadPayerPackage(leadId: string): Promise<LeadPayer
   );
 }
 
-/** Sends exactly the prepared package to the payer for signature; answers with the state. */
 export async function sendLeadPayerPackage(
   leadId: string,
   input: PayerPackageSendInput,
@@ -197,11 +163,6 @@ function oneOf<Value extends string>(values: readonly Value[], value: unknown): 
   return values.find((item) => item === value) ?? null;
 }
 
-/**
- * The status of a request as the package names it: `completed` reads as
- * signed, the uncertain submissions as sending (also for a server that
- * passes the request's own status through).
- */
 export function payerPackageStatusOf(value: unknown): PayerPackageStatus | null {
   if (value === "completed") return "signed";
   if (value === "submitting" || value === "submission_unknown") return "sending";
@@ -250,7 +211,6 @@ function normalizePackage(value: unknown): PayerPackage | null {
     request_id: textOrNull(raw.request_id),
     test_mode: raw.test_mode === true,
     signed_at: textOrNull(raw.signed_at),
-    // In the bundle's order, whatever order the server listed them in.
     documents: [...documents].sort((a, b) => PAYER_PACKAGE_SLOTS.indexOf(a.slot) - PAYER_PACKAGE_SLOTS.indexOf(b.slot)),
     attachments: Array.isArray(raw.attachments) ? present(raw.attachments.map(normalizeAttachment)) : [],
   };
@@ -277,10 +237,6 @@ function normalizeIdentification(value: unknown): PayerPackageIdentification | n
   };
 }
 
-/**
- * The state with every key present; null for anything that is not one (an
- * older backend, or a proxy reply), so the panel stays away.
- */
 export function normalizeLeadPayerPackageState(value: unknown): LeadPayerPackageState | null {
   const raw = asRecord(value);
   if (!raw || typeof raw.can_prepare !== "boolean") return null;
@@ -306,7 +262,6 @@ export function normalizeLeadPayerPackageState(value: unknown): LeadPayerPackage
   };
 }
 
-/** The package of the payer declaration's status (contract 4.4); null for none or anything else. */
 export function normalizePayerPackageSummary(value: unknown): PayerPackageSummary | null {
   const raw = asRecord(value);
   const status = payerPackageStatusOf(raw?.status);

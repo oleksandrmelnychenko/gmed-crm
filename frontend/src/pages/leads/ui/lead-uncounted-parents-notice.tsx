@@ -5,12 +5,6 @@ import { normalizeLeadRiskAssessment, type UncountedParentNotice } from "../mode
 import type { Tx } from "../model/lead-payer";
 import { UncountedParentRow } from "./lead-risk-assessment-panel";
 
-/**
- * The parents of a minor who neither pay nor receive the invoices and whose
- * country is on a risk list, in the lead's card (owner 2026-11-10): Sales
- * works the lead without the wizard, so the confirmation «Принято к
- * сведению» stands here too. Nothing shows while there is no such parent.
- */
 export function LeadUncountedParentsNotice({
   leadId,
   tx,
@@ -20,7 +14,6 @@ export function LeadUncountedParentsNotice({
   leadId: string;
   tx: Tx;
   lang: string;
-  /** The confirmation lifts its blocker of the conversion: the card reloads its readiness (QA 2026-11-10, C-F4). */
   onAcknowledged?: () => void;
 }) {
   const [parents, setParents] = useState<UncountedParentNotice[]>([]);
@@ -29,7 +22,6 @@ export function LeadUncountedParentsNotice({
       const assessment = await fetchLeadRiskAssessment(leadId);
       setParents(assessment?.uncounted_parents ?? []);
     } catch {
-      // A role without access to the assessment sees nothing here.
       setParents([]);
     }
   }, [leadId]);

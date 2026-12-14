@@ -69,8 +69,6 @@ describe("buildAppointmentsMetadataState", () => {
   });
 });
 
-// QA T2-28: the order visit editor leaves pharmacies out; the appointments
-// page keeps asking for every provider.
 describe("appointmentsMetadataProvidersPath", () => {
   it("asks for every provider unless a taxonomy group is left out", () => {
     expect(appointmentsMetadataProvidersPath()).toBe("/providers");

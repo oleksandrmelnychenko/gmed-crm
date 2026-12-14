@@ -30,7 +30,6 @@ type PatientCuratorsTabProps = {
   assignableStaff: StaffOption[];
   assignBusy: boolean;
   canManage: boolean;
-  /** Revoking needs the patient-manager role on the server (CEO included), assigning does not. */
   canRevoke: boolean;
   formInputClassName: string;
   l: Localize;
@@ -63,8 +62,6 @@ export function PatientCuratorsTab({
   t,
   tr,
 }: PatientCuratorsTabProps) {
-  // Curators are staff: the patient's own portal login, linked the same way,
-  // is not one of them (QA C2-12).
   const staffAssignments = assignments.filter((item) => item.user_role !== "patient");
   return (
     <TabsContent value="curators" className="space-y-4 mt-4 min-h-[400px]">
@@ -155,7 +152,6 @@ export function PatientCuratorsTab({
                   value={selectedAssignee}
                   hidePlaceholderOption
                   onChange={(event) => onSelectedAssigneeChange(event.target.value ?? "")} id="patient-curator-assign" className={cn("w-full", formInputClassName)}>
-                    {/* An empty picker says "not selected", not "value unavailable" (QA C-14). */}
                     <option value="">{l("patients_curator_not_selected")}</option>
                     {assignableStaff.map((staff) => (
                       <option key={staff.id} value={staff.id}>

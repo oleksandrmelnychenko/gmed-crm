@@ -11,11 +11,6 @@ import { PersonnelDocumentsTable } from "./documents-list";
 import { formatEmploymentPeriod } from "./model";
 import { FilePreviewDialog, RowIconAction, usePersonnelLabels } from "./personnel-ui";
 
-/**
- * The signed-in employee's own personnel file (§ 83 BetrVG, Art. 15 DSGVO):
- * read and download only. Every view and download is written to the journal
- * of the file by the server.
- */
 export function MyPersonnelFilePage() {
   const { errorMessage } = usePersonnelLabels();
   const { t } = useLang();

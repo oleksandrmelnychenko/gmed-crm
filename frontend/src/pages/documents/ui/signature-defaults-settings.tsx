@@ -65,7 +65,6 @@ export function SignatureDefaultsSettings() {
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-3.5 py-3">
         {editing ? <>
-          {/* Why the save is not available (QA 2026-11-10, E F-13: the button stayed grey without a word). */}
           {saveHint ? <p role="status" className="mr-auto min-w-0 basis-full text-xs leading-5 text-muted-foreground sm:basis-0 sm:grow" data-testid="signature-defaults-save-hint">{saveHint}</p> : null}
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { setDraft(saved); setEditing(false); setError(false); }}>{tx("Отменить изменения", "Änderungen verwerfen")}</Button>
           <Button type="submit" size="sm" disabled={busy || draftInvalid || draftUnchanged}>{busy ? <LoaderCircle className="size-4 animate-spin" /> : null}{tx("Сохранить представителей", "Vertretungen speichern")}</Button>

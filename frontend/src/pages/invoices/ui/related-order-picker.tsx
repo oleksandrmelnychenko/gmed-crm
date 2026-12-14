@@ -7,11 +7,6 @@ import { searchOrderOptions } from "../data/invoice-api";
 import { relatedOrderLabel, relatedOrderOptions } from "../model/related-order";
 import type { OrderOption } from "../model/types";
 
-/**
- * Picks the order a counterparty invoice was earned on, or none. The orders
- * come from a server-side search by number, patient name or PID; the choice
- * is the caller's to keep or save.
- */
 export function RelatedOrderPicker({ value, onChange, disabled, id, className, "data-testid": testId }: {
   value: OrderOption | null;
   onChange: (order: OrderOption | null) => void;

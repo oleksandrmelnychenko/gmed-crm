@@ -1,19 +1,3 @@
-//! Patients' birthdays for staff (owner request 2026-12-10).
-//!
-//! A patient (never a lead; children too) has a birthday on a Europe/Berlin
-//! calendar day ([`crate::app_time::today`]) when month and day match, one
-//! year old at least; born on 29 February, on 28 February in other years
-//! (SQL `patient_birthday_on`, migration 20261210183000, and [`age_on`]).
-//! Only active patients count: not prospective, deleted, anonymised or
-//! restricted ([`active_birthday_condition`]).
-//!
-//! At the start of the Berlin day ([`spawn_scheduler`]) the staff responsible
-//! for the patient get a bell notice «День рождения: <name> (<age>)»
-//! ([`NOTIFICATION_KIND`]), once per patient and day
-//! (`patient_birthday_notices`), so a restart or a second instance sends
-//! nothing again. The header count and the list filter live in
-//! `routes::patient_birthdays` and `routes::patients`.
-
 use chrono::{Datelike, Duration, NaiveDate};
 use serde_json::json;
 use sqlx::Row;
@@ -23,14 +7,9 @@ use crate::audit;
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-/// `user_notifications.kind` of the notice.
 pub const NOTIFICATION_KIND: &str = "patient_birthday";
-/// Audit action of a notice the job sent.
 pub const NOTIFIED_ACTION: &str = "notify_patient_birthday";
 
-/// SQL condition on the patient alias `p`: a birthday on `day_sql` (a date
-/// expression, `CURRENT_DATE` in the Berlin session or a bind) of an active
-/// patient.
 pub fn active_birthday_condition(day_sql: &str) -> String {
     format!(
         "(patient_birthday_on(p.birth_date, {day_sql}) \
@@ -41,8 +20,6 @@ pub fn active_birthday_condition(day_sql: &str) -> String {
     )
 }
 
-/// The age the patient turns on `day`, when `day` is the birthday (the SQL
-/// `patient_birthday_on` in Rust).
 pub fn age_on(birth_date: NaiveDate, day: NaiveDate) -> Option<i32> {
     let age = day.year() - birth_date.year();
     if age < 1 {
@@ -57,17 +34,12 @@ pub fn age_on(birth_date: NaiveDate, day: NaiveDate) -> Option<i32> {
     (same_day || leap_day_moved).then_some(age)
 }
 
-/// What one run did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BirthdayNoticeReport {
     pub patients: usize,
     pub notifications: usize,
 }
 
-/// Staff responsible for the patient: every active CEO and CEO assistant and
-/// every active staff member assigned to the patient (patient manager, team
-/// lead, interpreter, concierge). Parents' logins (`role = 'patient'`) never;
-/// a view rule that keeps someone away from the patient is applied after.
 const RECIPIENTS_SQL: &str = r#"
     SELECT u.id, u.role
     FROM users u
@@ -84,7 +56,6 @@ const RECIPIENTS_SQL: &str = r#"
       )
     ORDER BY u.id"#;
 
-/// Runs the notices for the German calendar day `today`.
 pub async fn run_on(
     state: &AppState,
     today: NaiveDate,
@@ -126,18 +97,12 @@ pub async fn run_on(
                 }
             }
             Ok(_) => {}
-            // One patient's failure never blocks the others; the next run
-            // picks it up again.
             Err(error) => tracing::warn!(%error, %patient_id, "patient birthday notice"),
         }
     }
     Ok(report)
 }
 
-/// One patient, in its own transaction: the marker row first (a repeated run
-/// or a second instance stops there), the notices and the audit event.
-/// Returns `(recipient, notification id)` for the realtime events after the
-/// commit.
 async fn notify_patient(
     state: &AppState,
     patient_id: Uuid,
@@ -254,7 +219,6 @@ async fn notify_patient(
     Ok(notices)
 }
 
-/// Time until a few seconds after the next Berlin midnight.
 fn until_next_berlin_day() -> std::time::Duration {
     let now = chrono::Utc::now();
     let tomorrow = crate::app_time::today() + Duration::days(1);
@@ -264,9 +228,6 @@ fn until_next_berlin_day() -> std::time::Duration {
         .unwrap_or(std::time::Duration::from_secs(60))
 }
 
-/// A run shortly after boot (catches up a missed day start), then at every
-/// Berlin midnight; at least hourly, so a failed run is retried. The run is
-/// idempotent.
 pub fn spawn_scheduler(state: AppState) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;

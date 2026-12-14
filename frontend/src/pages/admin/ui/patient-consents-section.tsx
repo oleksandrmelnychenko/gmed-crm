@@ -34,8 +34,6 @@ type ConsentRecord = {
   created_at: string;
 };
 
-// The consent types the rest of the system reads: document signing writes the
-// first three, document sharing checks the channel ones.
 const CONSENT_TYPES = [
   "dsgvo_data_transfer",
   "schweigepflicht_release",
@@ -53,14 +51,6 @@ function day(value: string | null) {
 
 export type ConsentRowStatus = "active" | "expired" | "superseded" | "ended" | "revoked";
 
-/**
- * State of one history row. A revoke writes its own row (granted = false) and
- * closes the grant before it; a renewed grant closes the previous grant too,
- * so `revoked_at` alone cannot tell "withdrawn" from "replaced". The row that
- * followed decides: the newest grant is active until it expires. The grant a
- * revocation closed reads "valid until revoked", so the revocation is listed
- * once, as its own row (QA 2026-10-12 B2-13).
- */
 export function consentRowStatus(
   consent: Pick<ConsentRecord, "granted" | "revoked_at" | "expires_at">,
   newer: Pick<ConsentRecord, "granted"> | null,
@@ -81,22 +71,15 @@ const CONSENT_STATUS_TONE: Record<ConsentRowStatus, StatusChipTone> = {
   revoked: "error",
 };
 
-/** How the patient's revocation reached GMED (Art. 7 Abs. 3 DSGVO evidence). */
 const REVOCATION_CHANNELS = ["letter", "email", "portal", "in_person", "phone"] as const;
 type RevocationChannel = (typeof REVOCATION_CHANNELS)[number];
 
-/** The consents whose revocation blocks new orders until a newer signed one. */
 const ORDER_BLOCKING_CONSENTS = new Set(["dsgvo_data_transfer", "schweigepflicht_release"]);
 
-/** The note a revocation is recorded with: channel and reason, at most 500 characters. */
 export function revocationNote(channelLabel: string, reason: string): string {
   return `${channelLabel}: ${reason.trim()}`.slice(0, 500);
 }
 
-/**
- * "Revoke" asks before it records anything: how the revocation was received
- * and why (at least 10 characters), and what it changes (QA 2026-10-12 B2-13).
- */
 function ConsentRevokeDialog({
   consentType,
   patientLabel,
@@ -107,7 +90,6 @@ function ConsentRevokeDialog({
   onConfirm,
 }: {
   consentType: string | null;
-  /** The patient whose consent is revoked: named in the dialog (QA B3-02). */
   patientLabel: string;
   patientFieldLabel: string;
   typeLabel: (value: string) => string;
@@ -203,11 +185,6 @@ function ConsentRevokeDialog({
   );
 }
 
-/**
- * Consent history of one patient with grant and revoke. A consent must be as
- * easy to withdraw as to give (Art. 7 Abs. 3 DSGVO); until now that was only
- * possible through the API.
- */
 export function PatientConsentsSection({
   patientId,
   patientLabel = "",
@@ -215,11 +192,8 @@ export function PatientConsentsSection({
   actionsDisabled = false,
 }: {
   patientId: string;
-  /** "P-… · Name" of the patient: shown with the section and in the revoke dialog. */
   patientLabel?: string;
-  /** Grant and revoke; without it the history is read-only (CEO Assistant, QA B3-11). */
   canManage?: boolean;
-  /** Holds grant and revoke while the page has not loaded this patient (QA B3-02). */
   actionsDisabled?: boolean;
 }) {
   const { t } = useLang();
@@ -268,8 +242,6 @@ export function PatientConsentsSection({
 
   if (!patientId) return null;
 
-  // The list comes newest first; remember, per row, the row of the same type
-  // that followed it (null for the newest one).
   const newerById = new Map<string, ConsentRecord | null>();
   const lastSeenByType = new Map<string, ConsentRecord>();
   for (const consent of consents) {

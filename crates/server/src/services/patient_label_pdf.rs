@@ -1,60 +1,24 @@
-//! Patient labels («Печать наклейки» on the staff patient card, owner request
-//! 2026-11-14), printed from a server PDF.
-//!
-//! The sheet is the HERMA 4360 stock the agency prints on (owner 2026-11-14):
-//! A4, 3 × 8 labels of 70 × 36 mm, edge to edge horizontally, 4.5 mm from the
-//! top. The label kinds and type sizes follow the agency's own Word sheet
-//! (ADMIN-Etiketten), Arial. The sheet holds
-//! five kinds of labels, row by row:
-//!
-//! 1. rows 1–2: the full patient label (ID, salutation, «Nachname, Vorname»,
-//!    «geb. am», KT1, KT2, passport nationality), 9.5 pt;
-//! 2. rows 3–4: the patient number alone, 12.5 pt, centred;
-//! 3. row 5: salutation, name and date of birth, 12.5 pt;
-//! 4. row 6: name and date of birth with the GMED postal address
-//!    («c/o <contact person>», street, ZIP city), 8.5 pt;
-//! 5. rows 7–8: the same plus the GMED phone and e-mail, 8 pt.
-//!
-//! The text sits 1.5 mm below the label grid: the agency's printer prints
-//! the sheet a little high.
-//!
-//! The compact (90 × 48 mm) and standard (105 × 74 mm) formats print one full
-//! patient label per page in the largest type that fits. Text never leaves
-//! its label: the type shrinks first, then long words wrap.
-//!
-//! The texts are German on purpose (the labels go on German forms and
-//! samples); dates are DD.MM.YYYY. Everything about the agency comes from the
-//! agency settings, nothing is built in.
-
 use printpdf::{Mm, Op, PdfDocument, PdfFontHandle, PdfPage, Point, Pt};
 
 use crate::pdf_text::{
     add_unicode_pdf_fonts, pdf_text_save_options, unicode_pdf_font_face, unicode_show_text_op,
 };
 
-/// What a label says about the patient. Empty strings are left out, except
-/// KT1 and KT2, whose captions are always printed (staff write on them).
 #[derive(Debug, Clone, Default)]
 pub struct PatientLabelData {
     pub patient_number: String,
-    /// «Herr» / «Frau» / «Div» or empty.
     pub salutation: String,
     pub last_name: String,
     pub first_name: String,
-    /// DD.MM.YYYY.
     pub birth_date: Option<String>,
     pub kt1: String,
     pub kt2: String,
-    /// Passport nationality, ISO 3166-1 alpha-3 (FRA, UKR, DEU …).
     pub nationality_code: Option<String>,
 }
 
-/// The GMED postal block of the address and contact labels.
 #[derive(Debug, Clone, Default)]
 pub struct PatientLabelAgency {
-    /// The contact person printed after «c/o».
     pub care_of: String,
-    /// Street and «ZIP city», one entry per printed line.
     pub address_lines: Vec<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
@@ -67,15 +31,9 @@ const SHEET_LEFT_MM: f32 = 0.0;
 const SHEET_COLUMNS_MM: [f32; 3] = [70.0, 70.0, 70.0];
 const SHEET_ROW_HEIGHT_MM: f32 = 36.0;
 const SHEET_ROWS: usize = 8;
-/// Text inset inside a label: the Word sheet put its first column's text 3 mm
-/// from the paper edge, which also keeps it clear of the printer's margin.
 const SHEET_CELL_PADDING_MM: f32 = 3.0;
-/// The agency's printer puts the sheet a little high (owner photo
-/// 2026-11-15): every label's text moves this much down.
 const SHEET_PRINT_SHIFT_MM: f32 = 1.5;
-/// Word's single line spacing for Arial.
 const LINE_SPACING: f32 = 1.15;
-/// Arial's ascender, as a share of the font size.
 const ASCENT: f32 = 0.905;
 const MIN_FONT_PT: f32 = 5.0;
 
@@ -88,7 +46,6 @@ enum LabelKind {
     AddressAndContact,
 }
 
-/// The kinds of the eight sheet rows, top to bottom (the Word sheet).
 const SHEET_ROW_KINDS: [LabelKind; SHEET_ROWS] = [
     LabelKind::Full,
     LabelKind::Full,
@@ -106,7 +63,6 @@ impl LabelKind {
             LabelKind::Full => 9.5,
             LabelKind::NumberOnly | LabelKind::NameAndBirthDate => 12.5,
             LabelKind::Address => 8.5,
-            // Nine lines: 8 pt keeps them clear of the label edges.
             LabelKind::AddressAndContact => 8.0,
         }
     }
@@ -218,7 +174,6 @@ fn label_lines(kind: LabelKind, data: &PatientLabelData, agency: &PatientLabelAg
     }
 }
 
-/// The contact person without a «c/o» the setting may already carry.
 fn care_of_person(value: &str) -> &str {
     let value = value.trim();
     match value.get(..3) {
@@ -229,9 +184,6 @@ fn care_of_person(value: &str) -> &str {
     }
 }
 
-/// Splits the agency address setting into printed lines: stored line breaks
-/// first, else the « · » or «, » separators; a trailing «Deutschland» /
-/// «Germany» is dropped (a German address label does not name the country).
 pub fn agency_address_lines(address: Option<&str>) -> Vec<String> {
     let Some(address) = address.map(str::trim).filter(|value| !value.is_empty()) else {
         return Vec::new();
@@ -260,10 +212,6 @@ pub fn agency_address_lines(address: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// KT1 / KT2 (Kostenträger) from the patient's insurance answer: a self-payer
-/// is «SZ»; an insured patient's KT1 is the insurer as stored, or GKV / PKV /
-/// «Ausland» when no insurer is named. KT2 stays empty — the record has no
-/// second cost bearer yet.
 pub fn cost_bearer_codes(
     insurance_type: Option<&str>,
     insurance_provider: Option<&str>,
@@ -281,11 +229,6 @@ pub fn cost_bearer_codes(
     (kt1, String::new())
 }
 
-/// The nationality on the label, as the passport prints it (owner
-/// 2026-11-14: «це національність по паспорту»): the patient's first
-/// citizenship (ISO alpha-2, `patients.citizenships`) as ISO 3166-1 alpha-3
-/// (FRA, UKR, DEU …); for an old record without citizenships, the free-text
-/// nationality when it is already a two or three letter code.
 pub fn label_nationality_code(
     citizenships: &[String],
     nationality: Option<&str>,
@@ -329,7 +272,6 @@ impl Fonts {
         units as f32 / face.units_per_em() as f32 * size_pt * 25.4 / 72.0
     }
 
-    /// Word-wraps, splitting a word that is longer than the line itself.
     fn wrap(&self, text: &str, size_pt: f32, width_mm: f32, bold: bool) -> Vec<String> {
         if text.trim().is_empty() {
             return vec![String::new()];
@@ -369,7 +311,6 @@ fn pt_to_mm(value: f32) -> f32 {
     value * 25.4 / 72.0
 }
 
-/// One label laid out in its box: the font size and the wrapped lines.
 #[derive(Debug)]
 struct FittedLabel {
     size_pt: f32,
@@ -382,9 +323,6 @@ impl FittedLabel {
     }
 }
 
-/// The largest size up to `max_pt` at which every line fits the width
-/// unwrapped and the block fits the height; below that, the smallest size
-/// with wrapped lines. `None` when even that does not fit.
 fn fit_label(
     fonts: &Fonts,
     lines: &[Line],
@@ -428,8 +366,6 @@ fn fit_label(
     None
 }
 
-/// Draws a fitted label vertically centred in the box whose top-left corner
-/// is (`x_mm`, `top_mm`) in PDF coordinates (origin bottom-left).
 #[allow(clippy::too_many_arguments)]
 fn draw_label(
     ops: &mut Vec<Op>,
@@ -490,8 +426,6 @@ fn new_document(data: &PatientLabelData) -> Result<(PdfDocument, Fonts), &'stati
 
 pub const LABEL_DOES_NOT_FIT: &str = "Patient label content does not fit the label";
 
-/// One full patient label on a page of the label's own size (the compact
-/// 90 × 48 and standard 105 × 74 mm rolls).
 pub fn build_single_label_pdf(
     data: &PatientLabelData,
     width_mm: f32,
@@ -521,7 +455,6 @@ pub fn build_single_label_pdf(
         .save(&pdf_text_save_options(), &mut Vec::new()))
 }
 
-/// The A4 sheet of 24 labels in the layout of the agency's Word sheet.
 pub fn build_label_sheet_pdf(
     data: &PatientLabelData,
     agency: &PatientLabelAgency,
@@ -607,9 +540,7 @@ mod tests {
         let (width, height) = page_size_mm(&bytes);
         assert!((width - 210.0).abs() < 0.5 && (height - 297.0).abs() < 0.5);
         let text = text_of(&bytes);
-        // 6 full + 6 number-only labels carry the ID.
         assert_eq!(text.matches("ID: P-20261114-0001").count(), 12, "{text}");
-        // 6 full + 3 + 3 + 6 labels carry the name and the date of birth.
         assert_eq!(text.matches("Beispiel, Erika").count(), 18, "{text}");
         assert_eq!(text.matches("geb. am 02.03.1951").count(), 18, "{text}");
         assert_eq!(text.matches("KT1: SZ").count(), 6, "{text}");

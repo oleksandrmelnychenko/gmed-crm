@@ -1,8 +1,3 @@
-//! Internal notes are read by whom the author chose (owner decision
-//! 2026-10-12, QA E-23): "only me", "my role" or "all staff"; the CEO reads
-//! every note. Every read path — list, search, detail, attachments, edits —
-//! applies the choice on the server.
-
 use crate::support;
 
 use axum::body::Body;
@@ -163,7 +158,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
     let private_title = format!("A private {tag}");
     let role_title = format!("B role {tag}");
     let staff_title = format!("C staff {tag}");
-    // Without a choice a new note stays with its author.
     let private = create_note(&ctx.app, &author, &private_title, None).await;
     assert_eq!(private["visibility"], "private");
     assert_eq!(private["visible_role"], Value::Null);
@@ -187,7 +181,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "note_visibility_invalid");
 
-    // List per reader.
     let all = vec![
         private_title.clone(),
         role_title.clone(),
@@ -207,7 +200,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
         listed_titles(&ctx.app, &it_admin.bearer, "").await,
         vec![staff_title.clone()]
     );
-    // The search never finds a hidden note.
     let search = format!("?q={tag}");
     assert_eq!(
         listed_titles(&ctx.app, &interpreter.bearer, &search).await,
@@ -218,7 +210,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
         Vec::<String>::new()
     );
 
-    // Detail.
     for (reader, id, expected) in [
         (&colleague, &private_id, StatusCode::NOT_FOUND),
         (&interpreter, &role_id, StatusCode::NOT_FOUND),
@@ -239,7 +230,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
         assert_eq!(status, expected, "{id}: {body}");
     }
 
-    // Attachments follow the note.
     let (status, with_file) = upload_png(
         &ctx.app,
         &format!("/api/v1/internal-notes/{private_id}/attachments"),
@@ -271,7 +261,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Edits and archiving need read access too.
     let (status, _) = json_request(
         &ctx.app,
         "POST",
@@ -295,7 +284,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Only the author (or the CEO) changes who reads a note …
     let (status, refused) = json_request(
         &ctx.app,
         "POST",
@@ -311,7 +299,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     assert_eq!(refused["error"], "note_visibility_author_only");
-    // … while a reader may still edit the text; the visibility stays.
     let (status, edited) = json_request(
         &ctx.app,
         "POST",
@@ -328,7 +315,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
     assert_eq!(status, StatusCode::OK, "{edited}");
     assert_eq!(edited["visibility"], "staff");
 
-    // The author narrows the note to the role: the interpreter loses it.
     let (status, narrowed) = json_request(
         &ctx.app,
         "POST",
@@ -354,8 +340,6 @@ async fn internal_notes_are_read_only_by_the_audience_the_author_chose() {
         vec![role_title.clone(), staff_title.clone()]
     );
 
-    // The CEO may open a private note to everyone; the role snapshot is the
-    // author's role, not the CEO's.
     let (status, ceo_shared) = json_request(
         &ctx.app,
         "POST",
@@ -388,10 +372,6 @@ async fn audit_count(pool: &PgPool, action: &str, note_id: &str) -> i64 {
     .unwrap()
 }
 
-/// QA E3-02: the visibility is always relative to the author. The CEO saving
-/// "role" on a Sales note opens it to Sales (the author's role), never to the
-/// CEO's role, and "private" gives it back to the author alone. The API names
-/// the author's role so the UI can label the choices from the author's view.
 #[tokio::test]
 async fn ceo_visibility_choices_apply_to_the_author() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -409,7 +389,6 @@ async fn ceo_visibility_choices_apply_to_the_author() {
     assert_eq!(note["created_by_role"], "sales");
     let id = note["id"].as_str().unwrap().to_string();
 
-    // The CEO reads the note with the author's role.
     let (status, read) = json_request(
         &ctx.app,
         "GET",
@@ -422,7 +401,6 @@ async fn ceo_visibility_choices_apply_to_the_author() {
     assert_eq!(read["created_by_role"], "sales");
     assert_eq!(read["visibility"], "private");
 
-    // "Role" chosen by the CEO = the author's role (Sales), not "ceo".
     let (status, shared) = json_request(
         &ctx.app,
         "POST",
@@ -448,7 +426,6 @@ async fn ceo_visibility_choices_apply_to_the_author() {
         Vec::<String>::new()
     );
 
-    // "Private" chosen by the CEO = the author alone again.
     let (status, narrowed) = json_request(
         &ctx.app,
         "POST",
@@ -473,7 +450,6 @@ async fn ceo_visibility_choices_apply_to_the_author() {
         listed_titles(&ctx.app, &author.bearer, &format!("?q={tag}")).await,
         vec![title.clone()]
     );
-    // The visibility changes go through the audit channel: wait for them.
     let mut changes = 0;
     for _ in 0..50 {
         changes = audit_count(pool, "update_internal_note_visibility", &id).await;
@@ -485,9 +461,6 @@ async fn ceo_visibility_choices_apply_to_the_author() {
     assert_eq!(changes, 2);
 }
 
-/// QA E3-03: the CEO Assistant only reads notes; a shared note is archived
-/// only by its author or the CEO; archived notes come back through a
-/// restore by the author or the CEO; both steps are audited.
 #[tokio::test]
 async fn note_writes_follow_role_and_authorship() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -512,7 +485,6 @@ async fn note_writes_follow_role_and_authorship() {
     assert_eq!(status, StatusCode::CREATED, "{with_file}");
     let attachment_id = with_file["attachments"][0]["id"].as_str().unwrap();
 
-    // The assistant reads the shared note and its file …
     assert_eq!(
         listed_titles(&ctx.app, &assistant.bearer, &format!("?q={tag}")).await,
         vec![title.clone()]
@@ -526,7 +498,6 @@ async fn note_writes_follow_role_and_authorship() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // … but writes nothing.
     let (status, refused) = json_request(
         &ctx.app,
         "POST",
@@ -577,7 +548,6 @@ async fn note_writes_follow_role_and_authorship() {
     assert_eq!(unchanged["body"], "Synthetische Übergabe");
     assert_eq!(unchanged["attachments"].as_array().unwrap().len(), 1);
 
-    // A colleague who reads the shared note may not archive it.
     let (status, refused) = json_request(
         &ctx.app,
         "POST",
@@ -589,7 +559,6 @@ async fn note_writes_follow_role_and_authorship() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     assert_eq!(refused["error"], "note_archive_author_only");
 
-    // The author archives it: gone from every live list, audited.
     let (status, _) = json_request(
         &ctx.app,
         "POST",
@@ -616,7 +585,6 @@ async fn note_writes_follow_role_and_authorship() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // The archive lists what the reader may restore: own notes, the CEO all.
     let archive = format!("?archived=true&q={tag}");
     assert_eq!(
         listed_titles(&ctx.app, &author.bearer, &archive).await,
@@ -644,7 +612,6 @@ async fn note_writes_follow_role_and_authorship() {
         "{archived_rows}"
     );
 
-    // Only the author or the CEO restores; for others it does not exist.
     let (status, _) = json_request(
         &ctx.app,
         "POST",
@@ -671,7 +638,6 @@ async fn note_writes_follow_role_and_authorship() {
         listed_titles(&ctx.app, &colleague.bearer, &format!("?q={tag}")).await,
         vec![title.clone()]
     );
-    // A live note is not restored again.
     let (status, _) = json_request(
         &ctx.app,
         "POST",
@@ -682,7 +648,6 @@ async fn note_writes_follow_role_and_authorship() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // The CEO archives someone else's note as well.
     let (status, _) = json_request(
         &ctx.app,
         "POST",

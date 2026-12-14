@@ -389,8 +389,6 @@ async fn manager_can_save_interpreter_profile_and_interpreter_can_view_self() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["message"], "Insufficient permissions");
 
-    // External staff hold no login: once the profile says "external", the
-    // interpreter's session is refused on the next request.
     let (status, body) = json_request(
         &app,
         "PUT",
@@ -1232,9 +1230,6 @@ async fn interpreter_profile_operations_exposes_live_workload() {
     .await
     .unwrap();
 
-    // QA final-C sibling audit 2026-11-13: a patient manager not assigned to
-    // the patient gets the interpreter's workload counts, but no patient,
-    // visit, task, report or billing row of that patient.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1255,7 +1250,6 @@ async fn interpreter_profile_operations_exposes_live_workload() {
         assert_eq!(body[list], json!([]), "{list}: {body:?}");
     }
 
-    // The interpreter team lead has no finance right: no prices.
     let teamlead_id = seed_user(&pool, &format!("{tag}-tl"), "teamlead_interpreter").await;
     let (status, body) = json_request(
         &app,
@@ -1320,7 +1314,6 @@ async fn interpreter_profile_operations_exposes_live_workload() {
     );
 }
 
-/// Client decision 2026-11-02: several citizenships per person, ISO codes.
 #[tokio::test]
 async fn interpreter_profiles_keep_several_citizenships() {
     let Some((app, pool, _admin_id)) = test_context().await else {
@@ -1352,7 +1345,6 @@ async fn interpreter_profiles_keep_several_citizenships() {
     .unwrap();
     assert_eq!(stored, ["UA", "DE"]);
 
-    // A partial update keeps the list; an unknown code is refused.
     let (status, body) = json_request(
         &app,
         "PUT",
@@ -1373,7 +1365,6 @@ async fn interpreter_profiles_keep_several_citizenships() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A staff profile without a login keeps them in its profile.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1516,7 +1507,6 @@ async fn ceo_assistant_has_read_only_interpreter_profile_access() {
     .await
     .unwrap();
 
-    // CEO Assistant can read list, profile, operations, languages, and profile documents.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1586,7 +1576,6 @@ async fn ceo_assistant_has_read_only_interpreter_profile_access() {
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&bytes).contains("%PDF-ceo-assistant-read%"));
 
-    // CEO Assistant remains strictly forbidden from all write routes.
     let (status, body) = json_request(
         &app,
         "POST",

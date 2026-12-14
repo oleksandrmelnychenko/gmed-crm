@@ -47,7 +47,6 @@ export async function deletePatientLabResult(
   );
 }
 
-/** Gives every value of the named lab tests the target name; returns how many were renamed. */
 export async function mergePatientLabResults(
   patientId: string,
   analyteNames: readonly string[],

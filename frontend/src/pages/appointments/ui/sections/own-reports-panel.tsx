@@ -28,12 +28,6 @@ function reportTone(status: string) {
   return "warning" as const;
 }
 
-/**
- * The interpreter's own reports, read-only: hours, the visit's date and time,
- * the review decision with its note and the report text. A report on a visit
- * the interpreter was taken off stays listed; only visits it can still open
- * offer the appointment (where a returned report is revised).
- */
 export function OwnInterpreterReportsList({
   reports,
   onOpenAppointment,
@@ -107,7 +101,6 @@ export function OwnInterpreterReportsList({
   );
 }
 
-/** Loads the interpreter's own reports for the "Hours and reports" view. */
 export function OwnInterpreterReportsPanel({
   onOpenAppointment,
   reloadToken,

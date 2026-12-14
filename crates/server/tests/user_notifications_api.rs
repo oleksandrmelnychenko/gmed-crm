@@ -54,9 +54,6 @@ async fn seed_user(pool: &PgPool, role: &str) -> Uuid {
     .unwrap()
 }
 
-/// A document notice as the release writes it: stamped with the patient it is
-/// about (`patient_id`). The document itself is not seeded, so without the
-/// stamp the notice belongs to no patient and a portal login does not see it.
 async fn seed_notification(
     pool: &PgPool,
     user_id: Uuid,
@@ -147,8 +144,6 @@ async fn patient_notifications_are_self_scoped_and_presence_is_staff_only() {
     let (status, _) = request_json(&ctx.app, "GET", "/api/v1/users/online", &patient_auth).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Presence lists staff only: a patient's portal session (and e-mail) is
-    // not shown to every member of staff.
     let staff_id = seed_user(&ctx.pool, "billing").await;
     for user_id in [patient_id, staff_id] {
         sqlx::query("INSERT INTO token_families (user_id, last_activity_at) VALUES ($1, now())")
@@ -171,8 +166,6 @@ async fn patient_notifications_are_self_scoped_and_presence_is_staff_only() {
     assert!(!online.contains(&patient_id.to_string()));
 }
 
-/// QA 2026-11-01 (R5-2): "all read" under one child leaves the other child's
-/// notices unread; a notice about no patient belongs to every selection.
 #[tokio::test]
 async fn read_all_stays_with_the_selected_child() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -229,9 +222,6 @@ async fn read_all_stays_with_the_selected_child() {
     }
 }
 
-/// QA 2026-10-11 (A-23/E-16/E-33): a notification carries its stable code
-/// (`kind`) and its facts (`params`), so the UI words it in the viewer's
-/// language; `title`/`body` remain the English fallback.
 #[tokio::test]
 async fn notifications_carry_their_code_and_facts_for_the_ui_language() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -267,11 +257,9 @@ async fn notifications_carry_their_code_and_facts_for_the_ui_language() {
         .expect("new-lead notification for the patient manager");
     assert_eq!(row["params"]["lead_name"], format!("Anna Muster{tag}"));
     assert_eq!(row["params"]["source"], "manual");
-    // The English fallback is unchanged for rows read by older clients.
     assert_eq!(row["title"], format!("New lead: Anna Muster{tag}"));
     assert_eq!(row["body"], "manual");
 
-    // Rows written before `params` existed come back with `params: null`.
     let own = seed_notification(&ctx.pool, manager_id, "Legacy update", None).await;
     let (_, payload) = request_json(
         &ctx.app,

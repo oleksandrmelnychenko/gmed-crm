@@ -130,7 +130,6 @@ describe("lab result correction form", () => {
   });
 
   it("edits timed results in Berlin wall-clock time whatever the browser zone", () => {
-    // 28 Sep 00:30 in Berlin, still 27 Sep in UTC.
     const original = "2026-09-27T22:30:45.123Z";
     const form = patientLabCorrectionFormFromResult(labResult({
       measured_at: original,
@@ -141,7 +140,6 @@ describe("lab result correction form", () => {
     const unchanged = buildPatientLabCorrectionPayload({ ...form, correctionNote: "Confirmed timestamp" });
     expect(unchanged.ok && unchanged.payload.measured_at).toBe(original);
 
-    // 27 Sep 23:30 in Berlin is 28 Sep 00:30 in Kyiv.
     const edited = buildPatientLabCorrectionPayload({
       ...form,
       measuredAt: "2026-09-27T23:30",

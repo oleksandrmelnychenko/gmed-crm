@@ -46,7 +46,6 @@ describe("customer release notes", () => {
     expect(development.builtAt).toBe("2026-08-10T10:15:00Z");
     expect(development.title.ru).toBe("Обновления за 10.08.2026");
     expect(development.title.de).toBe("Aktualisierungen vom 10.08.2026");
-    // Newer notes are added on top: a known note is looked up, not pinned to the first place.
     expect(development.notes).toContainEqual(
       expect.objectContaining({
         commit: "9629c4b",
@@ -67,10 +66,8 @@ describe("customer release notes", () => {
   });
 
   it("dates the build in German time, whatever the browser zone, and avoids invalid-date labels", () => {
-    // 22:00Z is already 8 September in Berlin (00:00 CEST) but still the 7th in UTC.
     expect(resolveCustomerRelease({ mode: "production", buildTimestamp: "2026-09-08T01:00:00+03:00" }).title.ru)
       .toBe("Релиз от 08.09.2026");
-    // 21:30Z is still 7 September in Berlin but already the 8th in Kyiv.
     expect(resolveCustomerRelease({ mode: "production", buildTimestamp: "2026-09-07T21:30:00Z" }).title.de)
       .toBe("Release vom 07.09.2026");
     expect(resolveCustomerRelease({ mode: "production", buildTimestamp: "invalid" }).title)

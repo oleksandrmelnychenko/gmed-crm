@@ -24,7 +24,6 @@ export function DocumentWorkspaceNav({
   showIntakeQueue = true,
 }: {
   showTranslationQueue?: boolean;
-  /** Only for roles that work the intake queue (QA 2026-11-12 A-09). */
   showIntakeQueue?: boolean;
 }) {
   const { pathname } = useLocation();

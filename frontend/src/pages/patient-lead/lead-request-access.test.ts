@@ -9,10 +9,6 @@ import { parentDocumentSlots } from "./lead-request-step-forms";
 import { extraWorkSubject, hasInsuranceLabel, leadRequestText, recipientOptions } from "./lead-request-text";
 import { disclosureSubject, disclosureWording, trustedPersonsText } from "./lead-trusted-persons-text";
 
-// DEV QA 2026-10-30 (owner): staff who fill in a minor's form act for the child as the parents
-// do — the texts speak of the child and the parents' choices are offered — but are none of the
-// parents themselves.
-
 const ru = leadRequestText("ru");
 
 function parent(id: string, slot: "rep1" | "rep2", firstName: string): LeadRequestRepresentative {
@@ -50,7 +46,6 @@ describe("who acts for the child", () => {
     const staff = request("staff", true);
     expect(hasInsuranceLabel(ru, staff)).toBe(ru.hasInsuranceGuardian);
     expect(hasInsuranceLabel(ru, request("staff", false))).toBe(ru.fields.has_insurance);
-    // Staff are none of the parents: "one of the parents", never "I".
     expect(recipientOptions(ru, staff, true).self).toBe("Один из родителей");
     expect(extraWorkSubject(staff)).toBe("child");
     expect(choosesForChild(staff)).toBe(true);
@@ -65,9 +60,7 @@ describe("who acts for the child", () => {
     const staff = request("staff", true);
     expect(otherParentOf(staff, "b")?.id).toBe("m");
     expect(otherParentOf(staff, "m")?.id).toBe("b");
-    // Without a named parent nobody is "the other".
     expect(otherParentOf(staff)).toBeNull();
-    // A parent's login keeps its own: the parent who is not signed in.
     const login = { ...request("guardian", true) };
     login.representation = { ...login.representation!, representatives: [{ ...maria, mine: true }, ben] };
     expect(otherParentOf(login, "m")?.id).toBe("b");

@@ -2,18 +2,12 @@ import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
 
 import { normalizeAppointmentEndDate } from "./appointment-span";
 
-/**
- * The visits the signed-in interpreter is booked on, with the answer given to
- * each (owner 2026-11-28): the calendar shows one week, a booking for a later
- * week still has to be seen and answered.
- */
 export type OwnBookingResponse = "pending" | "discussion_requested" | "accepted" | "declined";
 
 export type OwnBooking = {
   id: string;
   title: string;
   date: string;
-  /** The visit's last day when it ends on a later day than `date`, else null. */
   endDate: string | null;
   timeStart: string | null;
   timeEnd: string | null;
@@ -21,7 +15,6 @@ export type OwnBooking = {
   response: OwnBookingResponse;
 };
 
-/** The fields of an appointment list row the bookings read. */
 export type OwnBookingRow = {
   id: string;
   title: string;
@@ -36,10 +29,8 @@ export type OwnBookingRow = {
   is_blocked?: boolean;
 };
 
-/** Days ahead the list looks so far-out bookings are not silently hidden. */
 const BOOKING_WINDOW_DAYS = 180;
 
-/** Not answered first, then what waits for the coordinator, then the rest. */
 const RESPONSE_ORDER: Record<OwnBookingResponse, number> = {
   pending: 0,
   discussion_requested: 1,

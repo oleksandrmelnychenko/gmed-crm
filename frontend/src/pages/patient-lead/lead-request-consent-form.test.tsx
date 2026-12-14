@@ -37,24 +37,19 @@ describe("consent form choices in the lead cabinet", () => {
         onChange={() => undefined}
       />,
     );
-    // No document number in the title, no save-state sentence of its own (labels audit 2026-10-26, B8).
     expect(markup).toContain("Einwilligung zur Datenübermittlung");
     expect(markup).not.toContain("Anlage 1");
-    // Three core consents and three channels: the cabinet no longer offers Threema (owner polish 2026-10-29).
     expect(markup.match(/type="checkbox"/g)).toHaveLength(6);
     expect(markup).not.toContain('data-consent-option="channel_threema"');
     expect(markup).not.toContain('checked=""');
     expect(markup).not.toContain("Noch keine Auswahl gespeichert.");
     expect(markup).toContain("Wählen Sie selbst, wozu Sie einwilligen.");
     expect(markup).not.toContain("ist nur angekreuzt, was Sie hier wählen.");
-    // An empty choice is no consent: the three are marked with the `*` of every required field,
-    // the word only for screen readers.
     expect(markup.match(/data-consent-required=""/g)).toHaveLength(3);
     expect(markup.match(/aria-required="true"/g)).toHaveLength(3);
     expect(markup).not.toMatch(/>\(erforderlich\)</);
     expect(markup).not.toContain('data-testid="lead-request-consent-form-core-hint"');
     expect(markup).not.toContain("lead-request-consent-form-save");
-    // Every checkbox is named by its visible text, not by the value «on» (S1).
     expect(markup).toContain('aria-label="Meine Unterlagen dürfen im EDV-System von GMED gespeichert und verarbeitet werden."');
   });
 
@@ -199,7 +194,6 @@ describe("consent form choices in the lead cabinet", () => {
       expect(text.title, lang).not.toMatch(/Anlage|Annex|додаток|приложение/);
     }
     expect(consentFormText("uk").title).toBe("Згода на передачу даних");
-    // One line for the step-4 answer, with the count of the named persons (owner 2026-10-26, C3).
     expect(consentFormText("de").disclosureYes(1)).toBe("Ja, 1 Person");
     expect(consentFormText("ru").disclosureYes(2)).toBe("Да, 2 человека");
     expect(consentFormText("ru").disclosureYes(5)).toBe("Да, 5 человек");
@@ -214,7 +208,6 @@ describe("read-only disclosure decision", () => {
     const item = request({ version: "v1", chosen_at: null, choices: { ...CORE, named_recipients: true }, recipients: [{ name: "Old Recipient", relation: "friend" }] });
     expect(savedDisclosureAllowed(item)).toBe(true);
     const html = renderToStaticMarkup(<ConsentFormChoicesSection request={item} lang="en" enqueue={queue} onChange={() => undefined} />);
-    // One line, not the step-4 answer repeated as a block (owner 2026-10-26, C3).
     expect(html).toContain("Information for third parties: not answered yet");
     expect(html).toContain("An earlier choice is on record");
     expect(html).not.toContain("Old Recipient");

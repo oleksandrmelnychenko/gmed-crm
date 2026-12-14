@@ -44,13 +44,6 @@ const TEXT = {
   },
 } as const;
 
-/**
- * The notice in place of a closed portal module. Without a subscription it
- * says so; with a paused one (owner decision 2026-11-10) it says in plain
- * words that the subscription is paused, names the patient's manager, gives
- * the agency's phone and e-mail from the settings (the values of the legal
- * page) and opens the chat, which stays open during a pause.
- */
 export function PortalSubscriptionLock({
   label,
   onClose,
@@ -58,11 +51,9 @@ export function PortalSubscriptionLock({
 }: {
   label?: string;
   onClose?: () => void;
-  /** The subscription is paused, not missing. */
   paused?: boolean;
 }) {
   const { lang } = useLang();
-  // Portal routes are checked against the patient whitelist.
   const { staffGo } = useStaffNavigate();
   const text = TEXT[lang === "de" ? "de" : "ru"];
   const [agency, setAgency] = useState<AgencyContact | null>(null);
@@ -83,7 +74,6 @@ export function PortalSubscriptionLock({
   useEffect(() => {
     if (!paused) return;
     let cancelled = false;
-    // The chat peers of a patient are the assigned team; the manager first.
     apiFetch<ChatPeer[]>("/messages/allowed-peers", { cacheTtlMs: 60_000 })
       .then((peers) => {
         if (cancelled || !Array.isArray(peers)) return;

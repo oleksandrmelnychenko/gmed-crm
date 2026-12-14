@@ -112,20 +112,12 @@ import { useServerDraftSync } from "./lead-request-server-sync";
 import { healthConsentMissing, inquiryConsentMissing, refusedIdentityUploadKeys, type StepId } from "./lead-request-steps";
 import { actsAsVormund, asLeadCabinetLang, childSectionTitle, hasInsuranceLabel, submitFieldLabel, type LeadRequestText } from "./lead-request-text";
 
-// The steps of the lead cabinet that hold the base form (trigger flow
-// 2026-10-07, contract 6): short steps of the wider layout, each with what it
-// still misses at the top and the step bar at the bottom. Every part of a
-// step saves on its own, as before; the bar shows one state for all.
-
-/** Where a step stands among the steps and where "back" and "next" go. */
 export type StepNav = {
   index: number;
   total: number;
   onBack: (() => void) | null;
   onNext: (() => void) | null;
-  /** Whether "next" of this step was pressed with something missing (or a sending was tried). */
   missingShown: boolean;
-  /** The first press of "next" with something missing: the list shows and the step stays. */
   onShowMissing: () => void;
 };
 
@@ -135,12 +127,10 @@ export type StepProps = {
   lang: string;
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
-  /** The keys this step still misses (`missingByStep`). */
   missing: readonly string[];
   nav: StepNav;
 };
 
-/** One save state per part of a step, with a stable setter per part. */
 function usePartStates() {
   const [states, setStates] = useState<Record<string, SaveState>>({});
   const [setters] = useState(() => new Map<string, (state: SaveState) => void>());
@@ -159,11 +149,6 @@ function usePartStates() {
   return { state: combinedSaveState(Object.values(states)), on };
 }
 
-/**
- * The frame of a step: what it still misses, its sections, and the bar with
- * the save state, "back" and "next". `extraMissing` adds words that are no
- * key of the list (the consent in the first step).
- */
 export function StepFrame({
   testId,
   step,
@@ -185,54 +170,33 @@ export function StepFrame({
   extraMissing?: readonly { label: string; field: string | null }[];
   nav: StepNav;
   saveState?: SaveState;
-  /**
-   * What stays open after the send (owner 2026-10-26): the consents (to withdraw them), adding
-   * documents, the paying parent's questionnaire. Shown above the read-only form.
-   */
   open?: ReactNode;
-  /** The step stays editable after the send (a new copy of an identity document GMED refused). */
   lockExempt?: boolean;
   children: ReactNode;
 }) {
-  // The sent request is read-only (owner 2026-10-26); the server refuses changes as well.
   const locked = Boolean(request.submitted_at) && !lockExempt;
   const guardian = actsAsGuardian(request);
-  // "1st representative – you": a parent sees which of the two persons is meant.
   const who = {
     mineSlot: request.representation?.representatives.find((person) => person.mine)?.slot ?? null,
     custody: request.representation?.custody ?? null,
   };
-  // A payer key of the recipient who pays (`payer_country`) is shown as the recipient's field, and
-  // only once next to it (QA 2026-10-24, C-1).
   const recipientPays = recipientIsPayer(request);
   const shownMissing = missingListKeys(missing, recipientPays);
   const labels = [
     ...extraMissing.map((item) => item.label),
     ...shownMissing.map((key) => submitFieldLabel(text, key as SubmitField, guardian, request.payer?.payer_type, request.minor, who)),
   ];
-  // Every item leads to its field (owner report 2026-10-21).
   const fields = [...extraMissing.map((item) => item.field), ...shownMissing];
-  // The yellow list of what is missing appears only after "Next" (owner 2026-10-09). "Next" with
-  // something missing shows it and stays, on every press (owner 2026-11-11; staff and a sent
-  // request go on with the second press). The page keeps which steps showed it, for the badges.
   const showMissing = nav.missingShown && !locked;
-  // The empty required fields say so below themselves too, once "Next" was pressed. A payer key
-  // of the recipient who pays (`payer_email`) marks the recipient's field, where it is answered.
   const missingKey = fields.filter(Boolean).join("|");
   const stepMissing = useMemo(
     () => (showMissing ? { keys: missingFieldKeys(missingKey.split("|").filter(Boolean), recipientPays), message: text.required } : null),
     [showMissing, missingKey, recipientPays, text.required],
   );
   const next = () => {
-    // The page validates the fresh server response after flushing this step.
     nav.onNext?.();
   };
-  // The step could not be left because an entry was not saved: the fields that are marked are
-  // named here, each with the way to it (QA 2026-11-10, findings 8 and 23) — read off the form
-  // once the refusal has rendered its marks.
   const blocked = useContext(SaveBlockedContext);
-  // Fields that show an entry the form does not take (a date that does not exist): while there
-  // is one, the step says "not saved" instead of "saved" (verification 2026-11-10).
   const [refusedEntries, setRefusedEntries] = useState<ReadonlySet<object>>(() => new Set());
   const reportRefusedEntry = useCallback((key: object, refused: boolean) => {
     setRefusedEntries((current) => {
@@ -286,7 +250,6 @@ export function StepFrame({
           {open}
           {locked ? (
             <fieldset disabled className="m-0 min-w-0 space-y-3 border-0 p-0" data-testid="lead-request-step-locked">
-              {/* The date fields are no form controls of the browser: the scope disables them (QA 2026-11-10, A-1). */}
               <ReadOnlyScope banner={false}>{children}</ReadOnlyScope>
             </fieldset>
           ) : (
@@ -325,11 +288,6 @@ export function StepFrame({
 
 const GRID = "grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3";
 
-/**
- * The personal data of the request as a form that saves on its own: only the
- * changed fields, a refused value not again until it changes. Each step that
- * shows some of the fields has its own (only one step is on screen).
- */
 function usePersonalForm({
   request,
   text,
@@ -344,10 +302,9 @@ function usePersonalForm({
   onSaveState: (state: SaveState) => void;
 }) {
   const [draft, setDraft] = useState<PersonalDraft>(() => draftFromPersonalData(request.personal_data));
-  const savedRef = useRef<PersonalDraft>(draftFromPersonalData(request.personal_data));
-  const queuedDraftRef = useRef<PersonalDraft>(draftFromPersonalData(request.personal_data));
+  const savedRef = useRef<PersonalDraft>(draft);
+  const queuedDraftRef = useRef<PersonalDraft>(draft);
   const rejectedRef = useRef<RejectedPersonal>({});
-  // The postal code this form itself refused for its format (the server takes any).
   const zipFormatRef = useRef<string | null>(null);
   const failedRef = useRef(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<PersonalField, string>>>({});
@@ -362,16 +319,12 @@ function usePersonalForm({
       return runDraftSave(enqueue, fields, async () => {
         const rejected: RejectedPersonal = {};
         for (const [field, value] of Object.entries(rejectedRef.current)) {
-          // A postal code refused for Germany is fine once the country is another one.
           if (field === "zip_code" && zipFormatRef.current === value && !germanZipRefused(snapshot)) {
             zipFormatRef.current = null;
             continue;
           }
           if (rejectedValue(field, snapshot)?.value === value) rejected[field as PersonalField] = value;
         }
-        // A German postal code has five digits (QA 2026-11-10, finding 10): another value is not
-        // sent, and the field says so. Only when the person changes the code or the country —
-        // a stored code never holds anybody on the step.
         const changed = personalDataPatch(savedRef.current, snapshot);
         if (("zip_code" in changed || "country" in changed) && germanZipRefused(snapshot)) {
           const zip = rejectedValue("zip_code", snapshot)?.value ?? "";
@@ -410,8 +363,6 @@ function usePersonalForm({
         }
         rejectedRef.current = rejected;
         const wasFailed = failedRef.current;
-        // Empty required names are deliberately excluded from the PATCH; that
-        // must not allow navigation to silently restore a previously saved name.
         const clearedName = (["first_name", "last_name"] as const).some(
           (field) => Boolean(savedRef.current[field].trim()) && !snapshot[field].trim(),
         );
@@ -425,7 +376,6 @@ function usePersonalForm({
   );
 
   useAutosave(draft, save);
-  // The other parent saved meanwhile (the request was re-read): untouched fields follow.
   useServerDraftSync({
     incoming: draftFromPersonalData(request.personal_data),
     draft,
@@ -452,29 +402,18 @@ function usePersonalForm({
   return { draft, set, setDraft, errorFor, fieldProps };
 }
 
-/**
- * Step 1 "Einwilligung & Person": the consent to process the request data
- * first (the uploads need it), the person as in the passport, and who acts
- * for the lead — an adult's two answers, or a minor's parents with names and
- * contacts.
- */
 export function PersonStep({ request, text, lang, enqueue, onChange, missing, nav }: StepProps) {
   const parts = usePartStates();
   const personal = usePersonalForm({ request, text, enqueue, onChange, onSaveState: parts.on("personal") });
   const identification = useIdentificationForm({ request, text, enqueue, onChange, onSaveState: parts.on("identification") });
   const withIdentification = request.identification !== undefined;
   const { draft, set, errorFor, fieldProps } = personal;
-  // The step's list follows the badge: the consent only while the request was never sent (QA 2026-10-24).
   const consentMissing = inquiryConsentMissing(request) ? [{ label: text.sectionConsent, field: "inquiry_consent" }] : [];
 
-  // A guardian may set the child's date of birth while it is empty; a stored one is GMED's to correct.
   const dobLocked = request.access_kind === "guardian" && Boolean(request.personal_data.date_of_birth);
   const showLatinNameHint = /\p{Script=Cyrillic}/u.test([draft.first_name, draft.last_name, draft.middle_name].join(" "));
   const cabinetLang = asLeadCabinetLang(lang);
   const showNamePassportHint = showLatinNameHint || cabinetLang === "ru" || cabinetLang === "uk";
-  // A passport name has Latin letters only (accents such as ü or é are fine),
-  // spaces, hyphens, apostrophes and dots; a Cyrillic name gets the passport
-  // spelling as a suggestion the lead confirms with one click.
   const nameNeedsLatin = (field: "first_name" | "last_name" | "middle_name") =>
     Boolean(draft[field].trim()) && nameNeedsLatinSpelling(draft[field]);
   const nameCorrection = (field: "first_name" | "last_name" | "middle_name") => {
@@ -511,11 +450,9 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
       "aria-describedby": [props["aria-describedby"], showNamePassportHint ? "lead-request-name-passport-hint" : null, nameNeedsLatin(field) ? `lead-request-${field}-latin-hint` : null].filter(Boolean).join(" "),
     };
   };
-  // After the send the consent stays open (to withdraw it); the rest is read-only.
   const sent = Boolean(request.submitted_at);
   const consentSection = (
     <>
-      {/* The consent the request and the upload of the identity document need, at the end of the step (owner 2026-10-29). */}
       <Section icon={ShieldCheck} title={text.sectionConsent} compact>
         <ConsentCheckbox
           request={request}
@@ -575,7 +512,6 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
             text={text}
             error={errorFor("first_name")}
             required
-            // The salutation takes the first cell: the two names stay side by side.
             className={withIdentification ? "sm:col-start-1 lg:col-start-auto" : undefined}
           >
             <Input
@@ -610,7 +546,6 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
             />
             {nameCorrection("middle_name")}
           </FormField>
-          {/* A date of birth the field did not take (31.02., in the future) says so, not "required". */}
           <DateRefusal lang={lang} value={draft.date_of_birth} limits={{ min: "1900-01-01", max: appDateKey() }}>{(birthDate) => (
           <FormField field="date_of_birth" text={text} error={birthDate.message ?? errorFor("date_of_birth")} required>
             {birthDate.wrap(<Input
@@ -623,8 +558,6 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
               max={appDateKey()}
               min="1900-01-01"
               onPickerValidation={birthDate.onPickerValidation}
-              // A parent sets the child's date of birth once; a stored one only GMED corrects
-              // (the server refuses the change: `dob_staff_only`).
               disabled={dobLocked}
               aria-describedby={[fieldProps("date_of_birth")["aria-describedby"], birthDate.message ? "lead-request-date_of_birth-error" : null, dobLocked ? "lead-request-date_of_birth-locked" : null].filter(Boolean).join(" ") || undefined}
               value={draft.date_of_birth}
@@ -666,7 +599,6 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
         </div>
       </Section>
 
-      {/* Address and contact (owner 2026-10-09: one tab with the consent and the person). */}
       <Section icon={MapPin} title={childSectionTitle(text, "address", request.minor)}>
         <div className={GRID}>
           <FormField field="address_supplement" text={text} error={errorFor("address_supplement")} className="sm:col-span-2">
@@ -757,7 +689,6 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
         {withIdentification ? <ContactChannelsField form={identification} text={text} /> : null}
       </Section>
 
-      {/* An older server does not know who acts for the lead. Adult or minor: the block starts anew with the other questions. */}
       {request.representation ? (
         <div id={SECTION_ANCHORS.representatives} className="scroll-mt-4 space-y-3">
           <RepresentationSection
@@ -779,7 +710,6 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
   );
 }
 
-/** Step 2 "Kontakt & Wohnsitz": the address and the country of residence, phone, language and contact channels. */
 export function ContactStep({ request, text, lang, enqueue, onChange, missing, nav }: StepProps) {
   const parts = usePartStates();
   const { draft, set, errorFor, fieldProps } = usePersonalForm({
@@ -878,22 +808,13 @@ export function ContactStep({ request, text, lang, enqueue, onChange, missing, n
   );
 }
 
-/**
- * Step 3 "Ausweis": a photo or scan of the identity document. The client only
- * uploads it (owner 2026-11-21, reverses 2026-11-10): staff enter the
- * document's data in the wizard.
- */
 export function IdentityStep({ request, text, lang, enqueue, onChange, missing, nav }: StepProps) {
   const parts = usePartStates();
   const identification = useIdentificationForm({ request, text, enqueue, onChange, onSaveState: parts.on("identification") });
-  // A parent's login for a minor uploads two documents here: the child's and the own one
-  // (owner report 2026-10-21: "I uploaded my passport and my child's" — only the child's arrived).
   const parentOfMinor = request.access_kind === "guardian" && request.minor && Boolean(request.representation);
-  // Staff on a minor's form upload the parents' copies here too, each parent's (owner 2026-10-30).
   const staffParentSlots = staffForChild(request) && request.representation ? parentDocumentSlots(request) : [];
   const forChild = parentOfMinor || staffParentSlots.length > 0;
   const staffMode = useCabinetStaffMode();
-  // Three uploads on one step: "consent first" is said once above them (labels audit 2026-10-26, A6).
   const consentNoteAbove = forChild && !consentGiven(request, INQUIRY_CONSENT);
   return (
     <StepFrame testId="lead-request-step-identity" step="identity" request={request} text={text} missing={missing} nav={nav} saveState={parts.state} lockExempt={refusedIdentityUploadKeys(request).length > 0}>
@@ -908,8 +829,6 @@ export function IdentityStep({ request, text, lang, enqueue, onChange, missing, 
             onChange={onChange}
             title={forChild ? text.childDocumentTitle : undefined}
           />
-          {/* The client only uploads the copy (owner 2026-11-21); staff filling in the form
-              for the client keep the document's data and the reading of the scan. */}
           {staffMode ? (
             <>
               <LeadRequestIdentityRecognition
@@ -939,12 +858,6 @@ export function IdentityStep({ request, text, lang, enqueue, onChange, missing, 
   );
 }
 
-/**
- * The parent's own identity copy on step "Document": the same upload as in
- * the parent's block of "Legal representatives" (both show the same files).
- * Until the login is one of the request's representatives there is nobody
- * to upload for: a pointer to that section instead.
- */
 export function OwnRepresentativeDocumentSection({
   request,
   text,
@@ -1010,12 +923,6 @@ export function OwnRepresentativeDocumentSection({
   );
 }
 
-/**
- * The other parent's identity copy on step "Document" (QA 2026-10-22): with
- * joint custody both parents' copies are uploaded here, where the missing
- * list of this step points (`rep1_id_upload` / `rep2_id_upload`), not in the
- * persons' forms of step 1. Until that parent is named there, a pointer.
- */
 export function OtherParentDocumentSection({
   request,
   text,
@@ -1025,7 +932,6 @@ export function OtherParentDocumentSection({
   slot: givenSlot,
 }: Pick<StepProps, "request" | "text" | "enqueue" | "onChange"> & {
   lang?: string;
-  /** Staff on a minor's form name the parent's place: they are none of the parents (owner 2026-10-30). */
   slot?: "rep1" | "rep2";
 }) {
   const representation = request.representation;
@@ -1105,24 +1011,12 @@ export function OtherParentDocumentSection({
   );
 }
 
-/**
- * The parents' places whose identity copy staff upload on step "Document" of
- * a minor's form (owner 2026-10-30): the first parent, and the second under
- * joint custody. A guardian (Vormund) keeps the own copy in the persons' step.
- */
 export function parentDocumentSlots(request: Pick<LeadRequest, "representation">): ("rep1" | "rep2")[] {
   const custody = request.representation?.custody;
   if (custody === "joint") return ["rep1", "rep2"];
-  // A Vormund's copy and proof are asked at the release: staff enter them here too (QA 2026-10-31, B-5).
   return custody === "sole_parent" || custody === "guardian" ? ["rep1"] : [];
 }
 
-/**
- * Step 3 "Versicherung & Rechnung" (owner spec 2026-10-11): the insurance,
- * then who receives the invoice and whether that recipient pays — "who pays"
- * is part of it —, the bare payment method, and the paying parent's own
- * questions.
- */
 export function BillingStep({ request, text, enqueue, onChange, lang, missing, nav }: StepProps) {
   const parts = usePartStates();
   const { draft, set, setDraft, errorFor, fieldProps } = usePersonalForm({
@@ -1132,16 +1026,13 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
     onChange,
     onSaveState: parts.on("personal"),
   });
-  // The reason an organisation pays is a GwG statement; an older server does not know them.
   const identification = useIdentificationForm({ request, text, enqueue, onChange, onSaveState: parts.on("identification") });
   const withIdentification = request.identification !== undefined;
   const guardian = request.access_kind === "guardian";
   const flowKnown = knowsRecipient(request);
-  // The payment method belongs to the payer named: asked once somebody is.
   const recipient = draftFromRecipient(request.billing);
   const payerNamed = Boolean(request.payer) && (!flowKnown || payerFitsFlow(flowOf(recipient), request.payer, recipient,
     payerAnswer(request.payer, request.payer_self_template) === "guardian" || request.billing?.payment_route_by === "guardian", request.representation?.representatives));
-  // The paying parent answers the own payment route also after the send (the server allows it).
   const ownRouteAfterSend = Boolean(request.submitted_at) && request.billing?.payment_route_by === "guardian";
   const paymentRoute = request.billing ? (
     <div id={SECTION_ANCHORS.paymentRoute} className="scroll-mt-4 space-y-3">
@@ -1176,7 +1067,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
       missing={missing}
       nav={nav}
       saveState={parts.state}
-      // After the send the paying parent's own questions and payment route stay open (owner 2026-10-26).
       open={request.submitted_at && (request.payer_questionnaire || ownRouteAfterSend) ? <>{ownRouteAfterSend ? paymentRoute : null}{request.payer_questionnaire ? payerQuestionnaire : null}</> : undefined}
     >
       <Section icon={ShieldPlus} title={childSectionTitle(text, "insurance", request.minor)}>
@@ -1194,13 +1084,11 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
               value={draft.has_insurance}
               onChange={(event) => setDraft((current) => withInsuranceAnswer(current, event.target.value))}
             >
-              {/* The empty choice reads like every other select, not like a saved "no answer" (B2). */}
               <option value="">{text.choose}</option>
               <option value="yes">{text.insuranceAnswerOptions.yes}</option>
               <option value="no">{text.insuranceAnswerOptions.no}</option>
             </NativeComboboxSelect>
           </LabeledField>
-          {/* The details exist only for an insured person. */}
           {draft.has_insurance === "yes" ? (
             <>
               <FormField field="insurance_type" text={text} error={errorFor("insurance_type")} required>
@@ -1216,7 +1104,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
                       {text.insuranceTypeOptions[value]}
                     </option>
                   ))}
-                  {/* Staff may set the self-payer type with an insurance: it is named, not "value unavailable" (recheck 2026-11-11). */}
                   {draft.insurance_type === "self_pay" ? <option value="self_pay">{text.insuranceTypeSelfPay}</option> : null}
                 </NativeComboboxSelect>
               </FormField>
@@ -1257,7 +1144,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
           ) : null}
         </div>
       </Section>
-      {/* The invoice recipient first, who pays with it (owner spec 2026-10-11). */}
       {request.billing && flowKnown && request.payer !== undefined ? (
         <div id={SECTION_ANCHORS.payer} className="scroll-mt-4 space-y-3">
           <InvoiceRecipientSection
@@ -1271,7 +1157,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
           />
         </div>
       ) : null}
-      {/* An older server: who pays, then section 7 as it was asked. */}
       {!flowKnown && request.payer !== undefined ? (
         <div id={SECTION_ANCHORS.payer} className="scroll-mt-4 space-y-3">
           <PayerSection
@@ -1283,7 +1168,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
             enqueue={enqueue}
             onChange={onChange}
             onSaveState={parts.on("payer")}
-            // Every answer of "who pays", as before the recipient came first.
             choices={payerChoices(
               { recipient: "third_party", isPayer: "no" },
               request,
@@ -1304,7 +1188,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
           part="invoice"
         />
       ) : null}
-      {/* How the patient side will pay: once the payer is named. The details are follow-up block C. */}
       {request.billing && flowKnown && payerNamed && request.follow_up !== undefined && !ownRouteAfterSend ? (
         <div id={SECTION_ANCHORS.paymentRoute} className="scroll-mt-4 space-y-3">
           <BillingSections
@@ -1319,9 +1202,7 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
           />
         </div>
       ) : null}
-      {/* The parent who pays answers the payer-only questions (phase 3a); set for that login only. */}
       {request.payer_questionnaire && !request.submitted_at ? payerQuestionnaire : null}
-      {/* An older server still asks the payment route with the base form. */}
       {request.billing && request.follow_up === undefined ? (
         <div id={SECTION_ANCHORS.paymentRoute} className="scroll-mt-4 space-y-3">
           <BillingSections
@@ -1340,7 +1221,6 @@ export function BillingStep({ request, text, enqueue, onChange, lang, missing, n
   );
 }
 
-/** Step 6 "Erklärungen": the legal questions, yes or no only. */
 export function DeclarationsStep({ request, text, enqueue, onChange, missing, nav }: StepProps) {
   const parts = usePartStates();
   const identification = useIdentificationForm({ request, text, enqueue, onChange, onSaveState: parts.on("identification") });
@@ -1353,15 +1233,9 @@ export function DeclarationsStep({ request, text, enqueue, onChange, missing, na
   );
 }
 
-/**
- * Step "Anliegen & Unterlagen" (13.1): the reason of the request in the
- * lead's own words, and the medical documents under the Art. 9 consent.
- * Specialty and "already a patient?" are not asked.
- */
 export function DocumentsStep({ request, text, lang, enqueue, onChange, missing, nav }: StepProps) {
   const parts = usePartStates();
   const identification = useIdentificationForm({ request, text, enqueue, onChange, onSaveState: parts.on("identification") });
-  // A server that knows the reason sends its key (also as `null`) or lists it as missing.
   const asksReason =
     (request.identification !== undefined && "request_reason" in request.identification) ||
     request.progress.missing_for_submit.includes("request_reason");
@@ -1370,13 +1244,14 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const uploadRequestRef = useRef(0);
   const full = uploadLimitReached(request);
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0) return;
+    const uploadRequest = ++uploadRequestRef.current;
     setUploading(true);
     const nextErrors: string[] = [];
-    // Sending from the next step must wait for every selected document.
     await enqueue(async () => {
       for (const file of files) {
         if (file.size === 0) {
@@ -1393,9 +1268,12 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
           nextErrors.push(`${file.name}: ${errorMessage(cause, text)}`);
         }
       }
+    }).finally(() => {
+      if (uploadRequestRef.current === uploadRequest) {
+        setErrors(nextErrors);
+        setUploading(false);
+      }
     });
-    setErrors(nextErrors);
-    setUploading(false);
   }
 
   async function remove(documentId: string) {
@@ -1407,8 +1285,6 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
     }
   }
 
-  // After the send (owner 2026-10-26): the reason is read-only, documents are added
-  // («Dokumente nachreichen») without a new send, the consents stay open to withdraw.
   const sent = Boolean(request.submitted_at);
   const consentSection = (
     <Section icon={HeartPulse} title={text.healthConsentTitle}>
@@ -1428,7 +1304,6 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
         withdrawAfterSend
         invalidText={nav.missingShown && healthConsentMissing(request) ? text.healthConsentRequired : null}
       />
-      {/* The reason and the uploads below wait for this consent: said once, here (labels audit 2026-10-26, A6). */}
       {!consentReady ? <ConsentNeededNote>{text.healthConsentRequired}</ConsentNeededNote> : null}
     </Section>
   );
@@ -1488,7 +1363,6 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
       />
     </Section>
   );
-  // The person's own choice of the consent form options (2026-10-12).
   const choicesSection = (
     <ConsentFormChoicesSection request={request} lang={lang} enqueue={enqueue} onChange={onChange} onSaveState={parts.on("consentForm")} />
   );
@@ -1516,13 +1390,6 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
   );
 }
 
-/**
- * The languages the cabinet offers: only those the browser can name in the
- * cabinet language (no raw codes such as "Aa"), each name once (QA 2026-10-11
- * N-02: Akan and Twi are both «Акан» in Russian; the first code stays, the
- * chosen one always), sorted by that name.
- */
-/** The languages GMED serves (owner 2026-10-29); a stored other language stays as the last option. */
 function cabinetLanguageOptions(_lang: string, current = "") {
   return preferredLanguageOptions(LANGUAGE_OPTIONS, current);
 }

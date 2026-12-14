@@ -57,10 +57,8 @@ function state(patch: Record<string, unknown> = {}, pkg: Record<string, unknown>
   })!;
 }
 
-/** The visible text of the markup, every tag replaced by one space. */
 const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-/** The markup of the send button alone. */
 const sendButton = (html: string) =>
   html.match(/<button(?:(?!<button).)*?An den Zahler zur Unterschrift senden<\/button>/)?.[0] ?? "";
 
@@ -112,7 +110,6 @@ describe("LeadPayerPackagePanel paper signature (DEV QA 2026-10-30)", () => {
       "lead-payer-package-paper-sign-",
     );
     expect(paperRender(state({}, {}), false)).not.toContain("lead-payer-package-paper-sign-");
-    // Nothing prepared yet: nothing to sign.
     expect(paperRender(state())).not.toContain("lead-payer-package-paper-sign-");
   });
 });
@@ -142,7 +139,6 @@ describe("LeadPayerPackagePanel after the payer was replaced (W2 N2)", () => {
     expect(text).not.toContain("Selbstauskunft на бумаге");
     expect(text).not.toContain("ответил на бумаге");
     expect(text).not.toContain("идентифицирован на бумаге");
-    // The own papers of the payer named now keep their words.
     expect(textOf(render(value, { paper }))).toContain("идентифицирован на бумаге");
   });
 
@@ -161,7 +157,6 @@ describe("LeadPayerPackagePanel", () => {
       expect(html).toContain(label);
     }
     expect(html.match(/ещё не создан/g)).toHaveLength(4);
-    // The signer stands in a chip of its own beside the label (owner polish 2026-10-29).
     expect(textOf(html)).toContain("Подписывает: Viktor Zahler · viktor.zahler@example.com");
     expect(html).toContain("Подготовить документы");
     expect(html).not.toContain("Отправить плательщику на подпись");
@@ -180,7 +175,6 @@ describe("LeadPayerPackagePanel", () => {
     expect(html).toContain("Sprache der Einladung");
     expect(html).toMatch(/aria-pressed="true"[^>]*>DE</);
     for (const language of ["EN", "FR", "IT"]) expect(html).toContain(`>${language}<`);
-    // Not sent yet: no details.
     expect(html).not.toContain("data-details-for");
   });
 
@@ -216,7 +210,6 @@ describe("LeadPayerPackagePanel", () => {
         { status: "signed", request_id: "request-1", sent_at: "2026-10-06T11:00:00Z", signed_at: "2026-10-07T08:15:00Z", documents: signedDocuments },
       ),
     );
-    // Each signed document shows a «Подписан» chip beside a date chip (owner polish 2026-10-29).
     expect(html.match(/data-testid="lead-payer-package-signed-/g)).toHaveLength(4);
     const documentRows = html.split(/<li\b/).slice(1).map((row) => row.split("</li>")[0]);
     expect(documentRows).toHaveLength(4);
@@ -232,7 +225,6 @@ describe("LeadPayerPackagePanel", () => {
     expect(blocked).toContain("Пациент ещё не согласился на передачу сметы плательщику");
     expect(blocked).not.toContain("Подготовить документы");
     const disconnected = render(state({ signature_enabled: false }, {}), { tx: de });
-    // The hint stands beside the disabled QES button (QA 2026-10-25).
     expect(disconnected).toContain("Elektronische Signatur ist deaktiviert – bitte die Unterschrift auf Papier verwenden");
     expect(disconnected).toContain('data-testid="lead-payer-package-send-hint"');
     expect(sendButton(disconnected)).toContain('disabled=""');
@@ -246,11 +238,9 @@ describe("LeadPayerPackagePanel", () => {
     expect(html).toContain("Плательщик ответил на бумаге (Selbstauskunft подписана)");
     expect(html).toContain("Плательщик идентифицирован на бумаге");
     expect(html).not.toContain("Идентификация плательщика (QES): ещё нет");
-    // The other documents are still missing.
     expect(html.match(/ещё не создан</g)?.length).toBe(3);
     const german = render(state({ blocked_reason: "payer_not_submitted", can_prepare: false }), { paper, tx: de });
     expect(german).toContain("Selbstauskunft auf Papier – unterschrieben");
-    // Before the paper copy is signed, the link's wording stands.
     const waiting = render(state({ blocked_reason: "payer_not_submitted", can_prepare: false }), {
       paper: { ...paper, identified: false, self_disclosure_signed: false },
     });

@@ -38,7 +38,6 @@ function representative(patch: Partial<RepresentativeIdentification> & { id: str
   };
 }
 
-/** A lead as the server answers it: an adult unless the patch says otherwise. */
 function status(patch: Partial<LeadIdentificationStatus> = {}): LeadIdentificationStatus {
   return { contract_partner: NOTHING, payer: null, minor: false, representatives: [], acting_persons: [], ...patch };
 }
@@ -110,7 +109,6 @@ describe("normalizeLeadIdentificationStatus", () => {
           qes: null,
           own_account_payment: CONFIRMED,
         },
-        // Not an acting person: a minor's slot, no slot, no id.
         { id: "33333333-3333-4333-8333-333333333333", slot: "rep1", name: "Tante Muster" },
         { id: "44444444-4444-4444-8444-444444444444", name: "Onkel Muster" },
         { slot: "agent", name: "Nobody" },
@@ -124,7 +122,6 @@ describe("normalizeLeadIdentificationStatus", () => {
         role: "authorised_representative",
       },
       {
-        // Without the flag there is no e-mail.
         ...representative({
           id: ANNA_ID,
           name: "Mia Betreuerin",
@@ -136,12 +133,9 @@ describe("normalizeLeadIdentificationStatus", () => {
         role: "legal_guardian",
       },
     ]);
-    // The subject always follows the id.
     expect(answer?.acting_persons[0].subject).toBe(`representative:${BEN_ID}`);
     expect(answer?.representatives).toEqual([]);
-    // A minor is represented by the legal representatives only.
     expect(normalizeLeadIdentificationStatus({ ...raw, minor: true })?.acting_persons).toEqual([]);
-    // An older server: no acting persons.
     expect(normalizeLeadIdentificationStatus({ contract_partner: {} })?.acting_persons).toEqual([]);
   });
 
@@ -167,7 +161,6 @@ describe("normalizeLeadIdentificationStatus", () => {
 
   it("reads the legal representatives of a minor, each with the own signature and payment", () => {
     const answer = normalizeLeadIdentificationStatus({
-      // The child neither signs nor pays.
       contract_partner: { qes: null, own_account_payment: null },
       payer: null,
       minor: true,
@@ -182,7 +175,6 @@ describe("normalizeLeadIdentificationStatus", () => {
           own_account_payment: CONFIRMED,
         },
         { id: BEN_ID, subject: "payer", name: "Ben Muster", relation: null, qes: null, own_account_payment: null },
-        // Not a person: no id.
         { name: "Nobody" },
         "text",
       ],
@@ -192,7 +184,6 @@ describe("normalizeLeadIdentificationStatus", () => {
         minor: true,
         representatives: [
           representative({ id: ANNA_ID, name: "Anna Muster", qes: SIGNED, own_account_payment: CONFIRMED }),
-          // The subject always follows the id; without the flag there is no e-mail.
           representative({ id: BEN_ID, name: "Ben Muster", relation: null, has_email: false }),
         ],
       }),
@@ -242,7 +233,6 @@ describe("qualifiedSignatureLabel", () => {
   });
 
   it("dates the signature on the Berlin day", () => {
-    // 22:30 UTC is already the next day in Berlin.
     const person = { ...NOTHING, qes: { signed_at: "2026-10-04T22:30:00Z", test_mode: false } };
     expect(qualifiedSignatureLabel(person, ru)).toEqual({
       tone: "success",
@@ -295,7 +285,6 @@ describe("ownAccountPaymentLabel", () => {
 
 describe("identificationPersons", () => {
   const line = { detail: "", canConfirm: true, paymentExpected: true, paidByThirdParty: false, wide: false, note: "" };
-  // Owner decision 2026-10-22: with a third-party payer only the payer's line expects the payment.
   const notPaying = { paymentExpected: false, paidByThirdParty: true };
 
   it("lists the patient alone while the patient pays", () => {
@@ -323,13 +312,11 @@ describe("identificationPersons", () => {
     expect(ownAccountPaymentLabel(patient.person, de, false, true).text).toBe(
       "Keine Zahlung vom eigenen Konto erwartet (Zahlung durch Dritte)",
     );
-    // A payment confirmed before still shows (and can be taken back).
     expect(ownAccountPaymentLabel({ ...NOTHING, own_account_payment: CONFIRMED }, ru, false, true).tone).toBe("success");
   });
 
   it("lists the legal representatives of a minor and no line for the child", () => {
     const minor = status({
-      // Whatever an older row says about the child: it has no line.
       contract_partner: { qes: SIGNED, own_account_payment: CONFIRMED },
       minor: true,
       representatives: [
@@ -344,7 +331,6 @@ describe("identificationPersons", () => {
         detail: "родитель",
         person: { qes: SIGNED, own_account_payment: CONFIRMED },
         canConfirm: true,
-        // Nobody is named as payer yet: either parent may pay.
         paymentExpected: true,
         paidByThirdParty: false,
         wide: false,
@@ -359,7 +345,6 @@ describe("identificationPersons", () => {
         paymentExpected: true,
         paidByThirdParty: false,
         wide: false,
-        // A signature is attributed by the signer's e-mail.
         note: "нет e-mail — подпись не засчитается",
       },
     ]);
@@ -400,7 +385,6 @@ describe("identificationPersons", () => {
         ...line,
         ...notPaying,
         subject: `representative:${ANNA_ID}`,
-        // Without a name the line is captioned by the role.
         role: "Опекун (Betreuer)",
         detail: "опекун (Betreuer)",
         person: { qes: null, own_account_payment: CONFIRMED },
@@ -432,14 +416,11 @@ describe("identificationPersons", () => {
         representative({ id: ANNA_ID, name: "Anna Muster", qes: SIGNED, own_account_payment: CONFIRMED }),
         representative({ id: BEN_ID, name: "Ben Muster" }),
       ],
-      // The server repeats the representative's values; the line reads them from the representative.
       payer: { ...NOTHING, same_person_as: `representative:${ANNA_ID}` },
     });
     const persons = identificationPersons(minor, ru);
-    // No second line for the payer.
     expect(persons.map((person) => person.subject)).toEqual([`representative:${ANNA_ID}`, `representative:${BEN_ID}`]);
     expect(persons[0]).toMatchObject({ detail: "родитель · плательщик", canConfirm: true, paymentExpected: true });
-    // The other parent only signs.
     expect(persons[1]).toMatchObject({ detail: "родитель", paymentExpected: false });
     expect(identificationPersons(minor, de)[0].detail).toBe("Elternteil · Zahler/in");
   });
@@ -463,7 +444,6 @@ describe("identificationPersons", () => {
   it("knows a minor without a parent or guardian on file", () => {
     const alone = status({ minor: true, payer: { ...NOTHING, same_person_as: null } });
     expect(identificationLacksRepresentative(alone)).toBe(true);
-    // Only the payer is left to identify.
     expect(identificationPersons(alone, ru).map((person) => person.subject)).toEqual(["payer"]);
   });
 });
@@ -487,7 +467,6 @@ describe("when the status is loaded again", () => {
     expect(identificationStatusChanged({ type: "lead.updated", payload: { identification_updated: true } })).toBe(true);
     expect(identificationStatusChanged({ type: "lead.updated", payload: {} })).toBe(false);
     expect(identificationStatusChanged({ type: "lead.portal_updated", payload: { change: "payer" } })).toBe(true);
-    // A parent in the cabinet (with `access_kind`) or a colleague (without).
     expect(
       identificationStatusChanged({ type: "lead.portal_updated", payload: { change: "representation", access_kind: "guardian" } }),
     ).toBe(true);

@@ -1,0 +1,1 @@
+export { InterpretersPage } from "./page";

@@ -447,8 +447,6 @@ function useCaseWorkspaceProviderContent({
         ])
           .then(([clinical, narrativeHistory]) => {
             if (signal.aborted) return;
-            // The case workspace is only a projection of patient-owned records;
-            // never copy or expose records attributed to another case.
             const diagnoses = diagnosesForCase(
               clinical.diagnoses ?? [],
               result.id,

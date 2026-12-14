@@ -1,21 +1,3 @@
-//! Supplier costs GMED absorbs instead of re-billing them to the patient
-//! (owner 2026-10-12).
-//!
-//! A GMED-paid supplier cost stays a patient receivable until a patient
-//! invoice re-bills it. A credit note on that invoice below the cost reverses
-//! the credited part of the allocation (QA D-64), so the cost is "not billed"
-//! again and counts as patient debt. Billing drops that rest from re-billing
-//! with a reason: `POST /external-invoices/{id}/rebilling-waivers` records a
-//! waiver over the whole open receivable of the supplier invoice. The
-//! receivable view (`external_invoice_receivable_balances`) subtracts active
-//! waivers, so the cost leaves «Расходы для перевыставления», the account
-//! statement debt, the patient balances and the company receivables at once.
-//! The supplier invoice, its payments and their bookkeeping do not change.
-//!
-//! Waivers are append-only; a wrong one is reversed once with a reason
-//! (`…/rebilling-waivers/{waiver_id}/reversal`), which puts the amount back
-//! into re-billing. Both write their audit row in the same transaction.
-
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -36,13 +18,9 @@ use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
 
-/// Error code: the reason is missing or not 3–1000 characters.
 pub(crate) const REBILLING_WAIVER_REASON_REQUIRED: &str = "rebilling_waiver_reason_required";
-/// Error code: the supplier invoice has no open patient receivable to waive.
 pub(crate) const REBILLING_WAIVER_NOTHING_TO_WAIVE: &str = "rebilling_waiver_nothing_to_waive";
-/// Error code: cancelled or company supplier invoices are no patient receivable.
 pub(crate) const REBILLING_WAIVER_NOT_POSSIBLE: &str = "rebilling_waiver_not_possible";
-/// Error code: the waiver was reversed already.
 pub(crate) const REBILLING_WAIVER_ALREADY_REVERSED: &str = "rebilling_waiver_already_reversed";
 
 pub(super) fn router() -> Router<AppState> {
@@ -68,7 +46,6 @@ struct ReverseRebillingWaiverRequest {
     reason: Option<String>,
 }
 
-/// The reason of a waiver or of its reversal: 3–1000 characters.
 fn normalize_reason(value: Option<&str>) -> Option<String> {
     let value = value.map(str::trim)?;
     (3..=1000)
@@ -101,9 +78,6 @@ fn waiver_json(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-/// The supplier invoice row a waiver changes, locked for the transaction
-/// (allocations lock the same row, so the open receivable cannot change
-/// between the check and the write).
 struct LockedExternalInvoice {
     patient_id: Option<Uuid>,
     status: String,
@@ -130,8 +104,6 @@ async fn lock_external_invoice(
     }))
 }
 
-/// `POST /external-invoices/{id}/rebilling-waivers` — GMED bears the open
-/// patient receivable of a supplier invoice (CEO, Billing).
 async fn create_rebilling_waiver(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -276,8 +248,6 @@ async fn create_rebilling_waiver(
     (StatusCode::CREATED, Json(waiver_json(&waiver))).into_response()
 }
 
-/// `POST /external-invoices/{id}/rebilling-waivers/{waiver_id}/reversal` —
-/// the waived amount is patient receivable again (CEO, Billing).
 async fn reverse_rebilling_waiver(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -323,8 +293,6 @@ async fn reverse_rebilling_waiver(
             json!({}),
         );
     }
-    // A closed settlement counted the cost as GMED's: the amount coming back
-    // would be a debt nothing settles (QA 2026-10-31, R4-4).
     let settlement_closed = match sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS (
                SELECT 1

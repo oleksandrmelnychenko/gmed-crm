@@ -1,10 +1,5 @@
 import { cn } from "@/lib/utils";
 
-/**
- * A small «mollie» wordmark pill next to a payment made through Mollie
- * (owner 2026-11-28). Plain text, no copied artwork: swap in the official
- * badge from Mollie's brand assets if wanted.
- */
 export function MollieMark({ className }: { className?: string }) {
   return (
     <span
@@ -20,7 +15,6 @@ export function MollieMark({ className }: { className?: string }) {
   );
 }
 
-/** A payment method label with the Mollie pill for `mollie`. */
 export function PaymentMethodWithMark({ method, label }: { method: string; label: string }) {
   if (method !== "mollie") return <>{label}</>;
   return (

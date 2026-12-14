@@ -136,8 +136,6 @@ describe("dismissal guard", () => {
     }
     vi.stubGlobal("Element", FakeElement)
 
-    // QA 2026-10-25, F-V1: the list closed and prevented the default; the dialog
-    // must not ask "close without saving?" for the same key press.
     const handled = { target: new FakeElement(), defaultPrevented: true } as unknown as Event
     expect(isAuxiliaryOverlayEscape("escape-key", handled)).toBe(true)
     expect(isAuxiliaryOverlayEscape("escape-key", handled)).toBe(true)
@@ -146,7 +144,6 @@ describe("dismissal guard", () => {
   })
 
   it("closes the dialog on Escape in the search input of a list that is already closing", () => {
-    // Closest-match emulation: the list root carries data-closed during its exit animation.
     class FakeElement {
       closing: boolean
       constructor(closing: boolean) {

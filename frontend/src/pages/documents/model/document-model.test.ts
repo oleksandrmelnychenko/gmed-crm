@@ -54,7 +54,6 @@ describe("translation assignees and upload refusals (QA 2026-11-12)", () => {
     expect(isTranslationAssigneeRole("billing", false)).toBe(false);
   });
 
-  // QA 2026-11-13 F-x9: the team lead finds the interpreters first.
   it("lists interpreters first in the translator picker", () => {
     const sorted = sortTranslationAssignees([
       { role: "ceo", name: "Anna CEO" },
@@ -134,7 +133,6 @@ describe("commercial document context", () => {
   it("requires an order only for order-bound commercial templates", () => {
     expect(documentTemplateRequiresOrder("single_order")).toBe(true);
     expect(documentTemplateRequiresOrder("order_cost_estimate")).toBe(true);
-    // QA 2026-11-11 L9: a KÜE without an order was saved blank.
     expect(documentTemplateRequiresOrder("cost_coverage_declaration")).toBe(true);
     expect(documentTemplateRequiresOrder("cost_estimate")).toBe(false);
     expect(documentTemplateRequiresOrder("privacy_consents")).toBe(false);
@@ -170,9 +168,7 @@ describe("buildStandardDocumentName", () => {
     expect(name("payer_self_disclosure", "compliance_aml")).toContain("Selbstauskunft der zahlenden Person vom 06.10.2026");
     expect(name("patient_payer_statement", "compliance_aml")).toContain("Erklärung zur Kostenübernahme durch Dritte vom 06.10.2026");
     expect(name("payer_cost_estimate", "finance_payer_cost_estimate")).toContain("Kostenvoranschlag für die zahlende Person vom 06.10.2026");
-    // The lead's own patient form, signed in the lead's package.
     expect(name("lead_self_disclosure", "compliance_aml")).toContain("Patientenformular – Angaben und Erklärungen vom 06.10.2026");
-    // The payer's copy of the cost estimate belongs to an order.
     expect(documentTemplateRequiresOrder("payer_cost_estimate")).toBe(true);
     expect(documentTemplateSupportsOrderContext("payer_cost_estimate")).toBe(true);
   });
@@ -219,7 +215,6 @@ describe("buildStandardDocumentName", () => {
   });
 
   it("names a document dated by an instant after its Berlin calendar day", () => {
-    // 27 Sep 23:30 in Berlin (28 Sep in Kyiv) and 28 Sep 00:30 in Berlin (27 Sep in UTC).
     expect(
       buildStandardDocumentName({ category: "consent", art: "privacy_information", documentDate: new Date("2026-09-27T21:30:00Z") }),
     ).toBe("ADMIN-Informationsblatt zum Datenschutz vom 27.09.2026");
@@ -902,7 +897,6 @@ describe("document intake review", () => {
     expect(intakeReviewNeedsClassification("medical_report", "")).toBe(true);
     expect(intakeReviewNeedsClassification("medical_report", "portal_upload")).toBe(true);
     expect(intakeReviewNeedsClassification("medical_report", "medical_arztbrief")).toBe(false);
-    // Every portal upload kind is a placeholder until staff pick a real type.
     expect(intakeReviewNeedsClassification("patient_analysis_upload", "lab_analysis")).toBe(true);
     expect(intakeReviewNeedsClassification("patient_upload", "portal_upload")).toBe(true);
     expect(intakeReviewNeedsClassification("lab_report", "lab_analysis")).toBe(false);
@@ -911,9 +905,7 @@ describe("document intake review", () => {
   it("reopens the same intake document without dropping its loaded detail", () => {
     expect(intakeOpenAction("", null, "doc-1")).toBe("select");
     expect(intakeOpenAction("doc-2", "doc-2", "doc-1")).toBe("select");
-    // Closed and reopened: restart the review from the loaded document.
     expect(intakeOpenAction("doc-1", "doc-1", "doc-1")).toBe("reset-form");
-    // Reopened before it loaded (or after a failed load): load it again.
     expect(intakeOpenAction("doc-1", null, "doc-1")).toBe("reload");
   });
 
@@ -937,11 +929,9 @@ describe("uploads of a payer or a legal representative", () => {
   it("names whose upload it is and its type from the art", () => {
     expect(documentPartyUpload({ art: "payer_identity", source_person: "payer" })).toBe("payer");
     expect(documentPartyUpload({ art: "payer_funds_proof", source_person: null })).toBe("payer");
-    // The source alone also says so (an art the list does not know yet).
     expect(documentPartyUpload({ art: "identity", source_person: "payer" })).toBe("payer");
     expect(documentPartyUpload({ art: "representative_identity", source_person: "patient_portal" })).toBe("representative");
     expect(documentPartyUpload({ art: "representative_authority", source_person: "patient_portal" })).toBe("representative");
-    // The patient's own identity document.
     expect(documentPartyUpload({ art: "identity", source_person: "patient_portal" })).toBeNull();
     expect(documentPartyUpload({})).toBeNull();
 

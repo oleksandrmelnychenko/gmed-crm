@@ -1,7 +1,6 @@
 import { textParagraphs } from "@/lib/text-paragraphs";
 import { cn } from "@/lib/utils";
 
-/** Free text with its paragraphs (blank lines) and line breaks kept. */
 export function ParagraphText({
   text,
   className,

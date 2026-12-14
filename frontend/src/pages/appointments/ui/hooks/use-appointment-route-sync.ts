@@ -81,7 +81,6 @@ export function useAppointmentQueryActions({
 
   const handleSearchPatientChange = useCallback(
     (patientId: string) => {
-      // The order context belongs to the previous patient.
       const keepOrder =
         Boolean(patientId) && searchParams.get("patient") === patientId;
       setFilters((current) => ({
@@ -140,8 +139,6 @@ export function useAppointmentRouteHydration({
   openDetailWorkspace,
   onOpenCreateFromRoute,
 }: UseAppointmentRouteHydrationOptions) {
-  // The URL drops `create` a render later, and every render passes a new
-  // callback: without this the effect would reopen the sheet in a loop.
   const createHandledRef = useRef(false);
 
   const patientParam = searchParams.get("patient") ?? "";

@@ -6,8 +6,6 @@ pub(super) struct SummaryQuery {
     ids: String,
 }
 
-// Compact, batched status for document actions. Never expose recipients or
-// provider evidence in lists, and retain the same ACL as the signing workspace.
 pub(super) async fn list(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

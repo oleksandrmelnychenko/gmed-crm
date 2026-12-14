@@ -31,7 +31,6 @@ import { PortalMarkerKindsContext, PortalUploadsProvider } from "./lead-wizard-p
 const ru = (text: string) => text;
 const de = (_ru: string, text: string) => text;
 
-/** The date inputs need the pickers' adapter, as in the app. */
 const withPickers = (node: ReactNode) =>
   renderToStaticMarkup(<LocalizationProvider dateAdapter={AdapterDayjs}>{node}</LocalizationProvider>);
 
@@ -75,9 +74,7 @@ describe("identity document data entered by staff", () => {
   it("takes the old 'valid until' of the wizard only while staff entered nothing", () => {
     expect(identityDocumentDraft(null, "2030-01-31").validUntil).toBe("2030-01-31");
     expect(identityDocumentDraft(stored, "2030-01-31").validUntil).toBe("2025-04-30");
-    // Staff cleared the date and stored it: it stays empty.
     expect(identityDocumentDraft({ ...stored, id_valid_until: null }, "2030-01-31").validUntil).toBe("");
-    // Nothing entered yet in the new place: the wizard's old date is offered.
     expect(identityDocumentDraft({ ...stored, id_valid_until: null, id_data_entered_at: null }, "2030-01-31").validUntil).toBe("2030-01-31");
   });
 
@@ -103,10 +100,8 @@ describe("identity document data entered by staff", () => {
     }
     expect(html).toContain("Страна выдачи");
     expect(html).toContain("Документ нечитаем");
-    // Unreadable comes first: a new scan is the next step.
     expect(html).toContain("Документ нечитаем: запросите новый скан");
     expect(html).toContain("Внесено сотрудником: Ben Muster · 07.10.2026 12:00");
-    // Nothing changed yet: no save button, no "unsaved".
     expect(html).not.toContain("lead-id-data-save");
     expect(html).not.toContain("lead-id-data-unsaved");
 
@@ -131,14 +126,11 @@ describe("identity document data entered by staff", () => {
       <LeadIdentityDocumentDataForm source={typed} save={async () => undefined} tx={ru} lang="ru" testId="lead-id-data" today="2026-10-07" clientMayType />,
     );
     expect(own).toContain("Внесено клиентом в кабинете");
-    // Staff typed them in «Заполнить анкету за клиента» (QA F-C5): never «клиентом».
     const byStaff = withPickers(
       <LeadIdentityDocumentDataForm source={typed} save={async () => undefined} tx={ru} lang="ru" testId="lead-id-data" today="2026-10-07" clientMayType typedByStaffInClientForm />,
     );
     expect(byStaff).toContain("Внесено сотрудником в анкете клиента");
     expect(byStaff).not.toContain("Внесено клиентом");
-    // A representative's data staff entered carry no such mark (QA 2026-11-10, A F-3);
-    // one typed in the cabinet is named by the server (`id_data_typed_by_client`).
     const representative = withPickers(
       <LeadIdentityDocumentDataForm source={typed} save={async () => undefined} tx={ru} lang="ru" testId="lead-rep-id-data" today="2026-10-07" />,
     );
@@ -160,7 +152,6 @@ describe("identity document data entered by staff", () => {
     expect(identityDocumentFieldErrors({ ...draft, issuedOn: "1989-01-01" }, rules).issuedOn).toBe("id_issued_on_before_birth");
     expect(identityDocumentFieldErrors({ ...draft, validUntil: draft.issuedOn }, rules).validUntil).toBe("id_valid_until_before_issue");
     expect(identityDocumentFieldErrors({ ...draft, country: "XX" }, rules).country).toBe("id_issuing_country_invalid");
-    // A stored country name becomes its code.
     expect(identityDocumentDraft({ ...stored, id_issuing_country: "Ukraine" }).country).toBe("UA");
     expect(identityDocumentMissing({ ...draft, number: " ", authority: "" })).toEqual(["number", "authority"]);
     expect(identityFieldErrorText("id_document_number_too_short", ru)).toBe("Номер слишком короткий: минимум 5 букв или цифр");
@@ -174,7 +165,6 @@ describe("identity document data entered by staff", () => {
     expect(identityDocumentStatusText(at({ ...draft, unreadable: true }), ru)).toBe("Документ нечитаем: запросите новый скан");
     expect(identityDocumentStatusText(at({ ...draft, number: "", country: "" }), ru)).toBe("Заполните по скану: номер, страна выдачи");
     expect(at({ ...draft, validUntil: "2026-10-06" }).kind).toBe("expired");
-    // The last day still counts.
     expect(at({ ...draft, validUntil: "2026-10-07" }).kind).toBe("complete");
     expect(at({ ...draft, number: "AB" }).kind).toBe("invalid");
     expect(identityDocumentStatusText(at(draft, null), de)).toBe("Daten vollständig · gültig bis 31.01.2031");
@@ -185,12 +175,9 @@ describe("identity document data entered by staff", () => {
     const storedDraft = identityDocumentDraft({ ...stored, id_document_number: null, id_issuing_authority: null });
     const typed = { ...storedDraft, number: "АБ123456", authority: "Bürgeramt Mitte", country: "DE" };
     expect(identityDocumentSavableDraft(typed, storedDraft, rules)).toEqual({ ...typed, number: "" });
-    // Nothing wrong: the typed values themselves.
     const good = { ...typed, number: "AB123456" };
     expect(identityDocumentSavableDraft(good, storedDraft, rules)).toBe(good);
-    // A wrong issue date goes back to the stored one; the expiry still fits it.
     expect(identityDocumentSavableDraft({ ...good, issuedOn: "2027-01-01" }, storedDraft, rules)?.issuedOn).toBe("2015-05-01");
-    // Expiry before the stored issue date: the expiry keeps its stored value.
     expect(identityDocumentSavableDraft({ ...good, validUntil: "2014-01-01" }, storedDraft, rules)?.validUntil).toBe(storedDraft.validUntil);
   });
 
@@ -198,7 +185,6 @@ describe("identity document data entered by staff", () => {
     expect(identityDocumentSourceIsStale("2026-10-22T12:15:50Z", "2026-10-22T12:15:53Z")).toBe(true);
     expect(identityDocumentSourceIsStale("2026-10-22T12:15:53Z", "2026-10-22T12:15:53Z")).toBe(false);
     expect(identityDocumentSourceIsStale("2026-10-22T12:16:00Z", null)).toBe(false);
-    // «Убрать данные GwG»: the server's document has no entry time any more — a reset, not a stale reload.
     expect(identityDocumentSourceIsStale(null, "2026-10-22T12:15:53Z")).toBe(false);
     expect(identityDocumentSourceIsReset(null, "2026-10-22T12:15:53Z")).toBe(true);
     expect(identityDocumentSourceIsReset(null, null)).toBe(false);
@@ -221,7 +207,6 @@ describe("identity document data entered by staff", () => {
     expect(html).toContain("lead-representatives-id-data");
     expect(html).toContain("Mia Muster");
     expect(html).toContain("lead-representative-id-data-rep-1");
-    // The lead's cabinet upload is the patient's scan (QA 2026-10-22).
     const uploaded = normalizeLeadPortalIntake({
       lead_id: "lead-1",
       identification: { id_valid_until: "2031-04-30" },
@@ -278,13 +263,11 @@ describe("identity document data entered by staff", () => {
     expect(html).toContain("Скан документа");
     expect(html).toContain("Подтверждение полномочий");
     expect(html).toContain('accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"');
-    // Without the wizard's document rows: name, date and origin of the file.
     expect(html).toContain("ausweis.pdf");
     expect(html).toContain("18.10.2026");
     expect(html).toContain("Загружено сотрудником");
     expect(html).toContain("Добавить файл");
 
-    // A parent with joint custody: only the identity copy.
     const parent = normalizeLeadPortalIntake({
       lead_id: "lead-1",
       minor: true,
@@ -348,7 +331,6 @@ describe("«Со слов пациента» in the medical step", () => {
     expect(html).toContain("Скачать: mrt-befund.pdf");
   });
 
-  // Owner 2026-10-30: a reason staff typed in the client's form said «Со слов пациента».
   it("says staff entered the reason and uploaded the file in the client's form", () => {
     const intake = normalizeLeadPortalIntake({
       lead_id: "lead-1",
@@ -392,8 +374,6 @@ describe("«Со слов пациента» in the medical step", () => {
   });
 });
 
-// QA 2026-11-10, A-St1: a parent's or a guardian's own PEP and sanctions answers were
-// shown nowhere next to the person (the patient's own stand under «Юридические вопросы»).
 describe("RepresentativeLegalAnswers", () => {
   it("shows the person's own answers read-only, and who entered them", () => {
     const html = renderToStaticMarkup(

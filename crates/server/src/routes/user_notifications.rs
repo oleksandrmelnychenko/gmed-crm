@@ -22,12 +22,6 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/read-all", post(mark_all_read))
 }
 
-/// Effective portal patient filter for `user_notifications`:
-/// - Staff users: `(false, vec![])` (no portal patient filter).
-/// - Portal users with `x-patient-id`: `(true, vec![validated_patient_id])`.
-/// - Portal users without `x-patient-id`: `(true, active_non_expired_patient_ids)`
-///   so multi-child and coming-of-age (18+) boundaries are enforced even when
-///   no `x-patient-id` header is sent.
 async fn effective_notification_patient_filter(
     state: &AppState,
     auth: &AuthUser,
@@ -39,8 +33,6 @@ async fn effective_notification_patient_filter(
         let Some(pid) = crate::routes::me::resolve_linked_patient_id(state, auth).await? else {
             return Ok((true, Vec::new()));
         };
-        // A cabinet staff closed shows none of the patient's notifications
-        // (owner decision 2026-11-30).
         if crate::routes::patient_portal_closure::gate_for(state, pid)
             .await?
             .is_closed()
@@ -82,15 +74,8 @@ async fn effective_notification_patient_filter(
     Ok((true, active_patient_ids))
 }
 
-/// The notification's patient: stamped on the row, from the source chat
-/// message, or from the entity it points at.
 const NOTIFICATION_PATIENT_SQL: &str = "COALESCE(n.patient_id, (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id), user_notification_patient(n.entity_type, n.entity_id))";
 
-/// Staff readers: a notice whose patient the reader's explicit rules now deny
-/// is hidden from the list, the unread count and both read marks — it names
-/// the patient and what happened to them (security review 2026-12-11, F-035,
-/// F-067, F-089, F-118). `TRUE` for portal logins (the portal filter covers
-/// them) and for the CEO.
 async fn staff_patient_not_denied_sql(
     state: &AppState,
     auth: &AuthUser,
@@ -101,15 +86,6 @@ async fn staff_patient_not_denied_sql(
     crate::routes::patients::patient_not_denied_sql(state, auth, NOTIFICATION_PATIENT_SQL).await
 }
 
-/// `kind` is the stable code of a notification and `params` its facts; the
-/// staff and patient UI word it in the viewer's language from both
-/// (`frontend/src/lib/notification-copy.ts`). `title`/`body` are the English
-/// fallback for rows written before `params` existed.
-///
-/// A risk review notice is stored without facts (never a reason or a
-/// trigger); the reader, a reviewer, gets the lead's current name with it
-/// (`lead_name`), so that several notices can be told apart (QA 2026-11-10,
-/// E F-6). Nothing is stored: a purged lead has no name any more.
 async fn list_notifications(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -342,8 +318,6 @@ async fn mark_all_read(
             Ok(filter) => filter,
             Err(resp) => return resp,
         };
-    // Only what the portal shows for the selected child (or active non-expired
-    // children when none is selected): other/expired children's notices stay untouched.
     let not_denied = match staff_patient_not_denied_sql(&state, &auth).await {
         Ok(sql) => sql,
         Err(resp) => return resp,
@@ -423,8 +397,6 @@ async fn online_users(
             .map(str::to_string)
             .collect()
     };
-    // Staff presence only: patients' portal sessions are excluded, and staff
-    // e-mail addresses are only returned to roles holding `users.view`.
     match sqlx::query(
         r#"SELECT DISTINCT ON (tf.user_id)
                   tf.user_id, u.name AS user_name, u.email AS user_email, u.role

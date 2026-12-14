@@ -27,7 +27,6 @@ import { FormSection, PatientFormSection } from "../shared/patient-form-primitiv
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 import { ReleaseDueDateField } from "@/pages/invoices/ui/release-due-date-field";
 
-/** Dunning levels read as on the invoices page, never as raw keys. */
 function dunningLevelLabel(level: string, lang: Lang) {
   const tr = translateCatalog(lang);
   switch (level) {
@@ -79,9 +78,7 @@ type PatientFinancialDialogsProps = {
   formatMoney: MoneyFormatter;
   invoiceBusy: boolean;
   invoiceManageId: string;
-  /** The status change asks for a reason (cancellation, dunning block). */
   invoiceNotesAreReason: boolean;
-  /** The printed remark is fixed with the release, like the positions. */
   invoiceNotesLocked: boolean;
   invoiceStatusError?: string;
   invoiceStatusForm: InvoiceStatusFormState;
@@ -104,7 +101,6 @@ type PatientFinancialDialogsProps = {
   onCreateDunning: () => void | Promise<void>;
   onDunningNoteChange: (value: string) => void;
   onInvoiceDueDateChange: (value: string) => void;
-  /** The status change releases a draft: due date from the release, named button. */
   invoiceReleasingDraft?: boolean;
   invoicePaymentTermDays?: number;
   onInvoiceManageOpenChange: (open: boolean) => void;
@@ -258,7 +254,6 @@ function DunningEventsList({
             </div>
             <div className="mt-2 space-y-1 text-sm text-muted-foreground">
               <p>{l("patients_balance_due")}: <span className="money">{formatMoney(event.balance_due, currency ?? undefined)}</span></p>
-              {/* The automatic run is the system, not a person (QA D2-12). */}
               <p>
                 {l("patients_created_by")}:{" "}
                 {event.automatic ? (lang === "de" ? "System" : "Система") : event.created_by_name}
@@ -355,7 +350,6 @@ function ContractCreateDialog({
             onChange={(event) => onContractCreateStatusChange(event.target.value ?? contractCreateForm.status)}
             className={selectClass}
           >
-              {/* A new contract is signed only through its signed document (owner decision 2026-10-11). */}
               {(hasSignedScan
                 ? ["signed"]
                 : contractStatusOptions.filter((status) => status !== "signed")
@@ -559,11 +553,6 @@ type InvoiceManagerDialogProps = Pick<
   | "textareaClassName"
 >;
 
-/**
- * Whether the Patient Card invoice status dialog must block Save because a
- * Storno or dunning block requires a reason of at least 3 trimmed characters
- * (QA T4-14, matching `/invoices` and the server's 3–1000 character rule).
- */
 export function patientInvoiceStatusReasonTooShort(
   notesAreReason: boolean,
   notes: string,
@@ -679,8 +668,6 @@ function InvoiceManagerDialog({
             )}
           </FormField>
           <FormField label={l("patients_paid_amount")} htmlFor="invoice-paid-amount-edit">
-            {/* Payments are recorded in the invoice payment journal (invoices
-                page); the paid amount here is read-only. */}
             <Input
               id="invoice-paid-amount-edit"
               value={invoiceStatusForm.paidAmount}
@@ -760,8 +747,6 @@ function InvoiceManagerDialog({
       >
         {dunningError ? <Banner tone="error">{dunningError}</Banner> : null}
         {canManageInvoices && dunningDeadline ? (
-          // The next level waits for the previous letter's deadline (QA D2-06);
-          // the CEO sends it earlier from the invoice card, with a reason.
           <p id="patient-dunning-deadline" className="text-xs leading-5 text-amber-800 dark:text-amber-200">
             {dunningDeadlineHint(dunningDeadline, lang, false)}
           </p>

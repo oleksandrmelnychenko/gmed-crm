@@ -8,8 +8,6 @@ import type { AppointmentDetail, ReportSummary } from "@/pages/appointments/mode
 
 import { MemoizedAppointmentReportSection } from "./report-section";
 
-// The editor sheet portals its content only after mounting; render it inline
-// so the static markup shows the fields and footer buttons.
 vi.mock("@/pages/appointments/ui/shared/workspace-primitives", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/pages/appointments/ui/shared/workspace-primitives")>();
@@ -170,7 +168,6 @@ describe("AppointmentReportSection review decision", () => {
 
     expect(html).toContain("Решение по проверке");
     expect(html).toContain("Согласовать часы и отчёт");
-    // RU decimal comma, like the order line ("2,5"), not "2.5 ч".
     expect(html).toMatch(/data-testid="report-review-hours"[^>]*>2,5 ч</);
     expect(html).toContain("Часы");
     expect(html).toContain("Accompanied the consultation.");
@@ -181,7 +178,6 @@ describe("AppointmentReportSection review decision", () => {
     expect(html).toContain('noValidate=""');
     expect(hoursInput(html)).not.toMatch(/\b(max|min|required)=/);
     expect(hoursInput(html)).toContain('step="0.25"');
-    // An empty field keeps the button live, so the submit handler can say why (U-1).
     expect(tagDisabled(submitButton(html))).toBe(false);
   });
 

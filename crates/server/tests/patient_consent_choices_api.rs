@@ -1,8 +1,3 @@
-//! An existing patient changes the consent options and the trusted persons
-//! (owner request 2026-11-16): staff in the patient card, the patient in the
-//! portal. A removal applies at once, an addition once the new version of the
-//! consent form is signed; the lead the patient came from stays frozen.
-
 use crate::support;
 
 use axum::body::Body;
@@ -105,8 +100,6 @@ struct Fixture {
     lead_choice_id: Uuid,
 }
 
-/// An adult patient converted from a lead whose cabinet named two trusted
-/// persons (Eva for everything, Otto for medical information).
 async fn seed_converted_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Fixture {
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
@@ -154,7 +147,6 @@ async fn seed_converted_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> F
     .fetch_one(pool)
     .await
     .unwrap();
-    // The staff entry needs how the client gave it.
     sqlx::query("SELECT 1").execute(pool).await.unwrap();
     Fixture {
         patient_id,
@@ -214,7 +206,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assign(&pool, patient_id, pm_id, ctx.admin_id).await;
     let path = format!("/api/v1/patients/{patient_id}/consent-choices");
 
-    // The consent form made from the lead's choice, signed on paper.
     let unsigned = generate_consent(&app, &ceo, patient_id, None).await;
     assert_eq!(
         recorded_choice(&pool, &unsigned).await,
@@ -249,7 +240,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assert_eq!(state["can_edit"], true);
     assert_eq!(state["documents"][0]["needs_new_version"], false);
 
-    // Staff record a withdrawal for Otto, given by phone: it applies at once.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -304,7 +294,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
         ("patient_staff", None, Some(patient_id))
     );
 
-    // Audited without names.
     let context: Value = sqlx::query_scalar(
         r#"SELECT context FROM audit_log
            WHERE action = 'patient_consent_choices_changed' AND entity_id = $1
@@ -320,7 +309,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assert_eq!(context["withdrawal_only"], true);
     assert!(!context.to_string().contains("Otto"), "{context}");
 
-    // Nothing changed: refused.
     let (status, same) = json_request(
         &app,
         "POST",
@@ -336,7 +324,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{same}");
     assert_eq!(same["code"], "nothing_changed");
 
-    // The new version of the form prints the new choice; the old one is superseded.
     let second = generate_consent(&app, &pm, patient_id, Some(&first)).await;
     assert_eq!(
         recorded_choice(&pool, &second).await,
@@ -349,7 +336,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
             .await
             .unwrap();
     assert_eq!(replaced.map(|id| id.to_string()), Some(first.clone()));
-    // The signed version keeps its signature; the legal status stays as it was.
     let first_signed: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT signed_at FROM documents WHERE id = $1::uuid")
             .bind(&first)
@@ -362,7 +348,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assert_eq!(state["documents"][0]["id"], json!(second));
     assert_eq!(state["documents"][0]["needs_new_version"], false);
 
-    // Adding Karl and the e-mail channel needs the explicit consent ...
     let add = |consent: bool| {
         json!({
             "choices": core(json!({ "channel_whatsapp": true, "channel_email": true })),
@@ -374,7 +359,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     let (status, refused) = json_request(&app, "POST", &path, &ceo, Some(add(false))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "disclosure_consent_required");
-    // ... and waits for the signature.
     let (status, added) = json_request(&app, "POST", &path, &ceo, Some(add(true))).await;
     assert_eq!(status, StatusCode::CREATED, "{added}");
     assert_eq!(names(&added["effective"]["recipients"]), ["Eva Muster"]);
@@ -402,7 +386,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assert_eq!(state["pending"]["options"], json!([]));
     assert_eq!(state["history"][0]["signed"], true);
 
-    // The service consents are not withdrawn here.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -418,7 +401,6 @@ async fn staff_remove_at_once_and_add_after_the_signed_new_version() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["code"], "consent_core_required");
 
-    // The lead stays frozen: its list and its choices are untouched.
     let (lead_persons, lead_rows): (Value, i64) = sqlx::query_as(
         r#"SELECT l.portal_trusted_persons,
                   (SELECT count(*) FROM consent_form_choices c WHERE c.lead_id = l.id)
@@ -466,7 +448,6 @@ async fn only_ceo_and_the_patients_manager_change_consents() {
         let (status, _) = json_request(&app, "POST", &path, &auth, Some(change.clone())).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} writes");
     }
-    // A Patient Manager without the patient.
     let other_pm = seed_user(&pool, &format!("{tag}-other"), "patient_manager").await;
     let (status, _) = json_request(
         &app,
@@ -477,7 +458,6 @@ async fn only_ceo_and_the_patients_manager_change_consents() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // The CEO Assistant reads, never writes.
     let assistant = bearer(
         seed_user(&pool, &tag, "ceo_assistant").await,
         "ceo_assistant",
@@ -529,7 +509,6 @@ async fn the_patient_withdraws_a_person_in_the_portal() {
         ["Eva Muster", "Otto Muster"]
     );
 
-    // No channel choice in the portal.
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -561,7 +540,6 @@ async fn the_patient_withdraws_a_person_in_the_portal() {
     assert_eq!(saved["history"][0]["source"], "patient_portal");
     assert_eq!(saved["history"][0]["access_kind"], "self");
 
-    // The patient's manager is told to make the new version.
     let notified: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM user_notifications
            WHERE user_id = $1 AND kind = 'patient_consent_choice_changed' AND entity_id = $2"#,
@@ -572,7 +550,6 @@ async fn the_patient_withdraws_a_person_in_the_portal() {
     .await
     .unwrap();
     assert_eq!(notified, 1);
-    // Staff see the patient's change.
     let (_, staff_view) = json_request(
         &app,
         "GET",
@@ -588,7 +565,6 @@ async fn the_patient_withdraws_a_person_in_the_portal() {
     );
 }
 
-/// A signed framework contract, an active order and its open quote.
 async fn seed_order_with_quote(
     pool: &PgPool,
     patient_id: Uuid,
@@ -680,12 +656,10 @@ async fn an_open_order_locks_manual_new_versions_of_its_documents_but_not_the_co
     .await;
     assert_eq!(detail["manual_version_locked"], true, "{detail}");
 
-    // A manual new version of the Kostenvoranschlag: refused while the order is open.
     let (status, refused) = estimate(Some(&first_id)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "document_locked_by_active_order");
 
-    // The framework contract of the patient is locked too; a lead's document is not.
     let contract_doc: Uuid = sqlx::query_scalar(
         r#"INSERT INTO documents (id, version_root_document_id, patient_id, auto_name, art, category,
                                   status, visibility, is_medical, uploaded_by, generated_template_id)
@@ -736,7 +710,6 @@ async fn an_open_order_locks_manual_new_versions_of_its_documents_but_not_the_co
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "document_locked_by_active_order");
 
-    // The consent form stays open.
     let consent = generate_consent(&app, &ceo, patient_id, None).await;
     sqlx::query("UPDATE patients SET first_name = 'Erika Maria', updated_at = now() WHERE id = $1")
         .bind(patient_id)
@@ -745,7 +718,6 @@ async fn an_open_order_locks_manual_new_versions_of_its_documents_but_not_the_co
         .unwrap();
     generate_consent(&app, &ceo, patient_id, Some(&consent)).await;
 
-    // An order change makes it outdated: the new version the order asks for is made.
     sqlx::query(
         "UPDATE orders SET client_terms_changed_at = now() + interval '1 second' WHERE id = $1",
     )
@@ -759,7 +731,6 @@ async fn an_open_order_locks_manual_new_versions_of_its_documents_but_not_the_co
         "{status} {renewed}"
     );
 
-    // A closed order: the earlier behaviour.
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
         .bind(order_id)
         .execute(&pool)
@@ -786,10 +757,6 @@ async fn an_open_order_locks_manual_new_versions_of_its_documents_but_not_the_co
     assert_ne!(after["error"], "document_locked_by_active_order", "{after}");
 }
 
-/// Owner 2026-11-16: the patient's own change makes the new version of the
-/// consent form on the server (system actor), releases it to the portal and
-/// supersedes the old one; the manager is told to send it for signature.
-/// Both data exports carry the history of the choices.
 #[tokio::test]
 async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_history() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -807,15 +774,12 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     assign(&pool, patient_id, patient_user, ctx.admin_id).await;
     let me = bearer(patient_user, "patient");
 
-    // The consent form staff made at the conversion, not released yet.
     let first = generate_consent(&app, &ceo, patient_id, None).await;
-    // A Ukrainian page language of before reads as none (QA T9-15).
     let (status, before) =
         json_request(&app, "GET", "/api/v1/me/consent-choices?lang=uk", &me, None).await;
     assert_eq!(status, StatusCode::OK, "{before}");
     assert_eq!(before["documents"], json!([]), "{before}");
 
-    // No choice is given in Ukrainian any more (owner 2026-12-09, QA T9-15).
     let (status, refused) = json_request(
         &app,
         "POST",
@@ -851,7 +815,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     let second = renewed[0].as_str().unwrap().to_string();
     assert_ne!(second, first);
 
-    // The new version replaces the old one and prints the patient's choice.
     let (replaces, version, status_now): (Option<Uuid>, i32, String) = sqlx::query_as(
         "SELECT replaces_document_id, version_number, status FROM documents WHERE id = $1::uuid",
     )
@@ -873,8 +836,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
         .unwrap();
     assert_eq!(old_status, "archived");
 
-    // Released to the patient's login with a confirmation asked; the portal
-    // lists it.
     let (shares, confirm): (i64, bool) = sqlx::query_as(
         r#"SELECT count(*), bool_and(requires_confirmation) FROM document_shares
            WHERE document_id = $1::uuid AND shared_with_user_id = $2
@@ -891,7 +852,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     let (_, portal) = json_request(&app, "GET", "/api/v1/me/consent-choices", &me, None).await;
     assert_eq!(portal["documents"][0]["id"], json!(second), "{portal}");
 
-    // The system made it: the trail names no actor and who triggered it.
     let (audited, actor, triggered): (i64, Option<Uuid>, Option<String>) = sqlx::query_as(
         r#"SELECT count(*) OVER (), user_id, context ->> 'triggered_by_user_id'
            FROM audit_log
@@ -905,7 +865,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     assert_eq!(actor, None);
     assert_eq!(triggered, Some(patient_user.to_string()));
 
-    // The manager sends it for signature.
     let params: Value = sqlx::query_scalar(
         r#"SELECT params FROM user_notifications
            WHERE user_id = $1 AND kind = 'patient_consent_choice_changed' AND entity_id = $2"#,
@@ -918,7 +877,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     assert_eq!(params["renewed"], true);
     assert_eq!(params["document_id"], json!(second));
 
-    // Nothing left to renew: the staff view names no outdated form.
     let (_, staff_view) = json_request(
         &app,
         "GET",
@@ -930,8 +888,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     assert_eq!(staff_view["documents"][0]["id"], json!(second));
     assert_eq!(staff_view["documents"][0]["needs_new_version"], false);
 
-    // The patient's own export: the lead's choice and the change, no staff
-    // names or notes.
     let (status, export) =
         json_request(&app, "GET", "/api/v1/me/export?format=json", &me, None).await;
     assert_eq!(status, StatusCode::OK, "{export}");
@@ -951,7 +907,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     assert_eq!(history[1]["channels"], json!(["channel_whatsapp"]));
     assert_eq!(names(&history[1]["trusted_persons"]), ["Otto Muster"]);
 
-    // The staff export of an access request names the staff member.
     let (status, staff_export) = json_request(
         &app,
         "GET",
@@ -968,10 +923,6 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
     assert_eq!(history[1]["source_label"]["de"], "Portal");
 }
 
-/// fix-98 (owner 2026-11-16): a new version of the signed consent form waits
-/// for its signature — the signed version stays in force (required documents,
-/// legal status), and the document lists show one row per document with the
-/// earlier versions and the signature state of the current one.
 #[tokio::test]
 async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
@@ -1008,7 +959,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     assert_eq!(status, StatusCode::OK, "{before}");
     assert!(!consent_missing(&before), "{before}");
 
-    // The consent change makes a new, unsigned version.
     let current = generate_consent(&app, &pm, patient_id, Some(&signed_id)).await;
     let (status, alerts) = json_request(&app, "GET", &alerts_path, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{alerts}");
@@ -1030,7 +980,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
         "{consent_rule}"
     );
 
-    // The legal status keeps the signed version as its evidence.
     let (status, card) = json_request(
         &app,
         "GET",
@@ -1052,7 +1001,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
         "{evidence}"
     );
 
-    // The patient card list: one row, the earlier versions nested.
     let chain = [current.clone(), signed_id.clone(), draft.clone()];
     let list_path = format!("/api/v1/patients/{patient_id}/documents");
     let (status, documents) = json_request(&app, "GET", &list_path, &pm, None).await;
@@ -1077,8 +1025,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     assert!(previous[1]["signed_at"].is_null(), "{row}");
     assert!(previous[1]["signature_state"].is_null(), "{row}");
 
-    // The document list: the same, counted per document; the filter finds
-    // the version still to be sent.
     let (status, page) = json_request(
         &app,
         "GET",
@@ -1132,7 +1078,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // A running signature request: «sent».
     sqlx::query(
         r#"INSERT INTO document_signature_requests (
                id, source_document_id, requested_by, source_sha256, source_context, signers,
@@ -1155,8 +1100,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     assert_eq!(row["signature_state"], "sent", "{row}");
     assert!(row["signature_sent_at"].is_string(), "{row}");
 
-    // An identity scan confirmed by staff is evidence, not a signed
-    // document: no signature chip (QA verify2 C S3-6).
     let scan: Uuid = sqlx::query_scalar(
         r#"INSERT INTO documents (id, version_root_document_id, patient_id, auto_name, art, category,
                                   status, visibility, is_medical, uploaded_by, compliance_kind,
@@ -1180,7 +1123,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     assert!(row["signature_state"].is_null(), "{row}");
     assert!(row["signed_at"].is_string(), "{row}");
 
-    // Access: a Patient Manager without the patient gets nothing of it.
     let other_pm = bearer(
         seed_user(&pool, &format!("{tag}-other"), "patient_manager").await,
         "patient_manager",
@@ -1197,8 +1139,6 @@ async fn signed_consent_stays_in_force_while_its_new_version_waits() {
     .await;
     assert_eq!(status, StatusCode::OK, "{other_list}");
     assert!(!other_list.to_string().contains(&signed_id), "{other_list}");
-    // An interpreter of the patient never sees an earlier version of a chain
-    // whose current version is closed to him.
     let interpreter_id = seed_user(&pool, &tag, "interpreter").await;
     assign(&pool, patient_id, interpreter_id, ctx.admin_id).await;
     let (status, interpreter_list) = json_request(

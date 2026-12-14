@@ -1,12 +1,3 @@
-//! Content of the printed invoice beyond the stored invoice row: who receives
-//! it, when the services were rendered, how the amounts split by VAT rate
-//! (§ 14 Abs. 4 Nr. 1, 6 and 8 UStG) and which advances a settlement invoice
-//! deducts (§ 14 Abs. 5 Satz 2 UStG).
-//!
-//! The recipient is resolved once here and used by both the printed invoice
-//! and the ZUGFeRD buyer, so the visible document and the embedded XML cannot
-//! name different parties. The same holds for the deducted advances.
-
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -16,9 +7,6 @@ use uuid::Uuid;
 use super::{InvoicePdfLineItem, credit_notes, zugferd};
 use crate::money::CommercialRounding;
 
-/// Select list naming the recipient: the frozen snapshot of a released
-/// invoice, else resolved live by `invoice_recipient_resolve` (the database
-/// function the release snapshot is taken with). Needs `invoices i`.
 pub(super) const RECIPIENT_COLUMNS: &str = r#"
     COALESCE(i.recipient_snapshot, invoice_recipient_resolve(
         i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
@@ -32,7 +20,6 @@ pub(super) const RECIPIENT_COLUMNS: &str = r#"
     i.recipient_snapshot IS NOT NULL AS rcpt_frozen
 "#;
 
-/// The party the invoice is addressed to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InvoiceRecipient {
     pub name: String,
@@ -40,24 +27,15 @@ pub(crate) struct InvoiceRecipient {
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
-    /// Country as stored (a name or a code).
     pub country: Option<String>,
-    /// ISO 3166-1 alpha-2 for the e-invoice.
     pub country_code: Option<String>,
     pub email: Option<String>,
-    /// The payer set on the invoice, not the patient.
     pub is_payer: bool,
-    /// `patient`, `relation`, `payer_patient`, `provider`, `provider_doctor`, or `contact`.
     pub kind: String,
-    /// Read from the snapshot taken at release.
     pub frozen: bool,
-    /// The Leistungsempfänger (contracting party) when the invoice is
-    /// addressed to someone else, e.g. a Kostenübernehmer.
     pub service_recipient_name: Option<String>,
-    /// USt-IdNr. (EN 16931 BT-48) and Steuernummer of the recipient.
     pub vat_id: Option<String>,
     pub tax_number: Option<String>,
-    /// Buyer reference / Leitweg-ID (EN 16931 BT-10).
     pub buyer_reference: Option<String>,
     pub provider_id: Option<Uuid>,
     pub provider_doctor_id: Option<Uuid>,
@@ -76,8 +54,6 @@ fn country_code(country: Option<&str>, residence_country: Option<&str>) -> Optio
     crate::routes::patients::patient_label_country_code(country, residence_country)
 }
 
-/// Which postal address parts a recipient lacks for § 14 Abs. 4 Nr. 1 UStG
-/// and the e-invoice buyer address (BG-8 with country code BT-55).
 pub(crate) fn missing_address_parts(recipient: &InvoiceRecipient) -> Vec<&'static str> {
     let mut missing = Vec::new();
     if recipient.name.trim().is_empty() {
@@ -99,8 +75,6 @@ pub(crate) fn missing_address_parts(recipient: &InvoiceRecipient) -> Vec<&'stati
 }
 
 impl InvoiceRecipient {
-    /// Reads a recipient as built by `invoice_recipient_resolve` (and stored
-    /// in `recipient_snapshot`).
     pub fn from_json(value: &Value, frozen: bool) -> Self {
         let text = |key: &str| clean(value.get(key).and_then(Value::as_str));
         let uuid = |key: &str| {
@@ -136,7 +110,6 @@ impl InvoiceRecipient {
         }
     }
 
-    /// Address lines under the name: optional address supplement, street, postcode and city, country.
     pub fn address_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(supplement) = clean(self.address_supplement.as_deref()) {
@@ -153,27 +126,20 @@ impl InvoiceRecipient {
         if !locality.is_empty() {
             lines.push(locality);
         }
-        // As the contracts print it: "Deutschland", not the stored "DE".
         if let Some(country) = &self.country {
             lines.push(crate::routes::documents::german_document_country(country));
         }
         lines
     }
 
-    /// Addressed to someone other than the contracting party: the document
-    /// names the type of each service, never its medical text, its remark or
-    /// the invoice notes (owner rule 2026-10-06, QA 2026-11-01). A minor's
-    /// contracting parent and the party at another address are no such payer.
     pub fn is_third_party_payer(&self) -> bool {
         self.is_payer && self.service_recipient_name.is_some()
     }
 
-    /// Street plus postcode or city: enough to deliver the invoice.
     pub fn has_postal_address(&self) -> bool {
         self.street.is_some() && (self.zip.is_some() || self.city.is_some())
     }
 
-    /// Full postal address including a country an e-invoice can encode.
     pub fn has_complete_address(&self) -> bool {
         missing_address_parts(self).is_empty()
     }
@@ -205,9 +171,6 @@ impl InvoiceRecipient {
     }
 }
 
-/// Reads the recipient selected with [`RECIPIENT_COLUMNS`] as stored: the
-/// snapshot of a released invoice (dunning letters), or the bare live
-/// recipient. The printed draft reads it with [`read_recipient`].
 pub(super) fn recipient_from_row(row: &PgRow) -> InvoiceRecipient {
     let value = row
         .try_get::<Option<Value>, _>("rcpt_recipient")
@@ -217,12 +180,6 @@ pub(super) fn recipient_from_row(row: &PgRow) -> InvoiceRecipient {
     InvoiceRecipient::from_json(&value, frozen)
 }
 
-/// Reads the recipient selected with [`RECIPIENT_COLUMNS`] the way the
-/// invoice names it: a released invoice's snapshot as frozen; a draft's live
-/// recipient with what the patient's payer declaration adds (the e-mail for
-/// invoices, USt-IdNr. and Steuernummer,
-/// [`super::payer::add_declared_recipient_details`]) and the
-/// Leistungsempfänger line — what its release will freeze.
 pub(super) async fn read_recipient(
     conn: &mut PgConnection,
     row: &PgRow,
@@ -249,8 +206,6 @@ pub(super) async fn read_recipient(
     Ok(InvoiceRecipient::from_json(&value, false))
 }
 
-/// The live recipient of an invoice as JSON (before release), with what the
-/// patient's payer declaration adds to it.
 pub(super) async fn resolve_live_recipient(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -287,8 +242,6 @@ pub(super) async fn resolve_live_recipient(
     Ok(recipient)
 }
 
-/// Loads the recipient of one invoice: the frozen one of a released invoice,
-/// the live one of a draft as its release will freeze it ([`read_recipient`]).
 pub(super) async fn load_invoice_recipient(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -315,10 +268,6 @@ pub(super) async fn load_invoice_recipient(
     .map(Some)
 }
 
-/// The contracting party's name when it is not the invoice recipient — and
-/// not the recipient's own name either: the party at another address is
-/// still the party (the lead's "invoice to another address"), so it is not
-/// named a second time as Leistungsempfänger.
 pub(super) async fn live_service_recipient_name(
     conn: &mut PgConnection,
     recipient: &Value,
@@ -340,19 +289,6 @@ pub(super) async fn live_service_recipient_name(
     Ok((!party.is_recipient(recipient) && !named).then(|| party.debtor_name()))
 }
 
-/// First and last day the invoiced services were rendered (Leistungszeitraum).
-///
-/// The invoice's own lines date it first: order services by their medical
-/// appointment, else by the order's planned period, else by the day they were
-/// marked delivered; Concierge services by
-/// their service day; re-billed receipts and supplier invoices by their own
-/// invoice date. Only when no line carries a date do the order's appointments
-/// give the period (an advance invoice bills services still ahead) — never
-/// for dated lines: an interim invoice of a Concierge service and its receipt
-/// printed the order's planned visits weeks ahead (QA 2026-11-13, F-B1).
-/// A supplier's date alone dates the invoice only when every line is such a
-/// receipt: next to an undated line it would claim a service date for that
-/// line too (QA 2026-10-31, R4-2).
 pub(super) async fn load_invoice_service_period(
     conn: &mut PgConnection,
     order_id: Option<Uuid>,
@@ -361,11 +297,6 @@ pub(super) async fn load_invoice_service_period(
     let mut service_days = concierge_service_days(line_items);
     let source_line_ids = super::extract_source_line_ids(line_items);
     if !source_line_ids.is_empty() {
-        // A service without an appointment of its own is dated by the
-        // order's planned period (its visits, else its programme); only an
-        // order without either keeps the day the service was marked
-        // delivered. A draft left without a period printed the day staff
-        // clicked «оказано» instead of the programme (QA 2026-11-19 S3).
         let sql = format!(
             r#"SELECT min(days.first_day) AS first_day, max(days.last_day) AS last_day
                FROM (
@@ -417,9 +348,6 @@ pub(super) async fn load_invoice_service_period(
     }
 }
 
-/// The order's planned period: its first and last appointment, else the
-/// start and end set on the order (owner 2026-11-17). The «Новый счёт»
-/// dialog proposes the same period (`ORDER_PLANNED_PERIOD_SQL`).
 pub(crate) async fn order_planned_period(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -441,8 +369,6 @@ pub(crate) async fn order_planned_period(
     }))
 }
 
-/// `LATERAL` subquery `planned(first_day, last_day)` of an order `o`: the
-/// first and last appointment not cancelled, else `date_from`/`date_to`.
 pub(crate) const ORDER_PLANNED_PERIOD_SQL: &str = r#"LATERAL (
     SELECT CASE WHEN visits.first_day IS NOT NULL THEN visits.first_day
                 WHEN o.date_from IS NOT NULL AND o.date_to IS NOT NULL THEN o.date_from END
@@ -457,8 +383,6 @@ pub(crate) const ORDER_PLANNED_PERIOD_SQL: &str = r#"LATERAL (
     ) visits
 ) planned"#;
 
-/// The service period staff set on the invoice: a range, or only its end
-/// («bis MM.YYYY»).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StatedServicePeriod {
     pub from: Option<NaiveDate>,
@@ -470,13 +394,11 @@ impl StatedServicePeriod {
         to.map(|to| Self { from, to })
     }
 
-    /// The period as a day range, when both ends are known.
     pub(crate) fn range(self) -> Option<(NaiveDate, NaiveDate)> {
         self.from.map(|from| (from, self.to))
     }
 }
 
-/// Money that arrived before the invoice was issued, as the invoice states it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReceivedPayment {
     pub received_on: NaiveDate,
@@ -492,16 +414,12 @@ impl ReceivedPayment {
     }
 }
 
-/// Paid advance money that the release of a final invoice set off as a
-/// payment because no VAT category of the final took it (owner 2026-11-17).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SetOffAdvanceRest {
     pub invoice_number: String,
     pub amount: Decimal,
 }
 
-/// The advance rests the release of `invoice_id` set off, as the issued
-/// invoice states them (also when a Storno reversed them later).
 pub(super) async fn load_set_off_advance_rests(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -529,7 +447,6 @@ pub(super) async fn load_set_off_advance_rests(
         .collect()
 }
 
-/// Service days (Europe/Berlin) of the Concierge service lines.
 fn concierge_service_days(line_items: &Value) -> Vec<NaiveDate> {
     let mut days: Vec<NaiveDate> = line_items
         .as_array()
@@ -555,7 +472,6 @@ fn concierge_service_days(line_items: &Value) -> Vec<NaiveDate> {
     days
 }
 
-/// Invoice dates of the re-billed receipts and supplier invoices.
 fn supplier_invoice_days(line_items: &Value) -> Vec<NaiveDate> {
     line_items
         .as_array()
@@ -570,12 +486,6 @@ fn day_span(days: &[NaiveDate]) -> Option<(NaiveDate, NaiveDate)> {
     days.iter().min().copied().zip(days.iter().max().copied())
 }
 
-/// The day an order service (alias `service`) was rendered (§ 14 Abs. 4
-/// Nr. 6 UStG): the day of its medical appointment, of the appointment its
-/// interpreter report covers, or of the service group's appointment; a
-/// service without any of them (marked delivered by hand) has the day staff
-/// stated then (`service_date`), else the day it was marked delivered. Before, interpreter hours were dated by the
-/// approval of the report (verify2-A S2-4).
 pub(crate) const ORDER_SERVICE_DAY_SQL: &str = r#"COALESCE(
     (SELECT appointment.date FROM appointments appointment
       WHERE appointment.id = service.source_medical_appointment_id
@@ -594,8 +504,6 @@ pub(crate) const ORDER_SERVICE_DAY_SQL: &str = r#"COALESCE(
     (service.delivered_at AT TIME ZONE 'Europe/Berlin')::date
 )"#;
 
-/// [`ORDER_SERVICE_DAY_SQL`] without the fallback to the day the service was
-/// marked delivered: NULL for a service without an appointment.
 pub(super) const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
     (SELECT appointment.date FROM appointments appointment
       WHERE appointment.id = service.source_medical_appointment_id
@@ -612,11 +520,6 @@ pub(super) const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
         AND appointment.status <> 'cancelled')
 )"#;
 
-/// An order service (alias `service`) that was neither delivered nor approved
-/// yet: still planned, or invoiced ahead of its delivery.
-/// A planned block whose units were delivered on lines of their own (a
-/// completed appointment, a second interpreter report) is rendered by them
-/// (QA3 B S3: an interim of delivered hours read «услуги ещё не оказаны»).
 pub(super) const SERVICE_NOT_RENDERED_SQL: &str = r#"(
     (( service.status = 'planned'
        OR (service.status = 'invoiced'
@@ -636,18 +539,11 @@ pub(super) const SERVICE_NOT_RENDERED_SQL: &str = r#"(
      ))
 )"#;
 
-/// How many of the order services an invoice bills were not rendered yet
-/// (§ 14 Abs. 4 Nr. 6 UStG, UStAE 14.5 Abs. 17). The warning before the
-/// release, the printed invoice and the e-invoice all read this one answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ServicesNotRendered {
-    /// Every billed order service is delivered or approved.
     #[default]
     None,
-    /// Some are rendered: their period is printed, the others are named as
-    /// not rendered yet.
     Some,
-    /// None is rendered: the invoice says so and claims no service date.
     All,
 }
 
@@ -657,9 +553,6 @@ impl ServicesNotRendered {
     }
 }
 
-/// Whether the invoice bills order services that were neither delivered nor
-/// approved yet (a settlement invoice ahead of the treatment), and whether it
-/// bills rendered ones next to them.
 async fn services_not_rendered(
     conn: &mut PgConnection,
     line_items: &Value,
@@ -692,9 +585,6 @@ async fn services_not_rendered(
     })
 }
 
-/// First and last service day of the billed order services that are rendered
-/// (delivered or approved). The planned ones give no date: neither their own
-/// appointment nor the order's other appointments.
 async fn load_rendered_service_period(
     conn: &mut PgConnection,
     line_items: &Value,
@@ -748,18 +638,6 @@ async fn load_rendered_service_period(
         ))
 }
 
-/// The time of supply an invoice states (§ 14 Abs. 4 Nr. 6 UStG): the period
-/// of its services and whether it bills services still ahead.
-///
-/// An interim invoice that bills a service neither delivered nor approved
-/// says so. When none of its services is rendered it claims no date at all —
-/// not from planned appointments either; when some are, the period is the one
-/// of the rendered services. An advance invoice is a prepayment request by
-/// its title and keeps the period of the order.
-///
-/// A final invoice settles the order: what it bills counts as rendered. It
-/// never prints «Leistung noch nicht erbracht» or an expected period, only
-/// the service period of its services, else of the order (owner 2026-11-28).
 pub(super) async fn load_invoice_service_timing(
     conn: &mut PgConnection,
     invoice_type: &str,
@@ -775,8 +653,6 @@ pub(super) async fn load_invoice_service_timing(
         ServicesNotRendered::None => {
             match load_invoice_service_period(conn, order_id, line_items).await? {
                 Some(period) => Some(period),
-                // Rendered by delivered units of a planned block: their days,
-                // never the invoice date (QA3 B S3).
                 None if invoice_type == "interim" => {
                     load_rendered_service_period(conn, line_items).await?
                 }
@@ -789,13 +665,10 @@ pub(super) async fn load_invoice_service_timing(
     Ok((period, not_rendered))
 }
 
-/// How a VAT breakdown row is taxed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum VatGroupKind {
     Taxed,
-    /// 0 % and not a pass-through cost.
     ZeroRated,
-    /// Pass-through cost (durchlaufender Posten).
     Passthrough,
 }
 
@@ -818,7 +691,6 @@ fn vat_group_kind(vat_rate: Decimal, is_cost_passthrough: bool) -> VatGroupKind 
     }
 }
 
-/// Adds one line's amounts to the row of its kind and rate.
 fn add_to_vat_rows(
     rows: &mut Vec<VatBreakdownRow>,
     kind: VatGroupKind,
@@ -845,7 +717,6 @@ fn add_to_vat_rows(
     }
 }
 
-/// Rounds the summed rows to cents; taxed rates first, highest first.
 fn finish_vat_rows(mut rows: Vec<VatBreakdownRow>) -> Vec<VatBreakdownRow> {
     for row in &mut rows {
         row.net = row.net.round_cents();
@@ -860,8 +731,6 @@ fn finish_vat_rows(mut rows: Vec<VatBreakdownRow>) -> Vec<VatBreakdownRow> {
     rows
 }
 
-/// Net, VAT and gross per rate, summed from the stored line amounts so the
-/// rows add up to the invoice totals. Taxed rates come first, highest first.
 pub(super) fn vat_breakdown(lines: &[InvoicePdfLineItem]) -> Vec<VatBreakdownRow> {
     let mut rows: Vec<VatBreakdownRow> = Vec::new();
     for line in lines {
@@ -875,10 +744,6 @@ pub(super) fn vat_breakdown(lines: &[InvoicePdfLineItem]) -> Vec<VatBreakdownRow
     finish_vat_rows(rows)
 }
 
-/// An advance invoice credited against a settlement invoice, as the
-/// settlement invoice states it (§ 14 Abs. 5 Satz 2 UStG): the advance
-/// invoice's number and date, and the net and VAT per rate of the amount
-/// credited (the rows add up to it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DeductedAdvance {
     pub invoice_number: String,
@@ -886,11 +751,6 @@ pub(super) struct DeductedAdvance {
     pub rows: Vec<VatBreakdownRow>,
 }
 
-/// Net, VAT and gross per rate that an advance invoice still charges once
-/// its active credit notes are taken off: the VAT split the advance invoice
-/// itself printed (a prepayment advance splits the prepayment over the
-/// quote's VAT groups when it is created, see
-/// `build_prepayment_advance_snapshot`).
 pub(super) fn advance_vat_rows(
     line_items: &Value,
     credits: &[credit_notes::ExistingCredit],
@@ -913,13 +773,6 @@ pub(super) fn advance_vat_rows(
     rows
 }
 
-/// The part of an advance's VAT rows that `amount` (gross) credits. The
-/// whole advance keeps its rows exactly as invoiced. A part (an advance paid
-/// only in part, or larger than what the settlement invoice asks for) takes
-/// the same share of every row's gross and VAT, the share the advance
-/// invoice's own payment is booked with (`invoice_cash_targets`); rounding
-/// cents go to the first row that is not a pass-through cost, so the
-/// pass-through share matches that booking exactly.
 pub(super) fn deducted_advance_rows(
     advance_rows: &[VatBreakdownRow],
     amount: Decimal,
@@ -959,17 +812,10 @@ pub(super) fn deducted_advance_rows(
     rows
 }
 
-/// Advances credited against `invoice_id`, oldest advance invoice first, one
-/// entry per advance invoice however often it was applied. Read through the
-/// caller's connection, so a release renders exactly the advances it has
-/// just credited.
 pub(super) async fn load_deducted_advances(
     conn: &mut PgConnection,
     invoice_id: Uuid,
 ) -> Result<Vec<DeductedAdvance>, sqlx::Error> {
-    // Per category as stored on each allocation (money QA 2026-11-15);
-    // allocations made before take the former pro rata share
-    // (`advance_rows::allocation_rows`).
     let allocations = super::advance_rows::allocation_rows(conn, invoice_id, false).await?;
     let mut per_advance = std::collections::BTreeMap::<Uuid, Vec<VatBreakdownRow>>::new();
     for allocation in &allocations {
@@ -1006,9 +852,6 @@ pub(super) async fn load_deducted_advances(
     Ok(advances)
 }
 
-/// The statutory reasons printed for 0 % lines that are not pass-through
-/// costs: each line's tax profile reason (QA3 B S2-2), the same the embedded
-/// e-invoice states; lines without one keep the former classification.
 pub(super) fn zero_rate_exemption_note(lines: &[InvoicePdfLineItem]) -> Option<String> {
     let mut reasons: Vec<String> = Vec::new();
     for line in lines
@@ -1143,7 +986,6 @@ mod tests {
             zero_rate_exemption_note(&lines).as_deref(),
             Some("Steuerfreie Heilbehandlung nach § 4 Nr. 14 UStG")
         );
-        // Pass-through lines alone carry no § 4 note.
         assert_eq!(zero_rate_exemption_note(&lines[..1]), None);
     }
 
@@ -1162,8 +1004,6 @@ mod tests {
             .collect()
     }
 
-    /// Prepayment advance of the QA walkthrough: 1,000 over a quote with a
-    /// 19 % group, medical care and pass-through costs.
     fn walkthrough_advance_lines() -> Value {
         json!([
             {
@@ -1202,8 +1042,6 @@ mod tests {
 
     #[test]
     fn a_partly_credited_advance_takes_the_same_share_of_every_row() {
-        // Only 400 of the 1,000 advance was paid, so only 400 is credited:
-        // 40 % of every row's gross and VAT, as the payment was booked.
         let advance = advance_vat_rows(&walkthrough_advance_lines(), &[]);
         let rows = deducted_advance_rows(&advance, Decimal::new(400, 0));
         assert_eq!(
@@ -1214,8 +1052,6 @@ mod tests {
                 "Passthrough 0% 115.42 0.00 115.42",
             ]
         );
-        // 1.50: the shares add up to 1.49; the cent goes to the first row
-        // that is not a pass-through cost.
         let rows = deducted_advance_rows(&advance, Decimal::new(150, 2));
         assert_eq!(
             summary(&rows),
@@ -1229,7 +1065,6 @@ mod tests {
 
     #[test]
     fn credit_notes_on_the_advance_leave_their_rate_out_of_the_deduction() {
-        // A credit note took 100 gross off the 19 % share of the advance.
         let credit = credit_notes::ExistingCredit {
             vat: Decimal::new(1597, 2),
             gross: Decimal::new(100, 0),
@@ -1255,7 +1090,6 @@ mod tests {
                 "Passthrough 0% 288.54 0.00 288.54",
             ]
         );
-        // A fully credited line drops out.
         let whole_line = credit_notes::ExistingCredit {
             vat: Decimal::ZERO,
             gross: Decimal::new(28854, 2),
@@ -1302,7 +1136,6 @@ mod tests {
             { "source": "manual" },
         ]);
         let day = |d| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
-        // 23:30 UTC is already the next day in Berlin.
         assert_eq!(concierge_service_days(&lines), vec![day(12)]);
         assert_eq!(supplier_invoice_days(&lines), vec![day(10)]);
         assert_eq!(day_span(&[day(12), day(10)]), Some((day(10), day(12))));

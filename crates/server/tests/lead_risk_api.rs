@@ -1,8 +1,3 @@
-//! The points-based risk assessment of leads ("Trigger-Ablauf", owner spec
-//! 2026-10-07): staff API, decisions with four eyes at level 3, the gate,
-//! the ratchet and what the lead cabinet sees (neutral follow-up blocks
-//! only). Synthetic data only.
-
 use crate::support;
 
 use axum::body::Body;
@@ -111,8 +106,6 @@ async fn upload(app: &TestApp, path: &str, bearer: &str) -> (StatusCode, Value) 
         b"Content-Disposition: form-data; name=\"file\"; filename=\"pass.pdf\"\r\nContent-Type: application/pdf\r\n\r\n",
     );
     body.extend_from_slice(PDF);
-    // Every upload is another scan: identical content is refused as a
-    // duplicate since 2026-10-24.
     body.extend_from_slice(format!("\n%{}\n", Uuid::new_v4().simple()).as_bytes());
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let req = Request::builder()
@@ -136,7 +129,6 @@ async fn upload(app: &TestApp, path: &str, bearer: &str) -> (StatusCode, Value) 
     )
 }
 
-/// A lead staff work without a cabinet submit, with its citizenships.
 async fn insert_lead(app: &TestApp, first_name: &str, citizenships: &[&str]) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, date_of_birth, citizenships, country,
@@ -216,17 +208,14 @@ async fn decide(app: &TestApp, bearer: &str, lead_id: Uuid, body: Value) -> (Sta
 #[tokio::test]
 async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows() {
     let Some(app) = test_app().await else { return };
-    // An Iranian citizen (list 2) without an identity document on file.
     let lead_id = insert_lead(&app, "Anna", &["IR"]).await;
 
-    // Before the start nothing is stored: a live preview only.
     let before = assessment(&app, lead_id).await;
     assert!(before["started_at"].is_null(), "{before}");
     assert!(before["status"].is_null());
     assert_eq!(before["preview"]["level"], 2, "{before}");
     assert_eq!(before["preview"]["points"], 6);
     assert_eq!(stored_rows(&app, lead_id).await, 0);
-    // The concierge (service side of a lead only) may not read it.
     let concierge = seed_user(app.pool(), "concierge", "Conny Concierge").await;
     let (status, _) = request(
         &app,
@@ -238,7 +227,6 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // The first gated call starts it and holds: level 2, nobody released.
     assert!(held(&qualify(&app, lead_id).await));
     let started = assessment(&app, lead_id).await;
     assert!(started["started_at"].is_string(), "{started}");
@@ -249,17 +237,13 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     assert_eq!(t1["variant"], "list_2");
     assert_eq!(t1["points"], 4);
     assert!(trigger(&started, "T12", "patient").is_some());
-    // Level 2: the blocks of the triggers are open (F for the country, I
-    // for the identity document).
     assert_eq!(started["blocks"]["F"]["open"], true, "{started}");
     assert_eq!(started["blocks"]["I"]["open"], true);
-    // The source of funds (A) too: the § 15 GwG check needs it (QA 2026-10-10).
     assert_eq!(started["blocks"]["A"]["open"], true);
     assert_eq!(started["status"], "awaiting_answers");
     assert_eq!(started["four_eyes_required"], false);
     assert!(started["preview"].is_null());
 
-    // Only reviewers decide, always with a reason.
     let (status, _) = decide(
         &app,
         &app.pm(),
@@ -286,7 +270,6 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    // Level 2: one reviewer releases at once; the gate lets the lead pass.
     let (status, released) = decide(
         &app,
         &app.ceo(),
@@ -298,7 +281,6 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     assert_eq!(released["status"], "released");
     assert!(!held(&qualify(&app, lead_id).await));
 
-    // The ratchet: correcting the citizenship lowers nothing.
     sqlx::query("UPDATE leads SET citizenships = '{DE}' WHERE id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -313,7 +295,6 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     );
     assert_eq!(corrected["status"], "released");
 
-    // A new trigger voids the release: a third party pays in cash.
     sqlx::query(
         r#"INSERT INTO lead_payer_declarations
                (lead_id, payer_kind, payer_type, first_name, last_name, relationship_kind,
@@ -326,12 +307,9 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     .unwrap();
     let raised = assessment(&app, lead_id).await;
     assert_ne!(raised["status"], "released", "{raised}");
-    // T4 1 + T5 2 + T9 3 = 6 for the payer (cash 3 since 2026-11-21); the
-    // higher subject counts.
     assert_eq!(raised["payer_points"], 6, "{raised}");
     assert_eq!(raised["points"], 6);
     assert!(held(&qualify(&app, lead_id).await));
-    // History and decisions are kept.
     let kinds: Vec<&str> = raised["history"]
         .as_array()
         .unwrap()
@@ -351,7 +329,6 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     .await
     .unwrap();
     assert_eq!(audited, 1);
-    // The history is append-only.
     let rewrite = sqlx::query("UPDATE lead_risk_events SET cause = 'staff' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -359,8 +336,6 @@ async fn staff_see_the_preview_then_the_assessment_decide_and_the_gate_follows()
     assert!(rewrite.is_err());
 }
 
-/// QA 2026-10-11 (A-51), owner: a PEP "yes" corrected to "no" keeps T14 (K.o.)
-/// for good; staff see that the answer was changed and since when.
 #[tokio::test]
 async fn a_pep_answer_taken_back_keeps_t14_and_says_since_when() {
     let Some(app) = test_app().await else { return };
@@ -396,7 +371,6 @@ async fn a_pep_answer_taken_back_keeps_t14_and_says_since_when() {
     assert!(t14["inactive_since"].is_string(), "{after}");
     assert_eq!(after["level"], 3, "{after}");
     assert_eq!(after["knockout"], true, "{after}");
-    // A later read keeps the date of the change.
     let again = assessment(&app, lead_id).await;
     assert_eq!(
         trigger(&again, "T14", "patient").unwrap()["inactive_since"],
@@ -404,10 +378,6 @@ async fn a_pep_answer_taken_back_keeps_t14_and_says_since_when() {
     );
 }
 
-/// Owner 2026-10-10 (QA): staff qualified the lead before the passport was
-/// uploaded, so the assessment started with T12 — the upload withdraws it
-/// (the only exception to the ratchet besides T16), records
-/// `trigger_withdrawn` and recomputes points and level.
 #[tokio::test]
 async fn a_valid_identity_document_withdraws_t12() {
     let Some(app) = test_app().await else { return };
@@ -428,13 +398,11 @@ async fn a_valid_identity_document_withdraws_t12() {
         .unwrap();
     let patient = app.bearer(user_id, "patient");
     let path = format!("/me/lead-requests/{lead_id}");
-    // A Russian citizen (list 1, 2 points) without a document (T12, 2): level 2.
     sqlx::query("UPDATE leads SET citizenships = '{RU}' WHERE id = $1")
         .bind(lead_id)
         .execute(app.pool())
         .await
         .unwrap();
-    // Staff start the assessment before the upload (as "Квалифицировать" does).
     let (status, body) = request(
         &app,
         "POST",
@@ -449,7 +417,6 @@ async fn a_valid_identity_document_withdraws_t12() {
     assert_eq!(started["points"], 4);
     assert_eq!(started["level"], 2);
 
-    // The lead uploads the passport.
     let (status, _) = request(
         &app,
         "POST",
@@ -462,8 +429,6 @@ async fn a_valid_identity_document_withdraws_t12() {
     let (status, body) = upload(&app, &format!("{path}/identity-document"), &patient).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // T12 is gone (not merely inactive); T1 alone remains level one. The
-    // country questions still wait for answers without raising that score.
     let after = assessment(&app, lead_id).await;
     assert!(trigger(&after, "T12", "patient").is_none(), "{after}");
     assert!(trigger(&after, "T1", "patient").is_some());
@@ -490,7 +455,6 @@ async fn a_valid_identity_document_withdraws_t12() {
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Staff enter an expired validity: T12 fires again.
     let (status, data) = request(
         &app,
         "PUT",
@@ -503,7 +467,6 @@ async fn a_valid_identity_document_withdraws_t12() {
     let expired = assessment(&app, lead_id).await;
     assert!(trigger(&expired, "T12", "patient").is_some(), "{expired}");
     assert_eq!(expired["level"], 2);
-    // A validity in the future withdraws it again.
     let (status, data) = request(
         &app,
         "PUT",
@@ -518,7 +481,6 @@ async fn a_valid_identity_document_withdraws_t12() {
     assert_eq!(valid["level"], 1);
 }
 
-/// An unsigned document of the lead (no compliance kind until it is signed).
 async fn insert_lead_document(
     app: &TestApp,
     lead_id: Uuid,
@@ -569,14 +531,9 @@ async fn follow_up_answered_at(
         .unwrap()
 }
 
-/// QA 2026-10-10 (V1-a/b, owner decision): while staff decide, the gate holds
-/// the lead's documents but never the DSGVO consent — also unsigned, before it
-/// has a compliance kind — nor the identity document. And a "request more" of
-/// blocks the lead does not answer (V2-a) leaves the lead's sent follow-up sent.
 #[tokio::test]
 async fn the_gate_never_holds_the_consent_or_the_identity_document() {
     let Some(app) = test_app().await else { return };
-    // An Iranian citizen without a document: level 2, held.
     let lead_id = insert_lead(&app, "Ben", &["IR"]).await;
     assert!(held(&qualify(&app, lead_id).await));
     assert_eq!(assessment(&app, lead_id).await["level"], 2);
@@ -592,13 +549,10 @@ async fn the_gate_never_holds_the_consent_or_the_identity_document() {
     let consent =
         insert_lead_document(&app, lead_id, "privacy_consents", Some("privacy_consents")).await;
     let response = mark_signed(&app, consent, "dsgvo").await;
-    // Not held by the gate: the handler wants the signed scan or a QES of the
-    // generated consent as proof (owner decision 2026-10-11).
     assert!(!held(&response), "{}", response.1);
     assert_eq!(response.0, StatusCode::CONFLICT, "{}", response.1);
     assert_eq!(response.1["error"], "signature_evidence_required");
     let identity = insert_lead_document(&app, lead_id, "passport", None).await;
-    // QA 2026-10-31: no confirmation of an ID without the data read from it.
     let response = mark_signed(&app, identity, "identity").await;
     assert_eq!(
         response.0,
@@ -631,10 +585,8 @@ async fn the_gate_never_holds_the_consent_or_the_identity_document() {
     .unwrap();
     let response = mark_signed(&app, identity, "identity").await;
     assert_eq!(response.0, StatusCode::OK, "{}", response.1);
-    // The others stay held.
     assert!(held(&qualify(&app, lead_id).await));
 
-    // The lead sent the follow-up; staff request blocks of the payer's link only.
     sqlx::query(
         "UPDATE lead_risk_assessments SET follow_up_answered_at = now() WHERE lead_id = $1",
     )
@@ -651,7 +603,6 @@ async fn the_gate_never_holds_the_consent_or_the_identity_document() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert!(follow_up_answered_at(&app, lead_id).await.is_some());
-    // A cabinet block that still misses something: the lead answers again.
     let (status, body) = decide(
         &app,
         &app.ceo(),
@@ -668,7 +619,6 @@ async fn the_wizard_reads_the_configured_country_lists() {
     let Some(app) = test_app().await else { return };
     let (status, config) = request(&app, "GET", "/compliance/risk-config", &app.ceo(), None).await;
     assert_eq!(status, StatusCode::OK, "{config}");
-    // The staff who edit leads read only the two lists, not the configuration.
     for auth in [app.pm(), app.sales()] {
         let (status, lists) = request(&app, "GET", "/compliance/risk-countries", &auth, None).await;
         assert_eq!(status, StatusCode::OK, "{lists}");
@@ -679,8 +629,6 @@ async fn the_wizard_reads_the_configured_country_lists() {
     }
 }
 
-/// A level-3 release / reject proposal as recorded before 2026-10-25
-/// (`four_eyes` NULL), on the lead's current fingerprint, by the CEO.
 async fn legacy_proposal(app: &TestApp, lead: Uuid, decision: &str) -> Uuid {
     let print: String =
         sqlx::query_scalar("SELECT fingerprint FROM lead_risk_assessments WHERE lead_id = $1")
@@ -703,18 +651,12 @@ async fn legacy_proposal(app: &TestApp, lead: Uuid, decision: &str) -> Uuid {
     .unwrap()
 }
 
-/// Owner decision 2026-10-25: no four eyes at level 3. One reviewer (the CEO
-/// or a named deputy) releases or rejects at once, with a mandatory reason; a
-/// proposal recorded before that decision can still be confirmed or withdrawn
-/// by any reviewer, the proposer included.
 #[tokio::test]
 async fn level_three_is_decided_by_one_reviewer() {
     let Some(app) = test_app().await else { return };
-    // The CEO names the patient manager a deputy reviewer; Sales cannot be one.
     let (status, config) = request(&app, "GET", "/compliance/risk-config", &app.ceo(), None).await;
     assert_eq!(status, StatusCode::OK, "{config}");
     assert_eq!(config["level_3_from"], 9);
-    // Without deputies only CEO accounts may decide: counted as such, not as deputies.
     assert_eq!(config["reviewers_deputies"], 0, "{config}");
     let ceo_accounts = config["reviewers_ceo"].as_u64().unwrap();
     assert!(ceo_accounts >= 1, "{config}");
@@ -754,13 +696,11 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert_eq!(stored["reviewers"], json!([app.pm_id]));
     assert!(stored["reviewers_available"].as_u64().unwrap() >= 2);
     assert_eq!(stored["reviewers_deputies"], 1, "{stored}");
-    // Other tests of the suite may add CEO accounts meanwhile.
     assert!(
         stored["reviewers_ceo"].as_u64().unwrap() >= ceo_accounts,
         "{stored}"
     );
 
-    // A PEP (the lead's own "yes") is a knock-out: level 3.
     let lead_id = insert_lead(&app, "Ben", &["DE"]).await;
     sqlx::query("INSERT INTO lead_gwg_declarations (lead_id, pep_self) VALUES ($1, true)")
         .bind(lead_id)
@@ -781,7 +721,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert_eq!(restarted["four_eyes_required"], false);
     assert!(held(&qualify(&app, lead_id).await));
 
-    // The reason is mandatory at level 3 too.
     for reason in ["", "   ", "too short"] {
         let (status, body) = decide(
             &app,
@@ -798,7 +737,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert_eq!(body["code"], "reason_required", "{body}");
     assert!(held(&qualify(&app, lead_id).await));
 
-    // The CEO releases: effective at once, no proposal, the lead qualifies.
     let (status, released) = decide(
         &app,
         &app.ceo(),
@@ -817,7 +755,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert!(decision["proposal_state"].is_null(), "{released}");
     let (status, qualified) = qualify(&app, lead_id).await;
     assert!(!held(&(status, qualified.clone())), "{qualified}");
-    // The row and the audit say: a single reviewer's decision at level 3.
     let four_eyes: Option<bool> =
         sqlx::query_scalar("SELECT four_eyes FROM lead_risk_decisions WHERE lead_id = $1")
             .bind(lead_id)
@@ -836,7 +773,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert_eq!(audit["four_eyes"], false, "{audit}");
     assert_eq!(audit["decision"], "release", "{audit}");
 
-    // A deputy rejects a sanctions-link lead at once; the gate keeps holding it.
     let other = insert_lead(&app, "Mia", &["DE"]).await;
     sqlx::query("INSERT INTO lead_gwg_declarations (lead_id, sanctions_links) VALUES ($1, true)")
         .bind(other)
@@ -857,7 +793,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert!(rejected["pending_proposal"].is_null(), "{rejected}");
     assert!(held(&qualify(&app, other).await));
 
-    // A proposal recorded before 2026-10-25 (`four_eyes` NULL) is not stranded.
     let pending_lead = insert_lead(&app, "Lea", &["DE"]).await;
     sqlx::query("INSERT INTO lead_gwg_declarations (lead_id, pep_self) VALUES ($1, true)")
         .bind(pending_lead)
@@ -881,10 +816,8 @@ async fn level_three_is_decided_by_one_reviewer() {
         json!(proposal_id),
         "{shown}"
     );
-    // The proposer may confirm it now.
     assert_eq!(shown["can_confirm"], true, "{shown}");
     assert_eq!(shown["can_withdraw"], true, "{shown}");
-    // A new decision waits until the old proposal is settled.
     let (status, body) = decide(
         &app,
         &app.pm(),
@@ -907,7 +840,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert!(confirmed["pending_proposal"].is_null(), "{confirmed}");
     assert!(!held(&qualify(&app, pending_lead).await));
 
-    // Another reviewer than the proposer withdraws an old proposal.
     let withdraw_lead = insert_lead(&app, "Tom", &["DE"]).await;
     sqlx::query("INSERT INTO lead_gwg_declarations (lead_id, pep_self) VALUES ($1, true)")
         .bind(withdraw_lead)
@@ -941,7 +873,6 @@ async fn level_three_is_decided_by_one_reviewer() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-/// Every key of a JSON value, recursively.
 fn keys(value: &Value, into: &mut Vec<String>) {
     match value {
         Value::Object(object) => {
@@ -980,14 +911,12 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     let patient = app.bearer(user_id, "patient");
     let path = format!("/me/lead-requests/{lead_id}");
 
-    // Before the submit nothing is scored, the cabinet sees nothing to add.
     let (status, request_object) = request(&app, "GET", &path, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{request_object}");
     assert_eq!(request_object["follow_up"]["required"], false);
     assert_eq!(request_object["review_notice"], false);
     assert!(request_object.get("enhanced_check").is_none());
     assert!(request_object.get("extra_questions").is_none());
-    // The reason of the request is optional since 2026-10-19 (owner).
     assert!(
         !request_object["progress"]["missing_by_step"]["documents"]
             .as_array()
@@ -1004,8 +933,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     );
     assert_eq!(stored_rows(&app, lead_id).await, 0);
 
-    // A representative's identity data are staff's: 422 staff_only (the
-    // lead's own document data are the lead's since 2026-11-10).
     let (status, body) = request(
         &app,
         "POST",
@@ -1018,7 +945,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     assert_eq!(body["code"], "staff_only");
     assert_eq!(body["field"], "rep1_id_document_number");
 
-    // The concern contains health data and requires the current consent.
     let (status, body) = request(
         &app,
         "POST",
@@ -1036,7 +962,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
         "{body}"
     );
 
-    // The lead's reason of the request is the lead's own text.
     let (status, body) = request(
         &app,
         "POST",
@@ -1050,7 +975,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
         body["identification"]["request_reason"],
         "Zweitmeinung zur Knie-OP"
     );
-    // The own document data are shown (empty here), never required to send.
     assert!(body["identification"]["id_document_number"].is_null());
     assert!(
         !body["progress"]["missing_for_submit"]
@@ -1059,7 +983,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
             .contains(&json!("request_reason"))
     );
 
-    // An Iranian citizen without a document: staff start the assessment.
     sqlx::query("UPDATE leads SET citizenships = '{IR}' WHERE id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -1075,8 +998,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The first-submission preview deliberately excludes I: the identity
-    // document is still required on the base form, rather than shown twice.
     let (status, preview) = request(&app, "GET", &path, &patient, None).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["follow_up"]["before_submit"], true, "{preview}");
@@ -1096,7 +1017,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
             .contains(&json!("id_document_upload")),
         "{preview}"
     );
-    // Who pays is part of the base form.
     let (status, body) = request(
         &app,
         "POST",
@@ -1106,12 +1026,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // From here this fixture represents an already submitted base form and
-    // tests the stored assessment, including its identity follow-up.
-    // The server stamps its changes with a time that never steps back
-    // (`portal_update_time`): after a clock correction (WSL, NTP) it runs
-    // ahead of `clock_timestamp()`, so the send is never older than the
-    // changes before it, as the server's own send guarantees.
     sqlx::query(
         "UPDATE leads SET portal_submitted_at = GREATEST(
              clock_timestamp(),
@@ -1129,15 +1043,12 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     let follow_up = &request_object["follow_up"];
     assert_eq!(follow_up["required"], true, "{follow_up}");
     assert_eq!(follow_up["before_submit"], false, "{follow_up}");
-    // Level 2 also opens the birth data (K) and the legal questions (L), owner 2026-10-09,
-    // and the source of funds (A), QA 2026-10-10.
     assert_eq!(follow_up["blocks"], json!(["A", "F", "I", "K", "L"]));
     assert_eq!(
         follow_up["missing"]["F"],
         json!(["residence_since", "stay_reason"])
     );
     assert_eq!(follow_up["missing"]["I"], json!(["id_document_upload"]));
-    // No points, level, triggers, reasons or decisions anywhere (P2).
     let mut all_keys = Vec::new();
     keys(&request_object, &mut all_keys);
     for forbidden in [
@@ -1166,7 +1077,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
         assert!(!text.contains(word), "{word}");
     }
 
-    // Answers: F first; the follow-up cannot be sent while I misses the upload.
     let (status, _) = request(
         &app,
         "POST",
@@ -1184,7 +1094,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // Block L also asks the own economic interest (with who pays).
     let (status, _) = request(
         &app,
         "POST",
@@ -1194,7 +1103,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // Block A: the source of funds (after who pays); the proof follows after the consent.
     let (status, body) = request(
         &app,
         "POST",
@@ -1219,7 +1127,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "follow_up_incomplete");
-    // K and L were answered above; the uploads of A and I are still open.
     assert_eq!(
         body["missing"],
         json!({ "A": ["funds_proof_upload"], "I": ["id_document_upload"] })
@@ -1248,15 +1155,10 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert!(sent["follow_up"]["answered_at"].is_string(), "{sent}");
-    // The client sent it: no staff send for the client.
     assert_eq!(
         assessment(&app, lead_id).await["follow_up_answered_by_staff"],
         false
     );
-    // The answers of the blocks (birth data, legal questions, own economic
-    // interest) went with them: none marks the base form as changed after
-    // the submit (live check 2026-10-24: block B's answers asked to send the
-    // whole request again).
     let changed_after_submit: Vec<String> = sqlx::query_scalar(
         "SELECT f.key FROM leads l, jsonb_each(l.portal_field_updates) f
          WHERE l.id = $1 AND (f.value->>'at')::timestamptz > l.portal_submitted_at
@@ -1268,12 +1170,10 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     .unwrap();
     assert_eq!(changed_after_submit, vec!["enhanced_details", "statements"]);
 
-    // Staff: the blocks are answered, the lead waits for the review.
     let staff = assessment(&app, lead_id).await;
     assert_eq!(staff["status"], "review_required", "{staff}");
     assert!(staff["follow_up_answered_at"].is_string());
     assert_eq!(staff["blocks"]["F"]["answered"], true);
-    // Staff enter the document data (a past validity is accepted: T12).
     let (status, data) = request(
         &app,
         "PUT",
@@ -1284,8 +1184,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     .await;
     assert_eq!(status, StatusCode::OK, "{data}");
     assert_eq!(data["id_data_entered_by_name"], "Paula Manager");
-    // Block I asks a new copy: the old one is no answer and is not listed there
-    // (QA 2026-10-10), the step "document" keeps it.
     let (_, request_object) = request(&app, "GET", &path, &patient, None).await;
     let follow_up = &request_object["follow_up"];
     assert!(
@@ -1305,8 +1203,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
             .len(),
         1
     );
-    // The old copy is listed as refused, with a reason about the document
-    // only (F-G4, DEV QA 2026-10-25).
     let expired_copy = request_object["identity_documents"][0]["id"].clone();
     assert_eq!(
         follow_up["refused_identity_documents"],
@@ -1320,8 +1216,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     );
     let (status, body) = upload(&app, &format!("{path}/identity-document"), &patient).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    // The new copy answers the block: it closes. It replaces the expired copy
-    // (withdrawn, F-G4), so the step "document" lists the new one only.
     let (_, request_object) = request(&app, "GET", &path, &patient, None).await;
     let follow_up = &request_object["follow_up"];
     assert!(
@@ -1340,7 +1234,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
         1
     );
     assert_ne!(request_object["identity_documents"][0]["id"], expired_copy);
-    // Requested by staff, the block stays open and lists the new copy only.
     let (status, body) = decide(
         &app,
         &app.ceo(),
@@ -1357,7 +1250,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
         1,
         "{follow_up}"
     );
-    // The reason of the request is medical: staff with medical access only.
     let (status, intake) = request(
         &app,
         "GET",
@@ -1383,7 +1275,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     assert_eq!(status, StatusCode::OK, "{intake}");
     assert!(intake["patient_request_reason"].is_null());
 
-    // After the release the cabinet has nothing more to add.
     let (status, _) = decide(
         &app,
         &app.ceo(),
@@ -1397,10 +1288,6 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     assert_eq!(request_object["follow_up"]["blocks"], json!([]));
 }
 
-/// A parent staff named in the wizard has no representative row until
-/// somebody stores one: the document data staff enter for that parent create
-/// the row instead of answering 404 (Linda Testova, DEV 2026-10-22: the
-/// parent's GwG sheet kept asking for the document data).
 #[tokio::test]
 async fn staff_store_the_document_data_of_a_parent_without_a_row() {
     let Some(app) = test_app().await else {
@@ -1469,7 +1356,6 @@ async fn staff_store_the_document_data_of_a_parent_without_a_row() {
         )
     );
 
-    // Somebody who does not act for the lead stays unknown.
     let (status, _) = request(
         &app,
         "PUT",
@@ -1483,8 +1369,6 @@ async fn staff_store_the_document_data_of_a_parent_without_a_row() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // DEV 2026-10-22: a full body is stored whole, normalised, and the row's
-    // `updated_at` follows; a body that breaks the rules stores nothing.
     let before: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
         "SELECT updated_at FROM lead_representatives WHERE lead_id = $1 AND contact_id = $2",
     )
@@ -1569,8 +1453,6 @@ async fn staff_store_the_document_data_of_a_parent_without_a_row() {
     assert_eq!(number, "FX 765 4321");
 }
 
-/// A deleted lead was anonymised (its declaration row removed): a wizard left
-/// open on it cannot put the identity document data back (GDPR Art. 17).
 #[tokio::test]
 async fn a_deleted_lead_takes_no_identity_document_data() {
     let Some(app) = test_app().await else { return };
@@ -1603,16 +1485,12 @@ async fn a_deleted_lead_takes_no_identity_document_data() {
     assert_eq!(rows, 0);
 }
 
-/// QA 2026-10-25, R-4: the parent's ID-document data entered after the CEO
-/// release raise no trigger, so the release stays and the next paper
-/// signature is not refused with `risk_review_required`.
 #[tokio::test]
 async fn a_parents_document_data_entered_after_the_release_keep_it() {
     let Some(app) = test_app().await else {
         return;
     };
     let parent_id = Uuid::new_v4();
-    // A minor whose mother is an Iranian citizen (list 2): level 2.
     let lead_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, date_of_birth, citizenships, country,
                               email, created_by, trusted_contacts)
@@ -1632,8 +1510,6 @@ async fn a_parents_document_data_entered_after_the_release_keep_it() {
     .fetch_one(app.pool())
     .await
     .unwrap();
-    // The only parent receives the invoices: her data count for the risk
-    // (owner 2026-11-02).
     sqlx::query(
         "INSERT INTO lead_invoice_recipients (lead_id, recipient, recipient_is_payer)
          VALUES ($1, 'self', false)",
@@ -1682,7 +1558,6 @@ async fn a_parents_document_data_entered_after_the_release_keep_it() {
     let after = assessment(&app, lead_id).await;
     assert_eq!(after["status"], "released", "{after}");
     assert!(!held(&qualify(&app, lead_id).await));
-    // No silent "status" event of a voided release either.
     let voided: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM lead_risk_events WHERE lead_id = $1 AND kind = 'status' AND status <> 'released' AND at > $2",
     )
@@ -1694,17 +1569,12 @@ async fn a_parents_document_data_entered_after_the_release_keep_it() {
     assert_eq!(voided, 0);
 }
 
-/// QA 2026-10-25, R-10: block E of a paying organisation counts the legal
-/// form and the reason of the payment the lead gave in the cabinet (the
-/// payer link shows them as its defaults); only the organisation's own send
-/// is still missing.
 #[tokio::test]
 async fn block_e_reads_the_organisations_answers_from_the_cabinet() {
     let Some(app) = test_app().await else {
         return;
     };
     let lead_id = insert_lead(&app, "Olena", &["DE"]).await;
-    // A company seated in Iran pays: T4 + T6 (black list) + T7, level 2.
     sqlx::query(
         r#"INSERT INTO lead_payer_declarations
                (lead_id, payer_kind, payer_type, organisation_name, country,
@@ -1736,7 +1606,6 @@ async fn block_e_reads_the_organisations_answers_from_the_cabinet() {
     assert!(!missing.contains(&"legal_form"), "{block}");
     assert!(!missing.contains(&"payment_reason"), "{block}");
 
-    // Without the cabinet's answers both are missing, as before.
     sqlx::query(
         "UPDATE lead_payer_declarations SET organisation_legal_form = NULL WHERE lead_id = $1",
     )
@@ -1762,7 +1631,6 @@ async fn block_e_reads_the_organisations_answers_from_the_cabinet() {
     );
 }
 
-/// The withdrawal of a refused copy that a new copy replaced, as stored.
 async fn replaced_copy(app: &TestApp, document_id: &Value) -> (bool, String, bool, Value) {
     let document_id: Uuid = document_id.as_str().unwrap().parse().unwrap();
     let (withdrawn, status, file_deleted): (bool, String, bool) = sqlx::query_as(
@@ -1785,11 +1653,6 @@ async fn replaced_copy(app: &TestApp, document_id: &Value) -> (bool, String, boo
     (withdrawn, status, file_deleted, audit)
 }
 
-/// F-G4 (DEV QA 2026-10-25): staff mark the lead's scan unreadable; the
-/// cabinet lists it as refused with the reason; the new scan replaces it —
-/// the old one is withdrawn and archived (audit kept), staff see one current
-/// scan and the mark is cleared. A scan staff accepted is never replaced. The
-/// same for a representative's scan.
 #[tokio::test]
 async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
     let Some(app) = test_app().await else { return };
@@ -1824,7 +1687,6 @@ async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
     assert_eq!(body["follow_up"]["refused_identity_documents"], json!([]));
     let first = body["identity_documents"][0]["id"].clone();
 
-    // Staff mark the scan unreadable: the cabinet lists it as refused.
     let (status, data) = request(
         &app,
         "PUT",
@@ -1847,7 +1709,6 @@ async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
         "{before}"
     );
 
-    // The new scan replaces it.
     let (status, after) = upload(&app, &format!("{path}/identity-document"), &patient).await;
     assert_eq!(status, StatusCode::CREATED, "{after}");
     assert_eq!(after["follow_up"]["refused_identity_documents"], json!([]));
@@ -1874,7 +1735,6 @@ async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
     .await
     .unwrap();
     assert!(!unreadable);
-    // Staff see one current scan, the new one.
     let (status, intake) = request(
         &app,
         "GET",
@@ -1889,7 +1749,6 @@ async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
     assert_eq!(staff_copies[0]["id"], second);
     assert_eq!(staff_copies[0]["reviewed"], false);
 
-    // Staff accept the new scan (valid data): a further copy never replaces it.
     let (status, data) = request(
         &app,
         "PUT",
@@ -1906,7 +1765,6 @@ async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
     let (withdrawn, _, _, audit) = replaced_copy(&app, &second).await;
     assert!(!withdrawn && audit.is_null());
 
-    // A representative's scan: the same rule, with the person named.
     let agent = Uuid::new_v4();
     let agent_path = format!("{path}/representatives/{agent}");
     let (status, body) = request(
@@ -1983,12 +1841,9 @@ async fn a_new_scan_replaces_the_refused_copy_of_the_identity_document() {
     .await
     .unwrap();
     assert!(!unreadable);
-    // The lead's own accepted copies stay untouched by the person's scan.
     assert_eq!(after["identity_documents"].as_array().unwrap().len(), 2);
 }
 
-/// The lead "sends": the request's submit, stamped after every change the
-/// cabinet made (the server's own send runs on the same monotonic clock).
 async fn send_request(app: &TestApp, lead_id: Uuid) {
     sqlx::query(
         "UPDATE leads SET portal_submitted_at = GREATEST(
@@ -2004,7 +1859,6 @@ async fn send_request(app: &TestApp, lead_id: Uuid) {
     .unwrap();
 }
 
-/// A lead with a cabinet login, a German citizen; its patient bearer.
 async fn cabinet_lead(app: &TestApp, first_name: &str) -> (Uuid, String) {
     let (status, created) = request(
         app,
@@ -2045,11 +1899,6 @@ async fn answer(app: &TestApp, lead_id: Uuid, patient: &str, body: Value) {
     assert_eq!(status, StatusCode::OK, "{saved}");
 }
 
-/// Owner decision 2026-10-25 «Рахувати лише відправлене» (DEV QA F-F1, lead
-/// 7a7550cb…: a sanctions «Ja» autosaved for seconds and corrected to «Nein»
-/// before the send kept T15 and level 3): the lead's own answers fire only
-/// once sent; an unsent answer fires nothing and leaves nothing; a sent
-/// «Ja» stays sticky; staff's entries fire at once.
 #[tokio::test]
 async fn only_sent_cabinet_answers_fire_triggers() {
     let Some(app) = test_app().await else { return };
@@ -2065,19 +1914,16 @@ async fn only_sent_cabinet_answers_fire_triggers() {
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["level"], 1, "{started}");
 
-    // Autosaved «Ja», not sent: no trigger.
     answer(&app, lead_id, &patient, json!({ "sanctions_links": true })).await;
     let staff = assessment(&app, lead_id).await;
     assert!(trigger(&staff, "T15", "patient").is_none(), "{staff}");
     assert_eq!(staff["level"], 1, "{staff}");
-    // Corrected to «Nein» and sent: nothing remains.
     answer(&app, lead_id, &patient, json!({ "sanctions_links": false })).await;
     send_request(&app, lead_id).await;
     let staff = assessment(&app, lead_id).await;
     assert!(trigger(&staff, "T15", "patient").is_none(), "{staff}");
     assert_eq!(staff["level"], 1, "{staff}");
 
-    // A «Ja» counts once sent and stays sticky.
     answer(&app, lead_id, &patient, json!({ "sanctions_links": true })).await;
     assert!(trigger(&assessment(&app, lead_id).await, "T15", "patient").is_none());
     send_request(&app, lead_id).await;
@@ -2087,13 +1933,11 @@ async fn only_sent_cabinet_answers_fire_triggers() {
         .unwrap_or_else(|| panic!("a sent «Ja» fires T15: {staff}"));
     assert_eq!(t15["active"], true, "{staff}");
     assert_eq!(staff["level"], 3, "{staff}");
-    // Changed to «Nein», not sent: T15 stays exactly as sent.
     answer(&app, lead_id, &patient, json!({ "sanctions_links": false })).await;
     let staff = assessment(&app, lead_id).await;
     let unsent = trigger(&staff, "T15", "patient").cloned().unwrap();
     assert_eq!(unsent["active"], true, "{staff}");
     assert!(unsent["inactive_since"].is_null(), "{staff}");
-    // Sent: the trigger stays (sticky), marked inactive since then.
     send_request(&app, lead_id).await;
     let staff = assessment(&app, lead_id).await;
     let sent = trigger(&staff, "T15", "patient")
@@ -2103,8 +1947,6 @@ async fn only_sent_cabinet_answers_fire_triggers() {
     assert!(sent["inactive_since"].is_string(), "{staff}");
     assert_eq!(staff["level"], 3, "{staff}");
 
-    // Staff's own data count at once, also while the lead has an unsent
-    // answer: a PEP «Ja» waits, the citizenship staff entered fires T1.
     answer(&app, lead_id, &patient, json!({ "pep_self": true })).await;
     sqlx::query("UPDATE leads SET citizenships = '{IR}' WHERE id = $1")
         .bind(lead_id)
@@ -2114,7 +1956,6 @@ async fn only_sent_cabinet_answers_fire_triggers() {
     let staff = assessment(&app, lead_id).await;
     assert!(trigger(&staff, "T1", "patient").is_some(), "{staff}");
     assert!(trigger(&staff, "T14", "patient").is_none(), "{staff}");
-    // The follow-up's send counts as well.
     sqlx::query(
         "UPDATE lead_risk_assessments
          SET follow_up_answered_at = clock_timestamp() + interval '1 second'
@@ -2128,10 +1969,6 @@ async fn only_sent_cabinet_answers_fire_triggers() {
     assert!(trigger(&staff, "T14", "patient").is_some(), "{staff}");
 }
 
-/// Owner 2026-11-30 (QA C-1): staff filling in the client's form while the
-/// follow-up asks wait for «Отправить за клиента» like the client — a saved
-/// PEP or sanctions «Да» fires nothing until sent, the send fires it; also
-/// after the follow-up was answered once (the change must be sendable).
 #[tokio::test]
 async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     let Some(app) = test_app().await else { return };
@@ -2187,7 +2024,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
             assert_eq!(status, StatusCode::OK, "{saved}");
         }
     };
-    // Saved by staff, not sent: nothing fires, the status still waits.
     staff_answer(json!({
         "pep_self": true, "pep_related": false, "sanctions_links": true,
         "pep_office": "Bürgermeister", "pep_country": "UA", "pep_period": "2010 bis 2014",
@@ -2200,7 +2036,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     assert!(trigger(&staff, "T15", "patient").is_none(), "{staff}");
     assert_eq!(staff["level"], 1, "{staff}");
     assert_eq!(staff["status"], "awaiting_answers", "{staff}");
-    // Like a client's unsent answer it holds the Patientenformular.
     let changed = || {
         let app = &app;
         async move {
@@ -2218,8 +2053,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     };
     assert_eq!(changed().await, json!(true));
 
-    // The cabinet asks what the «Да» brings (level 3 opens A, I, K), so the
-    // send is recorded here as `follow-up/submit` records it: both fire, K.o.
     follow_up_sent(&app, lead_id).await;
     let staff = assessment(&app, lead_id).await;
     assert!(trigger(&staff, "T14", "patient").is_some(), "{staff}");
@@ -2227,8 +2060,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     assert_eq!(staff["level"], 3, "{staff}");
     assert_eq!(changed().await, json!(false));
 
-    // Answered once, then a staff change while L stays requested: it waits,
-    // the cabinet offers the send again, and the send counts.
     let (lead_id, patient) = cabinet_lead(&app, "Nima").await;
     let path = format!("/me/lead-requests/{lead_id}");
     let (status, started) = request(
@@ -2260,7 +2091,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
         .await;
         assert!(status.is_success(), "{saved}");
     }
-    // A copy of the passport, so block I (T12) asks nothing.
     let (status, body) = upload(&app, &format!("{path}/identity-document"), &patient).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     send_request(&app, lead_id).await;
@@ -2304,7 +2134,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     let (status, sent) = send_again().await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert!(sent["follow_up"]["answered_at"].is_string(), "{sent}");
-    // The risk block says staff sent it for the client (QA 2026-11-30, S3).
     let staff = assessment(&app, lead_id).await;
     assert_eq!(staff["follow_up_answered_by_staff"], true, "{staff}");
     let answered = staff["history"]
@@ -2324,7 +2153,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     let staff = assessment(&app, lead_id).await;
     assert!(trigger(&staff, "T14", "patient").is_none(), "{staff}");
     assert_eq!(staff["level"], 1, "{staff}");
-    // The change is sendable: an unchanged repeat would record nothing.
     let (status, form) = request(&app, "GET", &path, &app.pm(), None).await;
     assert_eq!(status, StatusCode::OK, "{form}");
     assert_eq!(form["follow_up"]["changed_since_answer"], true, "{form}");
@@ -2334,7 +2162,6 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     assert_eq!(staff["level"], 3, "{staff}");
 }
 
-/// The follow-up's send as `follow-up/submit` stores it, after every save.
 async fn follow_up_sent(app: &TestApp, lead_id: Uuid) {
     sqlx::query(
         "UPDATE lead_risk_assessments
@@ -2347,11 +2174,6 @@ async fn follow_up_sent(app: &TestApp, lead_id: Uuid) {
     .unwrap();
 }
 
-/// Owner 2026-11-30 (QA A-17): an answer the client saved after the last
-/// send and never sent stands once the follow-up is closed; staff see the
-/// part of the form marked (`unsent_changes`), also after the release. Staff's
-/// own entries, earlier saves and a send — also one a later "request more"
-/// cleared — leave no mark.
 #[tokio::test]
 async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     let Some(app) = test_app().await else { return };
@@ -2396,15 +2218,12 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
         }
     };
     assert_eq!(unsent().await, json!(["enhanced_details"]));
-    // Released: the follow-up is closed, the answer stands — still marked.
     sqlx::query("UPDATE lead_risk_assessments SET status = 'released' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(app.pool())
         .await
         .unwrap();
     assert_eq!(unsent().await, json!(["enhanced_details"]));
-    // A follow-up send after it, recorded in the history although a later
-    // "request more" cleared `follow_up_answered_at`: nothing is unsent.
     sqlx::query(
         r#"INSERT INTO lead_risk_events (lead_id, at, kind, level, triggers, status, cause)
            VALUES ($1, clock_timestamp() - interval '5 minutes', 'follow_up_answered', 1, '[]',
@@ -2416,9 +2235,6 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     .unwrap();
     assert_eq!(unsent().await, json!([]));
 
-    // The QA case through the cabinet: block A is asked again, the client
-    // changes the profession (a marker with the value's digest) and does not
-    // send it.
     sqlx::query(
         "UPDATE lead_risk_assessments SET status = 'awaiting_answers', requested_blocks = ARRAY['A'],
                 follow_up_answered_at = NULL
@@ -2448,8 +2264,6 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(unsent().await, json!(["enhanced_details"]));
-    // Field by field (owner 2026-11-30, A-17): the mark goes next to the
-    // profession, and next to the sector once that changes too.
     let unsent_fields = || {
         let app = &app;
         async move {
@@ -2482,7 +2296,6 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
         unsent_fields().await,
         json!({ "enhanced_details": ["occupation", "sector"] })
     );
-    // Sent with the follow-up: no field is marked any more.
     sqlx::query(
         "UPDATE lead_risk_assessments SET follow_up_answered_at = clock_timestamp() WHERE lead_id = $1",
     )
@@ -2493,8 +2306,6 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     assert_eq!(unsent_fields().await, json!({}));
 }
 
-/// No tipping-off (QA 2026-10-30): a held lead's own login gets the same
-/// refusal as any other client from the staff routes, never the gate's reason.
 #[tokio::test]
 async fn a_client_login_never_learns_of_a_hold_from_the_gate() {
     let Some(app) = test_app().await else { return };
@@ -2521,9 +2332,6 @@ async fn a_client_login_never_learns_of_a_hold_from_the_gate() {
     }
 }
 
-/// The cabinet's own payment route (section 8, the billing marker) follows
-/// the same rule (owner decision 2026-10-26): an unsent «cash» fires no T9,
-/// the send does.
 #[tokio::test]
 async fn the_cabinets_payment_route_counts_once_sent() {
     let Some(app) = test_app().await else { return };
@@ -2566,10 +2374,6 @@ async fn the_cabinets_payment_route_counts_once_sent() {
     assert_eq!(t9["active"], true, "{staff}");
 }
 
-/// Before the rule (owner decision 2026-10-25), an autosaved «Ja» corrected
-/// before the send left a sticky T15 (DEV lead 7a7550cb…). The history shows
-/// it was never sent: the next evaluation withdraws it. A «Ja» that was sent
-/// stays.
 #[tokio::test]
 async fn a_trigger_only_an_unsent_answer_left_is_withdrawn() {
     let Some(app) = test_app().await else { return };
@@ -2591,9 +2395,6 @@ async fn a_trigger_only_an_unsent_answer_left_is_withdrawn() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{started}");
-        // As stored by the old server: submit at t0, an autosaved «Ja» at t1
-        // raised T15, «Nein» at t2 made it inactive, the follow-up was sent
-        // after it. With `sent_in_between` the «Ja» was sent at t0 = t1 + 10 s.
         let t1 = chrono::Utc::now() - chrono::Duration::minutes(10);
         let t2 = t1 + chrono::Duration::seconds(20);
         let submitted = if sent_in_between {
@@ -2644,8 +2445,6 @@ async fn a_trigger_only_an_unsent_answer_left_is_withdrawn() {
     }
 }
 
-/// DEV QA 2026-10-25, F-F9: the review queue listed a converted lead as
-/// "waiting for answers". A converted, archived or deleted lead leaves it.
 #[tokio::test]
 async fn the_review_queue_lists_open_leads_only() {
     let Some(app) = test_app().await else { return };
@@ -2697,7 +2496,6 @@ async fn the_review_queue_lists_open_leads_only() {
     }
 }
 
-/// A minor lead (synthetic) with its trusted contacts.
 async fn insert_minor_lead(app: &TestApp, first_name: &str, contacts: Value) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO leads (first_name, last_name, date_of_birth, citizenships, country,
@@ -2724,11 +2522,6 @@ fn minor_contact(name: &str, relation: &str) -> Value {
     })
 }
 
-/// Owner 2026-11-02 (DEV): a minor represented by the mother and the father
-/// got T13 «Minderjährig, vertreten oder unter Betreuung». T13 now fires only
-/// for a representation by others than the parents or a guardianship; the
-/// T13 the parents set under the old rule is withdrawn at the next
-/// evaluation (opening the assessment), with its history event.
 #[tokio::test]
 async fn t13_fires_for_a_guardian_not_for_the_parents_of_a_minor() {
     let Some(app) = test_app().await else { return };
@@ -2763,7 +2556,6 @@ async fn t13_fires_for_a_guardian_not_for_the_parents_of_a_minor() {
     let started = assessment(&app, lead_id).await;
     assert!(trigger(&started, "T13", "patient").is_none(), "{started}");
 
-    // As stored under the old rule: T13 of the patient, 1 point.
     let t0 = chrono::Utc::now() - chrono::Duration::minutes(10);
     let mut stored: Vec<Value> = sqlx::query_scalar::<_, Value>(
         "SELECT triggers FROM lead_risk_assessments WHERE lead_id = $1",
@@ -2796,7 +2588,6 @@ async fn t13_fires_for_a_guardian_not_for_the_parents_of_a_minor() {
         .count();
     assert_eq!(withdrawn, 1, "{after}");
 
-    // The custody passes to a guardian (Vormund) on file: T13 fires.
     sqlx::query("UPDATE lead_gwg_declarations SET custody = 'guardian' WHERE lead_id = $1")
         .bind(lead_id)
         .execute(app.pool())
@@ -2812,7 +2603,6 @@ async fn t13_fires_for_a_guardian_not_for_the_parents_of_a_minor() {
     let t13 = trigger(&guardian, "T13", "patient").expect("T13 for the guardian");
     assert_eq!(t13["points"], 1, "{guardian}");
 
-    // An adult with an authorised representative: T13 (the live preview).
     let adult = insert_lead(&app, "Bruno", &["DE"]).await;
     sqlx::query(
         "INSERT INTO lead_gwg_declarations (lead_id, has_representative, under_guardianship)
@@ -2829,9 +2619,6 @@ async fn t13_fires_for_a_guardian_not_for_the_parents_of_a_minor() {
     );
 }
 
-/// Owner 2026-11-02: a minor's parent without a billing role is screened
-/// against the sanctions lists only; its countries raise no risk trigger
-/// until it receives the invoices or pays.
 #[tokio::test]
 async fn a_parent_without_a_billing_role_raises_no_country_trigger() {
     let Some(app) = test_app().await else {
@@ -2857,14 +2644,12 @@ async fn a_parent_without_a_billing_role_raises_no_country_trigger() {
     .fetch_one(app.pool())
     .await
     .unwrap();
-    // Before the request is sent the live evaluation is the preview.
     let without_role = assessment(&app, lead_id).await["preview"].clone();
     assert!(
         trigger(&without_role, "T1", "representative").is_none(),
         "{without_role}"
     );
 
-    // The mother receives the invoices: her citizenship counts.
     let (status, body) = request(
         &app,
         "PUT",
@@ -2881,11 +2666,6 @@ async fn a_parent_without_a_billing_role_raises_no_country_trigger() {
     );
 }
 
-/// QA 2026-11-30, B-4: a minor at level 2 whose father pays showed block A
-/// «Источник средств» as answered while nobody stated the father's funds.
-/// Staff see the payer's funds missing until the father's questionnaire or
-/// staff's own entry states them; the cabinet's follow-up does not wait for
-/// them (the mother cannot answer them).
 #[tokio::test]
 async fn block_a_waits_for_the_paying_parents_funds() {
     let Some(app) = test_app().await else { return };
@@ -2938,7 +2718,6 @@ async fn block_a_waits_for_the_paying_parents_funds() {
         "{staff}"
     );
 
-    // Staff state the father's funds on the declaration: answered.
     sqlx::query(
         "UPDATE lead_payer_declarations SET source_of_funds = 'savings' WHERE lead_id = $1",
     )
@@ -2980,7 +2759,6 @@ async fn a_converted_leads_assessment_is_frozen() {
         .await
         .unwrap();
 
-    // Neither a restart nor a decision changes the frozen lead (QA 2026-11-10).
     let (status, body) = request(
         &app,
         "POST",
@@ -3000,13 +2778,9 @@ async fn a_converted_leads_assessment_is_frozen() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "lead_converted", "{body}");
-    // Reading it still works.
     assert_eq!(assessment(&app, lead_id).await["level"], 2);
 }
 
-/// Owner 2026-11-10: the parent without a billing role whose country is on a
-/// list is shown in the assessment, and Sales (or the CEO) confirms being
-/// aware; the confirmation is stored with who gave it and audited.
 #[tokio::test]
 async fn sales_acknowledge_a_listed_parent_without_a_billing_role() {
     let Some(app) = test_app().await else {
@@ -3043,8 +2817,6 @@ async fn sales_acknowledge_a_listed_parent_without_a_billing_role() {
     assert_eq!(parents[0]["countries"], json!(["IR"]), "{read}");
     assert!(parents[0]["acknowledged_at"].is_null(), "{read}");
 
-    // QA 2026-11-10, C-F4: until then the release list holds the conversion
-    // (and only the conversion) with a reason of its own.
     let unacknowledged =
         "A parent who is not counted waits for the acknowledgement of the CEO or Sales";
     let reasons_of = |lead: &Value, list: &str| -> Vec<String> {
@@ -3075,7 +2847,6 @@ async fn sales_acknowledge_a_listed_parent_without_a_billing_role() {
 
     let path =
         format!("/leads/{lead_id}/risk-assessment/uncounted-parents/{parent_id}/acknowledge");
-    // Somebody else's id is not a parent of this lead.
     let (status, body) = request(
         &app,
         "POST",
@@ -3102,7 +2873,6 @@ async fn sales_acknowledge_a_listed_parent_without_a_billing_role() {
     .await
     .unwrap();
     assert_eq!(audited, 1);
-    // Acknowledged: the release list no longer names the parent.
     let (status, lead) = request(&app, "GET", &format!("/leads/{lead_id}"), &app.ceo(), None).await;
     assert_eq!(status, StatusCode::OK, "{lead}");
     assert!(

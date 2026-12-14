@@ -48,7 +48,6 @@ type LoginState = {
   showPassword: boolean;
 };
 
-/** The «Passwort vergessen?» panel over the sign-in form. */
 type ForgotState = {
   email: string;
   busy: boolean;
@@ -116,8 +115,6 @@ export function LoginPage() {
     }));
   };
 
-  // The page to open after sign-in: the gate pages first, then the page the
-  // session was on — only for the same account (QA E-24).
   const destinationFor = (me: Pick<User, "id" | "password_change_required" | "totp_enrolment_required">) =>
     me.password_change_required
       ? "/account/password-required"
@@ -125,7 +122,6 @@ export function LoginPage() {
         ? "/account/two-factor-required"
         : resolveLoginRedirect(location.state, me.id);
   const endedSession = signOutReasonOf(location.state);
-  // The thank-you after the lead cabinet's «Abschließen und abmelden»: shown once, then forgotten.
   const [signOutNotice] = useState(() => (endedSession === "explicit" ? readSignOutNotice() : null));
   useEffect(() => clearSignOutNotice(), []);
 
@@ -211,7 +207,6 @@ export function LoginPage() {
         dispatchLoginState({
           error: loginError,
         });
-        // Back to the password, which the alert now describes (QA 2026-11-12, B S3-10).
         window.requestAnimationFrame(() => {
           const field = document.getElementById("password");
           if (field instanceof HTMLInputElement) field.select();
@@ -230,7 +225,6 @@ export function LoginPage() {
       const me = await completeTotp(totpChallenge, totpCode);
       navigate(destinationFor(me), { replace: true });
     } catch (err) {
-      // The code was right; the account also needs admin approval.
       if (err instanceof PendingLoginError) {
         dispatchLoginState({
           totpChallenge: null,
@@ -239,8 +233,6 @@ export function LoginPage() {
         });
         return;
       }
-      // An expired or exhausted challenge sends the person back to the password.
-      // /auth/totp answers with the HTTP reason ("Unauthorized"), /auth/login with "unauthorized".
       if (
         err instanceof AuthLoginError &&
         err.code?.toLowerCase() === "unauthorized" &&
@@ -248,7 +240,6 @@ export function LoginPage() {
       ) {
         dispatchLoginState({ totpChallenge: null, totpCode: "", error: tr.login_totp_error });
       } else {
-        // A wrong code is cleared for the next try (QA 2026-11-12, B S3-10).
         dispatchLoginState({ error: tr.login_totp_error, totpCode: "" });
       }
     } finally {
@@ -256,7 +247,6 @@ export function LoginPage() {
     }
   };
 
-  // Poll pending login status
   useEffect(() => {
     if (!pendingLogin || pendingLogin.status !== "pending") return;
 
@@ -267,8 +257,6 @@ export function LoginPage() {
       const status = await checkPending(pendingLogin.id);
       if (!cancelled) {
         if (status === "approved") {
-          // The signed-in user is now in the auth state; the redirect below
-          // picks the destination for that account.
           dispatchLoginState({ pendingLogin: null });
         } else if (status === "rejected") {
           dispatchLoginState((current) => ({

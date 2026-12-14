@@ -97,7 +97,6 @@ describe("buildConflictQuery with an end date", () => {
     expect(params.get("end_date")).toBe("2026-12-02");
     expect(params.get("time_start")).toBe("20:00");
     expect(params.get("time_end")).toBe("10:00");
-    // A visit without times takes all its days.
     expect(query("2026-12-03", "", "").get("end_date")).toBe("2026-12-03");
   });
 

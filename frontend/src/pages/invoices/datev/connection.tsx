@@ -41,8 +41,6 @@ export function DatevConnectionDetails() {
   const [loadKey, setLoadKey] = useState(0);
   const [error, setError] = useState<"loadError" | "saveError" | "conflict" | null>(null);
   const [saved, setSaved] = useState(false);
-  // "View only" (Billing): the module boxes are plain checkboxes, which the
-  // read-only scope does not lock by itself (QA 2026-11-10, D-13).
   const readOnly = useReadOnly();
   const dirty = !!setup && !!draft && JSON.stringify(setup.profile) !== JSON.stringify(draft);
 

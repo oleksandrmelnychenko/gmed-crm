@@ -18,11 +18,6 @@ import { asLeadCabinetLang } from "./lead-request-text";
 import { blankRecipient, formatBirthDate, isInstitution, personCitizenships, personScope, recipientProblems, typedRecipient, unchangedStored, type RecipientDraft, type RecipientField } from "./lead-trusted-persons-model";
 import { trustedPersonsText } from "./lead-trusted-persons-text";
 
-/**
- * The saved persons, read-only: name, relationship, date of birth and the phone they call from
- * (owner 2026-10-26: staff check a caller by both), a legacy contact as given, and the scope.
- * `onRemove` (after the request is sent) offers to remove a person — a withdrawal.
- */
 export function TrustedPersonsList({ persons, lang, onRemove, disabled = false }: {
   persons: readonly ConsentRecipient[]; lang: string; onRemove?: (index: number) => void; disabled?: boolean;
 }) {
@@ -63,7 +58,6 @@ export function TrustedPersonsList({ persons, lang, onRemove, disabled = false }
   </ul>;
 }
 
-/** Short field labels of the staff dialogs: staff need no hints (owner 2026-11-15, fix-92). */
 const STAFF_LABELS = {
   ru: { phone: "Телефон", relation: "Кем приходится", citizenship: "Гражданство", contact: "E-mail / контакт" },
   de: { phone: "Telefon", relation: "Beziehung", citizenship: "Staatsangehörigkeit", contact: "E-Mail / Kontakt" },
@@ -71,19 +65,10 @@ const STAFF_LABELS = {
   en: { phone: "Phone", relation: "Relationship", citizenship: "Citizenship", contact: "E-mail / contact" },
 } as const;
 
-/**
- * `showErrors` (after "Next" or a tab could not save the choice) marks each
- * missing or wrong entry at its field; a phone number that is not one is named
- * as soon as the field is left. `serverProblem` marks the field the server
- * refused. A saved person shown unchanged keeps its legacy contact (read-only)
- * and needs no phone or date of birth until it is edited (owner 2026-10-26).
- */
 export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false, showErrors = false, serverProblem = null, variant = "cabinet", single = false }: {
   persons: readonly RecipientDraft[]; onChange: (persons: RecipientDraft[]) => void; lang: string; disabled?: boolean; showErrors?: boolean;
   serverProblem?: { index: number; field: RecipientField } | null;
-  /** `staff`: the staff dialogs' short labels and scope options without the hints (fix-92). */
   variant?: "cabinet" | "staff";
-  /** One person of a staff dialog (owner 2026-11-18): no adding or removing rows here. */
   single?: boolean;
 }) {
   const text = consentFormText(lang);
@@ -97,7 +82,6 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
   const today = appDateKey();
   const [leftPhone, setLeftPhone] = useState<ReadonlySet<number>>(() => new Set());
   const update = (index: number, patch: Partial<RecipientDraft>) => onChange(persons.map((person, at) => at === index ? { ...person, ...patch } : person));
-  // An empty row is no person (it is dropped on saving) unless it is the only one.
   const anyTyped = persons.some(typedRecipient);
   const problemsOf = (person: RecipientDraft, index: number): ReadonlySet<RecipientField> => {
     const all = recipientProblems(person, today);
@@ -109,8 +93,6 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
   const messages: Record<RecipientField, string> = {
     name: fields.nameRequired, relation: fields.relationRequired, phone: fields.phoneRequired, birth_date: fields.birthDateRequired, scope: fields.scopeRequired,
   };
-  // A typed date of birth the field did not take (in the future, 31.02.): why, instead of
-  // "please state the date of birth" (QA 2026-11-10, finding 4).
   const [refusedDates, setRefusedDates] = useState<Readonly<Record<number, string>>>({});
   const noteDate = (index: number, reason: string | null) => setRefusedDates((current) => {
     if ((current[index] ?? null) === reason) return current;
@@ -138,7 +120,6 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
     {persons.map((person, index) => {
       const problems = problemsOf(person, index);
       const describedBy = (field: RecipientField) => (problems.has(field) ? `trusted-person-${field}-${index}-error` : undefined);
-      // Staff keep a stored e-mail address or older contact also while they edit the person (owner 2026-11-18).
       const legacyContact = person.contact.trim() && (staff || unchangedStored(person)) ? person.contact.trim() : "";
       const institution = isInstitution(person.relation);
       const checked = checkedScopeCodes(person.scopeCodes);
@@ -177,7 +158,6 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
           onChange={(event) => update(index, { birthDate: event.target.value })} />
         {message("birth_date", problems, index)}
       </div>}
-      {/* Optional, several possible (client decision 2026-11-02); never screened. */}
       {institution ? null : <div className="min-w-0 space-y-1.5 text-xs sm:col-span-2">
         <label htmlFor={`trusted-person-citizenships-${index}`} className="font-mono font-medium leading-5 text-foreground/75">{citizenshipLabel}</label>
         <CitizenshipMultiSelect id={`trusted-person-citizenships-${index}`} className={inputClass} value={person.citizenships ?? []} disabled={disabled}
@@ -190,7 +170,6 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
           const allChosen = checked.includes("all");
           const option = (code: ConsentRecipientScope) => <label key={code} className={cn(
             "flex min-h-11 min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-sm leading-5 sm:min-h-9 sm:py-1.5",
-            // Staff: with «all» the three others are part of it, not separate choices (fix-92).
             staff && allChosen && code !== "all" ? "border-border/60 bg-muted/40 text-muted-foreground"
               : checked.includes(code) ? "border-primary/40 bg-primary/5" : "border-border/70 bg-card",
             disabled && "cursor-not-allowed",

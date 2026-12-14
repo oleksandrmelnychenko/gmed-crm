@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { orderCategoryTree } from "./document-category-tree";
 
 describe("orderCategoryTree", () => {
-  // Sort orders as the migrations write them: levels share number ranges.
   const categories = [
     { key: "administrative", parent_key: null, sort_order: 10 },
     { key: "finance", parent_key: null, sort_order: 30 },

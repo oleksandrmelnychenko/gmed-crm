@@ -1,14 +1,3 @@
-//! Integrity of the personnel archive.
-//!
-//! * Every employee's documents form a hash chain (computed by the database
-//!   on insert, `personnel_chain_hash`); the verifier recomputes each link
-//!   and reads every blob against its SHA-256.
-//! * Once a day the heads of all chains are hashed into an anchor and, when
-//!   a time-stamping authority is configured, time-stamped (RFC 3161). An
-//!   anchor proves which documents existed on that day, so removing the
-//!   newest rows of a chain is detected as well.
-//! * A failed check notifies every CEO and is written to the journal.
-
 use std::collections::{BTreeMap, HashMap};
 
 use axum::{
@@ -31,7 +20,6 @@ use gmed_domain::access::capabilities::Capability;
 pub(crate) const GENESIS_HASH: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
 
-/// One chain link; the same string as `personnel_chain_hash` in SQL.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn chain_link(
     prev: &str,
@@ -50,7 +38,6 @@ pub(crate) fn chain_link(
     hex::encode(Sha256::digest(material.as_bytes()))
 }
 
-/// What the verifier needs of one archived document.
 #[derive(Debug, Clone)]
 pub(crate) struct ChainRow {
     pub id: Uuid,
@@ -101,7 +88,6 @@ pub(crate) async fn load_chain_rows(
         .collect())
 }
 
-/// A problem found by the verifier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failure {
     pub employee_id: Option<Uuid>,
@@ -119,7 +105,6 @@ impl Failure {
     }
 }
 
-/// Checks the chain links of rows ordered by employee and sequence.
 pub(crate) fn verify_links(rows: &[ChainRow]) -> Vec<Failure> {
     let mut failures = Vec::new();
     let mut current: Option<Uuid> = None;
@@ -164,7 +149,6 @@ pub(crate) fn verify_links(rows: &[ChainRow]) -> Vec<Failure> {
     failures
 }
 
-/// Reads every blob that has not been deleted and checks its SHA-256.
 pub(crate) async fn verify_blobs(rows: &[ChainRow]) -> Vec<Failure> {
     let mut failures = Vec::new();
     for row in rows.iter().filter(|row| !row.deleted) {
@@ -187,8 +171,6 @@ pub(crate) async fn verify_blobs(rows: &[ChainRow]) -> Vec<Failure> {
     failures
 }
 
-/// The chain heads (newest link per employee) as sorted lines
-/// `employee_id:chain_seq:chain_hash`.
 pub(crate) fn head_lines(rows: &[ChainRow]) -> Vec<String> {
     let mut heads: BTreeMap<Uuid, &ChainRow> = BTreeMap::new();
     for row in rows {
@@ -209,8 +191,6 @@ pub(crate) fn anchor_hash(lines: &[String]) -> String {
     hex::encode(Sha256::digest(lines.join("\n").as_bytes()))
 }
 
-/// Checks that every anchored head still exists unchanged and that each
-/// anchor hash matches its lines.
 pub(super) fn verify_anchors(
     rows: &[ChainRow],
     anchors: &[(Uuid, NaiveDate, String, Vec<String>)],
@@ -282,7 +262,6 @@ async fn load_anchor_heads(
         .collect())
 }
 
-/// Runs a full verification and records it. Returns the run as JSON.
 pub(crate) async fn run_verification(
     state: &AppState,
     run_trigger: &str,
@@ -441,7 +420,6 @@ async fn load_run(state: &AppState, run_id: Uuid) -> Result<Value, sqlx::Error> 
     Ok(run_json(&row))
 }
 
-/// Creates today's anchor unless it exists or the archive is empty.
 pub(crate) async fn create_anchor(
     state: &AppState,
     date: NaiveDate,
@@ -473,9 +451,6 @@ pub(crate) async fn create_anchor(
 
 const MAX_TSA_ATTEMPTS: i32 = 10;
 
-/// Time-stamps anchors that are still pending, failed and may retry, or were
-/// made before a TSA was configured (their stamp then attests a later time,
-/// which still proves the documents existed by then).
 pub(crate) async fn stamp_pending(state: &AppState) -> Result<u64, sqlx::Error> {
     let Some(url) = tsa_url(state).await else {
         return Ok(0);
@@ -604,7 +579,6 @@ pub(crate) async fn run_integrity_check(
     }
 }
 
-/// Creates today's anchor if missing and time-stamps pending anchors now.
 pub(crate) async fn anchor_now(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -668,8 +642,6 @@ pub(crate) async fn download_anchor_token(
     }
 }
 
-/// Hourly: today's anchor, pending time stamps, the weekly verification and
-/// the monthly reminder about missing documents.
 pub fn spawn_scheduler(state: AppState) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(300)).await;
@@ -763,8 +735,6 @@ mod tests {
 
     #[test]
     fn link_matches_the_sql_definition() {
-        // personnel_chain_hash('000…0', id, employee, 1, sha, 'stundenzettel',
-        // 'A_2026_05_B.pdf', '2026-10-01T08:30:00.123457Z') in PostgreSQL.
         let link = chain_link(
             GENESIS_HASH,
             Uuid::from_u128(1),
@@ -835,12 +805,9 @@ mod tests {
             lines.clone(),
         )];
         assert!(verify_anchors(&rows, &anchors).is_empty());
-        // Dropping the newest document keeps the remaining chain valid but
-        // breaks the anchor.
         let truncated = rows[..2].to_vec();
         assert!(verify_links(&truncated).is_empty());
         assert_eq!(verify_anchors(&truncated, &anchors).len(), 1);
-        // A tampered anchor is reported as such.
         let tampered = vec![(Uuid::nil(), anchors[0].1, "0".repeat(64), lines)];
         assert!(
             verify_anchors(&rows, &tampered)[0]

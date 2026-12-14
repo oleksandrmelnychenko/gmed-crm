@@ -249,7 +249,6 @@ function quoteStatusMeta(status: string, de: boolean): { label: string; tone: St
   }
 }
 
-/** The refusals of DELETE /quotes/{id} in RU/DE (QA 2026-12-08, T1-03). */
 function quoteDeleteErrorMessage(message: string, de: boolean): string {
   if (message.includes("replaced earlier quotes")) {
     return de
@@ -274,11 +273,6 @@ function quoteDeleteErrorMessage(message: string, de: boolean): string {
   return de ? "KV konnte nicht gelöscht werden." : "Не удалось удалить смету.";
 }
 
-/**
- * The refusal of «Создать смету» in RU/DE: an order without services (or with
- * every service billed) got the raw 422 «No order services available for
- * quote» (QA 2026-12-08, T1-17). Coded refusals come translated from `apiFetch`.
- */
 function quoteCreateErrorMessage(cause: unknown, de: boolean): string {
   const message = cause instanceof Error ? cause.message : "";
   if (message.includes("No order services available for quote")) {
@@ -338,7 +332,6 @@ export function OrderQuotesEmbeddedPanel({
   lang: Lang;
   reloadNonce: number;
   canCreateQuote: boolean;
-  /** The order's draft or sent quote it outgrew (`process_gates.open_estimate_outdated`). */
   openEstimateOutdated?: (EstimateOutdatedGate & { quote_id: string }) | null;
   onChanged?: () => void;
 }) {
@@ -353,9 +346,7 @@ export function OrderQuotesEmbeddedPanel({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [quoteDetails, setQuoteDetails] = useState<Record<string, QuoteItem>>({});
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
-  // Marking an outdated draft sent asks first (QA 2026-12-08, T1-05).
   const [sendConfirm, setSendConfirm] = useState<{ quoteId: string; text: string } | null>(null);
-  // A new estimate replaces the accepted (signed) one: asks first (QA 2026-12-08, T1-11).
   const [replaceAcceptedNumber, setReplaceAcceptedNumber] = useState<string | null>(null);
 
   useEffect(() => {
@@ -402,8 +393,6 @@ export function OrderQuotesEmbeddedPanel({
     setError(null);
     try {
       const created = await createQuote(orderId, {});
-      // Unchanged services return the current estimate (200), nothing new
-      // was made (QA 2026-12-08, T1-20).
       const kept = quotes?.some((quote) => quote.id === created.id) ?? false;
       toast.success(
         kept
@@ -432,8 +421,6 @@ export function OrderQuotesEmbeddedPanel({
     void handleCreateQuote();
   }
 
-  // A quote is accepted only by the client's signature on its estimate
-  // (owner 2026-11-11), so the panel offers no «accept» (QA 2026-12-08, T1-02).
   async function handleQuoteStatus(quoteId: string, nextStatus: "sent" | "rejected") {
     if (busyQuoteId) return;
     setBusyQuoteId(quoteId);
@@ -573,8 +560,6 @@ export function OrderQuotesEmbeddedPanel({
             const rowBusy = busyQuoteId === quote.id;
             const quoteCurrency = quote.currency || currency;
             const canSend = canCreateQuote && quote.status === "draft";
-            // A draft that replaced earlier quotes is part of their history:
-            // the server refuses to delete it, it is rejected (QA T1-03).
             const replacedEarlier = quotes.some((other) => other.superseded_by_quote_id === quote.id);
             const canDelete = canCreateQuote && quote.status === "draft" && !replacedEarlier;
             const canReject = canCreateQuote && quote.status === "draft" && replacedEarlier;
@@ -657,7 +642,6 @@ export function OrderQuotesEmbeddedPanel({
                         onClick={() => requestSendQuote(quote.id)}
                       >
                         {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
-                        {/* It sets the status only, no e-mail or document (QA 2026-12-08, T1-08). */}
                         {tx("Отметить как отправленную", "Als gesendet markieren")}
                       </Button>
                     ) : null}
@@ -818,7 +802,6 @@ export function OrderPatientInvoicesPanel({
   invoicesHref: string;
   canCreateInvoice: boolean;
   orderStepsLocked: boolean;
-  /** The strip's money, from the order economics (QA 2026-12-08, T2-03). */
   economicsFigures?: OrderInvoiceStripFigures | null;
   onChanged?: () => void;
 }) {
@@ -837,7 +820,6 @@ export function OrderPatientInvoicesPanel({
   const [invoiceDetails, setInvoiceDetails] = useState<Record<string, InvoiceItem>>({});
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
 
-  // In-place workflow modals (zero redirect to /invoices)
   const [releaseTarget, setReleaseTarget] = useState<InvoiceItem | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<InvoiceItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InvoiceItem | null>(null);
@@ -850,7 +832,6 @@ export function OrderPatientInvoicesPanel({
   } | null>(null);
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
 
-  // In-place CreateInvoiceDialog state
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(() => blankCreateForm(""));
   const [createQuotes, setCreateQuotes] = useState<QuoteOption[]>([]);
@@ -866,8 +847,6 @@ export function OrderPatientInvoicesPanel({
     let cancelled = false;
     setError(null);
     setForbidden(false);
-    // With the patient's invoices without an order that bill lines of this
-    // order, as its economics count them (QA 2026-12-08, T2-03).
     apiFetch<InvoiceListResponse | InvoiceItem[]>(
       `/invoices?order_id=${encodeURIComponent(orderId)}&order_lines=true&per_page=100`,
       { forceFresh: reloadNonce > 0 || localReload > 0 },
@@ -936,8 +915,6 @@ export function OrderPatientInvoicesPanel({
     [orderId, de],
   );
 
-  // The order's quotes are checked first: when none can be billed with the
-  // type the reason shows here instead of an empty dialog (QA 2026-12-08, T4-09).
   const [createPendingType, setCreatePendingType] = useState<InvoiceType | null>(null);
   async function openCreateDialog(invoiceType: InvoiceType) {
     if (createPendingType) return;
@@ -954,7 +931,6 @@ export function OrderPatientInvoicesPanel({
         setError(unavailable);
         return;
       }
-      // A failed load opens the dialog with its error and «Повторить».
       setCreateOpen(true);
     } finally {
       setCreatePendingType(null);
@@ -1043,7 +1019,6 @@ export function OrderPatientInvoicesPanel({
       setCreateForm(blankCreateForm(""));
       setCreateError(null);
       notifyChanged();
-      // Only who may issue it is pointed to «Выставить счёт» (QA 2026-12-08, T1-21).
       toast.success(
         canManage
           ? tx(
@@ -1117,7 +1092,6 @@ export function OrderPatientInvoicesPanel({
     }
   }
 
-  // The money comes from the order economics; the list gives the own drafts.
   const drafts = useMemo(() => orderInvoiceDrafts(invoices ?? [], orderId), [invoices, orderId]);
 
   if (forbidden) return null;
@@ -1279,8 +1253,6 @@ export function OrderPatientInvoicesPanel({
             const expanded = Boolean(expandedIds[invoice.id]);
             const fullInvoice = invoiceDetails[invoice.id] ?? invoice;
             const pdfBusy = pdfBusyId === invoice.id;
-            // A patient invoice without an order is handled in «Счета»: here
-            // it is only shown, with its PDF and link.
             const ownInvoice = isOwnOrderInvoice(invoice, orderId);
             const showActionRow = ownInvoice && (isDraft || isOpenIssued);
 
@@ -1608,8 +1580,6 @@ export function OrderPatientInvoicesPanel({
           lang={lang}
           receivedDefaultGross={Number(editDraftTarget.balance_due ?? editDraftTarget.total_gross ?? 0)}
           orderId={orderId}
-          // The recipient is changed in the invoice's sheet on /invoices
-          // (QA 2026-12-08, T4-07: the button was always disabled here).
           canEditRecipient={access.canEditPayer}
           onEditRecipient={() => staffGo(`/invoices?invoice=${encodeURIComponent(editDraftTarget.id)}`)}
           onSaved={() => {

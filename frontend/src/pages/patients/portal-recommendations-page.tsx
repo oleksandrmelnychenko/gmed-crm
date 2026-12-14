@@ -71,7 +71,6 @@ interface PatientRecommendationsState {
   loading: boolean;
   refreshing: boolean;
   busyId: string | null;
-  /** The recommendation whose decline waits for the patient's "yes". */
   confirmDeclineId: string | null;
   error: string;
   notice: string;
@@ -406,7 +405,6 @@ export function PatientRecommendationsPage() {
           ? copy.appointmentRequestCreated
           : copy.decisionSaved;
       if (decision === "schedule") {
-        // The request text the patient re-reads is written in the cabinet's language.
         await requestRecommendationAppointment(recommendationId, { language: portalLang });
       } else {
         await decidePortalRecommendation(recommendationId, { decision });
@@ -426,8 +424,6 @@ export function PatientRecommendationsPage() {
     }
   }
 
-  // The doctors write in German: «Перевести» shows the texts in the language
-  // of the portal, machine-made and marked so (owner 2026-11-28).
   const translation = useScreenTranslation(
     recommendations.flatMap((item) => [item.title, item.description]),
     portalLang,
@@ -494,8 +490,6 @@ export function PatientRecommendationsPage() {
             const disabled = busyId?.startsWith(`${recommendationId}:`) ?? false;
             const isClosed = ["completed", "declined", "cancelled", "superseded"].includes(item.status);
             const periodParts = recommendationPeriodParts(item, formatPortalDate, portalLang);
-            // The patient's own decline can be taken back: asking for a
-            // consultation puts the recommendation back to "active".
             const declinedByPatient = item.status === "declined" && item.patient_decision === "declined";
             const confirmingDecline = confirmDeclineId === recommendationId;
 
@@ -538,8 +532,6 @@ export function PatientRecommendationsPage() {
                 {item.patient_decision ? (
                   <PortalInfoRow
                     label={copy.yourDecision}
-                    // The status after the decision is the visit request's, and says so: «Нужна
-                    // консультация / Отменено» read as if the decision was cancelled.
                     value={`${recommendationDecisionLabel(item.patient_decision)}${item.appointment_request_status ? ` · ${copy.appointmentRequestLabel}: ${portalStatusLabel(item.appointment_request_status)}` : ""}`}
                   />
                 ) : null}
@@ -584,7 +576,6 @@ export function PatientRecommendationsPage() {
                 ) : null}
 
                 {!isClosed && confirmingDecline ? (
-                  // A decline closes the card and withdraws its visit request:
                   // it is asked for once more (global QA 2026-11-10).
                   <div
                     role="alertdialog"
@@ -1453,8 +1444,6 @@ function formatDocumentOption(document: StaffDocumentOption) {
 }
 
 function formatDateInput(value?: string | null) {
-  // A due date saved from the date input is stored at 12:00 UTC; any other
-  // timestamp is shown on its Berlin calendar day.
   return appDateKeyOf(value);
 }
 
@@ -1498,10 +1487,6 @@ function ActionButton({
   );
 }
 
-/**
- * The helpers of this file that read the UI language themselves; its
- * components take them from `useLanguageHelpers()` (bound to the current language).
- */
 const LANGUAGE_HELPERS = {
   formatDocumentOption,
 };

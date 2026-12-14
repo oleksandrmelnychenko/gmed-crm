@@ -61,7 +61,6 @@ import {
   usePersonnelLabels,
 } from "./personnel-ui";
 
-/** One personnel file: master data, archived documents with versions, journal. */
 export function PersonnelEmployeePage() {
   const { errorMessage } = usePersonnelLabels();
   const { employeeId = "" } = useParams<{ employeeId: string }>();
@@ -368,7 +367,6 @@ export function PersonnelEmployeePage() {
   );
 }
 
-/** One fact of the hero card (as on the provider page). */
 function HeroInfoRow({
   icon: Icon,
   label,

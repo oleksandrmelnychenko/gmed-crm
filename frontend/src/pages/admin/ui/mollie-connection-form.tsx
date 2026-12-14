@@ -62,11 +62,6 @@ function formatDate(value: string | null): string {
   return date.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
 }
 
-/**
- * Online payment of invoices through Mollie on the API connections page: the
- * API key (stored encrypted, never shown again), its mode and a check that
- * lists the payment methods enabled in Mollie.
- */
 export function MollieConnectionForm({ canConfigure }: { canConfigure: boolean }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -87,7 +82,6 @@ export function MollieConnectionForm({ canConfigure }: { canConfigure: boolean }
         if (!cancelled) setConnection(value);
       })
       .catch(() => {
-        // Discovery is best-effort; errors are shown for explicit actions.
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

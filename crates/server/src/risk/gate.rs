@@ -1,19 +1,3 @@
-//! The risk gate (contract 5): a lead whose assessment is level ≥ 2 and not
-//! released — or that staff rejected — waits for the staff decision before
-//! qualification, conversion, the documents for signature (the DSGVO consent
-//! stays signable, else the 14-day retention purges held leads, and the
-//! identity document stays confirmable — owner decision 2026-10-10), the agency
-//! countersignature of a framework contract or an order and the payer's
-//! signature package. At level 3 the payer's link waits too, unless staff
-//! requested block D. Drafting (orders, quotes, prepare) stays open; nothing
-//! is ever rejected or cancelled by the gate (P1).
-//!
-//! The gate first reassesses the lead (cause `gate`); a lead that is neither
-//! started nor grandfathered is started by its first gated call, so a lead
-//! staff work without a cabinet submit is scored too. It is one middleware
-//! on the protected router, right after the sanctions gate, and reuses its
-//! route map ([`crate::sanctions::gate::classify`]).
-
 use axum::{
     Json,
     body::Body,
@@ -34,32 +18,22 @@ use crate::sanctions::gate::{
 };
 use crate::state::AppState;
 
-/// Largest JSON body the gate reads (the axum default limit).
 const MAX_GATE_BODY: usize = 2 * 1024 * 1024;
 
 pub const ERROR_CODE: &str = "risk_review_required";
 
-/// A route the risk gate guards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RiskRoute {
-    /// A route of the sanctions gate's map, judged by its rule.
     Mapped(Target, Rule),
-    /// `POST /leads/{id}/payer-signature-package/send`.
     PayerPackageSend(Uuid),
-    /// `POST /leads/{id}/payer-link` (level 3 only, unless D was requested).
     PayerLink(Uuid),
 }
 
-/// Maps a request to the risk gate; `None` = not guarded. A guarded route with
-/// a malformed id is `None` here; the middleware uses [`route`], which refuses
-/// it.
 #[cfg(test)]
 pub fn classify(method: &Method, path: &str) -> Option<RiskRoute> {
     route(method, path).ok().flatten()
 }
 
-/// [`classify`] on the percent-decoded path (what the handler's `Path<Uuid>`
-/// sees); a guarded route whose id is no UUID is refused, not passed.
 pub fn route(method: &Method, path: &str) -> Result<Option<RiskRoute>, MalformedId> {
     if *method != Method::POST {
         return Ok(None);
@@ -74,10 +48,6 @@ pub fn route(method: &Method, path: &str) -> Result<Option<RiskRoute>, Malformed
         ["leads", lead, "payer-link"] => {
             return Ok(Some(RiskRoute::PayerLink(id(lead)?)));
         }
-        // A signature confirmed by staff is a paper signature too (QA 2026-10-10);
-        // the DSGVO consent and the identity document stay open here
-        // (`document_leads`). The sanctions
-        // gate maps the route itself (same rule as `paper-signature`).
         ["documents", document, "mark-signed"] => {
             return Ok(Some(RiskRoute::Mapped(
                 Target::Document(id(document)?),
@@ -114,7 +84,6 @@ impl RiskRoute {
         }
     }
 
-    /// Whether the request is a guarded action at all (body rules).
     fn applies(self, body: &Value) -> bool {
         match self {
             RiskRoute::Mapped(_, rule @ (Rule::LeadQualify | Rule::Always(_))) => {
@@ -132,10 +101,6 @@ impl RiskRoute {
     }
 }
 
-/// The leads of documents that are neither the DSGVO consent nor the identity
-/// document (owner decision 2026-10-10: both stay open while staff decide).
-/// Unsigned, a document has no compliance kind yet; its template or type
-/// tells ([`crate::routes::documents::is_dsgvo_consent_or_identity_document`]).
 async fn document_leads(db: &gmed_db::DbPool, document_ids: &[Uuid]) -> Result<Scope, sqlx::Error> {
     let mut scope = Scope::default();
     if document_ids.is_empty() {
@@ -215,10 +180,7 @@ async fn scope_of(
     if scope.is_empty() {
         return Ok(Vec::new());
     }
-    // The open lead of a patient (repeat intake) and the lead a patient came
-    // from count too.
     let scope = scope.expand(&state.db).await?;
-    // Deleted leads are never held.
     let leads: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM leads WHERE id = ANY($1) AND qualification_status <> 'deleted' ORDER BY id",
     )
@@ -228,8 +190,6 @@ async fn scope_of(
     Ok(leads)
 }
 
-/// Whether the assessment of `lead_id` holds `route` (after starting or
-/// reassessing it).
 pub async fn holds(
     state: &AppState,
     lead_id: Uuid,
@@ -237,8 +197,6 @@ pub async fn holds(
     actor: Option<Uuid>,
     may_start: bool,
 ) -> Result<bool, sqlx::Error> {
-    // A converted lead is frozen: new triggers from its old data (a passport that
-    // expired since) would void a release nobody can renew (QA 2026-10-30).
     let converted: bool =
         sqlx::query_scalar("SELECT converted_patient_id IS NOT NULL FROM leads WHERE id = $1")
             .bind(lead_id)
@@ -246,9 +204,6 @@ pub async fn holds(
             .await?
             .unwrap_or(false);
     let mut tx = state.db.begin().await?;
-    // A read-only caller starts nothing: its write is refused by the handler
-    // anyway, and the log would name it as the one who started the
-    // assessment (release QA E F-5).
     let assessment = if converted || !may_start {
         store::load(&mut tx, lead_id).await?
     } else {
@@ -264,8 +219,6 @@ pub async fn holds(
     })
 }
 
-/// The refusal; after a reject it says so (QA 2026-10-10: it still read
-/// "waits for a staff decision").
 fn blocked(rejected: bool) -> Response {
     let message = if rejected {
         "The risk assessment of this lead was rejected"
@@ -284,10 +237,6 @@ fn blocked(rejected: bool) -> Response {
         .into_response()
 }
 
-/// Pre-check whether `auth` has base staff capability to reach `risk_route`
-/// so unauthorized roles (e.g. `ItAdmin`, `CeoAssistant`, `Interpreter`) get
-/// `403 Forbidden` from the handler without probing AML/risk status or
-/// mutating state via `ensure_started` (RBAC-06).
 fn caller_may_reach_risk_route(auth: &AuthUser, risk_route: RiskRoute) -> bool {
     use gmed_domain::access::capabilities::Capability as C;
     use gmed_domain::role::Role;
@@ -331,8 +280,6 @@ fn caller_may_reach_risk_route(auth: &AuthUser, risk_route: RiskRoute) -> bool {
     }
 }
 
-/// Defense-in-depth risk gate for accepting a signature review
-/// (`POST /document-signature-requests/{id}/resolve-review` with `decision = "accept"`).
 pub(crate) async fn check_signature_review_accept(
     state: &AppState,
     request_id: Uuid,
@@ -363,12 +310,7 @@ pub(crate) async fn check_signature_review_accept(
     Ok(Some(blocked(rejected)))
 }
 
-/// Middleware on the protected router (after the sanctions gate).
 pub async fn middleware(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    // The gates hold staff actions and name the reason. A client's login reaches
-    // none of these routes (the handler refuses it) and must not learn of a hit
-    // or a hold from the gate, which runs before those checks (tipping-off,
-    // QA 2026-10-30).
     let auth_snapshot = request.extensions().get::<AuthUser>().cloned();
     if auth_snapshot
         .as_ref()
@@ -406,15 +348,10 @@ pub async fn middleware(State(state): State<AppState>, request: Request, next: N
     if !route.applies(&body) {
         return next.run(request).await;
     }
-    // Detailed representative validation belongs to authorized handlers and
-    // their write transactions, so missing identity fields are not disclosed
-    // before the caller's role and subject access have been checked.
     let actor = request
         .extensions()
         .get::<AuthUser>()
         .map(|auth| auth.user_id);
-    // The CEO assistant reads everything and changes nothing (owner
-    // 2026-10-11): its calls never start an assessment.
     let may_start = !request
         .extensions()
         .get::<AuthUser>()
@@ -503,7 +440,6 @@ mod tests {
             post("/leads/{id}/payer-link"),
             Some(RiskRoute::PayerLink(id))
         );
-        // Drafting stays open.
         for path in [
             "/orders",
             "/orders/{id}/quotes",
@@ -524,7 +460,6 @@ mod tests {
 
     #[test]
     fn a_percent_encoded_id_is_guarded_like_the_plain_one() {
-        // `%31` = `1`, `%2D` = `-`, `%70` = `p`.
         let encoded = ID.replacen('1', "%31", 1).replacen('-', "%2D", 1);
         let id = Uuid::parse_str(ID).unwrap();
         for path in [
@@ -537,7 +472,6 @@ mod tests {
             "/documents/{id}/mark-signed",
             "/framework-contracts/{id}/status",
             "/orders/{id}/commercial-basis",
-            // Drafting stays open.
             "/orders/{id}/quotes",
             "/leads/{id}/payer-link/revoke",
             "/framework-contracts/{id}/terminate",

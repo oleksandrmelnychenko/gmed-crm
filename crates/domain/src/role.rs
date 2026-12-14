@@ -146,13 +146,11 @@ mod tests {
 
     #[test]
     fn medical_data_visibility() {
-        // Clinical roles can see medical data
         assert!(Role::Ceo.can_see_medical_data());
         assert!(Role::CeoAssistant.can_see_medical_data());
         assert!(Role::PatientManager.can_see_medical_data());
         assert!(Role::TeamleadInterpreter.can_see_medical_data());
         assert!(Role::Interpreter.can_see_medical_data());
-        // Non-clinical and legacy technical roles cannot see medical data.
         assert!(!Role::Concierge.can_see_medical_data());
         assert!(!Role::Billing.can_see_medical_data());
         assert!(!Role::Sales.can_see_medical_data());

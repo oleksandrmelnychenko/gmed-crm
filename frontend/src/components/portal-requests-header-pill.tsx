@@ -15,11 +15,6 @@ const REALTIME_EVENTS = [PORTAL_REQUEST_CHANGED_EVENT] as const;
 const PATIENTS_HREF = "/patients?requests=open";
 const LEADS_HREF = "/leads?requests=open";
 
-/**
- * Open portal requests of patients and leads in the staff header (owner
- * 2026-12-10), hidden at zero. One kind opens its list filtered to open
- * requests; both open a choice of the two lists.
- */
 export function PortalRequestsHeaderPill({ role, lang }: { role: string | undefined; lang: string }) {
   const enabled = Boolean(role && PORTAL_REQUEST_HANDLER_ROLES.has(role));
   const [summary, setSummary] = useState<PortalRequestSummary | null>(null);
@@ -62,7 +57,6 @@ export function PortalRequestsHeaderPill({ role, lang }: { role: string | undefi
   }, [open]);
 
   if (!enabled || !summary) return null;
-  // A partial or unexpected answer counts as nothing open; it never breaks the header.
   const answer: Partial<PortalRequestSummary> = summary;
   const patients = Number(answer.patients?.requests) || 0;
   const leads = Number(answer.leads?.requests) || 0;

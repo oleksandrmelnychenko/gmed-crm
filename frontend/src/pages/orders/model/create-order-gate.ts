@@ -1,9 +1,5 @@
 import type { PatientOrderRecheck } from "./types";
 
-/**
- * Why the "new order" dialog cannot be saved yet. `null` means Save is allowed
- * (the submit handler still validates required fields such as the patient).
- */
 export type CreateOrderSubmitBlock =
   | { kind: "agency_service_loading" }
   | { kind: "agency_service_unavailable" }
@@ -47,11 +43,6 @@ export function resolveCreateOrderSubmitBlock(
   return null;
 }
 
-/**
- * Re-selecting the patient that is already selected must keep the loaded
- * re-check result: the reload effect only runs when the patient id changes,
- * so clearing it would leave Save disabled without a way to recover.
- */
 export function isCreateOrderPatientChange(
   currentPatientId: string,
   nextPatientId: string,

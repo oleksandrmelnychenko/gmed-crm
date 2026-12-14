@@ -1,22 +1,3 @@
-//! Issued invoice documents are rendered once and kept (GoBD: the archive
-//! holds the document as it was issued, unchanged).
-//!
-//! * An invoice PDF is rendered and stored inside the release transaction;
-//!   every later download serves that stored copy.
-//! * Invoices released before stored documents existed get their copy on the
-//!   first download (`generation_trigger = 'first_download'`); it shows the
-//!   invoice as recorded at that moment and is kept unchanged from then on.
-//! * Dunning letters are stored with their dunning event the same way.
-//! * Credit notes, their reversals and cancellation documents
-//!   (Stornorechnungen) are stored when they are issued (`issue`); credit
-//!   notes issued before that get their copy on the first download.
-//! * Drafts are never stored: they render live and are marked as drafts.
-//!
-//! Blobs are sealed with the document key registry and live next to the other
-//! uploaded documents, so the key-rotation sweep covers them. The table row
-//! carries the SHA-256 of the plaintext; a blob that no longer matches is not
-//! served.
-
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
@@ -38,7 +19,6 @@ pub(super) const TRIGGER_FIRST_DOWNLOAD: &str = "first_download";
 pub(super) const TRIGGER_DUNNING: &str = "dunning";
 pub(super) const TRIGGER_ISSUE: &str = "issue";
 
-/// A stored document row.
 #[derive(Clone, Debug)]
 pub(super) struct StoredInvoiceDocument {
     pub id: Uuid,
@@ -49,7 +29,6 @@ pub(super) struct StoredInvoiceDocument {
     pub generated_at: DateTime<Utc>,
 }
 
-/// What is being stored.
 pub(super) struct NewInvoiceDocument<'a> {
     pub invoice_id: Uuid,
     pub kind: &'static str,
@@ -62,8 +41,6 @@ pub(super) struct NewInvoiceDocument<'a> {
     pub generated_by: Option<Uuid>,
 }
 
-/// A sealed blob written to disk whose row is not committed yet. Call
-/// [`PendingBlob::discard`] when the transaction does not commit.
 pub(super) struct PendingBlob {
     pub storage_key: String,
     pub file_size: i64,
@@ -80,7 +57,6 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Seals and writes the PDF next to the uploaded documents.
 pub(super) async fn write_blob(
     bytes: &[u8],
     file_name: &str,
@@ -93,9 +69,6 @@ pub(super) async fn write_blob(
     })
 }
 
-/// Records a written blob. Returns `None` when a document of the same kind
-/// already exists for the invoice or dunning event (a concurrent first
-/// download won); the caller then discards its blob.
 pub(super) async fn insert_row(
     conn: &mut PgConnection,
     document: &NewInvoiceDocument<'_>,
@@ -126,7 +99,6 @@ pub(super) async fn insert_row(
     .await
 }
 
-/// The stored invoice PDF, or the stored letter of one dunning event.
 pub(super) async fn load(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -155,8 +127,6 @@ pub(super) async fn load(
     }))
 }
 
-/// The stored PDF of a credit note (or its reversal), or of a cancellation
-/// document.
 pub(super) async fn load_correction(
     conn: &mut PgConnection,
     credit_note_transaction_id: Option<Uuid>,
@@ -182,10 +152,6 @@ pub(super) async fn load_correction(
     }))
 }
 
-/// Writes a rendered document's blob and row through the caller's
-/// connection. `Some(blob)` when this call stored it (the caller discards the
-/// blob if its transaction does not commit), `None` when another request
-/// stored the same document first.
 pub(super) async fn store_rendered(
     conn: &mut PgConnection,
     document: &NewInvoiceDocument<'_>,
@@ -209,7 +175,6 @@ pub(super) async fn store_rendered(
     }
 }
 
-/// Reads and verifies a stored document.
 pub(super) async fn read_bytes(
     document: &StoredInvoiceDocument,
 ) -> Result<Vec<u8>, axum::response::Response> {
@@ -238,16 +203,11 @@ pub(super) async fn read_bytes(
     Ok(bytes)
 }
 
-/// Renders the issued invoice and writes its blob and row through the
-/// caller's connection (the release transaction, or a pool connection on a
-/// first download). Returns the PDF, and the blob when this call stored it;
-/// `None` means another request stored the document first.
 pub(super) async fn store_invoice_pdf(
     conn: &mut PgConnection,
     invoice_id: Uuid,
     trigger: &'static str,
     generated_by: Option<Uuid>,
-    // The console origin when the Mollie pay link may go on it (release).
     pay_link_base: Option<&str>,
 ) -> Result<(Vec<u8>, String, Option<PendingBlob>), axum::response::Response> {
     let failed = |error: sqlx::Error| {
@@ -309,12 +269,9 @@ pub(super) async fn store_invoice_pdf(
     }
 }
 
-/// Where a served invoice PDF came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InvoicePdfSource {
-    /// The document stored at release (or at its first download).
     Stored,
-    /// Stored just now: the invoice was released before documents were kept.
     StoredOnFirstDownload,
 }
 
@@ -327,9 +284,6 @@ impl InvoicePdfSource {
     }
 }
 
-/// The archived PDF of a released invoice. An invoice released before
-/// documents were stored gets its copy now; a concurrent first download
-/// that stored first wins and is served.
 pub(super) async fn released_invoice_pdf(
     conn: &mut PgConnection,
     invoice_id: Uuid,

@@ -21,7 +21,6 @@ type AppointmentRequestsQueueState = {
   appointmentRequests: AppointmentRequestItem[];
   appointmentRequestsLoading: boolean;
   appointmentRequestsError: string;
-  /** Bumped by the queue's own refresh (realtime, reconnect, focus, poll). */
   reloadVersion: number;
 };
 
@@ -31,13 +30,6 @@ type AppointmentRequestsQueuePatch =
 
 const APPOINTMENT_REQUESTS_PATH = "/appointments/requests";
 
-/**
- * The open requests are read again after these events. The toolbar count
- * ("Очередь (N)") and the queue sheet both show this one list, so the count
- * follows the list (QA 2026-10-11: the count stayed at 1 while the queue
- * already listed 2). A reconnect or resync may follow missed request events;
- * the shared refresh hook also re-reads on focus and polls as a fallback.
- */
 export const APPOINTMENT_REQUEST_QUEUE_EVENTS = [
   "realtime.connected",
   "realtime.resync_required",
@@ -137,7 +129,6 @@ export function useAppointmentRequestsQueue({
   );
 
   const reloadQueue = useCallback(() => {
-    // A fresh read, never an in-flight GET started before the change.
     clearApiCache(APPOINTMENT_REQUESTS_PATH);
     dispatchQueueState((current) => ({ reloadVersion: current.reloadVersion + 1 }));
   }, []);

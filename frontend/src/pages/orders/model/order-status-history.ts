@@ -1,10 +1,5 @@
 import type { LifecycleEvent, OrderStatusChange } from "./types";
 
-/**
- * The change that put the order into its current status: the pause with its
- * reason, the completion, the cancellation (QA T2-33, pause reason of
- * QA T2-34). An active order shows none.
- */
 export function currentStatusChange(
   status: string,
   history: readonly OrderStatusChange[] | null | undefined,
@@ -17,7 +12,6 @@ export type OrderHistoryEntry =
   | { kind: "phase"; at: string; event: LifecycleEvent }
   | { kind: "status"; at: string; change: OrderStatusChange };
 
-/** Phase changes and status changes in one list, newest first. */
 export function mergedOrderHistory(
   phases: readonly LifecycleEvent[] | null | undefined,
   statuses: readonly OrderStatusChange[] | null | undefined,

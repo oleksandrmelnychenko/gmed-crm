@@ -100,19 +100,12 @@ const STATEMENT_CARD_COLUMNS = "grid-cols-1 @sm/statement:grid-cols-2 @3xl/state
 const STATEMENT_CARD = "@container/statement min-w-0 space-y-3 rounded-xl border border-border/60 bg-card p-3";
 const STATEMENT_SECTION = "space-y-2.5 border-t border-border/50 pt-3";
 
-/** The parts of the client's form saved but not sent (`unsent_changes`), with the wizard's language. */
 const UnsentChangesContext = createContext<{
   keys: readonly string[];
-  /** Per part, the fields changed without sending (`unsent_fields`). */
   fields: Readonly<Record<string, readonly string[]>>;
   tx: Tx;
 } | null>(null);
 
-/**
- * «изменено клиентом, не отправлено» next to a group the client changed
- * without sending, when the changed fields of that part are not known
- * (owner 2026-11-30, A-17); otherwise each field carries it.
- */
 function UnsentChangeMark({ section }: { section: ClientFormSection }) {
   const unsent = useContext(UnsentChangesContext);
   if (!unsent || !unsentClientChange(unsent.keys, section, unsent.fields)) return null;
@@ -123,7 +116,6 @@ function UnsentChangeMark({ section }: { section: ClientFormSection }) {
   );
 }
 
-/** The server's field keys behind each legal answer with its details. */
 const LEGAL_ANSWER_FIELDS: Record<string, readonly string[]> = {
   pep_self: ["pep_self", "pep_self_details"],
   pep_related: ["pep_related", "pep_related_details"],
@@ -131,7 +123,6 @@ const LEGAL_ANSWER_FIELDS: Record<string, readonly string[]> = {
   sanctions_links: ["sanctions_links", "sanctions_links_details"],
 };
 
-/** The same mark next to one field the client changed without sending (A-17). */
 function UnsentFieldMark({ fields }: { fields?: readonly string[] }) {
   const unsent = useContext(UnsentChangesContext);
   if (!fields || !unsent || !unsentClientField(unsent.fields, fields)) return null;
@@ -149,7 +140,6 @@ function StatementHeading({ children, icon, edit }: { children: ReactNode; icon:
     </h4>
   );
   if (!edit) return heading;
-  // Staff change the client's answers in the client's form (owner 2026-10-29).
   return (
     <div className="flex min-w-0 items-center justify-between gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -201,10 +191,8 @@ function PatientStatementsPanel({ title, marker, tx, defaultOpen = true, childre
   );
 }
 
-/** One group of statements: a caption and its facts as a definition list. */
 function StatementGroup({ title, icon, columns, children, card = false, wide = false, footer, edit }: {
   title: string; icon: LucideIcon; columns: string; children: ReactNode; card?: boolean; wide?: boolean; footer?: ReactNode;
-  /** The block of the client's form that answers this group: an «Изменить» button opens it. */
   edit?: ClientFormSection;
 }) {
   return (
@@ -216,10 +204,6 @@ function StatementGroup({ title, icon, columns, children, card = false, wide = f
   );
 }
 
-/**
- * One statement: small caption above, value below ("—" when empty). A caption
- * that is a whole question (`sentence`) keeps its normal case.
- */
 function Statement({
   label,
   className,
@@ -236,14 +220,12 @@ function Statement({
   warning?: boolean;
   sentence?: boolean;
   hideLabel?: boolean;
-  /** The server's field keys behind this statement, for the unsent mark (A-17). */
   fields?: readonly string[];
   children?: ReactNode;
 }) {
   const empty = children === null || children === undefined || children === "";
   return (
     <div className={cn("min-w-0", className)} data-testid={testId} data-warning={warning ? "true" : undefined}>
-      {/* Long German labels ("Staatsangehörigkeit") wrap inside a narrow column. */}
       <dt
         className={cn(
           "break-words font-mono text-xs font-medium leading-5 text-foreground/75",
@@ -266,18 +248,12 @@ function Statement({
   );
 }
 
-/**
- * Staff move a cabinet file into the right slot (owner 2026-10-24); given by
- * the wizard when the role may do it. The server refuses a file already
- * taken over.
- */
 type UploadMove = {
   targets: readonly UploadMoveTarget[];
   onMove: (document: LeadIdentityDocument, target: UploadMoveTarget) => void;
 };
 const UploadMoveContext = createContext<UploadMove | null>(null);
 
-/** "Move to …" of one cabinet file that is not taken over yet. */
 function UploadMoveSelect({ document, slot, tx }: { document: LeadIdentityDocument; slot: string; tx: Tx }) {
   const move = useContext(UploadMoveContext);
   if (!move || document.reviewed || document.uploaded_by_staff) return null;
@@ -302,12 +278,10 @@ function UploadMoveSelect({ document, slot, tx }: { document: LeadIdentityDocume
   );
 }
 
-/** The uploaded files of one kind, each with the day of the upload and "reviewed". */
 function UploadedFiles({ documents, tx, onDownload, slot }: {
   documents: readonly LeadIdentityDocument[];
   tx: Tx;
   onDownload?: (document: LeadIdentityDocument) => void;
-  /** The cabinet slot of these files (`kind` or `kind:representativeId`): they can be moved elsewhere. */
   slot?: string;
 }) {
   return (
@@ -336,7 +310,6 @@ function UploadedFiles({ documents, tx, onDownload, slot }: {
   );
 }
 
-/** One person who acts for the lead: who it is, contact, identity document and files. */
 function RepresentativeStatements({
   person,
   tx,
@@ -421,12 +394,6 @@ function RepresentativeStatements({
   );
 }
 
-/**
- * Who acts for the lead: for a minor the custody and the legal
- * representatives (with a warning when their number does not fit the
- * custody, or nobody is on file); for an adult the two answers and the
- * persons a "yes" names.
- */
 function RepresentationGroup({
   statements,
   updatedAt,
@@ -479,9 +446,6 @@ function RepresentationGroup({
             >
               {answerLabel(statements.hasRepresentative, tx)}
             </Statement>
-            {/* The cabinet asks it again (owner 2026-10-10): an open answer shows as "not answered".
-                It is asked only after "yes" to the first question (2026-10-11): after "no" it was
-                never asked, so it is left out (QA 2026-10-11, N-04) — unless an older answer exists. */}
             {statements.hasRepresentative === false && statements.underGuardianship === null ? null : (
               <Statement
                 label={tx("Находится под законной опекой (rechtliche Betreuung)", "Steht unter rechtlicher Betreuung")}
@@ -514,7 +478,6 @@ function RepresentationGroup({
   );
 }
 
-/** One row of sections 7–8: the answer, what the lead added to it, amber when staff must look at it. */
 function BillingStatementRow({ statement, className, source }: { statement: BillingStatement; className?: string; source?: ReactNode }) {
   return (
     <Statement
@@ -568,14 +531,6 @@ function PayerOrganisationGroup({
   );
 }
 
-/**
- * Invoice recipient and payment route (sections 7–8 of the form): where the
- * invoice goes as the lead chose it, the staff fields USt-IdNr. /
- * Steuernummer when set, and how the payment is made — or, for a third-party
- * payer, the note that the payer states it himself. Cash, crypto, another
- * method and a payment through a third party are amber and named in the
- * compliance line; they force nothing, staff decide.
- */
 function BillingGroup({
   billing,
   updatedAt,
@@ -588,28 +543,18 @@ function BillingGroup({
   payerRelation = null,
   paymentBackground = null,
 }: {
-  /**
-   * Why the organisation pays, as the form states it («Почему платит третье лицо»): the
-   * reason of an organisation that receives the invoice and pays. The block above showed
-   * it, this one read «—» (QA 2026-11-10, A-St2).
-   */
   paymentBackground?: string | null;
   billing: LeadPortalBilling;
   updatedAt: string | null;
-  /** The payer organisation's legal form: stands in when the recipient is that payer (QA 2026-11-01). */
   payerLegalForm?: string | null;
-  /** The stored payer: a recipient who pays reads the payer's relation (QA 2026-11-01). */
   payerRelation?: GwgPayerStatement | null;
-  /** A minor's request: "the patient himself" as recipient is the answering parent. */
   minor?: boolean;
-  /** The payer link in short: whether and when the payer stated section 8; null on an older server. */
   payerLink: LeadPortalPayerLink | null;
   tx: Tx;
   lang: string;
   card?: boolean;
 }) {
   const payerAnswered = Boolean(payerLink?.submitted_at);
-  // A minor's parent named by staff in the client's form is said so (owner 2026-10-30).
   const recipientByStaff = useMarkerKind("invoice_recipient") === "staff";
   const statements = billingStatements(billing, tx, lang, payerAnswered, minor, paymentBackground, recipientByStaff, payerLegalForm, payerRelation);
   return (
@@ -697,12 +642,6 @@ function sanctionsLinkKindLabel(value: string | null | undefined, tx: Tx): strin
   }
 }
 
-/**
- * The lead's answers to the follow-up blocks of the risk assessment (trigger
- * flow 2026-10-07): F stay and former citizenships, B since when the payer is
- * known, H PEP details, J the sanctions link. Only blocks with an answer are
- * shown; nothing for a lead who was not asked. Read-only.
- */
 function LeadGwgFollowUpAnswers({
   identification: stated,
   tx,
@@ -715,7 +654,6 @@ function LeadGwgFollowUpAnswers({
   cards?: boolean;
 }) {
   const country = (code: string | null | undefined) => countryNameForDisplay(code ?? null, lang);
-  // Blocks H and J only next to a "yes", as the Patientenformular (owner 2026-10-24).
   const identification = declaredFollowUpDetails(stated);
   const stay = [
     identification.residence_since,
@@ -781,16 +719,6 @@ function LeadGwgFollowUpAnswers({
   );
 }
 
-/**
- * "Дополнительные сведения": the answers of the cabinet's extra step
- * (two-stage form 2026-10-07; blocks A and B of the risk assessment) — the
- * self-payer's own source of funds with the words and the proof, profession
- * and sector, and what the patient knows of a third party's funds ("со слов
- * пациента", never the payer's own declaration). The proof is required while
- * the enhanced check is; its row turns amber while it is missing (the
- * enhanced-check section of the wizard carries the one warning line).
- * Read-only.
- */
 function EnhancedDetailsGroup({ details, tx, card = false }: { details: LeadPortalEnhancedDetails; tx: Tx; card?: boolean }) {
   const answers = details.answers;
   const proofMissing = enhancedFundsProofMissing(details);
@@ -869,7 +797,6 @@ function EnhancedDetailsGroup({ details, tx, card = false }: { details: LeadPort
   );
 }
 
-/** The saved proof of the payer relationship, also before any other extra answer. */
 function RelationshipProofGroup({ details, tx, onDownload, fallbackRequested, card = false }: {
   details: LeadPortalEnhancedDetails | null | undefined;
   tx: Tx;
@@ -896,7 +823,6 @@ function RelationshipProofGroup({ details, tx, onDownload, fallbackRequested, ca
   );
 }
 
-/** One answer of the payer: the value (or the files) and what the payer added to it. */
 function PayerStatement({ statement, tx }: { statement: PayerStatementRow; tx: Tx }) {
   const documents = statement.documents;
   return (
@@ -921,15 +847,6 @@ function PayerStatement({ statement, tx }: { statement: PayerStatementRow; tx: T
   );
 }
 
-/**
- * "Angaben des Zahlers" (phase 3a, 6.2): what the third-party payer stated
- * through the own link, or the paying parent in the cabinet — person or
- * organisation, beneficial owners, identity document, relationship, source
- * of funds with the proof, the legal questions (amber on a "yes") — with the
- * check level and its reasons (level 2: the enhanced check of the owner's
- * rule 2026-10-07 is required), an amber line while level 2 lacks the proof
- * of funds, and when the payer acknowledged the privacy notice. Read-only.
- */
 export function PayerAnswersGroup({
   state,
   byStaff = false,
@@ -938,7 +855,6 @@ export function PayerAnswersGroup({
   today,
 }: {
   state: LeadPayerLinkState;
-  /** Staff entered the answers from the paper form: whoever entered is named (QA 2026-10-31). */
   byStaff?: boolean;
   tx: Tx;
   lang: string;
@@ -1024,10 +940,6 @@ export function PayerAnswersGroup({
   );
 }
 
-/**
- * The lead changed answers after sending and has not sent them again: what
- * the block shows is not what the lead confirmed. Nothing on an older server.
- */
 function ChangedSinceSubmitLine({ intake, tx }: { intake: LeadPortalIntake; tx: Tx }) {
   if (intake.changed_since_submit !== true) return null;
   return (
@@ -1040,23 +952,10 @@ function ChangedSinceSubmitLine({ intake, tx }: { intake: LeadPortalIntake; tx: 
   );
 }
 
-/**
- * "Данные от пациента" in the GwG section of the wizard: what the lead stated
- * in the cabinet, for staff to check before they sign the identification
- * sheet. Read-only and without requests of its own; nothing is shown until
- * the portal state is loaded, nor to a role the server keeps the statements
- * from. The representation is its own group after the identity document; the
- * legal representatives of a minor are listed even while the lead entered
- * nothing, because they are known from the request. Invoice recipient and
- * payment route (sections 7–8) follow the economic interest, while the
- * server sends them; the third-party payer's own answers (phase 3a) come
- * after them, from the payer link the wizard loads.
- */
 export function LeadGwgStatements({
   onMoveDocument,
   ...props
 }: Parameters<typeof LeadGwgStatementsBody>[0] & {
-  /** Staff may move a cabinet file into another slot (owner 2026-10-24). */
   onMoveDocument?: (document: LeadIdentityDocument, target: UploadMoveTarget) => void;
 }) {
   const body = (
@@ -1084,23 +983,13 @@ function LeadGwgStatementsBody({
   defaultOpen = true,
 }: {
   intake: LeadPortalIntake | null;
-  /** The payer declaration ("who pays"): own economic interest and the beneficial owner. */
   payer: GwgPayerStatement | null | undefined;
-  /** The payer link with the payer's answers; absent on an older server (nothing of it is shown). */
   payerLink?: LeadPayerLinkState | null;
-  /**
-   * The follow-up blocks of the risk assessment the lead is asked (open or
-   * requested): K shows the birth data and L the legal questions also while
-   * unanswered; otherwise only answers are shown.
-   */
   askedBlocks?: readonly string[];
-  /** Optional read-only file action; the caller retains its document permissions and error handling. */
   onDownloadDocument?: (document: LeadIdentityDocument) => void;
   tx: Tx;
   lang: string;
-  /** The Berlin date ("YYYY-MM-DD") the identity document must still be valid on. */
   today?: string;
-  /** Collapsed by default in the redesigned Step 3 unless expanded by staff. */
   defaultOpen?: boolean;
 }) {
   if (!intake || intake.identification_hidden) return null;
@@ -1118,8 +1007,6 @@ function LeadGwgStatementsBody({
       today={today}
     />
   ) : null;
-  // A patient who pays alone has no payer: the empty questionnaire stayed after
-  // «Пациент платит сам» (QA 2026-10-31).
   const payerGroup = payerLink?.questionnaire && payer?.payer_kind !== "self" ? (
     <PayerAnswersGroup state={payerLink} byStaff={intake.payer_link?.entered_by_staff === true} tx={tx} lang={lang} today={today} />
   ) : null;
@@ -1141,10 +1028,8 @@ function LeadGwgStatementsBody({
               "Der Patient hat diese Angaben im Portal noch nicht gemacht",
             )}
           </p>
-          {/* Staff may fill them in for the client (owner 2026-10-29): the identity document first. */}
           <ClientFormEditButton section="identity" />
         </div>
-        {/* Who represents a minor is known from the request before anybody opens the cabinet. */}
         {representation?.kind === "minor" ? <div className="pt-1.5">{representationGroup}</div> : null}
         {payerGroup ? <div className="pt-1.5">{payerGroup}</div> : null}
         {organisationGroup}
@@ -1157,9 +1042,6 @@ function LeadGwgStatementsBody({
   const country = (code: string | null) => countryNameForDisplay(code, lang);
   const validity = idDocumentValidity(identification.id_valid_until, today);
   const ownAccount = ownAccountStatement(payer);
-  // Birth data (block K) and the legal questions (block L) are follow-up
-  // questions: a lead who was never asked them shows no "—" / "Не отвечено"
-  // rows (QA 2026-10-10); an answer is always shown.
   const asked = (block: string) => askedBlocks.includes(block);
   const legalAnswers = gwgLegalAnswers(identification, tx, lang).filter(
     (item) => asked("L") || (item.answer !== null && item.answer !== undefined),
@@ -1169,9 +1051,6 @@ function LeadGwgStatementsBody({
     { key: "birth_place", label: tx("Место рождения", "Geburtsort"), value: identification.birth_place },
     { key: "birth_country", label: tx("Страна рождения", "Geburtsland"), value: country(identification.birth_country) },
   ].filter((item) => asked("K") || Boolean(item.value?.trim()));
-  // Likewise (QA 2026-10-10): the own economic interest is block L's, why a
-  // third party pays block B's (opened only for a third-party payer), and the
-  // habitual residence is shown only when the lead gave one.
   const habitualResidence = country(identification.habitual_residence_country);
   const ownAccountShown = asked("L") || ownAccount.answer !== null;
   const paymentBackground = identification.payment_background?.trim() ?? "";
@@ -1183,7 +1062,6 @@ function LeadGwgStatementsBody({
 
       <div className="grid grid-cols-1 items-start gap-3 @3xl/patient-statements:grid-cols-2" data-testid="lead-gwg-statements-grid">
         <div className="min-w-0 space-y-3">
-        {/* With the birth data (block K) the follow-up step; the salutation and the channels are step 1's. */}
         <StatementGroup icon={Contact} card edit={birthRows.length > 0 ? "birth" : "person"} title={tx("Личность", "Person")} columns={STATEMENT_COLUMNS}>
           <Statement label={tx("Обращение", "Anrede")} fields={["salutation"]}>{salutationLabel(identification.salutation, tx)}</Statement>
           {birthRows.map((item) => (
@@ -1279,7 +1157,6 @@ function LeadGwgStatementsBody({
         <RelationshipProofGroup card details={intake.enhanced_details} tx={tx} onDownload={onDownloadDocument} fallbackRequested={askedBlocks.includes("B") && payer?.payer_kind === "third_party"} />
 
         <LeadGwgFollowUpAnswers cards identification={identification} tx={tx} lang={lang} />
-
 
         {billingGroup}
 
