@@ -7,11 +7,11 @@ import { cabinetStaffText } from "./lead-request-staff-mode";
 export function StaffConsentRecordFields({
   lang,
   testId,
-  busy = false,
+  busy: busyProp,
   hint,
   howLabel,
   actionLabel,
-  actionDisabled = false,
+  actionDisabled: actionDisabledProp,
   onRecord,
   onCancel,
 }: {
@@ -25,6 +25,8 @@ export function StaffConsentRecordFields({
   onRecord: (recorded: StaffConsentRecord) => void;
   onCancel?: () => void;
 }) {
+  const busy = busyProp ?? false;
+  const actionDisabled = actionDisabledProp ?? false;
   const text = cabinetStaffText(lang);
   const [how, setHow] = useState<StaffConsentChannel | "">("");
   const [note, setNote] = useState("");

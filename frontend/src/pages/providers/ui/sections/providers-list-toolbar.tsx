@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Search, SlidersHorizontal } from "lucide-react";
 
 import { ToolbarField } from "@/components/data-table/toolbar-field";
@@ -22,7 +23,7 @@ import {
   SpecializationMultiSelect,
 } from "../shared/provider-filter-selects";
 
-export function ProvidersListToolbar({
+export const ProvidersListToolbar = memo(function ProvidersListToolbar({
   filters,
   permissions,
   taxonomyNodes,
@@ -261,4 +262,4 @@ export function ProvidersListToolbar({
       </div>
     </div>
   );
-}
+});

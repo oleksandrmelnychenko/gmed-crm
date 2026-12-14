@@ -14,6 +14,7 @@ import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import clsx from "clsx";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -51,6 +52,11 @@ const FULL_CALENDAR_PLUGINS = [
   interactionPlugin,
   classicThemePlugin,
 ];
+const FULL_CALENDAR_HEADER_TOOLBAR = {
+  left: "prev,next today",
+  center: "title",
+  right: "dayGridMonth,timeGridWeek,timeGridDay,listWeek",
+} as const;
 const FULL_CALENDAR_EVENT_TIME_FORMAT = {
   hour: "2-digit",
   minute: "2-digit",
@@ -199,10 +205,9 @@ function resolveSlotHeightCeiling(view: CalendarView): number {
   return view === "timeGridDay" ? 320 : 280;
 }
 
-type DesktopCalendarSurfaceProps = {
+type FullCalendarViewportProps = {
   calendarRef: RefObject<CalendarRef | null>;
   lang: string;
-  dictionary: Record<string, string>;
   calendarView: CalendarView;
   calendarDate: string;
   canEditSchedule: boolean;
@@ -214,6 +219,14 @@ type DesktopCalendarSurfaceProps = {
   eventContent: FullCalendarProps["eventContent"];
   datesSet: FullCalendarProps["datesSet"];
   events: EventInput[];
+  onOpenQuickActions?: (
+    event: ReactMouseEvent<HTMLElement>,
+    appointmentId: string,
+  ) => void;
+};
+
+type DesktopCalendarSurfaceProps = FullCalendarViewportProps & {
+  dictionary: Record<string, string>;
   calendarQuickActionMenu: CalendarQuickActionMenuState | null;
   calendarQuickActionMenuRef: RefObject<HTMLDivElement | null>;
   activeCalendarQuickActionItem: AppointmentListItem | null;
@@ -221,10 +234,6 @@ type DesktopCalendarSurfaceProps = {
   actionBusy: string;
   onCalendarQuickActionScopeChange: (
     scope: AppointmentRecurringActionScope,
-  ) => void;
-  onOpenQuickActions?: (
-    event: ReactMouseEvent<HTMLElement>,
-    appointmentId: string,
   ) => void;
   onOpenDetail: (appointmentId: string) => void;
   onStatusChange: (
@@ -238,10 +247,9 @@ const markCalendarEventElement: NonNullable<FullCalendarProps["eventDidMount"]> 
   info.el.dataset.appointmentId = info.event.id;
 };
 
-export function DesktopCalendarSurface({
+function FullCalendarViewport({
   calendarRef,
   lang,
-  dictionary,
   calendarView,
   calendarDate,
   canEditSchedule,
@@ -253,24 +261,19 @@ export function DesktopCalendarSurface({
   eventContent,
   datesSet,
   events,
-  calendarQuickActionMenu,
-  calendarQuickActionMenuRef,
-  activeCalendarQuickActionItem,
-  activeCalendarQuickActionScope,
-  actionBusy,
-  onCalendarQuickActionScopeChange,
   onOpenQuickActions,
-  onOpenDetail,
-  onStatusChange,
-}: DesktopCalendarSurfaceProps) {
+}: FullCalendarViewportProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
-  const handleEventContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (!onOpenQuickActions || !(event.target instanceof Element)) return;
-    const appointmentId = event.target
-      .closest<HTMLElement>("[data-appointment-id]")
-      ?.dataset.appointmentId;
-    if (appointmentId) onOpenQuickActions(event, appointmentId);
-  };
+  const handleEventContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (!onOpenQuickActions || !(event.target instanceof Element)) return;
+      const appointmentId = event.target
+        .closest<HTMLElement>("[data-appointment-id]")
+        ?.dataset.appointmentId;
+      if (appointmentId) onOpenQuickActions(event, appointmentId);
+    },
+    [onOpenQuickActions],
+  );
   const isTimeGridView = isTimeGridCalendarView(calendarView);
   const [visibleRange, setVisibleRange] = useState<{
     start: string;
@@ -319,14 +322,6 @@ export function DesktopCalendarSurface({
   const eventHeights = useMemo(
     () => computeAdaptiveEventHeights(calendarView, slotHeightPx),
     [calendarView, slotHeightPx],
-  );
-  const headerToolbar = useMemo(
-    () => ({
-      left: "prev,next today",
-      center: "title",
-      right: "dayGridMonth,timeGridWeek,timeGridDay,listWeek",
-    }),
-    [],
   );
   const calendarViews = useMemo(() => {
     const titleViews = appointmentCalendarTitleViews(lang === "de" ? "de" : "ru");
@@ -424,60 +419,107 @@ export function DesktopCalendarSurface({
   }, [baseSlotHeight, calendarView, isTimeGridView, slotHeightResetKey]);
 
   return (
+    <div
+      ref={shellRef}
+      className="appointments-calendar-shell p-3"
+      onContextMenu={handleEventContextMenu}
+    >
+      <FullCalendar
+        ref={calendarRef}
+        plugins={FULL_CALENDAR_PLUGINS}
+        {...FULL_CALENDAR_CLASS_HOOKS}
+        locale={lang === "de" ? DE_CALENDAR_LOCALE : RU_CALENDAR_LOCALE}
+        views={calendarViews}
+        eventTimeFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
+        slotHeaderFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
+        eventDisplay="block"
+        displayEventEnd={false}
+        initialView={calendarView}
+        initialDate={calendarDate}
+        headerToolbar={FULL_CALENDAR_HEADER_TOOLBAR}
+        height="auto"
+        firstDay={CALENDAR_FIRST_DAY}
+        weekNumbers
+        weekNumberCalculation={CALENDAR_WEEK_NUMBER_CALCULATION}
+        weekTextShort={lang === "de" ? "KW" : "Нед."}
+        slotDuration="00:30:00"
+        slotMinHeight={slotHeightPx}
+        slotMinTime={timeGridHours.slotMinTime}
+        slotMaxTime={timeGridHours.slotMaxTime}
+        dayMaxEvents={3}
+        slotEventOverlap={false}
+        eventMaxStack={4}
+        now={berlinCalendarNow}
+        nowIndicator
+        eventMinHeight={eventHeights.eventMinHeight}
+        eventShortHeight={eventHeights.eventShortHeight}
+        editable={canEditSchedule}
+        eventStartEditable={canEditSchedule}
+        eventDurationEditable={canEditSchedule}
+        eventResizableFromStart={canEditSchedule}
+        eventLongPressDelay={350}
+        selectLongPressDelay={350}
+        dateClick={dateClick}
+        selectable={Boolean(select)}
+        selectMirror
+        select={select}
+        eventClick={eventClick}
+        eventDrop={eventDrop}
+        eventResize={eventResize}
+        eventContent={eventContent}
+        eventDidMount={markCalendarEventElement}
+        datesSet={handleDatesSet}
+        events={events}
+      />
+    </div>
+  );
+}
+
+const MemoizedFullCalendarViewport = memo(FullCalendarViewport);
+
+export function DesktopCalendarSurface({
+  calendarRef,
+  lang,
+  dictionary,
+  calendarView,
+  calendarDate,
+  canEditSchedule,
+  dateClick,
+  select,
+  eventClick,
+  eventDrop,
+  eventResize,
+  eventContent,
+  datesSet,
+  events,
+  calendarQuickActionMenu,
+  calendarQuickActionMenuRef,
+  activeCalendarQuickActionItem,
+  activeCalendarQuickActionScope,
+  actionBusy,
+  onCalendarQuickActionScopeChange,
+  onOpenQuickActions,
+  onOpenDetail,
+  onStatusChange,
+}: DesktopCalendarSurfaceProps) {
+  return (
     <section className="bg-card">
-      <div
-        ref={shellRef}
-        className="appointments-calendar-shell p-3"
-        onContextMenu={handleEventContextMenu}
-      >
-        <FullCalendar
-          ref={calendarRef}
-          plugins={FULL_CALENDAR_PLUGINS}
-          {...FULL_CALENDAR_CLASS_HOOKS}
-          locale={lang === "de" ? DE_CALENDAR_LOCALE : RU_CALENDAR_LOCALE}
-          views={calendarViews}
-          eventTimeFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
-          slotHeaderFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
-          eventDisplay="block"
-          displayEventEnd={false}
-          initialView={calendarView}
-          initialDate={calendarDate}
-          headerToolbar={headerToolbar}
-          height="auto"
-          firstDay={CALENDAR_FIRST_DAY}
-          weekNumbers
-          weekNumberCalculation={CALENDAR_WEEK_NUMBER_CALCULATION}
-          weekTextShort={lang === "de" ? "KW" : "Нед."}
-          slotDuration="00:30:00"
-          slotMinHeight={slotHeightPx}
-          slotMinTime={timeGridHours.slotMinTime}
-          slotMaxTime={timeGridHours.slotMaxTime}
-          dayMaxEvents={3}
-          slotEventOverlap={false}
-          eventMaxStack={4}
-          now={berlinCalendarNow}
-          nowIndicator
-          eventMinHeight={eventHeights.eventMinHeight}
-          eventShortHeight={eventHeights.eventShortHeight}
-          editable={canEditSchedule}
-          eventStartEditable={canEditSchedule}
-          eventDurationEditable={canEditSchedule}
-          eventResizableFromStart={canEditSchedule}
-          eventLongPressDelay={350}
-          selectLongPressDelay={350}
-          dateClick={dateClick}
-          selectable={Boolean(select)}
-          selectMirror
-          select={select}
-          eventClick={eventClick}
-          eventDrop={eventDrop}
-          eventResize={eventResize}
-          eventContent={eventContent}
-          eventDidMount={markCalendarEventElement}
-          datesSet={handleDatesSet}
-          events={events}
-        />
-      </div>
+      <MemoizedFullCalendarViewport
+        calendarRef={calendarRef}
+        lang={lang}
+        calendarView={calendarView}
+        calendarDate={calendarDate}
+        canEditSchedule={canEditSchedule}
+        dateClick={dateClick}
+        select={select}
+        eventClick={eventClick}
+        eventDrop={eventDrop}
+        eventResize={eventResize}
+        eventContent={eventContent}
+        datesSet={datesSet}
+        events={events}
+        onOpenQuickActions={onOpenQuickActions}
+      />
       {calendarQuickActionMenu && activeCalendarQuickActionItem ? (
         <AppointmentCalendarQuickActionsMenu
           menu={calendarQuickActionMenu}
@@ -494,3 +536,5 @@ export function DesktopCalendarSurface({
     </section>
   );
 }
+
+export const MemoizedDesktopCalendarSurface = memo(DesktopCalendarSurface);

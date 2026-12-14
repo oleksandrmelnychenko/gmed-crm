@@ -831,9 +831,9 @@ describe("LeadGwgStatements: the payer's answers", () => {
 
   it("shows no proof line once a proof is uploaded, nor a level-2 line at level 1", () => {
     const withProof = normalizeLeadPayerLinkState({
-      ...JSON.parse(JSON.stringify(PAYER_LINK)),
+      ...structuredClone(PAYER_LINK!),
       questionnaire: {
-        ...JSON.parse(JSON.stringify(PAYER_LINK!.questionnaire)),
+        ...structuredClone(PAYER_LINK!.questionnaire!),
         funds_proof_documents: [{ id: "doc-proof", file_name: "kontoauszug.pdf", uploaded_at: "2026-10-06T08:20:00Z", reviewed: false }],
       },
     });
@@ -841,8 +841,8 @@ describe("LeadGwgStatements: the payer's answers", () => {
     expect(html).not.toContain("lead-payer-funds-proof-missing");
     expect(statement(html, "lead-gwg-payer-funds_proof_documents")).toContain("kontoauszug.pdf");
     const level1 = normalizeLeadPayerLinkState({
-      ...JSON.parse(JSON.stringify(PAYER_LINK)),
-      questionnaire: { ...JSON.parse(JSON.stringify(PAYER_LINK!.questionnaire)), check_level: 1, check_reasons: [], funds_proof_required: false },
+      ...structuredClone(PAYER_LINK!),
+      questionnaire: { ...structuredClone(PAYER_LINK!.questionnaire!), check_level: 1, check_reasons: [], funds_proof_required: false },
     });
     const plain = renderWithPayer(billingState(byPayer), level1, "de");
     expect(part(plain, "lead-gwg-payer-check-level", "</p>")).toContain("Prüfstufe: 1");

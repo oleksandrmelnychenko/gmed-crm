@@ -79,9 +79,11 @@ export function calendarQuickActionsReducer(
 ): CalendarQuickActionsState {
   switch (action.type) {
     case "dismiss":
-      return { ...state, menu: null };
+      return state.menu === null ? state : { ...state, menu: null };
     case "set-scope":
-      return { ...state, scope: action.scope };
+      return state.scope === action.scope
+        ? state
+        : { ...state, scope: action.scope };
     case "toggle-menu":
       if (state.menu?.appointmentId === action.appointmentId) {
         return { ...state, menu: null };

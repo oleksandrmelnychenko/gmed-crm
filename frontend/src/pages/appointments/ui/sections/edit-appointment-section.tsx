@@ -28,6 +28,7 @@ import {
   defaultEditAppointmentRecurrenceScope,
   validateEditAppointmentForm,
 } from "@/pages/appointments/model/edit-payload";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { appointmentActionErrorMessage } from "@/pages/appointments/model/error-message";
 import {
   buildEditAppointmentForm,
@@ -103,27 +104,52 @@ function formatEditAppointmentError(
   return formatScheduleConflictError(error, fallback);
 }
 
+function cloneOpenSnapshot(
+  form: AppointmentFormState,
+  recurrenceScope: AppointmentRecurringActionScope,
+): EditAppointmentOpenSnapshot {
+  return {
+    form: {
+      ...form,
+      additionalDoctors: (form.additionalDoctors ?? []).map((item) => ({
+        ...item,
+      })),
+    },
+    recurrenceScope,
+  };
+}
+
 function EditAppointmentSection(props: EditAppointmentSectionProps) {
-  return <EditAppointmentSectionContent key={props.detail.id} {...props} />;
+  const openKey =
+    props.open === undefined ? "uncontrolled" : props.open ? "open" : "closed";
+  return (
+    <EditAppointmentSectionContent
+      key={`${props.detail.id}:${openKey}`}
+      {...props}
+    />
+  );
 }
 
 function useEditAppointmentSectionContentContent({
   detail,
   appointments,
   providers,
-  providersError = "",
+  providersError: providersErrorProp,
   taxonomyNodes,
   staff,
   interpreters,
   permissions,
   currentUserId,
   currentUserRole,
-  orderPeriod = null,
-  showSummary = true,
+  orderPeriod: orderPeriodProp,
+  showSummary: showSummaryProp,
   open,
   onOpenChange,
   onSaved,
 }: EditAppointmentSectionProps) {
+  const providersError = providersErrorProp ?? "";
+  const orderPeriod = orderPeriodProp ?? null;
+  const showSummary = showSummaryProp ?? true;
   const { appointmentText } = useAppointmentLabels();
   const { buildLocalScheduleWarnings, buildScheduleNotice } = useScheduleWarnings();
   const { formatEditAppointmentError } = useLanguageHelpers();
@@ -138,8 +164,14 @@ function useEditAppointmentSectionContentContent({
     );
   const [internalSheetOpen, setInternalSheetOpen] = useState(false);
   const [openSnapshot, setOpenSnapshot] =
-    useState<EditAppointmentOpenSnapshot | null>(null);
-  const wasSheetOpenRef = useRef(false);
+    useState<EditAppointmentOpenSnapshot | null>(() =>
+      open
+        ? cloneOpenSnapshot(
+            buildEditAppointmentForm(detail),
+            defaultEditAppointmentRecurrenceScope(),
+          )
+        : null,
+    );
   const hasUnsavedChangesRef = useRef(false);
   const suppressNextOutsideDismissRef = useRef(false);
   const pendingDismissConfirmActionRef = useRef<(() => void) | null>(null);
@@ -157,33 +189,13 @@ function useEditAppointmentSectionContentContent({
         recurrenceScope !== openSnapshot.recurrenceScope),
     [form, openSnapshot, recurrenceScope, sheetOpen],
   );
-  const createOpenSnapshot = useCallback(() => ({
-    form: {
-      ...form,
-      additionalDoctors: (form.additionalDoctors ?? []).map((item) => ({ ...item })),
-    },
-    recurrenceScope,
-  }), [form, recurrenceScope]);
+  const createOpenSnapshot = useCallback(
+    () => cloneOpenSnapshot(form, recurrenceScope),
+    [form, recurrenceScope],
+  );
   useEffect(() => {
     hasUnsavedChangesRef.current = hasUnsavedChanges;
   }, [hasUnsavedChanges]);
-  useEffect(() => {
-    if (sheetOpen && !wasSheetOpenRef.current) {
-      setOpenSnapshot(createOpenSnapshot());
-      hasUnsavedChangesRef.current = false;
-      suppressNextOutsideDismissRef.current = false;
-      pendingDismissConfirmActionRef.current = null;
-      setDismissConfirmOpen(false);
-    }
-    if (!sheetOpen && wasSheetOpenRef.current) {
-      setOpenSnapshot(null);
-      hasUnsavedChangesRef.current = false;
-      suppressNextOutsideDismissRef.current = false;
-      pendingDismissConfirmActionRef.current = null;
-      setDismissConfirmOpen(false);
-    }
-    wasSheetOpenRef.current = sheetOpen;
-  }, [createOpenSnapshot, sheetOpen]);
   useEffect(() => {
     if (sheetOpen) {
       return;
@@ -334,6 +346,7 @@ function useEditAppointmentSectionContentContent({
       ),
     [
       appointments,
+      buildLocalScheduleWarnings,
       detail.id,
       detail.owner_user_id,
       form.date,
@@ -472,65 +485,6 @@ function useEditAppointmentSectionContentContent({
     };
   }, [debouncedConflictQuery]);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !hasUnsavedChanges) return;
-    setBusy(true);
-    setError("");
-    try {
-      const validation = validateEditAppointmentForm(
-        detail,
-        form,
-        recurrenceScope,
-        {
-          titleRequired: `${t.appointments_title_col}: ${t.cf_required}`,
-          dateRequired: `${t.appointments_date}: ${t.cf_required}`,
-          medicalProviderRequired: appointmentText(
-            "appointments_medical_provider_required",
-          ),
-          timePairError: t.appointments_time_pair_error,
-          timeRangeError: t.appointments_time_range_error,
-          endDateBeforeStartError: appointmentText("appointments_end_date_before_start_error"),
-          endDateTooFarError: appointmentText("appointments_end_date_too_far_error"),
-          multiDayRepeatError: appointmentText("appointments_multi_day_recurrence_error"),
-          repeatIntervalError: t.appointments_repeat_interval_error,
-          repeatRequireEndError: t.appointments_repeat_require_end_error,
-        },
-      );
-      if (validation.error) {
-        setError(validation.error);
-        return;
-      }
-      const { payload: updatePayload } = buildEditAppointmentUpdatePayload({
-        detail,
-        form,
-        recurrenceScope,
-        canEditAppointmentType,
-        canManageChecklist,
-      });
-
-      const result = await apiFetch<{
-        ok: boolean;
-        conflicts?: ConflictSummary;
-      }>(`/appointments/${detail.id}/update`, {
-        method: "POST",
-        body: JSON.stringify(updatePayload),
-      });
-      closeSheet(false);
-      onSaved(buildScheduleNotice(result.conflicts, localWarnings));
-    } catch (submitError) {
-      setError(
-        formatEditAppointmentError(
-          submitError,
-          t,
-          appointmentText("appointments_failed_to_save_schedule"),
-        ),
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function resetEditFormState() {
     setOpenSnapshot(null);
     hasUnsavedChangesRef.current = false;
@@ -585,6 +539,11 @@ function useEditAppointmentSectionContentContent({
     setDismissConfirmOpen(false);
   }
 
+  function closeSheetImmediately() {
+    setSheetOpen(false);
+    resetEditFormState();
+  }
+
   function closeSheet(
     confirmBeforeClose: boolean,
     eventDetails?: AppointmentEditorSheetOpenChangeDetails,
@@ -600,11 +559,10 @@ function useEditAppointmentSectionContentContent({
       (hasUnsavedChangesRef.current || hasUnsavedChanges)
     ) {
       eventDetails?.cancel?.();
-      requestDismissConfirm(() => closeSheet(false));
+      requestDismissConfirm(closeSheetImmediately);
       return;
     }
-    setSheetOpen(false);
-    resetEditFormState();
+    closeSheetImmediately();
   }
 
   function handleSheetOpenChange(
@@ -621,6 +579,84 @@ function useEditAppointmentSectionContentContent({
   function requestSheetClose() {
     closeSheet(true);
   }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !hasUnsavedChanges) return;
+    setBusy(true);
+    setError("");
+    await runWithErrorHandling(
+      async () => {
+        const validation = validateEditAppointmentForm(
+          detail,
+          form,
+          recurrenceScope,
+          {
+            titleRequired: `${t.appointments_title_col}: ${t.cf_required}`,
+            dateRequired: `${t.appointments_date}: ${t.cf_required}`,
+            medicalProviderRequired: appointmentText(
+              "appointments_medical_provider_required",
+            ),
+            timePairError: t.appointments_time_pair_error,
+            timeRangeError: t.appointments_time_range_error,
+            endDateBeforeStartError: appointmentText(
+              "appointments_end_date_before_start_error",
+            ),
+            endDateTooFarError: appointmentText(
+              "appointments_end_date_too_far_error",
+            ),
+            multiDayRepeatError: appointmentText(
+              "appointments_multi_day_recurrence_error",
+            ),
+            repeatIntervalError: t.appointments_repeat_interval_error,
+            repeatRequireEndError: t.appointments_repeat_require_end_error,
+          },
+        );
+        if (validation.error) {
+          setError(validation.error);
+          return;
+        }
+        const { payload: updatePayload } = buildEditAppointmentUpdatePayload({
+          detail,
+          form,
+          recurrenceScope,
+          canEditAppointmentType,
+          canManageChecklist,
+        });
+
+        const result = await apiFetch<{
+          ok: boolean;
+          conflicts?: ConflictSummary;
+        }>(`/appointments/${detail.id}/update`, {
+          method: "POST",
+          body: JSON.stringify(updatePayload),
+        });
+        closeSheet(false);
+        onSaved(buildScheduleNotice(result.conflicts, localWarnings));
+      },
+      (submitError) => {
+        setError(
+          formatEditAppointmentError(
+            submitError,
+            t,
+            appointmentText("appointments_failed_to_save_schedule"),
+          ),
+        );
+      },
+      () => {
+        setBusy(false);
+      },
+    );
+  }
+
+  const outsideDismissHandlerRef = useRef(() => {
+    requestDismissConfirm(() => closeSheet(false));
+  });
+  useEffect(() => {
+    outsideDismissHandlerRef.current = () => {
+      requestDismissConfirm(() => closeSheet(false));
+    };
+  });
 
   useEffect(() => {
     if (!sheetOpen) {
@@ -651,7 +687,7 @@ function useEditAppointmentSectionContentContent({
         return;
       }
 
-      if (!(hasUnsavedChangesRef.current || hasUnsavedChanges)) {
+      if (!hasUnsavedChangesRef.current) {
         return;
       }
 
@@ -660,7 +696,7 @@ function useEditAppointmentSectionContentContent({
       event.stopImmediatePropagation();
       suppressNextOutsideDismissRef.current = true;
 
-      requestDismissConfirm(() => closeSheet(false));
+      outsideDismissHandlerRef.current();
 
       window.setTimeout(() => {
         suppressNextOutsideDismissRef.current = false;
@@ -672,7 +708,7 @@ function useEditAppointmentSectionContentContent({
     return () => {
       document.removeEventListener("pointerdown", handleOutsidePointerDown, true);
     };
-  }, [closeSheet, hasUnsavedChanges, sheetOpen, t.common_overlay_dismiss_blocked]);
+  }, [sheetOpen]);
 
   return (
     <>

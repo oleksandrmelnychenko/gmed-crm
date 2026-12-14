@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 import { LoaderCircle, PencilLine, Plus, Trash2, UserRound } from "lucide-react";
 
@@ -17,6 +17,7 @@ import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { t as translationsFor, type Lang } from "@/lib/i18n";
 
 import { fetchInvoiceDraftEditor, fetchInvoiceTaxProfiles, updateInvoiceDraft } from "../data/invoice-api";
+import { runAsyncAction } from "../model/async-action";
 import {
   advanceSplitPreview,
   advanceSplitProblem,
@@ -204,18 +205,24 @@ const COPY: Record<"ru" | "de", Copy> = {
   },
 };
 
-export function DraftInvoiceEditorDialog({
-  open,
-  onOpenChange,
-  invoiceId,
-  currency,
-  lang,
-  receivedDefaultGross = null,
-  orderId,
-  canEditRecipient,
-  onEditRecipient,
-  onSaved,
-}: Props) {
+export function DraftInvoiceEditorDialog(props: Props) {
+  if (!props.open) return null;
+  return <DraftInvoiceEditorDialogContent key={props.invoiceId} {...props} />;
+}
+
+function DraftInvoiceEditorDialogContent(props: Props) {
+  const {
+    open,
+    onOpenChange,
+    invoiceId,
+    currency,
+    lang,
+    orderId,
+    canEditRecipient,
+    onEditRecipient,
+    onSaved,
+  } = props;
+  const receivedDefaultGross = props.receivedDefaultGross ?? null;
   const copy = COPY[lang === "de" ? "de" : "ru"];
   const uiTranslations = translationsFor((lang === "de" ? "de" : "ru") as Lang);
   const lineName = (description: string | null | undefined) => agencyServiceNameLabel(undefined, description, uiTranslations);
@@ -229,14 +236,13 @@ export function DraftInvoiceEditorDialog({
   const [taxProfiles, setTaxProfiles] = useState<TaxProfileOption[]>([]);
   const { user } = useAuth();
   const canRecordPayment = hasCapability(user, "invoices.finance");
+  const loadCopyRef = useRef({ lang, loadError: copy.loadError });
+  useEffect(() => {
+    loadCopyRef.current = { lang, loadError: copy.loadError };
+  }, [lang, copy.loadError]);
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
-    setPayload(null);
-    setForm(null);
-    setLoadError(null);
-    setSaveError(null);
     fetchInvoiceDraftEditor(invoiceId)
       .then((value) => {
         if (cancelled) return;
@@ -251,12 +257,15 @@ export function DraftInvoiceEditorDialog({
         }
       })
       .catch((error) => {
-        if (!cancelled) setLoadError(localizeInvoiceError(error, lang, copy.loadError));
+        if (!cancelled) {
+          const { lang: currentLang, loadError: fallback } = loadCopyRef.current;
+          setLoadError(localizeInvoiceError(error, currentLang, fallback));
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [open, invoiceId, lang, copy.loadError]);
+  }, [invoiceId]);
 
   const money = (value: unknown) => formatMoneyAmount(value, currency || "EUR");
   const today = appDateKey();
@@ -282,9 +291,23 @@ export function DraftInvoiceEditorDialog({
   const finalDraft = Boolean(payload && isFinalDraft(payload));
   const finalSummary = payload && form && finalDraft ? draftFinalSummary(payload, form) : null;
   const ownLinesTotal = payload && form ? draftOwnServicesTotal(payload, form) : null;
-  const keptServices = payload && finalDraft ? draftKeptServices(payload) : [];
-  const quoteLineIndexes = new Set(payload?.quote_lines.map((line) => line.line_index) ?? []);
-  const isDayOfLine = (service: (typeof keptServices)[number]) =>
+  const { keptByQuoteLine, unlinkedKeptServices, quoteLineIndexes } = useMemo(() => {
+    const services = payload && finalDraft ? draftKeptServices(payload) : [];
+    const indexes = new Set(payload?.quote_lines.map((line) => line.line_index) ?? []);
+    const byLine = new Map<number, typeof services>();
+    const unlinked: typeof services = [];
+    for (const service of services) {
+      if (service.quote_line_index != null && indexes.has(service.quote_line_index)) {
+        const bucket = byLine.get(service.quote_line_index);
+        if (bucket) bucket.push(service);
+        else byLine.set(service.quote_line_index, [service]);
+      } else {
+        unlinked.push(service);
+      }
+    }
+    return { keptByQuoteLine: byLine, unlinkedKeptServices: unlinked, quoteLineIndexes: indexes };
+  }, [payload, finalDraft]);
+  const isDayOfLine = (service: (typeof unlinkedKeptServices)[number]) =>
     service.quote_line_index != null && quoteLineIndexes.has(service.quote_line_index);
 
   async function save() {
@@ -292,16 +315,20 @@ export function DraftInvoiceEditorDialog({
     busyRef.current = true;
     setBusy(true);
     setSaveError(null);
-    try {
-      await updateInvoiceDraft(invoiceId, draftUpdatePayload(payload, form));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      setSaveError(localizeInvoiceError(error, lang, copy.loadError));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await updateInvoiceDraft(invoiceId, draftUpdatePayload(payload, form));
+        onOpenChange(false);
+        onSaved();
+      },
+      (error) => {
+        setSaveError(localizeInvoiceError(error, lang, copy.loadError));
+      },
+      () => {
+        busyRef.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   const setLine = (index: number, patch: Partial<DraftForm["lines"][number]>) =>
@@ -326,7 +353,7 @@ export function DraftInvoiceEditorDialog({
       current ? { ...current, serviceComments: { ...current.serviceComments, [serviceId]: value } } : current,
     );
 
-  const keptServiceRow = (service: (typeof keptServices)[number]) => {
+  const keptServiceRow = (service: (typeof unlinkedKeptServices)[number]) => {
     const day = isDayOfLine(service);
     return (
       <div
@@ -370,16 +397,17 @@ export function DraftInvoiceEditorDialog({
           ) : (
             <div className="space-y-5">
               <div className="grid items-start gap-4 sm:grid-cols-2">
-                <label className="block space-y-1.5 text-sm">
-                  <span className="block font-medium text-foreground">{copy.dueDate}</span>
+                <div className="block space-y-1.5 text-sm">
+                  <label htmlFor="invoice-draft-due-date" className="block font-medium text-foreground">{copy.dueDate}</label>
                   <ReleaseDueDateField
+                    id="invoice-draft-due-date"
                     className={inputClass}
                     ariaLabel={copy.dueDate}
                     termDays={payload.payment_term_days}
                     value={form.dueDate}
                     onChange={(value) => setForm({ ...form, dueDate: value })}
                   />
-                </label>
+                </div>
                 {canEditRecipient ? (
                   <div className="space-y-1.5 text-sm">
                     <span aria-hidden="true" className="hidden select-none font-medium sm:block">
@@ -520,7 +548,9 @@ export function DraftInvoiceEditorDialog({
                     </Button>
                   </div>
                   <div className="space-y-2.5">
-                    {form.freeFormLines.map((line, index) => (
+                    {form.freeFormLines.map((line, index) => {
+                      const vatChoices = taxProfiles.length > 0 ? freeFormVatChoices(taxProfiles, line, lang) : [];
+                      return (
                       <div
                         key={line.key}
                         className="space-y-2 rounded-lg border border-border p-3"
@@ -594,13 +624,13 @@ export function DraftInvoiceEditorDialog({
                               aria-label={`${copy.taxProfile} ${index + 1}`}
                               value={freeFormVatValue(line)}
                               onChange={(event) => {
-                                const choice = freeFormVatChoices(taxProfiles, line, lang).find(
+                                const choice = vatChoices.find(
                                   (item) => item.value === event.target.value,
                                 );
                                 if (choice) setFreeFormLine(index, choice.patch);
                               }}
                             >
-                              {freeFormVatChoices(taxProfiles, line, lang).map((choice) => (
+                              {vatChoices.map((choice) => (
                                 <option key={choice.value} value={choice.value}>
                                   {choice.label}
                                 </option>
@@ -634,7 +664,8 @@ export function DraftInvoiceEditorDialog({
                           onChange={(event) => setFreeFormLine(index, { comment: event.target.value })}
                         />
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   {freeFormTotal ? (
                     <div
@@ -718,11 +749,11 @@ export function DraftInvoiceEditorDialog({
                             />
                           ) : null}
                         </div>
-                        {keptServices.filter((service) => service.quote_line_index === line.line_index).map(keptServiceRow)}
+                        {(keptByQuoteLine.get(line.line_index) ?? []).map(keptServiceRow)}
                         </Fragment>
                       );
                     })}
-                    {keptServices.filter((service) => !isDayOfLine(service)).map(keptServiceRow)}
+                    {unlinkedKeptServices.map(keptServiceRow)}
                   </div>
                   {linesTotal ? (
                     <div

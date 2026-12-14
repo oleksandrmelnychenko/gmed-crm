@@ -1,5 +1,5 @@
 import { Wallet, UserRound, Phone, MapPin, ShieldCheck } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 
 import { CitizenshipMultiSelect } from "@/components/ui/citizenship-multi-select";
 import { useCabinetStaffMode } from "./lead-request-staff-mode";
@@ -76,6 +76,7 @@ import {
   RequiredMark,
   YesNoSelect,
   errorBody,
+  runWithCleanup,
   useAutosave,
   runDraftSave,
   type RequestQueue,
@@ -91,7 +92,7 @@ import {
 } from "./lead-request-recipient-model";
 import { useServerDraftSync } from "./lead-request-server-sync";
 import { useDateRefusal } from "./lead-request-date-refusal";
-import { SummaryRows } from "./lead-request-send-step";
+import { SummaryRows } from "./lead-request-summary-rows";
 import { answeredPayerRows, payerAnsweredByPayer } from "./lead-request-summary";
 import { LEAD_CABINET_LANGS, asLeadCabinetLang, leadRequestText, payerFieldLabel, type LeadRequestText } from "./lead-request-text";
 
@@ -101,6 +102,23 @@ export function usePayerEdits(): PayerEdits {
   return useRef({ made: 0, handled: 0 });
 }
 
+const DEFAULT_PAYER_CHOICES: readonly PayerChoice[] = ["person", "organisation"];
+
+async function saveLeadPayerWithConfirm(
+  leadId: string,
+  input: Parameters<typeof saveLeadPayer>[1],
+  confirmed: boolean,
+  askReplacement: () => boolean,
+): Promise<{ status: "saved"; request: LeadRequest } | { status: "declined" }> {
+  try {
+    return { status: "saved", request: await saveLeadPayer(leadId, input, confirmed) };
+  } catch (refusal) {
+    if (confirmed || errorBody(refusal)?.code !== PAYER_REPLACEMENT_UNCONFIRMED) throw refusal;
+    if (!askReplacement()) return { status: "declined" };
+    return { status: "saved", request: await saveLeadPayer(leadId, input, true) };
+  }
+}
+
 export function usePayerAutosave({
   request,
   draft,
@@ -108,10 +126,10 @@ export function usePayerAutosave({
   enqueue,
   onChange,
   onSaveState,
-  enabled = true,
-  ownAccountOnly = false,
+  enabled: enabledProp,
+  ownAccountOnly: ownAccountOnlyProp,
   text,
-  replacementConfirmed = false,
+  replacementConfirmed: replacementConfirmedProp,
 }: {
   request: LeadRequest;
   draft: PayerDraft;
@@ -129,10 +147,13 @@ export function usePayerAutosave({
   savedRef: MutableRefObject<PayerDraft>;
   queuedDraftRef: MutableRefObject<PayerDraft>;
 } {
+  const enabled = enabledProp ?? true;
+  const ownAccountOnly = ownAccountOnlyProp ?? false;
+  const replacementConfirmed = replacementConfirmedProp ?? false;
   const typed = knowsPayerType(request);
   const answered = payerAnsweredByPayer(request);
   const answeredRef = useRef(answered);
-  const initialSaved = draftFromPayer(request.payer);
+  const initialSaved = useMemo(() => draftFromPayer(request.payer), [request.payer]);
   const savedRef = useRef<PayerDraft>(initialSaved);
   const queuedDraftRef = useRef<PayerDraft>(initialSaved);
   const rejectedRef = useRef<string | null>(null);
@@ -228,14 +249,9 @@ export function usePayerAutosave({
         }
         onSaveState("saving");
         try {
-          let next: LeadRequest;
-          try {
-            next = await saveLeadPayer(request.lead_id, input, confirmed);
-          } catch (refusal) {
-            if (confirmed || errorBody(refusal)?.code !== PAYER_REPLACEMENT_UNCONFIRMED) throw refusal;
-            if (!askReplacement()) return keptPayer();
-            next = await saveLeadPayer(request.lead_id, input, true);
-          }
+          const outcome = await saveLeadPayerWithConfirm(request.lead_id, input, confirmed, askReplacement);
+          if (outcome.status === "declined") return keptPayer();
+          const next = outcome.request;
           savedRef.current = draftFromPayer(next.payer);
           editsRef.current.handled = edition;
           rejectedRef.current = null;
@@ -276,7 +292,7 @@ export function usePayerAutosave({
   return { fieldError, fieldErrorCode: fieldError ? fieldErrorCode : null, savedRef, queuedDraftRef };
 }
 
-export function PayerSection({
+export const PayerSection = memo(function PayerSection({
   request,
   text,
   lang,
@@ -284,10 +300,10 @@ export function PayerSection({
   enqueue,
   onChange,
   onSaveState,
-  ownAccountOnly = false,
-  choices = ["person", "organisation"],
-  flow = null,
-  recipient = null,
+  ownAccountOnly: ownAccountOnlyProp,
+  choices: choicesProp,
+  flow: flowProp,
+  recipient: recipientProp,
   question,
 }: {
   request: LeadRequest;
@@ -303,6 +319,10 @@ export function PayerSection({
   recipient?: RecipientDraft | null;
   question?: string;
 }) {
+  const ownAccountOnly = ownAccountOnlyProp ?? false;
+  const choices = choicesProp ?? DEFAULT_PAYER_CHOICES;
+  const flow = flowProp ?? null;
+  const recipient = recipientProp ?? null;
   const guardian = request.access_kind === "guardian";
   const typed = knowsPayerType(request);
   const template = guardian && typed ? (request.payer_self_template ?? null) : null;
@@ -321,8 +341,9 @@ export function PayerSection({
     setDraftState(change);
   };
   const { fieldError, fieldErrorCode, savedRef, queuedDraftRef } = usePayerAutosave({ request, draft, editsRef, enqueue, onChange, onSaveState, ownAccountOnly, text });
+  const incomingPayer = useMemo(() => draftFromPayer(request.payer), [request.payer]);
   useServerDraftSync({
-    incoming: draftFromPayer(request.payer),
+    incoming: incomingPayer,
     draft,
     savedRef,
     queuedDraftRef,
@@ -340,7 +361,9 @@ export function PayerSection({
     && ((!draft.guardian_pays && !(draft.representative_id && payerTypeOf(draft) === "person")
       && request.payer?.payer_kind !== "representative") || serverAsksConsent);
   const costConsent = { request, text, lang, enqueue, onChange, onSaveState };
-  const payerBirth = useDateRefusal(lang, draft.date_of_birth, { min: "1900-01-01", max: appDateKey() });
+  const today = appDateKey();
+  const payerBirthLimits = useMemo(() => ({ min: "1900-01-01", max: today }), [today]);
+  const payerBirth = useDateRefusal(lang, draft.date_of_birth, payerBirthLimits);
   const [consentAskedAgain, setConsentAskedAgain] = useState(false);
 
   if (answered && !ownAccountOnly) {
@@ -749,7 +772,7 @@ export function PayerSection({
       ) : null}
     </div>
   );
-}
+});
 
 export function PaymentReasonField({ identification, text }: { identification: IdentificationForm; text: LeadRequestText }) {
   const error = identification.errorFor("payment_background");
@@ -888,7 +911,7 @@ export function PayerContactConsent({
   );
 }
 
-export function CostEstimateConsent({
+export const CostEstimateConsent = memo(function CostEstimateConsent({
   request,
   text,
   lang,
@@ -922,24 +945,26 @@ export function CostEstimateConsent({
     setPending(consent);
     setFailed(false);
     onSaveState("saving");
-    try {
-      onChange(await enqueue(() => saveLeadPayerCostEstimateConsent(leadId, consent, recorded)));
-      setRecordOpen(false);
-      onSaveState("saved");
-    } catch (cause) {
-      setFailed(true);
-      onSaveState("error");
-      if (errorBody(cause)?.code === NO_THIRD_PARTY_PAYER) {
-        try {
-          const fresh = await fetchMyLeadRequest(leadId);
-          if (fresh) onChange(fresh);
-        } catch {
-          void 0;
+    await runWithCleanup(async () => {
+      try {
+        onChange(await enqueue(() => saveLeadPayerCostEstimateConsent(leadId, consent, recorded)));
+        setRecordOpen(false);
+        onSaveState("saved");
+      } catch (cause) {
+        setFailed(true);
+        onSaveState("error");
+        if (errorBody(cause)?.code === NO_THIRD_PARTY_PAYER) {
+          try {
+            const fresh = await fetchMyLeadRequest(leadId);
+            if (fresh) onChange(fresh);
+          } catch {
+            void 0;
+          }
         }
       }
-    } finally {
+    }, () => {
       setPending(null);
-    }
+    });
   }
 
   return (
@@ -980,4 +1005,4 @@ export function CostEstimateConsent({
       ) : null}
     </div>
   );
-}
+});

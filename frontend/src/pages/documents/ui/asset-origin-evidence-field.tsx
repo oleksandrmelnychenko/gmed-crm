@@ -12,6 +12,7 @@ import {
   type AssetOriginEvidence,
   type AssetOriginEvidenceSubject,
 } from "@/pages/documents/model/asset-origin-evidence";
+import { runWithFinally } from "@/pages/documents/model/async-runner";
 
 type Props = {
   value: AssetOriginEvidence[];
@@ -21,7 +22,9 @@ type Props = {
   onChange: (next: AssetOriginEvidence[]) => void;
 };
 
-export function AssetOriginEvidenceField({ value, subject, lang, disabled = false, onChange }: Props) {
+export function AssetOriginEvidenceField(props: Props) {
+  const { value, subject, lang, onChange } = props;
+  const disabled = props.disabled ?? false;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const inputId = useId();
   const [uploading, setUploading] = useState(false);
@@ -43,23 +46,47 @@ export function AssetOriginEvidenceField({ value, subject, lang, disabled = fals
       setError(tx("Размер файла не должен превышать 25 МБ", "Die Datei darf höchstens 25 MB groß sein"));
       return;
     }
-    setUploading(true);
-    let next = value;
-    try {
-      for (const file of files) {
+    const jobs = files
+      .map((file) => {
         const form = assetOriginEvidenceUploadForm(file, subject);
-        if (!form) break;
-        const uploaded = await uploadDocument(form);
-        next = [...next, { documentId: uploaded.id, filename: file.name }];
-        onChange(next);
-      }
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message
-        ? cause.message
-        : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"));
-    } finally {
-      setUploading(false);
-    }
+        return form ? { file, form } : null;
+      })
+      .filter((entry): entry is { file: File; form: FormData } => entry !== null);
+    if (jobs.length === 0) return;
+
+    setUploading(true);
+    await runWithFinally(
+      async () => {
+        const results = await Promise.allSettled(
+          jobs.map(async ({ file, form }) => {
+            const uploaded = await uploadDocument(form);
+            return { documentId: uploaded.id, filename: file.name };
+          }),
+        );
+        const added: AssetOriginEvidence[] = [];
+        let firstError: unknown = null;
+        for (const result of results) {
+          if (result.status === "fulfilled") {
+            added.push(result.value);
+          } else if (firstError === null) {
+            firstError = result.reason;
+          }
+        }
+        if (added.length > 0) {
+          onChange([...value, ...added]);
+        }
+        if (firstError !== null) {
+          setError(
+            firstError instanceof Error && firstError.message
+              ? firstError.message
+              : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"),
+          );
+        }
+      },
+      () => {
+        setUploading(false);
+      },
+    );
   }
 
   return (

@@ -40,6 +40,7 @@ import { valueToInput } from "@/pages/contracts/model/contracts-model";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 import { priceVersionDisplayName } from "@/pages/orders/model/order-service-presentation";
 
+import { runAsyncAction } from "../../model/async-action";
 import {
   removeServicePackage,
   saveServicePackage,
@@ -118,6 +119,11 @@ export function ServicePackageSheet({
   const [packageError, setPackageError] = useState("");
   const [packageRemoveConfirmOpen, setPackageRemoveConfirmOpen] =
     useState(false);
+
+  const agencyServicesById = useMemo(
+    () => new Map(agencyServices.map((service) => [service.id, service] as const)),
+    [agencyServices],
+  );
 
   const packageFormDirty =
     initialPackageForm !== null &&
@@ -272,7 +278,7 @@ export function ServicePackageSheet({
   }
 
   function applyAgencyServiceToPackageItem(index: number, serviceId: string) {
-    const service = agencyServices.find((item) => item.id === serviceId);
+    const service = agencyServicesById.get(serviceId);
     if (!service) {
       updatePackageItem(index, {
         agencyServiceId: "",
@@ -296,9 +302,9 @@ export function ServicePackageSheet({
     pricingMode: PackageItemPricingMode,
   ) {
     const item = packageForm.items[index];
-    const service = agencyServices.find(
-      (candidate) => candidate.id === item?.agencyServiceId,
-    );
+    const service = item?.agencyServiceId
+      ? agencyServicesById.get(item.agencyServiceId)
+      : undefined;
     const effectiveDate = packageForm.validFrom || todayInputDate();
     const versions = packageItemSelectablePriceVersions(
       service,
@@ -323,7 +329,7 @@ export function ServicePackageSheet({
   }
 
   function addAgencyServiceToPackage(serviceId: string) {
-    const service = agencyServices.find((item) => item.id === serviceId);
+    const service = agencyServicesById.get(serviceId);
     if (!service) return;
     const nextItem = createPackageItemFromAgencyService(
       service,
@@ -397,9 +403,7 @@ export function ServicePackageSheet({
           (!item.agencyServiceId ||
             !item.agencyServicePriceVersionId ||
             !packageItemSelectablePriceVersions(
-              agencyServices.find(
-                (service) => service.id === item.agencyServiceId,
-              ),
+              agencyServicesById.get(item.agencyServiceId),
               packageForm.currency,
               packageForm.validFrom || todayInputDate(),
             ).some((version) => version.id === item.agencyServicePriceVersionId)),
@@ -410,50 +414,52 @@ export function ServicePackageSheet({
     }
 
     setPackageBusy(true);
-    try {
-      const payload = {
-        package_key: packageForm.packageKey.trim(),
-        name: packageForm.name.trim(),
-        description: packageForm.description.trim() || null,
-        currency: packageForm.currency.trim() || "EUR",
-        base_price_net: moneyPayload(packageForm.basePriceNet),
-        tax_profile_id: packageForm.taxProfileId || null,
-        is_active: packageForm.isActive,
-        valid_from: packageForm.validFrom || null,
-        valid_to: packageForm.validTo || null,
-        items: packageForm.items.map((item) => ({
-          id: item.formKey.startsWith("package-item-form-")
-            ? null
-            : item.formKey,
-          agency_service_id: item.agencyServiceId || null,
-          agency_service_price_version_id:
-            item.pricingMode === "specific"
-              ? item.agencyServicePriceVersionId || null
-              : null,
-          description: item.description.trim(),
-          service_key: item.serviceKey.trim() || null,
-          included_quantity: decimalPayload(item.includedQuantity, 1),
-          unit_label: item.unitLabel.trim() || t.finance_catalog_unit_default,
-          overage_unit_price_net:
-            item.pricingMode === "manual" && item.overageUnitPriceNet.trim()
-              ? moneyPayload(item.overageUnitPriceNet)
-              : null,
-          tax_profile_id: item.taxProfileId || null,
-          requires_patient_approval: item.requiresPatientApproval,
-        })),
-      };
+    await runAsyncAction(
+      async () => {
+        const payload = {
+          package_key: packageForm.packageKey.trim(),
+          name: packageForm.name.trim(),
+          description: packageForm.description.trim() || null,
+          currency: packageForm.currency.trim() || "EUR",
+          base_price_net: moneyPayload(packageForm.basePriceNet),
+          tax_profile_id: packageForm.taxProfileId || null,
+          is_active: packageForm.isActive,
+          valid_from: packageForm.validFrom || null,
+          valid_to: packageForm.validTo || null,
+          items: packageForm.items.map((item) => ({
+            id: item.formKey.startsWith("package-item-form-")
+              ? null
+              : item.formKey,
+            agency_service_id: item.agencyServiceId || null,
+            agency_service_price_version_id:
+              item.pricingMode === "specific"
+                ? item.agencyServicePriceVersionId || null
+                : null,
+            description: item.description.trim(),
+            service_key: item.serviceKey.trim() || null,
+            included_quantity: decimalPayload(item.includedQuantity, 1),
+            unit_label: item.unitLabel.trim() || t.finance_catalog_unit_default,
+            overage_unit_price_net:
+              item.pricingMode === "manual" && item.overageUnitPriceNet.trim()
+                ? moneyPayload(item.overageUnitPriceNet)
+                : null,
+            tax_profile_id: item.taxProfileId || null,
+            requires_patient_approval: item.requiresPatientApproval,
+          })),
+        };
 
-      await saveServicePackage(packageForm.id || null, payload);
-      await onSaved();
-    } catch (err) {
-      setPackageError(
-        err instanceof Error
-          ? err.message
-          : t.finance_catalog_error_save_package,
-      );
-    } finally {
-      setPackageBusy(false);
-    }
+        await saveServicePackage(packageForm.id || null, payload);
+        await onSaved();
+      },
+      (err) => {
+        setPackageError(
+          err instanceof Error
+            ? err.message
+            : t.finance_catalog_error_save_package,
+        );
+      },
+      () => setPackageBusy(false),
+    );
   }
 
   async function handleRemoveServicePackage() {
@@ -461,16 +467,18 @@ export function ServicePackageSheet({
     setPackageRemoveConfirmOpen(false);
     setPackageBusy(true);
     setPackageError("");
-    try {
-      await removeServicePackage(packageForm.id);
-      await onSaved();
-    } catch (err) {
-      setPackageError(
-        err instanceof Error ? err.message : t.finance_catalog_error_remove,
-      );
-    } finally {
-      setPackageBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await removeServicePackage(packageForm.id);
+        await onSaved();
+      },
+      (err) => {
+        setPackageError(
+          err instanceof Error ? err.message : t.finance_catalog_error_remove,
+        );
+      },
+      () => setPackageBusy(false),
+    );
   }
 
   return (
@@ -948,65 +956,70 @@ export function ServicePackageSheet({
                               </option>
                             </NativeComboboxSelect>
                           </Field>
-                          {item.pricingMode === "specific" ? (
-                            <Field
-                              label={
-                                t.finance_catalog_package_item_specific_price
-                              }
-                            >
-                              <NativeComboboxSelect
-                                value={item.agencyServicePriceVersionId}
-                                onChange={(event) =>
-                                  updatePackageItem(index, {
-                                    agencyServicePriceVersionId:
-                                      event.target.value,
-                                  })
+                          {item.pricingMode === "specific" ? (() => {
+                            const selectedService = item.agencyServiceId
+                              ? agencyServicesById.get(item.agencyServiceId)
+                              : undefined;
+                            const effectiveDate =
+                              packageForm.validFrom || todayInputDate();
+                            const selectableVersions =
+                              packageItemSelectablePriceVersions(
+                                selectedService,
+                                packageForm.currency,
+                                effectiveDate,
+                              );
+                            const recommendedVersionId =
+                              recommendedPackageItemPriceVersion(
+                                selectedService,
+                                effectiveDate,
+                                packageForm.currency,
+                              )?.id ?? null;
+                            return (
+                              <Field
+                                label={
+                                  t.finance_catalog_package_item_specific_price
                                 }
-                                className={selectClass}
-                                disabled={packageBusy || !item.agencyServiceId}
                               >
-                                <option value="">
-                                  {t.finance_catalog_package_item_choose_price}
-                                </option>
-                                {packageItemSelectablePriceVersions(
-                                  agencyServices.find(
-                                    (service) =>
-                                      service.id === item.agencyServiceId,
-                                  ),
-                                  packageForm.currency,
-                                  packageForm.validFrom || todayInputDate(),
-                                ).map((version) => {
-                                  const isRecommended =
-                                    recommendedPackageItemPriceVersion(
-                                      agencyServices.find(
-                                        (service) =>
-                                          service.id === item.agencyServiceId,
-                                      ),
-                                      packageForm.validFrom || todayInputDate(),
-                                      packageForm.currency,
-                                    )?.id === version.id;
-                                  return (
-                                    <option key={version.id} value={version.id}>
-                                      {priceVersionDisplayName(version) ||
-                                        t.finance_catalog_price_name}{" "}
-                                      ·{" "}
-                                      {formatMoney(
-                                        version.unit_price as string | number,
-                                        version.currency,
-                                      )}{" "}
-                                      · {catalogDate(version.valid_from)} —{" "}
-                                      {version.valid_to
-                                        ? catalogDate(version.valid_to)
-                                        : t.finance_catalog_open_ended}
-                                      {isRecommended
-                                        ? ` · ${t.finance_catalog_package_item_recommended}`
-                                        : ""}
-                                    </option>
-                                  );
-                                })}
-                              </NativeComboboxSelect>
-                            </Field>
-                          ) : null}
+                                <NativeComboboxSelect
+                                  value={item.agencyServicePriceVersionId}
+                                  onChange={(event) =>
+                                    updatePackageItem(index, {
+                                      agencyServicePriceVersionId:
+                                        event.target.value,
+                                    })
+                                  }
+                                  className={selectClass}
+                                  disabled={packageBusy || !item.agencyServiceId}
+                                >
+                                  <option value="">
+                                    {t.finance_catalog_package_item_choose_price}
+                                  </option>
+                                  {selectableVersions.map((version) => {
+                                    const isRecommended =
+                                      recommendedVersionId === version.id;
+                                    return (
+                                      <option key={version.id} value={version.id}>
+                                        {priceVersionDisplayName(version) ||
+                                          t.finance_catalog_price_name}{" "}
+                                        ·{" "}
+                                        {formatMoney(
+                                          version.unit_price as string | number,
+                                          version.currency,
+                                        )}{" "}
+                                        · {catalogDate(version.valid_from)} —{" "}
+                                        {version.valid_to
+                                          ? catalogDate(version.valid_to)
+                                          : t.finance_catalog_open_ended}
+                                        {isRecommended
+                                          ? ` · ${t.finance_catalog_package_item_recommended}`
+                                          : ""}
+                                      </option>
+                                    );
+                                  })}
+                                </NativeComboboxSelect>
+                              </Field>
+                            );
+                          })() : null}
                           {item.pricingMode === "manual" ? (
                             <Field label={t.finance_catalog_overage_net_price}>
                               <MoneyInput

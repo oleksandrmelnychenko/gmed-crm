@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { CountrySelect } from "@/components/ui/country-select";
 import { inputClass, selectClass, textareaClass } from "@/components/record-workspace/primitives/design-tokens";
@@ -15,6 +15,7 @@ import {
   type RepresentativeCountryDraft, type RepresentativeCountryField,
 } from "./lead-request-representative-questions-model";
 import { followUpFieldLabel, type LeadRequestText } from "./lead-request-text";
+import { useServerDraftMerge } from "./lead-request-server-sync";
 
 function lockedOtherGuardianNotice(lang: string): string {
   switch (lang) {
@@ -29,6 +30,29 @@ function lockedOtherGuardianNotice(lang: string): string {
   }
 }
 
+const EMPTY_REPRESENTATIVE_QUESTIONS: RepresentativeCountryQuestions[] = [];
+const REPRESENTATIVE_QUESTION_SET = new Set<string>(REPRESENTATIVE_QUESTIONS);
+
+function diffRepresentativeCountry(saved: RepresentativeCountryDraft, incoming: RepresentativeCountryDraft): string[] {
+  return Object.keys(representativeCountryPatch(saved, incoming));
+}
+
+function freshRepresentativeCountryDraft(
+  next: LeadRequest,
+  personId: string,
+  pepOnly: boolean,
+  baseline: RepresentativeCountryDraft,
+  patch: Record<string, unknown>,
+  snapshot: RepresentativeCountryDraft,
+): RepresentativeCountryDraft {
+  const freshFields = pepOnly
+    ? next.representation?.representatives.find((value) => value.id === personId)?.country_questions
+    : next.follow_up?.representatives?.find((value) => value.id === personId)?.fields;
+  return freshFields
+    ? representativeCountryDraft(freshFields)
+    : { ...baseline, ...Object.fromEntries(Object.keys(patch).map((field) => [field, snapshot[field as RepresentativeCountryField]])) };
+}
+
 type Props = {
   request: LeadRequest;
   text: LeadRequestText;
@@ -38,35 +62,97 @@ type Props = {
   onSaveState: (state: SaveState) => void;
 };
 
-export function RepresentativeQuestionsBlock(props: Props) {
-  const people = props.request.follow_up?.representatives ?? [];
+export const RepresentativeQuestionsBlock = memo(function RepresentativeQuestionsBlock({
+  request,
+  text,
+  lang,
+  enqueue,
+  onChange,
+  onSaveState,
+}: Props) {
+  const people = request.follow_up?.representatives ?? EMPTY_REPRESENTATIVE_QUESTIONS;
+  const peopleRef = useRef(people);
+  useLayoutEffect(() => {
+    peopleRef.current = people;
+  }, [people]);
   const states = useRef<Record<string, SaveState>>({});
-  const onState = useCallback((id: string, state: SaveState) => {
-    states.current[id] = state;
-    props.onSaveState(combinedSaveState(people.map((person) => states.current[person.id] ?? "idle")));
-  }, [people, props.onSaveState]);
+  const onState = useCallback(
+    (id: string, state: SaveState) => {
+      states.current[id] = state;
+      onSaveState(combinedSaveState(peopleRef.current.map((person) => states.current[person.id] ?? "idle")));
+    },
+    [onSaveState],
+  );
   return (
     <div className="space-y-3">
       <p className="text-sm leading-relaxed text-muted-foreground">
-        {!props.request.minor ? props.text.representativeQuestionsIntroAdult : props.text.representativeQuestionsIntro}
+        {!request.minor ? text.representativeQuestionsIntroAdult : text.representativeQuestionsIntro}
       </p>
-      {people.map((person) => <RepresentativeQuestionsForm key={person.id} {...props} person={person} onState={onState} />)}
+      {people.map((person) => (
+        <RepresentativeQuestionsForm
+          key={person.id}
+          request={request}
+          text={text}
+          lang={lang}
+          enqueue={enqueue}
+          onChange={onChange}
+          person={person}
+          onState={onState}
+        />
+      ))}
     </div>
   );
-}
+});
 
-export function RepresentativePepQuestions({ person, ...props }: Props & { person: LeadRequestRepresentative }) {
-  const name = [person.first_name, person.last_name].filter(Boolean).join(" ");
-  const asked: RepresentativeCountryQuestions = { id: person.id, name, fields: person.country_questions ?? {}, country_questions: false, missing: [] };
-  const onState = useCallback((_id: string, state: SaveState) => props.onSaveState(state), [props.onSaveState]);
-  return <RepresentativeQuestionsForm {...props} person={asked} onState={onState} pepOnly />;
-}
+export const RepresentativePepQuestions = memo(function RepresentativePepQuestions({
+  person,
+  request,
+  text,
+  lang,
+  enqueue,
+  onChange,
+  onSaveState,
+}: Props & { person: LeadRequestRepresentative }) {
+  const asked = useMemo<RepresentativeCountryQuestions>(
+    () => ({
+      id: person.id,
+      name: [person.first_name, person.last_name].filter(Boolean).join(" "),
+      fields: person.country_questions ?? {},
+      country_questions: false,
+      missing: [],
+    }),
+    [person.country_questions, person.first_name, person.id, person.last_name],
+  );
+  const onState = useCallback((_id: string, state: SaveState) => onSaveState(state), [onSaveState]);
+  return (
+    <RepresentativeQuestionsForm
+      request={request}
+      text={text}
+      lang={lang}
+      enqueue={enqueue}
+      onChange={onChange}
+      person={asked}
+      onState={onState}
+      pepOnly
+    />
+  );
+});
 
-function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onChange, onState, pepOnly = false }: Props & {
+const RepresentativeQuestionsForm = memo(function RepresentativeQuestionsForm({
+  request,
+  person,
+  text,
+  lang,
+  enqueue,
+  onChange,
+  onState,
+  pepOnly: pepOnlyProp,
+}: Omit<Props, "onSaveState"> & {
   person: RepresentativeCountryQuestions;
   onState: (id: string, state: SaveState) => void;
   pepOnly?: boolean;
 }) {
+  const pepOnly = pepOnlyProp ?? false;
   const known = request.representation?.representatives.find((value) => value.id === person.id);
   const lockedOtherGuardian = representativeAnswersLocked(request, person.id);
   const [lockedNotice, setLockedNotice] = useState(false);
@@ -74,26 +160,24 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
   const [draft, setDraft] = useState(() => (pepOnly || lockedOtherGuardian) ? representativeCountryDraft(person.fields) : withKnownBirth(representativeCountryDraft(person.fields), known));
   const savedRef = useRef<RepresentativeCountryDraft | null>(null);
   const queuedRef = useRef<RepresentativeCountryDraft | null>(null);
+  const personFieldsRef = useRef(person.fields);
+  useLayoutEffect(() => {
+    personFieldsRef.current = person.fields;
+  }, [person.fields]);
   const rejectedRef = useRef<Partial<RepresentativeCountryDraft>>({});
   const [rejected, setRejected] = useState<Partial<RepresentativeCountryDraft>>({});
   const failedRef = useRef(false);
-  useEffect(() => {
-    const incoming = representativeCountryDraft(person.fields);
-    const saved = savedRef.current;
-    if (!saved) {
-      savedRef.current = incoming;
-      queuedRef.current = incoming;
-      return;
-    }
-    const changed = Object.keys(representativeCountryPatch(saved, incoming));
-    if (changed.length === 0) return;
-    savedRef.current = incoming;
-    queuedRef.current = mergeSavedDraft(queuedRef.current ?? saved, saved, incoming, saved, changed);
-    setDraft((current) => mergeSavedDraft(current, saved, incoming, saved, changed));
-  }, [person.fields]);
+  const incomingFields = useMemo(() => representativeCountryDraft(person.fields), [person.fields]);
+  useServerDraftMerge({
+    incoming: incomingFields,
+    savedRef,
+    queuedDraftRef: queuedRef,
+    setDraft,
+    diff: diffRepresentativeCountry,
+  });
   const save = useCallback((snapshot: RepresentativeCountryDraft) => {
     if (readOnly) return true;
-    const initialSaved = savedRef.current ?? representativeCountryDraft(person.fields);
+    const initialSaved = savedRef.current ?? representativeCountryDraft(personFieldsRef.current);
     savedRef.current = initialSaved;
     const initialQueued = queuedRef.current ?? initialSaved;
     const fields = queuedDraftFields(representativeCountryPatch(initialSaved, snapshot), representativeCountryPatch(initialQueued, snapshot));
@@ -102,33 +186,24 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
       const refused = Object.fromEntries(Object.entries(rejectedRef.current).filter(([field, value]) => snapshot[field as RepresentativeCountryField] === value)) as Partial<RepresentativeCountryDraft>;
       let saved = false;
       let failed = false;
-      for (;;) {
+      while (true) {
         const currentSaved = savedRef.current ?? initialSaved;
         const patch = scopedDraftPatch(representativeCountryPatch(currentSaved, snapshot), fields);
         for (const field of Object.keys(refused) as RepresentativeCountryField[]) delete patch[field];
         if (Object.keys(patch).length === 0) break;
         onState(person.id, "saving");
+        const baseline = currentSaved;
+        let next: LeadRequest;
         try {
-          const baseline = currentSaved;
-          const next = await saveRepresentativeCountryQuestions(request.lead_id, person.id, patch);
-          const freshFields = pepOnly
-            ? next.representation?.representatives.find((value) => value.id === person.id)?.country_questions
-            : next.follow_up?.representatives?.find((value) => value.id === person.id)?.fields;
-          const fresh = freshFields ? representativeCountryDraft(freshFields) : { ...baseline, ...Object.fromEntries(Object.keys(patch).map((field) => [field, snapshot[field as RepresentativeCountryField]])) };
-          savedRef.current = fresh;
-          queuedRef.current = mergeSavedDraft(queuedRef.current ?? snapshot, snapshot, fresh, baseline, Object.keys(patch), fields);
-          setDraft((current) => mergeSavedDraft(current, snapshot, fresh, baseline, Object.keys(patch), fields));
-          onChange(next);
-          saved = true;
-          break;
+          next = await saveRepresentativeCountryQuestions(request.lead_id, person.id, patch);
         } catch (cause) {
           const body = errorBody(cause);
           if (body?.code === "representative_not_yours") {
-            const baseline = savedRef.current ?? initialSaved;
-            queuedRef.current = baseline;
+            const lockedBaseline = savedRef.current ?? initialSaved;
+            queuedRef.current = lockedBaseline;
             rejectedRef.current = {};
             setRejected({});
-            setDraft(baseline);
+            setDraft(lockedBaseline);
             setLockedNotice(true);
             failedRef.current = false;
             onState(person.id, "idle");
@@ -137,7 +212,15 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
           const field = typeof body?.field === "string" ? body.field : "";
           if (!(field in patch)) { failed = true; break; }
           refused[field as RepresentativeCountryField] = snapshot[field as RepresentativeCountryField];
+          continue;
         }
+        const fresh = freshRepresentativeCountryDraft(next, person.id, pepOnly, baseline, patch, snapshot);
+        savedRef.current = fresh;
+        queuedRef.current = mergeSavedDraft(queuedRef.current ?? snapshot, snapshot, fresh, baseline, Object.keys(patch), fields);
+        setDraft((current) => mergeSavedDraft(current, snapshot, fresh, baseline, Object.keys(patch), fields));
+        onChange(next);
+        saved = true;
+        break;
       }
       rejectedRef.current = refused;
       setRejected(refused);
@@ -147,7 +230,7 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
       else if (saved || previousFailure) onState(person.id, "saved");
       return !failedRef.current;
     });
-  }, [enqueue, onChange, onState, person.id, person.fields, pepOnly, readOnly, request.lead_id]);
+  }, [enqueue, onChange, onState, person.id, pepOnly, readOnly, request.lead_id]);
   useAutosave(draft, save);
   const update = (field: RepresentativeCountryField, value: string) => {
     if (readOnly) return;
@@ -156,15 +239,15 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
   const id = (field: RepresentativeCountryField) => `representative-${person.id}-${field}`;
   const error = (field: RepresentativeCountryField) => rejected[field] !== undefined && rejected[field] === draft[field] ? text.invalidField : undefined;
   const aboutOther: Partial<Record<string, string>> = known?.mine === true ? {} : text.identificationFieldsOther(person.name);
-  const label = (field: RepresentativeCountryField) => aboutOther[field] ?? ((REPRESENTATIVE_QUESTIONS as readonly string[]).includes(field)
+  const label = (field: RepresentativeCountryField) => aboutOther[field] ?? (REPRESENTATIVE_QUESTION_SET.has(field)
     ? text.payerLegalFields[field as (typeof REPRESENTATIVE_QUESTIONS)[number]]
     : followUpFieldLabel(text, field));
-  const field = (key: RepresentativeCountryField, control: ReactNode, wide = false) => (
-    <LabeledField id={id(key)} key={key} label={label(key)} required={!readOnly} error={error(key)} question={(REPRESENTATIVE_QUESTIONS as readonly string[]).includes(key)} className={wide ? "sm:col-span-2 lg:col-span-3" : undefined}>{control}</LabeledField>
+  const renderField = (key: RepresentativeCountryField, control: ReactNode, wide?: boolean) => (
+    <LabeledField id={id(key)} key={key} label={label(key)} required={!readOnly} error={error(key)} question={REPRESENTATIVE_QUESTION_SET.has(key)} className={wide ? "sm:col-span-2 lg:col-span-3" : undefined}>{control}</LabeledField>
   );
-  const input = (key: RepresentativeCountryField, maxLength = 2000) => field(key, <Input id={id(key)} className={inputClass} value={draft[key]} maxLength={maxLength} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} aria-describedby={error(key) ? `${id(key)}-error` : undefined} onChange={(event) => update(key, event.target.value)} />);
-  const textarea = (key: RepresentativeCountryField) => field(key, <textarea id={id(key)} className={cn(textareaClass, "text-base md:text-sm")} rows={2} value={draft[key]} maxLength={2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)} />, true);
-  const choice = (key: "stay_reason" | "sanctions_link_kind", labels: Record<string, string>, options: readonly string[]) => field(key, (
+  const renderInput = (key: RepresentativeCountryField, maxLength?: number) => renderField(key, <Input id={id(key)} className={inputClass} value={draft[key]} maxLength={maxLength ?? 2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} aria-describedby={error(key) ? `${id(key)}-error` : undefined} onChange={(event) => update(key, event.target.value)} />);
+  const renderTextarea = (key: RepresentativeCountryField) => renderField(key, <textarea id={id(key)} aria-label={label(key)} className={cn(textareaClass, "text-base md:text-sm")} rows={2} value={draft[key]} maxLength={2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)} />, true);
+  const choice = (key: "stay_reason" | "sanctions_link_kind", labels: Record<string, string>, options: readonly string[]) => renderField(key, (
     <NativeComboboxSelect id={id(key)} className={selectClass} value={draft[key]} disabled={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)}>
       <option value="">{text.choose}</option>{options.map((option) => <option key={option} value={option}>{labels[option]}</option>)}
     </NativeComboboxSelect>
@@ -189,26 +272,26 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
       ) : null}
       <div className="grid min-w-0 gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
         {pepOnly ? null : <>
-          {input("birth_place", 200)}
-          {field("birth_country", <CountrySelect value={draft.birth_country || null} lang={lang} className={selectClass} disabled={readOnly} aria-label={`${person.name}: ${label("birth_country")}`} onChange={(value) => update("birth_country", value ?? "")} />)}
-          {input("residence_since", 60)}
+          {renderInput("birth_place", 200)}
+          {renderField("birth_country", <CountrySelect value={draft.birth_country || null} lang={lang} className={selectClass} disabled={readOnly} aria-label={`${person.name}: ${label("birth_country")}`} onChange={(value) => update("birth_country", value ?? "")} />)}
+          {renderInput("residence_since", 60)}
           {choice("stay_reason", text.stayReasonOptions, STAY_REASONS)}
-          {draft.stay_reason === "other" ? textarea("stay_reason_details") : null}
+          {draft.stay_reason === "other" ? renderTextarea("stay_reason_details") : null}
         </>}
-        {REPRESENTATIVE_QUESTIONS.map((key) => field(key, yesNo(key), true))}
+        {REPRESENTATIVE_QUESTIONS.map((key) => renderField(key, yesNo(key), true))}
         {pep ? <>
-          {input("pep_office")}
-          {field("pep_country", <CountrySelect value={draft.pep_country || null} lang={lang} className={selectClass} disabled={readOnly} aria-label={label("pep_country")} onChange={(value) => update("pep_country", value ?? "")} />)}
-          {input("pep_period")}
-          {draft.pep_related === "yes" ? input("pep_relationship") : null}
-          {textarea("pep_wealth_origin")}
+          {renderInput("pep_office")}
+          {renderField("pep_country", <CountrySelect value={draft.pep_country || null} lang={lang} className={selectClass} disabled={readOnly} aria-label={label("pep_country")} onChange={(value) => update("pep_country", value ?? "")} />)}
+          {renderInput("pep_period")}
+          {draft.pep_related === "yes" ? renderInput("pep_relationship") : null}
+          {renderTextarea("pep_wealth_origin")}
         </> : null}
         {draft.sanctions_links === "yes" ? <>
-          {input("sanctions_link_name")}
+          {renderInput("sanctions_link_name")}
           {choice("sanctions_link_kind", text.sanctionsLinkKindOptions, SANCTIONS_LINK_KINDS)}
-          {textarea("sanctions_link_since_extent")}
+          {renderTextarea("sanctions_link_since_extent")}
         </> : null}
       </div>
     </fieldset>
   );
-}
+});

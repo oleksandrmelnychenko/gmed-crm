@@ -1,5 +1,8 @@
 import {
+  createContext,
   useCallback,
+  useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -70,6 +73,156 @@ import type {
   ServicePackage,
 } from "../../model/types";
 
+const EMPTY_EXPANDED_IDS: ReadonlySet<string> = new Set();
+
+type AgencyServiceTableUiContextValue = {
+  expandedIds: ReadonlySet<string>;
+  draggingServiceId: string | null;
+  catalogReorderEnabled: boolean;
+  onPointerDown: (event: PointerEvent<HTMLButtonElement>, serviceId: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, serviceId: string) => void;
+  onMoveBy: (serviceId: string, delta: -1 | 1) => void;
+  onToggleExpanded: (serviceId: string) => void;
+};
+
+const AgencyServiceTableUiContext =
+  createContext<AgencyServiceTableUiContextValue>({
+    expandedIds: EMPTY_EXPANDED_IDS,
+    draggingServiceId: null,
+    catalogReorderEnabled: false,
+    onPointerDown: () => undefined,
+    onKeyDown: () => undefined,
+    onMoveBy: () => undefined,
+    onToggleExpanded: () => undefined,
+  });
+
+function agencyServiceTitleAccessor(
+  row: AgencyServiceTableRow,
+  t: ReturnType<typeof useLang>["t"],
+): string {
+  if (row.kind === "price") {
+    const version = row.version;
+    const label = priceVersionNameLabel(version?.name, version?.currency);
+    return label || dateLabel(version?.valid_from);
+  }
+  return agencyServiceNameLabel(
+    row.service.service_key,
+    row.service.service_name,
+    t,
+  );
+}
+
+function AgencyServiceOrderActionsCell({
+  rowId,
+  reorderLabel,
+}: {
+  rowId: string;
+  reorderLabel: string;
+}) {
+  const {
+    draggingServiceId,
+    catalogReorderEnabled,
+    onPointerDown,
+    onKeyDown,
+    onMoveBy,
+  } = useContext(AgencyServiceTableUiContext);
+  return (
+    <div className="inline-flex items-center gap-1">
+      <button
+        type="button"
+        data-agency-service-order={rowId}
+        aria-label={reorderLabel}
+        title={reorderLabel}
+        aria-disabled={!catalogReorderEnabled}
+        className={cn(
+          "flex size-9 touch-none items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:size-11 md:size-6 lg:pointer-fine:size-6",
+          catalogReorderEnabled
+            ? "cursor-grab hover:text-foreground active:cursor-grabbing"
+            : "cursor-not-allowed opacity-35",
+          draggingServiceId === rowId && "cursor-grabbing text-foreground",
+        )}
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => onPointerDown(event, rowId)}
+        onKeyDown={(event) => onKeyDown(event, rowId)}
+      >
+        <GripVertical className="size-3.5" />
+      </button>
+      <Button
+        type="button"
+        variant="outline"
+        size="icon-sm"
+        className="size-9 pointer-coarse:size-11 md:hidden"
+        disabled={!catalogReorderEnabled}
+        aria-label={`${reorderLabel} ↑`}
+        title={`${reorderLabel} ↑`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onMoveBy(rowId, -1);
+        }}
+      >
+        <ChevronUp className="size-4" />
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="icon-sm"
+        className="size-9 pointer-coarse:size-11 md:hidden"
+        disabled={!catalogReorderEnabled}
+        aria-label={`${reorderLabel} ↓`}
+        title={`${reorderLabel} ↓`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onMoveBy(rowId, 1);
+        }}
+      >
+        <ChevronDown className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
+function AgencyServicePricesToggleCell({
+  rowId,
+  priceCount,
+  countTemplate,
+}: {
+  rowId: string;
+  priceCount: number;
+  countTemplate: string;
+}) {
+  const { expandedIds, onToggleExpanded } = useContext(
+    AgencyServiceTableUiContext,
+  );
+  const expanded = expandedIds.has(rowId);
+  return (
+    <button
+      type="button"
+      className="flex min-h-8 w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+      aria-expanded={expanded}
+      disabled={priceCount === 0}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggleExpanded(rowId);
+      }}
+    >
+      <Badge
+        variant="outline"
+        className="h-5 shrink-0 rounded-full border-orange-200 bg-orange-50 px-2 py-0 text-[10px] font-semibold text-orange-700 tabular-nums"
+      >
+        {countTemplate.replace("{count}", String(priceCount))}
+      </Badge>
+      {priceCount > 0 ? (
+        <ChevronDown
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            expanded && "rotate-180",
+          )}
+        />
+      ) : null}
+    </button>
+  );
+}
+
 export type AgencyServicesTableSectionProps = {
   loading: boolean;
   agencyServices: AgencyServiceItem[];
@@ -103,6 +256,7 @@ export function AgencyServicesTableSection({
   const { t } = useLang();
 
   const [catalogSearch, setCatalogSearch] = useState("");
+  const deferredCatalogSearch = useDeferredValue(catalogSearch);
   const [catalogViewState, setCatalogViewState] = useState({
     sorted: false,
     filtered: false,
@@ -142,7 +296,7 @@ export function AgencyServicesTableSection({
   );
 
   const filteredAgencyServices = useMemo(() => {
-    const query = catalogSearch.trim().toLowerCase();
+    const query = deferredCatalogSearch.trim().toLowerCase();
     if (!query) return agencyServices;
     return agencyServices.filter((item) =>
       [
@@ -159,11 +313,11 @@ export function AgencyServicesTableSection({
         .toLowerCase()
         .includes(query),
     );
-  }, [agencyServicePackageUsages, agencyServices, catalogSearch, t]);
+  }, [agencyServicePackageUsages, agencyServices, deferredCatalogSearch, t]);
 
   const agencyServicesPagination = useDataTablePagination(
     filteredAgencyServices,
-    catalogSearch,
+    deferredCatalogSearch,
   );
 
   const catalogReorderEnabled =
@@ -343,6 +497,43 @@ export function AgencyServicesTableSection({
     [expandedAgencyServices],
   );
 
+  const handleOrderPointerDown = useCallback(
+    (event: PointerEvent<HTMLButtonElement>, serviceId: string) =>
+      catalogOrderHandlersRef.current.pointerDown(event, serviceId),
+    [],
+  );
+  const handleOrderKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, serviceId: string) =>
+      catalogOrderHandlersRef.current.keyDown(event, serviceId),
+    [],
+  );
+  const handleOrderMoveBy = useCallback(
+    (serviceId: string, delta: -1 | 1) =>
+      catalogOrderHandlersRef.current.moveBy(serviceId, delta),
+    [],
+  );
+
+  const tableUiContextValue = useMemo<AgencyServiceTableUiContextValue>(
+    () => ({
+      expandedIds: expandedAgencyServices,
+      draggingServiceId,
+      catalogReorderEnabled,
+      onPointerDown: handleOrderPointerDown,
+      onKeyDown: handleOrderKeyDown,
+      onMoveBy: handleOrderMoveBy,
+      onToggleExpanded: toggleAgencyServiceExpanded,
+    }),
+    [
+      catalogReorderEnabled,
+      draggingServiceId,
+      expandedAgencyServices,
+      handleOrderKeyDown,
+      handleOrderMoveBy,
+      handleOrderPointerDown,
+      toggleAgencyServiceExpanded,
+    ],
+  );
+
   const agencyServiceColumns = useMemo<ColumnDef<AgencyServiceTableRow>[]>(
     () => [
       ...(canManageTaxProfiles
@@ -360,68 +551,10 @@ export function AgencyServicesTableSection({
               width: 40,
               render: (row: AgencyServiceTableRow) =>
                 row.kind === "service" ? (
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      data-agency-service-order={row.rowId}
-                      aria-label={t.finance_catalog_reorder}
-                      title={t.finance_catalog_reorder}
-                      aria-disabled={!catalogReorderEnabled}
-                      className={cn(
-                        "flex size-9 touch-none items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:size-11 md:size-6 lg:pointer-fine:size-6",
-                        catalogReorderEnabled
-                          ? "cursor-grab hover:text-foreground active:cursor-grabbing"
-                          : "cursor-not-allowed opacity-35",
-                        draggingServiceId === row.rowId &&
-                          "cursor-grabbing text-foreground",
-                      )}
-                      onClick={(event) => event.stopPropagation()}
-                      onPointerDown={(event) =>
-                        catalogOrderHandlersRef.current.pointerDown(
-                          event,
-                          row.rowId,
-                        )
-                      }
-                      onKeyDown={(event) =>
-                        catalogOrderHandlersRef.current.keyDown(
-                          event,
-                          row.rowId,
-                        )
-                      }
-                    >
-                      <GripVertical className="size-3.5" />
-                    </button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      className="size-9 pointer-coarse:size-11 md:hidden"
-                      disabled={!catalogReorderEnabled}
-                      aria-label={`${t.finance_catalog_reorder} ↑`}
-                      title={`${t.finance_catalog_reorder} ↑`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        catalogOrderHandlersRef.current.moveBy(row.rowId, -1);
-                      }}
-                    >
-                      <ChevronUp className="size-4" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      className="size-9 pointer-coarse:size-11 md:hidden"
-                      disabled={!catalogReorderEnabled}
-                      aria-label={`${t.finance_catalog_reorder} ↓`}
-                      title={`${t.finance_catalog_reorder} ↓`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        catalogOrderHandlersRef.current.moveBy(row.rowId, 1);
-                      }}
-                    >
-                      <ChevronDown className="size-4" />
-                    </Button>
-                  </div>
+                  <AgencyServiceOrderActionsCell
+                    rowId={row.rowId}
+                    reorderLabel={t.finance_catalog_reorder}
+                  />
                 ) : null,
             } satisfies ColumnDef<AgencyServiceTableRow>,
           ]
@@ -429,15 +562,7 @@ export function AgencyServicesTableSection({
       {
         id: "service",
         label: t.finance_catalog_service,
-        accessor: (row) =>
-          row.kind === "price"
-            ? priceVersionNameLabel(row.version?.name, row.version?.currency) ||
-              dateLabel(row.version?.valid_from)
-            : agencyServiceNameLabel(
-                row.service.service_key,
-                row.service.service_name,
-                t,
-              ),
+        accessor: (row) => agencyServiceTitleAccessor(row, t),
         filterType: "text",
         sortable: true,
         searchable: true,
@@ -515,37 +640,12 @@ export function AgencyServicesTableSection({
         width: 130,
         render: (row) => {
           if (row.kind !== "service") return null;
-          const item = row.service;
-          const priceCount = item.price_versions?.length ?? 0;
           return (
-            <button
-              type="button"
-              className="flex min-h-8 w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-              aria-expanded={expandedAgencyServices.has(row.rowId)}
-              disabled={priceCount === 0}
-              onClick={(event) => {
-                event.stopPropagation();
-                toggleAgencyServiceExpanded(row.rowId);
-              }}
-            >
-              <Badge
-                variant="outline"
-                className="h-5 shrink-0 rounded-full border-orange-200 bg-orange-50 px-2 py-0 text-[10px] font-semibold text-orange-700 tabular-nums"
-              >
-                {t.finance_catalog_price_versions_count.replace(
-                  "{count}",
-                  String(priceCount),
-                )}
-              </Badge>
-              {priceCount > 0 ? (
-                <ChevronDown
-                  className={cn(
-                    "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                    expandedAgencyServices.has(row.rowId) && "rotate-180",
-                  )}
-                />
-              ) : null}
-            </button>
+            <AgencyServicePricesToggleCell
+              rowId={row.rowId}
+              priceCount={row.service.price_versions?.length ?? 0}
+              countTemplate={t.finance_catalog_price_versions_count}
+            />
           );
         },
       },
@@ -764,18 +864,15 @@ export function AgencyServicesTableSection({
     [
       agencyServicePackageUsages,
       canManageTaxProfiles,
-      catalogReorderEnabled,
-      draggingServiceId,
-      expandedAgencyServices,
       onOpenServicePackagePriceVersion,
       servicePackagesById,
       t,
-      toggleAgencyServiceExpanded,
     ],
   );
 
   return (
-    <DataTableSurface
+    <AgencyServiceTableUiContext value={tableUiContextValue}>
+      <DataTableSurface
       loading={loading}
       rows={agencyServiceTableRows}
       columns={agencyServiceColumns}
@@ -916,6 +1013,7 @@ export function AgencyServicesTableSection({
             )
           : undefined
       }
-    />
+      />
+    </AgencyServiceTableUiContext>
   );
 }

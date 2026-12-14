@@ -19,6 +19,7 @@ import { localizeTaskTitle } from "@/lib/task-labels";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { appointmentSlateInputClassName } from "@/pages/appointments/appearance/surface-appearance";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { isClosedAppointmentStatus } from "@/pages/appointments/model/completion-rules";
 import {
   CLOSED_WITHOUT_COMPLETION_BADGE_CLASS,
@@ -102,10 +103,12 @@ function createChecklistFieldAction<K extends keyof ChecklistSectionState>(
   };
 }
 
+const getChecklistItemId = (item: ChecklistItem) => item.id;
+
 export function AppointmentChecklistSection({
   detail,
   items,
-  readOnly = false,
+  readOnly: readOnlyProp,
   onRefresh,
   onError,
 }: {
@@ -115,6 +118,7 @@ export function AppointmentChecklistSection({
   onRefresh: () => void;
   onError: (message: string) => void;
 }) {
+  const readOnly = readOnlyProp ?? false;
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { appointmentText, checklistPhaseLabel } = useAppointmentLabels();
   const { closedWithoutCompletionLabel } = useClosureLabels();
@@ -154,47 +158,55 @@ export function AppointmentChecklistSection({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitBusy(true);
-    try {
-      await apiFetch<{ id: string }>(`/appointments/${detail.id}/checklist`, {
-        method: "POST",
-        body: JSON.stringify({
-          phase: form.phase,
-          item_text: form.itemText.trim(),
-        }),
-      });
-      setForm(blankChecklistForm());
-      setSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_add_checklist_item"),
-        ),
-      );
-    } finally {
-      setSubmitBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ id: string }>(`/appointments/${detail.id}/checklist`, {
+          method: "POST",
+          body: JSON.stringify({
+            phase: form.phase,
+            item_text: form.itemText.trim(),
+          }),
+        });
+        setForm(blankChecklistForm());
+        setSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_add_checklist_item"),
+          ),
+        );
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   async function handleComplete(itemId: string) {
     setCompletingId(itemId);
-    try {
-      await apiFetch<{ ok: boolean }>(
-        `/appointments/${detail.id}/checklist/${itemId}/complete`,
-        { method: "POST" },
-      );
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_complete_item"),
-        ),
-      );
-    } finally {
-      setCompletingId("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${detail.id}/checklist/${itemId}/complete`,
+          { method: "POST" },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_complete_item"),
+          ),
+        );
+      },
+      () => {
+        setCompletingId("");
+      },
+    );
   }
 
   function discardChecklistForm() {
@@ -292,7 +304,15 @@ export function AppointmentChecklistSection({
           ),
       },
     ],
-    [lang, t, tr],
+    [
+      appointmentText,
+      checklistPhaseLabel,
+      closedWithoutCompletionLabel,
+      formatDateTimeLabel,
+      lang,
+      t,
+      tr,
+    ],
   );
 
   return (
@@ -300,7 +320,7 @@ export function AppointmentChecklistSection({
       <DataTableSurface
         rows={items}
         columns={workflowChecklistColumns}
-        rowId={(item) => item.id}
+        rowId={getChecklistItemId}
         dictionary={tr}
         emptyState={
           <WorkflowEmptyState

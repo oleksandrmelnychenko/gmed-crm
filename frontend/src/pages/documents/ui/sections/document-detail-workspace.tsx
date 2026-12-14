@@ -557,7 +557,7 @@ export function DocumentDetailWorkspace({
                         data-workspace-tab
                         aria-current={selected ? "page" : undefined}
                         onClick={() => onOpenDocument(version.id)}
-                        className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 px-3 py-2 text-left sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+                        className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 px-3 py-2 text-left [content-visibility:auto] [contain-intrinsic-size:auto_60px] sm:grid-cols-[auto_minmax(0,1fr)_auto]"
                       >
                         <Badge variant="outline" className="row-span-2 tabular-nums">
                           {l("common_version_prefix")}{version.version_number}
@@ -628,7 +628,10 @@ export function DocumentDetailWorkspace({
                   <div className="px-1 pt-1">
                     <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
                       <div className="flex min-w-0 items-center gap-2">
-                        <Label className="text-sm font-medium text-foreground">
+                        <Label
+                          htmlFor="document-extracted-text"
+                          className="text-sm font-medium text-foreground"
+                        >
                           {t.documents_extracted_text}
                         </Label>
                       </div>
@@ -672,6 +675,8 @@ export function DocumentDetailWorkspace({
                       </div>
                     </div>
                     <textarea
+                      id="document-extracted-text"
+                      aria-label={t.documents_extracted_text}
                       readOnly
                       value={textExtraction.extracted_text}
                       className={cn(documentTextareaClassName, "min-h-[320px] leading-relaxed")}

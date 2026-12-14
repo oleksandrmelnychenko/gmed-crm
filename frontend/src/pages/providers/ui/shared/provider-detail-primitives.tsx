@@ -42,15 +42,31 @@ export function ProviderWebsiteValue({
   );
 }
 
-export function ReadOnlyLine({
-  label,
-  value,
-  wrap = false,
-}: {
+function withUniqueKeys<T>(
+  items: T[],
+  getBaseKey: (item: T) => string,
+): Array<{ key: string; item: T }> {
+  const counts = new Map<string, number>();
+  return items.map((item) => {
+    const base = getBaseKey(item);
+    const nextCount = (counts.get(base) ?? 0) + 1;
+    counts.set(base, nextCount);
+    return {
+      key: nextCount === 1 ? base : `${base}#${nextCount}`,
+      item,
+    };
+  });
+}
+
+const linkedPatientRowId = (patient: LinkedPatient) => patient.id;
+
+export function ReadOnlyLine(props: {
   label: ReactNode;
   value: ReactNode;
   wrap?: boolean;
 }) {
+  const { label, value } = props;
+  const wrap = props.wrap ?? false;
   return (
     <div className="flex min-w-0 items-center gap-3 py-2">
       <span className="shrink-0 text-sm text-muted-foreground">{label}</span>
@@ -93,11 +109,13 @@ export function WeeklyAvailabilityBadgeList({
     return <span className="text-sm text-muted-foreground">{t.common_not_set}</span>;
   }
 
+  const keyedRows = withUniqueKeys(rows, (row) => `${row.day ?? "custom"}:${row.label}`);
+
   return (
     <div className={cn("flex flex-wrap gap-x-2 gap-y-2.5", className)}>
-      {rows.map((row, index) => (
+      {keyedRows.map(({ key, item: row }) => (
         <span
-          key={`${row.day ?? "custom"}-${index}`}
+          key={key}
           className={cn(
             "whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-medium",
             weeklyAvailabilityBadgeClass(row.closed),
@@ -128,12 +146,7 @@ export function ReadOnlyAvailabilityLine({
   );
 }
 
-export function ReadOnlyContacts({
-  contacts,
-  fallbackPhone,
-  fallbackEmail,
-  columns = 1,
-}: {
+export function ReadOnlyContacts(props: {
   contacts: {
     contact_kind: string;
     contact_type: string;
@@ -146,6 +159,8 @@ export function ReadOnlyContacts({
   fallbackEmail?: string | null;
   columns?: 1 | 2;
 }) {
+  const { contacts, fallbackPhone, fallbackEmail } = props;
+  const columns = props.columns ?? 1;
   const { t } = useLang();
   const items = [
     ...(contacts ?? []),
@@ -161,6 +176,12 @@ export function ReadOnlyContacts({
     return <p className="text-sm text-muted-foreground">{t.common_not_set}</p>;
   }
 
+  const keyedContacts = withUniqueKeys(
+    items,
+    (contact) =>
+      `${contact.contact_kind}:${contact.contact_type}:${contact.value}:${contact.label ?? ""}:${contact.department ?? ""}`,
+  );
+
   return (
     <div
       className={cn(
@@ -168,9 +189,9 @@ export function ReadOnlyContacts({
         columns === 2 ? "grid gap-x-8 lg:grid-cols-2" : "space-y-1",
       )}
     >
-      {items.map((contact, index) => (
+      {keyedContacts.map(({ key, item: contact }) => (
         <ReadOnlyLine
-          key={`${contact.contact_kind}-${contact.value}-${index}`}
+          key={key}
           label={[
             contact.contact_kind === "email" ? t.field_email : t.field_phone,
             contactTypeDisplay(contact.contact_type, t),
@@ -251,13 +272,7 @@ export function PatientProfileLink({
   );
 }
 
-export function PaginatedLinkedPatientsGrid({
-  patients,
-  className,
-  pageSize = LINKED_PATIENTS_PAGE_SIZE,
-  toolbarTitle,
-  emptyState,
-}: {
+export function PaginatedLinkedPatientsGrid(props: {
   patients: LinkedPatient[];
   className?: string;
   cardClassName?: string;
@@ -265,8 +280,9 @@ export function PaginatedLinkedPatientsGrid({
   toolbarTitle?: string;
   emptyState?: ReactNode;
 }) {
+  const { patients, className, toolbarTitle, emptyState } = props;
+  const pageSize = props.pageSize ?? LINKED_PATIENTS_PAGE_SIZE;
   const { t, lang } = useLang();
-  const l = (key: string) => t.uiText[key] ?? key;
   const [pageIndex, setPageIndex] = useState(0);
   const totalPages = Math.max(1, Math.ceil(patients.length / pageSize));
   const safePageIndex = Math.min(pageIndex, totalPages - 1);
@@ -291,7 +307,7 @@ export function PaginatedLinkedPatientsGrid({
       },
       {
         id: "address",
-        label: l("patients_address"),
+        label: t.uiText["patients_address"] ?? "patients_address",
         accessor: (patient) => linkedPatientAddress(patient, lang) ?? "",
         searchable: true,
         width: 260,
@@ -332,7 +348,7 @@ export function PaginatedLinkedPatientsGrid({
       },
       {
         id: "last_interaction",
-        label: l("providers_last_interaction"),
+        label: t.uiText["providers_last_interaction"] ?? "providers_last_interaction",
         accessor: (patient) => patient.last_interaction_at,
         sortable: true,
         width: 170,
@@ -343,7 +359,7 @@ export function PaginatedLinkedPatientsGrid({
         ),
       },
     ],
-    [l, lang, t],
+    [lang, t],
   );
 
   return (
@@ -351,7 +367,7 @@ export function PaginatedLinkedPatientsGrid({
       <DataTableSurface
         rows={pagePatients}
         columns={columns}
-        rowId={(patient) => patient.id}
+        rowId={linkedPatientRowId}
         dictionary={t as unknown as Record<string, string>}
         emptyState={emptyState}
         toolbarStart={

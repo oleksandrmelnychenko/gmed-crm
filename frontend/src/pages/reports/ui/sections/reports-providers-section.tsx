@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { Coins, Handshake, Stethoscope } from "lucide-react";
 
 import { AdminTableCard } from "@/components/admin-page-patterns";
@@ -36,7 +36,11 @@ import {
   ReportTaxonomyBadge,
 } from "./reports-primitives";
 
-export function ReportsProvidersSection({
+const medicalProviderRowId = (row: MedicalProviderReportRow) => row.provider_id;
+const providerCostRowId = (row: ProviderCostRow) => `${row.provider_id}-${row.service_label}`;
+const nonMedicalProviderRowId = (row: NonMedicalProviderReportRow) => row.provider_id;
+
+export const ReportsProvidersSection = memo(function ReportsProvidersSection({
   medicalProviders,
   providerCosts,
   nonMedicalProviders,
@@ -44,7 +48,7 @@ export function ReportsProvidersSection({
   showProviderCosts,
   showNonMedicalProviders,
   selectedClinic,
-  detail,
+  activeProviderCostId,
   exportingSection,
   lang,
   locale,
@@ -61,7 +65,7 @@ export function ReportsProvidersSection({
   showProviderCosts: boolean;
   showNonMedicalProviders: boolean;
   selectedClinic: ClinicReportRow | null;
-  detail: ReportDetailState;
+  activeProviderCostId: string | null;
   exportingSection: string;
   lang: Lang;
   locale: string;
@@ -72,6 +76,10 @@ export function ReportsProvidersSection({
   onExport: (section: ReportExportSection) => void;
 }) {
   const { serviceKindLabel } = useAppointmentLabels();
+  const handleSelectProviderCostRow = useCallback(
+    (row: ProviderCostRow) => onSelectDetail({ kind: "provider_cost", row }),
+    [onSelectDetail],
+  );
 
   const medicalProviderColumns = useMemo<ColumnDef<MedicalProviderReportRow>[]>(
     () => [
@@ -386,7 +394,7 @@ export function ReportsProvidersSection({
             <DataTable
               rows={medicalProviders}
               columns={medicalProviderColumns}
-              rowId={(row) => row.provider_id}
+              rowId={medicalProviderRowId}
               mobilePrimaryColumnId="provider"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.medicalProviders}
               rowActions={(row) => (
@@ -430,15 +438,11 @@ export function ReportsProvidersSection({
             <DataTable
               rows={providerCosts}
               columns={providerCostColumns}
-              rowId={(row) => `${row.provider_id}-${row.service_label}`}
+              rowId={providerCostRowId}
               mobilePrimaryColumnId="service"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.providerCosts}
-              activeRowId={
-                detail?.kind === "provider_cost"
-                  ? `${detail.row.provider_id}-${detail.row.service_label}`
-                  : null
-              }
-              onRowClick={(row) => onSelectDetail({ kind: "provider_cost", row })}
+              activeRowId={activeProviderCostId}
+              onRowClick={handleSelectProviderCostRow}
               rowActions={(row) => (
                 <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
                   <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">
@@ -473,7 +477,7 @@ export function ReportsProvidersSection({
             <DataTable
               rows={nonMedicalProviders}
               columns={nonMedicalProviderColumns}
-              rowId={(row) => row.provider_id}
+              rowId={nonMedicalProviderRowId}
               mobilePrimaryColumnId="provider"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.nonMedicalProviders}
               rowActions={(row) => (
@@ -491,4 +495,4 @@ export function ReportsProvidersSection({
       ) : null}
     </>
   );
-}
+});

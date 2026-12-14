@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   ArrowRight,
   ClipboardCheck,
@@ -28,7 +29,7 @@ import {
   leadDetailCardClass,
 } from "./lead-detail-primitives";
 
-export function LeadProcessTabSection({
+export const LeadProcessTabSection = memo(function LeadProcessTabSection({
   detail,
   leadWorkflow,
   detailIsConverted,
@@ -262,7 +263,7 @@ export function LeadProcessTabSection({
             {detail.readiness.checks.map((check) => (
               <div
                 key={check.key}
-                className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-1.5"
+                className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_48px]"
               >
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium text-foreground">
@@ -336,7 +337,7 @@ export function LeadProcessTabSection({
                   event.transition_kind,
                   event.note ?? "",
                 ].join("|")}
-                className="rounded-2xl border border-border bg-muted px-4 py-2.5"
+                className="rounded-2xl border border-border bg-muted px-4 py-2.5 [content-visibility:auto] [contain-intrinsic-size:auto_76px]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -363,4 +364,4 @@ export function LeadProcessTabSection({
       </section>
     </>
   );
-}
+});

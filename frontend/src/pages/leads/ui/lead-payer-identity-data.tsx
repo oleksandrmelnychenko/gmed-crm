@@ -26,7 +26,7 @@ export function LeadPayerIdentityDocumentData({
   state,
   tx,
   lang,
-  disabled = false,
+  disabled: disabledProp,
   onSaved,
 }: {
   leadId: string;
@@ -36,6 +36,7 @@ export function LeadPayerIdentityDocumentData({
   disabled?: boolean;
   onSaved: () => void;
 }) {
+  const disabled = disabledProp ?? false;
   const questionnaire = state.questionnaire;
   if (state.mode !== "link" || !questionnaire?.submitted_at) return null;
   if (questionnaire.register_extract_on_file) return null;

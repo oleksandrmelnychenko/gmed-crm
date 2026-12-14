@@ -5,7 +5,7 @@ import { MessageCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function InterpreterComment({
-  as: Tag = "p",
+  as: asProp,
   children,
   className,
   testId,
@@ -15,6 +15,7 @@ export function InterpreterComment({
   className?: string;
   testId?: string;
 }) {
+  const Tag = asProp ?? "p";
   return (
     <Tag
       data-testid={testId}

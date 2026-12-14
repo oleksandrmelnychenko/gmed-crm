@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { MapPinned, MapPinHouse } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useImperativeHandle, useState, type Ref } from "react";
 import { Copy } from "lucide-react";
 
 import { inputClass, selectClass } from "@/components/ui-shell";
@@ -30,11 +30,90 @@ export type ChildAddressPreset = {
   country: string;
 };
 
+export type RepresentativeDetailsDraftHandle = {
+  contactId: string;
+  draft: RepresentativeDetails;
+  loaded: RepresentativeDetails;
+};
+
+type RepresentativeDetailsFormState = {
+  loaded: RepresentativeDetails;
+  draft: RepresentativeDetails;
+  meanwhile: "updated" | "conflict" | null;
+  syncedStoredKey: string;
+  syncedPrefillKey: string;
+  previousPrefill: RepresentativeDetails | null;
+};
+
+function createInitialRepresentativeDetailsFormState(
+  stored: RepresentativeDetails,
+  storedKey: string,
+  prefill: { key: string; values: RepresentativeDetails } | null | undefined,
+): RepresentativeDetailsFormState {
+  if (!prefill) {
+    return {
+      loaded: stored,
+      draft: stored,
+      meanwhile: null,
+      syncedStoredKey: storedKey,
+      syncedPrefillKey: "",
+      previousPrefill: null,
+    };
+  }
+  const { details } = fillEmptyRepresentativeDetails(stored, prefill.values, null);
+  return {
+    loaded: stored,
+    draft: details,
+    meanwhile: null,
+    syncedStoredKey: storedKey,
+    syncedPrefillKey: prefill.key,
+    previousPrefill: prefill.values,
+  };
+}
+
+function syncRepresentativeDetailsFormState(
+  current: RepresentativeDetailsFormState,
+  stored: RepresentativeDetails,
+  storedKey: string,
+  prefill: { key: string; values: RepresentativeDetails } | null | undefined,
+  prefillKey: string,
+): RepresentativeDetailsFormState {
+  let nextLoaded = current.loaded;
+  let nextDraft = current.draft;
+  let nextMeanwhile = current.meanwhile;
+  let nextPreviousPrefill = current.previousPrefill;
+
+  if (current.syncedStoredKey !== storedKey) {
+    const merged = mergeRepresentativeDetails(nextDraft, nextLoaded, stored);
+    nextLoaded = merged.loaded;
+    nextDraft = merged.draft;
+    if (merged.changedMeanwhile && representativeDetailsChanged(merged.draft, merged.loaded)) {
+      nextMeanwhile = merged.conflict || nextMeanwhile === "conflict" ? "conflict" : "updated";
+    }
+  }
+
+  if (current.syncedPrefillKey !== prefillKey && prefill) {
+    const { details } = fillEmptyRepresentativeDetails(nextDraft, prefill.values, nextPreviousPrefill);
+    nextPreviousPrefill = prefill.values;
+    nextDraft = details;
+  }
+
+  return {
+    loaded: nextLoaded,
+    draft: nextDraft,
+    meanwhile: nextMeanwhile,
+    syncedStoredKey: storedKey,
+    syncedPrefillKey: prefillKey,
+    previousPrefill: nextPreviousPrefill,
+  };
+}
+
 export function LeadRepresentativeDetailsForm({
   person,
   tx,
   lang,
   disabled,
+  draftRef,
   onDraftChange,
   prefill,
   childAddress,
@@ -43,58 +122,48 @@ export function LeadRepresentativeDetailsForm({
   tx: Tx;
   lang: string;
   disabled: boolean;
+  draftRef?: Ref<RepresentativeDetailsDraftHandle | null>;
   onDraftChange?: (draft: RepresentativeDetails, loaded: RepresentativeDetails) => void;
   prefill?: { key: string; values: RepresentativeDetails } | null;
   childAddress?: ChildAddressPreset | null;
 }) {
   const stored = representativeDetailsOf(person);
   const storedKey = JSON.stringify(stored);
-  const [loaded, setLoaded] = useState<RepresentativeDetails>(stored);
-  const loadedRef = useRef<RepresentativeDetails>(stored);
-  const [draft, setDraftState] = useState<RepresentativeDetails>(stored);
-  const draftRef = useRef(draft);
-  const [meanwhile, setMeanwhile] = useState<"updated" | "conflict" | null>(null);
-  const setDraft = (next: RepresentativeDetails) => {
-    draftRef.current = next;
-    setDraftState(next);
-  };
-  useEffect(() => {
-    const fresh = JSON.parse(storedKey) as RepresentativeDetails;
-    const merged = mergeRepresentativeDetails(draftRef.current, loadedRef.current, fresh);
-    loadedRef.current = merged.loaded;
-    setLoaded(merged.loaded);
-    setDraft(merged.draft);
-    if (merged.changedMeanwhile && representativeDetailsChanged(merged.draft, merged.loaded)) {
-      setMeanwhile((current) => (merged.conflict || current === "conflict" ? "conflict" : "updated"));
-    }
-  }, [storedKey]);
-
-  const prefillRef = useRef(prefill);
-  useEffect(() => {
-    prefillRef.current = prefill;
-  }, [prefill]);
-  const previousPrefillRef = useRef<RepresentativeDetails | null>(null);
   const prefillKey = prefill?.key ?? "";
-  useEffect(() => {
-    const current = prefillRef.current;
-    if (!current) return;
-    const { details } = fillEmptyRepresentativeDetails(draftRef.current, current.values, previousPrefillRef.current);
-    previousPrefillRef.current = current.values;
-    setDraft(details);
-  }, [prefillKey]);
+  const [formState, setFormState] = useState<RepresentativeDetailsFormState>(() =>
+    createInitialRepresentativeDetailsFormState(stored, storedKey, prefill),
+  );
+  if (
+    formState.syncedStoredKey !== storedKey ||
+    formState.syncedPrefillKey !== prefillKey
+  ) {
+    setFormState(
+      syncRepresentativeDetailsFormState(
+        formState,
+        stored,
+        storedKey,
+        prefill,
+        prefillKey,
+      ),
+    );
+  }
+  const { loaded, draft, meanwhile } = formState;
 
-  const onDraftChangeRef = useRef(onDraftChange);
-  useEffect(() => {
-    onDraftChangeRef.current = onDraftChange;
-  }, [onDraftChange]);
-  useEffect(() => {
-    onDraftChangeRef.current?.(draft, loadedRef.current);
-  }, [draft]);
+  useImperativeHandle(
+    draftRef,
+    () => ({ contactId: person.id, draft, loaded }),
+    [person.id, draft, loaded],
+  );
+
+  const setDraft = (next: RepresentativeDetails) => {
+    setFormState((current) => ({ ...current, draft: next }));
+    onDraftChange?.(next, loaded);
+  };
 
   const changed = representativeDetailsChanged(draft, loaded);
   const errors = representativeDetailsErrors(draft, loaded);
   const set = <K extends keyof RepresentativeDetails>(key: K, value: RepresentativeDetails[K]) => {
-    setDraft({ ...draftRef.current, [key]: value });
+    setDraft({ ...draft, [key]: value });
   };
   const hasChildAddress = Boolean(
     childAddress
@@ -113,12 +182,12 @@ export function LeadRepresentativeDetailsForm({
             disabled={disabled}
             data-testid="copy-child-address-button"
             onClick={() => setDraft({
-              ...draftRef.current,
-              address_supplement: childAddress.address_supplement?.trim() || draftRef.current.address_supplement || "",
-              street: childAddress.street.trim() || draftRef.current.street,
-              zip: childAddress.zip.trim() || draftRef.current.zip,
-              city: childAddress.city.trim() || draftRef.current.city,
-              country: childAddress.country.trim() || draftRef.current.country,
+              ...draft,
+              address_supplement: childAddress.address_supplement?.trim() || draft.address_supplement || "",
+              street: childAddress.street.trim() || draft.street,
+              zip: childAddress.zip.trim() || draft.zip,
+              city: childAddress.city.trim() || draft.city,
+              country: childAddress.country.trim() || draft.country,
             })}
           >
             <Copy aria-hidden="true" className="size-3" />

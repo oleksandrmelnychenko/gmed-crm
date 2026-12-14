@@ -3,6 +3,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -43,6 +44,7 @@ import {
   visibleInterpreterResponse,
 } from "@/pages/appointments/model/completion-rules";
 import { useScheduleWarnings } from "@/pages/appointments/model/schedule-warnings";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import { interpreterResponseBadgeClassName } from "@/pages/appointments/appearance/status-appearance";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
@@ -172,6 +174,16 @@ export function AppointmentInterpreterSection({
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { formatScheduleConflictError } = useScheduleWarnings();
   const { appointmentText } = useAppointmentLabels();
+  const localizedErrorRef = useRef({
+    appointmentActionErrorMessage,
+    appointmentText,
+  });
+  useEffect(() => {
+    localizedErrorRef.current = {
+      appointmentActionErrorMessage,
+      appointmentText,
+    };
+  }, [appointmentActionErrorMessage, appointmentText]);
   const { user } = useAuth();
   const actorUserId = currentUserId ?? user?.id;
   const hasAssignedInterpreter = Boolean(detail.interpreter_id);
@@ -230,9 +242,9 @@ export function AppointmentInterpreterSection({
         if (cancelled) return;
         dispatchInterpreterState({
           type: "suggestions-error",
-          message: appointmentActionErrorMessage(
+          message: localizedErrorRef.current.appointmentActionErrorMessage(
             error,
-            appointmentText(
+            localizedErrorRef.current.appointmentText(
               "appointments_failed_to_load_interpreter_suggestions",
             ),
           ),
@@ -262,9 +274,11 @@ export function AppointmentInterpreterSection({
         if (cancelled) return;
         dispatchInterpreterState({
           type: "history-error",
-          message: appointmentActionErrorMessage(
+          message: localizedErrorRef.current.appointmentActionErrorMessage(
             error,
-            appointmentText("appointments_error_load_interpreter_history"),
+            localizedErrorRef.current.appointmentText(
+              "appointments_error_load_interpreter_history",
+            ),
           ),
         });
       });
@@ -283,25 +297,29 @@ export function AppointmentInterpreterSection({
       type: "patch",
       value: { preferenceSavingId: interpreterId },
     });
-    try {
-      await setInterpreterPreference(detail.patient_id, {
-        interpreter_id: interpreterId,
-        preference,
-      });
-      dispatchInterpreterState({ type: "interpreter-context-bump" });
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_error_save_interpreter_preference"),
-        ),
-      );
-    } finally {
-      dispatchInterpreterState({
-        type: "patch",
-        value: { preferenceSavingId: null },
-      });
-    }
+    await runWithErrorHandling(
+      async () => {
+        await setInterpreterPreference(detail.patient_id, {
+          interpreter_id: interpreterId,
+          preference,
+        });
+        dispatchInterpreterState({ type: "interpreter-context-bump" });
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_error_save_interpreter_preference"),
+          ),
+        );
+      },
+      () => {
+        dispatchInterpreterState({
+          type: "patch",
+          value: { preferenceSavingId: null },
+        });
+      },
+    );
   }
 
   async function handleAssignInterpreter(event: FormEvent<HTMLFormElement>) {
@@ -311,61 +329,72 @@ export function AppointmentInterpreterSection({
       type: "patch",
       value: { busyAction: "assign", assignError: null },
     });
-    try {
-      await apiFetch<{ ok: boolean }>(
-        `/appointments/${detail.id}/assign-interpreter`,
-        {
-          method: "POST",
-          body: JSON.stringify({ interpreter_id: assignInterpreterId || null }),
-        },
-      );
-      dispatchInterpreterState({
-        type: "patch",
-        value: { assignmentSheetOpen: false },
-      });
-      onRefresh();
-    } catch (error) {
-      dispatchInterpreterState({
-        type: "patch",
-        value: {
-          assignError: formatScheduleConflictError(
-            error,
-            appointmentText("appointments_failed_to_assign_interpreter"),
-          ),
-        },
-      });
-    } finally {
-      dispatchInterpreterState({ type: "patch", value: { busyAction: "" } });
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${detail.id}/assign-interpreter`,
+          {
+            method: "POST",
+            body: JSON.stringify({ interpreter_id: assignInterpreterId || null }),
+          },
+        );
+        dispatchInterpreterState({
+          type: "patch",
+          value: { assignmentSheetOpen: false },
+        });
+        onRefresh();
+      },
+      (error) => {
+        dispatchInterpreterState({
+          type: "patch",
+          value: {
+            assignError: formatScheduleConflictError(
+              error,
+              appointmentText("appointments_failed_to_assign_interpreter"),
+            ),
+          },
+        });
+      },
+      () => {
+        dispatchInterpreterState({ type: "patch", value: { busyAction: "" } });
+      },
+    );
   }
 
-  async function handleInterpreterResponse(response: InterpreterResponse, comment: string) {
+  async function handleInterpreterResponse(
+    response: InterpreterResponse,
+    comment: string,
+  ) {
     dispatchInterpreterState({
       type: "patch",
       value: { busyAction: `response:${response}` },
     });
-    try {
-      await apiFetch<{ ok: boolean }>(
-        `/appointments/${detail.id}/interpreter-response`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            response,
-            ...(response === "accepted" || !comment ? {} : { comment }),
-          }),
-        },
-      );
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_submit_response"),
-        ),
-      );
-    } finally {
-      dispatchInterpreterState({ type: "patch", value: { busyAction: "" } });
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${detail.id}/interpreter-response`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              response,
+              ...(response === "accepted" || !comment ? {} : { comment }),
+            }),
+          },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_submit_response"),
+          ),
+        );
+      },
+      () => {
+        dispatchInterpreterState({ type: "patch", value: { busyAction: "" } });
+      },
+    );
   }
 
   return (
@@ -418,6 +447,10 @@ export function AppointmentInterpreterSection({
     </>
   );
 }
+
+const EMPTY_INTERPRETER_ROWS: AppointmentDetail[] = [];
+const getInterpreterRowId = (row: AppointmentDetail) =>
+  row.interpreter_id ?? "interpreter";
 
 function InterpreterAssignmentManagement({
   assignInterpreterId,
@@ -531,7 +564,11 @@ function InterpreterAssignmentManagement({
         ) : null,
       },
     ],
-    [t, lang],
+    [appointmentText, lang, responseLabel, t],
+  );
+  const interpreterRows = useMemo(
+    () => (detail.interpreter_id ? [detail] : EMPTY_INTERPRETER_ROWS),
+    [detail],
   );
 
   return (
@@ -556,9 +593,9 @@ function InterpreterAssignmentManagement({
         )}
       </div>
       <DataTableSurface
-        rows={detail.interpreter_id ? [detail] : []}
+        rows={interpreterRows}
         columns={interpreterAssignmentColumns}
-        rowId={(row) => row.interpreter_id ?? "interpreter"}
+        rowId={getInterpreterRowId}
         dictionary={t as unknown as Record<string, string>}
         emptyState={
           <WorkflowEmptyState
@@ -652,7 +689,7 @@ function InterpreterResponseControls({
   closed,
   interpreterResponse,
   savedComment,
-  onBehalf = false,
+  onBehalf: onBehalfProp,
   interpreterName,
   onResponse,
 }: {
@@ -664,11 +701,18 @@ function InterpreterResponseControls({
   interpreterName?: string | null;
   onResponse: (response: InterpreterResponse, comment: string) => void | Promise<void>;
 }) {
+  const onBehalf = onBehalfProp ?? false;
   const { appointmentText, responseLabel } = useAppointmentLabels();
   const { lang } = useLang();
   const de = lang === "de";
-  const [comment, setComment] = useState(savedComment ?? "");
-  useEffect(() => setComment(savedComment ?? ""), [savedComment]);
+  const [commentDraft, setCommentDraft] = useState<{
+    base: string | null;
+    value: string;
+  }>({ base: savedComment, value: savedComment ?? "" });
+  const comment =
+    commentDraft.base === savedComment
+      ? commentDraft.value
+      : (savedComment ?? "");
   const commentMissing = !comment.trim();
   const commentChanged = comment.trim() !== (savedComment ?? "").trim();
   const actions: Record<Exclude<InterpreterResponse, "pending">, { label: string; icon: LucideIcon }> = {
@@ -780,7 +824,9 @@ function InterpreterResponseControls({
               rows={3}
               className={textareaClassName}
               disabled={Boolean(busyAction)}
-              onChange={(event) => setComment(event.target.value)}
+              onChange={(event) =>
+                setCommentDraft({ base: savedComment, value: event.target.value })
+              }
               placeholder={
                 onBehalf
                   ? de

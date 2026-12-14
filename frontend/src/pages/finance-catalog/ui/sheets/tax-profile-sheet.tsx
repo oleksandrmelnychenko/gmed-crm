@@ -28,6 +28,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { hasFormChanges } from "@/lib/form-changes";
 import { useLang } from "@/lib/i18n";
 
+import { runAsyncAction } from "../../model/async-action";
 import {
   removeTaxProfile,
   saveTaxProfile,
@@ -94,35 +95,37 @@ export function TaxProfileSheet({
     }
 
     setBusy(true);
-    try {
-      await saveTaxProfile(profile?.id ?? null, {
-        profile_key: form.profileKey.trim(),
-        name: form.name.trim(),
-        description: form.description.trim() || null,
-        exemption_reason: form.exemptionReason.trim() || null,
-        exemption_reason_code:
-          form.exemptionReasonCode.trim().toUpperCase() || null,
-        vat_rate: vatRate,
-        vat_category: form.vatCategory,
-        is_default: form.isDefault,
-        is_active: form.isActive,
-        valid_from: form.validFrom || null,
-        valid_to: form.validTo || null,
-      });
-      await onSaved();
-    } catch (err) {
-      setError(
-        taxProfileErrorCode(err) === "vat_rate_out_of_range"
-          ? t.finance_catalog_error_vat_rate
-          : err instanceof Error
-            ? err.message
-            : isEdit
-              ? t.finance_catalog_error_update_tax_profile
-              : t.finance_catalog_error_create_tax_profile,
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await saveTaxProfile(profile?.id ?? null, {
+          profile_key: form.profileKey.trim(),
+          name: form.name.trim(),
+          description: form.description.trim() || null,
+          exemption_reason: form.exemptionReason.trim() || null,
+          exemption_reason_code:
+            form.exemptionReasonCode.trim().toUpperCase() || null,
+          vat_rate: vatRate,
+          vat_category: form.vatCategory,
+          is_default: form.isDefault,
+          is_active: form.isActive,
+          valid_from: form.validFrom || null,
+          valid_to: form.validTo || null,
+        });
+        await onSaved();
+      },
+      (err) => {
+        setError(
+          taxProfileErrorCode(err) === "vat_rate_out_of_range"
+            ? t.finance_catalog_error_vat_rate
+            : err instanceof Error
+              ? err.message
+              : isEdit
+                ? t.finance_catalog_error_update_tax_profile
+                : t.finance_catalog_error_create_tax_profile,
+        );
+      },
+      () => setBusy(false),
+    );
   }
 
   async function handleRemove() {
@@ -130,16 +133,18 @@ export function TaxProfileSheet({
     setRemoveConfirmOpen(false);
     setBusy(true);
     setError("");
-    try {
-      await removeTaxProfile(profile.id);
-      await onSaved();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t.finance_catalog_error_remove,
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await removeTaxProfile(profile.id);
+        await onSaved();
+      },
+      (err) => {
+        setError(
+          err instanceof Error ? err.message : t.finance_catalog_error_remove,
+        );
+      },
+      () => setBusy(false),
+    );
   }
 
   const ids = isEdit

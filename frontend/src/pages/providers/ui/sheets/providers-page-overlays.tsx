@@ -425,21 +425,19 @@ export function ProvidersPageOverlays({
         </Suspense>
       ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={Boolean(relationshipDeleteTarget)}
-        title={lang === "ru" ? "Удалить связь врачей?" : "Arztbeziehung löschen?"}
-        message={
-          relationshipDeleteTarget
-            ? formatUiText(l("providers_relationship_delete_confirm"), {
-                name: relationshipDeleteTarget.doctorName,
-              })
-            : ""
-        }
-        cancelLabel={t.common_cancel}
-        confirmLabel={t.common_delete}
-        onCancel={onCancelDeleteRelationship}
-        onConfirm={onConfirmDeleteRelationship}
-      />
+      {relationshipDeleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={lang === "ru" ? "Удалить связь врачей?" : "Arztbeziehung löschen?"}
+          message={formatUiText(l("providers_relationship_delete_confirm"), {
+            name: relationshipDeleteTarget.doctorName,
+          })}
+          cancelLabel={t.common_cancel}
+          confirmLabel={t.common_delete}
+          onCancel={onCancelDeleteRelationship}
+          onConfirm={onConfirmDeleteRelationship}
+        />
+      ) : null}
     </>
   );
 }

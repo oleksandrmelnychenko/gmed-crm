@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { CheckCircle2, LoaderCircle } from "lucide-react";
 
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -8,6 +8,7 @@ import { apiFetch } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { futureCompletionTargets } from "@/pages/appointments/model/completion-rules";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import { statusActionKey } from "@/pages/appointments/model/form-factories";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
@@ -27,19 +28,32 @@ import {
 import { STATUS_OPTIONS } from "@/pages/appointments/model/constants";
 import { canTransitionAppointmentStatus, selectClassName } from "./shared";
 
-export function AppointmentStatusToggleControl({
-  detail,
-  openChecklistCount,
-  onRefresh,
-  onError,
-  className,
-}: {
+type AppointmentStatusToggleControlProps = {
   detail: AppointmentDetail;
   openChecklistCount: number;
   onRefresh?: () => void;
   onError: (message: string) => void;
   className?: string;
-}) {
+};
+
+export function AppointmentStatusToggleControl(
+  props: AppointmentStatusToggleControlProps,
+) {
+  return (
+    <AppointmentStatusToggleControlInner
+      key={`${props.detail.id}:${props.detail.recurrence_frequency ?? ""}`}
+      {...props}
+    />
+  );
+}
+
+function AppointmentStatusToggleControlInner({
+  detail,
+  openChecklistCount,
+  onRefresh,
+  onError,
+  className,
+}: AppointmentStatusToggleControlProps) {
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { appointmentText, statusLabel } = useAppointmentLabels();
   const { recurringOccurrenceLabel } = useRecurrenceLabels();
@@ -52,13 +66,11 @@ export function AppointmentStatusToggleControl({
     targetCount: number;
   } | null>(null);
   const [optimisticStatus, setOptimisticStatus] = useState<{
-    appointmentId: string;
+    detail: AppointmentDetail;
     status: AppointmentStatus;
   } | null>(null);
   const visibleStatus =
-    optimisticStatus?.appointmentId === detail.id
-      ? optimisticStatus.status
-      : detail.status;
+    optimisticStatus?.detail === detail ? optimisticStatus.status : detail.status;
   const selectedRecurringStatusTargets = useMemo(
     () =>
       detail.recurrence_frequency
@@ -89,57 +101,57 @@ export function AppointmentStatusToggleControl({
     [selectedRecurringStatusTargets],
   );
 
-  useEffect(() => {
-    setStatusRecurrenceScope("single");
-    setBusyAction("");
-    setOptimisticStatus(null);
-  }, [detail.id, detail.recurrence_frequency]);
-
-  useEffect(() => {
-    setOptimisticStatus(null);
-  }, [detail]);
-
   async function handleStatusChange(
     status: AppointmentStatus,
-    recurrenceScope: AppointmentRecurringActionScope = "single",
+    recurrenceScopeArg?: AppointmentRecurringActionScope,
   ) {
+    const recurrenceScope = recurrenceScopeArg ?? "single";
     if (status === visibleStatus && recurrenceScope === "single") return;
 
     const nextBusyAction = statusActionKey(detail.id, status, recurrenceScope);
-    setOptimisticStatus({ appointmentId: detail.id, status });
+    setOptimisticStatus({ detail, status });
     setBusyAction(nextBusyAction);
-    try {
-      await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/status`, {
-        method: "POST",
-        body: JSON.stringify({
-          status,
-          recurrence_scope: recurrenceScope,
-        }),
-      });
-      if (!onRefresh) {
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/status`, {
+          method: "POST",
+          body: JSON.stringify({
+            status,
+            recurrence_scope: recurrenceScope,
+          }),
+        });
+        if (!onRefresh) {
+          setOptimisticStatus(null);
+        } else {
+          onRefresh();
+        }
+      },
+      (error) => {
         setOptimisticStatus(null);
-      } else {
-        onRefresh();
-      }
-    } catch (error) {
-      setOptimisticStatus(null);
-      const reversal =
-        status === "cancelled"
-          ? billingReversalRequestFromError(error, detail.id, recurrenceScope, () => onRefresh?.())
-          : null;
-      if (reversal) {
-        requestAppointmentBillingReversal(reversal);
-        return;
-      }
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_change_status"),
-        ),
-      );
-    } finally {
-      setBusyAction("");
-    }
+        const reversal =
+          status === "cancelled"
+            ? billingReversalRequestFromError(
+                error,
+                detail.id,
+                recurrenceScope,
+                () => onRefresh?.(),
+              )
+            : null;
+        if (reversal) {
+          requestAppointmentBillingReversal(reversal);
+          return;
+        }
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_change_status"),
+          ),
+        );
+      },
+      () => {
+        setBusyAction("");
+      },
+    );
   }
 
   const recurring = Boolean(detail.recurrence_frequency);

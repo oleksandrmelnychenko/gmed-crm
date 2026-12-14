@@ -23,6 +23,7 @@ import { ApiRequestError } from "@/lib/api";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { useInAppNavigationBlocker } from "@/lib/use-unsaved-guard";
 import { useDatevText } from "./text";
+import { runAsyncAction } from "../model/async-action";
 import { DATEV_MODULES, fetchDatevSetup, saveDatevSetup, type DatevProfile, type DatevSetup } from "./setup-api";
 import { DATEV_EXPORT_DOCS, DATEV_MODULE_NAMES, DATEV_PORTAL, datevSetupBrief, profileNumbersValid } from "./setup-model";
 import { useDatevSetupText } from "./setup-text";
@@ -66,13 +67,17 @@ export function DatevConnectionDetails() {
   async function save() {
     if (!draft || !setup || saving || !profileNumbersValid(draft)) return;
     setSaving(true); setSaved(false); setError(null);
-    try {
-      const value = await saveDatevSetup(draft, setup.revision);
-      setSetup(value); setDraft(value.profile); setSaved(true);
-      window.dispatchEvent(new Event("gmed-datev-profile-saved"));
-    } catch (cause) {
-      setError(cause instanceof ApiRequestError && cause.status === 409 ? "conflict" : "saveError");
-    } finally { setSaving(false); }
+    await runAsyncAction(
+      async () => {
+        const value = await saveDatevSetup(draft, setup.revision);
+        setSetup(value); setDraft(value.profile); setSaved(true);
+        window.dispatchEvent(new Event("gmed-datev-profile-saved"));
+      },
+      (cause) => {
+        setError(cause instanceof ApiRequestError && cause.status === 409 ? "conflict" : "saveError");
+      },
+      () => setSaving(false),
+    );
   }
   function downloadBrief() {
     if (!setup) return;

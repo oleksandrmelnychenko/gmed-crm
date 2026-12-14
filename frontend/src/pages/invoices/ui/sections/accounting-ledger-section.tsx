@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef } from "react";
 import { BookOpen, ChartColumn, Download, FileText, RefreshCw } from "lucide-react";
 
 import {
@@ -37,6 +38,8 @@ import type {
 import { downloadAccountingLedgerExport } from "../shared/invoice-downloads";
 import { EmptyState } from "../shared/invoices-primitives";
 
+const PERIOD_YM_RE = /^(\d{4})-(\d{2})$/;
+
 export type AccountingLedgerSectionProps = {
   accountingLedger: AccountingLedgerPayload | null;
   accountingBusy: boolean;
@@ -75,11 +78,11 @@ export function AccountingLedgerSection({
   onOpenAccountingOriginal,
 }: AccountingLedgerSectionProps) {
   const { t, lang } = useLang();
-  const accountingColumnGroups = buildAccountingColumnGroups(t);
-  const accountingDirectionLabel = (direction: string) =>
-    getAccountingDirectionLabel(direction, t);
-  const accountingCategoryLabel = (category: string) =>
-    getAccountingCategoryLabel(category, t);
+  const accountingColumnGroups = useMemo(() => buildAccountingColumnGroups(t), [t]);
+  const actionCallbacksRef = useRef({ onOpenInvoice, onOpenAccountingOriginal });
+  useEffect(() => {
+    actionCallbacksRef.current = { onOpenInvoice, onOpenAccountingOriginal };
+  }, [onOpenInvoice, onOpenAccountingOriginal]);
 
   const accountingEntries = Array.isArray(accountingLedger?.entries)
     ? accountingLedger.entries
@@ -89,288 +92,296 @@ export function AccountingLedgerSection({
     : [];
   const accountingEntriesPagination = useDataTablePagination(accountingEntries, accountingYear);
   const accountingMonthlyPagination = useDataTablePagination(accountingMonthly, accountingYear);
+  const ledgerCurrency = accountingLedger?.currency ?? accountingCurrency;
 
-  const accountingTableColumns: ColumnDef<AccountingEntry>[] = [
-    {
-      id: "entry_date",
-      label: text.ledgerDate,
-      accessor: (row) => row.entry_date,
-      filterType: "date",
-      group: "audit",
-      sortable: true,
-      required: true,
-      pinned: "left",
-      width: 130,
-      render: (row) => formatDate(row.entry_date, locale, t.common_not_set),
-    },
-    {
-      id: "direction",
-      label: text.ledgerDirection,
-      accessor: (row) => row.direction,
-      filterType: "enum",
-      filterOptions: ["income", "expense"].map((direction) => ({
-        value: direction,
-        label: accountingDirectionLabel(direction),
-      })),
-      group: "accounting",
-      sortable: true,
-      width: 130,
-      render: (row) => (
-        <StatusBadge tone={row.direction === "income" ? "success" : "error"}>
-          {accountingDirectionLabel(row.direction)}
-        </StatusBadge>
-      ),
-    },
-    {
-      id: "invoice_number",
-      label: t.invoices_number,
-      accessor: (row) => row.invoice_number ?? row.external_invoice_number ?? "",
-      filterType: "text",
-      group: "context",
-      sortable: true,
-      searchable: true,
-      width: 260,
-      render: (row) => {
-        const invoiceNumber = row.invoice_number ?? row.external_invoice_number;
-        const canOpenInvoice = Boolean(row.invoice_id);
-        const canOpenOriginal = Boolean(row.source_document_id);
-        if (!invoiceNumber) return t.common_not_set;
+  const accountingTableColumns = useMemo<ColumnDef<AccountingEntry>[]>(() => {
+    const directionLabel = (direction: string) => getAccountingDirectionLabel(direction, t);
+    const categoryLabel = (category: string) => getAccountingCategoryLabel(category, t);
+    return [
+      {
+        id: "entry_date",
+        label: text.ledgerDate,
+        accessor: (row) => row.entry_date,
+        filterType: "date",
+        group: "audit",
+        sortable: true,
+        required: true,
+        pinned: "left",
+        width: 130,
+        render: (row) => formatDate(row.entry_date, locale, t.common_not_set),
+      },
+      {
+        id: "direction",
+        label: text.ledgerDirection,
+        accessor: (row) => row.direction,
+        filterType: "enum",
+        filterOptions: ["income", "expense"].map((direction) => ({
+          value: direction,
+          label: directionLabel(direction),
+        })),
+        group: "accounting",
+        sortable: true,
+        width: 130,
+        render: (row) => (
+          <StatusBadge tone={row.direction === "income" ? "success" : "error"}>
+            {directionLabel(row.direction)}
+          </StatusBadge>
+        ),
+      },
+      {
+        id: "invoice_number",
+        label: t.invoices_number,
+        accessor: (row) => row.invoice_number ?? row.external_invoice_number ?? "",
+        filterType: "text",
+        group: "context",
+        sortable: true,
+        searchable: true,
+        width: 260,
+        render: (row) => {
+          const invoiceNumber = row.invoice_number ?? row.external_invoice_number;
+          const canOpenInvoice = Boolean(row.invoice_id);
+          const canOpenOriginal = Boolean(row.source_document_id);
+          if (!invoiceNumber) return t.common_not_set;
 
-        return (
-          <div className="flex min-w-0 items-center gap-1.5">
-            {canOpenInvoice || canOpenOriginal ? (
-              <button
-                type="button"
-                className="min-w-0 truncate rounded px-1 py-0.5 text-left font-mono text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                title={invoiceNumber}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (row.invoice_id) {
-                    onOpenInvoice(row.invoice_id);
-                  } else if (row.source_document_id) {
-                    onOpenAccountingOriginal(row.source_document_id);
-                  }
-                }}
-              >
-                {invoiceNumber}
-              </button>
-            ) : (
-              <span
-                className="min-w-0 truncate font-mono text-xs text-foreground"
-                title={invoiceNumber}
-              >
-                {invoiceNumber}
-              </span>
-            )}
-            {row.source_document_id ? (
-              <>
-                <Button
+          return (
+            <div className="flex min-w-0 items-center gap-1.5">
+              {canOpenInvoice || canOpenOriginal ? (
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 shrink-0 gap-1.5 px-2 text-xs"
-                  title={row.source_document_name ?? text.originalDocument}
-                  aria-label={`${text.originalDocument}: ${row.source_document_name ?? invoiceNumber}`}
+                  className="min-w-0 truncate rounded px-1 py-0.5 text-left font-mono text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  title={invoiceNumber}
                   onClick={(event) => {
                     event.stopPropagation();
-                    if (row.source_document_id) {
-                      onOpenAccountingOriginal(row.source_document_id);
+                    if (row.invoice_id) {
+                      actionCallbacksRef.current.onOpenInvoice(row.invoice_id);
+                    } else if (row.source_document_id) {
+                      actionCallbacksRef.current.onOpenAccountingOriginal(row.source_document_id);
                     }
                   }}
                 >
-                  <FileText className="size-3.5 text-primary" />
-                  {text.originalDocument}
-                </Button>
-                <DocumentSignatureAction
-                  documentId={row.source_document_id}
-                  title={row.source_document_name ?? invoiceNumber}
-                  iconOnly
-                />
-              </>
-            ) : null}
-          </div>
-        );
+                  {invoiceNumber}
+                </button>
+              ) : (
+                <span
+                  className="min-w-0 truncate font-mono text-xs text-foreground"
+                  title={invoiceNumber}
+                >
+                  {invoiceNumber}
+                </span>
+              )}
+              {row.source_document_id ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 shrink-0 gap-1.5 px-2 text-xs"
+                    title={row.source_document_name ?? text.originalDocument}
+                    aria-label={`${text.originalDocument}: ${row.source_document_name ?? invoiceNumber}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (row.source_document_id) {
+                        actionCallbacksRef.current.onOpenAccountingOriginal(row.source_document_id);
+                      }
+                    }}
+                  >
+                    <FileText className="size-3.5 text-primary" />
+                    {text.originalDocument}
+                  </Button>
+                  <DocumentSignatureAction
+                    documentId={row.source_document_id}
+                    title={row.source_document_name ?? invoiceNumber}
+                    iconOnly
+                  />
+                </>
+              ) : null}
+            </div>
+          );
+        },
       },
-    },
-    {
-      id: "description",
-      label: text.ledgerEntry,
-      accessor: (row) => `${describeCashMovement(row.description, lang).label} ${row.description}`,
-      filterType: "text",
-      group: "accounting",
-      sortable: true,
-      searchable: true,
-      pinned: "left",
-      width: 260,
-      render: (row) => (
-        <span className="block truncate text-xs text-foreground" title={row.description}>
-          {describeCashMovement(row.description, lang).label}
-        </span>
-      ),
-    },
-    {
-      id: "category",
-      label: text.ledgerCategory,
-      accessor: (row) => accountingCategoryLabel(row.category),
-      filterType: "text",
-      group: "accounting",
-      sortable: true,
-      width: 150,
-      render: (row) => (
-        <span className="block truncate text-xs text-foreground">
-          {accountingCategoryLabel(row.category)}
-        </span>
-      ),
-    },
-    {
-      id: "order_number",
-      label: t.orders_title,
-      accessor: (row) => row.order_number ?? "",
-      filterType: "text",
-      group: "context",
-      sortable: true,
-      searchable: true,
-      width: 160,
-      render: (row) =>
-        row.order_number ??
-        (row.patient_id && row.external_invoice_id ? (
-          <StatusBadge tone="warning">{text.noOrder}</StatusBadge>
-        ) : (
-          text.noOrder
-        )),
-    },
-    {
-      id: "patient_name",
-      label: t.invoices_patient,
-      accessor: (row) => row.patient_name ?? "",
-      filterType: "text",
-      group: "context",
-      sortable: true,
-      searchable: true,
-      width: 210,
-      render: (row) => row.patient_name || text.noPatient,
-    },
-    {
-      id: "patient_pid",
-      label: t.revenue_common_patient_id,
-      accessor: (row) => row.patient_pid ?? "",
-      filterType: "text",
-      group: "context",
-      sortable: true,
-      searchable: true,
-      width: 120,
-      render: (row) => row.patient_pid || t.common_not_set,
-    },
-    {
-      id: "amount_net",
-      label: text.net,
-      accessor: (row) => Number(row.amount_net ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 130,
-      render: (row) => (
-        <span className="block text-right money text-foreground">
-          {formatMoney(row.amount_net, row.currency)}
-        </span>
-      ),
-    },
-    {
-      id: "amount_vat",
-      label: t.invoices_vat,
-      accessor: (row) => Number(row.amount_vat ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 130,
-      render: (row) => (
-        <span className="block text-right money text-foreground">
-          {formatMoney(row.amount_vat, row.currency)}
-        </span>
-      ),
-    },
-    {
-      id: "amount_gross",
-      label: text.gross,
-      accessor: (row) => Number(row.amount_gross ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 140,
-      render: (row) => (
-        <span className="block text-right money text-foreground">
-          {formatMoney(row.amount_gross, row.currency)}
-        </span>
-      ),
-    },
-  ];
-
-  const accountingMonthlyTableColumns: ColumnDef<AccountingMonthlyItem>[] = [
-    {
-      id: "period",
-      label: text.ledgerPeriod,
-      accessor: (row) => row.period,
-      filterType: "text",
-      group: "audit",
-      sortable: true,
-      required: true,
-      pinned: "left",
-      width: 160,
-      render: (row) => (
-        <span className="text-foreground">{row.period.replace(/^(\d{4})-(\d{2})$/, "$2.$1")}</span>
-      ),
-    },
-    {
-      id: "income_gross",
-      label: text.income,
-      accessor: (row) => Number(row.income_gross ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 170,
-      render: (row) => (
-        <span className="block text-right money text-foreground">
-          {formatMoney(row.income_gross, accountingLedger?.currency ?? accountingCurrency)}
-        </span>
-      ),
-    },
-    {
-      id: "expense_gross",
-      label: text.expense,
-      accessor: (row) => Number(row.expense_gross ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 170,
-      render: (row) => (
-        <span className="block text-right money text-foreground">
-          {formatMoney(row.expense_gross, accountingLedger?.currency ?? accountingCurrency)}
-        </span>
-      ),
-    },
-    {
-      id: "net_surplus",
-      label: text.surplus,
-      accessor: (row) => Number(row.net_surplus ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 180,
-      render: (row) => {
-        const value = Number(row.net_surplus ?? 0);
-        return (
-          <span
-            className={cn(
-              "block text-right money",
-              value > 0 ? "text-emerald-700" : value < 0 ? "text-rose-700" : "text-foreground",
-            )}
-          >
-            {formatMoney(row.net_surplus, accountingLedger?.currency ?? accountingCurrency)}
+      {
+        id: "description",
+        label: text.ledgerEntry,
+        accessor: (row) => `${describeCashMovement(row.description, lang).label} ${row.description}`,
+        filterType: "text",
+        group: "accounting",
+        sortable: true,
+        searchable: true,
+        pinned: "left",
+        width: 260,
+        render: (row) => (
+          <span className="block truncate text-xs text-foreground" title={row.description}>
+            {describeCashMovement(row.description, lang).label}
           </span>
-        );
+        ),
       },
-    },
-  ];
+      {
+        id: "category",
+        label: text.ledgerCategory,
+        accessor: (row) => categoryLabel(row.category),
+        filterType: "text",
+        group: "accounting",
+        sortable: true,
+        width: 150,
+        render: (row) => (
+          <span className="block truncate text-xs text-foreground">
+            {categoryLabel(row.category)}
+          </span>
+        ),
+      },
+      {
+        id: "order_number",
+        label: t.orders_title,
+        accessor: (row) => row.order_number ?? "",
+        filterType: "text",
+        group: "context",
+        sortable: true,
+        searchable: true,
+        width: 160,
+        render: (row) =>
+          row.order_number ??
+          (row.patient_id && row.external_invoice_id ? (
+            <StatusBadge tone="warning">{text.noOrder}</StatusBadge>
+          ) : (
+            text.noOrder
+          )),
+      },
+      {
+        id: "patient_name",
+        label: t.invoices_patient,
+        accessor: (row) => row.patient_name ?? "",
+        filterType: "text",
+        group: "context",
+        sortable: true,
+        searchable: true,
+        width: 210,
+        render: (row) => row.patient_name || text.noPatient,
+      },
+      {
+        id: "patient_pid",
+        label: t.revenue_common_patient_id,
+        accessor: (row) => row.patient_pid ?? "",
+        filterType: "text",
+        group: "context",
+        sortable: true,
+        searchable: true,
+        width: 120,
+        render: (row) => row.patient_pid || t.common_not_set,
+      },
+      {
+        id: "amount_net",
+        label: text.net,
+        accessor: (row) => Number(row.amount_net ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 130,
+        render: (row) => (
+          <span className="block text-right money text-foreground">
+            {formatMoney(row.amount_net, row.currency)}
+          </span>
+        ),
+      },
+      {
+        id: "amount_vat",
+        label: t.invoices_vat,
+        accessor: (row) => Number(row.amount_vat ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 130,
+        render: (row) => (
+          <span className="block text-right money text-foreground">
+            {formatMoney(row.amount_vat, row.currency)}
+          </span>
+        ),
+      },
+      {
+        id: "amount_gross",
+        label: text.gross,
+        accessor: (row) => Number(row.amount_gross ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 140,
+        render: (row) => (
+          <span className="block text-right money text-foreground">
+            {formatMoney(row.amount_gross, row.currency)}
+          </span>
+        ),
+      },
+    ];
+  }, [formatMoney, lang, locale, t, text]);
+
+  const accountingMonthlyTableColumns = useMemo<ColumnDef<AccountingMonthlyItem>[]>(
+    () => [
+      {
+        id: "period",
+        label: text.ledgerPeriod,
+        accessor: (row) => row.period,
+        filterType: "text",
+        group: "audit",
+        sortable: true,
+        required: true,
+        pinned: "left",
+        width: 160,
+        render: (row) => (
+          <span className="text-foreground">{row.period.replace(PERIOD_YM_RE, "$2.$1")}</span>
+        ),
+      },
+      {
+        id: "income_gross",
+        label: text.income,
+        accessor: (row) => Number(row.income_gross ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 170,
+        render: (row) => (
+          <span className="block text-right money text-foreground">
+            {formatMoney(row.income_gross, ledgerCurrency)}
+          </span>
+        ),
+      },
+      {
+        id: "expense_gross",
+        label: text.expense,
+        accessor: (row) => Number(row.expense_gross ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 170,
+        render: (row) => (
+          <span className="block text-right money text-foreground">
+            {formatMoney(row.expense_gross, ledgerCurrency)}
+          </span>
+        ),
+      },
+      {
+        id: "net_surplus",
+        label: text.surplus,
+        accessor: (row) => Number(row.net_surplus ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 180,
+        render: (row) => {
+          const value = Number(row.net_surplus ?? 0);
+          return (
+            <span
+              className={cn(
+                "block text-right money",
+                value > 0 ? "text-emerald-700" : value < 0 ? "text-rose-700" : "text-foreground",
+              )}
+            >
+              {formatMoney(row.net_surplus, ledgerCurrency)}
+            </span>
+          );
+        },
+      },
+    ],
+    [formatMoney, ledgerCurrency, text],
+  );
 
   return (
     <>

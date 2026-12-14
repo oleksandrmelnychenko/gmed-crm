@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import { memo, type ReactNode, type RefObject } from "react";
 import {
   Archive,
   ArrowRight,
@@ -26,6 +26,7 @@ import {
   type WizardStepId,
 } from "../../model/lead-wizard-steps";
 import type { LeadNextAction, WizardStepStatus } from "../../model/lead-wizard-next-action";
+import { preloadWizardStep } from "./wizard-step-loaders";
 
 const STEP_ICONS: Record<WizardStepId, typeof UserRound> = {
   client: UserRound,
@@ -41,10 +42,12 @@ export type WizardHeaderBadge = {
   tone?: "neutral" | "info" | "success" | "warning" | "error";
 };
 
-export function LeadWizardHeader({
+const EMPTY_BADGES: readonly WizardHeaderBadge[] = [];
+
+export const LeadWizardHeader = memo(function LeadWizardHeader({
   title,
   subtitle,
-  badges = [],
+  badges: badgesProp,
   retentionChip,
   canMarkNotQualified,
   canReopen,
@@ -78,6 +81,7 @@ export function LeadWizardHeader({
   onShowDetails: () => void;
   onRefresh: () => void;
 }) {
+  const badges = badgesProp ?? EMPTY_BADGES;
   return (
     <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 pr-14 sm:gap-3 sm:px-5 sm:pr-14">
       <div className="min-w-0">
@@ -164,7 +168,7 @@ export function LeadWizardHeader({
       </div>
     </header>
   );
-}
+});
 
 const NEXT_ACTION_TONE_CLASSES: Record<LeadNextAction["tone"], string> = {
   brand: "border-orange-200/80 bg-orange-50/75 text-orange-950 dark:border-orange-900/50 dark:bg-orange-950/30 dark:text-orange-100",
@@ -174,7 +178,7 @@ const NEXT_ACTION_TONE_CLASSES: Record<LeadNextAction["tone"], string> = {
   success: "border-emerald-200/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-100",
 };
 
-export function LeadWizardNextActionBar({
+export const LeadWizardNextActionBar = memo(function LeadWizardNextActionBar({
   action,
   currentStep,
   disabled,
@@ -233,9 +237,9 @@ export function LeadWizardNextActionBar({
       ) : null}
     </div>
   );
-}
+});
 
-export function LeadWizardStepNav({
+export const LeadWizardStepNav = memo(function LeadWizardStepNav({
   step,
   statuses,
   isRepeatIntake,
@@ -282,6 +286,8 @@ export function LeadWizardStepNav({
                 data-step-status={status.kind}
                 title={label}
                 disabled={disabled}
+                onMouseEnter={() => preloadWizardStep(item.id)}
+                onFocus={() => preloadWizardStep(item.id)}
                 onClick={() => onSelect(item.id)}
                 onKeyDown={(event) => {
                   const targetIndex = event.key === "ArrowRight" ? (itemIndex + 1) % WIZARD_STEPS.length
@@ -336,7 +342,7 @@ export function LeadWizardStepNav({
       </p>
     </nav>
   );
-}
+});
 
 export function leadWizardStepScroller(panel: HTMLElement): { scroller: HTMLElement; bottomInset: number } {
   const dialog = panel.closest<HTMLElement>(".lead-wizard-dialog");

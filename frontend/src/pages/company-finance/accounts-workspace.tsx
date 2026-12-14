@@ -39,6 +39,7 @@ import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import { formatPluralCount, useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+import { runAsyncAction } from "./async-action";
 import {
   createCompanyFinancialAccount,
   createCompanyFinancialAccountAdjustment,
@@ -230,7 +231,7 @@ function formatDate(value: string) {
   return formatAppDate(value) || value;
 }
 
-export function CompanyAccountsWorkspace({ payload, currency, locale, money, onChanged }: Props) {
+export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }: Props) {
   const { lang } = useLang();
   const text = copy[lang];
   const readOnly = useReadOnly();
@@ -310,10 +311,33 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     reference: "",
     note: "",
   });
-  const activeAccounts = payload.items.filter((account) => account.is_active);
+  const activeAccounts = useMemo(
+    () => payload.items.filter((account) => account.is_active),
+    [payload.items],
+  );
+  const activeAccountsById = useMemo(
+    () => new Map(activeAccounts.map((account) => [account.id, account] as const)),
+    [activeAccounts],
+  );
   const transferRows = useMemo(() => payload.transfers ?? [], [payload.transfers]);
+  const reversedTransferIds = useMemo(
+    () => new Set(
+      transferRows
+        .map((item) => item.reverses_transfer_id)
+        .filter((value): value is string => Boolean(value)),
+    ),
+    [transferRows],
+  );
+  const reversedAdjustmentIds = useMemo(
+    () => new Set(
+      payload.adjustments
+        .map((item) => item.reverses_adjustment_id)
+        .filter((value): value is string => Boolean(value)),
+    ),
+    [payload.adjustments],
+  );
 
-  const transferSource = activeAccounts.find((account) => account.id === transferForm.sourceAccountId);
+  const transferSource = activeAccountsById.get(transferForm.sourceAccountId);
   const transferAmount = amountValue(transferForm.amount);
   const transferBalanceAfter = transferSource && Number.isFinite(transferAmount)
     ? Number(transferSource.current_balance) - transferAmount
@@ -465,24 +489,26 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     createInFlight.current = true;
     setCreateBusy(true);
     setCreateError(null);
-    try {
-      await createCompanyFinancialAccount({
-        name: createForm.name.trim(),
-        account_type: createForm.accountType,
-        currency,
-        iban: createForm.iban.trim() || null,
-        opening_balance: normalizeAmountInput(createForm.openingBalance),
-        opening_balance_on: createForm.openingBalanceOn,
-        is_default: createForm.isDefault,
-      });
-      closeCreateDialog();
-      onChanged();
-    } catch (error) {
-      setCreateError(errorText(error));
-    } finally {
-      createInFlight.current = false;
-      setCreateBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await createCompanyFinancialAccount({
+          name: createForm.name.trim(),
+          account_type: createForm.accountType,
+          currency,
+          iban: createForm.iban.trim() || null,
+          opening_balance: normalizeAmountInput(createForm.openingBalance),
+          opening_balance_on: createForm.openingBalanceOn,
+          is_default: createForm.isDefault,
+        });
+        closeCreateDialog();
+        onChanged();
+      },
+      (error) => setCreateError(errorText(error)),
+      () => {
+        createInFlight.current = false;
+        setCreateBusy(false);
+      },
+    );
   }
 
   function openEditDialog(account: CompanyFinancialAccount) {
@@ -508,22 +534,22 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     if (!editAccount) return;
     setEditBusy(true);
     setEditError(null);
-    try {
-      await updateCompanyFinancialAccount(editAccount.id, {
-        name: editForm.name.trim(),
-        account_type: editForm.accountType,
-        iban: editForm.iban.trim(),
-        opening_balance: normalizeAmountInput(editForm.openingBalance),
-        opening_balance_on: editForm.openingBalanceOn,
-        is_active: editForm.isActive,
-      });
-      closeEditDialog();
-      onChanged();
-    } catch (error) {
-      setEditError(errorText(error));
-    } finally {
-      setEditBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await updateCompanyFinancialAccount(editAccount.id, {
+          name: editForm.name.trim(),
+          account_type: editForm.accountType,
+          iban: editForm.iban.trim(),
+          opening_balance: normalizeAmountInput(editForm.openingBalance),
+          opening_balance_on: editForm.openingBalanceOn,
+          is_active: editForm.isActive,
+        });
+        closeEditDialog();
+        onChanged();
+      },
+      (error) => setEditError(errorText(error)),
+      () => setEditBusy(false),
+    );
   }
 
   function closeDeleteDialog() {
@@ -535,28 +561,28 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     if (!deleteAccount) return;
     setDeleteBusy(true);
     setDeleteError(null);
-    try {
-      await deleteCompanyFinancialAccount(deleteAccount.id);
-      closeDeleteDialog();
-      onChanged();
-    } catch (error) {
-      setDeleteError(errorText(error));
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await deleteCompanyFinancialAccount(deleteAccount.id);
+        closeDeleteDialog();
+        onChanged();
+      },
+      (error) => setDeleteError(errorText(error)),
+      () => setDeleteBusy(false),
+    );
   }
 
   async function handleMakeDefault(account: CompanyFinancialAccount) {
     setDefaultBusyId(account.id);
     setWorkspaceError(null);
-    try {
-      await updateCompanyFinancialAccount(account.id, { is_default: true, is_active: true });
-      onChanged();
-    } catch (error) {
-      setWorkspaceError(errorText(error));
-    } finally {
-      setDefaultBusyId("");
-    }
+    await runAsyncAction(
+      async () => {
+        await updateCompanyFinancialAccount(account.id, { is_default: true, is_active: true });
+        onChanged();
+      },
+      (error) => setWorkspaceError(errorText(error)),
+      () => setDefaultBusyId(""),
+    );
   }
 
   async function handleAdjustment(event: FormEvent) {
@@ -564,22 +590,22 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     if (!adjustAccount || adjustCashBlocked) return;
     setAdjustBusy(true);
     setAdjustError(null);
-    try {
-      await createCompanyFinancialAccountAdjustment(adjustAccount.id, {
-        request_id: adjustForm.requestId,
-        direction: adjustForm.direction,
-        amount: normalizeAmountInput(adjustForm.amount),
-        effective_on: adjustForm.effectiveOn,
-        reason: adjustForm.reason.trim(),
-        note: adjustForm.note.trim() || null,
-      });
-      closeAdjustDialog();
-      onChanged();
-    } catch (error) {
-      setAdjustError(errorText(error));
-    } finally {
-      setAdjustBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await createCompanyFinancialAccountAdjustment(adjustAccount.id, {
+          request_id: adjustForm.requestId,
+          direction: adjustForm.direction,
+          amount: normalizeAmountInput(adjustForm.amount),
+          effective_on: adjustForm.effectiveOn,
+          reason: adjustForm.reason.trim(),
+          note: adjustForm.note.trim() || null,
+        });
+        closeAdjustDialog();
+        onChanged();
+      },
+      (error) => setAdjustError(errorText(error)),
+      () => setAdjustBusy(false),
+    );
   }
 
   async function handleReverse(event: FormEvent) {
@@ -587,23 +613,23 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     if (!reverseAdjustment) return;
     setReverseBusy(true);
     setReverseError(null);
-    try {
-      await reverseCompanyFinancialAccountAdjustment(
-        reverseAdjustment.financial_account_id,
-        reverseAdjustment.id,
-        {
-          request_id: reverseForm.requestId,
-          effective_on: reverseForm.effectiveOn,
-          reason: reverseForm.reason.trim(),
-        },
-      );
-      closeReverseAdjustmentDialog();
-      onChanged();
-    } catch (error) {
-      setReverseError(errorText(error));
-    } finally {
-      setReverseBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await reverseCompanyFinancialAccountAdjustment(
+          reverseAdjustment.financial_account_id,
+          reverseAdjustment.id,
+          {
+            request_id: reverseForm.requestId,
+            effective_on: reverseForm.effectiveOn,
+            reason: reverseForm.reason.trim(),
+          },
+        );
+        closeReverseAdjustmentDialog();
+        onChanged();
+      },
+      (error) => setReverseError(errorText(error)),
+      () => setReverseBusy(false),
+    );
   }
 
   async function handleTransfer(event: FormEvent) {
@@ -611,37 +637,39 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     if (transferCashBlocked || (transferNeedsConfirmation && !transferForm.confirmNegative)) return;
     setTransferBusy(true);
     setTransferError(null);
-    try {
-      await createCompanyFinancialAccountTransfer({
-        request_id: transferForm.requestId,
-        source_account_id: transferForm.sourceAccountId,
-        target_account_id: transferForm.targetAccountId,
-        amount: normalizeAmountInput(transferForm.amount),
-        effective_on: transferForm.effectiveOn,
-        reference: transferForm.reference.trim() || null,
-        note: transferForm.note.trim() || null,
-        confirm_negative_balance: transferForm.confirmNegative,
-      });
-      closeTransferDialog();
-      onChanged();
-    } catch (error) {
-      setTransferError(errorText(error));
-      const code = companyFinanceErrorCode(error);
-      if (code === "account_negative_balance_confirmation_required") {
-        const available = companyFinanceErrorBalance(error, "available_balance");
-        const balanceAfter = companyFinanceErrorBalance(error, "balance_after");
-        setServerNegativeWarning({
-          availableBalance: available === null ? undefined : String(available),
-          balanceAfter: balanceAfter === null ? undefined : String(balanceAfter),
+    await runAsyncAction(
+      async () => {
+        await createCompanyFinancialAccountTransfer({
+          request_id: transferForm.requestId,
+          source_account_id: transferForm.sourceAccountId,
+          target_account_id: transferForm.targetAccountId,
+          amount: normalizeAmountInput(transferForm.amount),
+          effective_on: transferForm.effectiveOn,
+          reference: transferForm.reference.trim() || null,
+          note: transferForm.note.trim() || null,
+          confirm_negative_balance: transferForm.confirmNegative,
         });
-        setTransferForm((current) => ({ ...current, confirmNegative: false }));
+        closeTransferDialog();
         onChanged();
-      } else if (code === "cash_account_insufficient_balance") {
-        onChanged();
-      }
-    } finally {
-      setTransferBusy(false);
-    }
+      },
+      (error) => {
+        setTransferError(errorText(error));
+        const code = companyFinanceErrorCode(error);
+        if (code === "account_negative_balance_confirmation_required") {
+          const available = companyFinanceErrorBalance(error, "available_balance");
+          const balanceAfter = companyFinanceErrorBalance(error, "balance_after");
+          setServerNegativeWarning({
+            availableBalance: available === null ? undefined : String(available),
+            balanceAfter: balanceAfter === null ? undefined : String(balanceAfter),
+          });
+          setTransferForm((current) => ({ ...current, confirmNegative: false }));
+          onChanged();
+        } else if (code === "cash_account_insufficient_balance") {
+          onChanged();
+        }
+      },
+      () => setTransferBusy(false),
+    );
   }
 
   async function handleReverseTransfer(event: FormEvent) {
@@ -649,20 +677,20 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     if (!reverseTransfer) return;
     setReverseTransferBusy(true);
     setReverseTransferError(null);
-    try {
-      await reverseCompanyFinancialAccountTransfer(reverseTransfer.id, {
-        request_id: reverseTransferForm.requestId,
-        effective_on: reverseTransferForm.effectiveOn,
-        reference: reverseTransferForm.reference.trim(),
-        note: reverseTransferForm.note.trim() || null,
-      });
-      closeReverseTransferDialog();
-      onChanged();
-    } catch (error) {
-      setReverseTransferError(errorText(error));
-    } finally {
-      setReverseTransferBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await reverseCompanyFinancialAccountTransfer(reverseTransfer.id, {
+          request_id: reverseTransferForm.requestId,
+          effective_on: reverseTransferForm.effectiveOn,
+          reference: reverseTransferForm.reference.trim(),
+          note: reverseTransferForm.note.trim() || null,
+        });
+        closeReverseTransferDialog();
+        onChanged();
+      },
+      (error) => setReverseTransferError(errorText(error)),
+      () => setReverseTransferBusy(false),
+    );
   }
 
   const transferColumns = useMemo<ColumnDef<CompanyFinancialAccountTransfer>[]>(() => [
@@ -698,13 +726,13 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
       render: (row) => (
         <span className="inline-flex w-full items-center justify-end font-semibold">
           {money(row.amount)}
-          {!readOnly && row.transaction_type === "transfer" && !transferRows.some((item) => item.reverses_transfer_id === row.id) ? (
+          {!readOnly && row.transaction_type === "transfer" && !reversedTransferIds.has(row.id) ? (
             <Button type="button" size="icon-xs" variant="ghost" className="ml-2 size-9 pointer-coarse:size-11 lg:pointer-fine:size-6" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseTransferDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>
       ),
     },
-  ], [locale, money, openReverseTransferDialog, readOnly, text, transferRows]);
+  ], [money, openReverseTransferDialog, readOnly, reversedTransferIds, text]);
 
   const adjustmentColumns = useMemo<ColumnDef<CompanyFinancialAccountAdjustment>[]>(() => [
     { id: "date", label: text.date, accessor: (row) => row.effective_on, filterType: "date", sortable: true, pinned: "left", width: 130, render: (row) => formatDate(row.effective_on) },
@@ -722,13 +750,13 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
       render: (row) => (
         <span className={cn("inline-flex w-full items-center justify-end font-semibold", row.direction === "inflow" ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
           {row.direction === "inflow" ? "+" : "−"} {money(row.amount)}
-          {!readOnly && row.transaction_type === "adjustment" && !payload.adjustments.some((item) => item.reverses_adjustment_id === row.id) ? (
+          {!readOnly && row.transaction_type === "adjustment" && !reversedAdjustmentIds.has(row.id) ? (
             <Button type="button" size="icon-xs" variant="ghost" className="ml-2 size-9 pointer-coarse:size-11 lg:pointer-fine:size-6" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseAdjustmentDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>
       ),
     },
-  ], [locale, money, openReverseAdjustmentDialog, payload.adjustments, readOnly, text]);
+  ], [money, openReverseAdjustmentDialog, readOnly, reversedAdjustmentIds, text]);
 
   return (
     <div className="space-y-3">

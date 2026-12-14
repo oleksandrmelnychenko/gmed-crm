@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, ListTree, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -16,7 +16,7 @@ import { compactDate, useProviderListLabels } from "../../model/list-model";
 import {
   providerWorkTypeName,
   providerWorkTypePrice,
-  useProvidersPageLanguageHelpers,
+  taxonomyNodeLabel,
 } from "../../model/providers-page-helpers";
 import { specializationLabelForItem } from "../../model/specialization-labels";
 import type {
@@ -25,13 +25,24 @@ import type {
   ServiceItem,
 } from "../../model/types";
 
+const EMPTY_WORK_TYPES: SpecializationWorkType[] = [];
+const workTypeRowId = (workType: SpecializationWorkType) => workType.id;
+const serviceRowId = (service: ServiceItem) => service.id;
+
 function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
   const { providerLoadErrorMessage } = useProviderListLabels();
   const { t, lang } = useLang();
-  const l2 = (key: string) => t.uiText[key] ?? key;
-  const [workTypes, setWorkTypes] = useState<SpecializationWorkType[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const errorCopyRef = useRef({
+    failedLoad: t.common_failed_load,
+    providerLoadErrorMessage,
+  });
+  useEffect(() => {
+    errorCopyRef.current = {
+      failedLoad: t.common_failed_load,
+      providerLoadErrorMessage,
+    };
+  }, [providerLoadErrorMessage, t.common_failed_load]);
+
   const specializationIds = useMemo(
     () =>
       detail.specializations
@@ -40,26 +51,21 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
         .toSorted(),
     [detail.specializations],
   );
+  const fetchKey = specializationIds.join(",");
+  const [loadedState, setLoadedState] = useState<{
+    key: string;
+    items: SpecializationWorkType[];
+    error: string;
+  }>({ key: "", items: EMPTY_WORK_TYPES, error: "" });
+
+  const loading = Boolean(fetchKey) && loadedState.key !== fetchKey;
+  const error = fetchKey && loadedState.key === fetchKey ? loadedState.error : "";
 
   useEffect(() => {
-    let active = true;
-    if (specializationIds.length === 0) {
-      queueMicrotask(() => {
-        if (!active) return;
-        setWorkTypes([]);
-        setLoading(false);
-        setError("");
-      });
-      return () => {
-        active = false;
-      };
+    if (!fetchKey) {
+      return;
     }
-
-    queueMicrotask(() => {
-      if (!active) return;
-      setLoading(true);
-      setError("");
-    });
+    let active = true;
     void Promise.all(
       specializationIds.map((specializationId) =>
         fetchSpecializationWorkTypes(specializationId),
@@ -73,36 +79,47 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
             uniqueWorkTypes.set(workType.id, workType);
           }
         }
-        setWorkTypes(
-          [...uniqueWorkTypes.values()].toSorted(
-            (left, right) =>
-              left.sort_order - right.sort_order ||
-              providerWorkTypeName(left, lang).localeCompare(
-                providerWorkTypeName(right, lang),
-              ),
-          ),
-        );
+        setLoadedState({
+          key: fetchKey,
+          items: [...uniqueWorkTypes.values()],
+          error: "",
+        });
       })
       .catch((nextError: unknown) => {
         if (!active) return;
-        setWorkTypes([]);
-        setError(providerLoadErrorMessage(nextError, t.common_failed_load));
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
+        const { failedLoad, providerLoadErrorMessage: formatError } = errorCopyRef.current;
+        setLoadedState({
+          key: fetchKey,
+          items: EMPTY_WORK_TYPES,
+          error: formatError(nextError, failedLoad),
+        });
       });
 
     return () => {
       active = false;
     };
-  }, [lang, specializationIds, t.common_failed_load]);
+  }, [fetchKey, specializationIds]);
 
-  const specializationIdSet = useMemo(
-    () => new Set(specializationIds),
-    [specializationIds],
-  );
+  const workTypes = useMemo(() => {
+    if (!fetchKey || loadedState.key !== fetchKey) return EMPTY_WORK_TYPES;
+    return loadedState.items.toSorted(
+      (left, right) =>
+        left.sort_order - right.sort_order ||
+        providerWorkTypeName(left, lang).localeCompare(
+          providerWorkTypeName(right, lang),
+        ),
+    );
+  }, [fetchKey, lang, loadedState.items, loadedState.key]);
+
+  const specializationById = useMemo(() => {
+    const map = new Map<string, ProviderDetail["specializations"][number]>();
+    for (const specialization of detail.specializations) {
+      if (specialization.is_active) {
+        map.set(specialization.id, specialization);
+      }
+    }
+    return map;
+  }, [detail.specializations]);
 
   const workTypeColumns = useMemo<ColumnDef<SpecializationWorkType>[]>(
     () => [
@@ -125,35 +142,28 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
         label: t.providers_fachbereich,
         accessor: (workType) =>
           workType.specialization_ids
-            .filter((specializationId) => specializationIdSet.has(specializationId))
-            .map((specializationId) => {
-              const specialization = detail.specializations.find(
-                (candidate) => candidate.id === specializationId,
-              );
+            .flatMap((specializationId) => {
+              const specialization = specializationById.get(specializationId);
               return specialization
-                ? specializationLabelForItem(specialization, lang)
-                : "";
+                ? [specializationLabelForItem(specialization, lang)]
+                : [];
             })
             .join(" "),
         width: 280,
         render: (workType) => (
           <span className="flex flex-wrap items-center gap-1">
-            {workType.specialization_ids
-              .filter((specializationId) => specializationIdSet.has(specializationId))
-              .map((specializationId) => {
-                const specialization = detail.specializations.find(
-                  (candidate) => candidate.id === specializationId,
-                );
-                return specialization ? (
-                  <Badge
-                    key={specializationId}
-                    variant="outline"
-                    className="rounded-full font-mono text-[10px]"
-                  >
-                    {specializationLabelForItem(specialization, lang)}
-                  </Badge>
-                ) : null;
-              })}
+            {workType.specialization_ids.map((specializationId) => {
+              const specialization = specializationById.get(specializationId);
+              return specialization ? (
+                <Badge
+                  key={specializationId}
+                  variant="outline"
+                  className="rounded-full font-mono text-[10px]"
+                >
+                  {specializationLabelForItem(specialization, lang)}
+                </Badge>
+              ) : null;
+            })}
           </span>
         ),
       },
@@ -171,7 +181,7 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
       },
       {
         id: "price",
-        label: l2("providers_price"),
+        label: t.uiText.providers_price ?? "providers_price",
         accessor: (workType) => workType.min_price_eur,
         sortable: true,
         width: 200,
@@ -182,7 +192,7 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
         ),
       },
     ],
-    [detail.specializations, l2, lang, specializationIdSet, t],
+    [lang, specializationById, t],
   );
 
   return (
@@ -203,7 +213,7 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
         <DataTableSurface
           rows={workTypes}
           columns={workTypeColumns}
-          rowId={(workType) => workType.id}
+          rowId={workTypeRowId}
           dictionary={t as unknown as Record<string, string>}
           toolbarStart={
             <>
@@ -238,10 +248,29 @@ export function ServiceSection({
   onEdit: (service: ServiceItem) => void;
   onDelete: (serviceId: string, serviceName: string) => void;
 }) {
-  const { serviceTaxonomyLabel } = useProvidersPageLanguageHelpers();
   const { servicePriceLabel } = useProviderListLabels();
   const { t, lang } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
+
+  const taxonomyLabelByNodeId = useMemo(() => {
+    const nodesById = new Map(taxonomyNodes.map((node) => [node.id, node]));
+    const labels = new Map<string, string>();
+    const resolvePath = (node: ProviderTaxonomyNode) => {
+      const path: ProviderTaxonomyNode[] = [];
+      const seen = new Set<string>();
+      let current: ProviderTaxonomyNode | undefined = node;
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        path.unshift(current);
+        current = current.parent_id ? nodesById.get(current.parent_id) : undefined;
+      }
+      return path.map((item) => taxonomyNodeLabel(item, lang)).join(" / ") || taxonomyNodeLabel(node, lang);
+    };
+    for (const node of taxonomyNodes) {
+      labels.set(node.id, resolvePath(node));
+    }
+    return labels;
+  }, [lang, taxonomyNodes]);
 
   const serviceColumns = useMemo<ColumnDef<ServiceItem>[]>(
     () => [
@@ -253,18 +282,24 @@ export function ServiceSection({
         searchable: true,
         required: true,
         width: 260,
-        render: (service) => (
-          <div className="min-w-0">
-            <span className="block truncate text-xs font-medium text-foreground">
-              {service.service_name}
-            </span>
-            {serviceTaxonomyLabel(service, taxonomyNodes, lang) ? (
-              <span className="block truncate text-[10px] text-muted-foreground">
-                {serviceTaxonomyLabel(service, taxonomyNodes, lang)}
+        render: (service) => {
+          const taxonomyLabel =
+            (service.taxonomy_node?.id && taxonomyLabelByNodeId.get(service.taxonomy_node.id)) ||
+            (service.taxonomy_node_id && taxonomyLabelByNodeId.get(service.taxonomy_node_id)) ||
+            taxonomyNodeLabel(service.taxonomy_node, lang);
+          return (
+            <div className="min-w-0">
+              <span className="block truncate text-xs font-medium text-foreground">
+                {service.service_name}
               </span>
-            ) : null}
-          </div>
-        ),
+              {taxonomyLabel ? (
+                <span className="block truncate text-[10px] text-muted-foreground">
+                  {taxonomyLabel}
+                </span>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         id: "description",
@@ -309,7 +344,7 @@ export function ServiceSection({
       },
       {
         id: "price",
-        label: l("providers_price"),
+        label: t.uiText.providers_price ?? "providers_price",
         accessor: (service) => servicePriceLabel(service),
         sortable: true,
         width: 180,
@@ -320,7 +355,7 @@ export function ServiceSection({
         ),
       },
     ],
-    [l, lang, t, taxonomyNodes],
+    [lang, servicePriceLabel, t, taxonomyLabelByNodeId],
   );
 
   return (
@@ -328,7 +363,7 @@ export function ServiceSection({
       <DataTableSurface
         rows={detail.services}
         columns={serviceColumns}
-        rowId={(service) => service.id}
+        rowId={serviceRowId}
         dictionary={t as unknown as Record<string, string>}
         emptyState={
           <div className="px-4 py-6 text-center text-sm text-muted-foreground">

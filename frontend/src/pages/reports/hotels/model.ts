@@ -41,8 +41,19 @@ export function hotelPermissions(actor?: Actor): HotelPermissions {
   return { canViewPage: hasCapability(actor, "hotels.view"), canEdit, canCreate: canEdit };
 }
 
+const MONEY_CENTS_RE = /^\d+(\.\d{1,2})?$/;
+const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const COMMITTED_HOTEL_STATUSES = new Set(["confirmed", "in_service", "completed"]);
+const YEAR_SUFFIX_RE = /\s+\d{4}$/;
+const CSV_THOUSANDS_RE = /\B(?=(\d{3})+(?!\d))/g;
+const CSV_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})/;
+const CSV_FORMULA_RE = /^[\s]*[=+\-@\t\r]/;
+
+export const MAX_HOTEL_MONEY_CENTS = 999999999999n;
+
 export function moneyCents(value: string | null): bigint | null {
-  if (value === null || !/^\d+(\.\d{1,2})?$/.test(value)) return null;
+  if (value === null || !MONEY_CENTS_RE.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");
   return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
 }
@@ -56,7 +67,7 @@ export function normalizeHotelBreakfastTerms(value?: Partial<HotelBreakfastTerms
   const storedMode = value?.mode;
   const mode: HotelBreakfastTerms["mode"] = storedMode === "included" || storedMode === "extra" || storedMode === "unavailable" ? storedMode : "unknown";
   const price = typeof value?.price_per_person === "string" && moneyCents(value.price_per_person) !== null ? value.price_per_person : null;
-  const currency = typeof value?.currency === "string" && /^[A-Z]{3}$/.test(value.currency) ? value.currency : null;
+  const currency = typeof value?.currency === "string" && CURRENCY_CODE_RE.test(value.currency) ? value.currency : null;
   return {
     mode,
     price_per_person: mode === "extra" && price && currency ? price : null,
@@ -71,7 +82,7 @@ export function matchesStaySearch(stay: HotelStay, query: string) {
     .some(value => value?.toLocaleLowerCase().includes(needle));
 }
 function dateNumber(value: string | null) {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  if (!value || !DATE_KEY_RE.test(value)) return null;
   const parsed = Date.parse(`${value}T00:00:00Z`);
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value ? parsed : null;
 }
@@ -93,7 +104,7 @@ export function filterHotelStays(rows: HotelStay[], filters: HotelFilters, today
     && (filters.breakfast === "all" || (row.breakfast_mode ?? "unknown") === filters.breakfast)
     && (!search || `${row.hotel_name ?? ""} ${row.city ?? ""}`.toLocaleLowerCase().includes(search))
     && (filters.status === "all"
-      || (filters.status === "committed" && ["confirmed", "in_service", "completed"].includes(row.status))
+      || (filters.status === "committed" && COMMITTED_HOTEL_STATUSES.has(row.status))
       || (filters.status === "future" && row.status === "confirmed" && row.check_in !== null && row.check_in > today)
       || row.status === filters.status));
 }
@@ -102,7 +113,9 @@ export function summarizeStays(rows: HotelStay[], today: string) {
   let actual = 0n, estimated = 0n, direct = 0n, company = 0n, due = 0n, pending = 0n;
   let pricedRoomNights = 0, pricedRoomCost = 0n;
   let pricedStays = 0, estimatedStays = 0, pricedRoomBookings = 0;
+  const patientIds = new Set<string>();
   for (const row of rows) {
+    patientIds.add(row.patient_id);
     const duration = stayNights(row);
     const cost = stayCost(row);
     if (row.status !== "cancelled") {
@@ -128,7 +141,7 @@ export function summarizeStays(rows: HotelStay[], today: string) {
     pending += moneyCents(row.pending_cost) ?? 0n;
   }
   return {
-    bookings: rows.length, patients: new Set(rows.map(row => row.patient_id)).size,
+    bookings: rows.length, patients: patientIds.size,
     nights, roomNights, roomsKnown, datesMissing, costsMissing, future, pricedStays, estimatedStays,
     actual, estimated, total: actual + estimated, direct, company, due, pending, pricedRoomBookings,
     breakfast: summarizeBreakfast(rows),
@@ -138,7 +151,8 @@ export function summarizeStays(rows: HotelStay[], today: string) {
 export function summarizeBreakfast(rows: HotelStay[]) {
   const counts: Record<BreakfastMode, number> = { unknown: 0, included: 0, hotel_extra: 0, self: 0, none: 0 };
   let meals = 0, mealsKnown = 0, hotelCost = 0n, selfCost = 0n, hotelPriced = 0, selfPriced = 0, otherCurrency = 0;
-  for (const row of rows.filter(row => row.status !== "cancelled")) {
+  for (const row of rows) {
+    if (row.status === "cancelled") continue;
     const mode = row.breakfast_mode ?? "unknown";
     counts[mode]++;
     if (row.breakfast_count != null) { meals += row.breakfast_count; mealsKnown++; }
@@ -157,7 +171,9 @@ export function groupHotels(rows: HotelStay[], today: string, directory: HotelDi
   const directoryById = new Map(directory.map(hotel => [hotel.id, hotel]));
   for (const row of rows) {
     const key = hotelKey(row);
-    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+    const bucket = grouped.get(key);
+    if (bucket) bucket.push(row);
+    else grouped.set(key, [row]);
   }
   return [...grouped].map(([key, stays]) => ({
     key, name: stays[0].hotel_name, city: stays[0].city, providerId: stays[0].provider_id,
@@ -169,11 +185,20 @@ export function emptyHotelGroup(hotel: HotelDirectoryItem, today: string) {
   return { key: hotel.id, name: hotel.name, city: hotel.city, providerId: hotel.id, breakfastTerms: normalizeHotelBreakfastTerms(hotel.breakfast_terms), stays: [] as HotelStay[], ...summarizeStays([], today) };
 }
 export function monthlyCosts(rows: HotelStay[], from: string, to: string) {
+  const staysByMonth = new Map<string, HotelStay[]>();
+  for (const row of rows) {
+    if (!row.check_in || row.check_in.length < 7) continue;
+    const monthKey = row.check_in.slice(0, 7);
+    const bucket = staysByMonth.get(monthKey);
+    if (bucket) bucket.push(row);
+    else staysByMonth.set(monthKey, [row]);
+  }
   const months: { month: string; actual: bigint; estimated: bigint; known: number; bookings: number }[] = [];
   const cursor = new Date(`${from.slice(0, 7)}-01T00:00:00Z`);
-  while (Number.isFinite(cursor.getTime()) && cursor.toISOString().slice(0, 7) <= to.slice(0, 7)) {
+  const endMonth = to.slice(0, 7);
+  while (Number.isFinite(cursor.getTime()) && cursor.toISOString().slice(0, 7) <= endMonth) {
     const month = cursor.toISOString().slice(0, 7);
-    const stays = rows.filter(row => row.check_in?.startsWith(month));
+    const stays = staysByMonth.get(month) ?? [];
     const summary = summarizeStays(stays, to);
     months.push({ month, actual: summary.actual, estimated: summary.estimated, known: summary.pricedStays, bookings: stays.length });
     cursor.setUTCMonth(cursor.getUTCMonth() + 1);
@@ -192,7 +217,7 @@ export function monthAxisLabel(month: string, lang: "de" | "ru") {
 }
 
 export function trendAxisTickLabel(label: string, compact: boolean, singleYear: boolean) {
-  return compact && singleYear ? label.replace(/\s+\d{4}$/, "") : label;
+  return compact && singleYear ? label.replace(YEAR_SUFFIX_RE, "") : label;
 }
 
 export function rankingAxisTickLabel(name: string, compact: boolean) {
@@ -205,20 +230,76 @@ export function csvAmount(value: bigint | string | null | undefined) {
   if (cents === null) return "";
   const negative = cents < 0n;
   const abs = negative ? -cents : cents;
-  const whole = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const whole = (abs / 100n).toString().replace(CSV_THOUSANDS_RE, ".");
   return `${negative ? "-" : ""}${whole},${String(abs % 100n).padStart(2, "0")}`;
 }
 
 export function csvDate(value: string | null | undefined) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  const match = CSV_DATE_RE.exec(value ?? "");
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value ?? "";
 }
 
 export function csvCell(value: string | number) {
   let text = String(value);
-  if (/^[\s]*[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (CSV_FORMULA_RE.test(text)) text = `'${text}`;
   return `"${text.replace(/"/g, '""')}"`;
 }
 export function hotelsCsv(headers: string[], rows: (string | number)[][]) {
   return "\uFEFF" + [headers, ...rows].map(row => row.map(csvCell).join(";")).join("\r\n");
+}
+
+export function hotelRoomDirtyKey(stay: Pick<HotelStay, "source" | "id" | "room_count">) {
+  return `rooms:${stay.source}:${stay.id}:${stay.room_count ?? ""}`;
+}
+
+export function hotelBreakfastVersionKey(
+  stay: Pick<
+    HotelStay,
+    | "source"
+    | "id"
+    | "breakfast_mode"
+    | "breakfast_count"
+    | "breakfast_total"
+    | "breakfast_currency"
+    | "currency"
+    | "breakfast_payer"
+    | "breakfast_notes"
+  >,
+) {
+  return [
+    stay.source,
+    stay.id,
+    stay.breakfast_mode ?? "unknown",
+    stay.breakfast_count ?? "",
+    stay.breakfast_total ?? "",
+    stay.breakfast_currency ?? stay.currency,
+    stay.breakfast_payer ?? "unknown",
+    stay.breakfast_notes ?? "",
+  ].join("|");
+}
+
+export function hotelBreakfastDirtyKey(
+  stay: Parameters<typeof hotelBreakfastVersionKey>[0],
+) {
+  return `breakfast:${hotelBreakfastVersionKey(stay)}`;
+}
+
+export function hasActiveHotelDirtyRows(
+  dirtyRows: ReadonlySet<string>,
+  providerId: string | null | undefined,
+  stays: readonly HotelStay[],
+) {
+  if (dirtyRows.size === 0) return false;
+  if (
+    dirtyRows.has(`hotel-breakfast-terms:${providerId}`) ||
+    dirtyRows.has(`documents:${providerId}`)
+  ) {
+    return true;
+  }
+  for (const stay of stays) {
+    if (dirtyRows.has(hotelRoomDirtyKey(stay)) || dirtyRows.has(hotelBreakfastDirtyKey(stay))) {
+      return true;
+    }
+  }
+  return false;
 }

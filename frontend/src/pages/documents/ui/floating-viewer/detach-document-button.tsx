@@ -5,15 +5,7 @@ import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { openDetachedDocument, type DetachedDocumentRef } from "./detached-document-store";
 
-export function DetachDocumentButton({
-  documentId,
-  title,
-  list,
-  onDetached,
-  variant = "outline",
-  className,
-  disabled,
-}: {
+export function DetachDocumentButton(props: {
   documentId: string;
   title: string;
   list?: readonly DetachedDocumentRef[] | null;
@@ -22,6 +14,8 @@ export function DetachDocumentButton({
   className?: string;
   disabled?: boolean;
 }) {
+  const { documentId, title, list, onDetached, className, disabled } = props;
+  const variant = props.variant ?? "outline";
   const { lang } = useLang();
   const user = useOptionalAuthUser();
   if (user?.role === "patient") return null;

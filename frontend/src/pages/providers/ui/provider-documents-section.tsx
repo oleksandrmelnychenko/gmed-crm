@@ -14,6 +14,7 @@ import { apiFetch, clearApiCache, downloadApiFile } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import type { PatientSummary } from "@/pages/patients/model/list-model";
+import { runWithErrorHandling } from "../model/async-helpers";
 import type { ProviderDetail } from "../model/types";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 
@@ -30,6 +31,19 @@ type ProviderDocument = {
   uploaded_by_name: string;
   created_at: string;
 };
+
+type PatientOption = {
+  id: string;
+  patientNumber: string;
+  name: string;
+};
+
+type ErrorState = {
+  message: string;
+  isFallback: boolean;
+};
+
+const EMPTY_ERROR: ErrorState = { message: "", isFallback: false };
 
 const copy = {
   de: {
@@ -84,10 +98,114 @@ const copy = {
   },
 } as const;
 
+type ProviderDocumentsCopy = (typeof copy)[keyof typeof copy];
+
 function formatSize(value: number | null) {
   if (!value) return "—";
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function toErrorState(err: unknown): ErrorState {
+  if (err instanceof Error && err.message) {
+    return { message: err.message, isFallback: false };
+  }
+  return { message: "", isFallback: true };
+}
+
+function ProviderDocumentUploadDialog({
+  providerId,
+  patientOptions,
+  labels,
+  onClose,
+  onUploaded,
+}: {
+  providerId: string;
+  patientOptions: PatientOption[];
+  labels: ProviderDocumentsCopy;
+  onClose: () => void;
+  onUploaded: () => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [notes, setNotes] = useState("");
+  const [patientId, setPatientId] = useState("");
+  const [isMedical, setIsMedical] = useState(false);
+  const [uploadError, setUploadError] = useState<ErrorState>(EMPTY_ERROR);
+  const errorMessage = uploadError.isFallback ? labels.error : uploadError.message;
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting || submittingRef.current || !file || (isMedical && !patientId)) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setUploadError(EMPTY_ERROR);
+    const selectedFile = file;
+    const trimmedTitle = title.trim();
+    const trimmedNotes = notes.trim();
+    const selectedPatientId = patientId;
+    const medicalFlag = String(isMedical);
+    const targetPath = `/providers/${providerId}/documents`;
+
+    await runWithErrorHandling(
+      async () => {
+        const body = new FormData();
+        body.append("file", selectedFile);
+        body.append("title", trimmedTitle);
+        body.append("notes", trimmedNotes);
+        body.append("patient_id", selectedPatientId);
+        body.append("is_medical", medicalFlag);
+        await apiFetch(targetPath, {
+          method: "POST",
+          body,
+          timeoutMs: 90_000,
+        });
+        clearApiCache(targetPath);
+        onUploaded();
+      },
+      (err) => {
+        setUploadError(toErrorState(err));
+      },
+      () => {
+        submittingRef.current = false;
+        setSubmitting(false);
+      },
+    );
+  }
+
+  return (
+    <Dialog open onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <AdminDialogScaffold
+        icon={FileUp}
+        title={labels.upload}
+        maxWidthClassName="sm:max-w-[640px]"
+        onSubmit={(event) => void submit(event)}
+        footer={
+          <SheetActionsFooter>
+            <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" disabled={submitting} onClick={onClose}>{labels.cancel}</Button>
+            <Button type="submit" size="sm" className="h-8 gap-1.5 rounded-lg" disabled={submitting || !file || (isMedical && !patientId)}>{submitting ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}{submitting ? labels.saving : labels.save}</Button>
+          </SheetActionsFooter>
+        }
+      >
+        {errorMessage ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{errorMessage}</p> : null}
+        <AdminFormSection icon={Paperclip} title={labels.file}>
+          <input ref={fileRef} aria-label={labels.file} type="file" required accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" className="hidden" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          <Button type="button" variant="outline" className="h-auto min-h-10 w-full justify-start gap-2 rounded-lg bg-muted/40 py-2 text-left text-xs whitespace-normal" onClick={() => fileRef.current?.click()}><Paperclip className="size-4 shrink-0 text-primary" /><span className="min-w-0 break-all">{file?.name || labels.chooseFile}</span></Button>
+          <Field label={labels.titleField} htmlFor="provider-document-title"><Input id="provider-document-title" className={inputClass} value={title} maxLength={255} placeholder={file?.name || ""} onChange={(event) => setTitle(event.target.value)} /></Field>
+        </AdminFormSection>
+        <AdminFormSection icon={ContactRound} title={labels.linkPatient}>
+          <Field label={labels.patient} htmlFor="provider-document-patient"><NativeComboboxSelect id="provider-document-patient" className={selectClass} value={patientId} required={isMedical} onChange={(event) => setPatientId(event.target.value)}><option value="">{labels.noPatient}</option>{patientOptions.map((patient) => <option key={patient.id} value={patient.id}>{patient.name} · {patient.patientNumber}</option>)}</NativeComboboxSelect></Field>
+          <label className="flex items-start gap-2 py-1 text-xs"><input type="checkbox" className={checkboxClass} checked={isMedical} onChange={(event) => setIsMedical(event.target.checked)} /><span className="font-medium">{labels.medicalToggle}</span></label>
+        </AdminFormSection>
+        <AdminFormSection icon={NotebookPen} title={labels.notes}>
+          <textarea aria-label={labels.notes} className={textareaClass} value={notes} maxLength={4000} onChange={(event) => setNotes(event.target.value)} />
+        </AdminFormSection>
+      </AdminDialogScaffold>
+    </Dialog>
+  );
 }
 
 export function ProviderDocumentsSection({
@@ -99,23 +217,15 @@ export function ProviderDocumentsSection({
 }) {
   const { lang } = useLang();
   const labels = copy[lang];
-  const fileRef = useRef<HTMLInputElement>(null);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
-  const submittingRef = useRef(false);
   const [documents, setDocuments] = useState<ProviderDocument[]>([]);
   const [patientFilter, setPatientFilter] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<ErrorState>(EMPTY_ERROR);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [title, setTitle] = useState("");
-  const [notes, setNotes] = useState("");
-  const [patientId, setPatientId] = useState("");
-  const [isMedical, setIsMedical] = useState(false);
-  const linkedPatientOptions = useMemo(
+  const linkedPatientOptions = useMemo<PatientOption[]>(
     () => detail.linked_patients.map((patient) => ({
       id: patient.id,
       patientNumber: patient.patient_id,
@@ -123,16 +233,21 @@ export function ProviderDocumentsSection({
     })),
     [detail.linked_patients],
   );
-  const [patientOptions, setPatientOptions] = useState(linkedPatientOptions);
+  const [fetchedPatients, setFetchedPatients] = useState<PatientOption[] | null>(null);
+  const patientOptions = canManage && fetchedPatients ? fetchedPatients : linkedPatientOptions;
+  const errorMessage = errorState.isFallback ? labels.error : errorState.message;
 
   useEffect(() => {
-    setPatientOptions(linkedPatientOptions);
     if (!canManage) return;
     let cancelled = false;
-    void apiFetch<PatientSummary[]>("/patients?active_only=true", { cacheTtlMs: 30_000 })
+    const controller = new AbortController();
+    void apiFetch<PatientSummary[]>("/patients?active_only=true", {
+      cacheTtlMs: 30_000,
+      signal: controller.signal,
+    })
       .then((patients) => {
         if (cancelled) return;
-        setPatientOptions(patients.map((patient) => ({
+        setFetchedPatients(patients.map((patient) => ({
           id: patient.id,
           patientNumber: patient.patient_id,
           name: [patient.first_name, patient.last_name].filter(Boolean).join(" ") || patient.patient_id,
@@ -141,8 +256,9 @@ export function ProviderDocumentsSection({
       .catch(() => undefined);
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [canManage, linkedPatientOptions]);
+  }, [canManage]);
 
   const loadDocuments = useCallback(async () => {
     loadAbortRef.current?.abort();
@@ -150,27 +266,33 @@ export function ProviderDocumentsSection({
     loadAbortRef.current = controller;
     const seq = ++loadSeqRef.current;
     setLoading(true);
-    setError("");
-    try {
-      const params = new URLSearchParams();
-      if (patientFilter) params.set("patient_id", patientFilter);
-      if (query.trim()) params.set("q", query.trim());
-      const path = `/providers/${detail.id}/documents${params.size ? `?${params.toString()}` : ""}`;
-      const rows = await apiFetch<ProviderDocument[]>(path, {
-        forceFresh: true,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || loadSeqRef.current !== seq) return;
-      setDocuments(rows);
-    } catch (loadError) {
-      if (controller.signal.aborted || loadSeqRef.current !== seq) return;
-      setError(loadError instanceof Error ? loadError.message : labels.error);
-    } finally {
-      if (!controller.signal.aborted && loadSeqRef.current === seq) {
-        setLoading(false);
-      }
-    }
-  }, [detail.id, labels.error, patientFilter, query]);
+    setErrorState(EMPTY_ERROR);
+    const params = new URLSearchParams();
+    if (patientFilter) params.set("patient_id", patientFilter);
+    const trimmedQuery = query.trim();
+    if (trimmedQuery) params.set("q", trimmedQuery);
+    const path = `/providers/${detail.id}/documents${params.size ? `?${params.toString()}` : ""}`;
+
+    await runWithErrorHandling(
+      async () => {
+        const rows = await apiFetch<ProviderDocument[]>(path, {
+          forceFresh: true,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || loadSeqRef.current !== seq) return;
+        setDocuments(rows);
+      },
+      (loadError) => {
+        if (controller.signal.aborted || loadSeqRef.current !== seq) return;
+        setErrorState(toErrorState(loadError));
+      },
+      () => {
+        if (!controller.signal.aborted && loadSeqRef.current === seq) {
+          setLoading(false);
+        }
+      },
+    );
+  }, [detail.id, patientFilter, query]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadDocuments(), 200);
@@ -180,44 +302,19 @@ export function ProviderDocumentsSection({
     };
   }, [loadDocuments]);
 
-  function openUpload() {
-    setFile(null);
-    setTitle("");
-    setNotes("");
-    setPatientId("");
-    setIsMedical(false);
-    setError("");
+  const handleOpenUpload = useCallback(() => {
+    setErrorState(EMPTY_ERROR);
     setDialogOpen(true);
-  }
+  }, []);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting || submittingRef.current || !file || (isMedical && !patientId)) return;
-    submittingRef.current = true;
-    setSubmitting(true);
-    setError("");
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("title", title.trim());
-      body.append("notes", notes.trim());
-      body.append("patient_id", patientId);
-      body.append("is_medical", String(isMedical));
-      await apiFetch(`/providers/${detail.id}/documents`, {
-        method: "POST",
-        body,
-        timeoutMs: 90_000,
-      });
-      clearApiCache(`/providers/${detail.id}/documents`);
-      setDialogOpen(false);
-      await loadDocuments();
-    } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : labels.error);
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
-    }
-  }
+  const handleCloseUpload = useCallback(() => {
+    setDialogOpen(false);
+  }, []);
+
+  const handleUploaded = useCallback(() => {
+    setDialogOpen(false);
+    void loadDocuments();
+  }, [loadDocuments]);
 
   return (
     <section className="space-y-0 overflow-hidden rounded-lg bg-card">
@@ -225,7 +322,7 @@ export function ProviderDocumentsSection({
         <span className="flex shrink-0 items-center gap-2 self-center text-[13px] font-semibold tracking-tight text-foreground">
           <SectionHeading icon={FolderOpen}>{labels.title}</SectionHeading>
         </span>
-        {canManage ? <Button type="button" size="sm" className="h-8 shrink-0 self-center rounded-lg" onClick={openUpload}><Plus className="size-3.5" />{labels.upload}</Button> : null}
+        {canManage ? <Button type="button" size="sm" className="h-8 shrink-0 self-center rounded-lg" onClick={handleOpenUpload}><Plus className="size-3.5" />{labels.upload}</Button> : null}
         <span aria-hidden className="mx-1 hidden h-4 w-px shrink-0 self-center bg-border sm:inline-block" />
         <div className="relative w-full min-w-0 sm:min-w-[240px] sm:flex-1"><Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input data-readonly="exempt" className="h-8 bg-field pl-8 text-base lg:text-xs pointer-coarse:text-base" value={query} placeholder={labels.search} onChange={(event) => setQuery(event.target.value)} /></div>
         <NativeComboboxSelect className="h-8 w-full shrink-0 rounded-md border border-input bg-field px-3 text-base sm:w-[220px] lg:text-xs pointer-coarse:text-base" value={patientFilter} onChange={(event) => setPatientFilter(event.target.value)}>
@@ -234,10 +331,10 @@ export function ProviderDocumentsSection({
         </NativeComboboxSelect>
       </div>
 
-      {error && !dialogOpen ? <p className="border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+      {errorMessage && !dialogOpen ? <p className="border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{errorMessage}</p> : null}
       <div className="divide-y md:hidden">
         {documents.map((document) => (
-          <div key={document.id} className="space-y-2 p-3 text-sm">
+          <div key={document.id} className="space-y-2 p-3 text-sm [content-visibility:auto] [contain-intrinsic-size:auto_120px]">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <p className="break-words font-medium">{document.auto_name}</p>
@@ -253,9 +350,9 @@ export function ProviderDocumentsSection({
                   aria-label={document.original_filename || document.auto_name}
                   title={document.original_filename || document.auto_name}
                   onClick={() => {
-                    setError("");
+                    setErrorState(EMPTY_ERROR);
                     void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name).catch((downloadError: unknown) => {
-                      setError(downloadError instanceof Error ? downloadError.message : labels.error);
+                      setErrorState(toErrorState(downloadError));
                     });
                   }}
                 >
@@ -297,7 +394,7 @@ export function ProviderDocumentsSection({
                 <td className="px-3 py-2.5"><p>{document.patient_name || labels.noPatient}</p>{document.patient_number ? <p className="text-xs text-muted-foreground">{document.patient_number}</p> : null}</td>
                 <td className="px-3 py-2.5"><Badge variant="outline" className={document.is_medical ? "border-sky-200 bg-sky-50 text-sky-700" : ""}>{document.is_medical ? labels.medical : labels.provider}</Badge></td>
                 <td className="px-3 py-2.5"><p>{formatAppDate(document.created_at)}</p><p className="text-xs text-muted-foreground">{document.uploaded_by_name}</p></td>
-                <td className="px-1 py-2.5"><div className="flex items-center justify-end gap-1"><DocumentSignatureAction documentId={document.id} title={document.original_filename || document.auto_name} iconOnly onDone={() => void loadDocuments()} /><Button type="button" size="icon-sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" title={document.original_filename || document.auto_name} onClick={() => { setError(""); void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name).catch((downloadError: unknown) => { setError(downloadError instanceof Error ? downloadError.message : labels.error); }); }}><Download /></Button></div></td>
+                <td className="px-1 py-2.5"><div className="flex items-center justify-end gap-1"><DocumentSignatureAction documentId={document.id} title={document.original_filename || document.auto_name} iconOnly onDone={() => void loadDocuments()} /><Button type="button" size="icon-sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={document.original_filename || document.auto_name} title={document.original_filename || document.auto_name} onClick={() => { setErrorState(EMPTY_ERROR); void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name).catch((downloadError: unknown) => { setErrorState(toErrorState(downloadError)); }); }}><Download /></Button></div></td>
               </tr>
             ))}
             {!loading && documents.length === 0 ? <tr><td colSpan={5} className="px-3 py-5 text-center text-muted-foreground">{labels.empty}</td></tr> : null}
@@ -306,34 +403,15 @@ export function ProviderDocumentsSection({
         </table>
       </div>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <AdminDialogScaffold
-          icon={FileUp}
-          title={labels.upload}
-          maxWidthClassName="sm:max-w-[640px]"
-          onSubmit={(event) => void submit(event)}
-          footer={
-            <SheetActionsFooter>
-              <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" disabled={submitting} onClick={() => setDialogOpen(false)}>{labels.cancel}</Button>
-              <Button type="submit" size="sm" className="h-8 gap-1.5 rounded-lg" disabled={submitting || !file || (isMedical && !patientId)}>{submitting ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}{submitting ? labels.saving : labels.save}</Button>
-            </SheetActionsFooter>
-          }
-        >
-            {error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
-            <AdminFormSection icon={Paperclip} title={labels.file}>
-              <input ref={fileRef} aria-label={labels.file} type="file" required accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" className="hidden" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-              <Button type="button" variant="outline" className="h-auto min-h-10 w-full justify-start gap-2 rounded-lg bg-muted/40 py-2 text-left text-xs whitespace-normal" onClick={() => fileRef.current?.click()}><Paperclip className="size-4 shrink-0 text-primary" /><span className="min-w-0 break-all">{file?.name || labels.chooseFile}</span></Button>
-              <Field label={labels.titleField} htmlFor="provider-document-title"><Input id="provider-document-title" className={inputClass} value={title} maxLength={255} placeholder={file?.name || ""} onChange={(event) => setTitle(event.target.value)} /></Field>
-            </AdminFormSection>
-            <AdminFormSection icon={ContactRound} title={labels.linkPatient}>
-              <Field label={labels.patient} htmlFor="provider-document-patient"><NativeComboboxSelect id="provider-document-patient" className={selectClass} value={patientId} required={isMedical} onChange={(event) => setPatientId(event.target.value)}><option value="">{labels.noPatient}</option>{patientOptions.map((patient) => <option key={patient.id} value={patient.id}>{patient.name} · {patient.patientNumber}</option>)}</NativeComboboxSelect></Field>
-              <label className="flex items-start gap-2 py-1 text-xs"><input type="checkbox" className={checkboxClass} checked={isMedical} onChange={(event) => setIsMedical(event.target.checked)} /><span className="font-medium">{labels.medicalToggle}</span></label>
-            </AdminFormSection>
-            <AdminFormSection icon={NotebookPen} title={labels.notes}>
-              <textarea aria-label={labels.notes} className={textareaClass} value={notes} maxLength={4000} onChange={(event) => setNotes(event.target.value)} />
-            </AdminFormSection>
-        </AdminDialogScaffold>
-      </Dialog>
+      {dialogOpen ? (
+        <ProviderDocumentUploadDialog
+          providerId={detail.id}
+          patientOptions={patientOptions}
+          labels={labels}
+          onClose={handleCloseUpload}
+          onUploaded={handleUploaded}
+        />
+      ) : null}
     </section>
   );
 }

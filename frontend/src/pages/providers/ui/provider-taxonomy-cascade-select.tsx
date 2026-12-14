@@ -4,8 +4,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
-  providerTaxonomyChildren,
-  providerTaxonomyKindRoot,
+  buildProviderTaxonomyTreeOptions,
   providerTaxonomyIsLeafSelection,
   providerTaxonomyNodeLabel,
   providerTaxonomyVisiblePathForNodeId,
@@ -17,7 +16,7 @@ import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
 type ProviderTaxonomyCascadeSelectProps = {
   id?: string;
   value: string;
-  nodes: ProviderTaxonomyNode[];
+  nodes: readonly ProviderTaxonomyNode[];
   providerType?: ProviderTaxonomyScope;
   mode?: ProviderTaxonomySelectionMode;
   disabled?: boolean;
@@ -30,61 +29,51 @@ type ProviderTaxonomyCascadeSelectProps = {
   onChange: (value: string) => void;
 };
 
-type TaxonomyTreeOption = {
-  node: ProviderTaxonomyNode;
-  depth: number;
+const LEVEL_PLACEHOLDER_LABELS: Record<ProviderTaxonomyNode["level"], { de: string; ru: string }> = {
+  category: { de: "Providertyp", ru: "Тип провайдера" },
+  group: { de: "Kategorie", ru: "Категория" },
+  subgroup: { de: "Unterkategorie", ru: "Подкатегория" },
+  type: { de: "Typ", ru: "Тип" },
 };
 
 function defaultLevelPlaceholder(level: ProviderTaxonomyNode["level"], lang: "de" | "ru") {
-  const labels: Record<ProviderTaxonomyNode["level"], { de: string; ru: string }> = {
-    category: { de: "Providertyp", ru: "Тип провайдера" },
-    group: { de: "Kategorie", ru: "Категория" },
-    subgroup: { de: "Unterkategorie", ru: "Подкатегория" },
-    type: { de: "Typ", ru: "Тип" },
-  };
-  return labels[level][lang];
+  return LEVEL_PLACEHOLDER_LABELS[level][lang];
 }
 
-export function ProviderTaxonomyCascadeSelect({
-  id,
-  value,
-  nodes,
-  providerType,
-  mode = "any",
-  disabled,
-  placeholder,
-  allLabel,
-  containerClassName,
-  selectClassName,
-  levelPlaceholders,
-  "aria-label": ariaLabel,
-  onChange,
-}: ProviderTaxonomyCascadeSelectProps) {
+export function ProviderTaxonomyCascadeSelect(props: ProviderTaxonomyCascadeSelectProps) {
+  const {
+    id,
+    value,
+    nodes,
+    providerType,
+    disabled,
+    placeholder,
+    allLabel,
+    containerClassName,
+    selectClassName,
+    levelPlaceholders,
+    "aria-label": ariaLabel,
+    onChange,
+  } = props;
+  const mode = props.mode ?? "any";
   const { lang } = useLang();
-  const root = providerTaxonomyKindRoot(nodes, providerType);
-  const treeOptions = useMemo(() => {
-    const result: TaxonomyTreeOption[] = [];
-    const appendChildren = (parentId: string | null, depth: number) => {
-      const children = providerTaxonomyChildren(nodes, parentId, providerType);
-      for (const child of children) {
-        result.push({ node: child, depth });
-        appendChildren(child.id, depth + 1);
-      }
-    };
 
-    appendChildren(root?.id ?? null, 0);
-    return result;
-  }, [nodes, providerType, root?.id]);
-  const selectedNode = useMemo(
-    () => treeOptions.find((option) => option.node.id === value)?.node ?? null,
-    [treeOptions, value],
+  const treeOptions = useMemo(
+    () => buildProviderTaxonomyTreeOptions(nodes, providerType, lang),
+    [lang, nodes, providerType],
   );
+  const optionById = useMemo(
+    () => new Map(treeOptions.map((option) => [option.node.id, option])),
+    [treeOptions],
+  );
+  const selectedOption = value ? optionById.get(value) ?? null : null;
   const selectedTitle = useMemo(() => {
     if (!value) return allLabel ?? placeholder;
+    if (selectedOption) return selectedOption.label;
     const path = providerTaxonomyVisiblePathForNodeId(nodes, value, providerType);
     const labels = path.map((node) => providerTaxonomyNodeLabel(node, lang)).filter(Boolean);
-    return labels.at(-1) ?? (selectedNode ? providerTaxonomyNodeLabel(selectedNode, lang) : placeholder);
-  }, [allLabel, lang, nodes, placeholder, providerType, selectedNode, value]);
+    return labels.at(-1) ?? placeholder;
+  }, [allLabel, lang, nodes, placeholder, providerType, selectedOption, value]);
 
   if (treeOptions.length === 0) {
     return (
@@ -108,7 +97,7 @@ export function ProviderTaxonomyCascadeSelect({
     <div className={cn("flex min-w-0 flex-wrap gap-2", containerClassName)}>
       <NativeComboboxSelect
         id={id}
-        value={selectedNode ? value : ""}
+        value={selectedOption ? value : ""}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled || treeOptions.length === 0}
         className={cn("col-span-full", selectClassName)}
@@ -116,14 +105,10 @@ export function ProviderTaxonomyCascadeSelect({
         aria-label={ariaLabel ?? placeholder}
       >
         <option value="">{allLabel ?? placeholder}</option>
-        {treeOptions.map(({ node, depth }) => {
+        {treeOptions.map(({ node, depth, label, searchText }) => {
           const disabledOption = mode === "leaf" && !providerTaxonomyIsLeafSelection(node);
           const levelPlaceholder =
             levelPlaceholders?.[node.level] ?? defaultLevelPlaceholder(node.level, lang);
-          const label = providerTaxonomyNodeLabel(node, lang);
-          const searchText = providerTaxonomyVisiblePathForNodeId(nodes, node.id, providerType)
-            .map((pathNode) => providerTaxonomyNodeLabel(pathNode, lang))
-            .join(" ");
 
           return (
             <option
@@ -131,7 +116,7 @@ export function ProviderTaxonomyCascadeSelect({
               value={node.id}
               disabled={disabledOption}
               data-disabled-presentation={disabledOption ? "group" : undefined}
-              data-search-text={`${node.code} ${searchText}`}
+              data-search-text={searchText}
             >
               <span
                 className="flex min-w-0 items-start pl-[var(--cascade-indent-mobile)] md:items-center md:pl-[var(--cascade-indent-desktop)]"

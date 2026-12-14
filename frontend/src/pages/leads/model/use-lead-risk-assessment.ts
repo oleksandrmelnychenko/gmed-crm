@@ -21,45 +21,67 @@ export type LeadRiskController = {
   reload: () => Promise<LeadRiskAssessment | null>;
 };
 
+type RiskLoadState = {
+  leadId: string;
+  assessment: LeadRiskAssessment | null;
+  loaded: boolean;
+  error: unknown;
+};
+
 export function useLeadRiskAssessment(leadId: string | null | undefined, version?: unknown) {
-  const [assessment, setAssessment] = useState<LeadRiskAssessment | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [state, setState] = useState<RiskLoadState | null>(null);
   const requestRef = useRef(0);
 
   const reload = useCallback(async () => {
     const request = ++requestRef.current;
     if (!leadId) {
-      setAssessment(null);
-      setError(null);
+      setState(null);
       return null;
     }
     try {
       const next = await fetchLeadRiskAssessment(leadId);
       if (request === requestRef.current) {
-        setAssessment(next);
-        setError(null);
-        setLoaded(true);
+        setState({ leadId, assessment: next, error: null, loaded: true });
       }
       return next;
     } catch (cause) {
+      const caught = cause;
       if (request === requestRef.current) {
-        setError(cause);
-        setLoaded(true);
+        setState((current) => ({
+          leadId,
+          assessment: current?.leadId === leadId ? current.assessment : null,
+          error: caught,
+          loaded: true,
+        }));
       }
       return null;
     }
   }, [leadId]);
 
   useEffect(() => {
-    setAssessment(null);
-    setError(null);
-    setLoaded(false);
-  }, [leadId]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload, version]);
+    if (!leadId) return;
+    const request = ++requestRef.current;
+    let active = true;
+    void fetchLeadRiskAssessment(leadId)
+      .then((next) => {
+        if (active && request === requestRef.current) {
+          setState({ leadId, assessment: next, error: null, loaded: true });
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active && request === requestRef.current) {
+          setState((current) => ({
+            leadId,
+            assessment: current?.leadId === leadId ? current.assessment : null,
+            error: cause,
+            loaded: true,
+          }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [leadId, version]);
 
   useRealtimeSubscription(["lead.updated", "lead.portal_updated"], (event) => {
     if (leadId && event.entity_id === leadId) void reload();
@@ -96,6 +118,11 @@ export function useLeadRiskAssessment(leadId: string | null | undefined, version
     }),
     [leadId, reload],
   );
+
+  const activeState = leadId && state?.leadId === leadId ? state : null;
+  const assessment = activeState?.assessment ?? null;
+  const loaded = activeState?.loaded ?? false;
+  const error = activeState?.error ?? null;
 
   return { assessment, loaded, error, controller };
 }

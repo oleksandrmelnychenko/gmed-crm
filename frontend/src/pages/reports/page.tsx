@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { fetchProviderTaxonomy } from "@/pages/providers/data/provider-api";
 import { ProviderTaxonomyCascadeSelect } from "@/pages/providers/ui/provider-taxonomy-cascade-select";
 import { fetchReportsExport, fetchReportsWorkspace } from "./data/reports-api";
+import { runWithFinally } from "./model/async-helpers";
 import { roleCanOpenReports, triggerBlobDownload } from "./model/report-model";
 import {
   REPORTS_PAGE_INITIAL_STATE,
@@ -67,6 +68,7 @@ function clearReportsStatsCache() {
 function useReportsPageContent() {
   const { user } = useAuth();
   const { lang, t } = useLang();
+  const canOpenReports = roleCanOpenReports(user);
   const locale = lang === "de" ? "de-DE" : "ru-RU";
   const text = useMemo(() => getRevenueReportsText(lang), [lang]);
 
@@ -77,12 +79,14 @@ function useReportsPageContent() {
       loading,
       refreshing,
       error,
+      errorFallback,
       version,
       selectedClinicId,
       selectedTaxonomyNodeId,
       taxonomyNodes,
       taxonomyLoading,
       taxonomyError,
+      taxonomyErrorFallback,
       exportingSection,
       detail,
     },
@@ -104,6 +108,7 @@ function useReportsPageContent() {
       dispatchReportsState(createReportsFieldAction("detail", value)),
     [],
   );
+  const closeDetail = useCallback(() => setDetail(null), [setDetail]);
   const setSelectedTaxonomyNodeId = useCallback(
     (value: string) =>
       dispatchReportsState({ type: "set-taxonomy-filter", value }),
@@ -111,18 +116,19 @@ function useReportsPageContent() {
   );
 
   useDebouncedRealtimeSubscription(REPORTS_REALTIME_EVENTS, () => {
-    if (!roleCanOpenReports(user)) return;
+    if (!canOpenReports) return;
     clearReportsStatsCache();
     dispatchReportsState({ type: "bump-version" });
   }, 300);
 
   useEffect(() => {
-    if (!roleCanOpenReports(user)) {
+    if (!canOpenReports) {
       dispatchReportsState({ type: "restricted" });
       return;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
 
     async function load() {
       dispatchReportsState({ type: "load-start" });
@@ -131,6 +137,7 @@ function useReportsPageContent() {
         const { payload, forecastPayload } =
           await fetchReportsWorkspace<ReportsWorkspacePayload, ForecastingPayload>(
             selectedTaxonomyNodeId,
+            controller.signal,
           );
         if (!cancelled) {
           dispatchReportsState({
@@ -141,9 +148,11 @@ function useReportsPageContent() {
         }
       } catch (err) {
         if (!cancelled) {
+          const message = err instanceof Error && err.message ? err.message : "";
           dispatchReportsState({
             type: "load-error",
-            message: err instanceof Error ? err.message : text.loadError,
+            message,
+            fallback: !message,
           });
         }
       }
@@ -152,11 +161,12 @@ function useReportsPageContent() {
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [selectedTaxonomyNodeId, text.loadError, user?.role, version]);
+  }, [canOpenReports, selectedTaxonomyNodeId, version]);
 
   useEffect(() => {
-    if (!roleCanOpenReports(user)) return;
+    if (!canOpenReports) return;
 
     let cancelled = false;
     dispatchReportsState({ type: "taxonomy-load-start" });
@@ -172,9 +182,11 @@ function useReportsPageContent() {
       })
       .catch((err) => {
         if (!cancelled) {
+          const message = err instanceof Error && err.message ? err.message : "";
           dispatchReportsState({
             type: "taxonomy-load-error",
-            message: err instanceof Error ? err.message : reportTaxonomyLoadError(lang),
+            message,
+            fallback: !message,
           });
         }
       });
@@ -182,7 +194,7 @@ function useReportsPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [lang, user?.role]);
+  }, [canOpenReports]);
 
   const allowedSections = useMemo(
     () => new Set(data?.allowed_sections ?? []),
@@ -209,30 +221,43 @@ function useReportsPageContent() {
     async (section: ReportExportSection) => {
       dispatchReportsState({
         type: "patch",
-        value: { exportingSection: section, error: "" },
+        value: { exportingSection: section, error: "", errorFallback: false },
       });
 
-      try {
-        const { blob, filename } = await fetchReportsExport(
-          section,
-          selectedClinicId,
-          text.exportError,
-          selectedTaxonomyNodeId,
-        );
-        triggerBlobDownload(blob, filename);
-      } catch (err) {
-        dispatchReportsState({
-          type: "patch",
-          value: { error: err instanceof Error ? err.message : text.exportError },
-        });
-      } finally {
-        dispatchReportsState({ type: "patch", value: { exportingSection: "" } });
-      }
+      await runWithFinally(
+        async () => {
+          try {
+            const { blob, filename } = await fetchReportsExport(
+              section,
+              selectedClinicId,
+              text.exportError,
+              selectedTaxonomyNodeId,
+            );
+            triggerBlobDownload(blob, filename);
+          } catch (err) {
+            dispatchReportsState({
+              type: "patch",
+              value: {
+                error: err instanceof Error ? err.message : text.exportError,
+                errorFallback: false,
+              },
+            });
+          }
+        },
+        () => dispatchReportsState({ type: "patch", value: { exportingSection: "" } }),
+      );
     },
     [selectedClinicId, selectedTaxonomyNodeId, text.exportError],
   );
 
-  if (!roleCanOpenReports(user)) {
+  const handleExportSection = useCallback(
+    (section: ReportExportSection) => {
+      void exportSection(section);
+    },
+    [exportSection],
+  );
+
+  if (!canOpenReports) {
     return <ShellBanner tone="warning">{text.accessDescription}</ShellBanner>;
   }
 
@@ -256,6 +281,30 @@ function useReportsPageContent() {
   const showNonMedicalProviders = allowedSections.has("non_medical_providers");
   const showAnyProvidersSection =
     showMedicalProviders || showProviderCosts || showNonMedicalProviders;
+
+  const displayError = error || (errorFallback ? text.loadError : "");
+  const displayTaxonomyError =
+    taxonomyError || (taxonomyErrorFallback ? reportTaxonomyLoadError(lang) : "");
+  const activeClinicId = detail?.kind === "clinic" ? detail.row.provider_id : null;
+  const activeProviderCostId =
+    detail?.kind === "provider_cost"
+      ? `${detail.row.provider_id}-${detail.row.service_label}`
+      : null;
+  const activeDoctorId = detail?.kind === "doctor" ? detail.row.doctor_id : null;
+  const clinicServiceExportingSection =
+    exportingSection === "clinics" || exportingSection === "service_types"
+      ? exportingSection
+      : "";
+  const providersExportingSection =
+    exportingSection === "medical_providers" ||
+    exportingSection === "provider_costs" ||
+    exportingSection === "non_medical_providers"
+      ? exportingSection
+      : "";
+  const geographyDoctorsExportingSection =
+    exportingSection === "countries" || exportingSection === "doctors"
+      ? exportingSection
+      : "";
 
   return (
     <div className="space-y-4">
@@ -290,8 +339,8 @@ function useReportsPageContent() {
         }
       />
 
-      {error ? <ShellBanner tone="error">{error}</ShellBanner> : null}
-      {taxonomyError ? <ShellBanner tone="warning">{taxonomyError}</ShellBanner> : null}
+      {displayError ? <ShellBanner tone="error">{displayError}</ShellBanner> : null}
+      {displayTaxonomyError ? <ShellBanner tone="warning">{displayTaxonomyError}</ShellBanner> : null}
 
       {data ? (
         <>
@@ -328,8 +377,8 @@ function useReportsPageContent() {
               showClinics={allowedSections.has("clinics")}
               showServiceTypes={allowedSections.has("service_types")}
               selectedClinicId={selectedClinicId}
-              detail={detail}
-              exportingSection={exportingSection}
+              activeClinicId={activeClinicId}
+              exportingSection={clinicServiceExportingSection}
               lang={lang}
               locale={locale}
               t={t}
@@ -337,7 +386,7 @@ function useReportsPageContent() {
               taxonomyFilterLabel={taxonomyFilterLabel}
               onToggleClinicDrillDown={toggleClinicDrillDown}
               onSelectDetail={setDetail}
-              onExport={(section) => void exportSection(section)}
+              onExport={handleExportSection}
             />
 
             {showAnyProvidersSection ? (
@@ -350,15 +399,15 @@ function useReportsPageContent() {
                   showProviderCosts={showProviderCosts}
                   showNonMedicalProviders={showNonMedicalProviders}
                   selectedClinic={selectedClinic}
-                  detail={detail}
-                  exportingSection={exportingSection}
+                  activeProviderCostId={activeProviderCostId}
+                  exportingSection={providersExportingSection}
                   lang={lang}
                   locale={locale}
                   t={t}
                   text={text}
                   taxonomyFilterLabel={taxonomyFilterLabel}
                   onSelectDetail={setDetail}
-                  onExport={(section) => void exportSection(section)}
+                  onExport={handleExportSection}
                 />
               </Suspense>
             ) : null}
@@ -372,15 +421,15 @@ function useReportsPageContent() {
                 allowedSectionsList={data.allowed_sections}
                 financialMetricsVisible={data.financial_metrics_visible}
                 selectedClinic={selectedClinic}
-                detail={detail}
-                exportingSection={exportingSection}
+                activeDoctorId={activeDoctorId}
+                exportingSection={geographyDoctorsExportingSection}
                 lang={lang}
                 locale={locale}
                 t={t}
                 text={text}
                 taxonomyFilterLabel={taxonomyFilterLabel}
                 onSelectDetail={setDetail}
-                onExport={(section) => void exportSection(section)}
+                onExport={handleExportSection}
               />
             </Suspense>
           </section>
@@ -394,7 +443,7 @@ function useReportsPageContent() {
                 locale={locale}
                 t={t}
                 text={text}
-                onClose={() => setDetail(null)}
+                onClose={closeDetail}
                 onToggleClinicDrillDown={toggleClinicDrillDown}
               />
             </Suspense>

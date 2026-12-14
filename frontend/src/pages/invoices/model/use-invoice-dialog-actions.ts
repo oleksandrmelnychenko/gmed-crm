@@ -17,6 +17,7 @@ import {
   pdfPreviewBlob,
 } from "@/pages/documents/data/document-api";
 import { splitOrderBasketItem } from "@/pages/orders/data/order-basket-api";
+import { runAsyncAction, runSequentially } from "./async-action";
 
 import {
   createDunningEvent,
@@ -205,23 +206,28 @@ export function useInvoiceDialogActions({
   async function handleOpenInvoicePdfPreview(invoice: InvoiceItem) {
     setInvoicePdfPreviewBusy(true);
     dispatchWorkspaceState({ detailError: null });
-    try {
-      const blob = await pdfPreviewBlob(await fetchInvoicePdfBlob(invoice.id));
-      if (!blob) throw new Error(text.pdfOpenError);
-      const data = await blob.arrayBuffer();
-      setInvoicePdfPreview({
-        data,
-        title: invoice.invoice_number
-          ? `${invoice.invoice_number}.pdf`
-          : t.revenue_invoices_pdf_fallback_filename,
-      });
-    } catch (error) {
-      dispatchWorkspaceState({
-        detailError: error instanceof Error ? error.message : text.pdfOpenError,
-      });
-    } finally {
-      setInvoicePdfPreviewBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const blob = await pdfPreviewBlob(await fetchInvoicePdfBlob(invoice.id));
+        if (!blob) {
+          dispatchWorkspaceState({ detailError: text.pdfOpenError });
+          return;
+        }
+        const data = await blob.arrayBuffer();
+        setInvoicePdfPreview({
+          data,
+          title: invoice.invoice_number
+            ? `${invoice.invoice_number}.pdf`
+            : t.revenue_invoices_pdf_fallback_filename,
+        });
+      },
+      (error) => {
+        dispatchWorkspaceState({
+          detailError: error instanceof Error ? error.message : text.pdfOpenError,
+        });
+      },
+      () => setInvoicePdfPreviewBusy(false),
+    );
   }
 
   async function handleCreateInvoice(event: FormEvent<HTMLFormElement>) {
@@ -253,57 +259,62 @@ export function useInvoiceDialogActions({
     setUiField("createBusy", true);
     setUiField("createError", null);
     let basketSplit = false;
-    try {
-      const selectedLines = invoiceLineSelectionPayload(createForm);
-      const documentTerms = createDocumentTermsPayload(createForm);
-      for (const split of interimServiceSplits(createForm, deliveredServices)) {
-        await splitOrderBasketItem(
-          selectedCreateQuote.order_id,
-          split.orderLeistungId,
-          split.quantity,
-          split.remainder,
+    await runAsyncAction(
+      async () => {
+        const selectedLines = invoiceLineSelectionPayload(createForm);
+        const documentTerms = createDocumentTermsPayload(createForm);
+        await runSequentially(
+          interimServiceSplits(createForm, deliveredServices),
+          async (split) => {
+            await splitOrderBasketItem(
+              selectedCreateQuote.order_id,
+              split.orderLeistungId,
+              split.quantity,
+              split.remainder,
+            );
+            basketSplit = true;
+          },
         );
-        basketSplit = true;
-      }
-      const created = await createInvoice(
-        createForm.quoteId,
-        prepaymentAdvance
-          ? {
-              invoice_type: "advance",
-              advance_basis: "prepayment",
-              due_date: createForm.dueDate || null,
-              notes: createForm.notes.trim() || null,
-              internal_note: createForm.internalNote.trim() || null,
-              ...documentTerms,
-            }
-          : {
-              invoice_type: createForm.invoiceType,
-              ...(createForm.invoiceType === "advance" ? { advance_basis: "positions" } : {}),
-              due_date: createForm.dueDate || null,
-              notes: createForm.notes.trim() || null,
-              internal_note: createForm.internalNote.trim() || null,
-              ...(overageOnly || closingFinal ? {} : { line_items: selectedLines }),
-              ...documentTerms,
-              ...(createForm.invoiceType === "final" || createForm.invoiceType === "interim"
-                ? { order_services: finalOrderServicesPayload(createForm, deliveredServices) }
-                : {}),
-            },
-      );
-      clearApiCache();
-      setUiField("createOpen", false);
-      setUiField("createForm", blankCreateForm(filters.quoteId));
-      setUiField("createError", null);
-      triggerReload();
-      showInvoice(created.id, { create: null });
-    } catch (error) {
-      setUiField("createError", invoiceCreationErrorMessage(error, lang, t.common_error));
-      if (basketSplit) {
+        const created = await createInvoice(
+          createForm.quoteId,
+          prepaymentAdvance
+            ? {
+                invoice_type: "advance",
+                advance_basis: "prepayment",
+                due_date: createForm.dueDate || null,
+                notes: createForm.notes.trim() || null,
+                internal_note: createForm.internalNote.trim() || null,
+                ...documentTerms,
+              }
+            : {
+                invoice_type: createForm.invoiceType,
+                ...(createForm.invoiceType === "advance" ? { advance_basis: "positions" } : {}),
+                due_date: createForm.dueDate || null,
+                notes: createForm.notes.trim() || null,
+                internal_note: createForm.internalNote.trim() || null,
+                ...(overageOnly || closingFinal ? {} : { line_items: selectedLines }),
+                ...documentTerms,
+                ...(createForm.invoiceType === "final" || createForm.invoiceType === "interim"
+                  ? { order_services: finalOrderServicesPayload(createForm, deliveredServices) }
+                  : {}),
+              },
+        );
         clearApiCache();
+        setUiField("createOpen", false);
+        setUiField("createForm", blankCreateForm(filters.quoteId));
+        setUiField("createError", null);
         triggerReload();
-      }
-    } finally {
-      setUiField("createBusy", false);
-    }
+        showInvoice(created.id, { create: null });
+      },
+      (error) => {
+        setUiField("createError", invoiceCreationErrorMessage(error, lang, t.common_error));
+        if (basketSplit) {
+          clearApiCache();
+          triggerReload();
+        }
+      },
+      () => setUiField("createBusy", false),
+    );
   }
 
   const statusDirty = Boolean(detail && statusFormChanges(statusForm, detail));
@@ -325,80 +336,89 @@ export function useInvoiceDialogActions({
     draftDeleteBusyRef.current = true;
     setDraftDeleteBusy(true);
     setDraftDeleteError(null);
-    try {
-      await deleteInvoiceDraft(detail.id);
-      setDraftDeleteOpen(false);
-      dispatchWorkspaceState({ selectedInvoiceId: "", detail: null });
-      syncQuery({ invoice: null }, { replace: true });
-      clearApiCache("/invoices");
-      triggerReload();
-    } catch (error) {
-      setDraftDeleteError(localizeInvoiceError(error, lang, t.common_error));
-    } finally {
-      draftDeleteBusyRef.current = false;
-      setDraftDeleteBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await deleteInvoiceDraft(detail.id);
+        setDraftDeleteOpen(false);
+        dispatchWorkspaceState({ selectedInvoiceId: "", detail: null });
+        syncQuery({ invoice: null }, { replace: true });
+        clearApiCache("/invoices");
+        triggerReload();
+      },
+      (error) => {
+        setDraftDeleteError(localizeInvoiceError(error, lang, t.common_error));
+      },
+      () => {
+        draftDeleteBusyRef.current = false;
+        setDraftDeleteBusy(false);
+      },
+    );
   }
 
-  async function handleSaveStatus(confirmed: Record<string, boolean> = {}) {
+  async function handleSaveStatus(confirmedArg?: Record<string, boolean>) {
+    const confirmed = confirmedArg ?? {};
     if (!statusDirty || statusBusy || statusFormProblem) return;
     if (!selectedInvoiceId) return;
     setUiField("statusBusy", true);
     setStatusConfirmation(null);
-    try {
-      await updateInvoiceStatus(selectedInvoiceId, {
-        status: statusForm.status,
-        due_date: statusForm.dueDate || null,
-        ...(statusNotesLocked ? {} : { notes: statusForm.notes.trim() || null }),
-        reason: statusForm.reason.trim() || null,
-        ...confirmed,
-      });
-      setUiField("statusError", null);
-      triggerReload();
-      setStatusDialogOpen(false);
-    } catch (error) {
-      const field = invoiceConfirmationField(error);
-      if (field && !confirmed[field]) {
-        setUiField("statusError", null);
-        setStatusConfirmation({
-          field,
-          message: localizeInvoiceError(error, lang, t.common_error, detail?.currency),
-          confirmed,
+    await runAsyncAction(
+      async () => {
+        await updateInvoiceStatus(selectedInvoiceId, {
+          status: statusForm.status,
+          due_date: statusForm.dueDate || null,
+          ...(statusNotesLocked ? {} : { notes: statusForm.notes.trim() || null }),
+          reason: statusForm.reason.trim() || null,
+          ...confirmed,
         });
-      } else {
-        setUiField(
-          "statusError",
-          localizeInvoiceError(error, lang, t.common_error, detail?.currency, {
-            counterparty: isCounterpartyInvoice(detail),
-            orderBound: Boolean(detail?.order_id),
-          }),
-        );
-      }
-    } finally {
-      setUiField("statusBusy", false);
-    }
+        setUiField("statusError", null);
+        triggerReload();
+        setStatusDialogOpen(false);
+      },
+      (error) => {
+        const field = invoiceConfirmationField(error);
+        if (field && !confirmed[field]) {
+          setUiField("statusError", null);
+          setStatusConfirmation({
+            field,
+            message: localizeInvoiceError(error, lang, t.common_error, detail?.currency),
+            confirmed,
+          });
+        } else {
+          setUiField(
+            "statusError",
+            localizeInvoiceError(error, lang, t.common_error, detail?.currency, {
+              counterparty: isCounterpartyInvoice(detail),
+              orderBound: Boolean(detail?.order_id),
+            }),
+          );
+        }
+      },
+      () => setUiField("statusBusy", false),
+    );
   }
 
   async function handleSaveVisibility() {
     if (!visibilityDirty || visibilityBusy) return;
     if (!selectedInvoiceId) return;
     setUiField("visibilityBusy", true);
-    try {
-      await updateInvoiceVisibility(selectedInvoiceId, {
-        portal_visible: visibilityForm.portalVisible,
-        hide_amounts_from_patient: visibilityForm.hideAmountsFromPatient,
-        line_items_visible_to_patient: visibilityForm.lineItemsVisibleToPatient,
-        pdf_visible_to_patient: visibilityForm.pdfVisibleToPatient,
-        visibility_note: visibilityForm.visibilityNote.trim() || null,
-      });
-      setUiField("visibilityError", null);
-      triggerReload();
-      setUiField("visibilityDialogOpen", false);
-    } catch (error) {
-      setUiField("visibilityError", localizeInvoiceError(error, lang, t.common_error));
-    } finally {
-      setUiField("visibilityBusy", false);
-    }
+    await runAsyncAction(
+      async () => {
+        await updateInvoiceVisibility(selectedInvoiceId, {
+          portal_visible: visibilityForm.portalVisible,
+          hide_amounts_from_patient: visibilityForm.hideAmountsFromPatient,
+          line_items_visible_to_patient: visibilityForm.lineItemsVisibleToPatient,
+          pdf_visible_to_patient: visibilityForm.pdfVisibleToPatient,
+          visibility_note: visibilityForm.visibilityNote.trim() || null,
+        });
+        setUiField("visibilityError", null);
+        triggerReload();
+        setUiField("visibilityDialogOpen", false);
+      },
+      (error) => {
+        setUiField("visibilityError", localizeInvoiceError(error, lang, t.common_error));
+      },
+      () => setUiField("visibilityBusy", false),
+    );
   }
 
   async function handleSavePayer() {
@@ -420,40 +440,46 @@ export function useInvoiceDialogActions({
       return;
     }
     setUiField("payerBusy", true);
-    try {
-      const includeCounterpartyFields =
-        isCounterpartyInvoice(detail) ||
-        Boolean(
-          detail?.payer?.vat_id ||
-            detail?.payer?.tax_number ||
-            detail?.payer?.buyer_reference ||
-            payerForm.vatId?.trim() ||
-            payerForm.taxNumber?.trim() ||
-            payerForm.buyerReference?.trim(),
+    await runAsyncAction(
+      async () => {
+        const includeCounterpartyFields =
+          isCounterpartyInvoice(detail) ||
+          Boolean(
+            detail?.payer?.vat_id ||
+              detail?.payer?.tax_number ||
+              detail?.payer?.buyer_reference ||
+              payerForm.vatId?.trim() ||
+              payerForm.taxNumber?.trim() ||
+              payerForm.buyerReference?.trim(),
+          );
+        await updateInvoicePayer(
+          selectedInvoiceId,
+          payerFormToPayload(payerForm, { includeCounterpartyFields }),
         );
-      await updateInvoicePayer(
-        selectedInvoiceId,
-        payerFormToPayload(payerForm, { includeCounterpartyFields }),
-      );
-      setUiField("payerError", null);
-      triggerReload();
-      setUiField("payerDialogOpen", false);
-    } catch (error) {
-      setUiField("payerError", localizeInvoiceError(error, lang, t.common_error));
-    } finally {
-      setUiField("payerBusy", false);
-    }
+        setUiField("payerError", null);
+        triggerReload();
+        setUiField("payerDialogOpen", false);
+      },
+      (error) => {
+        setUiField("payerError", localizeInvoiceError(error, lang, t.common_error));
+      },
+      () => setUiField("payerBusy", false),
+    );
   }
 
   async function handleSaveLineComment(lineIndex: number, comment: string) {
     if (!selectedInvoiceId) return;
-    try {
-      await updateInvoiceLineComments(selectedInvoiceId, [
-        { line_index: lineIndex, comment: comment || null },
-      ]);
-    } catch (error) {
-      throw new Error(localizeInvoiceError(error, lang, t.common_error), { cause: error });
-    }
+    let failure: Error | null = null;
+    await runAsyncAction(
+      () =>
+        updateInvoiceLineComments(selectedInvoiceId, [
+          { line_index: lineIndex, comment: comment || null },
+        ]),
+      (error) => {
+        failure = new Error(localizeInvoiceError(error, lang, t.common_error), { cause: error });
+      },
+    );
+    if (failure) throw failure;
     clearApiCache();
     triggerReload();
   }
@@ -465,39 +491,35 @@ export function useInvoiceDialogActions({
     dunningRequestPending.current = true;
     setUiField("dunningBusy", true);
     setUiField("dunningError", null);
-    try {
-      const created = await createDunningEvent(selectedInvoiceId, {
-        level: nextDunning,
-        note: dunningForm.note.trim() || null,
-        ...(dunningDeadline ? { deadline_override_reason: dunningOverrideReason.trim() } : {}),
-      });
-      dispatchWorkspaceState((current) => ({
-        dunningEvents: [...current.dunningEvents, created],
-      }));
-      setUiField("dunningForm", { note: "" });
-      setDunningOverrideReason("");
-      setUiField("dunningDialogOpen", false);
-      setUiField("dunningError", null);
-      triggerReload();
-    } catch (error) {
-      setUiField(
-        "dunningError",
-        isDunningDeadlineError(error)
-          ? localizeInvoiceError(error, lang, t.common_error)
-          : t[dunningErrorKey(error)],
-      );
-    } finally {
-      dunningRequestPending.current = false;
-      setUiField("dunningBusy", false);
-    }
-  }
-
-  function openAccountingEntry(entry: AccountingEntry) {
-    if (entry.invoice_id) {
-      showInvoice(entry.invoice_id);
-    } else if (entry.source_document_id) {
-      void openAccountingOriginal(entry.source_document_id);
-    }
+    await runAsyncAction(
+      async () => {
+        const created = await createDunningEvent(selectedInvoiceId, {
+          level: nextDunning,
+          note: dunningForm.note.trim() || null,
+          ...(dunningDeadline ? { deadline_override_reason: dunningOverrideReason.trim() } : {}),
+        });
+        dispatchWorkspaceState((current) => ({
+          dunningEvents: [...current.dunningEvents, created],
+        }));
+        setUiField("dunningForm", { note: "" });
+        setDunningOverrideReason("");
+        setUiField("dunningDialogOpen", false);
+        setUiField("dunningError", null);
+        triggerReload();
+      },
+      (error) => {
+        setUiField(
+          "dunningError",
+          isDunningDeadlineError(error)
+            ? localizeInvoiceError(error, lang, t.common_error)
+            : t[dunningErrorKey(error)],
+        );
+      },
+      () => {
+        dunningRequestPending.current = false;
+        setUiField("dunningBusy", false);
+      },
+    );
   }
 
   async function openAccountingOriginal(documentId: string) {
@@ -508,18 +530,29 @@ export function useInvoiceDialogActions({
       return;
     }
     if (previewWindow) previewWindow.opener = null;
-    try {
-      if (standalonePwa) {
-        const { blob, filename } = await fetchDocumentBlob(documentId, true);
-        triggerBlobDownload(blob, filename || `document-${documentId.slice(0, 8)}.pdf`);
-      } else {
-        await openDocumentPreview(documentId, text.pdfOpenError, previewWindow);
-      }
-    } catch (error) {
-      previewWindow?.close();
-      dispatchWorkspaceState({
-        accountingError: error instanceof Error ? error.message : text.pdfOpenError,
-      });
+    await runAsyncAction(
+      async () => {
+        if (standalonePwa) {
+          const { blob, filename } = await fetchDocumentBlob(documentId, true);
+          triggerBlobDownload(blob, filename || `document-${documentId.slice(0, 8)}.pdf`);
+        } else {
+          await openDocumentPreview(documentId, text.pdfOpenError, previewWindow);
+        }
+      },
+      (error) => {
+        previewWindow?.close();
+        dispatchWorkspaceState({
+          accountingError: error instanceof Error ? error.message : text.pdfOpenError,
+        });
+      },
+    );
+  }
+
+  function openAccountingEntry(entry: AccountingEntry) {
+    if (entry.invoice_id) {
+      showInvoice(entry.invoice_id);
+    } else if (entry.source_document_id) {
+      void openAccountingOriginal(entry.source_document_id);
     }
   }
 

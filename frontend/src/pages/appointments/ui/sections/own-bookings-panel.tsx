@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 
 import { ArrowUpRight, CalendarCheck, Check, ChevronDown, ChevronUp, Clock3, LoaderCircle, X } from "lucide-react";
 
@@ -17,6 +17,7 @@ import {
   isMultiDayAppointment,
   multiDayAppointmentLabel,
 } from "@/pages/appointments/model/appointment-span";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   ownBookingLabel,
@@ -56,36 +57,58 @@ export function OwnInterpreterBookingsPanel({
   const [rows, setRows] = useState<OwnBookingRow[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [loadError, setLoadError] = useState("");
+  const [loadFailedState, setLoadFailedState] = useState<{
+    nonce: number;
+    reloadToken: unknown;
+    userId: string | undefined;
+    failed: boolean;
+  }>({ nonce: -1, reloadToken: undefined, userId: undefined, failed: false });
   const [expanded, setExpanded] = useState(false);
   const [confirmDeclineId, setConfirmDeclineId] = useState<string | null>(null);
   const [declineNote, setDeclineNote] = useState("");
   const [nonce, setNonce] = useState(0);
+  const loadFailed =
+    loadFailedState.failed &&
+    loadFailedState.nonce === nonce &&
+    Object.is(loadFailedState.reloadToken, reloadToken) &&
+    loadFailedState.userId === user?.id;
+  const loadError = loadFailed
+    ? de
+      ? "Einsätze konnten nicht geladen werden."
+      : "Не удалось загрузить список назначений."
+    : "";
 
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    setLoadError("");
-    apiFetch<OwnBookingRow[]>(ownBookingsPath(new Date(), user?.id), { forceFresh: true })
+    apiFetch<OwnBookingRow[]>(ownBookingsPath(new Date(), user?.id), {
+      forceFresh: true,
+    })
       .then((items) => {
         if (!cancelled) {
           setRows(Array.isArray(items) ? items : []);
-          setLoadError("");
+          setLoadFailedState({
+            nonce,
+            reloadToken,
+            userId: user?.id,
+            failed: false,
+          });
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setLoadError(
-            de
-              ? "Einsätze konnten nicht geladen werden."
-              : "Не удалось загрузить список назначений.",
-          );
+          setLoadFailedState({
+            nonce,
+            reloadToken,
+            userId: user?.id,
+            failed: true,
+          });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [de, enabled, nonce, reloadToken, user?.id]);
+  }, [enabled, nonce, reloadToken, user?.id]);
 
   const refresh = useCallback(() => setNonce((current) => current + 1), []);
   useTaskRealtimeRefresh(refresh, { enabled, busy: Boolean(busy), eventTypes: BOOKING_EVENTS });
@@ -102,29 +125,38 @@ export function OwnInterpreterBookingsPanel({
   ) {
     setBusy(`${appointmentId}:${response}`);
     setError("");
-    try {
-      const trimmedComment = comment?.trim();
-      await apiFetch<{ ok: boolean }>(`/appointments/${appointmentId}/interpreter-response`, {
-        method: "POST",
-        body: JSON.stringify({
-          response,
-          ...(response === "declined" && trimmedComment ? { comment: trimmedComment } : {}),
-        }),
-      });
-      setConfirmDeclineId(null);
-      setDeclineNote("");
-      refresh();
-      onChanged?.();
-    } catch (reason) {
-      setError(
-        appointmentActionErrorMessage(
-          reason,
-          de ? "Die Antwort wurde nicht gespeichert" : "Ответ не сохранён",
-        ),
-      );
-    } finally {
-      setBusy("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        const trimmedComment = comment?.trim();
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${appointmentId}/interpreter-response`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              response,
+              ...(response === "declined" && trimmedComment
+                ? { comment: trimmedComment }
+                : {}),
+            }),
+          },
+        );
+        setConfirmDeclineId(null);
+        setDeclineNote("");
+        refresh();
+        onChanged?.();
+      },
+      (reason) => {
+        setError(
+          appointmentActionErrorMessage(
+            reason,
+            de ? "Die Antwort wurde nicht gespeichert" : "Ответ не сохранён",
+          ),
+        );
+      },
+      () => {
+        setBusy("");
+      },
+    );
   }
 
   if (!enabled || (bookings.length === 0 && !loadError)) return null;
@@ -316,3 +348,7 @@ export function OwnInterpreterBookingsPanel({
     </section>
   );
 }
+
+export const MemoizedOwnInterpreterBookingsPanel = memo(
+  OwnInterpreterBookingsPanel,
+);

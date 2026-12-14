@@ -28,9 +28,13 @@ function createStore() {
         const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, n) => ids.slice(n * 100, (n + 1) * 100));
         const rows = (await Promise.all(batches.map(batch => apiFetch<SignatureSummary[]>(`/document-signatures/statuses?ids=${batch.join(",")}`, { forceFresh: true })))).flat();
         if (generation !== current) return;
+        const rowsByDocumentId = new Map<string, SignatureSummary>();
+        for (const row of rows) {
+          rowsByDocumentId.set(row.document_id, row);
+        }
         for (const id of ids) {
           if (!listeners.has(id)) continue;
-          const next = rows.find(row => row.document_id === id);
+          const next = rowsByDocumentId.get(id);
           if (JSON.stringify(values.get(id)) === JSON.stringify(next)) continue;
           if (next) values.set(id, next); else values.delete(id);
           listeners.get(id)?.forEach(notify => notify());

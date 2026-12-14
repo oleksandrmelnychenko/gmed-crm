@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { CircleCheck, CheckCircle2, FilePlus2, LoaderCircle, OctagonAlert } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -21,6 +21,7 @@ import { formatMoneyAmount } from "@/lib/money";
 import { useCan } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
+import { runAsyncAction } from "../model/async-action";
 import {
   createTerminationFinalInvoice,
   fetchOrderTerminationSettlement,
@@ -151,9 +152,9 @@ export function SettlementLines({
         {title ?? tx("Позиции расчёта", "Positionen der Abrechnung")} ({lines.length})
       </summary>
       <ul className="divide-y divide-border/60">
-        {lines.map((line, index) => (
+        {lines.map((line) => (
           <li
-            key={`${line.order_leistung_id ?? line.external_invoice_id ?? "line"}-${index}`}
+            key={`${line.source}:${line.order_leistung_id ?? line.external_invoice_id ?? line.description}:${line.status}:${line.quantity}:${line.unit_price}:${line.gross}`}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-3 py-2 text-sm"
           >
             <span className="min-w-0">
@@ -177,6 +178,79 @@ export function SettlementLines({
   );
 }
 
+function ForceSettleDialogContent({
+  settlement,
+  lang,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  settlement: TerminationSettlement;
+  lang: Lang;
+  busy: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: (note: string) => void;
+}) {
+  const tx = txFor(lang);
+  const noteId = useId();
+  const [note, setNote] = useState("");
+  const valid = isValidForceNote(note);
+  return (
+    <Dialog
+      open
+      dirty={note.trim().length > 0 && !busy}
+      onOpenChange={(open) => {
+        if (!open && !busy) onCancel();
+      }}
+    >
+      <DialogContent className="sm:max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle><SectionHeading icon={CircleCheck}>{tx("Закрыть расчёт с остатком", "Abrechnung mit Restbetrag schließen")}</SectionHeading></DialogTitle>
+          <DialogDescription>
+            {tx(
+              "Остаток будет списан: по этому заказу больше ничего не выставляется и не возвращается.",
+              "Der Restbetrag wird ausgebucht: für diesen Auftrag wird nichts mehr berechnet oder erstattet.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <SettlementFigures figures={settlement.current} currency={settlement.currency} lang={lang} />
+        <Field label={tx("Причина списания", "Grund der Ausbuchung")} htmlFor={noteId} required>
+          <textarea
+            id={noteId}
+            className={cn(textareaClass, "min-h-20")}
+            value={note}
+            disabled={busy}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </Field>
+        {!valid && note.length > 0 ? (
+          <p className="text-xs text-muted-foreground">
+            {tx(`Минимум ${FORCE_SETTLE_NOTE_MIN} символа.`, `Mindestens ${FORCE_SETTLE_NOTE_MIN} Zeichen.`)}
+          </p>
+        ) : null}
+        {error ? <Banner tone="error">{error}</Banner> : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+            {tx("Отмена", "Abbrechen")}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            data-action="write"
+            disabled={busy || !valid}
+            onClick={() => onConfirm(note.trim())}
+          >
+            {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+            {tx("Списать и закрыть", "Ausbuchen und schließen")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ForceSettleDialog({
   settlement,
   lang,
@@ -192,81 +266,29 @@ function ForceSettleDialog({
   onCancel: () => void;
   onConfirm: (note: string) => void;
 }) {
-  const tx = txFor(lang);
-  const noteId = useId();
-  const [note, setNote] = useState("");
-  const settlementId = settlement?.id ?? null;
-  useEffect(() => setNote(""), [settlementId]);
-  const valid = isValidForceNote(note);
+  if (!settlement) return null;
   return (
-    <Dialog
-      open={settlement !== null}
-      dirty={note.trim().length > 0 && !busy}
-      onOpenChange={(open) => {
-        if (!open && !busy) onCancel();
-      }}
-    >
-      {settlement ? (
-        <DialogContent className="sm:max-w-[480px]">
-          <DialogHeader>
-            <DialogTitle><SectionHeading icon={CircleCheck}>{tx("Закрыть расчёт с остатком", "Abrechnung mit Restbetrag schließen")}</SectionHeading></DialogTitle>
-            <DialogDescription>
-              {tx(
-                "Остаток будет списан: по этому заказу больше ничего не выставляется и не возвращается.",
-                "Der Restbetrag wird ausgebucht: für diesen Auftrag wird nichts mehr berechnet oder erstattet.",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <SettlementFigures figures={settlement.current} currency={settlement.currency} lang={lang} />
-          <Field label={tx("Причина списания", "Grund der Ausbuchung")} htmlFor={noteId} required>
-            <textarea
-              id={noteId}
-              className={cn(textareaClass, "min-h-20")}
-              value={note}
-              disabled={busy}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </Field>
-          {!valid && note.length > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {tx(`Минимум ${FORCE_SETTLE_NOTE_MIN} символа.`, `Mindestens ${FORCE_SETTLE_NOTE_MIN} Zeichen.`)}
-            </p>
-          ) : null}
-          {error ? <Banner tone="error">{error}</Banner> : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-              {tx("Отмена", "Abbrechen")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              data-action="write"
-              disabled={busy || !valid}
-              onClick={() => onConfirm(note.trim())}
-            >
-              {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-              {tx("Списать и закрыть", "Ausbuchen und schließen")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      ) : null}
-    </Dialog>
+    <ForceSettleDialogContent
+      key={settlement.id}
+      settlement={settlement}
+      lang={lang}
+      busy={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
   );
 }
 
-export function SettlementActions({
-  settlement,
-  lang,
-  onChanged,
-  onInvoiceCreated,
-  size = "sm",
-}: {
+export function SettlementActions(props: {
   settlement: TerminationSettlement;
   lang: Lang;
   onChanged: () => void;
   onInvoiceCreated?: (invoiceId: string) => void;
   size?: "sm" | "xs";
 }) {
+  const { settlement, lang, onChanged, onInvoiceCreated } = props;
+  const size = props.size ?? "sm";
   const tx = txFor(lang);
   const canCreate = useCan("invoices.create");
   const canFinance = useCan("invoices.finance");
@@ -281,44 +303,48 @@ export function SettlementActions({
     setConfirmInvoice(false);
     setBusy("invoice");
     setError(null);
-    try {
-      const invoice = await createTerminationFinalInvoice(settlement.order_id);
-      toast.success(
-        invoice.idempotent_replay
-          ? tx("Черновик финального счёта уже существует.", "Der Entwurf der Schlussrechnung existiert bereits.")
-          : tx(
-              "Черновик финального счёта создан. Номер он получит при выпуске.",
-              "Entwurf der Schlussrechnung erstellt. Die Nummer erhält er bei der Ausstellung.",
-            ),
-      );
-      onChanged();
-      onInvoiceCreated?.(invoice.id);
-    } catch (cause) {
-      setError(settlementActionErrorMessage(cause, lang, tx("Не удалось создать финальный счёт.", "Schlussrechnung konnte nicht erstellt werden.")));
-    } finally {
-      setBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        const invoice = await createTerminationFinalInvoice(settlement.order_id);
+        toast.success(
+          invoice.idempotent_replay
+            ? tx("Черновик финального счёта уже существует.", "Der Entwurf der Schlussrechnung existiert bereits.")
+            : tx(
+                "Черновик финального счёта создан. Номер он получит при выпуске.",
+                "Entwurf der Schlussrechnung erstellt. Die Nummer erhält er bei der Ausstellung.",
+              ),
+        );
+        onChanged();
+        onInvoiceCreated?.(invoice.id);
+      },
+      (cause) => {
+        setError(settlementActionErrorMessage(cause, lang, tx("Не удалось создать финальный счёт.", "Schlussrechnung konnte nicht erstellt werden.")));
+      },
+      () => setBusy(null),
+    );
   }
 
   async function settle(force: boolean, note?: string) {
     setBusy("settle");
     setError(null);
-    try {
-      await settleTermination(settlement.order_id, force ? { force: true, note } : note ? { note } : {});
-      toast.success(tx("Расчёт закрыт.", "Abrechnung geschlossen."));
-      setForceTarget(null);
-      onChanged();
-    } catch (cause) {
-      const notBalanced =
-        cause instanceof ApiRequestError && cause.body?.error === "termination_settlement_not_balanced";
-      if (!force && notBalanced) {
-        setForceTarget(settlement);
-      } else {
-        setError(settlementActionErrorMessage(cause, lang, tx("Не удалось закрыть расчёт.", "Abrechnung konnte nicht geschlossen werden.")));
-      }
-    } finally {
-      setBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        await settleTermination(settlement.order_id, force ? { force: true, note } : note ? { note } : {});
+        toast.success(tx("Расчёт закрыт.", "Abrechnung geschlossen."));
+        setForceTarget(null);
+        onChanged();
+      },
+      (cause) => {
+        const notBalanced =
+          cause instanceof ApiRequestError && cause.body?.error === "termination_settlement_not_balanced";
+        if (!force && notBalanced) {
+          setForceTarget(settlement);
+        } else {
+          setError(settlementActionErrorMessage(cause, lang, tx("Не удалось закрыть расчёт.", "Abrechnung konnte nicht geschlossen werden.")));
+        }
+      },
+      () => setBusy(null),
+    );
   }
 
   const invoiceAllowed = canCreateFinalInvoice(settlement);
@@ -512,6 +538,10 @@ export function PatientTerminationSettlements({
   const [settlements, setSettlements] = useState<TerminationSettlement[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
   const reload = useCallback(() => {
     setRevision((value) => value + 1);
     onChanged?.();
@@ -528,7 +558,7 @@ export function PatientTerminationSettlements({
       })
       .catch(() => {
         if (active) {
-          setError(lang === "de"
+          setError(langRef.current === "de"
             ? "Abrechnungen bei Kündigung konnten nicht geladen werden."
             : "Не удалось загрузить расчёты при расторжении.");
         }
@@ -536,7 +566,7 @@ export function PatientTerminationSettlements({
     return () => {
       active = false;
     };
-  }, [canView, lang, patientId, revision]);
+  }, [canView, patientId, revision]);
 
   if (!canView) return null;
   if (error) return <Banner tone="error">{error}</Banner>;
@@ -550,30 +580,29 @@ export function PatientTerminationSettlements({
   );
 }
 
-export function OrderTerminationBanner({
-  orderId,
-  patientId,
-  lang,
-  cancelledByHand = false,
-}: {
+export function OrderTerminationBanner(props: {
   orderId: string;
   patientId: string | null;
   lang: Lang;
   cancelledByHand?: boolean;
 }) {
+  const { orderId, patientId, lang } = props;
+  const cancelledByHand = props.cancelledByHand ?? false;
   const tx = txFor(lang);
   const canViewOrders = useCan("orders.view");
   const canViewInvoices = useCan("invoices.view");
   const canLoad = canViewOrders || canViewInvoices;
-  const [settlement, setSettlement] = useState<TerminationSettlement | null>(null);
+  const [loadedSettlement, setLoadedSettlement] = useState<{
+    orderId: string;
+    row: TerminationSettlement | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!canLoad) return;
     let active = true;
-    setSettlement(null);
     fetchOrderTerminationSettlement(orderId)
       .then((row) => {
-        if (active) setSettlement(row);
+        if (active) setLoadedSettlement({ orderId, row });
       })
       .catch(() => {
       });
@@ -581,6 +610,8 @@ export function OrderTerminationBanner({
       active = false;
     };
   }, [canLoad, orderId]);
+
+  const settlement = loadedSettlement?.orderId === orderId ? loadedSettlement.row : null;
 
   return (
     <div

@@ -59,19 +59,20 @@ const ERROR_KEYS = {
   limit_exceeded: "finance_credit_note_error_limit_exceeded",
 } as const satisfies Record<CreditNoteSelectionError, string>;
 
-export function CreditNoteForm({
-  lines,
-  limit = null,
-  isAdvance = false,
-  draft,
-  onChange,
-  preview,
-  currency,
-  minDate,
-  busy,
-  portalOption = true,
-  onSubmit,
-}: CreditNoteFormProps) {
+export function CreditNoteForm(props: CreditNoteFormProps) {
+  const {
+    lines,
+    draft,
+    onChange,
+    preview,
+    currency,
+    minDate,
+    busy,
+    onSubmit,
+  } = props;
+  const limit = props.limit ?? null;
+  const isAdvance = props.isAdvance ?? false;
+  const portalOption = props.portalOption ?? true;
   const { t, lang } = useLang();
   const modeName = useId();
   const [dateRefused, setDateRefused] = useState(false);

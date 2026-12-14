@@ -276,3 +276,14 @@
     text-align: left;
   }
 }
+
+/* Defer off-screen layout/paint for long read-only summary groups and document lists. */
+.lead-summary-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+.lead-uploaded-file-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}

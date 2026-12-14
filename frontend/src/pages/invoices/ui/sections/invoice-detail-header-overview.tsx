@@ -120,14 +120,18 @@ export function InvoiceDetailHeaderOverview({
                 <Badge variant="outline" className="rounded-full font-mono text-xs">
                   {invoiceTypeLabel(detail.invoice_type)}
                 </Badge>
-                {isCounterpartyInvoice(detail) ? (
-                  <Badge variant="secondary" className="rounded-full text-xs">
-                    {recipientEntityTypeLabel(
-                      detail.recipient_entity_type ?? detail.recipient?.entity_type ?? "custom",
-                      lang === "de" ? "de" : "ru",
-                    ) ?? (lang === "de" ? "Empfänger" : "Контрагент")}
-                  </Badge>
-                ) : null}
+                {isCounterpartyInvoice(detail) ? (() => {
+                  const uiLang = lang === "de" ? "de" : "ru";
+                  const entityLabel = recipientEntityTypeLabel(
+                    detail.recipient_entity_type ?? detail.recipient?.entity_type ?? "custom",
+                    uiLang,
+                  );
+                  return (
+                    <Badge variant="secondary" className="rounded-full text-xs">
+                      {entityLabel ?? (lang === "de" ? "Empfänger" : "Контрагент")}
+                    </Badge>
+                  );
+                })() : null}
               </div>
               <h3 className="mt-2 text-lg font-semibold leading-none text-foreground">
                 {invoiceSubjectName(detail)}

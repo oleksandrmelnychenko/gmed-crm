@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useCabinetStaffMode } from "./lead-request-staff-mode";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CircleAlert, ContactRound, LoaderCircle, Scale, Trash2, Upload, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -60,12 +60,13 @@ import {
   YesNoSelect,
   errorBody,
   errorMessage,
+  runWithCleanup,
   useAutosave,
   runDraftSave,
   type RequestQueue,
 } from "./lead-request-parts";
 import {
-  BASE_REPRESENTATIVE_FIELDS,
+  BASE_REPRESENTATIVE_FIELD_SET,
   CUSTODIES,
   REPRESENTATIVE_FIELDS,
   ROLE_OF_SLOT,
@@ -117,11 +118,19 @@ const CUSTODY_OTHER_PARENT_ACTIVE = "custody_other_parent_active";
 const CUSTODY_CHANGE_PAYER_ROLE = "custody_change_payer_role";
 const RELATION_GUARDIAN_NEEDS_CUSTODY = "relation_guardian_needs_custody";
 
+const ALL_REPRESENTATIVE_FIELDS_SET: ReadonlySet<RepresentativeField> = new Set(REPRESENTATIVE_FIELDS);
+const EMPTY_REPRESENTATIVE_FIELDS_SET: ReadonlySet<RepresentativeField> = new Set();
+const EMPTY_STEP_MISSING: readonly string[] = [];
+const IDENTITY_LOCKED_FIELDS: ReadonlySet<RepresentativeField> = new Set(["first_name", "last_name", "date_of_birth"]);
+const ADDRESS_MINOR_OPTIONAL_FIELDS: ReadonlySet<RepresentativeField> = new Set(["street", "zip", "city"]);
+
+export type ChildAddress = Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">;
+
 function slotsBeyondBase(missing: readonly string[]): Set<RepresentativeSlot> {
   const slots = new Set<RepresentativeSlot>();
   for (const key of missing) {
     const part = representativeSubmitPart(key);
-    if (part && !(BASE_REPRESENTATIVE_FIELDS as readonly string[]).includes(part.part)) slots.add(part.slot);
+    if (part && !BASE_REPRESENTATIVE_FIELD_SET.has(part.part as RepresentativeField)) slots.add(part.slot);
   }
   return slots;
 }
@@ -129,8 +138,8 @@ function slotsBeyondBase(missing: readonly string[]): Set<RepresentativeSlot> {
 function storedBeyondBase(person: LeadRequestRepresentative | null | undefined): boolean {
   if (!person) return false;
   const draft = draftFromRepresentative(person);
-  const beyond = REPRESENTATIVE_FIELDS.filter((field) => !(BASE_REPRESENTATIVE_FIELDS as readonly string[]).includes(field));
-  return beyond.some((field) => {
+  return REPRESENTATIVE_FIELDS.some((field) => {
+    if (BASE_REPRESENTATIVE_FIELD_SET.has(field)) return false;
     const value = draft[field];
     return Array.isArray(value) ? value.length > 0 : String(value).trim() !== "";
   })
@@ -203,16 +212,19 @@ function useRepresentativeForm({
   onSaveState: (state: SaveState) => void;
   isShown: (slot: RepresentativeSlot) => boolean;
 }): RepresentativeForm {
-  const [draft, setDraft] = useState<RepresentativeDraft>(() => draftFromRepresentative(person));
+  const incoming = useMemo(() => draftFromRepresentative(person), [person]);
+  const [draft, setDraft] = useState<RepresentativeDraft>(incoming);
   const savedRef = useRef<RepresentativeDraft>(draft);
   const queuedDraftRef = useRef<RepresentativeDraft>(draft);
   const idRef = useRef<string | null>(person?.id ?? null);
+  const [activeId, setActiveId] = useState<string | null>(() => person?.id ?? null);
   const existsRef = useRef(Boolean(person));
   const lockedRef = useRef(Boolean(person?.email_locked));
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
   const removedRef = useRef(false);
-  const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
+  const [removed, setRemovedState] = useState(false);
+  const [refused, setRefused] = useState<RefusedValues>(() => ({ values: {}, codes: {} }));
   const [problem, setProblem] = useState("");
   const missingShown = useContext(MissingShownContext);
 
@@ -236,7 +248,7 @@ function useRepresentativeForm({
         let anotherId = false;
         let rejected = stillRejectedRepresentative(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        for (;;) {
+        while (true) {
           const candidate = representativePatch(savedRef.current, snapshot, {
             rejected,
             create: existsRef.current ? null : ROLE_OF_SLOT[slot],
@@ -256,11 +268,19 @@ function useRepresentativeForm({
             continue;
           }
           onSaveState("saving");
-          const id = (idRef.current ??= newRepresentativeId());
+          if (!idRef.current) {
+            const generated = newRepresentativeId();
+            idRef.current = generated;
+            setActiveId(generated);
+          }
+          const id = idRef.current;
           try {
             const baseline = savedRef.current;
             const next = await saveLeadRepresentative(request.lead_id, id, patch);
-            const stored = next.representation?.representatives.find((item) => item.id === id);
+            let stored: LeadRequestRepresentative | undefined;
+            if (next.representation) {
+              stored = next.representation.representatives.find((item) => item.id === id);
+            }
             if (stored) {
               const fresh = draftFromRepresentative(stored);
               savedRef.current = fresh;
@@ -276,6 +296,7 @@ function useRepresentativeForm({
             const code = typeof body?.code === "string" ? body.code : "";
             if (code === "representative_id_taken" && !existsRef.current && !anotherId) {
               idRef.current = null;
+              setActiveId(null);
               anotherId = true;
               continue;
             }
@@ -304,6 +325,9 @@ function useRepresentativeForm({
 
   useAutosave(draft, save);
   const serverId = person?.id ?? null;
+  if (serverId && activeId === null) {
+    setActiveId(serverId);
+  }
   useLayoutEffect(() => {
     if (serverId && !existsRef.current && idRef.current === null) {
       idRef.current = serverId;
@@ -311,13 +335,13 @@ function useRepresentativeForm({
     }
   }, [serverId]);
   useServerDraftSync({
-    incoming: draftFromRepresentative(person),
+    incoming,
     draft,
     savedRef,
     queuedDraftRef,
     setDraft,
     idOf: (field) => `lead-request-${slot}_${field}`,
-    enabled: Boolean(serverId) && (idRef.current ?? serverId) === serverId && !removedRef.current,
+    enabled: Boolean(serverId) && (activeId ?? serverId) === serverId && !removed,
   });
 
   return {
@@ -341,8 +365,9 @@ function useRepresentativeForm({
       return undefined;
     },
     problem: problemText(text, problem),
-    setRemoved: (removed) => {
-      removedRef.current = removed;
+    setRemoved: (nextRemoved) => {
+      removedRef.current = nextRemoved;
+      setRemovedState(nextRemoved);
     },
   };
 }
@@ -407,7 +432,7 @@ function ParentRelationField({
   );
 }
 
-export function RepresentativeUpload({
+export const RepresentativeUpload = memo(function RepresentativeUpload({
   request,
   slot,
   kind,
@@ -565,31 +590,35 @@ export function RepresentativeUpload({
       ) : null}
     </div>
   );
-}
+});
 
-function RepresentativeBlock({
+const RepresentativeBlock = memo(function RepresentativeBlock({
   request,
   childAddress,
+  childAddressRef,
+  childAddressReady,
   slot,
   person,
   custody,
   fields,
   uploads,
-  uploadsRequired = uploads,
+  uploadsRequired: uploadsRequiredProp,
   identityUpload,
   text,
   lang,
   enqueue,
   onChange,
   onPartState,
-  onEntries,
+  entriesRef,
   onRemoved,
   isShown,
-  hintsAbove = false,
+  hintsAbove: hintsAboveProp,
 }: {
   request: LeadRequest;
   hintsAbove?: boolean;
-  childAddress?: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">;
+  childAddress?: ChildAddress;
+  childAddressRef?: RefObject<ChildAddress | null>;
+  childAddressReady?: boolean;
   slot: RepresentativeSlot;
   person: LeadRequestRepresentative | null;
   custody: Custody | null;
@@ -602,10 +631,12 @@ function RepresentativeBlock({
   enqueue: RequestQueue;
   onChange: (request: LeadRequest) => void;
   onPartState: (part: string, state: SaveState) => void;
-  onEntries: (slot: RepresentativeSlot, entries: boolean) => void;
+  entriesRef: RefObject<Partial<Record<RepresentativeSlot, boolean>>>;
   onRemoved: (slot: RepresentativeSlot) => void;
   isShown: (slot: RepresentativeSlot) => boolean;
 }) {
+  const uploadsRequired = uploadsRequiredProp ?? uploads;
+  const hintsAbove = hintsAboveProp ?? false;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -628,13 +659,15 @@ function RepresentativeBlock({
   );
 
   const form = useRepresentativeForm({ request, slot, person, text, lang, enqueue, onChange, onSaveState, isShown });
-  const birthRefusal = useDateRefusal(lang, form.draft.date_of_birth, { min: "1900-01-01", max: appDateKey() });
+  const today = appDateKey();
+  const birthLimits = useMemo(() => ({ min: "1900-01-01", max: today }), [today]);
+  const birthRefusal = useDateRefusal(lang, form.draft.date_of_birth, birthLimits);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState("");
   const entries = hasRepresentativeEntries(form.draft);
-  useEffect(() => {
-    onEntries(slot, entries);
-  }, [entries, onEntries, slot]);
+  useLayoutEffect(() => {
+    entriesRef.current[slot] = entries;
+  }, [entries, entriesRef, slot]);
 
   const minor = slot === "rep1" || slot === "rep2";
   const pickerLang = asLeadCabinetLang(lang) ?? undefined;
@@ -648,7 +681,7 @@ function RepresentativeBlock({
     const invalid = Boolean(form.errorFor(field));
     return {
       id: fieldId(field),
-      disabled: identityLocked && ["first_name", "last_name", "date_of_birth"].includes(field),
+      disabled: identityLocked && IDENTITY_LOCKED_FIELDS.has(field),
       "aria-invalid": invalid || undefined,
       "aria-describedby": invalid ? `${fieldId(field)}-error` : undefined,
     };
@@ -658,7 +691,7 @@ function RepresentativeBlock({
     label: representativeFieldLabel(text, field),
     error: form.errorFor(field),
     required: requiresRepresentativeField(slot, field) && (
-      uploadsRequired || !minor || !["street", "zip", "city"].includes(field)
+      uploadsRequired || !minor || !ADDRESS_MINOR_OPTIONAL_FIELDS.has(field)
       || request.progress.missing_for_submit.includes(`${slot}_${field}`)
     ),
     className,
@@ -688,7 +721,7 @@ function RepresentativeBlock({
       autoComplete="off"
       pickerLang={pickerLang}
       min="1900-01-01"
-      max={appDateKey()}
+      max={today}
       onPickerValidation={birthRefusal.onPickerValidation}
       value={form.draft[field]}
       onChange={(event) => form.set(field, event.target.value)}
@@ -711,15 +744,17 @@ function RepresentativeBlock({
     setRemoving(true);
     setRemoveError("");
     form.setRemoved(true);
-    try {
-      onChange(await enqueue(() => removeLeadRepresentative(request.lead_id, person.id)));
-      onRemoved(slot);
-    } catch (cause) {
-      form.setRemoved(false);
-      setRemoveError(errorBody(cause)?.code === "representative_in_use" ? text.representativeInUse : errorMessage(cause, text));
-    } finally {
+    await runWithCleanup(async () => {
+      try {
+        onChange(await enqueue(() => removeLeadRepresentative(request.lead_id, person.id)));
+        onRemoved(slot);
+      } catch (cause) {
+        form.setRemoved(false);
+        setRemoveError(errorBody(cause)?.code === "representative_in_use" ? text.representativeInUse : errorMessage(cause, text));
+      }
+    }, () => {
       setRemoving(false);
-    }
+    });
   }
 
   return (
@@ -762,8 +797,9 @@ function RepresentativeBlock({
             </StatusChip>
           )}
           {(["first_name", "last_name"] as const).map((field) => {
+            if (!nameNeedsLatinSpelling(form.draft[field])) return null;
             const suggestion = suggestPassportSpelling(form.draft[field], lang);
-            return nameNeedsLatinSpelling(form.draft[field]) ? (
+            return (
               <div key={field} className="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
                 <span>{text.namePassportCorrection}</span>
                 {suggestion && !control(field).disabled ? (
@@ -778,7 +814,7 @@ function RepresentativeBlock({
                   </Button>
                 ) : null}
               </div>
-            ) : null;
+            );
           })}
         </div>
         {minor && custody !== "guardian" && person ? (
@@ -813,8 +849,8 @@ function RepresentativeBlock({
               variant="outline"
               size="sm"
               className="h-auto min-h-11 w-full justify-center whitespace-normal py-2 text-center leading-snug sm:min-h-8 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
-              disabled={!hasChildAddress(childAddress ?? request.personal_data)}
-              onClick={() => form.update((current) => withChildAddress(current, childAddress ?? request.personal_data))}
+              disabled={!(childAddressReady ?? hasChildAddress(childAddress ?? request.personal_data))}
+              onClick={() => form.update((current) => withChildAddress(current, childAddressRef?.current ?? childAddress ?? request.personal_data))}
             >
               {text.copyChildAddress}
             </Button>
@@ -900,21 +936,25 @@ function RepresentativeBlock({
       ))}
     </div>
   );
-}
+});
 
-export function RepresentationSection({
+export const RepresentationSection = memo(function RepresentationSection({
   request,
   childAddress,
+  childAddressRef,
+  childAddressReady,
   text,
   lang,
   enqueue,
   onChange,
   onSaveState,
   mode,
-  stepMissing = [],
+  stepMissing: stepMissingProp,
 }: {
   request: LeadRequest;
-  childAddress?: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">;
+  childAddress?: ChildAddress;
+  childAddressRef?: RefObject<ChildAddress | null>;
+  childAddressReady?: boolean;
   text: LeadRequestText;
   lang: string;
   enqueue: RequestQueue;
@@ -923,13 +963,15 @@ export function RepresentationSection({
   mode: "base" | "follow_up";
   stepMissing?: readonly string[];
 }) {
+  const stepMissing = stepMissingProp ?? EMPTY_STEP_MISSING;
   const representation = request.representation;
   const minor = request.minor;
-  const [draft, setDraft] = useState<RepresentationDraft>(() => draftFromRepresentation(representation));
+  const incomingRepresentation = useMemo(() => draftFromRepresentation(representation), [representation]);
+  const [draft, setDraft] = useState<RepresentationDraft>(incomingRepresentation);
   const savedRef = useRef<RepresentationDraft>(draft);
   const queuedDraftRef = useRef<RepresentationDraft>(draft);
   useServerDraftSync({
-    incoming: draftFromRepresentation(representation),
+    incoming: incomingRepresentation,
     draft,
     savedRef,
     queuedDraftRef,
@@ -940,40 +982,36 @@ export function RepresentationSection({
   const failedRef = useRef(false);
   const [problem, setProblem] = useState<"in_use" | "failed" | "by_staff" | "guardian_contact" | "own_access" | "other_parent" | "payer_role" | null>(null);
   const [generations, setGenerations] = useState<Partial<Record<RepresentativeSlot, number>>>({});
-  const [states, setStates] = useState<Record<string, SaveState>>({});
+  const statesRef = useRef<Record<string, SaveState>>({});
   const staffMode = useCabinetStaffMode();
   const [detailsAsked, setShowDocumentDetails] = useState(false);
   const showDocumentDetails = detailsAsked || Boolean(request.submitted_at && staffMode);
-  const stored = new Set(shownSlots(minor, draftFromRepresentation(representation), representation));
+  const stored = new Set(shownSlots(minor, incomingRepresentation, representation));
   const answered = shownSlots(minor, draft, representation).filter((slot) => stored.has(slot));
   const [missingAtStart] = useState(() => slotsBeyondBase(stepMissing));
-  const missingNow = slotsBeyondBase(stepMissing);
+  const missingNow = useMemo(() => slotsBeyondBase(stepMissing), [stepMissing]);
   const whole = (slot: RepresentativeSlot) => mode === "follow_up" || !minor || showDocumentDetails || representation?.document_stage === true
     || (representation?.document_stage === undefined && (missingAtStart.has(slot) || missingNow.has(slot)
       || storedBeyondBase(representativeInSlot(representation, slot))));
   const fieldsOf = (slot: RepresentativeSlot): ReadonlySet<RepresentativeField> =>
-    new Set(whole(slot) ? REPRESENTATIVE_FIELDS : minor ? BASE_REPRESENTATIVE_FIELDS : []);
+    whole(slot) ? ALL_REPRESENTATIVE_FIELDS_SET : minor ? BASE_REPRESENTATIVE_FIELD_SET : EMPTY_REPRESENTATIVE_FIELDS_SET;
   const shown = answered.filter((slot) => minor || whole(slot));
   const shownRef = useRef(shown);
   const entriesRef = useRef<Partial<Record<RepresentativeSlot, boolean>>>({});
 
   useLayoutEffect(() => {
     shownRef.current = shown;
-  });
+  }, [shown]);
   const isShown = useCallback((slot: RepresentativeSlot) => shownRef.current.includes(slot), []);
-  const onEntries = useCallback((slot: RepresentativeSlot, entries: boolean) => {
-    entriesRef.current[slot] = entries;
-  }, []);
   const onRemoved = useCallback((slot: RepresentativeSlot) => {
     setGenerations((current) => ({ ...current, [slot]: (current[slot] ?? 0) + 1 }));
   }, []);
 
   const setPartState = useCallback((part: string, state: SaveState) => {
-    setStates((current) => (current[part] === state ? current : { ...current, [part]: state }));
-  }, []);
-  useEffect(() => {
-    onSaveState(combinedSaveState(Object.values(states)));
-  }, [onSaveState, states]);
+    if (statesRef.current[part] === state) return;
+    statesRef.current[part] = state;
+    onSaveState(combinedSaveState(Object.values(statesRef.current)));
+  }, [onSaveState]);
 
   const save = useCallback(
     (snapshot: RepresentationDraft) => {
@@ -1054,6 +1092,8 @@ export function RepresentationSection({
       key={`${slot}-${generations[slot] ?? 0}`}
       request={request}
       childAddress={childAddress}
+      childAddressRef={childAddressRef}
+      childAddressReady={childAddressReady}
       slot={slot}
       person={representativeInSlot(representation, slot)}
       custody={minor ? draft.custody || null : null}
@@ -1066,7 +1106,7 @@ export function RepresentationSection({
       enqueue={enqueue}
       onChange={onChange}
       onPartState={setPartState}
-      onEntries={onEntries}
+      entriesRef={entriesRef}
       onRemoved={onRemoved}
       isShown={isShown}
       hintsAbove={minor && mode !== "follow_up"}
@@ -1199,4 +1239,4 @@ export function RepresentationSection({
       {shown.includes("guardian") ? block("guardian") : null}
     </div>
   );
-}
+});

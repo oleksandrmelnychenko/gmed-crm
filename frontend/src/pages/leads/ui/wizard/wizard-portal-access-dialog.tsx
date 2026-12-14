@@ -17,7 +17,7 @@ export function WizardPortalAccessDialog({
   lead,
   lang,
   canIssue,
-  refreshVersion = 0,
+  refreshVersion: refreshVersionProp,
   onChanged,
 }: {
   open: boolean;
@@ -28,6 +28,7 @@ export function WizardPortalAccessDialog({
   refreshVersion?: number;
   onChanged?: () => void;
 }) {
+  const refreshVersion = refreshVersionProp ?? 0;
   const de = lang === "de";
   return (
     <Dialog open={open && Boolean(lead)} onOpenChange={onOpenChange}>

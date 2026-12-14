@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   Activity,
   BarChart3,
@@ -27,7 +28,7 @@ import {
 } from "../../model/reports-page-helpers";
 import { ReportMetricCard } from "./reports-primitives";
 
-export function ReportsKpiSections({
+export const ReportsKpiSections = memo(function ReportsKpiSections({
   billingKpis,
   salesKpis,
   showBilling,
@@ -259,4 +260,4 @@ export function ReportsKpiSections({
       ) : null}
     </>
   );
-}
+});

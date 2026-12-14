@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 type ElementRef = RefObject<HTMLElement | null>;
 
@@ -7,16 +7,25 @@ export function useOutsideClose(
   onClose: () => void,
   options?: { enabled?: boolean; panelRef?: ElementRef },
 ) {
+  const enabled = options?.enabled ?? true;
   const panelRef = options?.panelRef;
+  const onCloseRef = useRef(onClose);
+
   useEffect(() => {
-    if (options?.enabled === false) return;
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!enabled) return;
     function handlePointer(event: MouseEvent) {
       const target = event.target as Node;
-      if (!ref.current || ref.current.contains(target) || panelRef?.current?.contains(target)) return;
-      onClose();
+      if (!ref.current || ref.current.contains(target) || panelRef?.current?.contains(target)) {
+        return;
+      }
+      onCloseRef.current();
     }
     function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     }
     window.addEventListener("mousedown", handlePointer);
     window.addEventListener("keydown", handleKey);
@@ -24,5 +33,5 @@ export function useOutsideClose(
       window.removeEventListener("mousedown", handlePointer);
       window.removeEventListener("keydown", handleKey);
     };
-  }, [ref, panelRef, onClose, options?.enabled]);
+  }, [ref, panelRef, enabled]);
 }

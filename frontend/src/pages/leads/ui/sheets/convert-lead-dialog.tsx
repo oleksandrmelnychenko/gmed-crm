@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,26 +12,54 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { Translations } from "@/lib/i18n";
+import { convertLead } from "../../data/leads-api";
+import { runWithFinally } from "../../model/async-runner";
 import { useLeadLabels } from "../../model/leads-model";
 import type { LeadListItem } from "../../model/types";
 import { LeadBanner } from "../sections/lead-detail-primitives";
 
 export function ConvertLeadDialog({
   pendingConvertLead,
-  convertError,
-  actionBusy,
   t,
+  localizeLeadError,
   onClose,
-  onConfirm,
+  onConverted,
+  onConvertError,
 }: {
   pendingConvertLead: LeadListItem;
-  convertError: string;
-  actionBusy: string | null;
   t: Translations;
+  localizeLeadError: (error: unknown, fallback?: string) => string;
   onClose: () => void;
-  onConfirm: (leadId: string) => void;
+  onConverted: (result: { patient_id: string; patient_pid: string }) => void;
+  onConvertError?: (message: string) => void;
 }) {
   const { statusLabel } = useLeadLabels();
+  const [busy, setBusy] = useState(false);
+  const [convertError, setConvertError] = useState("");
+  const convertInFlightRef = useRef(false);
+
+  async function handleConfirm() {
+    if (convertInFlightRef.current || busy) return;
+    convertInFlightRef.current = true;
+    setBusy(true);
+    setConvertError("");
+    await runWithFinally(
+      async () => {
+        try {
+          const result = await convertLead(pendingConvertLead.id);
+          onConverted(result);
+        } catch (actionError) {
+          const message = localizeLeadError(actionError, t.common_failed_update);
+          setConvertError(message);
+          onConvertError?.(message);
+        }
+      },
+      () => {
+        convertInFlightRef.current = false;
+        setBusy(false);
+      },
+    );
+  }
 
   return (
     <Dialog
@@ -59,17 +88,17 @@ export function ConvertLeadDialog({
         <DialogFooter>
           <DialogClose
             render={
-              <Button type="button" variant="outline" disabled={Boolean(actionBusy)}>
+              <Button type="button" variant="outline" disabled={busy}>
                 {t.common_cancel}
               </Button>
             }
           />
           <Button
             type="button"
-            disabled={Boolean(actionBusy)}
-            onClick={() => onConfirm(pendingConvertLead.id)}
+            disabled={busy}
+            onClick={() => void handleConfirm()}
           >
-            {actionBusy === `convert:${pendingConvertLead.id}` ? (
+            {busy ? (
               <LoaderCircle className="mr-2 size-4 animate-spin" />
             ) : null}
             {t.lead_create_patient}

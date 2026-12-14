@@ -70,11 +70,13 @@ export function useAppointmentSchedulerControls({
   onVisibleDateRangeChange,
   syncQuery,
   onRefreshAppointments,
-  createContextPatientId = "",
-  createContextOrderId = "",
+  createContextPatientId: createContextPatientIdProp,
+  createContextOrderId: createContextOrderIdProp,
   onOpenCreateSeed,
   onDismissQuickActionMenu,
 }: UseAppointmentSchedulerControlsOptions) {
+  const createContextPatientId = createContextPatientIdProp ?? "";
+  const createContextOrderId = createContextOrderIdProp ?? "";
   const blankCreateSeed = useCallback(
     () =>
       applyAppointmentCreateContext(

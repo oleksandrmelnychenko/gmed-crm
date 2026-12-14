@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import { buildApiUrl } from "@/lib/api";
 
@@ -45,24 +45,66 @@ export function HealthConsentText({ text, lang }: { text: string; lang: string }
 
 export type AgencyContact = { email: string; phone: string };
 
-export function useAgencyContact(): AgencyContact | null {
-  const [contact, setContact] = useState<AgencyContact | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    fetch(buildApiUrl("/public/legal"))
+let cachedAgencyContact: AgencyContact | null | undefined;
+let agencyContactRequest: Promise<AgencyContact | null> | null = null;
+const agencyContactListeners = new Set<() => void>();
+
+function notifyAgencyContactListeners(): void {
+  for (const listener of agencyContactListeners) listener();
+}
+
+export function loadAgencyContact(): Promise<AgencyContact | null> {
+  if (cachedAgencyContact !== undefined) return Promise.resolve(cachedAgencyContact);
+  if (!agencyContactRequest) {
+    agencyContactRequest = fetch(buildApiUrl("/public/legal"))
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: Partial<Record<"agency_email" | "agency_phone", string>> | null) => {
-        if (cancelled || !payload) return;
+        if (!payload) return null;
         const email = payload.agency_email?.trim() ?? "";
         const phone = payload.agency_phone?.trim() ?? "";
-        if (email || phone) setContact({ email, phone });
+        const next = email || phone ? { email, phone } : null;
+        cachedAgencyContact = next;
+        notifyAgencyContactListeners();
+        return next;
       })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return contact;
+      .catch(() => null)
+      .finally(() => {
+        agencyContactRequest = null;
+      });
+  }
+  return agencyContactRequest;
+}
+
+export function resetAgencyContactCacheForTests(): void {
+  cachedAgencyContact = undefined;
+  agencyContactRequest = null;
+  agencyContactListeners.clear();
+}
+
+function subscribeAgencyContact(listener: () => void): () => void {
+  agencyContactListeners.add(listener);
+  if (cachedAgencyContact === undefined) {
+    void loadAgencyContact();
+  }
+  return () => {
+    agencyContactListeners.delete(listener);
+  };
+}
+
+function getAgencyContactSnapshot(): AgencyContact | null {
+  return cachedAgencyContact ?? null;
+}
+
+function getAgencyContactServerSnapshot(): AgencyContact | null {
+  return null;
+}
+
+export function useAgencyContact(): AgencyContact | null {
+  return useSyncExternalStore(
+    subscribeAgencyContact,
+    getAgencyContactSnapshot,
+    getAgencyContactServerSnapshot,
+  );
 }
 
 export function AgencyContactLine({ contact, label }: { contact: AgencyContact | null; label: string }) {

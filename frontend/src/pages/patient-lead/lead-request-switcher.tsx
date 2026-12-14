@@ -1,5 +1,5 @@
 import { ArrowLeftRight, CheckCircle2, LoaderCircle, UsersRound } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { memo, type KeyboardEvent } from "react";
 
 import { StatusChip } from "@/components/ui/status-chip";
 import { cn } from "@/lib/utils";
@@ -28,13 +28,16 @@ export async function flushAndSwitchRequest({
   return true;
 }
 
+const WHITESPACE_SPLIT_RE = /\s+/;
+const LETTER_RE = /\p{L}/u;
+
 function personInitials(name: string): string {
   return (
     name
-      .split(/\s+/)
-      .filter((part) => /\p{L}/u.test(part))
+      .split(WHITESPACE_SPLIT_RE)
+      .filter((part) => LETTER_RE.test(part))
       .slice(0, 2)
-      .map((part) => part.match(/\p{L}/u)?.[0]?.toUpperCase() ?? "")
+      .map((part) => part.match(LETTER_RE)?.[0]?.toUpperCase() ?? "")
       .join("") || "?"
   );
 }
@@ -78,10 +81,10 @@ export function requestSwitcherHeading(
   return text.requestSwitcher.headingGeneric;
 }
 
-export function LeadRequestSwitcher({
+export const LeadRequestSwitcher = memo(function LeadRequestSwitcher({
   requests,
   selectedLeadId,
-  switchingToId = null,
+  switchingToId: switchingToIdProp,
   text,
   onSelect,
 }: {
@@ -91,6 +94,7 @@ export function LeadRequestSwitcher({
   text: LeadRequestText;
   onSelect: (leadId: string) => void;
 }) {
+  const switchingToId = switchingToIdProp ?? null;
   if (requests.length <= 1) return null;
 
   const heading = requestSwitcherHeading(requests, text);
@@ -220,4 +224,4 @@ export function LeadRequestSwitcher({
       </div>
     </section>
   );
-}
+});

@@ -11,6 +11,7 @@ import {
 } from "@/lib/task-labels";
 import { useLang } from "@/lib/i18n";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { isAppointmentCompletionTooEarly } from "@/pages/appointments/model/completion-rules";
 import { shiftLocalDateTime } from "@/pages/appointments/model/date-time";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
@@ -65,12 +66,14 @@ function AppointmentCompletionSectionContent({
   openChecklistCount,
   followUpAssigneeId,
   setFollowUpAssigneeId,
-  showStatusToggle = false,
-  statusInHeader = false,
+  showStatusToggle: showStatusToggleProp,
+  statusInHeader: statusInHeaderProp,
   onRefresh,
   onError,
   onNotice,
 }: AppointmentCompletionSectionProps) {
+  const showStatusToggle = showStatusToggleProp ?? false;
+  const statusInHeader = statusInHeaderProp ?? false;
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const {
     appointmentPluralText,
@@ -98,18 +101,22 @@ function AppointmentCompletionSectionContent({
 
   async function handleCompleteOnly() {
     setBusyAction("complete");
-    try {
-      await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/status`, {
-        method: "POST",
-        body: JSON.stringify({ status: "completed" }),
-      });
-      setCompletionSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_update));
-    } finally {
-      setBusyAction("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: "completed" }),
+        });
+        setCompletionSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_update));
+      },
+      () => {
+        setBusyAction("");
+      },
+    );
   }
 
   async function handleCompleteWithFollowUp() {
@@ -120,63 +127,72 @@ function AppointmentCompletionSectionContent({
 
     setBusyAction("follow-up");
     let completed = false;
-    try {
-      await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/status`, {
-        method: "POST",
-        body: JSON.stringify({ status: "completed" }),
-      });
-      completed = true;
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: "completed" }),
+        });
+        completed = true;
 
-      if (selectedPresets.length > 0) {
-        const anchor = appointmentAnchorDateTime(detail);
-        await Promise.all(
-          selectedPresets.map((preset) => {
-            const remindAt = shiftLocalDateTime(anchor, {
-              days: "offsetDays" in preset ? preset.offsetDays : undefined,
-              months:
-                "offsetMonths" in preset ? preset.offsetMonths : undefined,
-            });
-            return apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-              method: "POST",
-              body: JSON.stringify({
-                user_id: followUpAssigneeId,
-                remind_at: toRfc3339(remindAt),
-                title: followUpReminderStoredTitle(preset.id) ?? followUpPresetTitle(preset.id),
-                description: followUpReminderStoredNote(
-                  "completion",
-                  detail.patient_pid,
-                  detail.title,
-                ),
-              }),
-            });
-          }),
-        );
-      }
+        if (selectedPresets.length > 0) {
+          const anchor = appointmentAnchorDateTime(detail);
+          await Promise.all(
+            selectedPresets.map((preset) => {
+              const remindAt = shiftLocalDateTime(anchor, {
+                days: "offsetDays" in preset ? preset.offsetDays : undefined,
+                months:
+                  "offsetMonths" in preset ? preset.offsetMonths : undefined,
+              });
+              return apiFetch<{ id: string }>(
+                `/appointments/${detail.id}/reminders`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    user_id: followUpAssigneeId,
+                    remind_at: toRfc3339(remindAt),
+                    title:
+                      followUpReminderStoredTitle(preset.id) ??
+                      followUpPresetTitle(preset.id),
+                    description: followUpReminderStoredNote(
+                      "completion",
+                      detail.patient_pid,
+                      detail.title,
+                    ),
+                  }),
+                },
+              );
+            }),
+          );
+        }
 
-      onNotice(
-        selectedPresets.length > 0
-          ? appointmentPluralText(
-              "appointments_follow_up_reminders_scheduled_notice",
-              selectedPresets.length,
-            )
-          : appointmentText("appointments_appointment_completed"),
-      );
-      setCompletionSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      if (completed) {
-        onError(
-          appointmentText("appointments_follow_up_scheduling_failed_notice", {
-            message: appointmentActionErrorMessage(error, tr.common_error),
-          }),
+        onNotice(
+          selectedPresets.length > 0
+            ? appointmentPluralText(
+                "appointments_follow_up_reminders_scheduled_notice",
+                selectedPresets.length,
+              )
+            : appointmentText("appointments_appointment_completed"),
         );
+        setCompletionSheetOpen(false);
         onRefresh();
-      } else {
-        onError(appointmentActionErrorMessage(error, tr.common_failed_update));
-      }
-    } finally {
-      setBusyAction("");
-    }
+      },
+      (error) => {
+        if (completed) {
+          onError(
+            appointmentText("appointments_follow_up_scheduling_failed_notice", {
+              message: appointmentActionErrorMessage(error, tr.common_error),
+            }),
+          );
+          onRefresh();
+        } else {
+          onError(appointmentActionErrorMessage(error, tr.common_failed_update));
+        }
+      },
+      () => {
+        setBusyAction("");
+      },
+    );
   }
 
   const canCompleteAppointment =

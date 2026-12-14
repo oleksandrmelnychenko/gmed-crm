@@ -33,6 +33,7 @@ import { ApiRequestError, isLocalizedApiError } from "@/lib/api";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { PdfPagesPreview } from "@/components/pdf-pages-preview";
 
 import {
   TEMPLATE_IMPORT_ACCEPT,
@@ -47,8 +48,8 @@ import {
   type ImportedTemplate,
   type ImportedTemplateVariable,
 } from "../data/template-import-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import { offeredDocumentLanguage } from "../model/document-model";
-import { PdfPagesPreview } from "@/components/pdf-pages-preview";
 
 const FILE_INPUT_ID = "template-import-file";
 
@@ -141,7 +142,8 @@ function texts(lang: Lang) {
   };
 }
 
-const FILE_CONTENT_MISMATCH = "Uploaded file content does not match the declared MIME type or filename extension";
+const FILE_CONTENT_MISMATCH =
+  "Uploaded file content does not match the declared MIME type or filename extension";
 
 function errorMessage(error: unknown, fallback: string, damagedFile?: string) {
   if (damagedFile && error instanceof Error && error.message.includes(FILE_CONTENT_MISMATCH)) {
@@ -180,23 +182,25 @@ function Notice({ tone, children }: { tone: "error" | "success" | "warning"; chi
 
 const fieldLabelClass = "text-[11.5px] font-medium text-muted-foreground leading-tight";
 
-export function TemplateImportDialog({
-  open,
+function TemplateImportDialogContent({
   onOpenChange,
   onCatalogChanged,
 }: {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   onCatalogChanged: () => void;
 }) {
   const { lang } = useLang();
   const tx = texts(lang);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
   const language = lang === "de" ? "de" : "ru";
 
   const [templates, setTemplates] = useState<ImportedTemplate[]>([]);
   const [variables, setVariables] = useState<ImportedTemplateVariable[]>([]);
   const [exactLayoutAvailable, setExactLayoutAvailable] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
   const listRequest = useRef(0);
   const [error, setError] = useState("");
@@ -220,14 +224,17 @@ export function TemplateImportDialog({
       return;
     }
     setPreviewState("loading");
-    try {
-      const pdf = await fetchImportedTemplatePreviewPdf(templateId);
-      if (request !== previewRequest.current) return;
-      setPreviewPdf(pdf);
-      setPreviewState("idle");
-    } catch {
-      if (request === previewRequest.current) setPreviewState("failed");
-    }
+    await runWithErrorHandling(
+      async () => {
+        const pdf = await fetchImportedTemplatePreviewPdf(templateId);
+        if (request !== previewRequest.current) return;
+        setPreviewPdf(pdf);
+        setPreviewState("idle");
+      },
+      () => {
+        if (request === previewRequest.current) setPreviewState("failed");
+      },
+    );
   }, []);
 
   const select = useCallback(
@@ -243,44 +250,68 @@ export function TemplateImportDialog({
     const request = ++listRequest.current;
     setListError("");
     setLoading(true);
-    try {
-      const response = await fetchImportedTemplates();
-      if (request !== listRequest.current) return;
-      setTemplates(response.templates);
-      setVariables(response.variables);
-      setExactLayoutAvailable(response.exact_layout_available !== false);
-    } catch (nextError) {
-      if (request === listRequest.current) {
-        setListError(errorMessage(nextError, texts(lang).loadFailed));
-      }
-    } finally {
-      if (request === listRequest.current) setLoading(false);
-    }
-  }, [lang]);
+    await runWithErrorHandling(
+      async () => {
+        const response = await fetchImportedTemplates();
+        if (request !== listRequest.current) return;
+        setTemplates(response.templates);
+        setVariables(response.variables);
+        setExactLayoutAvailable(response.exact_layout_available !== false);
+      },
+      (nextError) => {
+        if (request === listRequest.current) {
+          setListError(errorMessage(nextError, texts(langRef.current).loadFailed));
+        }
+      },
+      () => {
+        if (request === listRequest.current) setLoading(false);
+      },
+    );
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
-    setError("");
-    setNotice("");
-    setReplaceTarget(null);
-    select(null);
-    void reload();
+    const request = ++listRequest.current;
+    void runWithErrorHandling(
+      async () => {
+        const response = await fetchImportedTemplates();
+        if (request !== listRequest.current) return;
+        setTemplates(response.templates);
+        setVariables(response.variables);
+        setExactLayoutAvailable(response.exact_layout_available !== false);
+        setListError("");
+      },
+      (nextError) => {
+        if (request === listRequest.current) {
+          setListError(errorMessage(nextError, texts(langRef.current).loadFailed));
+        }
+      },
+      () => {
+        if (request === listRequest.current) setLoading(false);
+      },
+    );
     return () => {
       listRequest.current += 1;
+      previewRequest.current += 1;
     };
-  }, [open, reload, select]);
+  }, []);
 
-  async function run(kind: "upload" | "save" | "other", failure: string, action: () => Promise<void>) {
+  async function run(
+    kind: "upload" | "save" | "other",
+    failure: string,
+    action: () => Promise<void>,
+  ) {
     setBusy(kind);
     setError("");
     setNotice("");
-    try {
-      await action();
-    } catch (nextError) {
-      setError(errorMessage(nextError, failure, texts(lang).damagedFile));
-    } finally {
-      setBusy("");
-    }
+    await runWithErrorHandling(
+      action,
+      (nextError) => {
+        setError(errorMessage(nextError, failure, texts(langRef.current).damagedFile));
+      },
+      () => {
+        setBusy("");
+      },
+    );
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -309,7 +340,9 @@ export function TemplateImportDialog({
       setTemplates((current) => [
         response.template,
         ...current.map((template) =>
-          template.id === previousDraft?.id ? { ...template, status: "disabled" as const } : template,
+          template.id === previousDraft?.id
+            ? { ...template, status: "disabled" as const }
+            : template,
         ),
       ]);
       select(response.template);
@@ -359,21 +392,30 @@ export function TemplateImportDialog({
     selected && (selected.unknown_variables.length > 0 || selected.unclosed_variable),
   );
   const listed = templates.filter(
-    (template) => template.status !== "disabled" || template.activated_at || template.id === selectedId,
+    (template) =>
+      template.status !== "disabled" ||
+      template.activated_at ||
+      template.id === selectedId,
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <AdminDialogScaffold
         icon={FileInput}
         title={tx.title}
         testId="template-import-dialog"
         maxWidthClassName="sm:w-[calc(100vw-2rem)] sm:max-w-3xl"
-        footer={(
+        footer={
           <div className="flex flex-wrap justify-end gap-2 px-4 py-2.5">
             {selected?.status === "draft" ? (
               <>
-                <Button type="button" size="sm" variant="outline" onClick={handleDisable} disabled={Boolean(busy)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleDisable}
+                  disabled={Boolean(busy)}
+                >
                   {tx.discard}
                 </Button>
                 <Button
@@ -387,12 +429,17 @@ export function TemplateImportDialog({
                 </Button>
               </>
             ) : (
-              <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+              >
                 {tx.close}
               </Button>
             )}
           </div>
-        )}
+        }
       >
         {error ? <Notice tone="error">{error}</Notice> : null}
         {notice ? <Notice tone="success">{notice}</Notice> : null}
@@ -404,7 +451,12 @@ export function TemplateImportDialog({
                 <span className="text-muted-foreground">{tx.replacing}: </span>
                 <span className="font-medium">{replaceTarget.label}</span>
               </span>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setReplaceTarget(null)}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setReplaceTarget(null)}
+              >
                 {tx.cancelReplace}
               </Button>
             </div>
@@ -420,12 +472,12 @@ export function TemplateImportDialog({
             buttonClassName="h-8"
           />
           {busy === "upload" ? (
-          <p className="text-xs leading-5 text-muted-foreground">
+            <p className="text-xs leading-5 text-muted-foreground">
               <span role="status" className="inline-flex items-center gap-2">
                 <LoaderCircle className="size-3.5 animate-spin" />
                 {tx.uploading}
               </span>
-          </p>
+            </p>
           ) : null}
         </AdminFormSection>
 
@@ -436,7 +488,9 @@ export function TemplateImportDialog({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <h3><SectionHeading icon={FilePenLine}>{selected.label}</SectionHeading></h3>
+                <h3>
+                  <SectionHeading icon={FilePenLine}>{selected.label}</SectionHeading>
+                </h3>
                 <p className="wrap-anywhere text-xs text-muted-foreground">
                   {tx.version} {selected.version_number}
                   {selected.source_filename ? ` · ${selected.source_filename}` : ""}
@@ -488,7 +542,9 @@ export function TemplateImportDialog({
             ) : null}
 
             <div className="space-y-1.5" data-testid="template-import-pdf">
-              <h4><SectionHeading icon={FileSearch}>{tx.preview}</SectionHeading></h4>
+              <h4>
+                <SectionHeading icon={FileSearch}>{tx.preview}</SectionHeading>
+              </h4>
               {previewPdf ? (
                 <PdfPagesPreview
                   data={previewPdf}
@@ -499,7 +555,9 @@ export function TemplateImportDialog({
               ) : (
                 <div className="rounded-lg border border-border bg-muted/40 px-3 py-8 text-center text-sm text-muted-foreground">
                   {previewState === "failed" ? (
-                    <span role="alert" className="text-rose-700">{tx.previewFailed}</span>
+                    <span role="alert" className="text-rose-700">
+                      {tx.previewFailed}
+                    </span>
                   ) : (
                     <span role="status" className="inline-flex items-center gap-2">
                       <LoaderCircle className="size-4 animate-spin" />
@@ -513,7 +571,13 @@ export function TemplateImportDialog({
             {selected.status !== "draft" ? (
               <div className="flex flex-wrap items-center gap-2">
                 {selected.status === "active" ? (
-                  <Button type="button" size="sm" variant="outline" onClick={handleDisable} disabled={Boolean(busy)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleDisable}
+                    disabled={Boolean(busy)}
+                  >
                     {tx.disable}
                   </Button>
                 ) : (
@@ -527,7 +591,13 @@ export function TemplateImportDialog({
                     {tx.enable}
                   </Button>
                 )}
-                <Button type="button" size="sm" variant="outline" onClick={handleReplace} disabled={Boolean(busy)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleReplace}
+                  disabled={Boolean(busy)}
+                >
                   {tx.replace}
                 </Button>
               </div>
@@ -537,10 +607,20 @@ export function TemplateImportDialog({
 
         <AdminFormSection icon={Files} title={tx.list}>
           {listError ? (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 text-sm"
+            >
               <span className="min-w-0 break-words text-destructive">{listError}</span>
-              <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void reload()}>
-                <RefreshCw />{tx.retry}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={loading}
+                onClick={() => void reload()}
+              >
+                <RefreshCw />
+                {tx.retry}
               </Button>
             </div>
           ) : loading && listed.length === 0 ? (
@@ -553,7 +633,10 @@ export function TemplateImportDialog({
           {listed.length > 0 ? (
             <ul className="divide-y divide-border/60">
               {listed.map((template) => (
-                <li key={template.id}>
+                <li
+                  key={template.id}
+                  className="[content-visibility:auto] [contain-intrinsic-size:auto_56px]"
+                >
                   <button
                     type="button"
                     data-workspace-tab
@@ -564,7 +647,9 @@ export function TemplateImportDialog({
                       setNotice("");
                       select(template);
                       window.requestAnimationFrame(() => {
-                        const panel = document.querySelector('[data-testid="template-import-selected"]');
+                        const panel = document.querySelector(
+                          '[data-testid="template-import-selected"]',
+                        );
                         if (panel && typeof panel.scrollIntoView === "function") {
                           panel.scrollIntoView({ block: "start", behavior: "smooth" });
                         }
@@ -595,12 +680,20 @@ export function TemplateImportDialog({
         <details className="group min-w-0 rounded-xl border border-border/50 bg-card text-sm">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <SectionHeading icon={Braces}>{tx.variables}</SectionHeading>
-            <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+            <ChevronDown
+              aria-hidden="true"
+              className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            />
           </summary>
-          <p className="border-t border-border/60 px-3 pt-2 text-xs leading-5 text-muted-foreground">{tx.variablesHint}</p>
+          <p className="border-t border-border/60 px-3 pt-2 text-xs leading-5 text-muted-foreground">
+            {tx.variablesHint}
+          </p>
           <ul className="grid gap-x-4 gap-y-1 px-3 pb-3 pt-2 text-xs sm:grid-cols-2">
             {variables.map((variable) => (
-              <li key={variable.key} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-muted/40 px-2 py-1">
+              <li
+                key={variable.key}
+                className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-muted/40 px-2 py-1"
+              >
                 <code className="font-mono text-[12.5px]">{`{{${variable.key}}}`}</code>
                 <span className="text-right text-muted-foreground">
                   {variableLabel(variable.key)}
@@ -611,5 +704,23 @@ export function TemplateImportDialog({
         </details>
       </AdminDialogScaffold>
     </Dialog>
+  );
+}
+
+export function TemplateImportDialog({
+  open,
+  onOpenChange,
+  onCatalogChanged,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCatalogChanged: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <TemplateImportDialogContent
+      onOpenChange={onOpenChange}
+      onCatalogChanged={onCatalogChanged}
+    />
   );
 }

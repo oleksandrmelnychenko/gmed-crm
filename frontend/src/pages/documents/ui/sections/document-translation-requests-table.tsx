@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 
 import {
   DataTablePager,
@@ -31,6 +31,110 @@ import {
   type TranslationUpdateOptions,
 } from "../../model/document-page-helpers";
 import type { StaffOption, TranslationRequest } from "../../model/types";
+
+const TranslationQueueLoadingContext = createContext(false);
+
+type AssigneeOptionGroups = {
+  medical: StaffOption[];
+  general: StaffOption[];
+  byId: Map<string, StaffOption>;
+};
+
+function TranslationRequestActionsCell({
+  request,
+  assigneeGroups,
+  canUpdateTranslation,
+  canTakeOverAssigned,
+  currentUserId,
+  lang,
+  onUpdateRequest,
+  t,
+}: {
+  request: TranslationRequest;
+  assigneeGroups: AssigneeOptionGroups | null;
+  canUpdateTranslation: boolean;
+  canTakeOverAssigned: boolean;
+  currentUserId: string | null;
+  lang: "ru" | "de";
+  onUpdateRequest: (
+    request: TranslationRequest,
+    status: string,
+    options?: TranslationUpdateOptions,
+  ) => Promise<void>;
+  t: DocumentsPageTranslations;
+}) {
+  const loading = useContext(TranslationQueueLoadingContext);
+  const open = request.status !== "completed" && request.status !== "cancelled";
+  if (assigneeGroups && canUpdateTranslation && open) {
+    const baseOptions = request.document_is_medical
+      ? assigneeGroups.medical
+      : assigneeGroups.general;
+    const assignedMember = request.assigned_to
+      ? assigneeGroups.byId.get(request.assigned_to)
+      : undefined;
+    const options =
+      assignedMember && !baseOptions.some((member) => member.id === assignedMember.id)
+        ? sortTranslationAssignees([...baseOptions, assignedMember])
+        : baseOptions;
+    const roleLabel = (role: string) =>
+      role === "interpreter"
+        ? lang === "de" ? "Übersetzer/in" : "Переводчик"
+        : formatRoleLabel(role, lang);
+    return (
+      <NativeComboboxSelect
+        value={request.assigned_to ?? ""}
+        aria-label={t.documents_assignee}
+        searchPlaceholder={lang === "de" ? "Name suchen" : "Найти по имени"}
+        className={cn(documentSelectClassName, "h-7 text-[11px]")}
+        disabled={loading}
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => {
+          const assignedTo = event.target.value || null;
+          void onUpdateRequest(
+            request,
+            request.status === "pending" && assignedTo ? "in_progress" : request.status,
+            { assignedTo },
+          );
+        }}
+      >
+        <option value="">{t.documents_unassigned}</option>
+        {options.map((member) => (
+          <option key={member.id} value={member.id}>
+            {member.name.trim()
+              ? `${member.name.trim()} / ${roleLabel(member.role)}`
+              : roleLabel(member.role)}
+          </option>
+        ))}
+      </NativeComboboxSelect>
+    );
+  }
+  const canAssign =
+    canUpdateTranslation &&
+    Boolean(currentUserId) &&
+    open &&
+    request.assigned_to !== currentUserId &&
+    (canTakeOverAssigned || !request.assigned_to);
+
+  return canAssign && currentUserId ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="h-7 max-w-full overflow-hidden rounded-md px-2 text-[11px]"
+      disabled={loading}
+      onClick={(event) => {
+        event.stopPropagation();
+        void onUpdateRequest(
+          request,
+          request.status === "pending" ? "in_progress" : request.status,
+          { assignedTo: currentUserId },
+        );
+      }}
+    >
+      <span className="truncate">{t.documents_assign_to_me}</span>
+    </Button>
+  ) : null;
+}
 
 function openableDocumentColumn(column: ColumnDef<TranslationRequest>): ColumnDef<TranslationRequest> {
   return {
@@ -79,6 +183,24 @@ export function DocumentTranslationRequestsTable({
     rows,
     String(rows.length),
   );
+  const assigneeGroups = useMemo<AssigneeOptionGroups | null>(() => {
+    if (!distributionStaff) return null;
+    const byId = new Map<string, StaffOption>();
+    for (const member of distributionStaff) byId.set(member.id, member);
+    return {
+      medical: sortTranslationAssignees(
+        distributionStaff.filter((member) =>
+          isTranslationAssigneeRole(member.role, true),
+        ),
+      ),
+      general: sortTranslationAssignees(
+        distributionStaff.filter((member) =>
+          isTranslationAssigneeRole(member.role, false),
+        ),
+      ),
+      byId,
+    };
+  }, [distributionStaff]);
   const columns = useMemo<ColumnDef<TranslationRequest>[]>(
     () => [
       openableDocumentColumn(
@@ -233,90 +355,29 @@ export function DocumentTranslationRequestsTable({
         accessor: () => "",
         sortable: false,
         filterType: undefined,
-        width: distributionStaff ? 240 : 180,
-        render: (request) => {
-          const open = request.status !== "completed" && request.status !== "cancelled";
-          if (distributionStaff && canUpdateTranslation && open) {
-            const options = sortTranslationAssignees(
-              distributionStaff.filter(
-                (member) =>
-                  isTranslationAssigneeRole(member.role, Boolean(request.document_is_medical)) ||
-                  member.id === request.assigned_to,
-              ),
-            );
-            const roleLabel = (role: string) =>
-              role === "interpreter"
-                ? lang === "de" ? "Übersetzer/in" : "Переводчик"
-                : formatRoleLabel(role, lang);
-            return (
-              <NativeComboboxSelect
-                value={request.assigned_to ?? ""}
-                aria-label={t.documents_assignee}
-                searchPlaceholder={lang === "de" ? "Name suchen" : "Найти по имени"}
-                className={cn(documentSelectClassName, "h-7 text-[11px]")}
-                disabled={loading}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) => {
-                  const assignedTo = event.target.value || null;
-                  void onUpdateRequest(
-                    request,
-                    request.status === "pending" && assignedTo ? "in_progress" : request.status,
-                    { assignedTo },
-                  );
-                }}
-              >
-                <option value="">{t.documents_unassigned}</option>
-                {options.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.name.trim()
-                      ? `${member.name.trim()} / ${roleLabel(member.role)}`
-                      : roleLabel(member.role)}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            );
-          }
-          const canAssign =
-            canUpdateTranslation &&
-            Boolean(currentUserId) &&
-            request.status !== "completed" &&
-            request.status !== "cancelled" &&
-            request.assigned_to !== currentUserId &&
-            (canTakeOverAssigned || !request.assigned_to);
-
-          return canAssign && currentUserId ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 max-w-full overflow-hidden rounded-md px-2 text-[11px]"
-              disabled={loading}
-              onClick={(event) => {
-                event.stopPropagation();
-                void onUpdateRequest(
-                  request,
-                  request.status === "pending" ? "in_progress" : request.status,
-                  { assignedTo: currentUserId },
-                );
-              }}
-            >
-              <span className="truncate">
-                {t.documents_assign_to_me}
-              </span>
-            </Button>
-          ) : null;
-        },
+        width: assigneeGroups ? 240 : 180,
+        render: (request) => (
+          <TranslationRequestActionsCell
+            request={request}
+            assigneeGroups={assigneeGroups}
+            canUpdateTranslation={canUpdateTranslation}
+            canTakeOverAssigned={canTakeOverAssigned}
+            currentUserId={currentUserId}
+            lang={lang}
+            onUpdateRequest={onUpdateRequest}
+            t={t}
+          />
+        ),
       },
     ],
     [
+      assigneeGroups,
       canTakeOverAssigned,
       canUpdateTranslation,
       currentUserId,
-      distributionStaff,
       formatDateTime,
       l,
       lang,
-      loading,
       onPreviewDocument,
       onUpdateRequest,
       t,
@@ -324,49 +385,51 @@ export function DocumentTranslationRequestsTable({
   );
 
   return (
-    <DataTableSurface
-      rows={translationRequestsPagination.pagedRows}
-      columns={columns}
-      rowId={(request) => request.id}
-      defaultDensity="compact"
-      dictionary={t as unknown as Record<string, string>}
-      loading={loading}
-      loadingState={<TabLoader />}
-      emptyState={<span>{emptyText}</span>}
-      tableClassName="min-h-[360px]"
-      toolbarAfter={
-        <DataTablePager
-          pageIndex={translationRequestsPagination.pageIndex}
-          pageSize={translationRequestsPagination.pageSize}
-          totalPages={translationRequestsPagination.totalPages}
-          totalRows={translationRequestsPagination.totalRows}
-          previousLabel={t.pagination_previous}
-          nextLabel={t.pagination_next}
-          onPageChange={translationRequestsPagination.onPageChange}
-        />
-      }
-      onRowClick={(request) => {
-        if (request.can_open_document !== false) onOpenDocument(request.document_id);
-      }}
-      rowAccent={(request) => {
-        if (request.status === "completed") return "bg-emerald-500";
-        if (request.status === "cancelled") return "bg-rose-500";
-        if (request.status === "in_progress") return "bg-sky-500";
-        return "bg-amber-500";
-      }}
-      footer={({ filteredCount, totalCount }) => (
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="tabular-nums">
-            {filteredCount === totalCount
-              ? `${totalCount}`
-              : `${filteredCount} / ${totalCount}`}
+    <TranslationQueueLoadingContext.Provider value={loading}>
+      <DataTableSurface
+        rows={translationRequestsPagination.pagedRows}
+        columns={columns}
+        rowId={(request) => request.id}
+        defaultDensity="compact"
+        dictionary={t as unknown as Record<string, string>}
+        loading={loading}
+        loadingState={<TabLoader />}
+        emptyState={<span>{emptyText}</span>}
+        tableClassName="min-h-[360px]"
+        toolbarAfter={
+          <DataTablePager
+            pageIndex={translationRequestsPagination.pageIndex}
+            pageSize={translationRequestsPagination.pageSize}
+            totalPages={translationRequestsPagination.totalPages}
+            totalRows={translationRequestsPagination.totalRows}
+            previousLabel={t.pagination_previous}
+            nextLabel={t.pagination_next}
+            onPageChange={translationRequestsPagination.onPageChange}
+          />
+        }
+        onRowClick={(request) => {
+          if (request.can_open_document !== false) onOpenDocument(request.document_id);
+        }}
+        rowAccent={(request) => {
+          if (request.status === "completed") return "bg-emerald-500";
+          if (request.status === "cancelled") return "bg-rose-500";
+          if (request.status === "in_progress") return "bg-sky-500";
+          return "bg-amber-500";
+        }}
+        footer={({ filteredCount, totalCount }) => (
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums">
+              {filteredCount === totalCount
+                ? `${totalCount}`
+                : `${filteredCount} / ${totalCount}`}
+            </span>
+            {rows.length >= 100 ? (
+              <span className="text-amber-700">{t.documents_translation_queue_truncated}</span>
+            ) : null}
           </span>
-          {rows.length >= 100 ? (
-            <span className="text-amber-700">{t.documents_translation_queue_truncated}</span>
-          ) : null}
-        </span>
-      )}
-    />
+        )}
+      />
+    </TranslationQueueLoadingContext.Provider>
   );
 }
 

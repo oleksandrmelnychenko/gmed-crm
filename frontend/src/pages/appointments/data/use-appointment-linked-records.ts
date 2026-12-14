@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 
 import { apiFetch } from "@/lib/api";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
@@ -63,6 +63,44 @@ function linkedRecordsReducer(
   };
 }
 
+function resolveLinkedPreviewEndpoint(
+  linkedPreviewKind: LinkedPreviewKind,
+  detail: AppointmentDetail,
+  appointmentTextFn: (key: string) => string,
+): { endpoint: string; error?: string } {
+  if (linkedPreviewKind === "order") {
+    if (!detail.order_id) {
+      return {
+        endpoint: "",
+        error: appointmentTextFn(
+          "appointments_no_linked_order_for_this_appointment",
+        ),
+      };
+    }
+    return { endpoint: `/orders/${detail.order_id}` };
+  }
+  if (linkedPreviewKind === "provider") {
+    if (!detail.provider_id) {
+      return {
+        endpoint: "",
+        error: appointmentTextFn(
+          "appointments_no_linked_provider_for_this_appointment",
+        ),
+      };
+    }
+    return { endpoint: `/providers/${detail.provider_id}` };
+  }
+  if (linkedPreviewKind === "documents") {
+    return {
+      endpoint: `/documents?appointment_id=${detail.id}&patient_id=${detail.patient_id}`,
+    };
+  }
+  return {
+    endpoint: "",
+    error: appointmentTextFn("appointments_failed_to_load_linked_records"),
+  };
+}
+
 export function useAppointmentLinkedRecords({
   detail,
   linkedPreviewOpen,
@@ -74,6 +112,18 @@ export function useAppointmentLinkedRecords({
 }: UseAppointmentLinkedRecordsOptions) {
   const { appointmentText } = useAppointmentLabels();
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
+  const localizedRef = useRef({
+    appointmentText,
+    appointmentActionErrorMessage,
+    failedLoadMessage,
+  });
+  useEffect(() => {
+    localizedRef.current = {
+      appointmentText,
+      appointmentActionErrorMessage,
+      failedLoadMessage,
+    };
+  }, [appointmentActionErrorMessage, appointmentText, failedLoadMessage]);
   const [linkedRecordsState, dispatchLinkedRecordsState] = useReducer(
     linkedRecordsReducer,
     undefined,
@@ -102,6 +152,7 @@ export function useAppointmentLinkedRecords({
     }
 
     const currentDetail = detail;
+    const currentKind = linkedPreviewKind;
     let active = true;
 
     async function loadLinkedPreview() {
@@ -111,31 +162,26 @@ export function useAppointmentLinkedRecords({
         linkedPreviewPayload: null,
       });
 
-      try {
-        let endpoint = "";
-        if (linkedPreviewKind === "order") {
-          if (!currentDetail.order_id) {
-            throw new Error(
-              appointmentText("appointments_no_linked_order_for_this_appointment"),
-            );
-          }
-          endpoint = `/orders/${currentDetail.order_id}`;
-        } else if (linkedPreviewKind === "provider") {
-          if (!currentDetail.provider_id) {
-            throw new Error(
-              appointmentText("appointments_no_linked_provider_for_this_appointment"),
-            );
-          }
-          endpoint = `/providers/${currentDetail.provider_id}`;
-        } else if (linkedPreviewKind === "documents") {
-          endpoint = `/documents?appointment_id=${currentDetail.id}&patient_id=${currentDetail.patient_id}`;
-        } else {
-          throw new Error(
-            appointmentText("appointments_failed_to_load_linked_records"),
-          );
-        }
+      const resolved = resolveLinkedPreviewEndpoint(
+        currentKind,
+        currentDetail,
+        localizedRef.current.appointmentText,
+      );
+      if (resolved.error || !resolved.endpoint) {
+        if (!active) return;
+        dispatchLinkedRecordsState({
+          linkedPreviewError:
+            resolved.error ??
+            localizedRef.current.appointmentText(
+              "appointments_failed_to_load_linked_records",
+            ),
+          linkedPreviewLoading: false,
+        });
+        return;
+      }
 
-        const payload = await apiFetch<unknown>(endpoint);
+      try {
+        const payload = await apiFetch<unknown>(resolved.endpoint);
         if (!active) return;
         dispatchLinkedRecordsState({
           linkedPreviewPayload: normalizeLinkedPreviewPayload(payload),
@@ -144,10 +190,13 @@ export function useAppointmentLinkedRecords({
       } catch (error) {
         if (!active) return;
         dispatchLinkedRecordsState({
-          linkedPreviewError: appointmentActionErrorMessage(
-            error,
-            appointmentText("appointments_failed_to_load_linked_records"),
-          ),
+          linkedPreviewError:
+            localizedRef.current.appointmentActionErrorMessage(
+              error,
+              localizedRef.current.appointmentText(
+                "appointments_failed_to_load_linked_records",
+              ),
+            ),
           linkedPreviewLoading: false,
         });
       }
@@ -187,10 +236,11 @@ export function useAppointmentLinkedRecords({
         if (!active) return;
         dispatchLinkedRecordsState({
           linkedProviderDetail: null,
-          linkedProviderDetailError: appointmentActionErrorMessage(
-            error,
-            failedLoadMessage,
-          ),
+          linkedProviderDetailError:
+            localizedRef.current.appointmentActionErrorMessage(
+              error,
+              localizedRef.current.failedLoadMessage,
+            ),
           linkedProviderDetailLoading: false,
         });
       });
@@ -198,7 +248,7 @@ export function useAppointmentLinkedRecords({
     return () => {
       active = false;
     };
-  }, [failedLoadMessage, linkedProviderId, linkedProviderOpen]);
+  }, [linkedProviderId, linkedProviderOpen]);
 
   useEffect(() => {
     if (!linkedDocumentsOpen || !detail?.id || !detail.patient_id) {
@@ -233,10 +283,11 @@ export function useAppointmentLinkedRecords({
         if (!active) return;
         dispatchLinkedRecordsState({
           linkedDocumentsItems: [],
-          linkedDocumentsError: appointmentActionErrorMessage(
-            error,
-            failedLoadMessage,
-          ),
+          linkedDocumentsError:
+            localizedRef.current.appointmentActionErrorMessage(
+              error,
+              localizedRef.current.failedLoadMessage,
+            ),
           linkedDocumentsLoading: false,
         });
       });
@@ -244,7 +295,7 @@ export function useAppointmentLinkedRecords({
     return () => {
       active = false;
     };
-  }, [detail?.id, detail?.patient_id, failedLoadMessage, linkedDocumentsOpen]);
+  }, [detail?.id, detail?.patient_id, linkedDocumentsOpen]);
 
   return {
     linkedPreviewLoading,

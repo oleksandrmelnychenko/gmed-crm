@@ -23,6 +23,7 @@ import { apiFetch } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import { shiftLocalDateTime } from "@/pages/appointments/model/date-time";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import { useAppointmentFormatters } from "@/pages/appointments/model/runtime-formatters";
 import {
@@ -64,6 +65,8 @@ type AppointmentHandoffSectionProps = {
   onRefresh: () => void;
   onError: (message: string) => void;
 };
+
+const getPeerId = (peer: HandoffStakeholder) => peer.id;
 
 function AppointmentHandoffSection(props: AppointmentHandoffSectionProps) {
   return (
@@ -183,7 +186,7 @@ function AppointmentHandoffSectionContent({
         ),
       },
     ],
-    [detail, tr],
+    [detail, roleLabel, slotLabel, tr],
   );
 
   async function handlePreset(preset: (typeof FOLLOW_UP_PRESETS)[number]) {
@@ -196,27 +199,37 @@ function AppointmentHandoffSectionContent({
     if (!remindAt) return;
 
     setFollowUpBusy(true);
-    try {
-      await apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-        method: "POST",
-        body: JSON.stringify({
-          user_id: followUpAssigneeId,
-          remind_at: toRfc3339(remindAt),
-          title: followUpReminderStoredTitle(preset.id) ?? followUpPresetTitle(preset.id),
-          description: followUpReminderStoredNote("appointment", detail.patient_pid, detail.title),
-        }),
-      });
-      toast.success(
-        `${followUpPresetTitle(preset.id)}: ${
-          lang === "de" ? "Erinnerung angelegt" : "напоминание создано"
-        } (${formatAppDate(remindAt.slice(0, 10))}).`,
-      );
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setFollowUpBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
+          method: "POST",
+          body: JSON.stringify({
+            user_id: followUpAssigneeId,
+            remind_at: toRfc3339(remindAt),
+            title:
+              followUpReminderStoredTitle(preset.id) ??
+              followUpPresetTitle(preset.id),
+            description: followUpReminderStoredNote(
+              "appointment",
+              detail.patient_pid,
+              detail.title,
+            ),
+          }),
+        });
+        toast.success(
+          `${followUpPresetTitle(preset.id)}: ${
+            lang === "de" ? "Erinnerung angelegt" : "напоминание создано"
+          } (${formatAppDate(remindAt.slice(0, 10))}).`,
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setFollowUpBusy(false);
+      },
+    );
   }
 
   return (
@@ -265,7 +278,7 @@ function AppointmentHandoffSectionContent({
       <DataTableSurface
         rows={handoffStakeholders}
         columns={stakeholderColumns}
-        rowId={(peer) => peer.id}
+        rowId={getPeerId}
         dictionary={tr}
         emptyState={<EmptyState text={tr.common_not_set} />}
         rowActions={(peer) => (

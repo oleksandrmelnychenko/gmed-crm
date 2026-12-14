@@ -23,6 +23,7 @@ import {
   renderDocumentTranslationPdf,
   revokeDocumentPreviewObjectUrl,
 } from "../data/document-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import type {
   DocumentTranslation,
   MachineTranslationCapability,
@@ -68,53 +69,79 @@ type Props = {
   editing?: DocumentTranslationEditTarget | null;
 };
 
-export function DocumentTranslationDialog({ documentId, title, open, onOpenChange, onSaved, documentLanguage, editing }: Props) {
+function initialSourceLang(
+  documentLanguage: string | null | undefined,
+  editing: DocumentTranslationEditTarget | null | undefined,
+) {
+  const preselected =
+    documentLanguage && LANGUAGE_LABELS[documentLanguage] ? documentLanguage : "";
+  return editing?.sourceLanguage ?? preselected;
+}
+
+function initialTargetLang(
+  documentLanguage: string | null | undefined,
+  editing: DocumentTranslationEditTarget | null | undefined,
+) {
+  const preselected =
+    documentLanguage && LANGUAGE_LABELS[documentLanguage] ? documentLanguage : "";
+  return editing?.targetLanguage ?? (preselected === "ru" ? "de" : "ru");
+}
+
+function DocumentTranslationDialogContent({
+  documentId,
+  title,
+  onOpenChange,
+  onSaved,
+  documentLanguage,
+  editing,
+}: Omit<Props, "open" | "documentId"> & { documentId: string }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
   const [preview, setPreview] = useState<{ url: string; contentType: string; pdfData?: ArrayBuffer } | null>(null);
   const [previewError, setPreviewError] = useState("");
   const previewUrlRef = useRef<string | null>(null);
   const [capability, setCapability] = useState<MachineTranslationCapability | null>(null);
   const [translations, setTranslations] = useState<DocumentTranslation[]>([]);
-  const [sourceLanguage, setSourceLanguage] = useState("");
-  const [targetLanguage, setTargetLanguage] = useState<string>("ru");
+  const [sourceLanguage, setSourceLanguage] = useState(() =>
+    initialSourceLang(documentLanguage, editing),
+  );
+  const [targetLanguage, setTargetLanguage] = useState<string>(() =>
+    initialTargetLang(documentLanguage, editing),
+  );
   const [sourceText, setSourceText] = useState("");
-  const [translatedText, setTranslatedText] = useState("");
-  const [savedText, setSavedText] = useState("");
+  const [translatedText, setTranslatedText] = useState(
+    () => editing?.initialText ?? "",
+  );
+  const [savedText, setSavedText] = useState(() => editing?.initialText ?? "");
   const draftProviderRef = useRef<"local" | "manual">("manual");
   const [detected, setDetected] = useState<string | null>(null);
   const [busy, setBusy] = useState<"translate" | "save" | null>(null);
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const activeContextRef = useRef<{ open: boolean; documentId: string | null }>({ open, documentId });
+  const mountedRef = useRef(true);
+  const activeDocumentIdRef = useRef(documentId);
   useLayoutEffect(() => {
-    activeContextRef.current = { open, documentId };
-  }, [open, documentId]);
+    mountedRef.current = true;
+    activeDocumentIdRef.current = documentId;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [documentId]);
   const translateSeqRef = useRef(0);
   const saveSeqRef = useRef(0);
 
   useEffect(() => {
-    translateSeqRef.current += 1;
-    saveSeqRef.current += 1;
-    setBusy(null);
-    setTranslations([]);
-    if (!open || !documentId) return;
-    let active = true;
-    setError("");
-    setNotice("");
-    setSourceText("");
-    setTranslatedText(editing?.initialText ?? "");
-    setSavedText(editing?.initialText ?? "");
-    draftProviderRef.current = "manual";
-    setDetected(null);
-    const preselected = documentLanguage && LANGUAGE_LABELS[documentLanguage] ? documentLanguage : "";
-    setSourceLanguage(editing?.sourceLanguage ?? preselected);
-    setTargetLanguage(editing?.targetLanguage ?? (preselected === "ru" ? "de" : "ru"));
-    setPreviewError("");
-    createDocumentPreviewObjectUrl(documentId)
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    createDocumentPreviewObjectUrl(documentId, signal)
       .then((next) => {
-        if (!active) {
+        if (signal.aborted) {
           revokeDocumentPreviewObjectUrl(next.url);
           return;
         }
@@ -122,39 +149,41 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         setPreview(next);
       })
       .catch((nextError: unknown) => {
-        if (active) {
-          setPreviewError(
-            nextError instanceof Error
-              ? nextError.message
-              : tx("Не удалось открыть документ.", "Das Dokument konnte nicht geöffnet werden."),
-          );
-        }
+        if (signal.aborted) return;
+        const currentLang = langRef.current;
+        setPreviewError(
+          nextError instanceof Error
+            ? nextError.message
+            : currentLang === "de"
+              ? "Das Dokument konnte nicht geöffnet werden."
+              : "Не удалось открыть документ.",
+        );
       });
     fetchMachineTranslationCapability()
       .then((next) => {
-        if (active) setCapability(next);
+        if (!signal.aborted) setCapability(next);
       })
       .catch(() => {
-        if (active) setCapability(null);
+        if (!signal.aborted) setCapability(null);
       });
     fetchDocumentTranslations(documentId)
       .then((rows) => {
-        if (active) setTranslations(rows);
+        if (!signal.aborted) setTranslations(rows);
       })
       .catch(() => {
-        if (active) setTranslations([]);
+        if (!signal.aborted) setTranslations([]);
       });
+
     return () => {
-      active = false;
+      controller.abort();
       translateSeqRef.current += 1;
       saveSeqRef.current += 1;
       if (previewUrlRef.current) {
         revokeDocumentPreviewObjectUrl(previewUrlRef.current);
         previewUrlRef.current = null;
       }
-      setPreview(null);
     };
-  }, [open, documentId, documentLanguage, editing]);
+  }, [documentId]);
 
   const machineReady = capability?.external_calls_enabled === true;
   const machineHint =
@@ -171,102 +200,127 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         : "";
 
   async function handleTranslate() {
-    if (!documentId || busy !== null) return;
+    if (busy !== null) return;
     if (sourceLanguage && sourceLanguage === targetLanguage) {
-      setError(tx("Исходный и целевой языки должны отличаться.", "Ausgangs- und Zielsprache müssen sich unterscheiden."));
+      setError(
+        tx(
+          "Исходный и целевой языки должны отличаться.",
+          "Ausgangs- und Zielsprache müssen sich unterscheiden.",
+        ),
+      );
       return;
     }
     const requestDocumentId = documentId;
     const seq = ++translateSeqRef.current;
     const isCurrent = () =>
       translateSeqRef.current === seq &&
-      activeContextRef.current.open &&
-      activeContextRef.current.documentId === requestDocumentId;
+      mountedRef.current &&
+      activeDocumentIdRef.current === requestDocumentId;
     setBusy("translate");
     setError("");
     setNotice("");
-    try {
-      const result = await previewDocumentTranslation(requestDocumentId, {
-        source_language: sourceLanguage || null,
-        target_language: targetLanguage,
-      });
-      if (!isCurrent()) return;
-      setSourceText(result.source_text);
-      setTranslatedText(result.translated_text);
-      draftProviderRef.current = "local";
-      setDetected(result.detected_source_language);
-      if (!sourceLanguage && result.detected_source_language && LANGUAGE_LABELS[result.detected_source_language]) {
-        setSourceLanguage(result.detected_source_language);
-      }
-      setNotice(
-        tx(
-          "Машинный черновик готов.",
-          "Maschineller Entwurf erstellt.",
-        ),
-      );
-    } catch (nextError) {
-      if (!isCurrent()) return;
-      setError(
-        nextError instanceof Error
-          ? nextError.message
-          : tx("Не удалось получить перевод.", "Die Übersetzung konnte nicht erstellt werden."),
-      );
-    } finally {
-      if (isCurrent()) setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const result = await previewDocumentTranslation(requestDocumentId, {
+          source_language: sourceLanguage || null,
+          target_language: targetLanguage,
+        });
+        if (!isCurrent()) return;
+        setSourceText(result.source_text);
+        setTranslatedText(result.translated_text);
+        draftProviderRef.current = "local";
+        setDetected(result.detected_source_language);
+        if (
+          !sourceLanguage &&
+          result.detected_source_language &&
+          LANGUAGE_LABELS[result.detected_source_language]
+        ) {
+          setSourceLanguage(result.detected_source_language);
+        }
+        setNotice(tx("Машинный черновик готов.", "Maschineller Entwurf erstellt."));
+      },
+      (nextError) => {
+        if (!isCurrent()) return;
+        setError(
+          nextError instanceof Error
+            ? nextError.message
+            : tx(
+                "Не удалось получить перевод.",
+                "Die Übersetzung konnte nicht erstellt werden.",
+              ),
+        );
+      },
+      () => {
+        if (isCurrent()) setBusy(null);
+      },
+    );
   }
 
   async function handleSave() {
-    if (busy !== null || !documentId || !translatedText.trim()) return;
+    if (busy !== null || !translatedText.trim()) return;
     const requestDocumentId = documentId;
     const seq = ++saveSeqRef.current;
     const isCurrent = () =>
       saveSeqRef.current === seq &&
-      activeContextRef.current.open &&
-      activeContextRef.current.documentId === requestDocumentId;
+      mountedRef.current &&
+      activeDocumentIdRef.current === requestDocumentId;
     setBusy("save");
     setError("");
     setNotice("");
-    try {
-      if (editing) {
-        await renderDocumentTranslationPdf(editing.translatedDocumentId, {
+    await runWithErrorHandling(
+      async () => {
+        if (editing) {
+          await renderDocumentTranslationPdf(editing.translatedDocumentId, {
+            translated_text: translatedText.trim(),
+          });
+          if (!isCurrent()) return;
+          setSavedText(translatedText.trim());
+          onSaved?.();
+          onOpenChange(false);
+          return;
+        }
+        const saved = await createDocumentTranslation(requestDocumentId, {
+          source_language: sourceLanguage || null,
+          target_language: targetLanguage,
+          source_text: sourceText.trim() || null,
           translated_text: translatedText.trim(),
+          provider: draftProviderRef.current,
         });
         if (!isCurrent()) return;
+        setTranslations((current) => [
+          saved,
+          ...current.filter((item) => item.id !== saved.id),
+        ]);
         setSavedText(translatedText.trim());
-        onSaved?.();
+        onSaved?.(saved);
         onOpenChange(false);
-        return;
-      }
-      const saved = await createDocumentTranslation(requestDocumentId, {
-        source_language: sourceLanguage || null,
-        target_language: targetLanguage,
-        source_text: sourceText.trim() || null,
-        translated_text: translatedText.trim(),
-        provider: draftProviderRef.current,
-      });
-      if (!isCurrent()) return;
-      setTranslations((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
-      setSavedText(translatedText.trim());
-      onSaved?.(saved);
-      onOpenChange(false);
-    } catch (nextError) {
-      if (!isCurrent()) return;
-      setError(
-        nextError instanceof Error
-          ? nextError.message
-          : tx("Не удалось сохранить перевод.", "Die Übersetzung konnte nicht gespeichert werden."),
-      );
-    } finally {
-      if (isCurrent()) setBusy(null);
-    }
+      },
+      (nextError) => {
+        if (!isCurrent()) return;
+        setError(
+          nextError instanceof Error
+            ? nextError.message
+            : tx(
+                "Не удалось сохранить перевод.",
+                "Die Übersetzung konnte nicht gespeichert werden.",
+              ),
+        );
+      },
+      () => {
+        if (isCurrent()) setBusy(null);
+      },
+    );
   }
 
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={onOpenChange}
-      dirty={Boolean(translatedText.trim()) && translatedText.trim() !== savedText && busy === null}
+      dirty={
+        Boolean(translatedText.trim()) &&
+        translatedText.trim() !== savedText &&
+        busy === null
+      }
       onSaveBeforeDismiss={() => void handleSave()}
     >
       <DialogContent
@@ -276,10 +330,20 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 pr-14">
             <div className="min-w-0">
-              <DialogTitle><SectionHeading icon={Languages}>{editing ? tx("Редактировать перевод", "Übersetzung bearbeiten") : tx("Перевод документа", "Dokument übersetzen")}</SectionHeading></DialogTitle>
+              <DialogTitle>
+                <SectionHeading icon={Languages}>
+                  {editing
+                    ? tx("Редактировать перевод", "Übersetzung bearbeiten")
+                    : tx("Перевод документа", "Dokument übersetzen")}
+                </SectionHeading>
+              </DialogTitle>
               <DialogDescription className="wrap-anywhere">{title}</DialogDescription>
             </div>
-            {documentId ? <DetachDocumentButton className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8" documentId={documentId} title={title} /> : null}
+            <DetachDocumentButton
+              className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
+              documentId={documentId}
+              title={title}
+            />
           </div>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] lg:grid lg:overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
@@ -336,7 +400,11 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
                 title={machineHint || undefined}
                 onClick={() => void handleTranslate()}
               >
-                {busy === "translate" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Languages className="size-3.5" />}
+                {busy === "translate" ? (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                ) : (
+                  <Languages className="size-3.5" />
+                )}
                 {tx("Машинный перевод", "Maschinell übersetzen")}
               </Button>
               <Button
@@ -354,7 +422,8 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
               </Button>
               {detected ? (
                 <span className="text-xs text-muted-foreground">
-                  {tx("Определён язык:", "Erkannte Sprache:")} {documentTranslationLanguageLabel(detected, lang)}
+                  {tx("Определён язык:", "Erkannte Sprache:")}{" "}
+                  {documentTranslationLanguageLabel(detected, lang)}
                 </span>
               ) : null}
             </div>
@@ -370,7 +439,11 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
               </p>
             ) : null}
             <div className="flex min-h-[200px] flex-1 flex-col gap-1 text-xs font-medium">
-              <h3><SectionHeading icon={TextCursorInput}>{tx("Перевод (можно редактировать)", "Übersetzung (bearbeitbar)")}</SectionHeading></h3>
+              <h3>
+                <SectionHeading icon={TextCursorInput}>
+                  {tx("Перевод (можно редактировать)", "Übersetzung (bearbeitbar)")}
+                </SectionHeading>
+              </h3>
               <RichMarkupEditor
                 value={translatedText}
                 onChange={setTranslatedText}
@@ -394,21 +467,37 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
             </div>
             {sourceText ? (
               <details className="text-xs">
-                <summary className="cursor-pointer"><SectionHeading icon={ScanText}>{tx("Распознанный исходный текст", "Erkannter Ausgangstext")}</SectionHeading></summary>
-                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-muted p-3 font-sans text-xs leading-5">{sourceText}</pre>
+                <summary className="cursor-pointer">
+                  <SectionHeading icon={ScanText}>
+                    {tx("Распознанный исходный текст", "Erkannter Ausgangstext")}
+                  </SectionHeading>
+                </summary>
+                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-muted p-3 font-sans text-xs leading-5">
+                  {sourceText}
+                </pre>
               </details>
             ) : null}
             <section className="space-y-2 border-t border-border/70 pt-3">
-              <h3><SectionHeading icon={History}>{tx("Переводы этого документа", "Übersetzungen dieses Dokuments")}</SectionHeading></h3>
+              <h3>
+                <SectionHeading icon={History}>
+                  {tx("Переводы этого документа", "Übersetzungen dieses Dokuments")}
+                </SectionHeading>
+              </h3>
               {translations.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{tx("Переводов пока нет.", "Noch keine Übersetzungen.")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {tx("Переводов пока нет.", "Noch keine Übersetzungen.")}
+                </p>
               ) : (
                 <ul className="space-y-1.5">
                   {translations.map((item) => (
-                    <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs [content-visibility:auto] [contain-intrinsic-size:auto_48px]"
+                    >
                       <span className="min-w-0">
                         <span className="font-medium">
-                          {documentTranslationLanguageLabel(item.source_language, lang)} → {documentTranslationLanguageLabel(item.target_language, lang)}
+                          {documentTranslationLanguageLabel(item.source_language, lang)} →{" "}
+                          {documentTranslationLanguageLabel(item.target_language, lang)}
                         </span>
                         <span className="ml-2 text-muted-foreground">
                           {item.provider === "local"
@@ -447,5 +536,29 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function DocumentTranslationDialog({
+  documentId,
+  title,
+  open,
+  onOpenChange,
+  onSaved,
+  documentLanguage,
+  editing,
+}: Props) {
+  if (!open || !documentId) return null;
+  const resetKey = `${documentId}:${editing?.translatedDocumentId ?? ""}:${editing?.targetLanguage ?? ""}:${editing?.sourceLanguage ?? ""}:${editing?.initialText ?? ""}:${documentLanguage ?? ""}`;
+  return (
+    <DocumentTranslationDialogContent
+      key={resetKey}
+      documentId={documentId}
+      title={title}
+      onOpenChange={onOpenChange}
+      onSaved={onSaved}
+      documentLanguage={documentLanguage}
+      editing={editing}
+    />
   );
 }

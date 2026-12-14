@@ -268,6 +268,40 @@ export function applyAppointmentDetailResourceSettlement(
   return patch;
 }
 
+export async function fetchAppointmentDetailWithAssignments(
+  selectedId: string,
+  canViewNotes: boolean,
+  readsCurators: boolean,
+  extendedErrorMessage: string,
+): Promise<{
+  detail: AppointmentDetail;
+  assignments: PatientAssignment[];
+  assignmentsError: string;
+}> {
+  const appointmentDetail = localizeBlockedAppointmentTitle(
+    await apiFetch<AppointmentDetail>(`/appointments/${selectedId}`),
+  );
+  let assignments: PatientAssignment[] = [];
+  let assignmentsError = "";
+  if (!appointmentDetail.is_blocked && canViewNotes && readsCurators) {
+    try {
+      assignments = await apiFetch<PatientAssignment[]>(
+        `/patients/${appointmentDetail.patient_id}/assignments`,
+      );
+    } catch (assignmentsFailure) {
+      if (
+        !(
+          assignmentsFailure instanceof ApiRequestError &&
+          assignmentsFailure.status === 403
+        )
+      ) {
+        assignmentsError = extendedErrorMessage;
+      }
+    }
+  }
+  return { detail: appointmentDetail, assignments, assignmentsError };
+}
+
 export function useAppointmentDetail({
   detailOpen,
   selectedId,
@@ -301,6 +335,16 @@ export function useAppointmentDetail({
   } = detailState;
   const detailResourceRequestKeysRef = useRef<Record<AppointmentDetailResourceGroup, string> | null>(null);
   const detailResourceRequestGenerationRef = useRef(0);
+  const localizedHelpersRef = useRef({
+    appointmentText,
+    settleAppointmentDetailResourceResults,
+  });
+  useEffect(() => {
+    localizedHelpersRef.current = {
+      appointmentText,
+      settleAppointmentDetailResourceResults,
+    };
+  }, [appointmentText, settleAppointmentDetailResourceResults]);
   const setDetailError = useCallback(
     (nextValue: SetStateAction<string>) => {
       dispatchDetailState((current) => ({
@@ -404,32 +448,18 @@ export function useAppointmentDetail({
       detailResourceRequestKeysRef.current = createDetailResourceKeyState();
       dispatchDetailState(beginAppointmentDetailLoad());
       try {
-        const appointmentDetail = localizeBlockedAppointmentTitle(
-          await apiFetch<AppointmentDetail>(`/appointments/${selectedId}`),
+        const loaded = await fetchAppointmentDetailWithAssignments(
+          selectedId,
+          permissions.canViewNotes,
+          readsCurators,
+          localizedHelpersRef.current.appointmentText(
+            "appointments_failed_to_load_extended_appointment_data",
+          ),
         );
-        let assignments: PatientAssignment[] = [];
-        let assignmentsError = "";
-        if (!appointmentDetail.is_blocked && permissions.canViewNotes && readsCurators) {
-          try {
-            assignments = await apiFetch<PatientAssignment[]>(
-              `/patients/${appointmentDetail.patient_id}/assignments`,
-            );
-          } catch (assignmentsFailure) {
-            if (!(assignmentsFailure instanceof ApiRequestError && assignmentsFailure.status === 403)) {
-              assignmentsError = appointmentText(
-                "appointments_failed_to_load_extended_appointment_data",
-              );
-            }
-          }
-        }
 
         if (!active) return;
         dispatchDetailState((current) =>
-          applyLoadedAppointmentDetail(
-            current,
-            { detail: appointmentDetail, assignments, assignmentsError },
-            resourceKey,
-          ),
+          applyLoadedAppointmentDetail(current, loaded, resourceKey),
         );
       } catch {
         if (!active) return;
@@ -442,7 +472,7 @@ export function useAppointmentDetail({
           detailTasks: [],
           detailServices: [],
           detailCommunications: [],
-          detailError: appointmentText(
+          detailError: localizedHelpersRef.current.appointmentText(
             "appointments_failed_to_load_appointment",
           ),
           detailLoading: false,
@@ -461,6 +491,61 @@ export function useAppointmentDetail({
     readsCurators,
     selectedId,
   ]);
+
+  const requestExtendedDetailGroups = useCallback(
+    (
+      pendingGroups: AppointmentDetailResourceGroup[],
+      requestKeys: Record<AppointmentDetailResourceGroup, string>,
+      resourceKey: string,
+      appointmentId: string,
+    ) => {
+      const requestGeneration = detailResourceRequestGenerationRef.current;
+      const nextRequestKeys = { ...requestKeys };
+      for (const group of pendingGroups) {
+        nextRequestKeys[group] = resourceKey;
+      }
+      detailResourceRequestKeysRef.current = nextRequestKeys;
+      dispatchDetailState((current) =>
+        markAppointmentDetailResourceGroupsRequested(
+          current,
+          pendingGroups,
+          resourceKey,
+        ),
+      );
+
+      void Promise.allSettled(
+        pendingGroups.map((group) =>
+          fetchAppointmentDetailResourceGroup(group, appointmentId),
+        ),
+      ).then((results) => {
+        if (requestGeneration !== detailResourceRequestGenerationRef.current) {
+          return;
+        }
+        const requestStillCurrent = pendingGroups.some(
+          (group) =>
+            detailResourceRequestKeysRef.current?.[group] === resourceKey,
+        );
+        if (!requestStillCurrent) {
+          return;
+        }
+
+        const settlement =
+          localizedHelpersRef.current.settleAppointmentDetailResourceResults(
+            pendingGroups,
+            results,
+          );
+        dispatchDetailState((current) =>
+          applyAppointmentDetailResourceSettlement(
+            current,
+            pendingGroups,
+            settlement,
+            resourceKey,
+          ),
+        );
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     if (
@@ -488,66 +573,19 @@ export function useAppointmentDetail({
       return;
     }
 
-    function loadExtendedDetailResources() {
-      const requestGeneration =
-        detailResourceRequestGenerationRef.current;
-      const nextRequestKeys = { ...requestKeys };
-      for (const group of pendingGroups) {
-        nextRequestKeys[group] = currentDetailResourceKey;
-      }
-      detailResourceRequestKeysRef.current = nextRequestKeys;
-      dispatchDetailState((current) =>
-        markAppointmentDetailResourceGroupsRequested(
-          current,
-          pendingGroups,
-          currentDetailResourceKey,
-        ),
-      );
-
-      const detailResourceRequest = Promise.allSettled(
-        pendingGroups.map((group) =>
-          fetchAppointmentDetailResourceGroup(group, selectedId),
-        ),
-      );
-
-      void detailResourceRequest.then((results) => {
-        if (
-          requestGeneration !==
-          detailResourceRequestGenerationRef.current
-        ) {
-          return;
-        }
-        const requestStillCurrent = pendingGroups.some(
-          (group) =>
-            detailResourceRequestKeysRef.current?.[group] ===
-            currentDetailResourceKey,
-        );
-        if (!requestStillCurrent) {
-          return;
-        }
-
-        const settlement = settleAppointmentDetailResourceResults(
-          pendingGroups,
-          results,
-        );
-        dispatchDetailState((current) =>
-          applyAppointmentDetailResourceSettlement(
-            current,
-            pendingGroups,
-            settlement,
-            currentDetailResourceKey,
-          ),
-        );
-      });
-    }
-
-    loadExtendedDetailResources();
+    requestExtendedDetailGroups(
+      pendingGroups,
+      requestKeys,
+      currentDetailResourceKey,
+      selectedId,
+    );
   }, [
     currentDetailResourceKey,
     detail,
     detailLoading,
     detailOpen,
     missingDetailResourceGroups,
+    requestExtendedDetailGroups,
     requiresExtendedDetailResources,
     selectedId,
   ]);

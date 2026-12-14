@@ -10,6 +10,7 @@ import {
   type LeadPayerPackageState,
   type PayerPackageSendInput,
 } from "../data/lead-payer-package-api";
+import { runWithFinally, throwError } from "./async-runner";
 import { payerPackageChanged } from "./lead-payer-package";
 
 export type LeadPayerPackageController = {
@@ -19,6 +20,13 @@ export type LeadPayerPackageController = {
   reload: () => Promise<LeadPayerPackageState | null>;
   prepare: () => Promise<LeadPayerPackageState | null>;
   send: (input: PayerPackageSendInput) => Promise<LeadPayerPackageState | null>;
+};
+
+type PayerPackageLoadState = {
+  leadId: string;
+  data: LeadPayerPackageState | null;
+  loading: boolean;
+  error: unknown;
 };
 
 function packageFingerprint(state: LeadPayerPackageState | null): string {
@@ -36,65 +44,91 @@ function packageFingerprint(state: LeadPayerPackageState | null): string {
 
 export function useLeadPayerPackage(
   leadId: string | null | undefined,
-  enabled = true,
+  enabled?: boolean,
   onChanged?: () => void,
   refreshKey?: string,
 ): LeadPayerPackageController {
-  const [data, setData] = useState<LeadPayerPackageState | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const isEnabled = enabled ?? true;
+  const [state, setState] = useState<PayerPackageLoadState | null>(null);
   const requestRef = useRef(0);
   const onChangedRef = useRef(onChanged);
-  const fingerprintRef = useRef<string | null>(null);
-  const refreshKeyRef = useRef(refreshKey);
+  const fingerprintRef = useRef<{ leadId: string; value: string } | null>(null);
 
   useEffect(() => {
     onChangedRef.current = onChanged;
   }, [onChanged]);
 
   const reload = useCallback(async () => {
-    if (!leadId || !enabled) {
-      setData(null);
+    if (!leadId || !isEnabled) {
+      setState(null);
       return null;
     }
     const request = ++requestRef.current;
-    setLoading(true);
-    try {
-      const next = await fetchLeadPayerPackage(leadId);
-      if (request === requestRef.current) {
-        setData(next);
-        setError(null);
-      }
-      return next;
-    } catch (nextError) {
-      if (request === requestRef.current) {
-        const olderServer = nextError instanceof ApiRequestError && nextError.status === 404;
-        if (olderServer) setData(null);
-        setError(olderServer ? null : nextError);
-      }
-      return null;
-    } finally {
-      if (request === requestRef.current) setLoading(false);
-    }
-  }, [enabled, leadId]);
+    setState((current) =>
+      current && current.leadId === leadId
+        ? { ...current, loading: true }
+        : { leadId, data: null, loading: true, error: null },
+    );
+    return runWithFinally(
+      async () => {
+        try {
+          const next = await fetchLeadPayerPackage(leadId);
+          if (request === requestRef.current) {
+            setState({ leadId, data: next, loading: false, error: null });
+          }
+          return next;
+        } catch (nextError) {
+          const caught = nextError;
+          if (request === requestRef.current) {
+            const olderServer = caught instanceof ApiRequestError && caught.status === 404;
+            setState((current) => ({
+              leadId,
+              data: olderServer ? null : (current?.leadId === leadId ? current.data : null),
+              loading: false,
+              error: olderServer ? null : caught,
+            }));
+          }
+          return null;
+        }
+      },
+      () => {
+        if (request === requestRef.current) {
+          setState((current) =>
+            current && current.leadId === leadId && current.loading
+              ? { ...current, loading: false }
+              : current,
+          );
+        }
+      },
+    );
+  }, [isEnabled, leadId]);
 
   const write = useCallback(
     async (action: (id: string) => Promise<LeadPayerPackageState | null>) => {
       if (!leadId) return null;
       const request = ++requestRef.current;
-      let next: LeadPayerPackageState | null;
-      try {
-        next = await action(leadId);
-      } catch (cause) {
-        void reload();
-        throw cause;
-      } finally {
-        if (request === requestRef.current) setLoading(false);
-      }
+      const next = await runWithFinally(
+        async () => {
+          try {
+            return await action(leadId);
+          } catch (cause) {
+            void reload();
+            return throwError(cause);
+          }
+        },
+        () => {
+          if (request === requestRef.current) {
+            setState((current) =>
+              current && current.leadId === leadId && current.loading
+                ? { ...current, loading: false }
+                : current,
+            );
+          }
+        },
+      );
       if (!next) return reload();
       if (request === requestRef.current) {
-        setData(next);
-        setError(null);
+        setState({ leadId, data: next, loading: false, error: null });
       }
       return next;
     },
@@ -105,37 +139,55 @@ export function useLeadPayerPackage(
   const send = useCallback((input: PayerPackageSendInput) => write((id) => sendLeadPayerPackage(id, input)), [write]);
 
   useEffect(() => {
-    setData(null);
-    fingerprintRef.current = null;
-    void reload();
-  }, [reload]);
+    if (!leadId || !isEnabled) return;
+    const request = ++requestRef.current;
+    let active = true;
+    void fetchLeadPayerPackage(leadId)
+      .then((next) => {
+        if (active && request === requestRef.current) {
+          setState({ leadId, data: next, loading: false, error: null });
+        }
+      })
+      .catch((nextError: unknown) => {
+        if (active && request === requestRef.current) {
+          const olderServer = nextError instanceof ApiRequestError && nextError.status === 404;
+          setState((current) => ({
+            leadId,
+            data: olderServer ? null : (current?.leadId === leadId ? current.data : null),
+            loading: false,
+            error: olderServer ? null : nextError,
+          }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEnabled, leadId, refreshKey]);
 
   useEffect(() => {
-    if (refreshKeyRef.current === refreshKey) return;
-    refreshKeyRef.current = refreshKey;
-    if (!leadId || !enabled) return;
-    void reload();
-  }, [enabled, leadId, refreshKey, reload]);
-
-  useEffect(() => {
-    if (!leadId || !enabled) return;
+    if (!leadId || !isEnabled) return;
     const onFocus = () => void reload();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [enabled, leadId, reload]);
+  }, [isEnabled, leadId, reload]);
 
   useRealtimeSubscription(["lead.portal_updated"], (event) => {
-    if (!enabled || !leadId || event.entity_id !== leadId) return;
+    if (!isEnabled || !leadId || event.entity_id !== leadId) return;
     if (payerPackageChanged(event.payload?.change)) void reload();
   });
 
+  const activeState = leadId && isEnabled && state?.leadId === leadId ? state : null;
+  const data = activeState?.data ?? null;
+  const loading = Boolean(leadId && isEnabled) && (activeState ? activeState.loading : true);
+  const error = activeState?.error ?? null;
+
   useEffect(() => {
-    if (!data) return;
+    if (!leadId || !data) return;
     const next = packageFingerprint(data);
-    const previous = fingerprintRef.current;
-    fingerprintRef.current = next;
+    const previous = fingerprintRef.current?.leadId === leadId ? fingerprintRef.current.value : null;
+    fingerprintRef.current = { leadId, value: next };
     if (previous !== null && previous !== next) onChangedRef.current?.();
-  }, [data]);
+  }, [data, leadId]);
 
   return { data, loading, error, reload, prepare, send };
 }

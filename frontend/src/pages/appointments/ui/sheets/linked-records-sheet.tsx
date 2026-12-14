@@ -288,7 +288,17 @@ function LinkedRecordsSheet({
         ) : null}
       </div>
     );
-  }, [error, kind, loading, payload, t]);
+  }, [
+    appointmentText,
+    error,
+    kind,
+    linkedCategoryLabel,
+    linkedStatusLabel,
+    linkedTypeLabel,
+    loading,
+    payload,
+    t,
+  ]);
 
   return (
     <AppointmentPreviewSheet

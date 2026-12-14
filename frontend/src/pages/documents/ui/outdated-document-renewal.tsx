@@ -14,6 +14,7 @@ import {
   regenerateOutdatedDocument,
   type RegeneratedDocument,
 } from "../data/regenerate-document-version";
+import { runWithErrorHandling } from "../model/async-runner";
 import { DocumentSignatureAction, SIGNING_ROLES } from "./document-signature-action";
 import { DocumentPortalReleaseAction } from "./document-portal-release-action";
 
@@ -76,13 +77,12 @@ export function OutdatedDocumentChip({ className }: { className?: string }) {
 
 type RenewedDocument = { id: string; title: string; previousId?: string };
 
-export function useOutdatedDocumentRenewal({
-  onRenewed,
-  onNeedsForm,
-}: {
+export function useOutdatedDocumentRenewal(params?: {
   onRenewed?: (created: RenewedDocument) => void;
   onNeedsForm?: (previousId: string) => void;
-} = {}) {
+}) {
+  const onRenewed = params?.onRenewed;
+  const onNeedsForm = params?.onNeedsForm;
   const { lang } = useLang();
   const tx = useCallback<Tx>((ru, de) => (lang === "de" ? de : ru), [lang]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -93,24 +93,28 @@ export function useOutdatedDocumentRenewal({
     if (running.current) return false;
     running.current = true;
     setBusyId(documentId);
-    try {
-      const result = await make();
-      if (result.kind === "needs_form") {
-        onNeedsForm?.(result.previousId);
+    return runWithErrorHandling(
+      async () => {
+        const result = await make();
+        if (result.kind === "needs_form") {
+          onNeedsForm?.(result.previousId);
+          return true;
+        }
+        refreshSignatureSummaries();
+        toast.success(tx("Новая версия создана. Проверьте получателей и отправьте её на подпись.", "Neue Version erstellt. Prüfen Sie die Empfänger und senden Sie sie zur Unterschrift."));
+        setRenewed(result);
+        onRenewed?.(result);
         return true;
-      }
-      refreshSignatureSummaries();
-      toast.success(tx("Новая версия создана. Проверьте получателей и отправьте её на подпись.", "Neue Version erstellt. Prüfen Sie die Empfänger und senden Sie sie zur Unterschrift."));
-      setRenewed(result);
-      onRenewed?.(result);
-      return true;
-    } catch (error) {
-      toast.error(renewalErrorText(error, tx));
-      return false;
-    } finally {
-      running.current = false;
-      setBusyId(null);
-    }
+      },
+      (error) => {
+        toast.error(renewalErrorText(error, tx));
+        return false;
+      },
+      () => {
+        running.current = false;
+        setBusyId(null);
+      },
+    );
   }, [onNeedsForm, onRenewed, tx]);
 
   const renew = useCallback(
@@ -153,19 +157,15 @@ export function useOutdatedDocumentRenewal({
   return { renew, extend, offer, busyId, dialog, dialogOpen: renewed !== null };
 }
 
-export function RenewOutdatedDocumentButton({
-  documentId,
-  busyId,
-  onRenew,
-  iconOnly = false,
-  title,
-}: {
+export function RenewOutdatedDocumentButton(props: {
   documentId: string;
   busyId: string | null;
   onRenew: (documentId: string) => void;
   iconOnly?: boolean;
   title?: string;
 }) {
+  const { documentId, busyId, onRenew, title } = props;
+  const iconOnly = props.iconOnly ?? false;
   const { lang } = useLang();
   const label = lang === "de" ? "Neue Version erstellen" : "Создать новую версию";
   const busy = busyId === documentId;

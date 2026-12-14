@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, Info, LoaderCircle, Send, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -71,6 +71,7 @@ import {
   YesNoSelect,
   errorBody,
   errorMessage,
+  runWithCleanup,
   useAutosave,
   runDraftSave,
   enqueueUploadBatch,
@@ -81,7 +82,7 @@ import {
 import { payerQuestionnaireFieldLabel, payerSendNeeds, type LeadRequestText } from "./lead-request-text";
 import { mergeSavedDraft, queuedDraftFields, scopedDraftPatch } from "./lead-request-autosave";
 
-export function PayerQuestionnaireSection({
+export const PayerQuestionnaireSection = memo(function PayerQuestionnaireSection({
   request,
   text,
   lang,
@@ -112,7 +113,10 @@ export function PayerQuestionnaireSection({
     try {
       const { result, uploadsPending } = await readAfterWrites(enqueue, () => fetchLeadPayerQuestionnaire(request.lead_id));
       const next = normalizeLeadPayerQuestionnaire(result);
-      if (!next) throw new Error("not a questionnaire");
+      if (!next) {
+        setLoadFailed(true);
+        return null;
+      }
       setLoadFailed(false);
       apply(next);
       if (uploadsPending) {
@@ -131,8 +135,35 @@ export function PayerQuestionnaireSection({
   }, [apply, enqueue, request.lead_id]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    void readAfterWrites(enqueue, () => fetchLeadPayerQuestionnaire(request.lead_id)).then(
+      ({ result, uploadsPending }) => {
+        if (!active) return;
+        const next = normalizeLeadPayerQuestionnaire(result);
+        if (!next) {
+          setLoadFailed(true);
+          return;
+        }
+        setLoadFailed(false);
+        apply(next);
+        if (uploadsPending) {
+          void enqueue(() => fetchLeadPayerQuestionnaire(request.lead_id))
+            .then((later) => {
+              if (!active) return;
+              const refreshed = normalizeLeadPayerQuestionnaire(later);
+              if (refreshed) apply(refreshed);
+            })
+            .catch(() => undefined);
+        }
+      },
+      () => {
+        if (active) setLoadFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [apply, enqueue, request.lead_id]);
 
   return (
     <Section icon={ClipboardList} title={text.payerQuestionnaireTitle}>
@@ -168,7 +199,7 @@ export function PayerQuestionnaireSection({
       </div>
     </Section>
   );
-}
+});
 
 type RefusedValues = { values: RejectedPayerFields; codes: Partial<Record<PayerQuestionnaireField, string>> };
 
@@ -179,7 +210,7 @@ const LEGAL_FIELDS: ReadonlySet<string> = new Set<LegalField>([
   ...PAYER_LEGAL_QUESTIONS.map((question) => PAYER_LEGAL_DETAILS[question]),
 ]);
 
-function PayerQuestionnaireForm({
+export function PayerQuestionnaireForm({
   request,
   questionnaire,
   text,
@@ -201,35 +232,35 @@ function PayerQuestionnaireForm({
   const leadId = request.lead_id;
   const acknowledged = payerNoticeAcknowledged(questionnaire);
   const submitted = payerQuestionnaireSubmitted(questionnaire);
-  const [draft, setDraft] = useState<PayerQuestionnaireDraft>(() => draftFromPayerQuestionnaire(questionnaire));
+  const writable = acknowledged && !submitted;
+  const ownLegalAnswers = request.follow_up?.representatives?.find(
+    (person) => person.id === request.representation?.representatives.find((item) => item.mine)?.id,
+  )?.fields;
+  const [initialServerDraft] = useState<PayerQuestionnaireDraft>(() => draftFromPayerQuestionnaire(questionnaire));
+  const [draft, setDraft] = useState<PayerQuestionnaireDraft>(() =>
+    writable ? withRepresentativeLegalAnswers(initialServerDraft, ownLegalAnswers) : initialServerDraft,
+  );
+  const [tookLegal, setTookLegal] = useState(writable);
+  if (!tookLegal && writable) {
+    setTookLegal(true);
+    setDraft((current) => withRepresentativeLegalAnswers(current, ownLegalAnswers));
+  }
   const showAdditionalIdentity = payerAdditionalIdentityNeeded(
     questionnaire,
     request.follow_up,
     request.representation?.representatives.find((person) => person.mine)?.id,
   );
-  const savedRef = useRef<PayerQuestionnaireDraft>(draft);
-  const queuedDraftRef = useRef<PayerQuestionnaireDraft>(draft);
+  const savedRef = useRef<PayerQuestionnaireDraft>(initialServerDraft);
+  const queuedDraftRef = useRef<PayerQuestionnaireDraft>(initialServerDraft);
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
-  const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
-  const writable = acknowledged && !submitted;
+  const [refused, setRefused] = useState<RefusedValues>(() => ({ values: {}, codes: {} }));
   const writableRef = useRef(writable);
   const questionnaireRef = useRef(questionnaire);
-  const ownLegalAnswers = request.follow_up?.representatives?.find(
-    (person) => person.id === request.representation?.representatives.find((item) => item.mine)?.id,
-  )?.fields;
-  const ownLegalRef = useRef(ownLegalAnswers);
-  useEffect(() => {
+  useLayoutEffect(() => {
     writableRef.current = writable;
     questionnaireRef.current = questionnaire;
-    ownLegalRef.current = ownLegalAnswers;
-  }, [writable, questionnaire, ownLegalAnswers]);
-  const legalTakenOver = useRef(false);
-  useEffect(() => {
-    if (legalTakenOver.current || !writable) return;
-    legalTakenOver.current = true;
-    setDraft((current) => withRepresentativeLegalAnswers(current, ownLegalRef.current));
-  }, [writable]);
+  }, [writable, questionnaire]);
   const [channels, setChannels] = useState<string[]>(() => questionnaire.privacy.contact_channels);
   const [noticeBusy, setNoticeBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -262,14 +293,19 @@ function PayerQuestionnaireForm({
         let failed = false;
         let rejected = stillRejectedPayerFields(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        for (;;) {
+        while (true) {
           const patch = scopedDraftPatch(payerQuestionnairePatch(savedRef.current, snapshot, rejected), fields);
           if (Object.keys(patch).length === 0) break;
           onSaveState("saving");
           try {
             const baseline = savedRef.current;
             const next = normalizeLeadPayerQuestionnaire(await saveLeadPayerQuestionnaire(leadId, patch));
-            const stored = next ? draftFromPayerQuestionnaire(next) : { ...savedRef.current, ...snapshot };
+            let stored: PayerQuestionnaireDraft;
+            if (next) {
+              stored = draftFromPayerQuestionnaire(next);
+            } else {
+              stored = { ...savedRef.current, ...snapshot };
+            }
             savedRef.current = stored;
             queuedDraftRef.current = mergeSavedDraft(queuedDraftRef.current, snapshot, stored, baseline, Object.keys(patch), fields);
             setDraft((current) => mergeSavedDraft(current, snapshot, stored, baseline, Object.keys(patch), fields));
@@ -330,21 +366,23 @@ function PayerQuestionnaireForm({
     const noticeRequest = ++noticeRequestRef.current;
     setNoticeBusy(true);
     setErrors([]);
-    try {
-      const next = normalizeLeadPayerQuestionnaire(
-        await enqueue(() => acknowledgeLeadPayerNotice(leadId, nextChannels)),
-      );
-      if (next) apply(next);
-      else await reload();
-    } catch (cause) {
-      if (noticeRequestRef.current === noticeRequest) {
-        setErrors([messageOf(cause)]);
+    await runWithCleanup(async () => {
+      try {
+        const next = normalizeLeadPayerQuestionnaire(
+          await enqueue(() => acknowledgeLeadPayerNotice(leadId, nextChannels)),
+        );
+        if (next) apply(next);
+        else await reload();
+      } catch (cause) {
+        if (noticeRequestRef.current === noticeRequest) {
+          setErrors([messageOf(cause)]);
+        }
       }
-    } finally {
+    }, () => {
       if (noticeRequestRef.current === noticeRequest) {
         setNoticeBusy(false);
       }
-    }
+    });
   }
 
   function toggleChannel(channel: string, chosen: boolean) {
@@ -384,7 +422,7 @@ function PayerQuestionnaireForm({
     });
   }
 
-  async function remove(documentId: string) {
+  const remove = useCallback(async (documentId: string) => {
     setErrors([]);
     try {
       await enqueue(() => withdrawLeadDocument(leadId, documentId));
@@ -392,7 +430,10 @@ function PayerQuestionnaireForm({
     } catch (cause) {
       setErrors([messageOf(cause)]);
     }
-  }
+  }, [enqueue, leadId, messageOf, reload]);
+  const handleRemove = useCallback((documentId: string) => {
+    void remove(documentId);
+  }, [remove]);
 
   const [showMissing, setShowMissing] = useState(false);
 
@@ -402,35 +443,43 @@ function PayerQuestionnaireForm({
     if (!writableRef.current) return;
     setSubmitting(true);
     setErrors([]);
-    try {
-      if (!await save(draft)) {
-        setErrors([text.notSaved]);
-        return;
+    await runWithCleanup(async () => {
+      try {
+        if (!await save(draft)) {
+          setErrors([text.notSaved]);
+          return;
+        }
+        if (questionnaireRef.current.missing_for_submit.length > 0) return;
+        if (!declared) {
+          setErrors([text.payerDeclarationRequired]);
+          return;
+        }
+        const next = normalizeLeadPayerQuestionnaire(await enqueue(() => submitLeadPayerQuestionnaire(leadId)));
+        if (next) apply(next);
+        else await reload();
+      } catch (cause) {
+        setErrors([messageOf(cause)]);
+        await reload();
       }
-      if (questionnaireRef.current.missing_for_submit.length > 0) return;
-      if (!declared) {
-        setErrors([text.payerDeclarationRequired]);
-        return;
-      }
-      const next = normalizeLeadPayerQuestionnaire(await enqueue(() => submitLeadPayerQuestionnaire(leadId)));
-      if (next) apply(next);
-      else await reload();
-    } catch (cause) {
-      setErrors([messageOf(cause)]);
-      await reload();
-    } finally {
+    }, () => {
       setSubmitting(false);
-    }
+    });
   }
 
-  const missing = payerMissingParts(questionnaire.missing_for_submit);
+  const missing = useMemo(
+    () => payerMissingParts(questionnaire.missing_for_submit),
+    [questionnaire.missing_for_submit],
+  );
   const proofRequired = questionnaire.funds_proof_required;
-  const proofDocuments: LeadRequestDocument[] = questionnaire.funds_proof_documents.map((document) => ({
-    ...document,
-    uploaded_at: document.uploaded_at ?? "",
-    uploaded_by_me: true,
-    can_delete: document.can_delete && !submitted && !submitting,
-  }));
+  const proofDocuments: LeadRequestDocument[] = useMemo(
+    () => questionnaire.funds_proof_documents.map((document) => ({
+      ...document,
+      uploaded_at: document.uploaded_at ?? "",
+      uploaded_by_me: true,
+      can_delete: document.can_delete && !submitted && !submitting,
+    })),
+    [questionnaire.funds_proof_documents, submitted, submitting],
+  );
   const readOnly = !acknowledged || submitted || submitting;
   const sendNeeds = payerSendNeeds(text, { acknowledged, declared, missing: questionnaire.missing_for_submit });
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -649,6 +698,7 @@ function PayerQuestionnaireForm({
                 type="file"
                 multiple
                 accept={LEAD_UPLOAD_ACCEPT}
+                aria-label={text.payerFundsProofUpload}
                 className="sr-only"
                 disabled={readOnly || uploading}
                 onChange={(event) => {
@@ -674,7 +724,7 @@ function PayerQuestionnaireForm({
                 text={text}
                 emptyText={text.noPayerFundsProof}
                 testId="lead-request-payer-funds-proof-list"
-                onRemove={(documentId) => void remove(documentId)}
+                onRemove={handleRemove}
               />
             </div>
           </div>
@@ -770,7 +820,7 @@ function PayerQuestionnaireForm({
   );
 }
 
-function PayerSignatureStatus({ signature, text }: { signature: LeadPayerSignaturePackage | null; text: LeadRequestText }) {
+const PayerSignatureStatus = memo(function PayerSignatureStatus({ signature, text }: { signature: LeadPayerSignaturePackage | null; text: LeadRequestText }) {
   if (!signature) return null;
   const signed = signature.status === "signed";
   return (
@@ -790,9 +840,9 @@ function PayerSignatureStatus({ signature, text }: { signature: LeadPayerSignatu
         : text.payerSignatureSent(formatAppDate(signature.sent_at))}
     </p>
   );
-}
+});
 
-export function PayerMissingLists({
+export const PayerMissingLists = memo(function PayerMissingLists({
   request,
   text,
   parts,
@@ -847,4 +897,4 @@ export function PayerMissingLists({
       ))}
     </div>
   );
-}
+});

@@ -13,6 +13,7 @@ import type {
 } from "@/pages/appointments/model/types";
 
 const MAX_ADDITIONAL_DOCTORS = 20;
+const EMPTY_DOCTORS: DoctorOption[] = [];
 
 type AdditionalDoctorsFieldProps = {
   primaryProviderId: string;
@@ -35,16 +36,31 @@ export function AdditionalDoctorsField({
   value,
   onChange,
   selectClassName,
-  disabled = false,
+  disabled: disabledProp,
 }: AdditionalDoctorsFieldProps) {
+  const disabled = disabledProp ?? false;
   const { lang } = useLang();
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
 
   const [showOtherClinic, setShowOtherClinic] = useState(false);
   const [otherProviderId, setOtherProviderId] = useState("");
-  const [otherDoctors, setOtherDoctors] = useState<DoctorOption[]>([]);
-  const [loadingOtherDoctors, setLoadingOtherDoctors] = useState(false);
+  const [otherDoctorsState, setOtherDoctorsState] = useState<{
+    providerId: string;
+    rows: DoctorOption[];
+    loading: boolean;
+  }>({ providerId: "", rows: [], loading: false });
+  const otherDoctors =
+    showOtherClinic &&
+    otherProviderId &&
+    otherDoctorsState.providerId === otherProviderId
+      ? otherDoctorsState.rows
+      : EMPTY_DOCTORS;
+  const loadingOtherDoctors =
+    showOtherClinic &&
+    Boolean(otherProviderId) &&
+    (otherDoctorsState.providerId !== otherProviderId ||
+      otherDoctorsState.loading);
 
   const medicalProviders = useMemo(
     () => providers.filter((provider) => provider.provider_type === "medical"),
@@ -72,21 +88,20 @@ export function AdditionalDoctorsField({
 
   useEffect(() => {
     if (!showOtherClinic || !otherProviderId) {
-      setOtherDoctors([]);
-      setLoadingOtherDoctors(false);
       return;
     }
     let active = true;
-    setLoadingOtherDoctors(true);
-    getProviderDoctors(otherProviderId)
+    const providerId = otherProviderId;
+    getProviderDoctors(providerId)
       .then((rows) => {
-        if (active) setOtherDoctors(rows);
+        if (active) {
+          setOtherDoctorsState({ providerId, rows, loading: false });
+        }
       })
       .catch(() => {
-        if (active) setOtherDoctors([]);
-      })
-      .finally(() => {
-        if (active) setLoadingOtherDoctors(false);
+        if (active) {
+          setOtherDoctorsState({ providerId, rows: [], loading: false });
+        }
       });
     return () => {
       active = false;

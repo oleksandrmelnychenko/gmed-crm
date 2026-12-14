@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Copy, Plus, Trash2, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -111,13 +111,17 @@ export function WeeklyAvailabilityEditor({
   onChange: (value: string) => void;
 }) {
   const { t, lang } = useLang();
-  const [draftSchedule, setDraftSchedule] = useState<WeeklyAvailabilitySchedule>(() =>
-    buildAvailabilityEditorSchedule(value),
+  const [localScheduleState, setLocalScheduleState] = useState<{
+    sourceValue: string;
+    schedule: WeeklyAvailabilitySchedule;
+  } | null>(null);
+  const draftSchedule = useMemo(
+    () =>
+      localScheduleState && localScheduleState.sourceValue === value
+        ? localScheduleState.schedule
+        : buildAvailabilityEditorSchedule(value),
+    [localScheduleState, value],
   );
-
-  useEffect(() => {
-    setDraftSchedule(buildAvailabilityEditorSchedule(value));
-  }, [value]);
   const closedLabel = lang === "de" ? "Geschlossen" : "Закрыто";
   const addIntervalLabel = lang === "de" ? "Zeit hinzufügen" : "Добавить время";
   const fromLabel = lang === "de" ? "Von" : "С";
@@ -151,7 +155,7 @@ export function WeeklyAvailabilityEditor({
   const commit = (nextSchedule: WeeklyAvailabilitySchedule) => {
     const normalized = normalizeWeeklyAvailabilitySchedule(nextSchedule);
     const nextValue = formatWeeklyAvailabilityValue(normalized);
-    setDraftSchedule(normalized);
+    setLocalScheduleState({ sourceValue: nextValue, schedule: normalized });
     if (nextValue !== value) {
       onChange(nextValue);
     }
@@ -165,7 +169,7 @@ export function WeeklyAvailabilityEditor({
   const commitCurrentDraft = () => {
     const normalized = normalizeWeeklyAvailabilitySchedule(draftSchedule);
     const nextValue = formatWeeklyAvailabilityValue(normalized);
-    setDraftSchedule(normalized);
+    setLocalScheduleState({ sourceValue: nextValue, schedule: normalized });
     if (nextValue !== value) {
       onChange(nextValue);
     }

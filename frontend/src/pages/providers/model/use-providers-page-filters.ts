@@ -1,4 +1,12 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import type { SetURLSearchParams } from "react-router-dom";
 
 import { readDataTableState, writeDataTableState } from "@/components/data-table/url-state";
@@ -18,7 +26,6 @@ import {
   PROVIDER_FILTER_URL_PARAMS,
   normalizeProviderPeopleFiltersForScope,
   pickPersistedProviderFilters,
-  providerPeopleFiltersEqual,
   readProviderPeopleFilters,
   stripLegacyProviderTableQuery,
   type PersistedProviderFilters,
@@ -37,11 +44,11 @@ export function useProvidersPageFilters({
   searchParams,
   setSearchParams,
 }: UseProvidersPageFiltersParams) {
-  const [catalogMode, setCatalogModeState] = useState<ProviderCatalogMode>(() =>
-    searchParams.get("mode") === "people" ? "people" : "providers",
-  );
-  const [peopleFilters, setPeopleFilters] = useState<ProviderPeopleFilters>(() =>
-    readProviderPeopleFilters(searchParams, forceNonMedical),
+  const catalogMode: ProviderCatalogMode =
+    searchParams.get("mode") === "people" ? "people" : "providers";
+  const peopleFilters = useMemo(
+    () => readProviderPeopleFilters(searchParams, forceNonMedical),
+    [forceNonMedical, searchParams],
   );
   const [peopleVersion, setPeopleVersion] = useState(0);
 
@@ -65,7 +72,7 @@ export function useProvidersPageFilters({
       },
     );
 
-  const [filters, setFiltersState] = useState<ProviderFilters>(() => {
+  const [rawFilters, setRawFilters] = useState<ProviderFilters>(() => {
     let base: ProviderFilters = {
       ...DEFAULT_FILTERS,
       ...persistedProviderFilters,
@@ -116,55 +123,138 @@ export function useProvidersPageFilters({
     };
   });
 
-  const setFilters: typeof setFiltersState = useCallback(
-    (value) => {
-      setFiltersState((prev) => {
-        const next =
-          typeof value === "function"
-            ? (value as (p: ProviderFilters) => ProviderFilters)(prev)
-            : value;
-        setPersistedProviderFilters(pickPersistedProviderFilters(next));
-        return next;
-      });
+  const filters = useMemo<ProviderFilters>(
+    () =>
+      forceNonMedical && rawFilters.providerType !== "non_medical"
+        ? { ...rawFilters, providerType: "non_medical" }
+        : rawFilters,
+    [forceNonMedical, rawFilters],
+  );
+
+  const filtersRef = useRef(filters);
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
+
+  const setFilters = useCallback(
+    (value: SetStateAction<ProviderFilters>) => {
+      const next =
+        typeof value === "function"
+          ? (value as (p: ProviderFilters) => ProviderFilters)(filtersRef.current)
+          : value;
+      filtersRef.current = next;
+      setRawFilters(next);
+      setPersistedProviderFilters(pickPersistedProviderFilters(next));
     },
     [setPersistedProviderFilters],
   );
 
   const deferredSearch = useDeferredValue(filters.search);
   const deferredPeopleSearch = useDeferredValue(peopleFilters.search);
-  const deferredPeopleFilters = useMemo(
-    () => ({ ...peopleFilters, search: deferredPeopleSearch }),
+
+  const {
+    activeOnly: peopleActiveOnly,
+    fachbereich: peopleFachbereich,
+    gender: peopleGender,
+    insuranceProvider: peopleInsuranceProvider,
+    patientId: peoplePatientId,
+    personType: peoplePersonType,
+    providerId: peopleProviderId,
+    providerType: peopleProviderType,
+    role: peopleRole,
+    specialization: peopleSpecialization,
+    taxonomyNodeId: peopleTaxonomyNodeId,
+  } = peopleFilters;
+
+  const deferredPeopleFilters = useMemo<ProviderPeopleFilters>(
+    () => ({
+      activeOnly: peopleActiveOnly,
+      fachbereich: peopleFachbereich,
+      gender: peopleGender,
+      insuranceProvider: peopleInsuranceProvider,
+      patientId: peoplePatientId,
+      personType: peoplePersonType,
+      providerId: peopleProviderId,
+      providerType: peopleProviderType,
+      role: peopleRole,
+      search: deferredPeopleSearch,
+      specialization: peopleSpecialization,
+      taxonomyNodeId: peopleTaxonomyNodeId,
+    }),
     [
       deferredPeopleSearch,
-      peopleFilters.activeOnly,
-      peopleFilters.fachbereich,
-      peopleFilters.gender,
-      peopleFilters.insuranceProvider,
-      peopleFilters.patientId,
-      peopleFilters.personType,
-      peopleFilters.providerId,
-      peopleFilters.providerType,
-      peopleFilters.role,
-      peopleFilters.specialization,
-      peopleFilters.taxonomyNodeId,
+      peopleActiveOnly,
+      peopleFachbereich,
+      peopleGender,
+      peopleInsuranceProvider,
+      peoplePatientId,
+      peoplePersonType,
+      peopleProviderId,
+      peopleProviderType,
+      peopleRole,
+      peopleSpecialization,
+      peopleTaxonomyNodeId,
     ],
   );
 
-  useEffect(() => {
-    const nextMode = searchParams.get("mode") === "people" ? "people" : "providers";
-    setCatalogModeState((current) => (current === nextMode ? current : nextMode));
-
-    const nextPeopleFilters = readProviderPeopleFilters(searchParams, forceNonMedical);
-    setPeopleFilters((current) =>
-      providerPeopleFiltersEqual(current, nextPeopleFilters)
-        ? current
-        : nextPeopleFilters,
-    );
-  }, [forceNonMedical, searchParams]);
+  const {
+    activeOnly: filterActiveOnly,
+    city: filterCity,
+    country: filterCountry,
+    doctorFachbereich: filterDoctorFachbereich,
+    doctorName: filterDoctorName,
+    fachbereich: filterFachbereich,
+    hasContract: filterHasContract,
+    insuranceProvider: filterInsuranceProvider,
+    internalRatingGte: filterInternalRatingGte,
+    providerType: filterProviderType,
+    ratingGte: filterRatingGte,
+    serviceName: filterServiceName,
+    specializations: filterSpecializations,
+    taxonomyAttributeKey: filterTaxonomyAttributeKey,
+    taxonomyAttributeValue: filterTaxonomyAttributeValue,
+    taxonomyNodeId: filterTaxonomyNodeId,
+  } = filters;
 
   const effectiveFilters = useMemo<ProviderFilters>(
-    () => ({ ...filters, search: deferredSearch || filters.search }),
-    [deferredSearch, filters],
+    () => ({
+      activeOnly: filterActiveOnly,
+      city: filterCity,
+      country: filterCountry,
+      doctorFachbereich: filterDoctorFachbereich,
+      doctorName: filterDoctorName,
+      fachbereich: filterFachbereich,
+      hasContract: filterHasContract,
+      insuranceProvider: filterInsuranceProvider,
+      internalRatingGte: filterInternalRatingGte,
+      providerType: filterProviderType,
+      ratingGte: filterRatingGte,
+      search: deferredSearch,
+      serviceName: filterServiceName,
+      specializations: filterSpecializations,
+      taxonomyAttributeKey: filterTaxonomyAttributeKey,
+      taxonomyAttributeValue: filterTaxonomyAttributeValue,
+      taxonomyNodeId: filterTaxonomyNodeId,
+    }),
+    [
+      deferredSearch,
+      filterActiveOnly,
+      filterCity,
+      filterCountry,
+      filterDoctorFachbereich,
+      filterDoctorName,
+      filterFachbereich,
+      filterHasContract,
+      filterInsuranceProvider,
+      filterInternalRatingGte,
+      filterProviderType,
+      filterRatingGte,
+      filterServiceName,
+      filterSpecializations,
+      filterTaxonomyAttributeKey,
+      filterTaxonomyAttributeValue,
+      filterTaxonomyNodeId,
+    ],
   );
 
   const providersPath = useMemo(
@@ -179,78 +269,97 @@ export function useProvidersPageFilters({
 
   const syncQuery = useCallback(
     (next: Record<string, string | null>) => {
-      const params = stripLegacyProviderTableQuery(new URLSearchParams(searchParams));
-      Object.entries(next).forEach(([key, value]) => {
-        if (value) {
-          params.set(key, value);
-        } else {
-          params.delete(key);
-        }
-      });
-      setSearchParams(params, { replace: true });
+      setSearchParams(
+        (currentParams) => {
+          const params = stripLegacyProviderTableQuery(new URLSearchParams(currentParams));
+          Object.entries(next).forEach(([key, value]) => {
+            if (value) {
+              params.set(key, value);
+            } else {
+              params.delete(key);
+            }
+          });
+          return params;
+        },
+        { replace: true },
+      );
     },
-    [searchParams, setSearchParams],
+    [setSearchParams],
   );
 
-  function setSearch(value: string) {
-    setFilters((current) => ({ ...current, search: value }));
-    const params = stripLegacyProviderTableQuery(
-      writeDataTableState(new URLSearchParams(searchParams), { search: value }),
-    );
-    setSearchParams(params, { replace: true });
-  }
+  const setSearch = useCallback(
+    (value: string) => {
+      setFilters((current) => ({ ...current, search: value }));
+      setSearchParams(
+        (currentParams) =>
+          stripLegacyProviderTableQuery(
+            writeDataTableState(new URLSearchParams(currentParams), { search: value }),
+          ),
+        { replace: true },
+      );
+    },
+    [setFilters, setSearchParams],
+  );
 
-  function setServerFilter(key: keyof ProviderFilters, value: string, queryKey: string) {
-    setFilters((current) => ({ ...current, [key]: value }));
-    syncQuery({ [queryKey]: value || null });
-  }
+  const setServerFilter = useCallback(
+    (key: keyof ProviderFilters, value: string, queryKey: string) => {
+      setFilters((current) => ({ ...current, [key]: value }));
+      syncQuery({ [queryKey]: value || null });
+    },
+    [setFilters, syncQuery],
+  );
 
-  function setCatalogMode(nextMode: ProviderCatalogMode) {
-    setCatalogModeState(nextMode);
-    syncQuery({ mode: nextMode === "people" ? "people" : null });
-  }
+  const setCatalogMode = useCallback(
+    (nextMode: ProviderCatalogMode) => {
+      syncQuery({ mode: nextMode === "people" ? "people" : null });
+    },
+    [syncQuery],
+  );
 
-  function syncPeopleFilters(nextFilters: ProviderPeopleFilters) {
-    syncQuery({
-      people_search: nextFilters.search || null,
-      person_type: nextFilters.personType || null,
-      people_provider: nextFilters.providerId || null,
-      people_provider_type: nextFilters.providerType || null,
-      people_taxonomy: nextFilters.taxonomyNodeId || null,
-      people_gender: nextFilters.gender || null,
-      people_fachbereich: nextFilters.fachbereich || null,
-      people_specialization: nextFilters.specialization || null,
-      people_role: nextFilters.role || null,
-      people_patient: nextFilters.patientId || null,
-      people_insurance: nextFilters.insuranceProvider || null,
-      people_active: nextFilters.activeOnly ? null : "false",
-    });
-  }
+  const syncPeopleFilters = useCallback(
+    (nextFilters: ProviderPeopleFilters) => {
+      syncQuery({
+        people_search: nextFilters.search || null,
+        person_type: nextFilters.personType || null,
+        people_provider: nextFilters.providerId || null,
+        people_provider_type: nextFilters.providerType || null,
+        people_taxonomy: nextFilters.taxonomyNodeId || null,
+        people_gender: nextFilters.gender || null,
+        people_fachbereich: nextFilters.fachbereich || null,
+        people_specialization: nextFilters.specialization || null,
+        people_role: nextFilters.role || null,
+        people_patient: nextFilters.patientId || null,
+        people_insurance: nextFilters.insuranceProvider || null,
+        people_active: nextFilters.activeOnly ? null : "false",
+      });
+    },
+    [syncQuery],
+  );
 
-  function handlePeopleFiltersChange(nextFilters: ProviderPeopleFilters) {
-    const scopedFilters = normalizeProviderPeopleFiltersForScope(nextFilters, forceNonMedical);
-    setPeopleFilters(scopedFilters);
-    syncPeopleFilters(scopedFilters);
-  }
+  const handlePeopleFiltersChange = useCallback(
+    (nextFilters: ProviderPeopleFilters) => {
+      const scopedFilters = normalizeProviderPeopleFiltersForScope(nextFilters, forceNonMedical);
+      syncPeopleFilters(scopedFilters);
+    },
+    [forceNonMedical, syncPeopleFilters],
+  );
 
-  function resetPeopleFilters() {
+  const resetPeopleFilters = useCallback(() => {
     const nextFilters = normalizeProviderPeopleFiltersForScope(
       DEFAULT_PROVIDER_PEOPLE_FILTERS,
       forceNonMedical,
     );
-    setPeopleFilters(nextFilters);
     syncPeopleFilters(nextFilters);
-  }
+  }, [forceNonMedical, syncPeopleFilters]);
 
-  function refreshPeople() {
+  const refreshPeople = useCallback(() => {
     setPeopleVersion((current) => current + 1);
-  }
+  }, []);
 
   return {
     catalogMode,
     setCatalogMode,
     peopleFilters,
-    setPeopleFilters,
     peopleVersion,
     deferredPeopleFilters,
     filters,

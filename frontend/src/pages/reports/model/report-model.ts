@@ -1,6 +1,7 @@
 import { countryNameForDisplay } from "@/components/ui/country-select";
 import { formatAppDate } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { formatMoneyAmount } from "@/lib/money";
 import { hasCapability, type Actor } from "@/lib/permissions";
 
@@ -24,26 +25,27 @@ export function formatReportDate(
   return formatAppDate(value) || emptyLabel;
 }
 
-const ONE_DECIMAL = new Intl.NumberFormat("de-DE", {
+const ONE_DECIMAL_OPTIONS: Intl.NumberFormatOptions = {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
-});
+};
+
+function oneDecimalFormatter(locale: "de-DE" | "ru-RU") {
+  return cachedNumberFormat(locale, ONE_DECIMAL_OPTIONS);
+}
 
 export function formatRating(value?: number | null, emptyLabel = "-") {
   if (typeof value !== "number" || Number.isNaN(value)) return emptyLabel;
-  return `${ONE_DECIMAL.format(value)}/5`;
+  return `${oneDecimalFormatter("de-DE").format(value)}/5`;
 }
 
 export function formatPercent(value?: number | null, emptyLabel = "-") {
   if (typeof value !== "number" || Number.isNaN(value)) return emptyLabel;
-  return `${ONE_DECIMAL.format(value)} %`;
+  return `${oneDecimalFormatter("de-DE").format(value)} %`;
 }
 
 function formatOneDecimal(value: number, lang: Lang) {
-  return new Intl.NumberFormat(lang === "de" ? "de-DE" : "ru-RU", {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(value);
+  return oneDecimalFormatter(lang === "de" ? "de-DE" : "ru-RU").format(value);
 }
 
 export function formatHours(value?: number | null, emptyLabel = "-", lang: Lang = "ru") {
@@ -59,7 +61,7 @@ export function formatDays(value?: number | null, emptyLabel = "-", lang: Lang =
 export function formatChange(value?: number | null, emptyLabel = "-") {
   if (typeof value !== "number" || Number.isNaN(value)) return emptyLabel;
   const prefix = value > 0 ? "+" : "";
-  return `${prefix}${ONE_DECIMAL.format(value)} %`;
+  return `${prefix}${oneDecimalFormatter("de-DE").format(value)} %`;
 }
 
 export function serviceTypeLabel(value: string, labels: Record<string, string> | undefined, unknownLabel: string) {

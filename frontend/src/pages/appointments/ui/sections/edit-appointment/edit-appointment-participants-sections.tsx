@@ -80,7 +80,7 @@ export function EditAppointmentProviderSection({
   detail,
   form,
   providers,
-  providersError = "",
+  providersError: providersErrorProp,
   taxonomyNodes,
   doctors,
   setFormFromUser,
@@ -93,6 +93,7 @@ export function EditAppointmentProviderSection({
   doctors: DoctorOption[];
   setFormFromUser: (value: SetStateAction<AppointmentFormState>) => void;
 }) {
+  const providersError = providersErrorProp ?? "";
   const { appointmentText } = useAppointmentLabels();
   const { t, lang } = useLang();
   const selectedProvider = providers.find((provider) => provider.id === form.providerId);

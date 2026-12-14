@@ -93,8 +93,16 @@ export function stepOfField(field: string): FormStep {
   return "person";
 }
 
+const NON_BASE_INPUT_KEYS: ReadonlySet<string> = new Set([
+  "former_names",
+  "birth_place",
+  "birth_country",
+  "habitual_residence_country",
+  "payment_background",
+]);
+
 export function hasBaseFormInput(field: string): boolean {
-  if (["former_names", "birth_place", "birth_country", "habitual_residence_country", "payment_background"].includes(field)) return false;
+  if (NON_BASE_INPUT_KEYS.has(field)) return false;
   if (DECLARATION_KEYS.has(field)) return false;
   if (field.startsWith("id_") && field !== "id_document_upload") return false;
   return PERSON_KEYS.has(field) || CONTACT_KEYS.has(field) || Boolean(representativeSubmitPart(field)) ||

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import { useLang, useLanguageBound } from "@/lib/i18n";
@@ -17,7 +17,10 @@ import type {
 } from "../model/types";
 import { MobilePeopleCards } from "./people-catalog/mobile-people-cards";
 import { ErrorBanner, PeoplePager } from "./people-catalog/people-cells";
-import { buildPeopleColumns } from "./people-catalog/people-columns";
+import {
+  PeopleExpandedDoctorsContext,
+  buildPeopleColumns,
+} from "./people-catalog/people-columns";
 import { FiltersBar } from "./people-catalog/people-filters-bar";
 import {
   PROVIDER_PEOPLE_PAGE_SIZE,
@@ -58,6 +61,7 @@ const DEFAULT_HIDDEN_COLUMNS = ["gender", "contacts", "last_interaction_at"];
 const DEFAULT_FROZEN_COLUMNS = ["person_code", "person"];
 const EMPTY_PATIENT_OPTIONS: readonly ProviderPeoplePatientOption[] = [];
 const EMPTY_PROVIDER_OPTIONS: readonly ProviderSummary[] = [];
+const EMPTY_TAXONOMY_NODES: readonly ProviderTaxonomyNode[] = [];
 const EMPTY_SPECIALIZATION_OPTIONS: readonly SpecializationItem[] = [];
 const EMPTY_INSURANCE_PROVIDER_OPTIONS: readonly InsuranceProviderItem[] = [];
 const EMPTY_STAFF_ROLE_OPTIONS: readonly ProviderStaffRoleItem[] = [];
@@ -70,25 +74,34 @@ function useLanguageHelpers() {
   return useLanguageBound(LANGUAGE_HELPERS);
 }
 
-export function ProviderPeopleCatalog({
-  className,
-  error,
-  forceNonMedical = false,
-  filters,
-  insuranceProviders = EMPTY_INSURANCE_PROVIDER_OPTIONS,
-  loading = false,
-  patients = EMPTY_PATIENT_OPTIONS,
-  providers = EMPTY_PROVIDER_OPTIONS,
-  taxonomyNodes = [],
-  rows,
-  specializations = EMPTY_SPECIALIZATION_OPTIONS,
-  staffRoles = EMPTY_STAFF_ROLE_OPTIONS,
-  onFiltersChange,
-  onOpenPerson,
-  onOpenProvider,
-  onResetFilters,
-  onRetry,
-}: ProviderPeopleCatalogProps) {
+const peopleCatalogRowId = (row: ProviderPeopleCatalogRow) =>
+  row.isProviderChild
+    ? `child:${row.person_type}:${row.person_id}:${row.provider_id}`
+    : `${row.person_type}:${row.shared_identity_id ?? row.person_id}`;
+
+export const ProviderPeopleCatalog = memo(function ProviderPeopleCatalog(
+  props: ProviderPeopleCatalogProps,
+) {
+  const {
+    className,
+    error,
+    filters,
+    rows,
+    onFiltersChange,
+    onOpenPerson,
+    onOpenProvider,
+    onResetFilters,
+    onRetry,
+  } = props;
+  const forceNonMedical = props.forceNonMedical ?? false;
+  const insuranceProviders = props.insuranceProviders ?? EMPTY_INSURANCE_PROVIDER_OPTIONS;
+  const loading = props.loading ?? false;
+  const patients = props.patients ?? EMPTY_PATIENT_OPTIONS;
+  const providers = props.providers ?? EMPTY_PROVIDER_OPTIONS;
+  const taxonomyNodes = props.taxonomyNodes ?? EMPTY_TAXONOMY_NODES;
+  const specializations = props.specializations ?? EMPTY_SPECIALIZATION_OPTIONS;
+  const staffRoles = props.staffRoles ?? EMPTY_STAFF_ROLE_OPTIONS;
+
   const { buildPeopleColumns: buildBoundPeopleColumns } = useLanguageHelpers();
   const { lang, t } = useLang();
   const labels = t as unknown as Record<string, string>;
@@ -118,9 +131,12 @@ export function ProviderPeopleCatalog({
     () => groupedRows.slice(pageStart, pageStart + PROVIDER_PEOPLE_PAGE_SIZE),
     [groupedRows, pageStart],
   );
-  const handlePageChange = (nextPageIndex: number) => {
-    setPaginationState({ pageIndex: nextPageIndex, resetKey: paginationResetKey });
-  };
+  const handlePageChange = useCallback(
+    (nextPageIndex: number) => {
+      setPaginationState({ pageIndex: nextPageIndex, resetKey: paginationResetKey });
+    },
+    [paginationResetKey],
+  );
   const toggleExpandedDoctor = useCallback((row: ProviderPeopleCatalogRow) => {
     const identity = catalogRowIdentity(row);
     setExpandedDoctors((current) => {
@@ -152,19 +168,64 @@ export function ProviderPeopleCatalog({
     [rows],
   );
   const columns = useMemo(
-    () => buildBoundPeopleColumns(
-      labels,
-      uiText,
-      lang,
+    () =>
+      buildBoundPeopleColumns(
+        labels,
+        uiText,
+        lang,
+        forceNonMedical,
+        onOpenProvider,
+        undefined,
+        toggleExpandedDoctor,
+        personCodes,
+      ),
+    [
+      buildBoundPeopleColumns,
       forceNonMedical,
+      labels,
+      lang,
       onOpenProvider,
-      expandedDoctors,
-      toggleExpandedDoctor,
       personCodes,
-    ),
-    [buildBoundPeopleColumns, expandedDoctors, forceNonMedical, labels, lang, onOpenProvider, personCodes, toggleExpandedDoctor, uiText],
+      toggleExpandedDoctor,
+      uiText,
+    ],
   );
-  const countLabelText = uiLabel(uiText, "providers_people_count", localizedFallback(lang, "Personen", "людей"));
+  const countLabelText = uiLabel(
+    uiText,
+    "providers_people_count",
+    localizedFallback(lang, "Personen", "людей"),
+  );
+  const groupLabels = useMemo(
+    () => ({
+      activity: uiLabel(uiText, "providers_activity_items", localizedFallback(lang, "Aktivität", "Активность")),
+      clinical: labels.providers_fachbereich ?? localizedFallback(lang, "Fachbereich", "Специализация"),
+      contact: uiLabel(uiText, "providers_contacts", localizedFallback(lang, "Kontakte", "Контакты")),
+      identity: uiLabel(uiText, "providers_people_person", localizedFallback(lang, "Person", "Человек")),
+      provider: providerCatalogLabel(labels, lang, forceNonMedical),
+    }),
+    [forceNonMedical, labels, lang, uiText],
+  );
+  const handleRowClick = useCallback(
+    (row: ProviderPeopleCatalogRow) => {
+      if (row.isProviderChild) {
+        onOpenProvider(row.provider_id, row);
+        return;
+      }
+      const providerRow = row.providerRows[0] ?? row;
+      onOpenPerson(providerRow.person_id, providerRow);
+    },
+    [onOpenPerson, onOpenProvider],
+  );
+  const renderFooter = useCallback(
+    ({ visibleRows, totalCount }: { visibleRows: readonly ProviderPeopleCatalogRow[]; totalCount: number }) => (
+      <span className="tabular-nums">
+        {visibleRows.length === totalCount
+          ? `${totalCount} ${countLabelText}`
+          : `${visibleRows.length} / ${totalCount} ${countLabelText}`}
+      </span>
+    ),
+    [countLabelText],
+  );
 
   return (
     <section className={cn("space-y-3", className)}>
@@ -202,78 +263,57 @@ export function ProviderPeopleCatalog({
       ) : null}
 
       <div className="hidden overflow-hidden rounded-lg bg-card md:block">
-        <DataTableSurface
-          rows={pagedRows}
-          columns={columns}
-          toolbarStart={
-            <FiltersBar
-              variant="toolbar"
-              forceNonMedical={forceNonMedical}
-              filters={filters}
-              insuranceProviders={insuranceProviders}
-              lang={lang}
-              labels={labels}
-              patients={patients}
-              providerOptions={providerOptions}
-              providers={providers}
-              taxonomyNodes={taxonomyNodes}
-              specializations={specializations}
-              staffRoles={staffRoles}
-              uiText={uiText}
-              onFiltersChange={onFiltersChange}
-              onResetFilters={onResetFilters}
-            />
-          }
-          toolbarAfter={
-            groupedRows.length > PROVIDER_PEOPLE_PAGE_SIZE ? (
-              <PeoplePager
-                pageIndex={safePageIndex}
-                totalPages={totalPages}
-                totalRows={groupedRows.length}
+        <PeopleExpandedDoctorsContext.Provider value={expandedDoctors}>
+          <DataTableSurface
+            rows={pagedRows}
+            columns={columns}
+            toolbarStart={
+              <FiltersBar
+                variant="toolbar"
+                forceNonMedical={forceNonMedical}
+                filters={filters}
+                insuranceProviders={insuranceProviders}
+                lang={lang}
                 labels={labels}
-                onPageChange={handlePageChange}
+                patients={patients}
+                providerOptions={providerOptions}
+                providers={providers}
+                taxonomyNodes={taxonomyNodes}
+                specializations={specializations}
+                staffRoles={staffRoles}
+                uiText={uiText}
+                onFiltersChange={onFiltersChange}
+                onResetFilters={onResetFilters}
               />
-            ) : null
-          }
-          defaultDensity="compact"
-          defaultFrozenColumns={DEFAULT_FROZEN_COLUMNS}
-          defaultHiddenColumns={DEFAULT_HIDDEN_COLUMNS}
-          dictionary={labels}
-          emptyState={labels.common_no_results ?? localizedFallback(lang, "Keine Ergebnisse", "Нет результатов")}
-          footer={({ visibleRows, totalCount }) => (
-            <span className="tabular-nums">
-              {visibleRows.length === totalCount
-                ? `${totalCount} ${countLabelText}`
-                : `${visibleRows.length} / ${totalCount} ${countLabelText}`}
-            </span>
-          )}
-          groupLabels={{
-            activity: uiLabel(uiText, "providers_activity_items", localizedFallback(lang, "Aktivität", "Активность")),
-            clinical: labels.providers_fachbereich ?? localizedFallback(lang, "Fachbereich", "Специализация"),
-            contact: uiLabel(uiText, "providers_contacts", localizedFallback(lang, "Kontakte", "Контакты")),
-            identity: uiLabel(uiText, "providers_people_person", localizedFallback(lang, "Person", "Человек")),
-            provider: providerCatalogLabel(labels, lang, forceNonMedical),
-          }}
-          loading={loading}
-          maxFrozenColumns={2}
-          expandRow={expandRow}
-          onRowClick={(row) => {
-            if (row.isProviderChild) {
-              onOpenProvider(row.provider_id, row);
-              return;
             }
-            const providerRow = row.providerRows[0] ?? row;
-            onOpenPerson(providerRow.person_id, providerRow);
-          }}
-          rowId={(row) =>
-            row.isProviderChild
-              ? `child:${row.person_type}:${row.person_id}:${row.provider_id}`
-              : `${row.person_type}:${row.shared_identity_id ?? row.person_id}`
-          }
-          storageKey="provider-people-catalog"
-          surfaceClassName="rounded-none border-0 shadow-none"
-          tableClassName="min-h-[360px]"
-        />
+            toolbarAfter={
+              groupedRows.length > PROVIDER_PEOPLE_PAGE_SIZE ? (
+                <PeoplePager
+                  pageIndex={safePageIndex}
+                  totalPages={totalPages}
+                  totalRows={groupedRows.length}
+                  labels={labels}
+                  onPageChange={handlePageChange}
+                />
+              ) : null
+            }
+            defaultDensity="compact"
+            defaultFrozenColumns={DEFAULT_FROZEN_COLUMNS}
+            defaultHiddenColumns={DEFAULT_HIDDEN_COLUMNS}
+            dictionary={labels}
+            emptyState={labels.common_no_results ?? localizedFallback(lang, "Keine Ergebnisse", "Нет результатов")}
+            footer={renderFooter}
+            groupLabels={groupLabels}
+            loading={loading}
+            maxFrozenColumns={2}
+            expandRow={expandRow}
+            onRowClick={handleRowClick}
+            rowId={peopleCatalogRowId}
+            storageKey="provider-people-catalog"
+            surfaceClassName="rounded-none border-0 shadow-none"
+            tableClassName="min-h-[360px]"
+          />
+        </PeopleExpandedDoctorsContext.Provider>
       </div>
 
       <MobilePeopleCards
@@ -288,4 +328,4 @@ export function ProviderPeopleCatalog({
       />
     </section>
   );
-}
+});

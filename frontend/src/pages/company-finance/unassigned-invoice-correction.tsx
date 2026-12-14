@@ -7,6 +7,7 @@ import { Banner as ShellBanner } from "@/components/ui-shell";
 import { useLang } from "@/lib/i18n";
 import { moneyInputMessage, moneyInputProblem } from "@/lib/money";
 
+import { runAsyncAction } from "./async-action";
 import { cancelUnassignedProviderInvoice, updateUnassignedProviderInvoice } from "./data";
 import { localizeCompanyFinanceError } from "./errors";
 import {
@@ -56,13 +57,9 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void;
 };
 
-export function UnassignedInvoiceCorrection({
-  liability,
-  currency = "EUR",
-  updatedAt,
-  onChanged,
-  onDirtyChange,
-}: Props) {
+export function UnassignedInvoiceCorrection(props: Props) {
+  const { liability, updatedAt, onChanged, onDirtyChange } = props;
+  const currency = props.currency ?? "EUR";
   const { lang } = useLang();
   const text = copy[lang];
   const [form, setForm] = useState({
@@ -108,16 +105,20 @@ export function UnassignedInvoiceCorrection({
     actionInFlight.current = true;
     setBusy("save");
     setError(null);
-    try {
-      await updateUnassignedProviderInvoice(liability.id, payload);
-      onDirtyChange(false);
-      onChanged();
-    } catch (saveError) {
-      setError(localizeCompanyFinanceError(saveError, lang, text.saveFailed, currency));
-    } finally {
-      actionInFlight.current = false;
-      setBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        await updateUnassignedProviderInvoice(liability.id, payload);
+        onDirtyChange(false);
+        onChanged();
+      },
+      (saveError) => {
+        setError(localizeCompanyFinanceError(saveError, lang, text.saveFailed, currency));
+      },
+      () => {
+        actionInFlight.current = false;
+        setBusy(null);
+      },
+    );
   }
 
   async function handleCancel() {
@@ -125,16 +126,20 @@ export function UnassignedInvoiceCorrection({
     actionInFlight.current = true;
     setBusy("cancel");
     setError(null);
-    try {
-      await cancelUnassignedProviderInvoice(liability.id, reason.trim());
-      onDirtyChange(false);
-      onChanged();
-    } catch (cancelError) {
-      setError(localizeCompanyFinanceError(cancelError, lang, text.cancelFailed, currency));
-    } finally {
-      actionInFlight.current = false;
-      setBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        await cancelUnassignedProviderInvoice(liability.id, reason.trim());
+        onDirtyChange(false);
+        onChanged();
+      },
+      (cancelError) => {
+        setError(localizeCompanyFinanceError(cancelError, lang, text.cancelFailed, currency));
+      },
+      () => {
+        actionInFlight.current = false;
+        setBusy(null);
+      },
+    );
   }
 
   const fieldClassName = "grid min-w-0 gap-1.5 text-xs font-medium text-muted-foreground";

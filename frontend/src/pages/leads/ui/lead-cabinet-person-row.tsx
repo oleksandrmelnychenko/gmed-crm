@@ -22,6 +22,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { ApiRequestError } from "@/lib/api";
 import { normalizeScopeCodes, staffScopeSummary } from "@/lib/consent-recipient-scope";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import { correctLeadTrustedPerson } from "../data/lead-portal-intake-api";
 import type { CabinetPerson } from "../model/lead-people";
 import { recipientScopeLabel, type ConsentRecipientRelation } from "../model/lead-portal-consents";
@@ -47,7 +48,8 @@ export function cabinetRelationLabel(relation: string, tx: Tx): string {
   return labels[relation as ConsentRecipientRelation] ?? labels.other;
 }
 
-export function CabinetRecipientBadge({ tx, inConsentForm = false }: { tx: Tx; inConsentForm?: boolean }) {
+export function CabinetRecipientBadge({ tx, inConsentForm: inConsentFormProp }: { tx: Tx; inConsentForm?: boolean }) {
+  const inConsentForm = inConsentFormProp ?? false;
   return inConsentForm ? <ConsentFormBadge tx={tx} /> : (
     <StatusChip tone="info" className="whitespace-normal" data-testid="person-cabinet-badge">
       <Lock aria-hidden="true" />
@@ -148,23 +150,27 @@ export function CabinetPersonActions({ target, tx }: { target: CabinetPersonEdit
     }
     setBusy(true);
     setError(null);
-    try {
-      const person = mode === "delete" ? null : {
-        ...stored,
-        name: name.trim(),
-        phone: phone.trim() || null,
-        birth_date: institution ? null : birthDate || null,
-        citizenships: institution ? [] : normalizeCitizenships(citizenships),
-        contact: stored.contact ? contact.trim() || null : stored.contact,
-      };
-      await correctLeadTrustedPerson(target.leadId, target.index, stored, person, reason.trim());
-      setMode(null);
-      target.onChanged();
-    } catch (reasonError) {
-      setError(correctionError(reasonError, tx));
-    } finally {
-      setBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const person = mode === "delete" ? null : {
+          ...stored,
+          name: name.trim(),
+          phone: phone.trim() || null,
+          birth_date: institution ? null : birthDate || null,
+          citizenships: institution ? [] : normalizeCitizenships(citizenships),
+          contact: stored.contact ? contact.trim() || null : stored.contact,
+        };
+        await correctLeadTrustedPerson(target.leadId, target.index, stored, person, reason.trim());
+        setMode(null);
+        target.onChanged();
+      },
+      (reasonError) => {
+        setError(correctionError(reasonError, tx));
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
   const fieldClass = "space-y-1.5";
   const labelClass = "block font-mono text-xs font-medium text-foreground/80";
@@ -243,7 +249,7 @@ export function CabinetPersonActions({ target, tx }: { target: CabinetPersonEdit
   );
 }
 
-export function CabinetPersonRow({ person, tx, lang, edit, recordedBy = null, inConsentForm = false }: {
+export function CabinetPersonRow({ person, tx, lang, edit, recordedBy: recordedByProp, inConsentForm: inConsentFormProp }: {
   person: CabinetPerson;
   tx: Tx;
   lang: string;
@@ -251,6 +257,8 @@ export function CabinetPersonRow({ person, tx, lang, edit, recordedBy = null, in
   inConsentForm?: boolean;
   recordedBy?: string | null;
 }) {
+  const recordedBy = recordedByProp ?? null;
+  const inConsentForm = inConsentFormProp ?? false;
   return (
     <li className="flex min-w-0 items-start gap-3 rounded-xl border border-border/60 bg-card p-3" data-testid="person-cabinet-row">
       <div className="min-w-0 flex-1">

@@ -1,4 +1,3 @@
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, ChevronsUpDown, Pin, PinOff } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -6,24 +5,36 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
+  useSyncExternalStore,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type RefObject,
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 
-import { useLang, type Translations } from "@/lib/i18n";
+import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+import {
+  SELECTION_COLUMN_WIDTH,
+  columnWidth,
+  computeColumnLayouts,
+} from "./data-table-layout";
+import {
+  ColumnHeaderContextMenu,
+  DataTableDesktopRow,
+  DataTableHeader,
+  DataTableMobileCard,
+  DefaultSkeleton,
+  type ColumnHeaderContextMenuLabels,
+} from "./data-table-parts";
 import { DENSITY_ROW_HEIGHT } from "./density-toggle";
 import { toggleSort } from "./sort-logic";
 import type { ColumnDef, DensityLevel, SortStack } from "./types";
+import { useIsMobileCardView } from "./use-mobile-card-view";
 import { useOutsideClose } from "./use-outside-close";
+import { useTableVirtualizer } from "./use-table-virtualizer";
 
-const SELECTION_COLUMN_WIDTH = 40;
 export const MOBILE_DIRECT_DETAIL_LIMIT = 8;
 export const MOBILE_COLLAPSED_DETAIL_LIMIT = 5;
 export const STICKY_PINNING_MIN_VIEWPORT_WIDTH = 1024;
@@ -31,19 +42,17 @@ export const STICKY_PINNING_MAX_VIEWPORT_RATIO = 0.45;
 export const STICKY_PINNING_MAX_CONTAINER_RATIO = 0.52;
 const EMPTY_STRING_ARRAY: readonly string[] = [];
 const EMPTY_SORT_STACK: SortStack = [];
-
-type DataTableRowStyle = CSSProperties & {
-  "--dt-row-bg": string;
-  "--dt-row-hover-bg": string;
-};
-
-type ColumnHeaderContextMenuLabels = {
-  column?: string;
-  freeze?: string;
-  unfreeze?: string;
-  frozen?: string;
-  freezeLimitReached?: string;
-};
+const PREFERRED_MOBILE_PRIMARY_IDS = [
+  "filename",
+  "patient",
+  "provider",
+  "person",
+  "title",
+  "name",
+  "document",
+  "operation",
+] as const;
+const MOBILE_LOADING_SKELETON_KEYS = ["m-1", "m-2", "m-3", "m-4", "m-5"] as const;
 
 export type DataTableProps<T> = {
   rows: readonly T[];
@@ -96,6 +105,58 @@ export type DataTableProps<T> = {
 const COLUMN_WIDTH_MIN = 60;
 const COLUMN_WIDTH_MAX = 800;
 
+type ResizeChannel = {
+  listeners: Set<() => void>;
+  onResize: () => void;
+  attached: boolean;
+};
+
+const WINDOW_RESIZE_CHANNELS = new WeakMap<Window, ResizeChannel>();
+
+function subscribeWindowWidth(onChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    return () => {};
+  }
+  const win = window;
+  let channel = WINDOW_RESIZE_CHANNELS.get(win);
+  if (!channel) {
+    const listeners = new Set<() => void>();
+    const onResize = () => {
+      for (const listener of listeners) listener();
+    };
+    channel = { listeners, onResize, attached: false };
+    WINDOW_RESIZE_CHANNELS.set(win, channel);
+  }
+  channel.listeners.add(onChange);
+  if (!channel.attached) {
+    win.addEventListener("resize", channel.onResize, { passive: true });
+    channel.attached = true;
+  }
+  return () => {
+    channel.listeners.delete(onChange);
+    if (channel.listeners.size === 0 && channel.attached) {
+      win.removeEventListener("resize", channel.onResize);
+      channel.attached = false;
+    }
+  };
+}
+
+function getWindowWidthSnapshot(): number {
+  return typeof window === "undefined" ? 0 : (window.innerWidth ?? 0);
+}
+
+function getServerWindowWidthSnapshot(): number {
+  return 0;
+}
+
+function useWindowWidth(): number {
+  return useSyncExternalStore(
+    subscribeWindowWidth,
+    getWindowWidthSnapshot,
+    getServerWindowWidthSnapshot,
+  );
+}
+
 function widthStorageKey(storageKey?: string) {
   return storageKey ? `${storageKey}:column-widths` : null;
 }
@@ -131,55 +192,72 @@ function saveStoredWidths(storageKey: string | undefined, widths: Record<string,
   }
 }
 
-function useDataTableContent<T>({
+export function DataTable<T>({
   rows,
   columns,
-  hiddenColumns = EMPTY_STRING_ARRAY,
-  sort = EMPTY_SORT_STACK,
+  hiddenColumns,
+  sort,
   onSortChange,
   onColumnFreezeChange,
   isColumnFreezeDisabled,
   columnHeaderContextMenuLabels,
-  density = "comfortable",
+  density,
   rowId,
-  activeRowId = null,
+  activeRowId,
   onRowClick,
   onRowDoubleClick,
-  selectedIds = EMPTY_STRING_ARRAY,
+  selectedIds,
   onSelectedIdsChange,
-  selectionEnabled = false,
+  selectionEnabled,
   rowAccent,
   rowBackground,
   rowActions,
   renderRowDetail,
-  rowActionsAlwaysVisible = true,
+  rowActionsAlwaysVisible,
   rowActionsLabel,
-  rowActionsWidth = 44,
+  rowActionsWidth,
   rowHeightOverrides,
-  rowsGrowWithContent = false,
+  rowsGrowWithContent,
   mobilePrimaryColumnId,
   mobileDetailColumnIds,
-  disableRowHover = false,
-  loading = false,
+  disableRowHover,
+  loading,
   emptyState,
   loadingState,
   footer,
   className,
-  overscan = 10,
+  overscan,
   storageKey,
 }: DataTableProps<T>) {
-  // tanstack-virtual's returned functions defeat React Compiler memoization —
-  // opt this hook out so virtualization callbacks stay live.
-  "use no memo";
   const { t } = useLang();
+  const resolvedHiddenColumns = hiddenColumns ?? EMPTY_STRING_ARRAY;
+  const resolvedSort = sort ?? EMPTY_SORT_STACK;
+  const resolvedDensity = density ?? "comfortable";
+  const resolvedActiveRowId = activeRowId ?? null;
+  const resolvedSelectedIds = selectedIds ?? EMPTY_STRING_ARRAY;
+  const isSelectionEnabled = selectionEnabled ?? false;
+  const isRowActionsAlwaysVisible = rowActionsAlwaysVisible ?? true;
+  const resolvedRowActionsWidth = rowActionsWidth ?? 44;
+  const doesGrowWithContent = rowsGrowWithContent ?? false;
+  const isRowHoverDisabled = disableRowHover ?? false;
+  const isLoading = loading ?? false;
+  const resolvedOverscan = overscan ?? 10;
+
+  const hasMatchMedia =
+    typeof window !== "undefined" && typeof window.matchMedia === "function";
+  const isMobileCardView = useIsMobileCardView();
+  const shouldRenderDesktopRows = !hasMatchMedia || !isMobileCardView;
+  const shouldRenderMobileCards = !hasMatchMedia || isMobileCardView;
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const columnMenuRef = useRef<HTMLDivElement | null>(null);
+  const activeResizeCleanupRef = useRef<(() => void) | null>(null);
   const [columnMenu, setColumnMenu] = useState<{
     columnId: string;
     x: number;
     y: number;
   } | null>(null);
-  const rowHeight = rowHeightOverrides?.[density] ?? DENSITY_ROW_HEIGHT[density];
+  const rowHeight = rowHeightOverrides?.[resolvedDensity] ?? DENSITY_ROW_HEIGHT[resolvedDensity];
   const resolvedRowActionsLabel = rowActionsLabel ?? t.table_actions;
 
   const [widthOverrideState, setWidthOverrideState] = useState<{
@@ -193,6 +271,7 @@ function useDataTableContent<T>({
     widthOverrideState.storageKey === storageKey
       ? widthOverrideState.widths
       : loadStoredWidths(storageKey);
+
   const setWidthOverrides = useCallback(
     (value: SetStateAction<Record<string, number>>) => {
       setWidthOverrideState((current) => {
@@ -202,7 +281,9 @@ function useDataTableContent<T>({
             : loadStoredWidths(storageKey);
         const widths =
           typeof value === "function"
-            ? (value as (previous: Record<string, number>) => Record<string, number>)(currentWidths)
+            ? (value as (previous: Record<string, number>) => Record<string, number>)(
+                currentWidths,
+              )
             : value;
         return { storageKey, widths };
       });
@@ -210,27 +291,39 @@ function useDataTableContent<T>({
     [storageKey],
   );
 
-  const baseVisibleCols = useMemo(
-    () => orderColumnsForPinning(columns.filter((c) => !hiddenColumns.includes(c.id) || c.required)),
-    [columns, hiddenColumns],
-  );
+  const baseVisibleCols = useMemo(() => {
+    const hiddenSet = new Set(resolvedHiddenColumns);
+    return orderColumnsForPinning(
+      columns.filter((c) => !hiddenSet.has(c.id) || c.required),
+    );
+  }, [columns, resolvedHiddenColumns]);
 
   const visibleCols = useMemo<ColumnDef<T>[]>(
     () =>
       baseVisibleCols.map((col) =>
-        widthOverrides[col.id]
-          ? { ...col, width: widthOverrides[col.id] }
-          : col,
+        widthOverrides[col.id] ? { ...col, width: widthOverrides[col.id] } : col,
       ),
     [baseVisibleCols, widthOverrides],
   );
 
   const headerCellRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const registerHeaderCell = useCallback((columnId: string, el: HTMLElement | null) => {
+    if (el) headerCellRefs.current.set(columnId, el);
+    else headerCellRefs.current.delete(columnId);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      activeResizeCleanupRef.current?.();
+      activeResizeCleanupRef.current = null;
+    };
+  }, []);
 
   const beginColumnResize = useCallback(
     (columnId: string, event: ReactMouseEvent<HTMLSpanElement>) => {
       event.preventDefault();
       event.stopPropagation();
+      activeResizeCleanupRef.current?.();
       const cellEl = headerCellRefs.current.get(columnId);
       const startX = event.clientX;
       const startWidth = cellEl?.getBoundingClientRect().width ?? 160;
@@ -244,20 +337,44 @@ function useDataTableContent<T>({
           return { ...current, [columnId]: next };
         });
       };
-      const handleUp = () => {
+      const cleanup = () => {
         window.removeEventListener("mousemove", handleMove);
         window.removeEventListener("mouseup", handleUp);
         document.body.style.cursor = "";
+      };
+      const handleUp = () => {
+        cleanup();
+        activeResizeCleanupRef.current = null;
         setWidthOverrides((current) => {
           saveStoredWidths(storageKey, current);
           return current;
         });
       };
+      activeResizeCleanupRef.current = cleanup;
       window.addEventListener("mousemove", handleMove);
       window.addEventListener("mouseup", handleUp);
       document.body.style.cursor = "col-resize";
     },
-    [storageKey],
+    [setWidthOverrides, storageKey],
+  );
+
+  const handleKeyboardColumnResize = useCallback(
+    (columnId: string, deltaPx: number) => {
+      const cellEl = headerCellRefs.current.get(columnId);
+      const baseWidth = cellEl?.getBoundingClientRect().width ?? 160;
+      setWidthOverrides((current) => {
+        const currentWidth = current[columnId] ?? baseWidth;
+        const next = Math.min(
+          COLUMN_WIDTH_MAX,
+          Math.max(COLUMN_WIDTH_MIN, Math.round(currentWidth + deltaPx)),
+        );
+        if (current[columnId] === next) return current;
+        const updated = { ...current, [columnId]: next };
+        saveStoredWidths(storageKey, updated);
+        return updated;
+      });
+    },
+    [setWidthOverrides, storageKey],
   );
 
   // A measured height belongs to its row, not to a position: a new row list
@@ -277,29 +394,20 @@ function useDataTableContent<T>({
     [rows],
   );
 
-  // eslint-disable-next-line react-hooks/incompatible-library -- tanstack-virtual returns functions that the React compiler can't memoize; safe here because DataTable is not memoized.
-  const virtualizer = useVirtualizer({
+  const { virtualRows, totalSize, measureElement, scrollToIndex } = useTableVirtualizer({
     count: rows.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
+    scrollRef,
+    estimateSize: rowHeight,
     getItemKey,
-    overscan,
+    overscan: resolvedOverscan,
+    enabled: shouldRenderDesktopRows,
   });
-
-  const virtualRows = virtualizer.getVirtualItems();
-  const totalSize = virtualizer.getTotalSize();
-
-  useEffect(() => {
-    virtualizer.measure();
-  }, [rowHeight, virtualizer]);
 
   // Measure the visible table scroll container continuously: both sticky detail
   // panels and dynamic sticky-pinning protection rely on its live width.
-  const measuredRows = Boolean(renderRowDetail) || rowsGrowWithContent;
+  const measuredRows = Boolean(renderRowDetail) || doesGrowWithContent;
   const [viewportWidth, setViewportWidth] = useState(0);
-  const [windowWidth, setWindowWidth] = useState(() =>
-    typeof window === "undefined" ? 0 : window.innerWidth,
-  );
+  const windowWidth = useWindowWidth();
   const [expandedMobileCardIds, setExpandedMobileCardIds] = useState<string[]>([]);
   const expandedMobileCardSet = useMemo(
     () => new Set(expandedMobileCardIds),
@@ -314,71 +422,123 @@ function useDataTableContent<T>({
   useEffect(() => {
     const element = scrollRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setViewportWidth(element.clientWidth));
+    const observer = new ResizeObserver(() => {
+      const nextWidth = element.clientWidth;
+      setViewportWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    });
     observer.observe(element);
-    setViewportWidth(element.clientWidth);
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handleResize = () => setWindowWidth(window.innerWidth);
-    handleResize();
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+  const selectedSet = useMemo(() => new Set(resolvedSelectedIds), [resolvedSelectedIds]);
+
+  const interactionRef = useRef({
+    onRowClick,
+    onRowDoubleClick,
+    onSelectedIdsChange,
+    onSortChange,
+    onColumnFreezeChange,
+    selectedIds: resolvedSelectedIds,
+    selectedSet,
+    rows,
+    sort: resolvedSort,
+  });
+  useLayoutEffect(() => {
+    interactionRef.current = {
+      onRowClick,
+      onRowDoubleClick,
+      onSelectedIdsChange,
+      onSortChange,
+      onColumnFreezeChange,
+      selectedIds: resolvedSelectedIds,
+      selectedSet,
+      rows,
+      sort: resolvedSort,
+    };
+  });
+
+  const handleRowClick = useCallback((row: T) => {
+    interactionRef.current.onRowClick?.(row);
   }, []);
 
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const handleRowDoubleClick = useCallback((row: T) => {
+    interactionRef.current.onRowDoubleClick?.(row);
+  }, []);
 
-  const toggleSelection = (id: string, event: { stopPropagation: () => void }) => {
-    if (!onSelectedIdsChange) return;
-    event.stopPropagation();
-    if (selectedSet.has(id)) {
-      onSelectedIdsChange(selectedIds.filter((sid) => sid !== id));
+  const toggleSelection = useCallback(
+    (id: string, event: { stopPropagation: () => void }) => {
+      const {
+        onSelectedIdsChange: commit,
+        selectedIds: currentIds,
+        selectedSet: currentSet,
+      } = interactionRef.current;
+      if (!commit) return;
+      event.stopPropagation();
+      if (currentSet.has(id)) {
+        commit(currentIds.filter((sid) => sid !== id));
+      } else {
+        commit([...currentIds, id]);
+      }
+    },
+    [],
+  );
+
+  const toggleSelectAll = useCallback(() => {
+    const {
+      onSelectedIdsChange: commit,
+      selectedIds: currentIds,
+      rows: currentRows,
+    } = interactionRef.current;
+    if (!commit) return;
+    if (currentIds.length === currentRows.length) {
+      commit([]);
     } else {
-      onSelectedIdsChange([...selectedIds, id]);
+      commit(currentRows.map((row) => rowIdRef.current(row)));
     }
-  };
+  }, []);
 
-  const toggleSelectAll = () => {
-    if (!onSelectedIdsChange) return;
-    if (selectedIds.length === rows.length) {
-      onSelectedIdsChange([]);
-    } else {
-      onSelectedIdsChange(rows.map(rowId));
-    }
-  };
-
-  const handleSortClick = (col: ColumnDef<T>, event: React.MouseEvent) => {
-    if (!col.sortable || !onSortChange) return;
-    const next = toggleSort(sort, col.id, { multi: event.shiftKey });
-    onSortChange(next);
-  };
-
-  const activeIndex = activeRowId
-    ? rows.findIndex((row) => rowId(row) === activeRowId)
-    : -1;
+  const handleSortClick = useCallback(
+    (col: ColumnDef<T>, event: ReactMouseEvent<HTMLButtonElement>) => {
+      const { onSortChange: commit, sort: currentSort } = interactionRef.current;
+      if (!col.sortable || !commit) return;
+      const next = toggleSort(currentSort, col.id, { multi: event.shiftKey });
+      commit(next);
+    },
+    [],
+  );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!onRowClick || rows.length === 0) return;
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End" &&
+      event.key !== "Enter"
+    ) {
+      return;
+    }
+    const activeIndex = resolvedActiveRowId
+      ? rows.findIndex((row) => rowId(row) === resolvedActiveRowId)
+      : -1;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       const next = activeIndex < 0 ? 0 : Math.min(activeIndex + 1, rows.length - 1);
       onRowClick(rows[next]);
-      virtualizer.scrollToIndex(next, { align: "auto" });
+      scrollToIndex(next, { align: "auto" });
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       const next = activeIndex <= 0 ? 0 : activeIndex - 1;
       onRowClick(rows[next]);
-      virtualizer.scrollToIndex(next, { align: "auto" });
+      scrollToIndex(next, { align: "auto" });
     } else if (event.key === "Home") {
       event.preventDefault();
       onRowClick(rows[0]);
-      virtualizer.scrollToIndex(0, { align: "start" });
+      scrollToIndex(0, { align: "start" });
     } else if (event.key === "End") {
       event.preventDefault();
       onRowClick(rows[rows.length - 1]);
-      virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
+      scrollToIndex(rows.length - 1, { align: "end" });
     } else if (event.key === "Enter" && activeIndex >= 0) {
       event.preventDefault();
       onRowClick(rows[activeIndex]);
@@ -386,33 +546,39 @@ function useDataTableContent<T>({
   };
 
   const sortLookup = useMemo(
-    () => new Map(sort.map((s, i) => [s.field, { ...s, index: i }])),
-    [sort],
+    () => new Map(resolvedSort.map((s, i) => [s.field, { ...s, index: i }])),
+    [resolvedSort],
   );
 
+  const hasRowActions = Boolean(rowActions);
   const gridTemplate = useMemo(
     () =>
       buildGridTemplate(visibleCols, {
-        selection: selectionEnabled,
-        actions: Boolean(rowActions),
-        actionsWidth: rowActionsWidth,
+        selection: isSelectionEnabled,
+        actions: hasRowActions,
+        actionsWidth: resolvedRowActionsWidth,
       }),
-    [rowActions, rowActionsWidth, selectionEnabled, visibleCols],
+    [hasRowActions, isSelectionEnabled, resolvedRowActionsWidth, visibleCols],
   );
   // Sticky detail panels and horizontally scrolled rows need a containing block
   // as wide as the columns so row stripes and trailing actions never clip.
-  const gridMinWidth = visibleCols.reduce(
-    (width, col) => width + (columnWidth(col) ?? col.minWidth ?? 120),
-    (selectionEnabled ? SELECTION_COLUMN_WIDTH : 0) + (rowActions ? rowActionsWidth : 0),
+  const gridMinWidth = useMemo(
+    () =>
+      visibleCols.reduce(
+        (width, col) => width + (columnWidth(col) ?? col.minWidth ?? 120),
+        (isSelectionEnabled ? SELECTION_COLUMN_WIDTH : 0) +
+          (hasRowActions ? resolvedRowActionsWidth : 0),
+      ),
+    [hasRowActions, isSelectionEnabled, resolvedRowActionsWidth, visibleCols],
   );
   const pinnedTotalWidth = useMemo(
     () =>
       calculatePinnedTotalWidth(visibleCols, {
-        selectionEnabled,
-        hasRowActions: Boolean(rowActions),
-        rowActionsWidth,
+        selectionEnabled: isSelectionEnabled,
+        hasRowActions,
+        rowActionsWidth: resolvedRowActionsWidth,
       }),
-    [rowActions, rowActionsWidth, selectionEnabled, visibleCols],
+    [hasRowActions, isSelectionEnabled, resolvedRowActionsWidth, visibleCols],
   );
   const stickyPinningEnabled = shouldEnableStickyPinning({
     windowWidth,
@@ -420,8 +586,14 @@ function useDataTableContent<T>({
     pinnedTotalWidth,
   });
 
-  const allSelected = selectionEnabled && rows.length > 0 && selectedIds.length === rows.length;
-  const someSelected = selectionEnabled && selectedIds.length > 0 && !allSelected;
+  const columnLayouts = useMemo(
+    () => computeColumnLayouts(visibleCols, isSelectionEnabled, stickyPinningEnabled),
+    [isSelectionEnabled, stickyPinningEnabled, visibleCols],
+  );
+
+  const allSelected =
+    isSelectionEnabled && rows.length > 0 && resolvedSelectedIds.length === rows.length;
+  const someSelected = isSelectionEnabled && resolvedSelectedIds.length > 0 && !allSelected;
   const columnMenuColumn = columnMenu
     ? (visibleCols.find((column) => column.id === columnMenu.columnId) ?? null)
     : null;
@@ -431,67 +603,77 @@ function useDataTableContent<T>({
       ? isColumnFreezeDisabled(columnMenuColumn, columnMenuNextFrozen)
       : false;
   const closeColumnMenu = useCallback(() => setColumnMenu(null), []);
-  const closeColumnMenuRef = useRef(closeColumnMenu);
 
-  const showEmpty = !loading && rows.length === 0;
-  const showLoading = loading;
+  const showEmpty = !isLoading && rows.length === 0;
+  const showLoading = isLoading;
+
   const mobilePrimaryColumn = useMemo(() => {
-    const configured = visibleCols.find((column) => column.id === mobilePrimaryColumnId);
-    if (configured) return configured;
-    const preferredIds = [
-      "filename",
-      "patient",
-      "provider",
-      "person",
-      "title",
-      "name",
-      "document",
-      "operation",
-    ];
-    return preferredIds
-      .map((id) => visibleCols.find((column) => column.id === id))
-      .find(Boolean) ?? visibleCols[0];
-  }, [mobilePrimaryColumnId, visibleCols]);
+    if (!shouldRenderMobileCards) return undefined;
+    const byId = new Map<string, ColumnDef<T>>();
+    for (const column of visibleCols) byId.set(column.id, column);
+    if (mobilePrimaryColumnId) {
+      const configured = byId.get(mobilePrimaryColumnId);
+      if (configured) return configured;
+    }
+    for (const id of PREFERRED_MOBILE_PRIMARY_IDS) {
+      const preferred = byId.get(id);
+      if (preferred) return preferred;
+    }
+    return visibleCols[0];
+  }, [mobilePrimaryColumnId, shouldRenderMobileCards, visibleCols]);
+
   const mobileDetailPartition = useMemo(
-    () => partitionMobileDetailColumns(visibleCols, mobilePrimaryColumn?.id, mobileDetailColumnIds),
-    [mobileDetailColumnIds, mobilePrimaryColumn?.id, visibleCols],
+    () =>
+      shouldRenderMobileCards
+        ? partitionMobileDetailColumns(
+            visibleCols,
+            mobilePrimaryColumn?.id,
+            mobileDetailColumnIds,
+          )
+        : { initial: [] as ColumnDef<T>[], overflow: [] as ColumnDef<T>[] },
+    [mobileDetailColumnIds, mobilePrimaryColumn?.id, shouldRenderMobileCards, visibleCols],
   );
 
   useOutsideClose(columnMenuRef, closeColumnMenu, { enabled: Boolean(columnMenu) });
 
   useEffect(() => {
-    closeColumnMenuRef.current = closeColumnMenu;
-  }, [closeColumnMenu]);
-
-  useEffect(() => {
     if (!columnMenu) return;
-    const closeOpenColumnMenu = () => closeColumnMenuRef.current();
-    window.addEventListener("resize", closeOpenColumnMenu);
-    window.addEventListener("scroll", closeOpenColumnMenu, true);
+    const closeOpenColumnMenu = () => closeColumnMenu();
+    window.addEventListener("resize", closeOpenColumnMenu, { passive: true });
+    window.addEventListener("scroll", closeOpenColumnMenu, { capture: true, passive: true });
     return () => {
       window.removeEventListener("resize", closeOpenColumnMenu);
       window.removeEventListener("scroll", closeOpenColumnMenu, true);
     };
-  }, [columnMenu]);
+  }, [closeColumnMenu, columnMenu]);
 
-  const handleColumnContextMenu = (
-    col: ColumnDef<T>,
-    event: ReactMouseEvent<HTMLButtonElement>,
-  ) => {
-    if (!onColumnFreezeChange) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const menuWidth = 224;
-    const menuHeight = 116;
-    setColumnMenu({
-      columnId: col.id,
-      x: Math.min(event.clientX, Math.max(8, window.innerWidth - menuWidth - 8)),
-      y: Math.min(event.clientY, Math.max(8, window.innerHeight - menuHeight - 8)),
-    });
-  };
+  const handleColumnContextMenu = useCallback(
+    (col: ColumnDef<T>, event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (!interactionRef.current.onColumnFreezeChange) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const menuWidth = 224;
+      const menuHeight = 116;
+      setColumnMenu({
+        columnId: col.id,
+        x: Math.min(event.clientX, Math.max(8, window.innerWidth - menuWidth - 8)),
+        y: Math.min(event.clientY, Math.max(8, window.innerHeight - menuHeight - 8)),
+      });
+    },
+    [],
+  );
+
+  const hasRowClick = Boolean(onRowClick);
+  const frozenHeaderLabel = columnHeaderContextMenuLabels?.frozen ?? t.table_columns_frozen;
 
   return (
-    <div data-slot="data-table" className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm", className)}>
+    <div
+      data-slot="data-table"
+      className={cn(
+        "flex min-h-0 flex-col overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm",
+        className,
+      )}
+    >
       <div
         ref={scrollRef}
         className="relative hidden min-h-0 flex-1 overflow-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 md:block [@media(pointer:coarse)_and_(max-height:500px)]:hidden"
@@ -500,286 +682,96 @@ function useDataTableContent<T>({
         tabIndex={0}
         onKeyDown={handleKeyDown}
       >
-        <div
-          role="row"
-          aria-rowindex={1}
-          className="data-table-header-row sticky top-0 z-20 grid h-8 items-center border-b border-border/40 bg-card text-xs font-medium text-muted-foreground pointer-coarse:h-auto pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
-          style={{
-            gridTemplateColumns: gridTemplate,
-            minWidth: gridMinWidth,
-          }}
-        >
-          {selectionEnabled ? (
-            <div
-              className={cn(
-                "flex h-full items-center justify-center border-r border-b border-border/50 bg-card px-0",
-                stickyPinningEnabled &&
-                  "sticky left-0 z-30 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]",
-              )}
-            >
-              <SelectCheckbox
-                checked={allSelected}
-                indeterminate={someSelected}
-                onChange={toggleSelectAll}
-                ariaLabel={t.table_select_all}
-              />
-            </div>
-          ) : null}
-          {visibleCols.map((col, index) => {
-            const sortState = sortLookup.get(col.id);
-            const effectivePinned = stickyPinningEnabled ? col.pinned : undefined;
-            const pinStyle = stickyPinningEnabled
-              ? pinnedStyle(col, index, visibleCols, selectionEnabled)
-              : {};
-            const isPinned = Boolean(effectivePinned);
-            const isActionsColumn = col.id === "actions" || col.id.endsWith("_actions");
-            return (
-              <button
-                key={col.id}
-                ref={(el) => {
-                  if (el) headerCellRefs.current.set(col.id, el);
-                  else headerCellRefs.current.delete(col.id);
-                }}
-                type="button"
-                role="columnheader"
-                data-column-id={col.id}
-                data-pinned={effectivePinned ?? undefined}
-                aria-sort={
-                  sortState
-                    ? sortState.dir === "asc"
-                      ? "ascending"
-                      : "descending"
-                    : "none"
-                }
-                onClick={(e) => handleSortClick(col, e)}
-                onContextMenu={(e) => handleColumnContextMenu(col, e)}
-                className={cn(
-                  "data-table-header-cell relative flex h-full items-center gap-1 border-b border-border/40 bg-card px-2 text-left pointer-coarse:min-h-11 lg:pointer-fine:min-h-0",
-                  columnAlign(col) === "right" && "justify-end text-right",
-                  col.sortable && "cursor-pointer hover:bg-muted/65",
-                  pinStyle.className,
-                  isPinned && "bg-card shadow-[1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]",
-                )}
-                style={pinStyle.style}
-                aria-disabled={!col.sortable}
-                aria-haspopup={onColumnFreezeChange ? "menu" : undefined}
-                aria-label={isActionsColumn ? col.label : undefined}
-                disabled={!col.sortable && !onColumnFreezeChange}
-              >
-                <span className={cn("truncate", isActionsColumn && "sr-only")}>{col.label}</span>
-                {isPinned ? (
-                  <span
-                    title={columnHeaderContextMenuLabels?.frozen ?? t.table_columns_frozen}
-                    className="inline-flex shrink-0 items-center text-primary"
-                  >
-                    <Pin className="size-3" />
-                  </span>
-                ) : null}
-                {col.sortable ? (
-                  sortState ? (
-                    <span className="inline-flex items-center gap-0.5 text-foreground">
-                      {sortState.dir === "asc" ? (
-                        <ArrowUp className="size-3" />
-                      ) : (
-                        <ArrowDown className="size-3" />
-                      )}
-                      {sort.length > 1 ? (
-                        <span className="tabular-nums text-[10px] text-muted-foreground">
-                          {sortState.index + 1}
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : (
-                    <ChevronsUpDown className="size-3 opacity-40" />
-                  )
-                ) : null}
-                <span
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t.table_resize_column}
-                  onMouseDown={(e) => beginColumnResize(col.id, e)}
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  onContextMenu={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-0 z-10 h-full w-1 cursor-col-resize select-none bg-transparent transition-colors hover:bg-primary/40 active:bg-primary/60"
-                />
-              </button>
-            );
-          })}
-          {rowActions ? (
-            <div
-              role="columnheader"
-              data-column-id="__actions"
-              className={cn(
-                "flex h-full items-center justify-end border-l border-b border-border/50 bg-card px-2 text-right",
-                stickyPinningEnabled &&
-                  "sticky right-0 z-30 shadow-[-1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]",
-              )}
-              style={{ gridColumn: `${visibleCols.length + (selectionEnabled ? 2 : 1)}` }}
-            >
-              <span className="sr-only">{resolvedRowActionsLabel}</span>
-            </div>
-          ) : null}
-        </div>
+        <DataTableHeader
+          columnLayouts={columnLayouts}
+          selectionEnabled={isSelectionEnabled}
+          stickyPinningEnabled={stickyPinningEnabled}
+          allSelected={allSelected}
+          someSelected={someSelected}
+          gridTemplate={gridTemplate}
+          gridMinWidth={gridMinWidth}
+          sortLookup={sortLookup}
+          sortLength={resolvedSort.length}
+          hasColumnFreeze={Boolean(onColumnFreezeChange)}
+          hasRowActions={hasRowActions}
+          resolvedRowActionsLabel={resolvedRowActionsLabel}
+          frozenLabel={frozenHeaderLabel}
+          selectAllLabel={t.table_select_all}
+          resizeColumnLabel={t.table_resize_column}
+          onToggleSelectAll={toggleSelectAll}
+          onSortClick={handleSortClick}
+          onColumnContextMenu={handleColumnContextMenu}
+          onBeginColumnResize={beginColumnResize}
+          onKeyboardColumnResize={handleKeyboardColumnResize}
+          registerHeaderCell={registerHeaderCell}
+        />
 
         {showLoading ? (
           loadingState ?? <DefaultSkeleton rows={12} height={rowHeight} />
         ) : showEmpty ? (
-          <div data-slot="data-table-empty" className="flex min-h-48 items-center justify-center p-8 text-sm text-muted-foreground">
+          <div
+            data-slot="data-table-empty"
+            className="flex min-h-48 items-center justify-center p-8 text-sm text-muted-foreground"
+          >
             {emptyState ?? t.common_no_results}
           </div>
-        ) : (
+        ) : shouldRenderDesktopRows ? (
           <div style={{ height: totalSize, position: "relative", minWidth: gridMinWidth }}>
             {virtualRows.map((vRow) => {
               const row = rows[vRow.index];
               if (!row) return null;
               const id = rowId(row);
-              const isActive = activeRowId === id;
+              const isActive = resolvedActiveRowId === id;
               const isSelected = selectedSet.has(id);
               const isOdd = vRow.index % 2 === 1;
-              const accent = rowAccent?.(row);
-              const customRowBackground = rowBackground?.(row);
-              const rowTone = rowToneStyle({ isActive, isOdd, isSelected });
-              const effectiveRowTone: DataTableRowStyle = {
-                ...rowTone,
-                ...(disableRowHover
-                  ? { "--dt-row-hover-bg": rowTone["--dt-row-bg"] }
-                  : {}),
-                ...(customRowBackground
-                  ? {
-                      "--dt-row-bg": customRowBackground,
-                      "--dt-row-hover-bg": customRowBackground,
-                    }
-                  : {}),
-              };
+              const accent = rowAccent?.(row) ?? null;
+              const customRowBackground = rowBackground?.(row) ?? null;
               const detail = renderRowDetail ? renderRowDetail(row) : null;
 
-              const rowNode = (
-                <div
+              const rowElement = (
+                <DataTableDesktopRow
                   key={measuredRows ? undefined : id}
-                  role="row"
-                  aria-rowindex={vRow.index + 2}
-                  aria-selected={isActive}
-                  data-state={isSelected ? "selected" : undefined}
-                  data-row-hover={disableRowHover ? "disabled" : undefined}
-                  onClick={() => onRowClick?.(row)}
-                  onDoubleClick={() => onRowDoubleClick?.(row)}
-                  onKeyDown={(event) => {
-                    if (!onRowClick || (event.key !== "Enter" && event.key !== " ")) return;
-                    event.preventDefault();
-                    onRowClick(row);
-                  }}
-                  tabIndex={onRowClick ? -1 : undefined}
-                  className={cn(
-                    "data-table-row group/row grid cursor-pointer items-center border-b border-border/30 transition-[background-color,box-shadow]",
-                    measuredRows ? "relative" : "absolute inset-x-0",
-                  )}
-                  style={{
-                    ...(measuredRows
-                      ? rowsGrowWithContent
-                        ? { minHeight: rowHeight }
-                        : { height: rowHeight }
-                      : { top: vRow.start, height: vRow.size }),
-                    gridTemplateColumns: gridTemplate,
-                    minWidth: gridMinWidth,
-                    ...effectiveRowTone,
-                  }}
-                >
-                  {accent ? (
-                    <span
-                      aria-hidden="true"
-                      className={cn("absolute left-0 top-0 h-full w-0.5", accent)}
-                    />
-                  ) : null}
-                  {selectionEnabled ? (
-                    <div
-                      className={cn(
-                        "data-table-cell flex h-full items-center justify-center border-r border-border/45 px-0 transition-colors",
-                        stickyPinningEnabled &&
-                          "sticky left-0 z-20 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)]",
-                      )}
-                    >
-                      <SelectCheckbox
-                        checked={isSelected}
-                        onChange={(e) => toggleSelection(id, e)}
-                        ariaLabel={t.table_select_row}
-                      />
-                    </div>
-                  ) : null}
-                  {visibleCols.map((col, index) => {
-                    const effectivePinned = stickyPinningEnabled ? col.pinned : undefined;
-                    const pinStyle = stickyPinningEnabled
-                      ? pinnedStyle(col, index, visibleCols, selectionEnabled)
-                      : {};
-                    const isPinned = Boolean(effectivePinned);
-                    return (
-                      <div
-                        key={col.id}
-                        role="cell"
-                        data-column-id={col.id}
-                        data-pinned={effectivePinned ?? undefined}
-                        data-frozen-opaque={isPinned ? "true" : undefined}
-                        className={cn(
-                          "data-table-cell flex h-full items-center overflow-hidden px-2 text-xs text-foreground transition-colors",
-                          rowsGrowWithContent && "py-0.5",
-                          pinStyle.className,
-                          isPinned && "z-20 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)]",
-                        )}
-                        style={pinStyle.style}
-                      >
-                        <div
-                          className={cn(
-                            "w-full",
-                            col.cellClassName ?? "truncate",
-                            columnAlign(col) === "right" && "text-right font-mono tabular-nums",
-                          )}
-                        >
-                          {col.render ? col.render(row) : defaultRender(col.accessor(row), t)}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {rowActions ? (
-                    <div
-                      role="presentation"
-                      className={cn(
-                        "data-table-cell flex h-full items-center justify-end gap-1 border-l border-border/45 px-1",
-                        stickyPinningEnabled &&
-                          "sticky right-0 z-20 shadow-[-1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)]",
-                      )}
-                      style={{
-                        gridColumn: `${visibleCols.length + (selectionEnabled ? 2 : 1)}`,
-                        width: rowActionsWidth,
-                      }}
-                      onClick={(e) => e.stopPropagation()}
-                      onKeyDown={(e) => e.stopPropagation()}
-                    >
-                      <span
-                        className={cn(
-                          "flex items-center justify-end gap-1 transition-opacity",
-                          // The cell stays opaque over scrolled content; only the actions fade.
-                          rowActionsAlwaysVisible
-                            ? "opacity-100"
-                            : "opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100",
-                        )}
-                      >
-                        {rowActions(row)}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
+                  row={row}
+                  id={id}
+                  rowIndex={vRow.index}
+                  columnLayouts={columnLayouts}
+                  gridTemplate={gridTemplate}
+                  gridMinWidth={gridMinWidth}
+                  rowHeight={rowHeight}
+                  top={measuredRows ? undefined : vRow.start}
+                  size={measuredRows ? undefined : vRow.size}
+                  measuredRows={measuredRows}
+                  rowsGrowWithContent={doesGrowWithContent}
+                  isActive={isActive}
+                  isSelected={isSelected}
+                  isOdd={isOdd}
+                  disableRowHover={isRowHoverDisabled}
+                  selectionEnabled={isSelectionEnabled}
+                  stickyPinningEnabled={stickyPinningEnabled}
+                  accent={accent}
+                  customRowBackground={customRowBackground}
+                  rowActions={rowActions}
+                  rowActionsAlwaysVisible={isRowActionsAlwaysVisible}
+                  rowActionsWidth={resolvedRowActionsWidth}
+                  hasRowClick={hasRowClick}
+                  onRowClick={handleRowClick}
+                  onRowDoubleClick={handleRowDoubleClick}
+                  onToggleSelection={toggleSelection}
+                  selectRowLabel={t.table_select_row}
+                  translations={t}
+                />
               );
 
-              if (!measuredRows) return rowNode;
+              if (!measuredRows) return rowElement;
               return (
                 <div
                   key={id}
                   data-index={vRow.index}
-                  ref={virtualizer.measureElement}
+                  ref={measureElement}
                   className="absolute inset-x-0"
                   style={{ top: vRow.start }}
                 >
-                  {rowNode}
+                  {rowElement}
                   {detail ? (
                     <div
                       role="row"
@@ -794,159 +786,60 @@ function useDataTableContent<T>({
               );
             })}
           </div>
-        )}
+        ) : null}
       </div>
       <div
         data-slot="data-table-mobile-list"
         className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-muted/20 p-2 md:hidden [@media(pointer:coarse)_and_(max-height:500px)]:block"
       >
-        {showLoading ? (
+        {!shouldRenderMobileCards ? null : showLoading ? (
           <div className="space-y-2" aria-label={t.common_loading}>
-            {Array.from({ length: 5 }, (_, index) => (
-              <div key={index} className="h-32 animate-pulse rounded-xl border border-border/60 bg-card" />
+            {MOBILE_LOADING_SKELETON_KEYS.map((skeletonKey) => (
+              <div
+                key={skeletonKey}
+                className="h-32 animate-pulse rounded-xl border border-border/60 bg-card"
+              />
             ))}
           </div>
         ) : showEmpty ? (
-          <div data-slot="data-table-empty" className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
+          <div
+            data-slot="data-table-empty"
+            className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground"
+          >
             {emptyState ?? t.common_no_results}
           </div>
         ) : (
-          <div className="space-y-2" role="list">
+          <ul className="m-0 list-none space-y-2 p-0">
             {rows.map((row, index) => {
               const id = rowId(row);
-              const isActive = activeRowId === id;
-              const isSelected = selectedSet.has(id);
-              const accent = rowAccent?.(row);
-              const customRowBackground = rowBackground?.(row);
-              const isCardExpanded = expandedMobileCardSet.has(id);
-              const renderedMobileDetails = isCardExpanded
-                ? [...mobileDetailPartition.initial, ...mobileDetailPartition.overflow]
-                : mobileDetailPartition.initial;
+              const detail = renderRowDetail ? renderRowDetail(row) : null;
               return (
-                <article
+                <DataTableMobileCard
                   key={id}
-                  role="listitem"
-                  aria-current={isActive ? "true" : undefined}
-                  data-state={isSelected ? "selected" : undefined}
-                  tabIndex={onRowClick ? 0 : undefined}
-                  onClick={() => onRowClick?.(row)}
-                  onDoubleClick={() => onRowDoubleClick?.(row)}
-                  onKeyDown={(event) => {
-                    if (!onRowClick || (event.key !== "Enter" && event.key !== " ")) return;
-                    event.preventDefault();
-                    onRowClick(row);
-                  }}
-                  className={cn(
-                    "relative overflow-hidden rounded-xl border border-border/70 bg-card p-3 shadow-xs transition-colors",
-                    onRowClick && "cursor-pointer active:bg-muted/45",
-                    isActive && "border-primary/50 bg-primary/[0.025] ring-1 ring-primary/15",
-                    isSelected && "bg-primary/[0.045]",
-                  )}
-                  style={customRowBackground ? { backgroundColor: customRowBackground } : undefined}
-                >
-                  {accent ? <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-0.5", accent)} /> : null}
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    {selectionEnabled ? (
-                      <div className="-m-1.5 shrink-0" onClick={(event) => event.stopPropagation()}>
-                        <SelectCheckbox
-                          checked={isSelected}
-                          onChange={(event) => toggleSelection(id, event)}
-                          ariaLabel={t.table_select_row}
-                        />
-                      </div>
-                    ) : null}
-                    <div className="min-w-0 flex-1">
-                      {mobilePrimaryColumn ? (
-                        <div>
-                          <p className="mb-1 text-[10px] font-medium text-muted-foreground">
-                            {mobilePrimaryColumn.label}
-                          </p>
-                          <div className="min-w-0 text-sm font-semibold text-foreground [&_.truncate]:whitespace-normal">
-                            {mobilePrimaryColumn.render
-                              ? mobilePrimaryColumn.render(row)
-                              : defaultRender(mobilePrimaryColumn.accessor(row), t)}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      {index + 1}
-                    </span>
-                  </div>
-                  {renderedMobileDetails.length > 0 ? (
-                    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border/60 pt-3 sm:grid-cols-3">
-                      {renderedMobileDetails.map((column) => (
-                        <div key={column.id} data-mobile-column-id={column.id} className="min-w-0">
-                          <dt className="truncate text-[10px] text-muted-foreground">{column.label}</dt>
-                          <dd className={cn(
-                            // A badge wraps inside the narrow card column instead of
-                            // being clipped on both sides (QA 2026-10-11 B-21).
-                            "mt-0.5 min-w-0 break-words text-xs text-foreground [&_.flex]:flex-wrap [&_.truncate]:whitespace-normal [&_[data-slot=badge]]:h-auto [&_[data-slot=badge]]:min-h-5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:justify-start [&_[data-slot=badge]]:whitespace-normal [&_[data-slot=badge]]:break-words [&_[data-slot=badge]]:text-left",
-                            columnAlign(column) === "right" && "font-mono tabular-nums",
-                          )}>
-                            {column.render ? column.render(row) : defaultRender(column.accessor(row), t)}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  ) : null}
-                  {mobileDetailPartition.overflow.length > 0 ? (
-                    <div className="mt-2.5">
-                      <button
-                        type="button"
-                        data-slot="data-table-card-expand"
-                        aria-expanded={isCardExpanded}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          toggleMobileCardExpanded(id);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.stopPropagation();
-                          }
-                        }}
-                        className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:min-h-11"
-                      >
-                        {isCardExpanded ? (
-                          <>
-                            <span>{t.common_dismiss}</span>
-                            <ChevronUp className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                          </>
-                        ) : (
-                          <>
-                            <span className="tabular-nums">+{mobileDetailPartition.overflow.length}</span>
-                            <span>{t.table_columns_show_all}</span>
-                            <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  ) : null}
-                  {rowActions ? (
-                    <div
-                      className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-border/60 pt-2.5"
-                      onClick={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => event.stopPropagation()}
-                    >
-                      {rowActions(row)}
-                    </div>
-                  ) : null}
-                  {renderRowDetail ? (() => {
-                    const detail = renderRowDetail(row);
-                    return detail ? (
-                      <div
-                        className="mt-3 border-t border-border/60 pt-2.5"
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => event.stopPropagation()}
-                      >
-                        {detail}
-                      </div>
-                    ) : null;
-                  })() : null}
-                </article>
+                  row={row}
+                  id={id}
+                  index={index}
+                  primaryColumn={mobilePrimaryColumn}
+                  initialDetails={mobileDetailPartition.initial}
+                  overflowDetails={mobileDetailPartition.overflow}
+                  isActive={resolvedActiveRowId === id}
+                  isSelected={selectedSet.has(id)}
+                  isExpanded={expandedMobileCardSet.has(id)}
+                  selectionEnabled={isSelectionEnabled}
+                  accent={rowAccent?.(row) ?? null}
+                  customRowBackground={rowBackground?.(row) ?? null}
+                  rowActions={rowActions}
+                  detail={detail}
+                  hasRowClick={hasRowClick}
+                  onRowClick={handleRowClick}
+                  onRowDoubleClick={handleRowDoubleClick}
+                  onToggleSelection={toggleSelection}
+                  onToggleExpand={toggleMobileCardExpanded}
+                  translations={t}
+                />
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
       {columnMenu && columnMenuColumn && onColumnFreezeChange ? (
@@ -968,132 +861,13 @@ function useDataTableContent<T>({
           onFreezeChange={onColumnFreezeChange}
         />
       ) : null}
-      {footer ? <div className="shrink-0 border-t border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground sm:py-1.5">{footer}</div> : null}
+      {footer ? (
+        <div className="shrink-0 border-t border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground sm:py-1.5">
+          {footer}
+        </div>
+      ) : null}
     </div>
   );
-}
-
-export function DataTable<T>(props: DataTableProps<T>) {
-  return useDataTableContent(props);
-}
-
-function defaultRender(value: unknown, translations: Translations): ReactNode {
-  if (value == null) {
-    return <span className="text-muted-foreground">{translations.common_not_set}</span>;
-  }
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "boolean") {
-    return value ? translations.common_yes : translations.common_no;
-  }
-  return String(value);
-}
-
-type ColumnHeaderContextMenuProps<T> = {
-  column: ColumnDef<T>;
-  disabled: boolean;
-  labels?: ColumnHeaderContextMenuLabels;
-  refEl: RefObject<HTMLDivElement | null>;
-  x: number;
-  y: number;
-  onClose: () => void;
-  onFreezeChange: (columnId: string, frozen: boolean) => void;
-};
-
-function ColumnHeaderContextMenu<T>({
-  column,
-  disabled,
-  labels,
-  refEl,
-  x,
-  y,
-  onClose,
-  onFreezeChange,
-}: ColumnHeaderContextMenuProps<T>) {
-  const { t } = useLang();
-  const isFrozen = column.pinned === "left";
-  const actionLabel = isFrozen
-    ? (labels?.unfreeze ?? t.table_columns_unfreeze)
-    : (labels?.freeze ?? t.table_columns_freeze);
-
-  return (
-    <div
-      ref={refEl}
-      data-column-header-context-menu
-      role="menu"
-      aria-label={`${labels?.column ?? t.table_columns} ${column.label}`}
-      className="animate-menu-in fixed z-[120] w-56 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
-      style={{ left: x, top: y }}
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-2">
-        <span className="min-w-0 truncate text-xs font-medium">{column.label}</span>
-        {isFrozen ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-            <Pin className="size-3" />
-            {labels?.frozen ?? t.table_columns_frozen}
-          </span>
-        ) : null}
-      </div>
-      <div className="p-1">
-        <button
-          type="button"
-          role="menuitemcheckbox"
-          aria-checked={isFrozen}
-          disabled={disabled}
-          onClick={() => {
-            if (disabled) return;
-            onFreezeChange(column.id, !isFrozen);
-            onClose();
-          }}
-          className={cn(
-            "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0",
-            "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-            disabled && "pointer-events-none opacity-45",
-          )}
-        >
-          {isFrozen ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-          <span className="min-w-0 flex-1 truncate">{actionLabel}</span>
-          {isFrozen ? <Check className="size-3.5 text-primary" /> : null}
-        </button>
-        {disabled ? (
-          <div className="px-2 py-1 text-[11px] leading-4 text-muted-foreground">
-            {labels?.freezeLimitReached ?? t.table_columns_freeze_limit}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function rowToneStyle(opts: {
-  isActive: boolean;
-  isOdd: boolean;
-  isSelected: boolean;
-}): DataTableRowStyle {
-  if (opts.isSelected) {
-    return {
-      "--dt-row-bg": "var(--table-row-selected, color-mix(in oklch, var(--primary) 8%, var(--card)))",
-      "--dt-row-hover-bg": "var(--table-row-hover, color-mix(in oklch, var(--primary) 14%, var(--card)))",
-    };
-  }
-
-  if (opts.isActive) {
-    return {
-      "--dt-row-bg": "var(--table-row-active, color-mix(in oklch, var(--muted) 72%, var(--card)))",
-      "--dt-row-hover-bg": "var(--table-row-hover, color-mix(in oklch, var(--primary) 7%, color-mix(in oklch, var(--muted) 84%, var(--card))))",
-    };
-  }
-
-  if (opts.isOdd) {
-    return {
-      "--dt-row-bg": "var(--table-row-alternate, color-mix(in oklch, var(--muted) 55%, var(--card)))",
-      "--dt-row-hover-bg": "var(--table-row-hover, color-mix(in oklch, var(--primary) 5%, color-mix(in oklch, var(--muted) 78%, var(--card))))",
-    };
-  }
-
-  return {
-    "--dt-row-bg": "var(--card)",
-    "--dt-row-hover-bg": "var(--table-row-hover, color-mix(in oklch, var(--primary) 5%, color-mix(in oklch, var(--muted) 68%, var(--card))))",
-  };
 }
 
 function buildGridTemplate<T>(
@@ -1146,9 +920,15 @@ export function partitionMobileDetailColumns<T>(
 ): { initial: ColumnDef<T>[]; overflow: ColumnDef<T>[] } {
   const details = visibleCols.filter((column) => column.id !== primaryColumnId);
   if (mobileDetailColumnIds) {
-    const initial = mobileDetailColumnIds.flatMap((id) =>
-      details.filter((column) => column.id === id),
-    );
+    const detailById = new Map<string, ColumnDef<T>>();
+    for (const column of details) {
+      detailById.set(column.id, column);
+    }
+    const initial: ColumnDef<T>[] = [];
+    for (const id of mobileDetailColumnIds) {
+      const col = detailById.get(id);
+      if (col) initial.push(col);
+    }
     return { initial, overflow: [] };
   }
   if (details.length <= MOBILE_DIRECT_DETAIL_LIMIT) {
@@ -1247,106 +1027,4 @@ function orderColumnsForPinning<T>(cols: readonly ColumnDef<T>[]): ColumnDef<T>[
   }
 
   return [...left, ...center, ...right];
-}
-
-type PinInfo = { className?: string; style?: CSSProperties };
-
-function columnAlign<T>(col: ColumnDef<T>): "left" | "right" {
-  return col.align ?? (col.filterType === "number" ? "right" : "left");
-}
-
-function columnWidth<T>(col: ColumnDef<T>): number | null {
-  if (col.width) return col.width;
-  return col.pinned ? 160 : null;
-}
-
-function pinnedStyle<T>(
-  col: ColumnDef<T>,
-  index: number,
-  cols: readonly ColumnDef<T>[],
-  selectionEnabled: boolean,
-): PinInfo {
-  if (col.pinned === "left") {
-    let offset = selectionEnabled ? SELECTION_COLUMN_WIDTH : 0;
-    for (let i = 0; i < index; i += 1) {
-      if (cols[i].pinned === "left") offset += columnWidth(cols[i]) ?? 120;
-    }
-    return {
-      className: "sticky z-20",
-      style: { left: offset },
-    };
-  }
-  if (col.pinned === "right") {
-    let offset = 0;
-    for (let i = cols.length - 1; i > index; i -= 1) {
-      if (cols[i].pinned === "right") offset += columnWidth(cols[i]) ?? 120;
-    }
-    return {
-      className: "sticky z-20",
-      style: { right: offset },
-    };
-  }
-  return {};
-}
-
-type SelectCheckboxProps = {
-  checked: boolean;
-  indeterminate?: boolean;
-  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
-  ariaLabel: string;
-};
-
-function SelectCheckbox({ checked, indeterminate = false, onChange, ariaLabel }: SelectCheckboxProps) {
-  return (
-    <label
-      onClick={(e) => e.stopPropagation()}
-      className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
-    >
-      <input
-        type="checkbox"
-        aria-label={ariaLabel}
-        checked={checked}
-        ref={(el) => {
-          if (el) el.indeterminate = indeterminate;
-        }}
-        onChange={onChange}
-        onClick={(e) => e.stopPropagation()}
-        className="size-3.5 cursor-pointer rounded border-border text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
-      />
-    </label>
-  );
-}
-
-type DefaultSkeletonProps = { rows: number; height: number };
-
-const SKELETON_BAR_WIDTHS = [
-  ["w-24", "w-40", "w-16", "w-24"],
-  ["w-32", "w-28", "w-20", "w-16"],
-  ["w-20", "w-44", "w-14", "w-28"],
-] as const;
-
-function DefaultSkeleton({ rows, height }: DefaultSkeletonProps) {
-  return (
-    <div className="flex flex-col">
-      {Array.from({ length: rows }).map((_, i) => {
-        const widths = SKELETON_BAR_WIDTHS[i % SKELETON_BAR_WIDTHS.length];
-        return (
-          <div
-            key={`skeleton-row-${i + 1}`}
-            className="border-b border-border/40 px-3"
-            style={{ height }}
-          >
-            <div className="flex h-full items-center gap-3">
-              {widths.map((width, barIndex) => (
-                <div
-                  key={`skeleton-bar-${barIndex + 1}`}
-                  className={cn("shimmer h-3 rounded", width)}
-                />
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
 }

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { useLang } from "@/lib/i18n";
 import { localizeDocumentCode } from "@/lib/required-document-labels";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import type { LinkedDocumentItem } from "@/pages/appointments/model/types";
 import {
@@ -84,20 +85,24 @@ function LinkedDocumentsSheet({
     if (previewBusyIdRef.current) return;
     previewBusyIdRef.current = id;
     setPreviewError("");
-    try {
-      const nextPreview = await createDocumentPreviewObjectUrl(id);
-      closePreview();
-      previewUrlRef.current = nextPreview.url;
-      setPreview({ ...nextPreview, id, title });
-    } catch (nextError) {
-      setPreviewError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_open_preview,
-      );
-    } finally {
-      previewBusyIdRef.current = null;
-    }
+    await runWithErrorHandling(
+      async () => {
+        const nextPreview = await createDocumentPreviewObjectUrl(id);
+        closePreview();
+        previewUrlRef.current = nextPreview.url;
+        setPreview({ ...nextPreview, id, title });
+      },
+      (nextError) => {
+        setPreviewError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_open_preview,
+        );
+      },
+      () => {
+        previewBusyIdRef.current = null;
+      },
+    );
   }
 
   return (

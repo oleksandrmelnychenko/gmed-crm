@@ -1,4 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import { ChevronDown, CornerDownRight, Pencil, Plus } from "lucide-react";
 
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -26,6 +32,64 @@ import type {
   ServicePackage,
   ServicePackagePriceVersion,
 } from "../../model/types";
+
+const EMPTY_EXPANDED_PACKAGES: ReadonlySet<string> = new Set();
+
+type PackageTableExpandContextValue = {
+  expandedIds: ReadonlySet<string>;
+  onToggleExpanded: (packageId: string) => void;
+};
+
+const PackageTableExpandContext = createContext<PackageTableExpandContextValue>(
+  {
+    expandedIds: EMPTY_EXPANDED_PACKAGES,
+    onToggleExpanded: () => undefined,
+  },
+);
+
+function PackagePricesToggleCell({
+  rowId,
+  priceCount,
+  childCount,
+  countTemplate,
+}: {
+  rowId: string;
+  priceCount: number;
+  childCount: number;
+  countTemplate: string;
+}) {
+  const { expandedIds, onToggleExpanded } = useContext(
+    PackageTableExpandContext,
+  );
+  const expanded = expandedIds.has(rowId);
+  return (
+    <button
+      type="button"
+      className="flex min-h-8 w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+      aria-expanded={expanded}
+      disabled={childCount === 0}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggleExpanded(rowId);
+      }}
+    >
+      <Badge
+        variant="outline"
+        className="h-5 shrink-0 rounded-full border-orange-200 bg-orange-50 px-2 py-0 text-[10px] font-semibold text-orange-700 tabular-nums"
+      >
+        {countTemplate.replace("{count}", String(priceCount))}
+      </Badge>
+      {childCount > 0 ? (
+        <ChevronDown
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            expanded && "rotate-180",
+          )}
+        />
+      ) : null}
+    </button>
+  );
+}
 
 export type ServicePackagesTableSectionProps = {
   loading: boolean;
@@ -167,6 +231,14 @@ export function ServicePackagesTableSection({
     [expandedPackages, lang, t],
   );
 
+  const expandContextValue = useMemo<PackageTableExpandContextValue>(
+    () => ({
+      expandedIds: expandedPackages,
+      onToggleExpanded: togglePackageExpanded,
+    }),
+    [expandedPackages, togglePackageExpanded],
+  );
+
   const packageTableColumns = useMemo<ColumnDef<PackageTableRow>[]>(
     () => [
       {
@@ -220,34 +292,12 @@ export function ServicePackagesTableSection({
         width: 130,
         render: (row) =>
           row.kind === "package" ? (
-            <button
-              type="button"
-              className="flex min-h-8 w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-              aria-expanded={expandedPackages.has(row.rowId)}
-              disabled={row.childCount === 0}
-              onClick={(event) => {
-                event.stopPropagation();
-                togglePackageExpanded(row.rowId);
-              }}
-            >
-              <Badge
-                variant="outline"
-                className="h-5 shrink-0 rounded-full border-orange-200 bg-orange-50 px-2 py-0 text-[10px] font-semibold text-orange-700 tabular-nums"
-              >
-                {t.finance_catalog_price_versions_count.replace(
-                  "{count}",
-                  String(row.pkg?.price_versions?.length ?? 0),
-                )}
-              </Badge>
-              {row.childCount > 0 ? (
-                <ChevronDown
-                  className={cn(
-                    "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                    expandedPackages.has(row.rowId) && "rotate-180",
-                  )}
-                />
-              ) : null}
-            </button>
+            <PackagePricesToggleCell
+              rowId={row.rowId}
+              priceCount={row.pkg?.price_versions?.length ?? 0}
+              childCount={row.childCount}
+              countTemplate={t.finance_catalog_price_versions_count}
+            />
           ) : null,
       },
       {
@@ -326,39 +376,34 @@ export function ServicePackagesTableSection({
         ],
         sortable: true,
         width: 110,
-        render: (row) =>
-          row.kind === "item" ? null : row.kind === "price" &&
-            row.priceVersion ? (
-            <Badge
-              variant="outline"
-              className={cn(
-                "w-fit rounded-full",
-                pricePeriodState(
-                  row.priceVersion.valid_from,
-                  row.priceVersion.valid_to,
-                ) === "current"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                  : pricePeriodState(
-                        row.priceVersion.valid_from,
-                        row.priceVersion.valid_to,
-                      ) === "future"
-                    ? "border-sky-200 bg-sky-50 text-sky-700"
-                    : "border-violet-200 bg-violet-50 text-violet-700",
-              )}
-            >
-              {pricePeriodState(
-                row.priceVersion.valid_from,
-                row.priceVersion.valid_to,
-              ) === "current"
-                ? t.finance_catalog_price_current
-                : pricePeriodState(
-                      row.priceVersion.valid_from,
-                      row.priceVersion.valid_to,
-                    ) === "future"
-                  ? t.finance_catalog_price_future
-                  : t.finance_catalog_price_past}
-            </Badge>
-          ) : (
+        render: (row) => {
+          if (row.kind === "item") return null;
+          if (row.kind === "price" && row.priceVersion) {
+            const periodState = pricePeriodState(
+              row.priceVersion.valid_from,
+              row.priceVersion.valid_to,
+            );
+            return (
+              <Badge
+                variant="outline"
+                className={cn(
+                  "w-fit rounded-full",
+                  periodState === "current"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : periodState === "future"
+                      ? "border-sky-200 bg-sky-50 text-sky-700"
+                      : "border-violet-200 bg-violet-50 text-violet-700",
+                )}
+              >
+                {periodState === "current"
+                  ? t.finance_catalog_price_current
+                  : periodState === "future"
+                    ? t.finance_catalog_price_future
+                    : t.finance_catalog_price_past}
+              </Badge>
+            );
+          }
+          return (
             <Badge
               variant="outline"
               className={cn(
@@ -372,14 +417,16 @@ export function ServicePackagesTableSection({
                 ? t.common_active
                 : t.finance_catalog_status_archived}
             </Badge>
-          ),
+          );
+        },
       },
     ],
-    [expandedPackages, t, togglePackageExpanded],
+    [t],
   );
 
   return (
-    <DataTableSurface
+    <PackageTableExpandContext value={expandContextValue}>
+      <DataTableSurface
       loading={loading}
       rows={packageTableRows}
       columns={packageTableColumns}
@@ -449,6 +496,7 @@ export function ServicePackagesTableSection({
               ) : null
           : undefined
       }
-    />
+      />
+    </PackageTableExpandContext>
   );
 }

@@ -48,20 +48,21 @@ function Field({ label, className, children }: { label: string; className?: stri
   );
 }
 
-export function PaymentEditForm({
-  lang,
-  payment,
-  maxAmount,
-  currency = "EUR",
-  counterparty = false,
-  methodLabels,
-  busy,
-  cancelLabel,
-  onCancel,
-  onDirtyChange,
-  splitCategories,
-  onSubmit,
-}: PaymentEditFormProps) {
+export function PaymentEditForm(props: PaymentEditFormProps) {
+  const {
+    lang,
+    payment,
+    maxAmount,
+    methodLabels,
+    busy,
+    cancelLabel,
+    onCancel,
+    onDirtyChange,
+    splitCategories,
+    onSubmit,
+  } = props;
+  const currency = props.currency ?? "EUR";
+  const counterparty = props.counterparty ?? false;
   const de = lang === "de";
   const { t } = useLang();
   const [initialForm] = useState<PaymentCorrectionForm>(() => ({

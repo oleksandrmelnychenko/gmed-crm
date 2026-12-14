@@ -100,47 +100,54 @@ function operationLabel(
   return text.reversal;
 }
 
-export function ProviderStatementDialog({
+type StatementInnerProps = {
+  provider: CompanyProviderPosition;
+  providerId: string;
+  filters: Pick<CompanyFinancialFilters, "from" | "to" | "currency">;
+  locale: string;
+  onClose: () => void;
+  onOpenInvoice: (externalInvoiceId: string) => void;
+};
+
+function ProviderStatementDialogContent({
   provider,
+  providerId,
   filters,
   locale,
   onClose,
   onOpenInvoice,
-}: Props) {
+}: StatementInnerProps) {
   const { lang } = useLang();
   const text = copy[lang];
   const [statement, setStatement] = useState<CompanyProviderStatement | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loadedQuery, setLoadedQuery] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const providerId = provider?.provider_id;
   const { from, to, currency: filterCurrency } = filters;
-  const loadedQueryRef = useRef("");
-  useFinanceAutoRefresh(() => setReloadToken((current) => current + 1), loading, Boolean(providerId));
+  const currentQuery = JSON.stringify([providerId, from, to, filterCurrency]);
+  const langRef = useRef(lang);
+  const loadFailedRef = useRef(text.loadFailed);
+  useEffect(() => {
+    langRef.current = lang;
+    loadFailedRef.current = text.loadFailed;
+  }, [lang, text.loadFailed]);
+
+  useFinanceAutoRefresh(() => setReloadToken((current) => current + 1), loading, true);
 
   useEffect(() => {
-    if (!providerId) {
-      setStatement(null);
-      setError(null);
-      setLoading(false);
-      loadedQueryRef.current = "";
-      return;
-    }
     let active = true;
     const query = JSON.stringify([providerId, from, to, filterCurrency]);
-    if (query !== loadedQueryRef.current) setStatement(null);
-    setLoading(true);
     void fetchCompanyProviderStatement(providerId, { from, to, currency: filterCurrency }, true)
       .then((result) => {
-        if (active) {
-          loadedQueryRef.current = query;
-          setStatement(result);
-          setError(null);
-        }
+        if (!active) return;
+        setLoadedQuery(query);
+        setStatement(result);
+        setError(null);
       })
       .catch((requestError: unknown) => {
         if (!active) return;
-        setError(localizeCompanyFinanceError(requestError, lang, text.loadFailed, filterCurrency || "EUR"));
+        setError(localizeCompanyFinanceError(requestError, langRef.current, loadFailedRef.current, filterCurrency || "EUR"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -148,38 +155,39 @@ export function ProviderStatementDialog({
     return () => {
       active = false;
     };
-  }, [from, to, filterCurrency, lang, providerId, reloadToken, text.loadFailed]);
+  }, [from, to, filterCurrency, providerId, reloadToken]);
 
-  const currency = statement?.currency ?? filters.currency ?? "EUR";
-  const closingBalance = Number(statement?.summary.closing_balance ?? 0);
+  const activeStatement = loadedQuery === currentQuery ? statement : null;
+  const currency = activeStatement?.currency ?? filters.currency ?? "EUR";
+  const closingBalance = Number(activeStatement?.summary.closing_balance ?? 0);
 
   return (
-    <Dialog open={Boolean(provider?.provider_id)} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(1rem,var(--safe-area-bottom))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-6xl">
         <DialogHeader>
           <DialogTitle><SectionHeading icon={FileSpreadsheet}>{text.title}</SectionHeading></DialogTitle>
           <DialogDescription>
-            {provider?.provider_name}
-            {statement ? ` · ${formatDate(statement.period.from)} — ${formatDate(statement.period.to)}` : ""}
+            {provider.provider_name}
+            {activeStatement ? ` · ${formatDate(activeStatement.period.from)} — ${formatDate(activeStatement.period.to)}` : ""}
           </DialogDescription>
         </DialogHeader>
 
         {error ? <ShellBanner tone="error">{error}</ShellBanner> : null}
-        {loading && !statement ? (
+        {(loading || loadedQuery !== currentQuery) && !activeStatement ? (
           <div className="flex justify-center py-8"><LoaderCircle className="size-5 animate-spin text-muted-foreground" /></div>
-        ) : statement ? (
+        ) : activeStatement ? (
           <div className="space-y-3">
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 py-1 lg:grid-cols-3 xl:grid-cols-6">
               {([
-                [text.opening, statement.summary.opening_balance, "default"],
-                [text.charged, statement.summary.charged_gross, "negative"],
-                [text.paid, statement.summary.paid_gross, "positive"],
-                [text.reversed, statement.summary.reversed_gross, "negative"],
-                [text.expected, statement.summary.expected_gross, "warning"],
-                ...(Number(statement.summary.in_review_gross ?? 0) > 0
-                  ? [[text.inReview, statement.summary.in_review_gross ?? "0", "warning"] as const]
+                [text.opening, activeStatement.summary.opening_balance, "default"],
+                [text.charged, activeStatement.summary.charged_gross, "negative"],
+                [text.paid, activeStatement.summary.paid_gross, "positive"],
+                [text.reversed, activeStatement.summary.reversed_gross, "negative"],
+                [text.expected, activeStatement.summary.expected_gross, "warning"],
+                ...(Number(activeStatement.summary.in_review_gross ?? 0) > 0
+                  ? [[text.inReview, activeStatement.summary.in_review_gross ?? "0", "warning"] as const]
                   : []),
-                [text.closing, statement.summary.closing_balance, closingBalance > 0 ? "negative" : "positive"],
+                [text.closing, activeStatement.summary.closing_balance, closingBalance > 0 ? "negative" : "positive"],
               ] as const).map(([label, value, tone]) => (
                 <div key={label} className="min-w-0">
                   <dt className="break-words text-xs leading-4 text-muted-foreground">{label}</dt>
@@ -194,8 +202,8 @@ export function ProviderStatementDialog({
             </dl>
 
             <div className="divide-y divide-border/60 sm:hidden">
-              {statement.movements.map((movement) => (
-                <article key={`${movement.movement_type}:${movement.id}`} className="bg-card py-3">
+              {activeStatement.movements.map((movement) => (
+                <article key={`${movement.movement_type}:${movement.id}`} className="bg-card py-3 [content-visibility:auto] [contain-intrinsic-size:auto_180px]">
                   <div className="min-w-0">
                     <div className="min-w-0">
                       <Badge variant={movement.movement_type === "payment" ? "secondary" : "outline"}>
@@ -239,7 +247,7 @@ export function ProviderStatementDialog({
                   {movement.financial_account_name ? <p className="mt-2 truncate text-[10px] text-muted-foreground">{movement.financial_account_name}</p> : null}
                 </article>
               ))}
-              {statement.movements.length === 0 ? (
+              {activeStatement.movements.length === 0 ? (
                 <p className="px-3 py-5 text-center text-sm text-muted-foreground">{text.noMovements}</p>
               ) : null}
             </div>
@@ -258,7 +266,7 @@ export function ProviderStatementDialog({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
-                  {statement.movements.map((movement) => (
+                  {activeStatement.movements.map((movement) => (
                     <tr key={`${movement.movement_type}:${movement.id}`} className="align-top hover:bg-muted/20">
                       <td className="whitespace-nowrap px-3 py-2.5">{formatDate(movement.movement_date)}</td>
                       <td className="px-3 py-2.5">
@@ -286,7 +294,7 @@ export function ProviderStatementDialog({
                       <td className="px-3 py-2.5 money text-right font-semibold">{formatMoney(movement.running_balance, currency, locale)}</td>
                     </tr>
                   ))}
-                  {statement.movements.length === 0 ? (
+                  {activeStatement.movements.length === 0 ? (
                     <tr><td className="px-3 py-10 text-center text-sm text-muted-foreground" colSpan={7}>{text.noMovements}</td></tr>
                   ) : null}
                 </tbody>
@@ -296,5 +304,21 @@ export function ProviderStatementDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function ProviderStatementDialog(props: Props) {
+  const providerId = props.provider?.provider_id;
+  if (!props.provider || !providerId) return null;
+  return (
+    <ProviderStatementDialogContent
+      key={`${providerId}:${props.filters.from}:${props.filters.to}:${props.filters.currency}`}
+      provider={props.provider}
+      providerId={providerId}
+      filters={props.filters}
+      locale={props.locale}
+      onClose={props.onClose}
+      onOpenInvoice={props.onOpenInvoice}
+    />
   );
 }

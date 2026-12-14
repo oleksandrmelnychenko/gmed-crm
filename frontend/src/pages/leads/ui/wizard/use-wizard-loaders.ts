@@ -35,6 +35,7 @@ import {
   updateLeadStatus,
   type LeadAttachmentImportRefusal,
 } from "../../data/leads-api";
+import { runWithErrorHandling } from "../../model/async-runner";
 import { patientDeclarationLeadId } from "../../model/lead-payer";
 import {
   LEAD_PURGED_EVENT,
@@ -218,24 +219,23 @@ export function useWizardLoaders({
   setAutosaveStatus,
   setPurgedByRetention,
 }: UseWizardLoadersParams) {
-  const [convertedPatient, setConvertedPatient] = useState<{
+  const convertedPatientId = open ? (lead?.converted_patient_id ?? null) : null;
+  const [convertedPatientState, setConvertedPatientState] = useState<{
     id: string;
     name: string;
     number: string;
   } | null>(null);
 
   useEffect(() => {
-    const patientId = lead?.converted_patient_id ?? null;
-    if (!open || !patientId) {
-      setConvertedPatient(null);
-      return;
-    }
+    if (!convertedPatientId) return;
     let cancelled = false;
-    void apiFetch<PatientDetail>(`/patients/${encodeURIComponent(patientId)}`)
+    void apiFetch<PatientDetail>(
+      `/patients/${encodeURIComponent(convertedPatientId)}`,
+    )
       .then((patient) => {
         if (cancelled) return;
-        setConvertedPatient({
-          id: patientId,
+        setConvertedPatientState({
+          id: convertedPatientId,
           name: [patient.first_name, patient.last_name]
             .filter(Boolean)
             .join(" "),
@@ -244,13 +244,22 @@ export function useWizardLoaders({
       })
       .catch(() => {
         if (!cancelled) {
-          setConvertedPatient({ id: patientId, name: "", number: "" });
+          setConvertedPatientState({
+            id: convertedPatientId,
+            name: "",
+            number: "",
+          });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [lead?.converted_patient_id, open]);
+  }, [convertedPatientId]);
+
+  const convertedPatient =
+    convertedPatientId && convertedPatientState?.id === convertedPatientId
+      ? convertedPatientState
+      : null;
 
   const knownRepeatPayerLeadId = useMemo(
     () => (isRepeatIntake ? patientDeclarationLeadId(existingPatient) : null),
@@ -313,7 +322,8 @@ export function useWizardLoaders({
       setError("");
       setValidationContext(null);
       replaceDocumentPreview(null);
-      try {
+      return runWithErrorHandling(
+        async () => {
         const leadPromise = fetchLeadDetail(leadId);
         const initialDocumentsPromise = fetchDocuments(
           "/documents?lead_id=" +
@@ -332,17 +342,20 @@ export function useWizardLoaders({
                 !attachment.imported_at && !attachment.import_refused_at,
             )
           ) {
-            try {
-              const imported = await importLeadAttachments(leadId);
-              refused = imported?.refused ?? [];
-              nextDocuments = await fetchDocuments(
-                "/documents?lead_id=" +
-                  encodeURIComponent(leadId) +
-                  "&include_archived_versions=true",
-              ).catch(() => nextDocuments);
-            } catch (nextError) {
-              attachmentImportError = nextError;
-            }
+            await runWithErrorHandling(
+              async () => {
+                const imported = await importLeadAttachments(leadId);
+                refused = imported?.refused ?? [];
+                nextDocuments = await fetchDocuments(
+                  "/documents?lead_id=" +
+                    encodeURIComponent(leadId) +
+                    "&include_archived_versions=true",
+                ).catch(() => nextDocuments);
+              },
+              (nextError) => {
+                attachmentImportError = nextError;
+              },
+            );
           }
           if (isConvertedLead(nextLead)) {
             nextDocuments = await addConvertedLeadOrderDocuments(
@@ -609,11 +622,15 @@ export function useWizardLoaders({
           setAutosaveStatus("saved");
         }
         return nextLead;
-      } catch (nextError) {
-        if (isCurrentReload()) showWizardError(nextError);
-      } finally {
-        if (isCurrentReload()) setLoading(false);
-      }
+        },
+        (nextError) => {
+          if (isCurrentReload()) showWizardError(nextError);
+          return undefined;
+        },
+        () => {
+          if (isCurrentReload()) setLoading(false);
+        },
+      );
     },
     [
       caseIdRef,
@@ -688,24 +705,32 @@ export function useWizardLoaders({
     const loadVersion = ++stateLoadVersionRef.current;
     const leadTicket = leadLoadGuardRef.current.begin();
     const commercialVersions = { ...commercialFlagRequestVersionRef.current };
-    const [nextLead, leadDocuments, nextOrders] = await Promise.all([
-      fetchLeadDetail(leadId),
-      fetchDocuments(
-        "/documents?lead_id=" +
-          encodeURIComponent(leadId) +
-          "&include_archived_versions=true",
-      ),
-      fetchOrders("/orders?lead_id=" + encodeURIComponent(leadId)).catch(
-        () => null,
-      ),
-      refreshPatientReview(),
-    ]);
-    const nextDocuments = isConvertedLead(nextLead)
-      ? await addConvertedLeadOrderDocuments(leadId, leadDocuments, nextOrders)
-      : leadDocuments;
-    const nextContracts = await fetchWizardContracts(nextLead).catch(
-      () => null,
+    const leadPromise = fetchLeadDetail(leadId);
+    const documentsPromise = fetchDocuments(
+      "/documents?lead_id=" +
+        encodeURIComponent(leadId) +
+        "&include_archived_versions=true",
     );
+    const ordersPromise = fetchOrders(
+      "/orders?lead_id=" + encodeURIComponent(leadId),
+    ).catch(() => null);
+    const resolvedDocumentsPromise = Promise.all([
+      leadPromise,
+      documentsPromise,
+      ordersPromise,
+    ]).then(([nextLead, leadDocuments, nextOrders]) =>
+      isConvertedLead(nextLead)
+        ? addConvertedLeadOrderDocuments(leadId, leadDocuments, nextOrders)
+        : leadDocuments,
+    );
+    const [nextLead, nextDocuments, nextOrders, nextContracts] =
+      await Promise.all([
+        leadPromise,
+        resolvedDocumentsPromise,
+        ordersPromise,
+        leadPromise.then(fetchWizardContracts).catch(() => null),
+        refreshPatientReview(),
+      ]);
     if (hydratedRef.current !== leadId) return;
     if (stateLoadVersionRef.current !== loadVersion) return;
     if (leadLoadGuardRef.current.claim(leadTicket)) setLead(nextLead);
@@ -749,23 +774,33 @@ export function useWizardLoaders({
     const leadTicket = leadLoadGuardRef.current.begin();
     const signatureVersions = { ...commercialFlagRequestVersionRef.current };
     const leadPromise = fetchLeadDetail(targetLeadId);
-    const [nextLead, leadDocuments, nextContracts, nextOrders, nextQuotes] =
+    const documentsPromise = fetchDocuments(
+      `/documents?lead_id=${encodeURIComponent(targetLeadId)}&include_archived_versions=true`,
+    );
+    const ordersPromise = fetchOrders(
+      `/orders?lead_id=${encodeURIComponent(targetLeadId)}`,
+    );
+    const resolvedDocumentsPromise = Promise.all([
+      leadPromise,
+      documentsPromise,
+      ordersPromise,
+    ]).then(([nextLead, leadDocuments, nextOrders]) =>
+      isConvertedLead(nextLead)
+        ? addConvertedLeadOrderDocuments(
+            targetLeadId,
+            leadDocuments,
+            nextOrders,
+          )
+        : leadDocuments,
+    );
+    const [nextLead, nextDocuments, nextContracts, nextOrders, nextQuotes] =
       await Promise.all([
         leadPromise,
-        fetchDocuments(
-          `/documents?lead_id=${encodeURIComponent(targetLeadId)}&include_archived_versions=true`,
-        ),
+        resolvedDocumentsPromise,
         leadPromise.then(fetchWizardContracts),
-        fetchOrders(`/orders?lead_id=${encodeURIComponent(targetLeadId)}`),
+        ordersPromise,
         fetchQuotes(`/quotes?lead_id=${encodeURIComponent(targetLeadId)}`),
       ]);
-    const nextDocuments = isConvertedLead(nextLead)
-      ? await addConvertedLeadOrderDocuments(
-          targetLeadId,
-          leadDocuments,
-          nextOrders,
-        )
-      : leadDocuments;
     if (hydratedRef.current !== targetLeadId) return [];
     if (stateLoadVersionRef.current !== loadVersion) return nextDocuments;
     if (leadLoadGuardRef.current.claim(leadTicket)) setLead(nextLead);

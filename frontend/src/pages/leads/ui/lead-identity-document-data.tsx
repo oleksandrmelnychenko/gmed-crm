@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Files, LoaderCircle, UserRound, IdCardLanyard, Folders } from "lucide-react";
 
 import { checkboxClass, inputClass, selectClass, tokens } from "@/components/ui-shell";
@@ -57,6 +57,71 @@ const WARNING_TEXT = "text-amber-700 dark:text-amber-300";
 const POPUP_SELECTOR = '[data-overlay-interaction-root], .MuiPopper-root, .MuiPickersPopper-root, .MuiDialog-root, [role="listbox"]';
 
 type SaveState = "idle" | "saving" | "saved" | "error";
+
+type IdentityFormState = {
+  draft: IdentityDocumentDraft;
+  baseline: IdentityDocumentDraft;
+  baselineAt: string | null;
+  marks: LeadStaffIdDataMarks | null;
+  saveState: SaveState;
+  error: string;
+  serverErrors: IdentityDocumentErrors;
+  resetToken: number;
+  syncedSavedKey: string;
+  syncedSourceAt: string | null;
+};
+
+function createInitialIdentityFormState(
+  saved: IdentityDocumentDraft,
+  savedKey: string,
+  sourceAt: string | null,
+): IdentityFormState {
+  return {
+    draft: saved,
+    baseline: saved,
+    baselineAt: sourceAt,
+    marks: null,
+    saveState: "idle",
+    error: "",
+    serverErrors: {},
+    resetToken: 0,
+    syncedSavedKey: savedKey,
+    syncedSourceAt: sourceAt,
+  };
+}
+
+function syncIdentityFormState(
+  current: IdentityFormState,
+  saved: IdentityDocumentDraft,
+  savedKey: string,
+  sourceAt: string | null,
+): IdentityFormState {
+  if (identityDocumentSourceIsStale(sourceAt, current.baselineAt)) {
+    return {
+      ...current,
+      syncedSavedKey: savedKey,
+      syncedSourceAt: sourceAt,
+    };
+  }
+  const reset = identityDocumentSourceIsReset(sourceAt, current.baselineAt);
+  const nextBaselineAt = reset ? null : (sourceAt ?? current.baselineAt);
+  const nextDraft =
+    !reset && identityDocumentDraftChanged(current.draft, current.baseline)
+      ? current.draft
+      : saved;
+  return {
+    draft: nextDraft,
+    baseline: saved,
+    baselineAt: nextBaselineAt,
+    marks: null,
+    saveState: reset ? "idle" : current.saveState,
+    error: reset ? "" : current.error,
+    serverErrors: reset ? {} : current.serverErrors,
+    resetToken: reset ? current.resetToken + 1 : current.resetToken,
+    syncedSavedKey: savedKey,
+    syncedSourceAt: sourceAt,
+  };
+}
 
 export const IDENTITY_AUTOSAVE_DELAY_MS = 800;
 
@@ -125,23 +190,23 @@ function FormField({
 
 export function LeadIdentityDocumentDataForm({
   source,
-  fallbackValidUntil = "",
+  fallbackValidUntil: fallbackValidUntilProp,
   save,
   tx,
   lang,
-  disabled = false,
+  disabled: disabledProp,
   testId,
-  today = appDateKey(),
-  birthDate = null,
-  scanCount = null,
-  confirmationPending = false,
+  today: todayProp,
+  birthDate: birthDateProp,
+  scanCount: scanCountProp,
+  confirmationPending: confirmationPendingProp,
   scans,
   holder,
   onApplyHolder,
-  clientMayType = false,
-  typedByStaffInClientForm = false,
+  clientMayType: clientMayTypeProp,
+  typedByStaffInClientForm: typedByStaffInClientFormProp,
   noScanText,
-  unreadableToggle = true,
+  unreadableToggle: unreadableToggleProp,
 }: {
   noScanText?: string;
   unreadableToggle?: boolean;
@@ -162,22 +227,36 @@ export function LeadIdentityDocumentDataForm({
   clientMayType?: boolean;
   typedByStaffInClientForm?: boolean;
 }) {
+  const fallbackValidUntil = fallbackValidUntilProp ?? "";
+  const disabled = disabledProp ?? false;
+  const today = todayProp ?? appDateKey();
+  const birthDate = birthDateProp ?? null;
+  const scanCount = scanCountProp ?? null;
+  const confirmationPending = confirmationPendingProp ?? false;
+  const clientMayType = clientMayTypeProp ?? false;
+  const typedByStaffInClientForm = typedByStaffInClientFormProp ?? false;
+  const unreadableToggle = unreadableToggleProp ?? true;
   const fieldId = useId();
-  const savedKey = JSON.stringify(identityDocumentDraft(source, fallbackValidUntil));
-  const saved = useMemo(() => JSON.parse(savedKey) as IdentityDocumentDraft, [savedKey]);
+  const savedDraft = identityDocumentDraft(source, fallbackValidUntil);
+  const savedKey = JSON.stringify(savedDraft);
   const sourceAt = source?.id_data_entered_at ?? null;
-  const [draft, setDraftState] = useState<IdentityDocumentDraft>(saved);
-  const [baseline, setBaseline] = useState<IdentityDocumentDraft>(saved);
-  const [marks, setMarks] = useState<LeadStaffIdDataMarks | null>(null);
-  const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [error, setError] = useState("");
-  const [serverErrors, setServerErrorsState] = useState<IdentityDocumentErrors>({});
+  const [formState, setFormState] = useState<IdentityFormState>(() =>
+    createInitialIdentityFormState(savedDraft, savedKey, sourceAt),
+  );
+  if (
+    formState.syncedSavedKey !== savedKey ||
+    formState.syncedSourceAt !== sourceAt
+  ) {
+    setFormState(syncIdentityFormState(formState, savedDraft, savedKey, sourceAt));
+  }
+  const { draft, baseline, marks, saveState, error, serverErrors } = formState;
   const [touched, setTouched] = useState<ReadonlySet<IdentityDocumentField>>(() => new Set());
   const [showAll, setShowAll] = useState(false);
-  const draftRef = useRef(draft);
-  const baselineRef = useRef(saved);
-  const baselineAtRef = useRef<string | null>(sourceAt);
-  const serverErrorsRef = useRef<IdentityDocumentErrors>({});
+  const draftRef = useRef(formState.draft);
+  const baselineRef = useRef(formState.baseline);
+  const baselineAtRef = useRef<string | null>(formState.baselineAt);
+  const serverErrorsRef = useRef<IdentityDocumentErrors>(formState.serverErrors);
+  const lastResetTokenRef = useRef(formState.resetToken);
   const rulesRef = useRef({ today, birthDate });
   const saveRef = useRef(save);
   const txRef = useRef(tx);
@@ -186,38 +265,6 @@ export function LeadIdentityDocumentDataForm({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const flushRef = useRef<(options?: IdentityDocumentSaveOptions) => void>(() => undefined);
-
-  const setDraft = (next: IdentityDocumentDraft) => {
-    draftRef.current = next;
-    setDraftState(next);
-  };
-  const setServerErrors = (next: IdentityDocumentErrors) => {
-    serverErrorsRef.current = next;
-    setServerErrorsState(next);
-  };
-
-  useEffect(() => {
-    if (identityDocumentSourceIsStale(sourceAt, baselineAtRef.current)) return;
-    const reset = identityDocumentSourceIsReset(sourceAt, baselineAtRef.current);
-    const previous = baselineRef.current;
-    baselineRef.current = saved;
-    baselineAtRef.current = reset ? null : sourceAt ?? baselineAtRef.current;
-    setBaseline(saved);
-    setMarks(null);
-    if (reset) {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-      timerRef.current = null;
-      pendingRef.current = false;
-      serverErrorsRef.current = {};
-      setServerErrorsState({});
-      setSaveState("idle");
-      setError("");
-    }
-    const current = draftRef.current;
-    const next = !reset && identityDocumentDraftChanged(current, previous) ? current : saved;
-    draftRef.current = next;
-    setDraftState(next);
-  }, [saved, sourceAt]);
 
   const clearTimer = () => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
@@ -245,21 +292,30 @@ export function LeadIdentityDocumentDataForm({
     const sent = draftOfInput(input);
     inFlightRef.current = true;
     if (mountedRef.current) {
-      setSaveState("saving");
-      setError("");
+      setFormState((state) => ({ ...state, saveState: "saving", error: "" }));
     }
     const keepalive = options.keepalive ? { keepalive: true } : undefined;
     void saveRef.current(input, keepalive)
       .then((response) => {
         const answer = isSource(response) ? identityDocumentDraft(response) : sent;
+        const nextBaselineAt =
+          isSource(response) && response.id_data_entered_at
+            ? response.id_data_entered_at
+            : baselineAtRef.current;
         baselineRef.current = answer;
-        if (isSource(response) && response.id_data_entered_at) baselineAtRef.current = response.id_data_entered_at;
+        baselineAtRef.current = nextBaselineAt;
         if (!identityDocumentDraftChanged(draftRef.current, sent)) draftRef.current = answer;
         if (!mountedRef.current) return;
-        setBaseline(answer);
-        if (isSource(response)) setMarks(response);
-        setDraftState(draftRef.current);
-        setSaveState("saved");
+        const nextDraft = draftRef.current;
+        const nextMarks = isSource(response) ? response : undefined;
+        setFormState((state) => ({
+          ...state,
+          baseline: answer,
+          baselineAt: nextBaselineAt,
+          marks: nextMarks !== undefined ? nextMarks : state.marks,
+          draft: nextDraft,
+          saveState: "saved",
+        }));
       })
       .catch((saveError: unknown) => {
         const field = identityDocumentServerError(saveError);
@@ -267,13 +323,18 @@ export function LeadIdentityDocumentDataForm({
           serverErrorsRef.current = { ...serverErrorsRef.current, [field.field]: field.code } as IdentityDocumentErrors;
         }
         if (!mountedRef.current) return;
-        if (field?.field) {
-          setServerErrorsState(serverErrorsRef.current);
-          setError("");
-        } else {
-          setError(saveError instanceof Error && saveError.message ? saveError.message : txRef.current("Не удалось сохранить", "Speichern fehlgeschlagen"));
-        }
-        setSaveState("error");
+        const nextServerErrors = serverErrorsRef.current;
+        const nextError = field?.field
+          ? ""
+          : saveError instanceof Error && saveError.message
+            ? saveError.message
+            : txRef.current("Не удалось сохранить", "Speichern fehlgeschlagen");
+        setFormState((state) => ({
+          ...state,
+          serverErrors: field?.field ? nextServerErrors : state.serverErrors,
+          error: nextError,
+          saveState: "error",
+        }));
       })
       .finally(() => {
         inFlightRef.current = false;
@@ -284,11 +345,32 @@ export function LeadIdentityDocumentDataForm({
       });
   }, []);
   useLayoutEffect(() => {
+    if (lastResetTokenRef.current !== formState.resetToken) {
+      lastResetTokenRef.current = formState.resetToken;
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = null;
+      pendingRef.current = false;
+    }
+    draftRef.current = formState.draft;
+    baselineRef.current = formState.baseline;
+    baselineAtRef.current = formState.baselineAt;
+    serverErrorsRef.current = formState.serverErrors;
     rulesRef.current = { today, birthDate };
     saveRef.current = save;
     txRef.current = tx;
     flushRef.current = flush;
-  }, [today, birthDate, save, tx, flush]);
+  }, [
+    formState.resetToken,
+    formState.draft,
+    formState.baseline,
+    formState.baselineAt,
+    formState.serverErrors,
+    today,
+    birthDate,
+    save,
+    tx,
+    flush,
+  ]);
 
   const schedule = () => {
     clearTimer();
@@ -329,14 +411,22 @@ export function LeadIdentityDocumentDataForm({
   const touch = (field: IdentityDocumentField) => () =>
     setTouched((current) => (current.has(field) ? current : new Set(current).add(field)));
   const patch = (next: Partial<IdentityDocumentDraft>) => {
-    setSaveState((state) => (state === "saved" ? "idle" : state));
     const keys = Object.keys(next) as IdentityDocumentField[];
+    let nextServerErrors = serverErrorsRef.current;
     if (keys.some((key) => key in serverErrorsRef.current)) {
       const rest = { ...serverErrorsRef.current };
       for (const key of keys) delete rest[key];
-      setServerErrors(rest);
+      serverErrorsRef.current = rest;
+      nextServerErrors = rest;
     }
-    setDraft({ ...draftRef.current, ...next });
+    const nextDraft = { ...draftRef.current, ...next };
+    draftRef.current = nextDraft;
+    setFormState((state) => ({
+      ...state,
+      draft: nextDraft,
+      serverErrors: nextServerErrors,
+      saveState: state.saveState === "saved" ? "idle" : state.saveState,
+    }));
     schedule();
   };
 
@@ -702,21 +792,21 @@ function RepresentativeForm({
 export function LeadIdentityDocumentData({
   leadId,
   intake,
-  fallbackValidUntil = "",
+  fallbackValidUntil: fallbackValidUntilProp,
   tx,
   lang,
-  disabled = false,
+  disabled: disabledProp,
   patientScans,
-  patientScanIds = null,
+  patientScanIds: patientScanIdsProp,
   patientScanFiles,
-  patientBirthDate = null,
-  patientScanConfirmed = null,
+  patientBirthDate: patientBirthDateProp,
+  patientScanConfirmed: patientScanConfirmedProp,
   patientHolder,
   onApplyPatientHolder,
-  minor = false,
+  minor: minorProp,
   representativeFiles,
   onApplyRepresentativeHolder,
-  today = appDateKey(),
+  today: todayProp,
   onSaved,
   onUploaded,
   patientNoScanText,
@@ -742,6 +832,13 @@ export function LeadIdentityDocumentData({
   onSaved: () => void;
   onUploaded?: () => void;
 }) {
+  const fallbackValidUntil = fallbackValidUntilProp ?? "";
+  const disabled = disabledProp ?? false;
+  const patientScanIds = patientScanIdsProp ?? null;
+  const patientBirthDate = patientBirthDateProp ?? null;
+  const patientScanConfirmed = patientScanConfirmedProp ?? null;
+  const minor = minorProp ?? false;
+  const today = todayProp ?? appDateKey();
   if (intake?.identification_hidden) return patientScans ? <>{patientScans}</> : null;
   const representatives = intake?.representation?.representatives ?? [];
   const listed = new Set(patientScanIds ?? []);

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useMemo, useState, type FormEvent } from "react";
 import { BellRing, LoaderCircle, Plus } from "lucide-react";
 
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -10,6 +10,7 @@ import { useLang } from "@/lib/i18n";
 import { canRemindAboutAppointment } from "@/pages/appointments/model/staff-roles";
 import { canCompleteAppointmentReminder } from "@/pages/appointments/model/selectors";
 import { appointmentSlateInputClassName } from "@/pages/appointments/appearance/surface-appearance";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import { blankReminderForm } from "@/pages/appointments/model/form-factories";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
@@ -34,16 +35,7 @@ import {
   WorkflowSheetSection,
 } from "./shared";
 
-export function AppointmentRemindersSection({
-  detail,
-  reminders,
-  staff,
-  patientAssigneeIds,
-  canManageReminders,
-  currentUserId,
-  onRefresh,
-  onError,
-}: {
+type AppointmentRemindersSectionProps = {
   detail: AppointmentDetail;
   reminders: ReminderEntry[];
   staff: StaffOption[];
@@ -52,7 +44,26 @@ export function AppointmentRemindersSection({
   currentUserId?: string;
   onRefresh: () => void;
   onError: (message: string) => void;
-}) {
+};
+
+export function AppointmentRemindersSection(
+  props: AppointmentRemindersSectionProps,
+) {
+  return (
+    <AppointmentRemindersSectionContent key={props.detail.id} {...props} />
+  );
+}
+
+function AppointmentRemindersSectionContent({
+  detail,
+  reminders,
+  staff,
+  patientAssigneeIds,
+  canManageReminders,
+  currentUserId,
+  onRefresh,
+  onError,
+}: AppointmentRemindersSectionProps) {
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { appointmentText, roleLabel } = useAppointmentLabels();
   const { t } = useLang();
@@ -69,63 +80,60 @@ export function AppointmentRemindersSection({
   const [completingId, setCompletingId] = useState("");
   const reminderFormDirty = hasReminderFormChanges(form);
 
-  const resetReminderState = () => {
-    setForm(blankReminderForm());
-    setSheetOpen(false);
-    setSubmitBusy(false);
-    setCompletingId("");
-  };
-
-  useEffect(() => {
-    resetReminderState();
-  }, [detail.id]);
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitBusy(true);
-    try {
-      await apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-        method: "POST",
-        body: JSON.stringify({
-          user_id: form.userId,
-          remind_at: toRfc3339(form.remindAt),
-          title: form.title.trim(),
-          description: form.description.trim() || null,
-        }),
-      });
-      setForm(blankReminderForm());
-      setSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_add_reminder"),
-        ),
-      );
-    } finally {
-      setSubmitBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
+          method: "POST",
+          body: JSON.stringify({
+            user_id: form.userId,
+            remind_at: toRfc3339(form.remindAt),
+            title: form.title.trim(),
+            description: form.description.trim() || null,
+          }),
+        });
+        setForm(blankReminderForm());
+        setSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_add_reminder"),
+          ),
+        );
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   async function handleComplete(reminderId: string) {
     setCompletingId(reminderId);
-    try {
-      await apiFetch<{ ok: boolean }>(
-        `/appointments/${detail.id}/reminders/${reminderId}/complete`,
-        { method: "POST" },
-      );
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_complete_reminder"),
-        ),
-      );
-    } finally {
-      setCompletingId("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${detail.id}/reminders/${reminderId}/complete`,
+          { method: "POST" },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_complete_reminder"),
+          ),
+        );
+      },
+      () => {
+        setCompletingId("");
+      },
+    );
   }
 
   function discardReminderForm() {

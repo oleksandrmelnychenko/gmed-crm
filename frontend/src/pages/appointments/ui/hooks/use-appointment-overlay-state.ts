@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { hasAppointmentFormChanges } from "@/pages/appointments/model/form-factories";
 import type { AppointmentFormState } from "@/pages/appointments/model/types";
@@ -25,10 +25,8 @@ export function useAppointmentOverlayState({
   );
   const [createDraft, setCreateDraft] =
     useState<AppointmentFormState | null>(null);
-
-  const hasPendingCreateDraft = createDraft
-    ? hasAppointmentFormChanges(createDraft, createSeed)
-    : false;
+  const createSeedRef = useRef(createSeed);
+  const createDraftRef = useRef<AppointmentFormState | null>(null);
 
   const handleFiltersModalOpenChange = useCallback((open: boolean) => {
     setFiltersModalOpen(open);
@@ -72,32 +70,43 @@ export function useAppointmentOverlayState({
     (open: boolean) => {
       if (open) {
         preloadCreateSheet();
-        setCreateDraft((currentDraft) => currentDraft ?? createSeed);
+        const nextDraft = createDraftRef.current ?? createSeedRef.current;
+        createDraftRef.current = nextDraft;
+        setCreateDraft(nextDraft);
       }
       setCreateOpen(open);
     },
-    [createSeed, preloadCreateSheet],
+    [preloadCreateSheet],
   );
 
   const openCreateSeedSheet = useCallback(
     (next: AppointmentFormState) => {
-      if (!hasPendingCreateDraft) {
+      const hasPending = createDraftRef.current
+        ? hasAppointmentFormChanges(createDraftRef.current, createSeedRef.current)
+        : false;
+      if (!hasPending) {
+        createSeedRef.current = next;
+        createDraftRef.current = next;
         setCreateSeed(next);
         setCreateDraft(next);
       }
       preloadCreateSheet();
       setCreateOpen(true);
     },
-    [hasPendingCreateDraft, preloadCreateSheet],
+    [preloadCreateSheet],
   );
 
   const handleCreateDraftChange = useCallback((draft: AppointmentFormState) => {
+    createDraftRef.current = draft;
     setCreateDraft(draft);
   }, []);
 
   const clearCreateDraft = useCallback(() => {
+    const blank = createBlankAppointmentForm();
+    createDraftRef.current = null;
+    createSeedRef.current = blank;
     setCreateDraft(null);
-    setCreateSeed(createBlankAppointmentForm());
+    setCreateSeed(blank);
   }, [createBlankAppointmentForm]);
 
   return {

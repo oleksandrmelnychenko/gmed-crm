@@ -9,6 +9,7 @@ import { ApiRequestError } from "@/lib/api";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import { recognizeIdentityDocument } from "../data/identity-recognition-api";
 import {
   defaultRecognitionSelection,
@@ -176,7 +177,7 @@ export function LeadIdentityRecognition({
   onApplyHolder,
   tx,
   lang,
-  disabled = false,
+  disabled: disabledProp,
   testId,
   documentFields,
 }: {
@@ -191,6 +192,7 @@ export function LeadIdentityRecognition({
   disabled?: boolean;
   testId: string;
 }) {
+  const disabled = disabledProp ?? false;
   const [state, setState] = useState<RunState>({ kind: "idle" });
   const [documentSelection, setDocumentSelection] = useState<ReadonlySet<RecognizedDocumentField>>(() => new Set());
   const [holderSelection, setHolderSelection] = useState<ReadonlySet<RecognizedHolderField>>(() => new Set());
@@ -210,10 +212,13 @@ export function LeadIdentityRecognition({
   const readable = useMemo(() => scans.filter((scan) => !looksLikeInternalForm(scan.name)), [scans]);
   const skipped = useMemo(() => scans.filter((scan) => looksLikeInternalForm(scan.name)), [scans]);
   const onlyScanId = readable.length === 1 ? readable[0].id : "";
-  const [appliedFrom, setAppliedFrom] = useState(() => lastApplied(scans));
-  useEffect(() => {
-    setAppliedFrom(lastApplied(scans));
-  }, [scanKey]);
+  const storedAppliedFrom = useMemo(() => lastApplied(scans), [scans]);
+  const [appliedOverride, setAppliedOverride] = useState<{
+    scanKey: string;
+    value: { scan: RecognitionScan; at: string };
+  } | null>(null);
+  const appliedFrom =
+    appliedOverride?.scanKey === scanKey ? appliedOverride.value : storedAppliedFrom;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -226,29 +231,38 @@ export function LeadIdentityRecognition({
     const token = ++runRef.current;
     const current = () => mountedRef.current && runRef.current === token;
     setState({ kind: "running", scanId });
-    try {
-      const result = await recognizeIdentityDocument(scanId);
-      if (!current()) return;
-      if (!result || result.status === "not_found") {
-        setState({ kind: "not_found", scanId });
-        return;
-      }
-      setDocumentSelection(new Set(defaultRecognitionSelection(onlyFields(recognitionDocumentRows(result, draftRef.current, txRef.current, langRef.current), fieldsRef.current))));
-      setHolderSelection(new Set());
-      setState({ kind: "result", scanId, result });
-    } catch (error) {
-      if (!current()) return;
-      const code = error instanceof ApiRequestError ? error.code ?? (error.body as { code?: string } | null)?.code : null;
-      setState({ kind: "error", scanId, message: recognitionErrorText(code, txRef.current) });
-    }
+    await runWithErrorHandling(
+      async () => {
+        const result = await recognizeIdentityDocument(scanId);
+        if (!current()) return;
+        if (!result || result.status === "not_found") {
+          setState({ kind: "not_found", scanId });
+          return;
+        }
+        setDocumentSelection(new Set(defaultRecognitionSelection(onlyFields(recognitionDocumentRows(result, draftRef.current, txRef.current, langRef.current), fieldsRef.current))));
+        setHolderSelection(new Set());
+        setState({ kind: "result", scanId, result });
+      },
+      (error) => {
+        if (!current()) return;
+        const code = error instanceof ApiRequestError ? error.code ?? (error.body as { code?: string } | null)?.code : null;
+        setState({ kind: "error", scanId, message: recognitionErrorText(code, txRef.current) });
+      },
+    );
   }, []);
 
-  const empty = !draft.type && !draft.number.trim() && !draft.country && !draft.validUntil && !draft.unreadable;
   useEffect(() => {
+    const currentDraft = draftRef.current;
+    const empty =
+      !currentDraft.type &&
+      !currentDraft.number.trim() &&
+      !currentDraft.country &&
+      !currentDraft.validUntil &&
+      !currentDraft.unreadable;
     if (!onlyScanId || disabled || !empty || attempted(scanKey)) return;
     rememberAttempt(scanKey);
     void run(onlyScanId);
-  }, [scanKey, onlyScanId, disabled]);
+  }, [scanKey, onlyScanId, disabled, run]);
 
   const result = state.kind === "result" ? state.result : null;
   const documentRows = useMemo(() => (result ? onlyFields(recognitionDocumentRows(result, draft, tx, lang), documentFields) : []), [result, draft, tx, lang, documentFields]);
@@ -281,7 +295,7 @@ export function LeadIdentityRecognition({
     const at = new Date().toISOString();
     rememberApplied(state.scanId, at);
     const scan = scans.find((item) => item.id === state.scanId);
-    if (scan) setAppliedFrom({ scan, at });
+    if (scan) setAppliedOverride({ scanKey, value: { scan, at } });
     setState({ kind: "applied", scanId: state.scanId });
   };
 

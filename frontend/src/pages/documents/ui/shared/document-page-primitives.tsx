@@ -362,19 +362,15 @@ export function DetailField({ label, value }: { label: string; value: ReactNode 
   );
 }
 
-export function DocumentMetaPanel({
-  icon,
-  title,
-  compact = false,
-  className,
-  children,
-}: {
+export function DocumentMetaPanel(props: {
   icon: LucideIcon;
   title: ReactNode;
   compact?: boolean;
   className?: string;
   children: ReactNode;
 }) {
+  const { icon, title, className, children } = props;
+  const compact = props.compact ?? false;
   return (
     <div className={cn("p-3", compact && "p-0", className)}>
       <div className={cn("flex items-center gap-2", compact ? "mb-1.5" : "mb-2")}>
@@ -488,17 +484,14 @@ export function DocumentShareStateBadge({
   );
 }
 
-export function Field({
-  label,
-  children,
-  required = false,
-  action,
-}: {
+export function Field(props: {
   label: string;
   children: ReactNode;
   required?: boolean;
   action?: ReactNode;
 }) {
+  const { label, children, action } = props;
+  const required = props.required ?? false;
   const generatedId = useId();
   let htmlFor: string | undefined;
   let content = children;

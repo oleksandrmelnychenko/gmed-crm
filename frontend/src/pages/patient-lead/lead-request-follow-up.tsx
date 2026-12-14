@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -41,6 +41,7 @@ import {
   type ExtraAnswers,
   type FollowUpBlock,
   type LeadRequest,
+  type LeadRequestDocument,
   type StaffConsentRecord,
 } from "./lead-request-api";
 import { StaffConsentRecordFields } from "./lead-request-staff-consent";
@@ -97,11 +98,13 @@ import {
   errorMessage,
   useAutosave,
   runDraftSave,
+  runWithCleanup,
   type RequestQueue,
 } from "./lead-request-parts";
 import { PayerSection } from "./lead-request-payer-section";
 import { RepresentationSection } from "./lead-request-representation";
 import { RepresentativeQuestionsBlock } from "./lead-request-representative-questions";
+import { useServerDraftMerge } from "./lead-request-server-sync";
 import { extraFieldLabel, extraWorkSubject, followUpFieldLabel, type LeadRequestText } from "./lead-request-text";
 
 // Step "Ergänzende Angaben" (trigger flow 2026-10-07, contract 3 and 6): the
@@ -144,6 +147,30 @@ const BLOCK_ICONS = {R: UsersRound, A: Landmark, B: Handshake, C: CreditCard, F:
 const FULL_ROW = "sm:col-span-2 lg:col-span-3";
 /** The blocks about the patient's own person (not the payer, not the representatives). */
 const SUBJECT_BLOCKS = new Set<FollowUpBlock>(["K", "L", "F", "H", "I", "J"]);
+const EMPTY_DOCUMENTS: LeadRequestDocument[] = [];
+const EMPTY_ASKED_FIELDS: ReadonlySet<keyof ExtraAnswers> = new Set();
+
+function diffExtraDraft(saved: ExtraDraft, incoming: ExtraDraft): Array<keyof ExtraDraft> {
+  return (Object.keys(incoming) as Array<keyof ExtraDraft>).filter(
+    (field) => extraValue(field, incoming) !== extraValue(field, saved),
+  );
+}
+
+async function reloadLeadRequestQuietly(leadId: string, onChange: (request: LeadRequest) => void): Promise<void> {
+  try {
+    const fresh = await fetchMyLeadRequest(leadId);
+    if (fresh) onChange(fresh);
+  } catch {
+    // The next load of the page shows the state.
+  }
+}
+
+function guardianSubjectNames(guardian: boolean, personal: LeadRequest["personal_data"] | undefined): { firstName: string | null; fullName: string | null } {
+  if (!guardian || !personal) return { firstName: null, fullName: null };
+  const firstName = personal.first_name?.trim() || null;
+  const fullName = [personal.first_name, personal.last_name].map((part) => part?.trim()).filter(Boolean).join(" ") || null;
+  return { firstName, fullName };
+}
 
 export function FollowUpStep({
   request,
@@ -169,20 +196,32 @@ export function FollowUpStep({
 }) {
   const guardian = request.access_kind === "guardian";
   // A parent or guardian answers for the patient: say whom (owner 2026-10-27).
-  const subjectFirstName = guardian ? request.personal_data?.first_name?.trim() || null : null;
-  const subjectName = guardian
-    ? [request.personal_data?.first_name, request.personal_data?.last_name].map((part) => part?.trim()).filter(Boolean).join(" ") || null
-    : null;
-  const blocks = openFollowUpBlocks(request);
-  // Block B without a third-party payer asks nothing: no heading with "nothing needed here".
-  // Nor block A when this login is asked nothing in it (a paying parent answers in the payer
-  // section), nor block R without a parent to ask about (QA 2026-11-03, R-F5).
-  const shownBlocks = blocks.filter((block) => {
-    if (block === "B") return request.payer?.payer_kind === "third_party" || followUpMissing(request, "B").length > 0;
-    if (block === "A") return Object.values(blockAAsks(request)).some(Boolean) || followUpMissing(request, "A").length > 0;
-    if (block === "R") return (request.follow_up?.representatives?.length ?? 0) > 0 || followUpMissing(request, "R").length > 0;
-    return true;
-  });
+  const { firstName: subjectFirstName, fullName: subjectName } = guardianSubjectNames(guardian, request.personal_data);
+  const shownBlocks = useMemo(() => {
+    const blocks = openFollowUpBlocks(request);
+    // Block B without a third-party payer asks nothing: no heading with "nothing needed here".
+    // Nor block A when this login is asked nothing in it (a paying parent answers in the payer
+    // section), nor block R without a parent to ask about (QA 2026-11-03, R-F5).
+    return blocks.filter((block) => {
+      if (block === "B") return request.payer?.payer_kind === "third_party" || followUpMissing(request, "B").length > 0;
+      if (block === "A") return Object.values(blockAAsks(request)).some(Boolean) || followUpMissing(request, "A").length > 0;
+      if (block === "R") return (request.follow_up?.representatives?.length ?? 0) > 0 || followUpMissing(request, "R").length > 0;
+      return true;
+    });
+  }, [request]);
+  const missingByBlock = useMemo(() => {
+    if (!showMissing) return null;
+    const workSubject = extraWorkSubject(request);
+    const result: Partial<Record<FollowUpBlock, { labels: string[]; fields: string[] }>> = {};
+    for (const block of shownBlocks) {
+      const keys = followUpMissing(request, block);
+      result[block] = {
+        labels: keys.map((key) => followUpFieldLabel(text, key, guardian, request.follow_up?.representatives, workSubject)),
+        fields: keys.map((key) => `${block}:${key}`),
+      };
+    }
+    return result;
+  }, [guardian, request, showMissing, shownBlocks, text]);
   const [states, setStates] = useState<Record<Part, SaveState>>({
     identification: "idle",
     funds: "idle",
@@ -221,8 +260,12 @@ export function FollowUpStep({
   // request's own send (owner 2026-10-30).
   const staffMode = useCabinetStaffMode();
   const [recordOpen, setRecordOpen] = useState(false);
+  const stateValues = Object.values(states);
+  const anySaving = stateValues.some((state) => state === "saving");
+  const overallSaveState = combinedSaveState(stateValues);
 
-  async function send(recorded: StaffConsentRecord | null = null) {
+  async function send(recordedArg?: StaffConsentRecord | null) {
+    const recorded = recordedArg ?? null;
     if (staffMode && !recorded) {
       setRecordOpen(true);
       return;
@@ -231,29 +274,33 @@ export function FollowUpStep({
     onShowMissing();
     setSending(true);
     setError("");
-    try {
-      // The answer typed just before "send" belongs to it: saved first, not after the delay.
-      const saved = await Promise.all(Array.from(flushers ?? [], (flush) => flush.save()));
-      if (!saved.every(Boolean)) {
-        setError(text.notSaved);
-        return;
-      }
-      onChange(await enqueue(() => submitLeadFollowUp(request.lead_id, recorded)));
-      setRecordOpen(false);
-    } catch (cause) {
-      const body = errorBody(cause);
-      const missing = body?.code === FOLLOW_UP_INCOMPLETE ? missingOfRefusal(body) : null;
-      const current = latestRequest.current;
-      if (missing && current.follow_up) {
-        // The server names what is still open: each block shows it.
-        onChange({ ...current, follow_up: { ...current.follow_up, missing } });
-        setError(text.followUpIncomplete);
-      } else {
-        setError(errorMessage(cause, text));
-      }
-    } finally {
-      setSending(false);
-    }
+    await runWithCleanup(
+      async () => {
+        const pendingFlushers = flushers ? Array.from(flushers) : [];
+        try {
+          // The answer typed just before "send" belongs to it: saved first, not after the delay.
+          const saved = await Promise.all(pendingFlushers.map((flush) => flush.save()));
+          if (!saved.every(Boolean)) {
+            setError(text.notSaved);
+            return;
+          }
+          onChange(await enqueue(() => submitLeadFollowUp(request.lead_id, recorded)));
+          setRecordOpen(false);
+        } catch (cause) {
+          const body = errorBody(cause);
+          const missing = body?.code === FOLLOW_UP_INCOMPLETE ? missingOfRefusal(body) : null;
+          const current = latestRequest.current;
+          if (missing && current.follow_up) {
+            // The server names what is still open: each block shows it.
+            onChange({ ...current, follow_up: { ...current.follow_up, missing } });
+            setError(text.followUpIncomplete);
+          } else {
+            setError(errorMessage(cause, text));
+          }
+        }
+      },
+      () => setSending(false),
+    );
   }
 
   const blockContent = (block: FollowUpBlock): ReactNode => {
@@ -364,22 +411,25 @@ export function FollowUpStep({
         </p>
       ) : null}
 
-      {shownBlocks.map((block) => (
-        <div key={block} data-testid={`lead-request-follow-up-${block}`}>
-          <Section icon={BLOCK_ICONS[block]} title={subjectFirstName && SUBJECT_BLOCKS.has(block) ? `${followUpBlockTitle(request, block, text)} — ${subjectFirstName}` : followUpBlockTitle(request, block, text)}>
-            {showMissing ? (
-              <MissingList
-                title={text.stepMissingTitle}
-                labels={followUpMissing(request, block).map((key) => followUpFieldLabel(text, key, guardian, request.follow_up?.representatives, extraWorkSubject(request)))}
-                fields={followUpMissing(request, block).map((key) => `${block}:${key}`)}
-                step="follow_up"
-                testId={`lead-request-follow-up-${block}-missing`}
-              />
-            ) : null}
-            <MissingShownContext.Provider value={showMissing}>{blockContent(block)}</MissingShownContext.Provider>
-          </Section>
-        </div>
-      ))}
+      {shownBlocks.map((block) => {
+        const blockMissing = missingByBlock?.[block];
+        return (
+          <div key={block} data-testid={`lead-request-follow-up-${block}`}>
+            <Section icon={BLOCK_ICONS[block]} title={subjectFirstName && SUBJECT_BLOCKS.has(block) ? `${followUpBlockTitle(request, block, text)} — ${subjectFirstName}` : followUpBlockTitle(request, block, text)}>
+              {showMissing && blockMissing ? (
+                <MissingList
+                  title={text.stepMissingTitle}
+                  labels={blockMissing.labels}
+                  fields={blockMissing.fields}
+                  step="follow_up"
+                  testId={`lead-request-follow-up-${block}-missing`}
+                />
+              ) : null}
+              <MissingShownContext.Provider value={showMissing}>{blockContent(block)}</MissingShownContext.Provider>
+            </Section>
+          </div>
+        );
+      })}
 
       {error ? <Banner tone="error">{error}</Banner> : null}
       {!inquiryConsent ? <Banner tone="warning">{text.inquiryConsentMissing}</Banner> : null}
@@ -391,14 +441,14 @@ export function FollowUpStep({
           busy={sending}
           howLabel={cabinetStaffText(lang).sendHint}
           actionLabel={cabinetStaffText(lang).sendForClient}
-          actionDisabled={!inquiryConsent || Object.values(states).some((state) => state === "saving")}
+          actionDisabled={!inquiryConsent || anySaving}
           onRecord={(recorded) => void send(recorded)}
           onCancel={() => setRecordOpen(false)}
         />
       ) : null}
 
       <StepFooter
-        status={<SaveIndicator state={combinedSaveState(Object.values(states))} text={text} />}
+        status={<SaveIndicator state={overallSaveState} text={text} />}
       >
         <Button type="button" variant="outline" className="h-auto min-h-11 flex-1 whitespace-normal py-2.5 sm:min-h-9 sm:flex-none sm:py-1.5" onClick={onBack}>
           <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
@@ -421,7 +471,7 @@ export function FollowUpStep({
           {!beforeSubmit ? <Button
             type="button"
             className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
-            disabled={sending || answered || !inquiryConsent || Object.values(states).some((state) => state === "saving")}
+            disabled={sending || answered || !inquiryConsent || anySaving}
             onClick={() => void send()}
             data-testid="lead-request-follow-up-submit"
           >
@@ -443,7 +493,7 @@ type Refused = Partial<Record<keyof ExtraAnswers, string>>;
  * patient knows of a third party's funds. Saved through `…/enhanced-details`,
  * only what changed; the proofs need the consent to process the request data.
  */
-function FundsBlock({
+const FundsBlock = memo(function FundsBlock({
   request,
   text,
   enqueue,
@@ -458,33 +508,36 @@ function FundsBlock({
 }) {
   const leadId = request.lead_id;
   const extra = request.follow_up;
-  const asks = blockAAsks(request);
-  const asked = askedExtraFields(asks);
-  const [draft, setDraft] = useState<ExtraDraft>(() => draftFromExtra(extra));
-  const savedRef = useRef<ExtraDraft>(draftFromExtra(extra));
-  const queuedDraftRef = useRef<ExtraDraft>(draftFromExtra(extra));
+  const asks = useMemo(() => blockAAsks(request), [request]);
+  const asked = useMemo(() => askedExtraFields(asks), [asks]);
+  const askedRef = useRef<ReadonlySet<keyof ExtraAnswers>>(EMPTY_ASKED_FIELDS);
+  useLayoutEffect(() => {
+    askedRef.current = asked;
+  }, [asked]);
+  const incomingExtra = useMemo(() => draftFromExtra(request.follow_up), [request.follow_up]);
+  const [draft, setDraft] = useState<ExtraDraft>(() => draftFromExtra(request.follow_up));
+  const savedRef = useRef<ExtraDraft>(draft);
+  const queuedDraftRef = useRef<ExtraDraft>(draft);
   const refusedRef = useRef<Refused>({});
   const [refused, setRefused] = useState<Refused>({});
   const consentReady = consentGiven(request, INQUIRY_CONSENT);
 
   // Another save changed the answers on the server: the draft takes them over
   // where the patient is not typing something else.
-  useEffect(() => {
-    const incoming = draftFromExtra(extra);
-    const saved = savedRef.current;
-    const changed = (Object.keys(incoming) as Array<keyof ExtraDraft>).filter(
-      (field) => extraValue(field, incoming) !== extraValue(field, saved),
-    );
-    if (changed.length === 0) return;
-    savedRef.current = incoming;
-    queuedDraftRef.current = mergeSavedDraft(queuedDraftRef.current, saved, incoming, saved, changed);
-    setDraft((current) => mergeSavedDraft(current, saved, incoming, saved, changed));
-  }, [extra]);
+  useServerDraftMerge({
+    incoming: incomingExtra,
+    savedRef,
+    queuedDraftRef,
+    setDraft,
+    diff: diffExtraDraft,
+  });
 
-  const save = (snapshot: ExtraDraft) => {
+  const save = useCallback(
+    (snapshot: ExtraDraft) => {
+      const currentAsked = askedRef.current;
       const fields = queuedDraftFields(
-        extraPatch(savedRef.current, snapshot, asked),
-        extraPatch(queuedDraftRef.current, snapshot, asked),
+        extraPatch(savedRef.current, snapshot, currentAsked),
+        extraPatch(queuedDraftRef.current, snapshot, currentAsked),
       );
       queuedDraftRef.current = snapshot;
       return runDraftSave(enqueue, fields, async () => {
@@ -493,9 +546,11 @@ function FundsBlock({
           if (value === extraValue(field, snapshot)) stillRefused[field] = value;
         }
         refusedRef.current = stillRefused;
-        const patch = scopedDraftPatch(extraPatch(savedRef.current, snapshot, asked, stillRefused), fields);
+        const patch = scopedDraftPatch(extraPatch(savedRef.current, snapshot, askedRef.current, stillRefused), fields);
         if (Object.keys(patch).length === 0) return Object.keys(stillRefused).length === 0;
         onSaveState("saving");
+        const hasRefused = Object.keys(stillRefused).length > 0;
+        const nextSaveState: SaveState = hasRefused ? "error" : "saved";
         try {
           const baseline = savedRef.current;
           const next = await saveLeadEnhancedDetails(leadId, patch);
@@ -504,32 +559,40 @@ function FundsBlock({
           queuedDraftRef.current = mergeSavedDraft(queuedDraftRef.current, snapshot, fresh, baseline, Object.keys(patch), fields);
           setDraft((current) => mergeSavedDraft(current, snapshot, fresh, baseline, Object.keys(patch), fields));
           setRefused(stillRefused);
-          onSaveState(Object.keys(stillRefused).length > 0 ? "error" : "saved");
+          onSaveState(nextSaveState);
           onChange(next);
-          return Object.keys(stillRefused).length === 0;
+          return !hasRefused;
         } catch (cause) {
           const body = errorBody(cause);
-          if (body?.code === PAYER_NOT_SELF || body?.code === PAYER_NOT_THIRD_PARTY) {
+          const code = body?.code;
+          if (code === PAYER_NOT_SELF || code === PAYER_NOT_THIRD_PARTY) {
             // Who pays changed meanwhile: the request is loaded afresh.
-            try {
-              const fresh = await fetchMyLeadRequest(leadId);
-              if (fresh) onChange(fresh);
-            } catch {
-              // The next load of the page shows the state.
-            }
+            await reloadLeadRequestQuietly(leadId, onChange);
           }
           const field = extraFieldOf(body?.field);
           if (field) {
-            refusedRef.current = { ...stillRefused, [field]: extraValue(field, snapshot) };
-            setRefused(refusedRef.current);
+            const nextRefused = { ...stillRefused, [field]: extraValue(field, snapshot) };
+            refusedRef.current = nextRefused;
+            setRefused(nextRefused);
           }
           onSaveState("error");
           return false;
         }
       });
-    };
+    },
+    [enqueue, leadId, onChange, onSaveState],
+  );
 
   useAutosave(draft, save);
+
+  const uploadFundsProof = useCallback(
+    async (file: File) => onChange(await uploadLeadFundsProof(leadId, file)),
+    [leadId, onChange],
+  );
+  const removeFundsProof = useCallback(
+    async (documentId: string) => onChange(await enqueue(() => withdrawLeadDocument(leadId, documentId))),
+    [enqueue, leadId, onChange],
+  );
 
   const errorFor = (field: keyof ExtraDraft) =>
     refused[field] !== undefined && refused[field] === extraValue(field, draft) ? text.invalidField : undefined;
@@ -630,21 +693,21 @@ function FundsBlock({
           hint={text.selfFundsProofHint}
           emptyText={text.noPayerFundsProof}
           buttonLabel={text.payerFundsProofUpload}
-          documents={extra?.funds_proof_documents ?? []}
+          documents={extra?.funds_proof_documents ?? EMPTY_DOCUMENTS}
           consentReady={consentReady}
           text={text}
           enqueue={enqueue}
-          upload={async (file) => onChange(await uploadLeadFundsProof(leadId, file))}
-          remove={async (documentId) => onChange(await enqueue(() => withdrawLeadDocument(leadId, documentId)))}
+          upload={uploadFundsProof}
+          remove={removeFundsProof}
           testId="lead-request-funds-proof"
         />
       ) : null}
     </div>
   );
-}
+});
 
 /** Block B: why the payer pays, since when the two know each other, and a proof of the relationship. */
-function RelationshipBlock({
+const RelationshipBlock = memo(function RelationshipBlock({
   request,
   form,
   text,
@@ -658,6 +721,14 @@ function RelationshipBlock({
   onChange: (request: LeadRequest) => void;
 }) {
   const leadId = request.lead_id;
+  const uploadRelationshipProof = useCallback(
+    async (file: File) => onChange(await uploadLeadRelationshipProof(leadId, file)),
+    [leadId, onChange],
+  );
+  const removeRelationshipProof = useCallback(
+    async (documentId: string) => onChange(await enqueue(() => withdrawLeadDocument(leadId, documentId))),
+    [enqueue, leadId, onChange],
+  );
   const missing = followUpMissing(request, "B");
   const asks = (key: "payment_background" | "relationship_since") =>
     // An organisation's reason is asked with the payer, in one place (owner 2026-10-24).
@@ -687,17 +758,17 @@ function RelationshipBlock({
           consentReady={consentGiven(request, INQUIRY_CONSENT)}
           text={text}
           enqueue={enqueue}
-          upload={async (file) => onChange(await uploadLeadRelationshipProof(leadId, file))}
-          remove={async (documentId) => onChange(await enqueue(() => withdrawLeadDocument(leadId, documentId)))}
+          upload={uploadRelationshipProof}
+          remove={removeRelationshipProof}
           testId="lead-request-relationship-proof"
         />
       ) : null}
     </div>
   );
-}
+});
 
 /** Block K: birth name, place and country of birth (only with the enhanced check). */
-function BirthBlock({
+const BirthBlock = memo(function BirthBlock({
   form,
   text,
   lang,
@@ -721,10 +792,10 @@ function BirthBlock({
       </IdentificationFormField>
     </div>
   );
-}
+});
 
 /** Block F: since when the patient lives in the country, other residences, former citizenships, why there. */
-function ResidenceBlock({
+const ResidenceBlock = memo(function ResidenceBlock({
   form,
   text,
   lang,
@@ -735,6 +806,7 @@ function ResidenceBlock({
   lang: string;
   guardian: boolean;
 }) {
+  const stayReasonOptions = useMemo(() => pick(text.stayReasonOptions, STAY_REASONS), [text.stayReasonOptions]);
   return (
     <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
       <IdentificationFormField form={form} field="residence_since" text={text} guardian={guardian} required>
@@ -742,7 +814,7 @@ function ResidenceBlock({
         <p className="mt-1 text-xs leading-5 text-muted-foreground" data-testid="lead-request-residence-since-hint">{text.residenceSinceHint}</p>
       </IdentificationFormField>
       <IdentificationFormField form={form} field="stay_reason" text={text} required>
-        <IdentificationChoiceSelect form={form} field="stay_reason" options={pick(text.stayReasonOptions, STAY_REASONS)} text={text} />
+        <IdentificationChoiceSelect form={form} field="stay_reason" options={stayReasonOptions} text={text} />
       </IdentificationFormField>
       {/* The words right under the reason, only for "other": a named reason says enough (QA 2026-10-10). */}
       {form.draft.stay_reason === "other" ? (
@@ -758,10 +830,10 @@ function ResidenceBlock({
       </IdentificationFormField>
     </div>
   );
-}
+});
 
 /** Block H: the public office behind the patient's own "yes". */
-function OfficeBlock({
+const OfficeBlock = memo(function OfficeBlock({
   form,
   text,
   lang,
@@ -794,10 +866,14 @@ function OfficeBlock({
       </IdentificationFormField>
     </div>
   );
-}
+});
 
 /** Block J: who the link is to, what kind of link it is, since when and to what extent. */
-function SanctionsLinkBlock({ form, text }: { form: IdentificationForm; text: LeadRequestText }) {
+const SanctionsLinkBlock = memo(function SanctionsLinkBlock({ form, text }: { form: IdentificationForm; text: LeadRequestText }) {
+  const sanctionsLinkKindOptions = useMemo(
+    () => pick(text.sanctionsLinkKindOptions, SANCTIONS_LINK_KINDS),
+    [text.sanctionsLinkKindOptions],
+  );
   return (
     <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
       <IdentificationFormField form={form} field="sanctions_link_name" text={text} required className="sm:col-span-2">
@@ -807,7 +883,7 @@ function SanctionsLinkBlock({ form, text }: { form: IdentificationForm; text: Le
         <IdentificationChoiceSelect
           form={form}
           field="sanctions_link_kind"
-          options={pick(text.sanctionsLinkKindOptions, SANCTIONS_LINK_KINDS)}
+          options={sanctionsLinkKindOptions}
           text={text}
         />
       </IdentificationFormField>
@@ -816,7 +892,7 @@ function SanctionsLinkBlock({ form, text }: { form: IdentificationForm; text: Le
       </IdentificationFormField>
     </div>
   );
-}
+});
 
 /** The options of a list in its order. */
 function pick<Key extends string>(labels: Record<Key, string>, order: readonly Key[]): Record<string, string> {

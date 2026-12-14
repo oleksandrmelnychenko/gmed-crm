@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { FileInput, HandCoins, Building2, Eye, LoaderCircle, RefreshCw, Search, UserRound, UserRoundCheck } from "lucide-react";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -17,16 +17,23 @@ import { useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { fetchDocumentBlob, openDocumentPreview } from "@/pages/documents/data/document-api";
 import { fetchCompanyFinancialAccounts } from "@/pages/company-finance/data";
-import { ProviderSettlementDialog } from "@/pages/company-finance/provider-settlement-dialog";
 import { useFinanceAutoRefresh } from "@/pages/company-finance/use-finance-auto-refresh";
 import type { CompanyFinancialAccount, CompanyProviderLiability } from "@/pages/company-finance/types";
 import { formatMoneyAmount } from "@/lib/money";
+import { runAsyncAction } from "@/pages/invoices/model/async-action";
 import {
   canMarkInvoicePaidByPatient,
   patientBillingState,
   patientPaymentErrorReason,
   type PatientPaymentErrorReason,
 } from "@/pages/invoices/model/incoming-invoice-payment";
+
+const LazyProviderSettlementDialog = lazy(async () => {
+  const mod = await import("@/pages/company-finance/provider-settlement-dialog");
+  return { default: mod.ProviderSettlementDialog };
+});
+
+const EMPTY_ACCOUNTS: CompanyFinancialAccount[] = [];
 
 type IncomingInvoice = CompanyProviderLiability & {
   currency: string;
@@ -81,38 +88,54 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paidOn, setPaidOn] = useState(() => appDateKey());
   const [paidOnRefused, setPaidOnRefused] = useState(false);
-  const [accounts, setAccounts] = useState<CompanyFinancialAccount[]>([]);
+  const [loadedAccounts, setLoadedAccounts] = useState<{
+    currency: string;
+    items: CompanyFinancialAccount[];
+  } | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const { staffGo } = useStaffNavigate();
   useFinanceAutoRefresh(() => setRefresh((value) => value + 1), busy);
   const loadFailed = tx("Не удалось загрузить входящие счета.", "Eingangsrechnungen konnten nicht geladen werden.");
   const accountsFailed = tx("Не удалось загрузить счета компании.", "Unternehmenskonten konnten nicht geladen werden.");
+  const loadFailedRef = useRef(loadFailed);
+  const accountsFailedRef = useRef(accountsFailed);
+  useEffect(() => {
+    loadFailedRef.current = loadFailed;
+    accountsFailedRef.current = accountsFailed;
+  }, [accountsFailed, loadFailed]);
 
   useEffect(() => {
     let active = true;
-    setBusy(true);
     const params = new URLSearchParams({ page: String(page + 1), per_page: "25", search });
     if (patientId) params.set("patient_id", patientId);
     if (orderId) params.set("order_id", orderId);
     const timer = window.setTimeout(() => {
+      if (!active) return;
+      setBusy(true);
       void apiFetch<{ items: IncomingInvoice[]; total: number }>(`/external-invoices?${params}`, { forceFresh: true })
         .then((data) => { if (active) { setRows(data.items ?? []); setTotal(data.total ?? 0); setError(null); } })
-        .catch(() => { if (active) setError(loadFailed); })
+        .catch(() => { if (active) setError(loadFailedRef.current); })
         .finally(() => { if (active) setBusy(false); });
     }, 150);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [page, search, patientId, orderId, refresh, reloadToken, loadFailed]);
+  }, [page, search, patientId, orderId, refresh, reloadToken]);
 
   const selectedCurrency = selected?.currency;
   useEffect(() => {
     if (!selectedCurrency || !canManage) return;
     let active = true;
-    setAccounts([]);
     void fetchCompanyFinancialAccounts(selectedCurrency, true)
-      .then((data) => { if (active) setAccounts(data.items); })
-      .catch(() => { if (active) setError(accountsFailed); });
+      .then((data) => {
+        if (active) setLoadedAccounts({ currency: selectedCurrency, items: data.items });
+      })
+      .catch(() => { if (active) setError(accountsFailedRef.current); });
     return () => { active = false; };
-  }, [selectedCurrency, canManage, refresh, accountsFailed]);
+  }, [selectedCurrency, canManage, refresh]);
+
+  const accounts =
+    selectedCurrency && canManage && loadedAccounts?.currency === selectedCurrency
+      ? loadedAccounts.items
+      : EMPTY_ACCOUNTS;
 
   useEffect(() => {
     if (paymentChoice || !pendingSettlementRef.current) return;
@@ -131,17 +154,21 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
     }
     if (popup) popup.opener = null;
     setOpening(row.id);
-    try {
-      if (standalonePwa) {
-        await downloadIncomingInvoiceDocument(row.source_document_id, row.external_invoice_number);
-      } else {
-        await openDocumentPreview(row.source_document_id, loadFailed, popup);
-      }
-    } catch {
-      popup?.close();
-      setError(tx("Не удалось открыть оригинал счёта.", "Das Rechnungsoriginal konnte nicht geöffnet werden."));
-    }
-    setOpening(null);
+    const sourceDocumentId = row.source_document_id;
+    await runAsyncAction(
+      async () => {
+        if (standalonePwa) {
+          await downloadIncomingInvoiceDocument(sourceDocumentId, row.external_invoice_number);
+        } else {
+          await openDocumentPreview(sourceDocumentId, loadFailed, popup);
+        }
+      },
+      () => {
+        popup?.close();
+        setError(tx("Не удалось открыть оригинал счёта.", "Das Rechnungsoriginal konnte nicht geöffnet werden."));
+      },
+      () => setOpening(null),
+    );
   }
   const money = (amount: string, currency: string) => formatMoneyAmount(amount, currency);
   const statusLabel = (row: IncomingInvoice) => {
@@ -195,36 +222,40 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
     setPaymentError(null);
     setError(null);
     setPaymentChoice(null);
-    try {
-      await apiFetch(`/external-invoices/${row.id}/patient-payment`, {
-        method: "POST",
-        body: JSON.stringify({ request_id: crypto.randomUUID(), paid, paid_on: normalizedPaidOn }),
-      });
-      setRefresh((value) => value + 1);
-      onChanged();
-    } catch (cause) {
-      setError(paymentErrorLabel(patientPaymentErrorReason(cause)));
-    } finally {
-      paymentBusyRef.current = false;
-      setPaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await apiFetch(`/external-invoices/${row.id}/patient-payment`, {
+          method: "POST",
+          body: JSON.stringify({ request_id: crypto.randomUUID(), paid, paid_on: normalizedPaidOn }),
+        });
+        setRefresh((value) => value + 1);
+        onChanged();
+      },
+      (cause) => setError(paymentErrorLabel(patientPaymentErrorReason(cause))),
+      () => {
+        paymentBusyRef.current = false;
+        setPaymentBusy(false);
+      },
+    );
   }
   async function approvePaymentChoice(row: IncomingInvoice) {
     if (paymentBusyRef.current) return;
     paymentBusyRef.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
-    try {
-      await apiFetch(`/external-invoices/${row.id}/approve`, { method: "POST", body: "{}" });
-      setPaymentChoice(current => current?.id === row.id ? { ...current, status: "approved" } : current);
-      setRefresh(value => value + 1);
-      onChanged();
-    } catch {
-      setPaymentError(tx("Не удалось подтвердить входящий счёт.", "Die Eingangsrechnung konnte nicht bestätigt werden."));
-    } finally {
-      paymentBusyRef.current = false;
-      setPaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await apiFetch(`/external-invoices/${row.id}/approve`, { method: "POST", body: "{}" });
+        setPaymentChoice(current => current?.id === row.id ? { ...current, status: "approved" } : current);
+        setRefresh(value => value + 1);
+        onChanged();
+      },
+      () => setPaymentError(tx("Не удалось подтвердить входящий счёт.", "Die Eingangsrechnung konnte nicht bestätigt werden.")),
+      () => {
+        paymentBusyRef.current = false;
+        setPaymentBusy(false);
+      },
+    );
   }
   const columns: ColumnDef<IncomingInvoice>[] = [
     { id: "document", label: tx("Входящий счёт", "Eingangsrechnung"), accessor: row => row.external_invoice_number, required: true, pinned: "left", width: 200, render: row => <span className="font-mono font-semibold">{row.external_invoice_number}</span> },
@@ -268,7 +299,17 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
         {row.source_document_id ? <Button type="button" size="icon-xs" variant="ghost" className="size-9 text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-6" disabled={Boolean(opening)} title={tx("Оригинал счёта", "Rechnungsoriginal")} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}</Button> : null}
         {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="xs" variant="outline" className={row.paid_by === "unpaid" ? "min-h-9 border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:border-primary hover:bg-primary hover:text-primary-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0" : "min-h-9 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
       </div>} />
-    <ProviderSettlementDialog liability={selected} accounts={accounts} locale={locale} onClose={() => setSelected(null)} onChanged={() => { setRefresh(value => value + 1); onChanged(); }} />
+    {selected ? (
+      <Suspense fallback={null}>
+        <LazyProviderSettlementDialog
+          liability={selected}
+          accounts={accounts}
+          locale={locale}
+          onClose={() => setSelected(null)}
+          onChanged={() => { setRefresh(value => value + 1); onChanged(); }}
+        />
+      </Suspense>
+    ) : null}
     <Dialog open={Boolean(paymentChoice)} onOpenChange={(open) => { if (!open && !paymentBusy) { setPaymentError(null); setPaymentChoice(null); } }}>
       <DialogContent className="flex max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-xl sm:pb-0">
         <DialogHeader className="shrink-0 gap-1.5 border-b border-border/70 bg-muted/20 px-4 py-3.5 pr-12 sm:px-5 sm:pr-14">

@@ -10,7 +10,7 @@ export function WizardCollapsibleCard({
   badge,
   summary,
   accessory,
-  defaultOpen = false,
+  defaultOpen: defaultOpenProp,
   open: controlledOpen,
   onOpenChange,
   className,
@@ -28,6 +28,7 @@ export function WizardCollapsibleCard({
   className?: string;
   children: ReactNode;
 }) {
+  const defaultOpen = defaultOpenProp ?? false;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const isOpen = controlledOpen ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {

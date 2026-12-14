@@ -1,4 +1,5 @@
 import { Rows2, Rows3, Rows4 } from "lucide-react";
+import { memo } from "react";
 
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -26,15 +27,16 @@ export type DensityToggleProps = {
   ariaLabel?: string;
 };
 
-export function DensityToggle({
+export const DensityToggle = memo(function DensityToggle({
   value,
   onChange,
-  options = DEFAULT_OPTIONS,
+  options,
   labels,
   className,
   ariaLabel,
 }: DensityToggleProps) {
   const { t } = useLang();
+  const resolvedOptions = options ?? DEFAULT_OPTIONS;
   const defaultLabels: Record<DensityLevel, string> = {
     comfortable: t.table_density_comfortable,
     compact: t.table_density_compact,
@@ -50,7 +52,7 @@ export function DensityToggle({
         className,
       )}
     >
-      {options.map((option) => {
+      {resolvedOptions.map((option) => {
         const selected = option.value === value;
         const Icon = option.icon;
         const label = labels?.[option.value] ?? option.label ?? defaultLabels[option.value];
@@ -76,7 +78,7 @@ export function DensityToggle({
       })}
     </div>
   );
-}
+});
 
 export const DENSITY_ROW_HEIGHT: Record<DensityLevel, number> = {
   comfortable: 34,

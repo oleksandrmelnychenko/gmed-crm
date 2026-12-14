@@ -77,15 +77,13 @@ export function MiniMetric({ label, value }: { label: string; value: ReactNode }
   );
 }
 
-export function SummaryLine({
-  label,
-  value,
-  wide = false,
-}: {
+export function SummaryLine(props: {
   label: string;
   value: ReactNode;
   wide?: boolean;
 }) {
+  const { label, value } = props;
+  const wide = props.wide ?? false;
   return (
     <div
       className={cn(

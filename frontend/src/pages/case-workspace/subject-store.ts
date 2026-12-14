@@ -50,9 +50,9 @@ function subscribe(listener: () => void) {
 }
 
 export function useCaseSubjectKind(caseId: string | undefined): CaseSubjectKind {
-  return useSyncExternalStore(subscribe, () =>
-    caseId ? (subjects.get(caseId) ?? "unknown") : "unknown",
-  );
+  const getSnapshot = () =>
+    caseId ? (subjects.get(caseId) ?? "unknown") : "unknown";
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 const EMPTY_SPECIALIZATIONS: readonly SpecializationItem[] = [];
@@ -60,15 +60,15 @@ const EMPTY_SPECIALIZATIONS: readonly SpecializationItem[] = [];
 export function useCaseSpecializations(
   caseId: string | undefined,
 ): readonly SpecializationItem[] {
-  return useSyncExternalStore(subscribe, () =>
-    caseId ? (specializations.get(caseId) ?? EMPTY_SPECIALIZATIONS) : EMPTY_SPECIALIZATIONS,
-  );
+  const getSnapshot = () =>
+    caseId ? (specializations.get(caseId) ?? EMPTY_SPECIALIZATIONS) : EMPTY_SPECIALIZATIONS;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useSelectedCaseSpecialization(
   caseId: string | undefined,
 ): string | null {
-  return useSyncExternalStore(subscribe, () =>
-    caseId ? (selectedSpecializations.get(caseId) ?? null) : null,
-  );
+  const getSnapshot = () =>
+    caseId ? (selectedSpecializations.get(caseId) ?? null) : null;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

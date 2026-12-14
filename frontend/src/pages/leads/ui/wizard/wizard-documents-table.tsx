@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import {
   Calculator,
   Check,
@@ -190,9 +190,9 @@ export function WizardDocumentsPackTable({
 }
 
 function latestPackDocument(documents: DocumentItem[]) {
-  return sortWizardDocumentsNewestFirst(documents).find((d) => !wizardDocumentIsArchived(d))
-    ?? sortWizardDocumentsNewestFirst(documents)[0]
-    ?? null;
+  if (documents.length === 0) return null;
+  const sorted = sortWizardDocumentsNewestFirst(documents);
+  return sorted.find((d) => !wizardDocumentIsArchived(d)) ?? sorted[0] ?? null;
 }
 
 export type DocumentPackRowExpansion = { expanded: boolean; latestId: string | null };
@@ -200,8 +200,12 @@ export type DocumentPackRowExpansion = { expanded: boolean; latestId: string | n
 export function documentPackRowExpansion(
   previous: DocumentPackRowExpansion | null,
   row: Pick<DocumentPackRow, "defaultExpanded" | "state" | "documents">,
+  resolvedLatestId?: string | null,
 ): DocumentPackRowExpansion {
-  const latestId = latestPackDocument(row.documents)?.id ?? null;
+  const latestId =
+    resolvedLatestId !== undefined
+      ? resolvedLatestId
+      : (latestPackDocument(row.documents)?.id ?? null);
   if (!previous) {
     return { expanded: row.defaultExpanded ?? (row.state === "outdated" || row.documents.length > 0), latestId };
   }
@@ -209,11 +213,12 @@ export function documentPackRowExpansion(
   return { expanded: latestId ? true : previous.expanded, latestId };
 }
 
-function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
-  const latest = latestPackDocument(row.documents);
+const DocumentPackItem = memo(function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
+  const latest = useMemo(() => latestPackDocument(row.documents), [row.documents]);
+  const latestId = latest?.id ?? null;
   const hasDetails = Boolean(row.details) || row.documents.length > 0;
-  const [expansion, setExpansion] = useState(() => documentPackRowExpansion(null, row));
-  const nextExpansion = documentPackRowExpansion(expansion, row);
+  const [expansion, setExpansion] = useState(() => documentPackRowExpansion(null, row, latestId));
+  const nextExpansion = documentPackRowExpansion(expansion, row, latestId);
   if (nextExpansion !== expansion) setExpansion(nextExpansion);
   const expanded = nextExpansion.expanded;
   const setExpanded = (update: (value: boolean) => boolean) =>
@@ -285,12 +290,12 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
       ) : null}
     </div>
   );
-}
+});
 
 export function DocumentPackActionButton({
   busy,
   disabled,
-  primary = false,
+  primary: primaryProp,
   title,
   ariaDescribedBy,
   label,
@@ -304,6 +309,7 @@ export function DocumentPackActionButton({
   label: string;
   onClick: () => void;
 }) {
+  const primary = primaryProp ?? false;
   return (
     <Button
       type="button"

@@ -11,6 +11,13 @@ export function patientEventChangesLeadData(change: unknown): boolean {
   return change === "personal_data" || change === "representation" || change === "service_preferences";
 }
 
+type Step1PortalLocalState = {
+  leadId: string | null | undefined;
+  modeOverride: Step1FillMode | null;
+  modeFailed: boolean;
+  patientUpdatedAt: string | null;
+};
+
 export function useLeadStep1Portal({
   leadId,
   open,
@@ -20,10 +27,13 @@ export function useLeadStep1Portal({
   open: boolean;
   onPatientDataChanged?: () => void;
 }) {
-  const [mode, setModeState] = useState<Step1FillMode>("staff");
-  const [modeFailed, setModeFailed] = useState(false);
+  const [localState, setLocalState] = useState<Step1PortalLocalState>({
+    leadId,
+    modeOverride: null,
+    modeFailed: false,
+    patientUpdatedAt: null,
+  });
   const modeRequestRef = useRef(0);
-  const [patientUpdatedAt, setPatientUpdatedAt] = useState<string | null>(null);
   const pendingModeRef = useRef<Step1FillMode | null>(null);
   const onChangedRef = useRef(onPatientDataChanged);
   useEffect(() => {
@@ -32,7 +42,13 @@ export function useLeadStep1Portal({
 
   const { intake, reload, setIntake, error } = useLeadPortalIntake(leadId, open && Boolean(leadId), (event) => {
     if (!patientEventChangesLeadData(event.payload?.change)) return;
-    setPatientUpdatedAt(event.occurred_at ?? new Date().toISOString());
+    const occurredAt = event.occurred_at ?? new Date().toISOString();
+    setLocalState((current) => ({
+      leadId,
+      modeOverride: current.leadId === leadId ? current.modeOverride : null,
+      modeFailed: current.leadId === leadId ? current.modeFailed : false,
+      patientUpdatedAt: occurredAt,
+    }));
     onChangedRef.current?.();
   });
 
@@ -48,15 +64,8 @@ export function useLeadStep1Portal({
   );
 
   useEffect(() => {
-    setPatientUpdatedAt(null);
-    setModeFailed(false);
     modeRequestRef.current += 1;
-    if (!pendingModeRef.current) setModeState("staff");
   }, [leadId]);
-
-  useEffect(() => {
-    if (intake && intake.lead_id === leadId && !pendingModeRef.current) setModeState(intake.fill_mode);
-  }, [intake, leadId]);
 
   useEffect(() => {
     const pending = pendingModeRef.current;
@@ -64,38 +73,76 @@ export function useLeadStep1Portal({
     pendingModeRef.current = null;
     const request = ++modeRequestRef.current;
     void setLeadStep1FillMode(leadId, pending).then(
-      () => reload(),
+      () => {
+        if (request === modeRequestRef.current) {
+          setLocalState((current) =>
+            current.leadId === leadId ? { ...current, modeOverride: null, modeFailed: false } : current,
+          );
+        }
+        return reload();
+      },
       () => {
         if (request !== modeRequestRef.current) return;
-        setModeState("staff");
-        setModeFailed(true);
+        setLocalState((current) => ({
+          leadId,
+          modeOverride: "staff",
+          modeFailed: true,
+          patientUpdatedAt: current.leadId === leadId ? current.patientUpdatedAt : null,
+        }));
         void reload();
       },
     );
   }, [leadId, reload]);
 
+  const activeLocal = localState.leadId === leadId ? localState : null;
+  const intakeMode = intake && intake.lead_id === leadId ? intake.fill_mode : null;
+  const mode: Step1FillMode = activeLocal?.modeOverride ?? intakeMode ?? "staff";
+  const modeFailed = activeLocal?.modeFailed ?? false;
+  const patientUpdatedAt = activeLocal?.patientUpdatedAt ?? null;
+
   const setMode = useCallback(
     (next: Step1FillMode) => {
       const previous = mode;
-      setModeState(next);
-      setModeFailed(false);
+      setLocalState((current) => ({
+        leadId,
+        modeOverride: next,
+        modeFailed: false,
+        patientUpdatedAt: current.leadId === leadId ? current.patientUpdatedAt : null,
+      }));
       if (!leadId) {
         pendingModeRef.current = next === "patient" ? next : null;
         return;
       }
       const request = ++modeRequestRef.current;
       void setLeadStep1FillMode(leadId, next).then(
-        () => reload(),
+        () => {
+          if (request === modeRequestRef.current) {
+            setLocalState((current) =>
+              current.leadId === leadId ? { ...current, modeOverride: null, modeFailed: false } : current,
+            );
+          }
+          return reload();
+        },
         () => {
           if (request !== modeRequestRef.current) return;
-          setModeState(previous);
-          setModeFailed(true);
+          setLocalState((current) => ({
+            leadId,
+            modeOverride: previous,
+            modeFailed: true,
+            patientUpdatedAt: current.leadId === leadId ? current.patientUpdatedAt : null,
+          }));
           void reload();
         },
       );
     },
     [leadId, mode, reload],
   );
+
+  const dismissPatientUpdate = useCallback(() => {
+    setLocalState((current) =>
+      current.leadId === leadId ? { ...current, patientUpdatedAt: null } : current,
+    );
+  }, [leadId]);
 
   return {
     mode,
@@ -106,6 +153,6 @@ export function useLeadStep1Portal({
     reload,
     applyRepresentation,
     patientUpdatedAt,
-    dismissPatientUpdate: useCallback(() => setPatientUpdatedAt(null), []),
+    dismissPatientUpdate,
   };
 }

@@ -24,12 +24,16 @@ import { DatevSetupSection } from "./setup-section";
 import { useDatevText } from "./text";
 import { authorizeDatev, checkDatev, defaultRedirect, redirectOptions, sameSite, disconnectDatev, loadConnection, loadDatevEvents, readDatev, safeAuthorizationUrl, saveCredentials, type AccessCheck, type Connection, type Credentials, type ReadEvent, type ReadKind, type ReadResult } from "./live-api";
 import { liveDe, liveError, liveRu } from "./live-text";
+import { runAsyncAction } from "../model/async-action";
 
 const selectClass = "min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-base pointer-coarse:min-h-11 pointer-coarse:text-base lg:h-9 lg:min-h-0 lg:text-sm";
 
-export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } = {}) {
+export function DatevLiveConnection(props: { canAdmin?: boolean }) {
+  const canAdmin = props.canAdmin ?? true;
   const { canStaffPath } = useStaffNavigate();
   const { lang } = useDatevText(); const de = lang === "de"; const t = de ? liveDe : liveRu;
+  const deRef = useRef(de);
+  useEffect(() => { deRef.current = de; }, [de]);
   const [ready, setReady] = useState(false);
   const [profile, setProfile] = useState<DatevProfile | null>(null);
   const [profileRevision, setProfileRevision] = useState<string | null>(null);
@@ -64,10 +68,10 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
         hydrated.current = revision; setReconnectFor(null);
         setCredentials((old) => ({ ...old, mode: value.mode ?? old.mode, redirect_uri: value.redirect_uri && redirectOptions.includes(value.redirect_uri) ? value.redirect_uri : defaultRedirect(window.location.origin, value.mode ?? old.mode), exchange_enabled: value.exchange_enabled ?? false }));
       }
-    }).catch((cause: unknown) => { if (active) { setReady(false); setConnection(null); setProfile(null); setAccess(null); setResult(null); setError(liveError(cause instanceof ApiRequestError ? cause.code : undefined, de)); } });
+    }).catch((cause: unknown) => { if (active) { setReady(false); setConnection(null); setProfile(null); setAccess(null); setResult(null); setError(liveError(cause instanceof ApiRequestError ? cause.code : undefined, deRef.current)); } });
     loadDatevEvents().then((value) => { if (active) { setEvents(value); setHistoryError(false); } }).catch(() => { if (active) { setEvents([]); setHistoryError(true); } });
     return () => { active = false; mounted.current = false; };
-  }, [reload, de]);
+  }, [reload]);
   const [callbackResult, setCallbackResult] = useState(() => new URLSearchParams(window.location.search).get("datev_result"));
   useEffect(() => {
     if (!callbackResult) return;
@@ -78,12 +82,18 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
     if (lock.current) return;
     lock.current = true; setBusy(true); setReady(false); setCallbackResult(null); setError(""); setNotice("");
     const started = epoch.current;
-    try { await action(() => mounted.current && started === epoch.current); }
-    catch (cause) {
-      setAccess(null); setResult(null);
-      if (cause instanceof ApiRequestError && cause.code === "datev_reconnect_required") setReconnectFor(tokenVersion);
-      setError(liveError(cause instanceof ApiRequestError ? cause.code : undefined, de));
-    } finally { lock.current = false; if (mounted.current) { setBusy(false); setReady(false); setReload((n) => n + 1); } }
+    await runAsyncAction(
+      () => action(() => mounted.current && started === epoch.current),
+      (cause) => {
+        setAccess(null); setResult(null);
+        if (cause instanceof ApiRequestError && cause.code === "datev_reconnect_required") setReconnectFor(tokenVersion);
+        setError(liveError(cause instanceof ApiRequestError ? cause.code : undefined, de));
+      },
+      () => {
+        lock.current = false;
+        if (mounted.current) { setBusy(false); setReady(false); setReload((n) => n + 1); }
+      },
+    );
   }
   function clearRead() { setAccess(null); setResult(null); }
   const stateLabels: Record<string,string> = { not_configured: t.notConfigured, disconnected: t.disconnected, connected: t.connected, reconnect_required: t.reconnect, revocation_pending: t.revoking };
@@ -110,6 +120,18 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
   function matchesCompany(value: { mode: string; consultant_number: number; client_number: number }) {
     if (value.mode !== connection?.mode || value.consultant_number !== Number(profile?.consultant_number) || value.client_number !== Number(profile?.client_number)) throw new ApiRequestError("DATEV company mismatch", { code: "datev_client_mismatch" });
   }
+  const checkedAtLabel = connection?.checked_at ? date(connection.checked_at) : null;
+  const checkedNumbersLabel =
+    connection?.checked_consultant != null && connection?.checked_client != null
+      ? `${connection.checked_consultant} / ${connection.checked_client}`
+      : null;
+  const checkedParts = [checkedAtLabel, checkedNumbersLabel].filter(Boolean).join(" · ");
+  const checkedSummary = checkedParts || t.never;
+  const sessionTermElement = connection?.long_term
+    ? <div><dt className="text-muted-foreground">{t.longTermFor}</dt><dd>{connection.bound_consultant} / {connection.bound_client}</dd></div>
+    : connection?.session_expires_at
+      ? <div><dt className="text-muted-foreground">{t.session}</dt><dd>{date(connection.session_expires_at)}</dd></div>
+      : null;
   return <div className="min-w-0 space-y-3" data-testid="datev-live-connection">
     <DatevSetupSection icon={Plug} title={t.title} description={t.hint} action={<Badge variant="outline">{!ready ? error ? t.unavailable : t.loading : requiresReconnect ? t.reconnect : stateLabels[connection?.status ?? "not_configured"] ?? t.reconnect}</Badge>}>
       {error ? <p role="alert" className="break-words text-sm text-destructive">{error}</p> : null}
@@ -130,7 +152,7 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
       {connection?.configured && !here ? <p role="note" className="break-words text-xs text-amber-700 dark:text-amber-400">{t.otherSite} {connection.redirect_uri ? `${new URL(connection.redirect_uri).origin}/admin/datev` : ""}</p> : null}
       {busy ? <p role="status" className="text-sm text-muted-foreground">{t.busy}</p> : null}
       <p className="text-xs text-muted-foreground">{t.numbersHint}</p><div className="text-xs text-muted-foreground">{context}</div>
-      {connection?.configured ? <dl className="grid gap-2 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">{t.checked}</dt><dd>{[connection.checked_at ? date(connection.checked_at) : null, connection.checked_consultant != null && connection.checked_client != null ? `${connection.checked_consultant} / ${connection.checked_client}` : null].filter(Boolean).join(" · ") || t.never}</dd></div><div><dt className="text-muted-foreground">{t.expires}</dt><dd>{date(connection.expires_at)}</dd></div>{connection.long_term ? <div><dt className="text-muted-foreground">{t.longTermFor}</dt><dd>{connection.bound_consultant} / {connection.bound_client}</dd></div> : connection.session_expires_at ? <div><dt className="text-muted-foreground">{t.session}</dt><dd>{date(connection.session_expires_at)}</dd></div> : null}</dl> : null}
+      {connection?.configured ? <dl className="grid gap-2 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">{t.checked}</dt><dd>{checkedSummary}</dd></div><div><dt className="text-muted-foreground">{t.expires}</dt><dd>{date(connection.expires_at)}</dd></div>{sessionTermElement}</dl> : null}
       {connection?.configured && !connection.long_term ? <p className="text-xs text-muted-foreground">{t.sessionHint}{!connection.has_tokens && !canLongTerm ? ` ${t.longTermNeedsCheck}` : ""}</p> : null}
       {canAdmin ? <>
       <DatevActionButton title={t.revokeLink} description={describe("portal")} size="sm" onConfirm={() => { window.open("https://apps.datev.de/tokrevui", "_blank", "noopener,noreferrer"); }}>{t.revokeLink}</DatevActionButton>
@@ -154,7 +176,7 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
       </> : null}
       {access ? <section className="space-y-2 rounded-md border p-3" aria-label={t.services}>
         <h3 className="text-sm font-medium"><SectionHeading icon={Cable}>{t.services}</SectionHeading></h3><p className="text-xs text-muted-foreground">{t.servicesHint}</p>
-        {access.clients.map((company) => <div key={company.id} className="space-y-2"><p className="text-sm font-medium">{company.name}</p><p className="text-xs">Beraternummer: {company.consultant_number} · Mandantennummer: {company.client_number}</p><ul className="space-y-1 text-sm">{company.services.map((service, index) => <li key={`${service.name}-${index}`}>{service.name}</li>)}</ul>{company.services.length === 0 ? <p className="text-sm">{t.noServices}</p> : null}</div>)}
+        {access.clients.map((company) => <div key={company.id} className="space-y-2"><p className="text-sm font-medium">{company.name}</p><p className="text-xs">Beraternummer: {company.consultant_number} · Mandantennummer: {company.client_number}</p><ul className="space-y-1 text-sm">{company.services.map((service) => <li key={`${service.name}:${service.scopes.join(",")}`}>{service.name}</li>)}</ul>{company.services.length === 0 ? <p className="text-sm">{t.noServices}</p> : null}</div>)}
       </section> : null}
     </DatevSetupSection>
     {canStaffPath("/invoices") ? <DatevSetupSection icon={Download} title={t.readTitle}>
@@ -170,7 +192,7 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
     </DatevSetupSection>
     : null}
     <DatevSetupSection icon={History} title={t.history}>
-      {historyError ? <p role="alert" className="text-sm text-destructive">{t.historyError}</p> : events.length === 0 ? <p className="text-xs text-muted-foreground">{t.noHistory}</p> : <ul className="space-y-2">{events.map((item, index) => <li key={`${item.created_at}-${index}`} className="flex flex-wrap justify-between gap-2 border-b border-border/50 pb-2 text-xs"><span>{date(item.created_at)} · {kinds[item.operation as ReadKind] ?? ({ configure: t.save, authorize: t.connect, check: t.check, disconnect: t.disconnect }[item.operation] ?? item.operation)}</span><span>{["success", "saved", "connected", "disconnected"].includes(item.outcome) ? t.success : item.outcome === "started" ? t.started : item.outcome === "disconnected_unconfirmed" ? t.revoking : `${t.failed}: ${liveError(item.outcome, de)}`}{item.record_count ? ` · ${item.record_count}` : ""}</span></li>)}</ul>}
+      {historyError ? <p role="alert" className="text-sm text-destructive">{t.historyError}</p> : events.length === 0 ? <p className="text-xs text-muted-foreground">{t.noHistory}</p> : <ul className="space-y-2">{events.map((item) => <li key={`${item.created_at}:${item.operation}:${item.outcome}:${item.record_count}`} className="flex flex-wrap justify-between gap-2 border-b border-border/50 pb-2 text-xs"><span>{date(item.created_at)} · {kinds[item.operation as ReadKind] ?? ({ configure: t.save, authorize: t.connect, check: t.check, disconnect: t.disconnect }[item.operation] ?? item.operation)}</span><span>{["success", "saved", "connected", "disconnected"].includes(item.outcome) ? t.success : item.outcome === "started" ? t.started : item.outcome === "disconnected_unconfirmed" ? t.revoking : `${t.failed}: ${liveError(item.outcome, de)}`}{item.record_count ? ` · ${item.record_count}` : ""}</span></li>)}</ul>}
     </DatevSetupSection>
   </div>;
 }

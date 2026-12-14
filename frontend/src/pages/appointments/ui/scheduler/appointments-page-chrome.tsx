@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ArrowLeft, CalendarDays, ClipboardPenLine, Plus, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ export function AppointmentsPageChrome({
   refreshTitle,
   canCreate,
   reportsToggleLabel,
-  reportsToggleActive = false,
+  reportsToggleActive: reportsToggleActiveProp,
   onToggleReports,
   backTo,
   backLabel,
@@ -39,6 +40,7 @@ export function AppointmentsPageChrome({
   appointmentsAuxiliaryError,
   metadataError,
 }: AppointmentsPageChromeProps) {
+  const reportsToggleActive = reportsToggleActiveProp ?? false;
   return (
     <div className="space-y-4">
       {backTo ? (
@@ -119,3 +121,5 @@ export function AppointmentsPageChrome({
     </div>
   );
 }
+
+export const MemoizedAppointmentsPageChrome = memo(AppointmentsPageChrome);

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { Hospital, Layers3 } from "lucide-react";
 
 import { AdminTableCard } from "@/components/admin-page-patterns";
@@ -31,13 +31,16 @@ import {
   ReportTaxonomyBadge,
 } from "./reports-primitives";
 
-export function ReportsClinicServiceSections({
+const clinicRowId = (row: ClinicReportRow) => row.provider_id;
+const serviceTypeRowId = (row: ServiceTypeReportRow) => row.service_type;
+
+export const ReportsClinicServiceSections = memo(function ReportsClinicServiceSections({
   clinics,
   serviceTypes,
   showClinics,
   showServiceTypes,
   selectedClinicId,
-  detail,
+  activeClinicId,
   exportingSection,
   lang,
   locale,
@@ -53,7 +56,7 @@ export function ReportsClinicServiceSections({
   showClinics: boolean;
   showServiceTypes: boolean;
   selectedClinicId: string;
-  detail: ReportDetailState;
+  activeClinicId: string | null;
   exportingSection: string;
   lang: Lang;
   locale: string;
@@ -64,6 +67,10 @@ export function ReportsClinicServiceSections({
   onSelectDetail: (detail: ReportDetailState) => void;
   onExport: (section: ReportExportSection) => void;
 }) {
+  const handleSelectClinicRow = useCallback(
+    (row: ClinicReportRow) => onSelectDetail({ kind: "clinic", row }),
+    [onSelectDetail],
+  );
   const clinicColumns = useMemo<ColumnDef<ClinicReportRow>[]>(
     () => [
       {
@@ -237,11 +244,11 @@ export function ReportsClinicServiceSections({
             <DataTable
               rows={clinics}
               columns={clinicColumns}
-              rowId={(row) => row.provider_id}
+              rowId={clinicRowId}
               mobilePrimaryColumnId="clinic"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.clinics}
-              activeRowId={detail?.kind === "clinic" ? detail.row.provider_id : null}
-              onRowClick={(row) => onSelectDetail({ kind: "clinic", row })}
+              activeRowId={activeClinicId}
+              onRowClick={handleSelectClinicRow}
               rowActions={(row) => (
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <Button
@@ -286,7 +293,7 @@ export function ReportsClinicServiceSections({
             <DataTable
               rows={serviceTypes}
               columns={serviceTypeColumns}
-              rowId={(row) => row.service_type}
+              rowId={serviceTypeRowId}
               mobilePrimaryColumnId="service_type"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.serviceTypes}
               emptyState={<ReportTableEmpty message={text.serviceTypeReport.empty} />}
@@ -296,4 +303,4 @@ export function ReportsClinicServiceSections({
       ) : null}
     </>
   );
-}
+});

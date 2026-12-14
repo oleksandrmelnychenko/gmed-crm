@@ -29,6 +29,7 @@ import {
   appointmentTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import {
   INTERPRETER_REPORT_CHANGED_CODE,
   isInterpreterReportStatusOpen,
@@ -106,8 +107,15 @@ type ReportSectionPatch =
   | Partial<ReportSectionState>
   | ((current: ReportSectionState) => Partial<ReportSectionState>);
 
+type ReportSyncSnapshot = {
+  approval_status: string;
+  interpreter_id?: string | null;
+  hours: string;
+  report_text: string | null;
+};
+
 function createReportSectionState(
-  detailReport: ReportSummary | null,
+  detailReport: ReportSyncSnapshot | null,
   assignedInterpreterId?: string | null,
   appointmentId = "",
 ): ReportSectionState {
@@ -171,20 +179,37 @@ function useAppointmentReportSectionContent({
 
   const detailReportId = detailReport?.id ?? null;
   const detailReportStatus = detailReport?.approval_status ?? null;
+  const detailReportInterpreterId = detailReport?.interpreter_id ?? null;
   const detailReportHours = detailReport?.hours ?? null;
   const detailReportText = detailReport?.report_text ?? null;
 
   useEffect(() => {
+    const reportSnapshot: ReportSyncSnapshot | null =
+      detailReportId !== null &&
+      detailReportStatus !== null &&
+      detailReportHours !== null
+        ? {
+            approval_status: detailReportStatus,
+            interpreter_id: detailReportInterpreterId,
+            hours: detailReportHours,
+            report_text: detailReportText,
+          }
+        : null;
     dispatchReportState((current) => {
       if (current.editorOpen && current.syncedAppointmentId === detail.id) {
         return {};
       }
-      return createReportSectionState(detailReport, detail.interpreter_id, detail.id);
+      return createReportSectionState(
+        reportSnapshot,
+        detail.interpreter_id,
+        detail.id,
+      );
     });
   }, [
     detail.id,
     detail.interpreter_id,
     detailReportId,
+    detailReportInterpreterId,
     detailReportStatus,
     detailReportHours,
     detailReportText,
@@ -199,29 +224,33 @@ function useAppointmentReportSectionContent({
     }
 
     dispatchReportState({ busyAction: "report-submit", formError: "" });
-    try {
-      await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
-        method: "POST",
-        body: JSON.stringify({
-          hours,
-          report_text: form.reportText.trim() || null,
-        }),
-      });
-      dispatchReportState({
-        editorOpen: false,
-        formError: "",
-      });
-      onRefresh();
-    } catch (error) {
-      dispatchReportState({
-        formError: appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_submit_report"),
-        ),
-      });
-    } finally {
-      dispatchReportState({ busyAction: "" });
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
+          method: "POST",
+          body: JSON.stringify({
+            hours,
+            report_text: form.reportText.trim() || null,
+          }),
+        });
+        dispatchReportState({
+          editorOpen: false,
+          formError: "",
+        });
+        onRefresh();
+      },
+      (error) => {
+        dispatchReportState({
+          formError: appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_submit_report"),
+          ),
+        });
+      },
+      () => {
+        dispatchReportState({ busyAction: "" });
+      },
+    );
   }
 
   async function handleApproveReport() {
@@ -241,42 +270,46 @@ function useAppointmentReportSectionContent({
     }
 
     dispatchReportState({ busyAction: "report-approve", formError: "" });
-    try {
-      if (pendingEdited && editedHours !== null) {
-        await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
+    await runWithErrorHandling(
+      async () => {
+        if (pendingEdited && editedHours !== null) {
+          await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
+            method: "POST",
+            body: JSON.stringify({
+              hours: editedHours,
+              report_text: form.reportText.trim() || null,
+            }),
+          });
+        }
+        const shownHours = editedHours ?? Number(detailReport?.hours);
+        await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/approve`, {
           method: "POST",
           body: JSON.stringify({
-            hours: editedHours,
-            report_text: form.reportText.trim() || null,
+            ...reportReviewBody(rejectReason),
+            ...(Number.isFinite(shownHours) ? { expected_hours: shownHours } : {}),
           }),
         });
-      }
-      const shownHours = editedHours ?? Number(detailReport?.hours);
-      await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/approve`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...reportReviewBody(rejectReason),
-          ...(Number.isFinite(shownHours) ? { expected_hours: shownHours } : {}),
-        }),
-      });
-      dispatchReportState({ rejectReason: "", editorOpen: false, formError: "" });
-      onRefresh();
-    } catch (error) {
-      if (
-        error instanceof ApiRequestError &&
-        (error.body as { code?: unknown } | null)?.code === INTERPRETER_REPORT_CHANGED_CODE
-      ) {
+        dispatchReportState({ rejectReason: "", editorOpen: false, formError: "" });
         onRefresh();
-      }
-      dispatchReportState({
-        formError: appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_approve_report"),
-        ),
-      });
-    } finally {
-      dispatchReportState({ busyAction: "" });
-    }
+      },
+      (error) => {
+        if (
+          error instanceof ApiRequestError &&
+          (error.body as { code?: unknown } | null)?.code === INTERPRETER_REPORT_CHANGED_CODE
+        ) {
+          onRefresh();
+        }
+        dispatchReportState({
+          formError: appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_approve_report"),
+          ),
+        });
+      },
+      () => {
+        dispatchReportState({ busyAction: "" });
+      },
+    );
   }
 
   async function handleRejectReport() {
@@ -287,27 +320,31 @@ function useAppointmentReportSectionContent({
       return;
     }
     dispatchReportState({ busyAction: "report-reject", formError: "" });
-    try {
-      await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/reject`, {
-        method: "POST",
-        body: JSON.stringify(reportReviewBody(rejectReason)),
-      });
-      dispatchReportState({
-        rejectReason: "",
-        editorOpen: false,
-        formError: "",
-      });
-      onRefresh();
-    } catch (error) {
-      dispatchReportState({
-        formError: appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_reject_report"),
-        ),
-      });
-    } finally {
-      dispatchReportState({ busyAction: "" });
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/reject`, {
+          method: "POST",
+          body: JSON.stringify(reportReviewBody(rejectReason)),
+        });
+        dispatchReportState({
+          rejectReason: "",
+          editorOpen: false,
+          formError: "",
+        });
+        onRefresh();
+      },
+      (error) => {
+        dispatchReportState({
+          formError: appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_reject_report"),
+          ),
+        });
+      },
+      () => {
+        dispatchReportState({ busyAction: "" });
+      },
+    );
   }
 
   const reportStatusTone =

@@ -6,6 +6,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { apiFetch } from "@/lib/api";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
+import { runWithErrorHandling } from "../model/async-runner";
 
 type ReviewEvent = { id: string; at: string; by: string; test_mode: boolean; automatic: boolean };
 export type DocumentReviewState = { sent: ReviewEvent | null; acknowledged: ReviewEvent | null; can_record?: boolean };
@@ -35,14 +36,19 @@ export function DocumentReviewStatus({
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      try {
-        const next = await apiFetch<DocumentReviewState>(`/documents/${documentId}/review-status`, { forceFresh: true });
-        if (!cancelled) {
-          setState(next);
-          setError(false);
-          if (next.sent || next.acknowledged) onProtectedRef.current?.();
-        }
-      } catch { if (!cancelled) setError(true); }
+      await runWithErrorHandling(
+        async () => {
+          const next = await apiFetch<DocumentReviewState>(`/documents/${documentId}/review-status`, { forceFresh: true });
+          if (!cancelled) {
+            setState(next);
+            setError(false);
+            if (next.sent || next.acknowledged) onProtectedRef.current?.();
+          }
+        },
+        () => {
+          if (!cancelled) setError(true);
+        },
+      );
     }
     void load();
     const timer = setInterval(() => void load(), 10_000);
@@ -51,11 +57,14 @@ export function DocumentReviewStatus({
   async function record() {
     if (inFlight.current || !state || !confirming || confirming.sent_event_id !== (state.sent?.id ?? null)) return;
     inFlight.current = true; setBusy(true); setActionError(false);
-    try {
-      await apiFetch(`/documents/${documentId}/review-status`, { method: "POST", body: JSON.stringify(confirming) });
-      setConfirming(null);
-    } catch { setActionError(true); }
-    finally { inFlight.current = false; setBusy(false); setRevision(value => value + 1); }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch(`/documents/${documentId}/review-status`, { method: "POST", body: JSON.stringify(confirming) });
+        setConfirming(null);
+      },
+      () => { setActionError(true); },
+      () => { inFlight.current = false; setBusy(false); setRevision(value => value + 1); },
+    );
   }
   if (error) return <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">{tx("Не удалось проверить статус ознакомления", "Kenntnisnahmestatus konnte nicht geprüft werden")}<Button size="xs" variant="outline" onClick={() => setRevision(value => value + 1)}>{tx("Повторить", "Erneut versuchen")}</Button></div>;
   if (!state) return <span className="mt-2 block text-xs text-muted-foreground">{tx("Проверка статуса ознакомления…", "Kenntnisnahmestatus wird geprüft…")}</span>;

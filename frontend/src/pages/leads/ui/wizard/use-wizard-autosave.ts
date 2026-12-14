@@ -13,11 +13,9 @@ import { apiFetch } from "@/lib/api";
 import type { LeadDetail } from "@/lib/api/types";
 import type { Lang } from "@/lib/i18n";
 import { completeCaseIntake } from "@/pages/cases/data/case-api";
-import type { ContractItem, QuoteItem } from "@/pages/contracts/model/types";
 import type { DocumentItem } from "@/pages/documents/model/types";
 import { createOrder } from "@/pages/orders/data/order-api";
 import type { ServiceLine } from "@/pages/orders/model/order-service-line";
-import type { OrderSummary } from "@/pages/orders/model/types";
 import type { PatientClinicalProfile } from "@/pages/patients/data/patient-clinical";
 import type { RelationItem } from "@/pages/patients/model/detail-tab-types";
 import type { PatientDetail } from "@/pages/patients/model/list-model";
@@ -33,6 +31,11 @@ import {
   updateLeadStatus,
   updateLeadWizard,
 } from "../../data/leads-api";
+import {
+  runWithErrorHandling,
+  runWithFinally,
+  throwError,
+} from "../../model/async-runner";
 import type { createPayerAutosaveRegistry } from "../../model/lead-payer-autosave";
 import {
   fillMissingFromSeed,
@@ -56,10 +59,8 @@ import {
   autosaveErrorDetailText,
   autosavePayload,
   autosaveSnapshotSignature,
-  blankDraft,
   clientFormPayloadValues,
   documentsValidationIssues,
-  draftFromExistingPatient,
   draftFromLead,
   errorText,
   qualificationDocumentIssues,
@@ -67,7 +68,6 @@ import {
   withoutClearedUkrainianLanguage,
   withoutUnchangedClientFormAnswers,
 } from "../../model/lead-wizard-helpers";
-import type { OrderDocsSubtab } from "../../model/lead-wizard-steps";
 import {
   AUTOSAVE_DELAY_MS,
   MASTER_FIELD_IDS,
@@ -76,7 +76,6 @@ import {
   type AutosaveSnapshot,
   type AutosaveStatus,
   type CaseListItem,
-  type CommercialDocumentKind,
   type Draft,
   type MasterFieldKey,
   type StepId,
@@ -164,36 +163,16 @@ export interface UseWizardAutosaveParams {
   openValidationIssue: (issue: ValidationIssue) => void;
   showWizardError: (nextError: unknown) => void;
   clearServerValidation: () => void;
-  resetLookupsForNewLead: () => void;
-  resetClinicalState: () => void;
   setCreatedLeadId: Dispatch<SetStateAction<string | null>>;
   setLead: Dispatch<SetStateAction<LeadDetail | null>>;
   setDraft: Dispatch<SetStateAction<Draft | null>>;
   setConvertedByServer: Dispatch<SetStateAction<boolean>>;
   setTrustedContactsBase: Dispatch<SetStateAction<TrustedContactPayload[]>>;
-  setNewLeadCustody: Dispatch<SetStateAction<LeadCustody | "">>;
   setRepresentationVersion: Dispatch<SetStateAction<number>>;
   setStep: Dispatch<SetStateAction<StepId>>;
-  setOrderDocsSubtab: Dispatch<SetStateAction<OrderDocsSubtab>>;
-  setDocuments: Dispatch<SetStateAction<DocumentItem[]>>;
   setCases: Dispatch<SetStateAction<CaseListItem[]>>;
-  setContracts: Dispatch<SetStateAction<ContractItem[]>>;
-  setOrders: Dispatch<SetStateAction<OrderSummary[]>>;
-  setQuotes: Dispatch<SetStateAction<QuoteItem[]>>;
-  setLines: Dispatch<SetStateAction<ServiceLine[]>>;
-  setPrepayment: Dispatch<SetStateAction<boolean>>;
-  setPrepaymentAmount: Dispatch<SetStateAction<string>>;
-  setPrepaymentDeadline: Dispatch<SetStateAction<string>>;
-  setSignedPatient: Dispatch<SetStateAction<boolean>>;
-  setSignedAgency: Dispatch<SetStateAction<boolean>>;
-  setPaidAmount: Dispatch<SetStateAction<string>>;
-  setLoading: Dispatch<SetStateAction<boolean>>;
   setBusy: Dispatch<SetStateAction<string | null>>;
   setError: Dispatch<SetStateAction<string>>;
-  setCommercialDocumentErrors: Dispatch<
-    SetStateAction<Partial<Record<CommercialDocumentKind, string>>>
-  >;
-  setCommercialQuoteError: Dispatch<SetStateAction<string>>;
   setAutosaveStatus: Dispatch<SetStateAction<AutosaveStatus>>;
   setAutosaveError: Dispatch<SetStateAction<string>>;
   setTouchedMasterFields: Dispatch<SetStateAction<Set<MasterFieldKey>>>;
@@ -204,10 +183,8 @@ export interface UseWizardAutosaveParams {
   setServerContactError: Dispatch<
     SetStateAction<{ contactId: string; message: string } | null>
   >;
-  setBirthDateEntryError: Dispatch<SetStateAction<string | null>>;
   setOrderValidationAttempted: Dispatch<SetStateAction<boolean>>;
   setValidationContext: Dispatch<SetStateAction<ValidationContext | null>>;
-  setInitialServiceOptions: Dispatch<SetStateAction<string[]>>;
 }
 
 export function useWizardAutosave({
@@ -270,44 +247,24 @@ export function useWizardAutosave({
   openValidationIssue,
   showWizardError,
   clearServerValidation,
-  resetLookupsForNewLead,
-  resetClinicalState,
   setCreatedLeadId,
   setLead,
   setDraft,
   setConvertedByServer,
   setTrustedContactsBase,
-  setNewLeadCustody,
   setRepresentationVersion,
   setStep,
-  setOrderDocsSubtab,
-  setDocuments,
   setCases,
-  setContracts,
-  setOrders,
-  setQuotes,
-  setLines,
-  setPrepayment,
-  setPrepaymentAmount,
-  setPrepaymentDeadline,
-  setSignedPatient,
-  setSignedAgency,
-  setPaidAmount,
-  setLoading,
   setBusy,
   setError,
-  setCommercialDocumentErrors,
-  setCommercialQuoteError,
   setAutosaveStatus,
   setAutosaveError,
   setTouchedMasterFields,
   setMasterValidationAttempted,
   setServerMasterError,
   setServerContactError,
-  setBirthDateEntryError,
   setOrderValidationAttempted,
   setValidationContext,
-  setInitialServiceOptions,
 }: UseWizardAutosaveParams) {
   const [issuedPortalAccess, setIssuedPortalAccess] = useState<
     (PortalCredentials & { language: string }) | null
@@ -330,114 +287,15 @@ export function useWizardAutosave({
       ? clientFormPayloadValues(draftFromLead(lead))
       : null;
   }, [lead]);
-  const creationKeyRef = useRef(creationKey ?? crypto.randomUUID());
+  const [initialCreationKey] = useState(
+    () => creationKey ?? crypto.randomUUID(),
+  );
+  const creationKeyRef = useRef(initialCreationKey);
   const pendingParentProfileLeadRef = useRef<string | null>(null);
   const autosaveSnapshotRef = useRef<AutosaveSnapshot | null>(autosaveSnapshot);
   useEffect(() => {
     autosaveSnapshotRef.current = autosaveSnapshot;
   }, [autosaveSnapshot]);
-
-  useEffect(() => {
-    if (!open || !createMode || leadId || hydratedRef.current === "__new__") return;
-
-    const nextDraft = existingPatient
-      ? draftFromExistingPatient(existingPatient)
-      : blankDraft();
-    const signature = autosaveSnapshotSignature({
-      draft: nextDraft,
-      lines: [],
-      paidAmount: "",
-      prepayment: false,
-      prepaymentAmount: "",
-      step: "client",
-    });
-
-    hydratedRef.current = "__new__";
-    setLead(null);
-    setDraft(nextDraft);
-    setPrefilledFromSource(null);
-    sourcePersonNameRef.current = null;
-    setTrustedContactsBase([]);
-    setNewLeadCustody("");
-    lastSentTrustedContactsRef.current = null;
-    savedMinorRef.current = false;
-    setStep("client");
-    setOrderDocsSubtab("services");
-    setDocuments([]);
-    setCases([]);
-    setContracts([]);
-    setOrders([]);
-    setQuotes([]);
-    resetLookupsForNewLead();
-    setLines([]);
-    setPrepayment(false);
-    setPrepaymentAmount("");
-    setPrepaymentDeadline("");
-    setSignedPatient(false);
-    setSignedAgency(false);
-    setPaidAmount("");
-    setLoading(false);
-    setError("");
-    setCommercialDocumentErrors({});
-    setCommercialQuoteError("");
-    setAutosaveError("");
-    setAutosaveStatus("idle");
-    setTouchedMasterFields(new Set());
-    setMasterValidationAttempted(false);
-    setServerMasterError(null);
-    setBirthDateEntryError(null);
-    setOrderValidationAttempted(false);
-    setValidationContext(null);
-    wizardStateBaseRef.current = {};
-    currentAutosaveSignatureRef.current = signature;
-    lastSavedAutosaveSignatureRef.current = signature;
-    resetClinicalState();
-    setInitialServiceOptions([]);
-  }, [
-    createMode,
-    currentAutosaveSignatureRef,
-    existingPatient,
-    hydratedRef,
-    lastSavedAutosaveSignatureRef,
-    lastSentTrustedContactsRef,
-    leadId,
-    open,
-    resetClinicalState,
-    resetLookupsForNewLead,
-    savedMinorRef,
-    setAutosaveError,
-    setAutosaveStatus,
-    setBirthDateEntryError,
-    setCases,
-    setCommercialDocumentErrors,
-    setCommercialQuoteError,
-    setContracts,
-    setDocuments,
-    setDraft,
-    setError,
-    setInitialServiceOptions,
-    setLead,
-    setLines,
-    setLoading,
-    setMasterValidationAttempted,
-    setNewLeadCustody,
-    setOrderDocsSubtab,
-    setOrderValidationAttempted,
-    setOrders,
-    setPaidAmount,
-    setPrepayment,
-    setPrepaymentAmount,
-    setPrepaymentDeadline,
-    setQuotes,
-    setServerMasterError,
-    setSignedAgency,
-    setSignedPatient,
-    setStep,
-    setTouchedMasterFields,
-    setTrustedContactsBase,
-    setValidationContext,
-    wizardStateBaseRef,
-  ]);
 
   useEffect(() => {
     if (!open || !createMode || leadId || !sourcePerson) return;
@@ -580,7 +438,8 @@ export function useWizardAutosave({
           setAutosaveStatus("saving");
         }
 
-        try {
+        await runWithErrorHandling(
+          async () => {
           if (!targetLeadId) {
             setExistingParentPatientId(null);
             const created = await createLead({
@@ -709,7 +568,7 @@ export function useWizardAutosave({
               zuweiser: snapshot.draft.referrer.trim(),
             });
             if (prospect.patient_id !== existingPatientId || !prospect.case_id) {
-              throw new Error(
+              throwError(
                 tx(
                   "Не удалось привязать повторное обращение к пациенту",
                   "Die erneute Anfrage konnte dem Patienten nicht zugeordnet werden",
@@ -788,51 +647,53 @@ export function useWizardAutosave({
             setCreatedLeadId(targetLeadId);
             onCreated?.(targetLeadId);
           }
-        } catch (nextError) {
-          if (
-            (hydratedRef.current === targetLeadId ||
-              (!targetLeadId && hydratedRef.current === "__new__")) &&
-            currentAutosaveSignatureRef.current === signature
-          ) {
-            if (isLeadConvertedError(nextError)) {
-              setConvertedByServer(true);
-              setAutosaveError("");
-              setAutosaveStatus("saved");
-              if (targetLeadId) {
-                void fetchLeadDetail(targetLeadId)
-                  .then(setLead)
-                  .catch(() => undefined);
+          },
+          (nextError) => {
+            if (
+              (hydratedRef.current === targetLeadId ||
+                (!targetLeadId && hydratedRef.current === "__new__")) &&
+              currentAutosaveSignatureRef.current === signature
+            ) {
+              if (isLeadConvertedError(nextError)) {
+                setConvertedByServer(true);
+                setAutosaveError("");
+                setAutosaveStatus("saved");
+                if (targetLeadId) {
+                  void fetchLeadDetail(targetLeadId)
+                    .then(setLead)
+                    .catch(() => undefined);
+                }
+                return throwError(nextError);
               }
-              throw nextError;
+              setExistingParentPatientId(
+                existingParentPatientFromError(nextError)?.patientId ?? null,
+              );
+              const refusedField =
+                SERVER_MASTER_FIELDS[leadServerFieldError(nextError) ?? ""];
+              const refusalText =
+                (sourcePerson ? knownPersonContactRefusal(nextError, tx) : null) ??
+                errorText(nextError, tx);
+              setServerMasterError(
+                refusedField
+                  ? { field: refusedField, message: refusalText }
+                  : null,
+              );
+              const refusedContact = leadServerContactError(nextError);
+              setServerContactError(
+                refusedContact
+                  ? {
+                      contactId: refusedContact.contactId,
+                      message: errorText(nextError, tx),
+                    }
+                  : null,
+              );
+              setAutosaveError(refusalText);
+              setAutosaveErrorDetail(autosaveErrorDetailText(stage, nextError));
+              setAutosaveStatus("error");
             }
-            setExistingParentPatientId(
-              existingParentPatientFromError(nextError)?.patientId ?? null,
-            );
-            const refusedField =
-              SERVER_MASTER_FIELDS[leadServerFieldError(nextError) ?? ""];
-            const refusalText =
-              (sourcePerson ? knownPersonContactRefusal(nextError, tx) : null) ??
-              errorText(nextError, tx);
-            setServerMasterError(
-              refusedField
-                ? { field: refusedField, message: refusalText }
-                : null,
-            );
-            const refusedContact = leadServerContactError(nextError);
-            setServerContactError(
-              refusedContact
-                ? {
-                    contactId: refusedContact.contactId,
-                    message: errorText(nextError, tx),
-                  }
-                : null,
-            );
-            setAutosaveError(refusalText);
-            setAutosaveErrorDetail(autosaveErrorDetailText(stage, nextError));
-            setAutosaveStatus("error");
-          }
-          throw nextError;
-        }
+            return throwError(nextError);
+          },
+        );
       };
 
       const queued = saveQueueRef.current.then(run, run);
@@ -1064,24 +925,29 @@ export function useWizardAutosave({
     if (trackBusy) setBusy("save");
     setError("");
     setValidationContext(null);
-    try {
-      const snapshot: AutosaveSnapshot = {
-        draft: source,
-        lines,
-        paidAmount,
-        prepayment,
-        prepaymentAmount,
-        step: target,
-      };
-      currentAutosaveSignatureRef.current = autosaveSnapshotSignature(snapshot);
-      await persistSnapshot(snapshot, true);
-      return true;
-    } catch (nextError) {
-      showWizardError(nextError);
-      return false;
-    } finally {
-      if (trackBusy) setBusy(null);
-    }
+    return runWithFinally(
+      async () => {
+        try {
+          const snapshot: AutosaveSnapshot = {
+            draft: source,
+            lines,
+            paidAmount,
+            prepayment,
+            prepaymentAmount,
+            step: target,
+          };
+          currentAutosaveSignatureRef.current = autosaveSnapshotSignature(snapshot);
+          await persistSnapshot(snapshot, true);
+          return true;
+        } catch (nextError) {
+          showWizardError(nextError);
+          return false;
+        }
+      },
+      () => {
+        if (trackBusy) setBusy(null);
+      },
+    );
   }
 
   async function finishOrder(
@@ -1158,20 +1024,24 @@ export function useWizardAutosave({
     }
     setBusy("intake");
     setValidationContext(null);
-    try {
-      await completeMedicalIntake(intakeDraft);
-      const saved = await save(targetStep, false, intakeDraft);
-      if (saved && lead?.qualification_status !== "qualified") {
-        await updateLeadStatus(leadId, "qualified");
-      }
-      if (saved) await refreshLeadState();
-      return saved ? intakeDraft : null;
-    } catch (nextError) {
-      showWizardError(nextError);
-      return null;
-    } finally {
-      setBusy(null);
-    }
+    return runWithErrorHandling(
+      async () => {
+        await completeMedicalIntake(intakeDraft);
+        const saved = await save(targetStep, false, intakeDraft);
+        if (saved && lead?.qualification_status !== "qualified") {
+          await updateLeadStatus(leadId, "qualified");
+        }
+        if (saved) await refreshLeadState();
+        return saved ? intakeDraft : null;
+      },
+      (nextError) => {
+        showWizardError(nextError);
+        return null;
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   const resetAutosaveOnClose = useCallback(() => {

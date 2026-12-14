@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { CalendarCheck, CalendarRange, Funnel, Wallet } from "lucide-react";
 
 import { DataTable } from "@/components/data-table/data-table";
@@ -26,7 +26,10 @@ import {
   ReportTableEmpty,
 } from "./reports-primitives";
 
-export function ReportsForecastSection({
+const quoteStatusRowId = (row: ForecastQuotePipelineRow) => row.status;
+const clinicCapacityRowId = (row: ForecastClinicCapacityRow) => row.provider_id;
+
+export const ReportsForecastSection = memo(function ReportsForecastSection({
   forecasting,
   forecastSections,
   locale,
@@ -203,7 +206,7 @@ export function ReportsForecastSection({
             <DataTable
               rows={forecasting.quote_pipeline.by_status}
               columns={forecastQuotePipelineColumns}
-              rowId={(row) => row.status}
+              rowId={quoteStatusRowId}
               mobilePrimaryColumnId="status"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.forecastQuotePipeline}
               emptyState={<ReportTableEmpty message={text.countsOnly} />}
@@ -318,7 +321,7 @@ export function ReportsForecastSection({
             <DataTable
               rows={forecasting.clinic_capacity.clinics}
               columns={forecastClinicCapacityColumns}
-              rowId={(row) => row.provider_id}
+              rowId={clinicCapacityRowId}
               mobilePrimaryColumnId="clinic"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.forecastClinicCapacity}
               emptyState={<ReportTableEmpty message={text.countsOnly} />}
@@ -328,4 +331,4 @@ export function ReportsForecastSection({
       ) : null}
     </>
   );
-}
+});

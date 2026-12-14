@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { LoaderCircle, Trash2 } from "lucide-react";
 
 import {
@@ -25,6 +25,81 @@ import {
   type DocumentsPageTranslations,
 } from "../../model/document-page-helpers";
 import type { DocumentItem } from "../../model/types";
+
+const IntakeActionIdContext = createContext("");
+
+function IntakeRowActionsCell({
+  item,
+  canDelete,
+  onApplySuggestion,
+  onDeleteDocument,
+  onOpenDocument,
+  t,
+}: {
+  item: DocumentItem;
+  canDelete: boolean;
+  onApplySuggestion: (item: DocumentItem) => Promise<void>;
+  onDeleteDocument: (item: DocumentItem) => void;
+  onOpenDocument: (id: string) => void;
+  t: DocumentsPageTranslations;
+}) {
+  const actionId = useContext(IntakeActionIdContext);
+  return (
+    <div className="flex items-center gap-1.5">
+      {item.classification_suggestion ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 max-w-full overflow-hidden rounded-md px-2 text-xs"
+          disabled={actionId === item.id}
+          onClick={(event) => {
+            event.stopPropagation();
+            void onApplySuggestion(item);
+          }}
+        >
+          {actionId === item.id ? (
+            <LoaderCircle className="size-3 shrink-0 animate-spin" />
+          ) : null}
+          <span className="truncate">
+            {item.ursprung === "interpreter_upload" && item.status === "draft"
+              ? t.documents_apply_and_release
+              : t.documents_apply_suggestion}
+          </span>
+        </Button>
+      ) : item.ursprung === "manual_intake" ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 rounded-md px-2 text-xs"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenDocument(item.id);
+          }}
+        >
+          {t.documents_open_document}
+        </Button>
+      ) : null}
+      {canDelete && item.ursprung === "manual_intake" && !item.deletion_protected ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 shrink-0 rounded-md text-destructive hover:bg-destructive/10 hover:text-destructive"
+          aria-label={t.common_delete}
+          title={t.common_delete}
+          onClick={(event) => {
+            event.stopPropagation();
+            onDeleteDocument(item);
+          }}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 export type DocumentIntakeQueueTableProps = {
   actionId: string;
@@ -213,64 +288,18 @@ export function DocumentIntakeQueueTable({
         filterType: undefined,
         width: 220,
         render: (item) => (
-          <div className="flex items-center gap-1.5">
-            {item.classification_suggestion ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 max-w-full overflow-hidden rounded-md px-2 text-xs"
-                disabled={actionId === item.id}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void onApplySuggestion(item);
-                }}
-              >
-                {actionId === item.id ? (
-                  <LoaderCircle className="size-3 shrink-0 animate-spin" />
-                ) : null}
-                <span className="truncate">
-                  {item.ursprung === "interpreter_upload" && item.status === "draft"
-                    ? t.documents_apply_and_release
-                    : t.documents_apply_suggestion}
-                </span>
-              </Button>
-            ) : item.ursprung === "manual_intake" ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 rounded-md px-2 text-xs"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenDocument(item.id);
-                }}
-              >
-                {t.documents_open_document}
-              </Button>
-            ) : null}
-            {canDelete && item.ursprung === "manual_intake" && !item.deletion_protected ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 shrink-0 rounded-md text-destructive hover:bg-destructive/10 hover:text-destructive"
-                aria-label={t.common_delete}
-                title={t.common_delete}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDeleteDocument(item);
-                }}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            ) : null}
-          </div>
+          <IntakeRowActionsCell
+            item={item}
+            canDelete={canDelete}
+            onApplySuggestion={onApplySuggestion}
+            onDeleteDocument={onDeleteDocument}
+            onOpenDocument={onOpenDocument}
+            t={t}
+          />
         ),
       },
     ],
     [
-      actionId,
       canDelete,
       formatDateTime,
       l,
@@ -284,38 +313,40 @@ export function DocumentIntakeQueueTable({
   );
 
   return (
-    <DataTableSurface
-      rows={intakeQueuePagination.pagedRows}
-      columns={columns}
-      rowId={(item) => item.id}
-      activeRowId={selectedId || null}
-      defaultDensity="compact"
-      dictionary={t as unknown as Record<string, string>}
-      loading={loading}
-      loadingState={<TabLoader />}
-      emptyState={<span>{emptyText}</span>}
-      tableClassName="min-h-[360px]"
-      toolbarAfter={
-        <DataTablePager
-          pageIndex={intakeQueuePagination.pageIndex}
-          pageSize={intakeQueuePagination.pageSize}
-          totalPages={intakeQueuePagination.totalPages}
-          totalRows={intakeQueuePagination.totalRows}
-          previousLabel={t.pagination_previous}
-          nextLabel={t.pagination_next}
-          onPageChange={intakeQueuePagination.onPageChange}
-        />
-      }
-      onRowClick={(item) => onOpenDocument(item.id)}
-      rowAccent={() => "bg-amber-500"}
-      footer={({ filteredCount, totalCount }) => (
-        <span className="tabular-nums">
-          {filteredCount === totalCount
-            ? `${totalCount}`
-            : `${filteredCount} / ${totalCount}`}
-        </span>
-      )}
-    />
+    <IntakeActionIdContext.Provider value={actionId}>
+      <DataTableSurface
+        rows={intakeQueuePagination.pagedRows}
+        columns={columns}
+        rowId={(item) => item.id}
+        activeRowId={selectedId || null}
+        defaultDensity="compact"
+        dictionary={t as unknown as Record<string, string>}
+        loading={loading}
+        loadingState={<TabLoader />}
+        emptyState={<span>{emptyText}</span>}
+        tableClassName="min-h-[360px]"
+        toolbarAfter={
+          <DataTablePager
+            pageIndex={intakeQueuePagination.pageIndex}
+            pageSize={intakeQueuePagination.pageSize}
+            totalPages={intakeQueuePagination.totalPages}
+            totalRows={intakeQueuePagination.totalRows}
+            previousLabel={t.pagination_previous}
+            nextLabel={t.pagination_next}
+            onPageChange={intakeQueuePagination.onPageChange}
+          />
+        }
+        onRowClick={(item) => onOpenDocument(item.id)}
+        rowAccent={() => "bg-amber-500"}
+        footer={({ filteredCount, totalCount }) => (
+          <span className="tabular-nums">
+            {filteredCount === totalCount
+              ? `${totalCount}`
+              : `${filteredCount} / ${totalCount}`}
+          </span>
+        )}
+      />
+    </IntakeActionIdContext.Provider>
   );
 }
 

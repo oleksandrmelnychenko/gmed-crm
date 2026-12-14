@@ -52,6 +52,10 @@ export const PAYER_QUESTIONNAIRE_FIELDS = [
 
 export type PayerQuestionnaireField = (typeof PAYER_QUESTIONNAIRE_FIELDS)[number];
 
+const ADDITIONAL_IDENTITY_BLOCKS: ReadonlySet<string> = new Set(["F", "H", "J", "K", "L"]);
+const FUNDS_SOURCE_SET: ReadonlySet<string> = new Set(FUNDS_SOURCES);
+const PAYER_QUESTIONNAIRE_FIELD_SET: ReadonlySet<string> = new Set(PAYER_QUESTIONNAIRE_FIELDS);
+
 export function payerAdditionalIdentityNeeded(
   questionnaire: Pick<LeadPayerQuestionnaire, "answers" | "funds_proof_required">,
   followUp?: LeadRequestFollowUp | null,
@@ -59,8 +63,8 @@ export function payerAdditionalIdentityNeeded(
 ): boolean {
   const answers = questionnaire.answers;
   return questionnaire.funds_proof_required
-    || [answers.pep_self, answers.pep_related, answers.sanctions_links].some((answer) => answer === true)
-    || Boolean(followUp?.blocks.some((block) => ["F", "H", "J", "K", "L"].includes(block)))
+    || answers.pep_self === true || answers.pep_related === true || answers.sanctions_links === true
+    || Boolean(followUp?.blocks.some((block) => ADDITIONAL_IDENTITY_BLOCKS.has(block)))
     || Boolean(representativeId && followUp?.representatives?.some((person) => person.id === representativeId));
 }
 
@@ -189,9 +193,13 @@ export function payerQuestionnaireSummary(
 const answerFrom = (value: boolean | null) => (value === null ? "" : value ? "yes" : "no");
 
 function sortedSources(values: readonly string[]): string[] {
-  const unique = Array.from(new Set(values));
-  const known = FUNDS_SOURCES.filter((source) => unique.includes(source));
-  return [...known, ...unique.filter((value) => !(FUNDS_SOURCES as readonly string[]).includes(value))];
+  const unique = new Set(values);
+  const known = FUNDS_SOURCES.filter((source) => unique.has(source));
+  const extra: string[] = [];
+  for (const value of unique) {
+    if (!FUNDS_SOURCE_SET.has(value)) extra.push(value);
+  }
+  return extra.length > 0 ? [...known, ...extra] : known;
 }
 
 export function draftFromPayerQuestionnaire(questionnaire: Pick<LeadPayerQuestionnaire, "answers"> | null | undefined): PayerQuestionnaireDraft {
@@ -243,7 +251,7 @@ export function withRejectedPayerField(
   field: string,
   draft: PayerQuestionnaireDraft,
 ): RejectedPayerFields | null {
-  if (!(PAYER_QUESTIONNAIRE_FIELDS as readonly string[]).includes(field)) return null;
+  if (!PAYER_QUESTIONNAIRE_FIELD_SET.has(field)) return null;
   const key = field as PayerQuestionnaireField;
   return { ...rejected, [key]: payerQuestionnaireValue(key, draft) };
 }

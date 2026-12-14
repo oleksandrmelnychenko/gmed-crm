@@ -50,6 +50,8 @@ function taskPriorityChipClass(priority: string) {
   }
 }
 
+const getRowId = <T extends { id: string }>(item: T) => item.id;
+
 function followUpTableToolbarStart(
   icon: LucideIcon,
   title: string | undefined,
@@ -205,14 +207,20 @@ export function AppointmentRemindersTable({
         ),
       },
     ],
-    [lang, tr],
+    [
+      appointmentText,
+      closedWithoutCompletionLabel,
+      formatAppointmentDateTimeLabel,
+      lang,
+      tr,
+    ],
   );
 
   return (
     <DataTableSurface
       rows={pagination.pagedRows}
       columns={columns}
-      rowId={(item) => item.id}
+      rowId={getRowId}
       dictionary={tr}
       emptyState={<EmptyCell>{emptyText}</EmptyCell>}
       toolbarStart={followUpTableToolbarStart(BellRing, title, toolbarExtra)}
@@ -360,14 +368,22 @@ export function AppointmentTasksTable({
         ),
       },
     ],
-    [lang, tr],
+    [
+      appointmentText,
+      formatAppointmentDateTimeLabel,
+      lang,
+      roleLabel,
+      taskPriorityLabel,
+      taskStatusLabel,
+      tr,
+    ],
   );
 
   return (
     <DataTableSurface
       rows={pagination.pagedRows}
       columns={columns}
-      rowId={(item) => item.id}
+      rowId={getRowId}
       dictionary={tr}
       emptyState={<EmptyCell>{emptyText}</EmptyCell>}
       toolbarStart={followUpTableToolbarStart(ListChecks, title, toolbarExtra)}

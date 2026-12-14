@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Building2, Stethoscope, UserRound } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +22,7 @@ const MOBILE_CARDS_LANGUAGE_HELPERS = {
   roleLabel,
 };
 
-export function MobilePeopleCards({
+export const MobilePeopleCards = memo(function MobilePeopleCards({
   forceNonMedical,
   labels,
   lang,
@@ -69,7 +70,7 @@ export function MobilePeopleCards({
       {rows.map((row) => (
         <article
           key={`${row.person_type}:${row.shared_identity_id ?? row.person_id}`}
-          className="rounded-lg bg-card p-3"
+          className="rounded-lg bg-card p-3 [content-visibility:auto] [contain-intrinsic-size:auto_190px]"
         >
           <div className="flex items-start gap-2.5">
             <div className="flex size-5 shrink-0 items-center justify-center text-foreground">
@@ -185,4 +186,4 @@ export function MobilePeopleCards({
       ))}
     </div>
   );
-}
+});

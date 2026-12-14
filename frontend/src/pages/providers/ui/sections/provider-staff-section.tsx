@@ -20,6 +20,8 @@ import type {
   ProviderStaffRoleItem,
 } from "../../model/types";
 
+const staffRowId = (staff: ProviderStaff) => staff.id;
+
 export function StaffSection({
   detail,
   busy,
@@ -96,7 +98,7 @@ export function StaffSection({
       },
       {
         id: "department",
-        label: l("providers_staff_department"),
+        label: t.uiText["providers_staff_department"] ?? "providers_staff_department",
         accessor: (staff) => staff.department ?? "",
         searchable: true,
         width: 170,
@@ -109,7 +111,7 @@ export function StaffSection({
       },
       {
         id: "contacts",
-        label: l("providers_contacts"),
+        label: t.uiText["providers_contacts"] ?? "providers_contacts",
         accessor: (staff) => contactSummary(staff.contacts),
         searchable: true,
         width: 240,
@@ -126,7 +128,7 @@ export function StaffSection({
       },
       {
         id: "notes",
-        label: l("providers_staff_notes"),
+        label: t.uiText["providers_staff_notes"] ?? "providers_staff_notes",
         accessor: (staff) => staff.notes ?? "",
         searchable: true,
         width: 240,
@@ -140,14 +142,14 @@ export function StaffSection({
         ),
       },
     ],
-    [l, lang, staffRoles, t],
+    [humanizeCode, lang, staffRoleLabel, staffRoles, t],
   );
 
   return (
     <DataTableSurface
       rows={detail.staff}
       columns={staffColumns}
-      rowId={(staff) => staff.id}
+      rowId={staffRowId}
       dictionary={t as unknown as Record<string, string>}
       onRowClick={(staff) => onOpen(staff)}
       emptyState={

@@ -48,14 +48,12 @@ import {
   MemoizedAppointmentDoctorFollowUpSection,
   MemoizedAppointmentPackageEndSection,
 } from "@/pages/appointments/ui/sections/workflow-follow-up-sections";
-import {
-  MemoizedAppointmentChecklistSection,
-  MemoizedAppointmentCompletionSection,
-  MemoizedAppointmentInterpreterSection,
-  MemoizedAppointmentRemindersSection,
-  MemoizedAppointmentStatusSection,
-  MemoizedAppointmentTasksSection,
-} from "@/pages/appointments/ui/sections/workflow-surfaces";
+import { MemoizedAppointmentChecklistSection } from "@/pages/appointments/ui/sections/workflow/checklist-section";
+import { MemoizedAppointmentCompletionSection } from "@/pages/appointments/ui/sections/workflow/completion-section";
+import { MemoizedAppointmentInterpreterSection } from "@/pages/appointments/ui/sections/workflow/interpreter-section";
+import { MemoizedAppointmentRemindersSection } from "@/pages/appointments/ui/sections/workflow/reminders-section";
+import { MemoizedAppointmentStatusSection } from "@/pages/appointments/ui/sections/workflow/status-section";
+import { MemoizedAppointmentTasksSection } from "@/pages/appointments/ui/sections/workflow/tasks-section";
 
 export type AppointmentMobileDetailSheetContentProps = {
   detailLoading: boolean;
@@ -263,7 +261,7 @@ function useAppointmentMobileDetailSheetContentContent({
                 onCancelled={onRefresh}
                 onOpenDetail={openDetailSheet}
               />
-              {permissions.canEditSchedule ? (
+              {permissions.canEditSchedule && overviewEditOpen ? (
                 <MemoizedEditAppointmentSection
                   detail={detail}
                   appointments={appointments}

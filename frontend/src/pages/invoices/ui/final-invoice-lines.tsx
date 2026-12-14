@@ -1,5 +1,5 @@
 import { ServiceDay } from "./service-day";
-import { useEffect, useState, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { CircleAlert, LoaderCircle, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { inputClass } from "@/components/ui-shell";
 import { agencyServiceNameLabel, agencyServiceUnitShortCount } from "@/lib/agency-service-labels";
 import { useLang } from "@/lib/i18n";
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { roundCents } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
@@ -58,7 +59,7 @@ export function InvoiceLinePills({ unitPrice, vatRate, discountPercent, origin, 
   const { lang } = useLang();
   const de = lang === "de";
   const discount = Number(discountPercent ?? 0);
-  const percent = (value: unknown) => Number(value ?? 0).toLocaleString("de-DE", { maximumFractionDigits: 2 });
+  const percent = (value: unknown) => cachedNumberFormat("de-DE", { maximumFractionDigits: 2 }).format(Number(value ?? 0));
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1" data-testid="invoice-line-pills">
       <StatusChip tone="neutral" className={cn(pillClass, "font-mono tabular-nums")} data-testid="invoice-line-unit-price">{money(unitPrice)} / {de ? "Einh." : "ед."}</StatusChip>
@@ -198,6 +199,23 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
   const actualLabel = de ? "erbracht" : "фактически";
   const unitCount = (value: string, unit?: string | null) => agencyServiceUnitShortCount(value, unit, t, lang);
   const grouped = groupDeliveredServicesByLine(lines.length, extras);
+  const lineKeyCounts = new Map<string, number>();
+  const indexedLines = lines.map((line, index) => {
+    const base =
+      line.source_order_leistung_id ??
+      line.source_external_invoice_id ??
+      (line.quote_line_index != null
+        ? `q:${line.quote_line_index}`
+        : `${line.description}:${line.service_date ?? ""}:${line.unit_price}:${line.vat_rate}:${line.quantity}`);
+    const seen = lineKeyCounts.get(base) ?? 0;
+    lineKeyCounts.set(base, seen + 1);
+    return {
+      line,
+      index,
+      lineKey: String(index),
+      rowKey: seen === 0 ? base : `${base}#${seen}`,
+    };
+  });
 
   const serviceRow = (extra: DeliveredOrderService, nested: boolean) => {
     const quantity = finalServiceQuantity(form, extra.order_leistung_id);
@@ -236,7 +254,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
 
   return (
     <div className="divide-y divide-border" data-testid="final-invoice-lines">
-      {lines.map((line, index) => {
+      {indexedLines.map(({ line, index, lineKey, rowKey }) => {
         const cancelled = Boolean(line.service_cancelled || line.interim_blocked === "service_cancelled");
         const quantity = cancelled ? 0 : finalLineQuantity(form, index);
         const invalid = !cancelled && (!Number.isFinite(quantity) || quantity < 0);
@@ -250,7 +268,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
           : null;
         const deviationKind = cancelled ? null : comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
         return (
-          <div key={index} data-testid="final-invoice-line" className="divide-y divide-border/60">
+          <div key={rowKey} data-testid="final-invoice-line" className="divide-y divide-border/60">
             <InvoiceLineRow name={name} serviceDate={line.service_date} muted={cancelled || comparison.ownActual <= 0}
               pills={{
                 unitPrice: line.unit_price, vatRate: line.vat_rate, discountPercent: line.discount_percent,
@@ -262,17 +280,17 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
                 <>
                   <Input type="number" min="0" step="0.01" disabled={busy || cancelled}
                     aria-label={`${quantityLabel}: ${name}`} aria-invalid={invalid || undefined}
-                    value={cancelled ? "" : (form.lineQuantities[String(index)] ?? "")}
+                    value={cancelled ? "" : (form.lineQuantities[lineKey] ?? "")}
                     className={invoiceLineQuantityInputClass}
-                    onChange={(event) => onFormChange((current) => ({ ...current, lineQuantities: { ...current.lineQuantities, [String(index)]: event.target.value } }))} />
+                    onChange={(event) => onFormChange((current) => ({ ...current, lineQuantities: { ...current.lineQuantities, [lineKey]: event.target.value } }))} />
                   {!cancelled && comparison.recorded ? <p data-testid="final-line-comparison">{actualLabel} {unitCount(formatQuantity(comparison.ownActual), line.unit)}</p> : null}
                 </>
               )}
               amount={<InvoiceLineAmount gross={amounts.gross} net={amounts.net} discount={invoiceLineDiscountAmount(quantity, line.unit_price, amounts.net)} money={money} />}
               remark={cancelled ? null : {
-                value: form.lineComments[String(index)] ?? "",
+                value: form.lineComments[lineKey] ?? "",
                 busy,
-                onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [String(index)]: value } })),
+                onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [lineKey]: value } })),
               }}>
               {cancelled ? (
                 <StatusChip role="status" tone="warning" className="flex items-start" data-testid="final-line-service-cancelled">
@@ -325,12 +343,19 @@ type SettlementProps = {
 
 function categoryLabel(row: { kind: string; vat_rate: string }, de: boolean) {
   if (row.kind === "passthrough") return de ? "Auslagen" : "Перевыставляемые расходы";
-  return `${Number(row.vat_rate).toLocaleString("de-DE")} %`;
+  return `${cachedNumberFormat("de-DE").format(Number(row.vat_rate))} %`;
 }
 
 export function FinalInvoiceSettlement({ open, quote, extras, form, money, onDueChange, onServicePeriod }: SettlementProps) {
   const { lang } = useLang();
   const de = lang === "de";
+  const langRef = useRef({ lang, de });
+  const callbacksRef = useRef({ onDueChange, onServicePeriod });
+  useEffect(() => {
+    langRef.current = { lang, de };
+    callbacksRef.current = { onDueChange, onServicePeriod };
+  }, [lang, de, onDueChange, onServicePeriod]);
+
   const summary = finalInvoiceSummary(quote, form, extras);
   const valid = isFinalSelectionValid(quote.line_items, form, extras);
   const payload = valid
@@ -338,31 +363,41 @@ export function FinalInvoiceSettlement({ open, quote, extras, form, money, onDue
     : "";
   const [preview, setPreview] = useState<{ key: string; data?: FinalInvoicePreview; error?: string } | null>(null);
   useEffect(() => {
-    if (!open || !payload) return;
+    if (!open || !payload) {
+      const clearTimer = window.setTimeout(() => {
+        callbacksRef.current.onDueChange?.(null);
+      }, 0);
+      return () => { window.clearTimeout(clearTimer); };
+    }
     let cancelled = false;
     const key = `${quote.id}:${payload}`;
     const timer = window.setTimeout(() => {
       setPreview({ key });
+      callbacksRef.current.onDueChange?.(null);
       fetchFinalInvoicePreview(quote.id, JSON.parse(payload) as Record<string, unknown>)
-        .then((data) => { if (!cancelled) setPreview({ key, data }); })
+        .then((data) => {
+          if (cancelled) return;
+          setPreview({ key, data });
+          const nextDue = Number(data.due_gross);
+          callbacksRef.current.onDueChange?.(Number.isFinite(nextDue) ? nextDue : null);
+          const nextPeriodFrom = data.service_period?.from ?? "";
+          const nextPeriodTo = data.service_period?.to ?? "";
+          callbacksRef.current.onServicePeriod?.(nextPeriodTo ? { from: nextPeriodFrom, to: nextPeriodTo } : null);
+        })
         .catch((error: unknown) => {
-          if (!cancelled) setPreview({ key, error: localizeInvoiceError(error, lang, de ? "Vorschau nicht verfügbar." : "Предпросмотр недоступен.") });
+          if (cancelled) return;
+          const { lang: currentLang, de: currentDe } = langRef.current;
+          setPreview({
+            key,
+            error: localizeInvoiceError(error, currentLang, currentDe ? "Vorschau nicht verfügbar." : "Предпросмотр недоступен."),
+          });
+          callbacksRef.current.onDueChange?.(null);
         });
     }, 300);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [open, quote.id, payload, lang, de]);
+  }, [open, quote.id, payload]);
   const current = preview && preview.key === `${quote.id}:${payload}` ? preview : null;
   const data = current?.data;
-  const due = data ? Number(data.due_gross) : null;
-  useEffect(() => {
-    onDueChange?.(due != null && Number.isFinite(due) ? due : null);
-  }, [due, onDueChange]);
-  const periodFrom = data?.service_period?.from ?? "";
-  const periodTo = data?.service_period?.to ?? "";
-  useEffect(() => {
-    if (!data || !onServicePeriod) return;
-    onServicePeriod(periodTo ? { from: periodFrom, to: periodTo } : null);
-  }, [data, periodFrom, periodTo, onServicePeriod]);
 
   return (
     <div className="space-y-3 border-t border-border pt-4 text-sm" data-testid="final-invoice-settlement">

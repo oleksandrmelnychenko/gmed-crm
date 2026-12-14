@@ -58,6 +58,8 @@ import {
   type LeadRequestText,
 } from "./lead-request-text";
 
+const STATED_FUNDS_SOURCE_SET: ReadonlySet<string> = new Set(STATED_FUNDS_SOURCES);
+
 const REPRESENTATIVE_PEP_FIELDS = [
   "pep_self", "pep_related", "sanctions_links",
   "pep_office", "pep_country", "pep_period", "pep_relationship", "pep_wealth_origin",
@@ -495,7 +497,7 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
       const asks = blockAAsks(request);
       const answers = draftFromExtra(request.follow_up);
       const source = (value: string) =>
-        (STATED_FUNDS_SOURCES as readonly string[]).includes(value) ? text.statedFundsSourceOptions[value as StatedFundsSource] : value;
+        STATED_FUNDS_SOURCE_SET.has(value) ? text.statedFundsSourceOptions[value as StatedFundsSource] : value;
       if (asks.payer_funds) {
         rows.push([text.extraFields.payer_funds_source, source(answers.payer_funds_source)]);
         rows.push([text.extraFields.payer_funds_description, answers.payer_funds_description]);
@@ -548,7 +550,8 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
         }
       }
     }
-    if (entered(rows).length > 0) group("follow_up", text.steps.follow_up, rows);
+    const followUpRows = entered(rows);
+    if (followUpRows.length > 0) groups.push({ id: "follow_up", title: text.steps.follow_up, rows: followUpRows, empty: text.summaryEmpty });
   }
 
   if (request.disclosure) {

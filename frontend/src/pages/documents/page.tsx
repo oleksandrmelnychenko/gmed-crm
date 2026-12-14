@@ -2,13 +2,15 @@ import {
   Suspense,
   lazy,
   startTransition,
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
-import { flushSync } from "react-dom";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   CircleCheck,
@@ -47,6 +49,7 @@ import {
   fetchDocumentUploadAccess,
 } from "./data/document-api";
 import { canManageTranslationGlossary } from "./data/translation-glossary-api";
+import { runWithErrorHandling } from "./model/async-runner";
 import {
   buildDocumentsPath,
   canAccessDocumentIntakeQueue,
@@ -192,6 +195,10 @@ export function DocumentsPage() {
   );
 }
 
+const EMPTY_DOCUMENTS: DocumentItem[] = [];
+const EMPTY_SHARES: DocumentShare[] = [];
+const EMPTY_STRING_IDS: string[] = [];
+
 type StaffDocumentsPageProps = {
   routeDocumentId?: string;
   routeMode?: "documents" | "intake" | "translation-requests";
@@ -199,19 +206,32 @@ type StaffDocumentsPageProps = {
 
 function StaffDocumentsPage({
   routeDocumentId,
-  routeMode = "documents",
+  routeMode,
 }: StaffDocumentsPageProps) {
+  const resolvedRouteMode = routeMode ?? "documents";
   const { formatDate, formatDateTime } = useDocumentPageLanguageHelpers();
   const { user } = useAuth();
   const { t, lang } = useLang();
   const { staffGo } = useStaffNavigate();
-  const l = (key: string) => t.uiText[key] ?? key;
+  const l = useCallback((key: string) => t.uiText[key] ?? key, [t.uiText]);
   const [searchParams, setSearchParams] = useSearchParams();
-  const text = buildDocumentsPageText(l);
-  const metaText = buildDocumentsPageMetaText(lang);
+  const text = useMemo(() => buildDocumentsPageText(l), [l]);
+  const metaText = useMemo(() => buildDocumentsPageMetaText(lang), [lang]);
   const documentsFailedLoadDocumentsText = t.documents_failed_load_documents;
   const documentsFailedLoadIntakeQueueText = t.documents_failed_load_intake_queue;
   const documentsFailedLoadDocumentText = t.documents_failed_load_document;
+  const failedLoadDocumentsTextRef = useRef(documentsFailedLoadDocumentsText);
+  const failedLoadIntakeQueueTextRef = useRef(documentsFailedLoadIntakeQueueText);
+  const failedLoadDocumentTextRef = useRef(documentsFailedLoadDocumentText);
+  useEffect(() => {
+    failedLoadDocumentsTextRef.current = documentsFailedLoadDocumentsText;
+    failedLoadIntakeQueueTextRef.current = documentsFailedLoadIntakeQueueText;
+    failedLoadDocumentTextRef.current = documentsFailedLoadDocumentText;
+  }, [
+    documentsFailedLoadDocumentText,
+    documentsFailedLoadDocumentsText,
+    documentsFailedLoadIntakeQueueText,
+  ]);
 
   const canView = canViewDocuments(user);
   const canManage = canManageDocuments(user);
@@ -253,33 +273,34 @@ function StaffDocumentsPage({
     sort: searchParams.get("sort") === "document_date" ? "document_date" : "",
   }));
   const urlValidity = parseValidityFilter(searchParams.get("validity"));
-  const urlValidityRef = useRef(urlValidity);
-  useEffect(() => {
-    urlValidityRef.current = urlValidity;
-  }, [urlValidity]);
-  useEffect(() => {
-    if (routeDocumentId) return;
-    setFilters((current) =>
-      current.validity === urlValidity ? current : { ...current, validity: urlValidity },
-    );
-  }, [urlValidity, routeDocumentId]);
-  useEffect(() => {
-    if (routeDocumentId || urlValidityRef.current === filters.validity) return;
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        if (filters.validity) next.set("validity", filters.validity);
-        else next.delete("validity");
-        return next;
-      },
-      { replace: true },
-    );
-  }, [filters.validity, setSearchParams, routeDocumentId]);
+  const effectiveFilters = useMemo<FiltersState>(
+    () => (routeDocumentId ? filters : { ...filters, validity: urlValidity }),
+    [filters, routeDocumentId, urlValidity],
+  );
+  const updateFilters = useCallback<Dispatch<SetStateAction<FiltersState>>>(
+    (next) => {
+      const resolved =
+        typeof next === "function" ? next(effectiveFilters) : next;
+      setFilters(resolved);
+      if (!routeDocumentId && resolved.validity !== urlValidity) {
+        setSearchParams(
+          (current) => {
+            const params = new URLSearchParams(current);
+            if (resolved.validity) params.set("validity", resolved.validity);
+            else params.delete("validity");
+            return params;
+          },
+          { replace: true },
+        );
+      }
+    },
+    [effectiveFilters, routeDocumentId, setSearchParams, urlValidity],
+  );
 
-  const deferredSearch = useDeferredValue(filters.search);
+  const deferredSearch = useDeferredValue(effectiveFilters.search);
   const legacyQueryDocumentId = searchParams.get("document") ?? "";
-  const isIntakeRoute = routeMode === "intake";
-  const isTranslationRequestsRoute = routeMode === "translation-requests";
+  const isIntakeRoute = resolvedRouteMode === "intake";
+  const isTranslationRequestsRoute = resolvedRouteMode === "translation-requests";
   const isRouteDetail = Boolean(routeDocumentId);
   const legacyEmbedDetailOnly = searchParams.get("embed") === "detail";
   const embedDetailOnly = isRouteDetail || legacyEmbedDetailOnly;
@@ -291,11 +312,13 @@ function StaffDocumentsPage({
     [documents],
   );
   const [documentsMoreBusy, setDocumentsMoreBusy] = useState(false);
-  const [intakeQueue, setIntakeQueue] = useState<DocumentItem[]>([]);
+  const [intakeResult, setIntakeResult] = useState<{
+    key: string;
+    rows: DocumentItem[];
+    error: string;
+  } | null>(null);
   const [busy, setBusy] = useState(true);
-  const [intakeBusy, setIntakeBusy] = useState(false);
   const [error, setError] = useState("");
-  const [intakeError, setIntakeError] = useState("");
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
   const quietReloadRef = useRef(false);
@@ -308,18 +331,73 @@ function StaffDocumentsPage({
   const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
   const [templateTextBlocks, setTemplateTextBlocks] = useState<TemplateTextBlock[]>([]);
 
-  const [selectedId, setSelectedId] = useState(
-    () => routeDocumentId ?? (legacyEmbedDetailOnly ? legacyQueryDocumentId : ""),
-  );
+  const [intakeSelectedId, setIntakeSelectedId] = useState("");
+  const selectedId =
+    routeDocumentId ??
+    (legacyEmbedDetailOnly
+      ? legacyQueryDocumentId
+      : isIntakeRoute
+        ? intakeSelectedId
+        : "");
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
-  const [detail, setDetail] = useState<DocumentItem | null>(null);
+  const visibleSelectedDocumentIds = useMemo(() => {
+    if (selectedDocumentIds.length === 0) return EMPTY_STRING_IDS;
+    const documentIdSet = new Set(documents.map((item) => item.id));
+    return selectedDocumentIds.filter((id) => documentIdSet.has(id));
+  }, [documents, selectedDocumentIds]);
+
+  const [detailStateId, setDetailStateId] = useState("");
+  const [detailSettledKey, setDetailSettledKey] = useState<string | null>(null);
+  const [detailErrorState, setDetailErrorState] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [detailRecord, setDetailRecord] = useState<DocumentItem | null>(null);
   const [detailReloadNonce, setDetailReloadNonce] = useState(0);
-  const [detailVersions, setDetailVersions] = useState<DocumentItem[]>([]);
-  const [detailBusy, setDetailBusy] = useState(false);
-  const [detailError, setDetailError] = useState("");
-  const [editForm, setEditForm] = useState<EditFormState | null>(null);
-  const [shares, setShares] = useState<DocumentShare[]>([]);
-  const activeDocumentDetailId = routeDocumentId ?? selectedId;
+  const [detailVersionsRecord, setDetailVersionsRecord] = useState<DocumentItem[]>([]);
+  const [editFormRecord, setEditFormRecord] = useState<EditFormState | null>(null);
+  const [sharesRecord, setSharesRecord] = useState<DocumentShare[]>([]);
+  const activeDocumentDetailId = selectedId;
+
+  const intakeRequestKey = canManageIntake ? `intake:${version}` : null;
+  const intakeQueue = canManageIntake
+    ? (intakeResult?.rows ?? EMPTY_DOCUMENTS)
+    : EMPTY_DOCUMENTS;
+  const intakeBusy = Boolean(
+    intakeRequestKey && intakeResult?.key !== intakeRequestKey,
+  );
+  const intakeError =
+    canManageIntake && intakeResult?.key === intakeRequestKey
+      ? intakeResult.error
+      : "";
+
+  const hasActiveDetail = Boolean(canView && activeDocumentDetailId);
+  const detailRequestKey = hasActiveDetail
+    ? `${activeDocumentDetailId}:${canViewShares ? 1 : 0}:${detailReloadNonce}`
+    : null;
+  const detail =
+    hasActiveDetail && detailStateId === activeDocumentDetailId
+      ? detailRecord
+      : null;
+  const detailVersions =
+    hasActiveDetail && detailStateId === activeDocumentDetailId
+      ? detailVersionsRecord
+      : EMPTY_DOCUMENTS;
+  const editForm =
+    hasActiveDetail && detailStateId === activeDocumentDetailId
+      ? editFormRecord
+      : null;
+  const shares =
+    hasActiveDetail && detailStateId === activeDocumentDetailId
+      ? sharesRecord
+      : EMPTY_SHARES;
+  const detailBusy = Boolean(
+    detailRequestKey && detailSettledKey !== detailRequestKey,
+  );
+  const detailError =
+    detailRequestKey && detailErrorState?.key === detailRequestKey
+      ? detailErrorState.message
+      : "";
 
   const [templateOpen, setTemplateOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -361,11 +439,11 @@ function StaffDocumentsPage({
     setShareCreateOpen(false);
     setDeleteOpen(false);
     setDeleteTarget(null);
-    setSelectedId("");
+    setIntakeSelectedId("");
   }
 
   function openDocument(id: string) {
-    flushSync(closeDocumentOverlayLayers);
+    closeDocumentOverlayLayers();
     const next = new URLSearchParams(searchParams);
     next.delete("document");
     next.delete("embed");
@@ -398,11 +476,11 @@ function StaffDocumentsPage({
   const detailActions = useDocumentsDetailActions({
     activeDocumentDetailId,
     detail,
-    setDetail,
-    setDetailVersions,
+    setDetail: setDetailRecord,
+    setDetailVersions: setDetailVersionsRecord,
     editForm,
-    setEditForm,
-    setShares,
+    setEditForm: setEditFormRecord,
+    setShares: setSharesRecord,
     setTextExtraction: translations.setTextExtraction,
     setTranslationDialog: translations.setTranslationDialog,
     metadataEditOpen,
@@ -410,7 +488,7 @@ function StaffDocumentsPage({
     setDeleteOpen,
     deleteTarget,
     setDeleteTarget,
-    setSelectedId,
+    setSelectedId: setIntakeSelectedId,
     documents,
     categories,
     canManage,
@@ -457,7 +535,7 @@ function StaffDocumentsPage({
     categories,
     patients,
     documents,
-    selectedDocumentIds,
+    selectedDocumentIds: visibleSelectedDocumentIds,
     setSelectedDocumentIds,
     uploadOpen,
     setUploadOpen,
@@ -475,20 +553,43 @@ function StaffDocumentsPage({
     detail,
     documents,
     intakeQueue,
-    selectedDocumentIds,
+    selectedDocumentIds: visibleSelectedDocumentIds,
     providers,
     staff,
     canManage,
     shares,
-    setShares,
+    setShares: setSharesRecord,
     setShareCreateOpen,
-    setDetail,
-    setEditForm,
+    setDetail: setDetailRecord,
+    setEditForm: setEditFormRecord,
     setNotice,
     refresh,
     lang,
     t,
   });
+
+  const translationSettersRef = useRef({
+    setTranslationRequests: translations.setTranslationRequests,
+    setTranslationDrafts: translations.setTranslationDrafts,
+    setTextExtraction: translations.setTextExtraction,
+    setTranslationError: translations.setTranslationError,
+    setTextExtractionError: translations.setTextExtractionError,
+  });
+  useEffect(() => {
+    translationSettersRef.current = {
+      setTranslationRequests: translations.setTranslationRequests,
+      setTranslationDrafts: translations.setTranslationDrafts,
+      setTextExtraction: translations.setTextExtraction,
+      setTranslationError: translations.setTranslationError,
+      setTextExtractionError: translations.setTextExtractionError,
+    };
+  }, [
+    translations.setTextExtraction,
+    translations.setTextExtractionError,
+    translations.setTranslationDrafts,
+    translations.setTranslationError,
+    translations.setTranslationRequests,
+  ]);
 
   useDebouncedRealtimeSubscription(
     STAFF_DOCUMENT_REALTIME_EVENTS,
@@ -530,12 +631,6 @@ function StaffDocumentsPage({
   });
 
   useEffect(() => {
-    setSelectedId(
-      routeDocumentId ?? (legacyEmbedDetailOnly ? legacyQueryDocumentId : ""),
-    );
-  }, [legacyEmbedDetailOnly, legacyQueryDocumentId, routeDocumentId]);
-
-  useEffect(() => {
     if (routeDocumentId || legacyEmbedDetailOnly || !legacyQueryDocumentId) {
       return;
     }
@@ -554,22 +649,24 @@ function StaffDocumentsPage({
   ]);
 
   const documentsPath = useMemo(
-    () => buildDocumentsPath({ ...filters, search: deferredSearch }),
-    [deferredSearch, filters],
+    () => buildDocumentsPath({ ...effectiveFilters, search: deferredSearch }),
+    [deferredSearch, effectiveFilters],
   );
 
   useEffect(() => {
     if (!uploadNeedsGrant) return;
+    const controller = new AbortController();
     let active = true;
-    fetchDocumentUploadAccess()
+    fetchDocumentUploadAccess(controller.signal)
       .then((access) => {
         if (active) setUploadGranted(access.can_upload === true);
       })
       .catch(() => {
-        if (active) setUploadGranted(false);
+        if (active && !controller.signal.aborted) setUploadGranted(false);
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [uploadNeedsGrant]);
 
@@ -604,166 +701,173 @@ function StaffDocumentsPage({
 
   useEffect(() => {
     if (!canView) return;
+    const controller = new AbortController();
     let active = true;
     const quiet = quietReloadRef.current;
     quietReloadRef.current = false;
     async function loadDocuments() {
       if (!quiet) setBusy(true);
       setError("");
-      try {
-        const page = await fetchDocumentListPage(documentsPath, 0);
-        if (!active) return;
-        startTransition(() => {
-          setDocuments(page.items);
-          setDocumentsHaveMore(page.has_more);
+      await runWithErrorHandling(
+        async () => {
+          const page = await fetchDocumentListPage(
+            documentsPath,
+            0,
+            controller.signal,
+          );
+          if (!active) return;
+          startTransition(() => {
+            setDocuments(page.items);
+            setDocumentsHaveMore(page.has_more);
+          });
+        },
+        (nextError) => {
+          if (!active || controller.signal.aborted) return;
+          setDocuments([]);
+          setDocumentsHaveMore(false);
+          setError(
+            nextError instanceof Error
+              ? nextError.message
+              : failedLoadDocumentsTextRef.current,
+          );
+        },
+        () => {
+          if (active) setBusy(false);
+        },
+      );
+    }
+    void loadDocuments();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [canView, documentsPath, version]);
+
+  async function loadMoreDocuments() {
+    if (documentsMoreBusy) return;
+    setDocumentsMoreBusy(true);
+    await runWithErrorHandling(
+      async () => {
+        const page = await fetchDocumentListPage(documentsPath, documents.length);
+        setDocuments((current) => {
+          const known = new Set(current.map((document) => document.id));
+          return [
+            ...current,
+            ...page.items.filter((document) => !known.has(document.id)),
+          ];
         });
-      } catch (nextError) {
-        if (!active) return;
-        setDocuments([]);
-        setDocumentsHaveMore(false);
+        setDocumentsHaveMore(page.has_more);
+      },
+      (nextError) => {
         setError(
           nextError instanceof Error
             ? nextError.message
             : documentsFailedLoadDocumentsText,
         );
-      } finally {
-        if (active) setBusy(false);
-      }
-    }
-    void loadDocuments();
-    return () => {
-      active = false;
-    };
-  }, [canView, documentsFailedLoadDocumentsText, documentsPath, version]);
-
-  async function loadMoreDocuments() {
-    if (documentsMoreBusy) return;
-    setDocumentsMoreBusy(true);
-    try {
-      const page = await fetchDocumentListPage(documentsPath, documents.length);
-      setDocuments((current) => {
-        const known = new Set(current.map((document) => document.id));
-        return [
-          ...current,
-          ...page.items.filter((document) => !known.has(document.id)),
-        ];
-      });
-      setDocumentsHaveMore(page.has_more);
-    } catch (nextError) {
-      setError(
-        nextError instanceof Error
-          ? nextError.message
-          : documentsFailedLoadDocumentsText,
-      );
-    } finally {
-      setDocumentsMoreBusy(false);
-    }
+      },
+      () => {
+        setDocumentsMoreBusy(false);
+      },
+    );
   }
 
   useEffect(() => {
-    if (!canManageIntake) {
-      setIntakeQueue([]);
-      setIntakeBusy(false);
-      setIntakeError("");
-      uploadIntake.setIntakeActionId("");
-      return;
-    }
+    if (!intakeRequestKey) return;
+    const requestKey = intakeRequestKey;
+    const controller = new AbortController();
     let active = true;
     async function loadIntakeQueue() {
-      setIntakeBusy(true);
-      setIntakeError("");
-      try {
-        const rows = await fetchDocumentIntakeQueue();
-        if (!active) return;
-        startTransition(() => setIntakeQueue(rows));
-      } catch (nextError) {
-        if (!active) return;
-        setIntakeQueue([]);
-        setIntakeError(
-          nextError instanceof Error
-            ? nextError.message
-            : documentsFailedLoadIntakeQueueText,
-        );
-      } finally {
-        if (active) setIntakeBusy(false);
-      }
+      await runWithErrorHandling(
+        async () => {
+          const rows = await fetchDocumentIntakeQueue(controller.signal);
+          if (!active) return;
+          startTransition(() => {
+            setIntakeResult({ key: requestKey, rows, error: "" });
+          });
+        },
+        (nextError) => {
+          if (!active || controller.signal.aborted) return;
+          setIntakeResult({
+            key: requestKey,
+            rows: [],
+            error:
+              nextError instanceof Error
+                ? nextError.message
+                : failedLoadIntakeQueueTextRef.current,
+          });
+        },
+      );
     }
     void loadIntakeQueue();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [canManageIntake, documentsFailedLoadIntakeQueueText, version]);
+  }, [intakeRequestKey]);
 
   useEffect(() => {
-    const documentIdSet = new Set(documents.map((item) => item.id));
-    setSelectedDocumentIds((current) =>
-      current.filter((id) => documentIdSet.has(id)),
-    );
-  }, [documents]);
-
-  useEffect(() => {
-    if (!canView || !activeDocumentDetailId) {
-      setDetail(null);
-      setDetailVersions([]);
-      translations.setTranslationRequests([]);
-      translations.setTranslationDrafts({});
-      translations.setTextExtraction(null);
-      setEditForm(null);
-      setShares([]);
-      return;
-    }
+    if (!detailRequestKey) return;
+    const requestKey = detailRequestKey;
+    const documentIdToLoad = activeDocumentDetailId;
+    const controller = new AbortController();
     let active = true;
     async function loadDetail() {
-      setDetailBusy(true);
-      setDetailError("");
-      translations.setTranslationError("");
-      translations.setTextExtractionError("");
-      try {
-        const {
-          detail: documentResponse,
-          shares: shareResponse,
-          versions: versionResponse,
-          translationRequests: translationResponse,
-          textExtraction: extractionResponse,
-        } = await fetchDocumentDetailBundle(activeDocumentDetailId, canViewShares);
-        if (!active) return;
-        setDetail(documentResponse);
-        setDetailVersions(versionResponse);
-        translations.setTranslationRequests(translationResponse);
-        translations.setTextExtraction(extractionResponse);
-        setEditForm(reviewEditForm(documentResponse));
-        setShares(shareResponse);
-      } catch (nextError) {
-        if (!active) return;
-        setDetail(null);
-        setDetailVersions([]);
-        translations.setTranslationRequests([]);
-        translations.setTranslationDrafts({});
-        translations.setTextExtraction(null);
-        setEditForm(null);
-        setShares([]);
-        setDetailError(
-          nextError instanceof ApiRequestError && nextError.status !== undefined
-            ? recordLoadErrorText(nextError)
-            : nextError instanceof Error
-              ? nextError.message
-              : documentsFailedLoadDocumentText,
-        );
-      } finally {
-        if (active) setDetailBusy(false);
-      }
+      await runWithErrorHandling(
+        async () => {
+          const {
+            detail: documentResponse,
+            shares: shareResponse,
+            versions: versionResponse,
+            translationRequests: translationResponse,
+            textExtraction: extractionResponse,
+          } = await fetchDocumentDetailBundle(
+            documentIdToLoad,
+            canViewShares,
+            controller.signal,
+          );
+          if (!active) return;
+          setDetailStateId(documentIdToLoad);
+          setDetailRecord(documentResponse);
+          setDetailVersionsRecord(versionResponse);
+          translationSettersRef.current.setTranslationError("");
+          translationSettersRef.current.setTextExtractionError("");
+          translationSettersRef.current.setTranslationDrafts({});
+          translationSettersRef.current.setTranslationRequests(translationResponse);
+          translationSettersRef.current.setTextExtraction(extractionResponse);
+          setEditFormRecord(reviewEditForm(documentResponse));
+          setSharesRecord(shareResponse);
+          setDetailErrorState(null);
+          setDetailSettledKey(requestKey);
+        },
+        (nextError) => {
+          if (!active || controller.signal.aborted) return;
+          setDetailStateId(documentIdToLoad);
+          setDetailRecord(null);
+          setDetailVersionsRecord([]);
+          translationSettersRef.current.setTranslationRequests([]);
+          translationSettersRef.current.setTranslationDrafts({});
+          translationSettersRef.current.setTextExtraction(null);
+          setEditFormRecord(null);
+          setSharesRecord([]);
+          setDetailErrorState({
+            key: requestKey,
+            message:
+              nextError instanceof ApiRequestError && nextError.status !== undefined
+                ? recordLoadErrorText(nextError)
+                : nextError instanceof Error
+                  ? nextError.message
+                  : failedLoadDocumentTextRef.current,
+          });
+          setDetailSettledKey(requestKey);
+        },
+      );
     }
     void loadDetail();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [
-    activeDocumentDetailId,
-    canViewShares,
-    canView,
-    documentsFailedLoadDocumentText,
-    detailReloadNonce,
-  ]);
+  }, [activeDocumentDetailId, canViewShares, detailRequestKey]);
 
   function openIntakeDocument(id: string) {
     if (!canManage) {
@@ -773,13 +877,11 @@ function StaffDocumentsPage({
     detailActions.setSaveError("");
     const action = intakeOpenAction(selectedId, detail?.id, id);
     if (action === "reset-form" && detail) {
-      setEditForm(reviewEditForm(detail));
+      setEditFormRecord(reviewEditForm(detail));
     } else if (action === "reload") {
       setDetailReloadNonce((value) => value + 1);
     } else {
-      setDetail(null);
-      setEditForm(null);
-      setSelectedId(id);
+      setIntakeSelectedId(id);
     }
     setMetadataEditOpen(true);
   }
@@ -1003,8 +1105,8 @@ function StaffDocumentsPage({
 
             {!isIntakeRoute && !isTranslationRequestsRoute ? (
               <DocumentsListSection
-                filters={filters}
-                setFilters={setFilters}
+                filters={effectiveFilters}
+                setFilters={updateFilters}
                 patients={patients}
                 categories={categories}
                 arts={arts}
@@ -1017,7 +1119,7 @@ function StaffDocumentsPage({
                 canManage={canManage}
                 canUpdateTranslation={canUpdateTranslation}
                 userRole={user?.role}
-                selectedDocumentIds={selectedDocumentIds}
+                selectedDocumentIds={visibleSelectedDocumentIds}
                 setSelectedDocumentIds={setSelectedDocumentIds}
                 selectedId={selectedId}
                 onToggleSelection={toggleDocumentSelection}
@@ -1124,7 +1226,7 @@ function StaffDocumentsPage({
               onAssignPatientIdChange={uploadIntake.setAssignPatientId}
               assignPatientBusy={uploadIntake.assignPatientBusy}
               assignPatientError={uploadIntake.assignPatientError}
-              selectedDocumentCount={selectedDocumentIds.length}
+              selectedDocumentCount={visibleSelectedDocumentIds.length}
               patients={patients}
               lang={lang}
               t={t}
@@ -1229,7 +1331,7 @@ function StaffDocumentsPage({
               setShareForm={sharing.setShareForm}
               shareBusy={sharing.shareBusy}
               shareError={sharing.shareError}
-              selectedDocumentCount={selectedDocumentIds.length}
+              selectedDocumentCount={visibleSelectedDocumentIds.length}
               staff={staff}
               providers={providers}
               shareUserOptions={sharing.shareUserOptions}
@@ -1266,7 +1368,7 @@ function StaffDocumentsPage({
               onOpenChange={setMetadataEditOpen}
               onSubmit={detailActions.handleSave}
               editForm={editForm}
-              setEditForm={setEditForm}
+              setEditForm={setEditFormRecord}
               detail={detail}
               textExtraction={translations.textExtraction}
               editMedicalLocked={detailActions.editMedicalLocked}
@@ -1423,7 +1525,7 @@ function StaffDocumentsPage({
               documentPreviewBusy={detailActions.documentPreviewBusy}
               documentPreviewError={detailActions.documentPreviewError}
               editForm={editForm}
-              setEditForm={setEditForm}
+              setEditForm={setEditFormRecord}
               editMedicalLocked={detailActions.editMedicalLocked}
               saveBusy={detailActions.saveBusy}
               saveError={detailActions.saveError}

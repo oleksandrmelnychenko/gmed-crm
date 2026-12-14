@@ -4,30 +4,72 @@ export type SearchContext<T> = {
   fields: readonly FieldAccessor<T>[];
 };
 
+const HAS_DE_UMLAUT_RE = /[äöüß]/;
+const DE_UMLAUT_RE = /[äöüß]/g;
+const NON_DIGIT_RE = /\D/g;
+const WHITESPACE_SPLIT_RE = /\s+/u;
+const DE_UMLAUT_MAP: Record<string, string> = {
+  ä: "ae",
+  ö: "oe",
+  ü: "ue",
+  ß: "ss",
+};
+
+type PreparedToken = {
+  text: string;
+  digits: string;
+};
+
 export function deNormalize(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/ß/g, "ss");
+  const lower = value.toLowerCase();
+  if (!HAS_DE_UMLAUT_RE.test(lower)) return lower;
+  return lower.replace(DE_UMLAUT_RE, (ch) => DE_UMLAUT_MAP[ch] ?? ch);
 }
 
 export function tokenize(query: string): string[] {
-  return deNormalize(query.trim())
-    .split(/\s+/u)
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  return deNormalize(trimmed)
+    .split(WHITESPACE_SPLIT_RE)
     .filter(Boolean);
 }
 
 function digitsOnly(value: string): string {
-  return value.replace(/\D/g, "");
+  return value.replace(NON_DIGIT_RE, "");
 }
 
-function blobContainsToken(blob: string, digitBlob: string, token: string) {
-  const folded = deNormalize(token);
-  if (blob.includes(folded)) return true;
-  const tokenDigits = digitsOnly(token);
-  return tokenDigits.length >= 3 && digitBlob.includes(tokenDigits);
+function prepareTokens(
+  tokens: readonly string[],
+  alreadyNormalized: boolean,
+): { prepared: PreparedToken[]; needsDigits: boolean } {
+  const prepared: PreparedToken[] = [];
+  let needsDigits = false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    const text = alreadyNormalized ? token : deNormalize(token);
+    const rawDigits = digitsOnly(token);
+    const digits = rawDigits.length >= 3 ? rawDigits : "";
+    if (digits !== "") needsDigits = true;
+    prepared.push({ text, digits });
+  }
+  return { prepared, needsDigits };
+}
+
+function matchesPreparedTokens(
+  blob: string,
+  digitBlob: string,
+  prepared: readonly PreparedToken[],
+): boolean {
+  for (let i = 0; i < prepared.length; i += 1) {
+    const token = prepared[i];
+    if (
+      !blob.includes(token.text) &&
+      (token.digits === "" || !digitBlob.includes(token.digits))
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function valueToSearchString(value: unknown): string {
@@ -39,14 +81,22 @@ function valueToSearchString(value: unknown): string {
 }
 
 function buildSearchBlob<T>(row: T, ctx: SearchContext<T>): string {
-  return ctx.fields.map((accessor) => valueToSearchString(accessor(row))).join(" ");
+  const { fields } = ctx;
+  const len = fields.length;
+  if (len === 0) return "";
+  let blob = valueToSearchString(fields[0](row));
+  for (let i = 1; i < len; i += 1) {
+    blob += " " + valueToSearchString(fields[i](row));
+  }
+  return blob;
 }
 
 export function matchesSearch<T>(row: T, tokens: readonly string[], ctx: SearchContext<T>): boolean {
   if (tokens.length === 0) return true;
+  const { prepared, needsDigits } = prepareTokens(tokens, false);
   const blob = buildSearchBlob(row, ctx);
-  const digitBlob = digitsOnly(blob);
-  return tokens.every((token) => blobContainsToken(blob, digitBlob, token));
+  const digitBlob = needsDigits ? digitsOnly(blob) : "";
+  return matchesPreparedTokens(blob, digitBlob, prepared);
 }
 
 export function applySearch<T>(
@@ -56,7 +106,17 @@ export function applySearch<T>(
 ): T[] {
   const tokens = tokenize(query);
   if (tokens.length === 0) return rows.slice();
-  return rows.filter((row) => matchesSearch(row, tokens, ctx));
+  const { prepared, needsDigits } = prepareTokens(tokens, true);
+  const matched: T[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const blob = buildSearchBlob(row, ctx);
+    const digitBlob = needsDigits ? digitsOnly(blob) : "";
+    if (matchesPreparedTokens(blob, digitBlob, prepared)) {
+      matched.push(row);
+    }
+  }
+  return matched;
 }
 
 export type SearchIndex<T> = Array<{ row: T; blob: string; digitBlob: string }>;
@@ -65,10 +125,13 @@ export function buildSearchIndex<T>(
   rows: readonly T[],
   ctx: SearchContext<T>,
 ): SearchIndex<T> {
-  return rows.map((row) => {
+  const index: SearchIndex<T> = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
     const blob = buildSearchBlob(row, ctx);
-    return { row, blob, digitBlob: digitsOnly(blob) };
-  });
+    index.push({ row, blob, digitBlob: digitsOnly(blob) });
+  }
+  return index;
 }
 
 export function searchWithIndex<T>(
@@ -77,19 +140,11 @@ export function searchWithIndex<T>(
 ): T[] {
   const tokens = tokenize(query);
   if (tokens.length === 0) return index.map((entry) => entry.row);
-  const prepared = tokens.map((text) => {
-    const digits = digitsOnly(text);
-    return { text, digits: digits.length >= 3 ? digits : "" };
-  });
+  const { prepared } = prepareTokens(tokens, true);
   const rows: T[] = [];
-  for (const entry of index) {
-    if (
-      prepared.every(
-        (token) =>
-          entry.blob.includes(token.text) ||
-          (token.digits !== "" && entry.digitBlob.includes(token.digits)),
-      )
-    ) {
+  for (let i = 0; i < index.length; i += 1) {
+    const entry = index[i];
+    if (matchesPreparedTokens(entry.blob, entry.digitBlob, prepared)) {
       rows.push(entry.row);
     }
   }

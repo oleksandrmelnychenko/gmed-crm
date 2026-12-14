@@ -8,6 +8,7 @@ import { TrustedPersonsEditor } from "@/pages/patient-lead/lead-trusted-persons-
 import type { RecipientDraft } from "@/pages/patient-lead/lead-trusted-persons-model";
 import { StaffConsentRecordFields } from "@/pages/patient-lead/lead-request-staff-consent";
 
+import { runWithFinally } from "../model/async-runner";
 import { addLeadTrustedPerson, editLeadTrustedPerson } from "../data/lead-portal-intake-api";
 import type { LeadPortalConsentRecipient } from "../model/lead-portal-consents";
 import { staffTrustedPersonError, trustedPersonToSend } from "../model/lead-staff-trusted-person";
@@ -56,19 +57,24 @@ export function StaffTrustedPersonDialog({ leadId, target, lang, tx, onClose, on
     }
     setBusy(true);
     setError(null);
-    try {
-      if (target.kind === "add") await addLeadTrustedPerson(leadId, person, language, recorded);
-      else await editLeadTrustedPerson(leadId, target.index, target.stored, person, language, recorded);
-      onSaved();
-      onClose();
-    } catch (cause) {
-      const body = cause instanceof ApiRequestError ? (cause.body as { code?: string; field?: string } | null) : null;
-      const code = cause instanceof ApiRequestError ? cause.code ?? body?.code : undefined;
-      setShowErrors(true);
-      setError(staffTrustedPersonError(code, body?.field, tx));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          if (target.kind === "add") await addLeadTrustedPerson(leadId, person, language, recorded);
+          else await editLeadTrustedPerson(leadId, target.index, target.stored, person, language, recorded);
+          onSaved();
+          onClose();
+        } catch (cause) {
+          const body = cause instanceof ApiRequestError ? (cause.body as { code?: string; field?: string } | null) : null;
+          const code = cause instanceof ApiRequestError ? cause.code ?? body?.code : undefined;
+          setShowErrors(true);
+          setError(staffTrustedPersonError(code, body?.field, tx));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
 
   return (

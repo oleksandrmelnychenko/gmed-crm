@@ -20,6 +20,7 @@ import {
   fetchInvoices,
 } from "../data/invoice-api";
 import { liveSearchParams } from "../ui/shared/invoice-downloads";
+import { runAsyncAction } from "./async-action";
 import {
   NEW_INVOICE_TYPES,
   blankCreateForm,
@@ -74,6 +75,7 @@ type UseInvoicesPageDataParams = {
   dispatchInvoiceUiState: Dispatch<InvoiceUiAction>;
   selectedCreateQuote: QuoteOption | null;
   createDefaultDueDate: string;
+  syncFinancialForDetail: (detail: InvoiceItem | null) => void;
   resetDetailTransactionForms: () => void;
   setStatusConfirmation: Dispatch<SetStateAction<StatusConfirmationState | null>>;
   setStornoConfirmOpen: Dispatch<SetStateAction<boolean>>;
@@ -100,12 +102,19 @@ export function useInvoicesPageData({
   dispatchInvoiceUiState,
   selectedCreateQuote,
   createDefaultDueDate,
+  syncFinancialForDetail,
   resetDetailTransactionForms,
   setStatusConfirmation,
   setStornoConfirmOpen,
   setDunningOverrideReason,
 }: UseInvoicesPageDataParams) {
   const { t, lang } = useLang();
+  const langRef = useRef(lang);
+  const commonErrorRef = useRef(t.common_error);
+  useEffect(() => {
+    langRef.current = lang;
+    commonErrorRef.current = t.common_error;
+  }, [lang, t.common_error]);
 
   const {
     invoicePage,
@@ -130,7 +139,11 @@ export function useInvoicesPageData({
     if (filters.search.trim() === urlSearch) return;
     const timer = window.setTimeout(() => {
       setSearchParams(
-        () => buildSearchParams(liveSearchParams(), invoiceListFilterQuery({ search: filters.search })),
+        () =>
+          buildSearchParams(liveSearchParams(), {
+            ...invoiceListFilterQuery({ search: filters.search }),
+            page: null,
+          }),
         { replace: true },
       );
     }, 400);
@@ -302,6 +315,7 @@ export function useInvoicesPageData({
         setDunningOverrideReason("");
         resetDetailTransactionForms();
       }
+      syncFinancialForDetail(data);
       dispatchWorkspaceState({
         detail: data,
         dunningEvents: dunning,
@@ -319,71 +333,86 @@ export function useInvoicesPageData({
       setDunningOverrideReason,
       setStatusConfirmation,
       setStornoConfirmOpen,
+      syncFinancialForDetail,
     ],
   );
 
   useEffect(() => {
     let ignore = false;
-    async function loadOptions() {
+    function loadOptions() {
       dispatchWorkspaceState({ optionsBusy: true });
-      try {
-        const {
-          patients: patientsResult,
-          orders: ordersResult,
-          quotes: quotesResult,
-        } = await fetchInvoiceLookups(canLoadOrderOptions, canLoadQuoteOptions);
-        if (ignore) return;
-        dispatchWorkspaceState({
-          patients: patientsResult,
-          orders: ordersResult,
-          quotes: quotesResult,
-          optionsError: null,
-          optionsBusy: false,
-        });
-      } catch (error) {
-        if (!ignore) {
+      void runAsyncAction(
+        async () => {
+          const {
+            patients: patientsResult,
+            orders: ordersResult,
+            quotes: quotesResult,
+          } = await fetchInvoiceLookups(canLoadOrderOptions, canLoadQuoteOptions);
+          if (ignore) return;
           dispatchWorkspaceState({
-            optionsError: error instanceof Error ? error.message : t.common_error,
+            patients: patientsResult,
+            orders: ordersResult,
+            quotes: quotesResult,
+            optionsError: null,
             optionsBusy: false,
           });
-        }
-      }
+        },
+        (error) => {
+          if (!ignore) {
+            dispatchWorkspaceState({
+              optionsError: error instanceof Error ? error.message : commonErrorRef.current,
+              optionsBusy: false,
+            });
+          }
+        },
+      );
     }
-    void loadOptions();
+    loadOptions();
     return () => {
       ignore = true;
     };
-  }, [canLoadOrderOptions, canLoadQuoteOptions, dispatchWorkspaceState, reloadToken, t.common_error]);
+  }, [canLoadOrderOptions, canLoadQuoteOptions, dispatchWorkspaceState, reloadToken]);
 
   useEffect(() => {
     let ignore = false;
-    async function loadInvoices() {
+    function loadInvoices() {
       dispatchWorkspaceState({ listBusy: true });
-      try {
-        const data = await fetchInvoices(
-          buildInvoicesPath(effectiveFilters, invoicePage, undefined, createdWithinDays, openAdvances),
-        );
-        if (!ignore) {
+      void runAsyncAction(
+        async () => {
+          const data = await fetchInvoices(
+            buildInvoicesPath(effectiveFilters, invoicePage, undefined, createdWithinDays, openAdvances),
+          );
+          if (ignore) return;
+          const resolvedPage =
+            typeof data.page === "number" && data.page > 0 ? data.page : invoicePage;
           dispatchWorkspaceState({
             invoices: Array.isArray(data.items) ? data.items : [],
             invoiceTotal: typeof data.total === "number" ? data.total : 0,
             invoiceTotalPages:
               typeof data.total_pages === "number" && data.total_pages > 0 ? data.total_pages : 1,
-            invoicePage: typeof data.page === "number" && data.page > 0 ? data.page : invoicePage,
+            invoicePage: resolvedPage,
             listError: null,
             listBusy: false,
           });
-        }
-      } catch (error) {
-        if (!ignore) {
-          dispatchWorkspaceState({
-            listError: error instanceof Error ? error.message : t.common_error,
-            listBusy: false,
-          });
-        }
-      }
+          if (resolvedPage !== invoicePage) {
+            const page = resolvedPage > 1 ? String(resolvedPage) : null;
+            const live = liveSearchParams();
+            if (live.get("page") !== page) {
+              setSearchParams(() => buildSearchParams(live, { page }), { replace: true });
+            }
+          }
+        },
+        (error) => {
+          if (!ignore) {
+            dispatchWorkspaceState({
+              listError: error instanceof Error ? error.message : commonErrorRef.current,
+              listBusy: false,
+            });
+          }
+        },
+      );
     }
-    void loadInvoices();
+    loadInvoices();
     return () => {
       ignore = true;
     };
@@ -394,18 +423,12 @@ export function useInvoicesPageData({
     invoicePage,
     openAdvances,
     reloadToken,
-    t.common_error,
+    setSearchParams,
   ]);
 
   useEffect(() => {
-    const page = invoicePage > 1 ? String(invoicePage) : null;
-    const live = liveSearchParams();
-    if (live.get("page") === page) return;
-    setSearchParams(() => buildSearchParams(live, { page }), { replace: true });
-  }, [invoicePage, setSearchParams]);
-
-  useEffect(() => {
     if (!selectedInvoiceId) {
+      syncFinancialForDetail(null);
       dispatchWorkspaceState({
         detail: null,
         dunningEvents: [],
@@ -417,35 +440,44 @@ export function useInvoicesPageData({
       return;
     }
     let ignore = false;
-    async function loadDetail() {
+    function loadDetail() {
       if (shownInvoiceIdRef.current !== selectedInvoiceId) {
         dispatchWorkspaceState({ detailBusy: true });
       }
-      try {
-        const {
-          invoice: data,
-          dunning,
-          payments,
-          creditNotes,
-          refunds,
-        } = await fetchInvoiceWorkspace(selectedInvoiceId);
-        if (!ignore) {
-          applyLoadedInvoiceDetail(data, dunning, payments, creditNotes, refunds);
-        }
-      } catch (error) {
-        if (!ignore) {
-          dispatchWorkspaceState({
-            detailError: recordLoadErrorText(error, lang),
-            detailBusy: false,
-          });
-        }
-      }
+      void runAsyncAction(
+        async () => {
+          const {
+            invoice: data,
+            dunning,
+            payments,
+            creditNotes,
+            refunds,
+          } = await fetchInvoiceWorkspace(selectedInvoiceId);
+          if (!ignore) {
+            applyLoadedInvoiceDetail(data, dunning, payments, creditNotes, refunds);
+          }
+        },
+        (error) => {
+          if (!ignore) {
+            dispatchWorkspaceState({
+              detailError: recordLoadErrorText(error, langRef.current),
+              detailBusy: false,
+            });
+          }
+        },
+      );
     }
-    void loadDetail();
+    loadDetail();
     return () => {
       ignore = true;
     };
-  }, [applyLoadedInvoiceDetail, dispatchWorkspaceState, lang, reloadToken, selectedInvoiceId]);
+  }, [
+    applyLoadedInvoiceDetail,
+    dispatchWorkspaceState,
+    reloadToken,
+    selectedInvoiceId,
+    syncFinancialForDetail,
+  ]);
 
   useEffect(() => {
     if (!canAccounting) {
@@ -457,27 +489,30 @@ export function useInvoicesPageData({
       return;
     }
     let ignore = false;
-    async function loadAccountingLedger() {
+    function loadAccountingLedger() {
       dispatchWorkspaceState({ accountingBusy: true });
-      try {
-        const data = await fetchAccountingLedger(accountingYear, accountingCurrency);
-        if (!ignore) {
-          dispatchWorkspaceState({
-            accountingLedger: data,
-            accountingError: null,
-            accountingBusy: false,
-          });
-        }
-      } catch (error) {
-        if (!ignore) {
-          dispatchWorkspaceState({
-            accountingError: error instanceof Error ? error.message : t.common_error,
-            accountingBusy: false,
-          });
-        }
-      }
+      void runAsyncAction(
+        async () => {
+          const data = await fetchAccountingLedger(accountingYear, accountingCurrency);
+          if (!ignore) {
+            dispatchWorkspaceState({
+              accountingLedger: data,
+              accountingError: null,
+              accountingBusy: false,
+            });
+          }
+        },
+        (error) => {
+          if (!ignore) {
+            dispatchWorkspaceState({
+              accountingError: error instanceof Error ? error.message : commonErrorRef.current,
+              accountingBusy: false,
+            });
+          }
+        },
+      );
     }
-    void loadAccountingLedger();
+    loadAccountingLedger();
     return () => {
       ignore = true;
     };
@@ -487,7 +522,6 @@ export function useInvoicesPageData({
     canAccounting,
     dispatchWorkspaceState,
     reloadToken,
-    t.common_error,
   ]);
 
   const resetLoadedInvoiceRef = useCallback(() => {

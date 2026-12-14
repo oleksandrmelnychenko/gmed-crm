@@ -167,7 +167,10 @@ export const REPRESENTATIVE_FIELDS: RepresentativeField[] = [
   "phone",
 ];
 
+export const REPRESENTATIVE_FIELD_SET: ReadonlySet<string> = new Set(REPRESENTATIVE_FIELDS);
+
 export const BASE_REPRESENTATIVE_FIELDS: readonly RepresentativeField[] = ["first_name", "last_name", "email", "phone", "country", "citizenships", "address_supplement", "street", "zip", "city"];
+export const BASE_REPRESENTATIVE_FIELD_SET: ReadonlySet<RepresentativeField> = new Set(BASE_REPRESENTATIVE_FIELDS);
 
 export function draftFromRepresentative(person: LeadRequestRepresentative | null | undefined): RepresentativeDraft {
   return {
@@ -250,7 +253,7 @@ export function refusedRepresentativeField(code: string, field: unknown): Repres
   if (code === "representative_email_is_login" || code === "representative_email_duplicate") return "email";
   if (typeof field !== "string") return null;
   const key = representativeSubmitPart(field)?.part ?? field;
-  return REPRESENTATIVE_FIELDS.includes(key as RepresentativeField) ? (key as RepresentativeField) : null;
+  return REPRESENTATIVE_FIELD_SET.has(key) ? (key as RepresentativeField) : null;
 }
 
 export function withRejectedRepresentative(
@@ -312,8 +315,10 @@ export const REPRESENTATIVE_PEP_PARTS = [
 ] as const;
 export type RepresentativePepPart = (typeof REPRESENTATIVE_PEP_PARTS)[number];
 
+const REPRESENTATIVE_PEP_PART_SET: ReadonlySet<string> = new Set(REPRESENTATIVE_PEP_PARTS);
+
 export function isRepresentativePepPart(part: string): part is RepresentativePepPart {
-  return (REPRESENTATIVE_PEP_PARTS as readonly string[]).includes(part);
+  return REPRESENTATIVE_PEP_PART_SET.has(part);
 }
 
 export type RepresentativeSubmitPart = RepresentativeField | RepresentativePepPart | "id_upload" | "authority_upload" | "name_latin";
@@ -351,7 +356,7 @@ export function representativeSubmitPart(
   for (const slot of REPRESENTATIVE_SLOTS) {
     if (!field.startsWith(`${slot}_`)) continue;
     const part = field.slice(slot.length + 1);
-    if (part === "id_upload" || part === "authority_upload" || part === "name_latin" || isRepresentativePepPart(part) || REPRESENTATIVE_FIELDS.includes(part as RepresentativeField)) {
+    if (part === "id_upload" || part === "authority_upload" || part === "name_latin" || isRepresentativePepPart(part) || REPRESENTATIVE_FIELD_SET.has(part)) {
       return { slot, part: part as RepresentativeSubmitPart };
     }
   }

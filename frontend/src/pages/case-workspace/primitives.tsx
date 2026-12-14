@@ -14,14 +14,9 @@ type PanelProps = {
   accent?: boolean;
 };
 
-export function Panel({
-  icon,
-  title,
-  action,
-  children,
-  className,
-  accent = true,
-}: PanelProps) {
+export function Panel(props: PanelProps) {
+  const { icon, title, action, children, className } = props;
+  const accent = props.accent ?? true;
   return (
     <section
       className={cn(

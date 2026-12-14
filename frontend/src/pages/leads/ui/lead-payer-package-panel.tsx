@@ -46,6 +46,7 @@ import {
   payerPaperSelfDisclosureText,
   type Tx,
 } from "../model/lead-payer-package";
+import { runWithErrorHandling, runWithFinally } from "../model/async-runner";
 import type { LeadPayerPackageController } from "../model/use-lead-payer-package";
 import { LeadConfirmDialog } from "./lead-confirm-dialog";
 
@@ -54,7 +55,7 @@ export function LeadPayerPackagePanel({
   state,
   controller,
   canEdit,
-  disabled = false,
+  disabled: disabledProp,
   tx,
   errorText,
   onOpenDocument,
@@ -78,6 +79,7 @@ export function LeadPayerPackagePanel({
   lang?: "de" | "ru";
   onPaperSigned?: () => void;
 }) {
+  const disabled = disabledProp ?? false;
   const [language, setLanguage] = useState<string | null>(null);
   const [busy, setBusy] = useState<"prepare" | "send" | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -115,14 +117,19 @@ export function LeadPayerPackagePanel({
     setBusy("prepare");
     setError("");
     setNotice("");
-    try {
-      await controller.prepare();
-      setNotice(tx("Документы подготовлены", "Unterlagen erstellt"));
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await controller.prepare();
+          setNotice(tx("Документы подготовлены", "Unterlagen erstellt"));
+        } catch (cause) {
+          setError(message(cause));
+        }
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   async function send() {
@@ -131,18 +138,22 @@ export function LeadPayerPackagePanel({
     setBusy("send");
     setError("");
     setNotice("");
-    try {
-      await controller.send({ package_id: pkg.id, language: chosenLanguage });
-      setNotice(
-        state.signer?.email
-          ? tx(`Пакет отправлен через Skribble на ${state.signer.email}`, `Paket über Skribble an ${state.signer.email} gesendet`)
-          : tx("Пакет отправлен через Skribble", "Paket über Skribble gesendet"),
-      );
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await controller.send({ package_id: pkg.id, language: chosenLanguage });
+        setNotice(
+          state.signer?.email
+            ? tx(`Пакет отправлен через Skribble на ${state.signer.email}`, `Paket über Skribble an ${state.signer.email} gesendet`)
+            : tx("Пакет отправлен через Skribble", "Paket über Skribble gesendet"),
+        );
+      },
+      (cause) => {
+        setError(message(cause));
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   return (
@@ -382,27 +393,29 @@ export function LeadPayerPackagePanel({
         </p>
       ) : null}
 
-      <LeadConfirmDialog
-        open={confirm}
-        testId="lead-payer-package-send-dialog"
-        title={tx("Отправить документы плательщику?", "Unterlagen an den Zahler senden?")}
-        description={[
-          state.signer?.email
-            ? tx(
-                `Skribble пришлёт приглашение на ${state.signer.email}: четыре документа для квалифицированной электронной подписи (QES).`,
-                `Skribble sendet die Einladung an ${state.signer.email}: vier Dokumente zur qualifizierten elektronischen Signatur (QES).`,
-              )
-            : tx(
-                "Skribble пришлёт приглашение: четыре документа для квалифицированной электронной подписи (QES).",
-                "Skribble sendet die Einladung: vier Dokumente zur qualifizierten elektronischen Signatur (QES).",
-              ),
-          tx(`Язык приглашения: ${chosenLanguage.toUpperCase()}.`, `Sprache der Einladung: ${chosenLanguage.toUpperCase()}.`),
-        ].join(" ")}
-        confirmLabel={tx("Отправить на подпись", "Zur Unterschrift senden")}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        onConfirm={() => void send()}
-        onCancel={() => setConfirm(false)}
-      />
+      {confirm ? (
+        <LeadConfirmDialog
+          open
+          testId="lead-payer-package-send-dialog"
+          title={tx("Отправить документы плательщику?", "Unterlagen an den Zahler senden?")}
+          description={[
+            state.signer?.email
+              ? tx(
+                  `Skribble пришлёт приглашение на ${state.signer.email}: четыре документа для квалифицированной электронной подписи (QES).`,
+                  `Skribble sendet die Einladung an ${state.signer.email}: vier Dokumente zur qualifizierten elektronischen Signatur (QES).`,
+                )
+              : tx(
+                  "Skribble пришлёт приглашение: четыре документа для квалифицированной электронной подписи (QES).",
+                  "Skribble sendet die Einladung: vier Dokumente zur qualifizierten elektronischen Signatur (QES).",
+                ),
+            tx(`Язык приглашения: ${chosenLanguage.toUpperCase()}.`, `Sprache der Einladung: ${chosenLanguage.toUpperCase()}.`),
+          ].join(" ")}
+          confirmLabel={tx("Отправить на подпись", "Zur Unterschrift senden")}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          onConfirm={() => void send()}
+          onCancel={() => setConfirm(false)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -19,6 +19,7 @@ import {
   type LeadRepresentation,
 } from "../data/lead-portal-intake-api";
 import { setLeadCustody } from "../data/lead-representation-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import { soleCustodyChoices, soleCustodyNeedsChoice } from "../model/lead-custody";
 import { custodyLabel, type Tx } from "../model/lead-gwg-statements";
 
@@ -51,24 +52,28 @@ export function LeadCustodySelect({
   async function change(next: LeadCustody, custodianId: string | null = null) {
     setSaving(next);
     setErrorMessage("");
-    try {
-      if (beforeSave && !(await beforeSave())) return;
-      onSaved(await setLeadCustody(leadId, next, custodianId));
-      setChoosing(false);
-    } catch (error) {
-      setChoosing(false);
-      setErrorMessage(
-        error instanceof ApiRequestError && error.status === 422
-          && error.code !== "relation_guardian_needs_custody" && error.code !== "custodian_not_a_parent"
-          ? tx(
-              "Кто представляет ребёнка, указывается только для несовершеннолетнего. Проверьте дату рождения",
-              "Wer das Kind vertritt, wird nur für Minderjährige angegeben. Bitte das Geburtsdatum prüfen",
-            )
-          : errorText(error),
-      );
-    } finally {
-      setSaving(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        if (beforeSave && !(await beforeSave())) return;
+        onSaved(await setLeadCustody(leadId, next, custodianId));
+        setChoosing(false);
+      },
+      (error) => {
+        setChoosing(false);
+        setErrorMessage(
+          error instanceof ApiRequestError && error.status === 422
+            && error.code !== "relation_guardian_needs_custody" && error.code !== "custodian_not_a_parent"
+            ? tx(
+                "Кто представляет ребёнка, указывается только для несовершеннолетнего. Проверьте дату рождения",
+                "Wer das Kind vertritt, wird nur für Minderjährige angegeben. Bitte das Geburtsdatum prüfen",
+              )
+            : errorText(error),
+        );
+      },
+      () => {
+        setSaving(null);
+      },
+    );
   }
 
   function pick(next: LeadCustody) {

@@ -19,6 +19,7 @@ import { useLang, useLanguageBound } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { appointmentTimeOfDayLabel } from "@/pages/patients/model/portal-shared";
 import { getProviderDoctors } from "@/pages/appointments/data/provider-doctors";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { isAppointmentCompletionTooEarly } from "@/pages/appointments/model/completion-rules";
 import {
@@ -292,7 +293,7 @@ function useQueueSheetContent({
   interpreters,
   providers,
   taxonomyNodes,
-  providersError = "",
+  providersError: providersErrorProp,
   openDetailSheet,
   operationalScope,
   userRole,
@@ -307,6 +308,7 @@ function useQueueSheetContent({
   onConvertRequest,
   onCancelRequest,
 }: QueueSheetProps) {
+  const providersError = providersErrorProp ?? "";
   const {
     appointmentText,
     appointmentTypeLabel,
@@ -376,7 +378,7 @@ function useQueueSheetContent({
     }
 
     return filtered;
-  }, [currentUserId, staff, userRole, visibleScheduleForm?.ownerUserId]);
+  }, [appointmentText, currentUserId, staff, userRole, visibleScheduleForm?.ownerUserId]);
 
   useEffect(() => {
     if (!visibleProviderId) return;
@@ -398,38 +400,38 @@ function useQueueSheetContent({
     };
   }, [visibleProviderId]);
 
-  useEffect(() => {
-    if (visibleScheduleRequestId && visibleScheduleForm) {
-      onScheduleDraftChange?.({
-        requestId: visibleScheduleRequestId,
-        form: visibleScheduleForm,
-        error: visibleScheduleError,
-      });
-      return;
-    }
-
-    onScheduleDraftChange?.(null);
-  }, [
-    onScheduleDraftChange,
-    visibleScheduleError,
-    visibleScheduleForm,
-    visibleScheduleRequestId,
-  ]);
-
   function resetScheduleForm() {
     setActiveScheduleRequestId("");
     setScheduleForm(null);
     setScheduleError("");
+    onScheduleDraftChange?.(null);
   }
 
   function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      if (visibleScheduleRequestId && visibleScheduleForm) {
+        onScheduleDraftChange?.({
+          requestId: visibleScheduleRequestId,
+          form: visibleScheduleForm,
+          error: visibleScheduleError,
+        });
+      } else {
+        onScheduleDraftChange?.(null);
+      }
+    }
     onOpenChange(nextOpen);
   }
 
   function openScheduleForm(item: AppointmentRequestItem) {
+    const nextForm = buildScheduleForm(item, currentUserId, userRole);
     setActiveScheduleRequestId(item.id);
-    setScheduleForm(buildScheduleForm(item, currentUserId, userRole));
+    setScheduleForm(nextForm);
     setScheduleError("");
+    onScheduleDraftChange?.({
+      requestId: item.id,
+      form: nextForm,
+      error: "",
+    });
   }
 
   async function handleScheduleSubmit(
@@ -463,29 +465,32 @@ function useQueueSheetContent({
       return;
     }
     setScheduleError("");
-    try {
-      await onConvertRequest(item.id, {
-        providerId: scheduleForm.providerId || null,
-        doctorId: scheduleForm.doctorId || null,
-        ownerUserId: scheduleForm.ownerUserId || null,
-        interpreterId: scheduleForm.interpreterId || null,
-        orderId: item.order_id,
-        title: scheduleForm.title,
-        date: scheduleForm.date,
-        timeStart: scheduleForm.timeStart || null,
-        timeEnd: scheduleForm.timeEnd || null,
-        location: scheduleForm.location || null,
-        category: null,
-        notes: scheduleForm.notes || null,
-        skipMedicalProviderBinding:
-          item.appointment_type === "medical" &&
-          !scheduleForm.providerId &&
-          scheduleForm.skipMedicalProviderBinding,
-      });
-      resetScheduleForm();
-    } catch {
-      void 0;
-    }
+    await runWithErrorHandling(
+      async () => {
+        await onConvertRequest(item.id, {
+          providerId: scheduleForm.providerId || null,
+          doctorId: scheduleForm.doctorId || null,
+          ownerUserId: scheduleForm.ownerUserId || null,
+          interpreterId: scheduleForm.interpreterId || null,
+          orderId: item.order_id,
+          title: scheduleForm.title,
+          date: scheduleForm.date,
+          timeStart: scheduleForm.timeStart || null,
+          timeEnd: scheduleForm.timeEnd || null,
+          location: scheduleForm.location || null,
+          category: null,
+          notes: scheduleForm.notes || null,
+          skipMedicalProviderBinding:
+            item.appointment_type === "medical" &&
+            !scheduleForm.providerId &&
+            scheduleForm.skipMedicalProviderBinding,
+        });
+        resetScheduleForm();
+      },
+      () => {
+        void 0;
+      },
+    );
   }
 
   return (
@@ -964,7 +969,10 @@ function useQueueSheetContent({
             </h2>
           ) : null}
           {items.map((item) => (
-            <ListItem key={item.id} className="space-y-2.5">
+            <ListItem
+              key={item.id}
+              className="space-y-2.5 [content-visibility:auto] [contain-intrinsic-size:auto_140px]"
+            >
               <div className="flex items-start justify-between gap-2.5">
                 <div className="min-w-0">
                   <button

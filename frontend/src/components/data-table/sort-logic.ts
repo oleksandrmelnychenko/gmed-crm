@@ -8,14 +8,28 @@ export type SortContext<T> = {
 };
 
 const DEFAULT_LOCALE = undefined;
+const COLLATOR_CACHE = new Map<string, Intl.Collator>();
 
 export const MAX_SORT_STACK = 3;
+
+function getCollator(locale?: string): Intl.Collator {
+  const key = locale ?? "__default__";
+  let collator = COLLATOR_CACHE.get(key);
+  if (!collator) {
+    collator = new Intl.Collator(locale ?? DEFAULT_LOCALE, {
+      numeric: true,
+      sensitivity: "base",
+    });
+    COLLATOR_CACHE.set(key, collator);
+  }
+  return collator;
+}
 
 function isNullish(v: unknown): v is null | undefined {
   return v == null;
 }
 
-function compareNonNullValues(a: unknown, b: unknown, locale?: string): number {
+function compareNonNullValues(a: unknown, b: unknown, collator: Intl.Collator): number {
   if (typeof a === "number" && typeof b === "number") {
     if (a < b) return -1;
     if (a > b) return 1;
@@ -29,13 +43,22 @@ function compareNonNullValues(a: unknown, b: unknown, locale?: string): number {
     const bm = b instanceof Date ? b.getTime() : Date.parse(String(b));
     if (Number.isFinite(am) && Number.isFinite(bm)) return am - bm;
   }
-  return String(a).localeCompare(String(b), locale ?? DEFAULT_LOCALE, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  return collator.compare(String(a), String(b));
 }
 
-function applyDir(cmp: number, dir: SortDir): number {
+function compareNullableValues(
+  aval: unknown,
+  bval: unknown,
+  dir: SortDir,
+  collator: Intl.Collator,
+): number {
+  const aNull = isNullish(aval);
+  const bNull = isNullish(bval);
+  if (aNull && bNull) return 0;
+  if (aNull) return 1;
+  if (bNull) return -1;
+  const cmp = compareNonNullValues(aval, bval, collator);
+  if (cmp === 0) return 0;
   return dir === "desc" ? -cmp : cmp;
 }
 
@@ -45,18 +68,13 @@ export function compareRows<T>(
   stack: readonly SortKey[],
   ctx: SortContext<T>,
 ): number {
-  for (const { field, dir } of stack) {
+  const collator = getCollator(ctx.locale);
+  for (let i = 0; i < stack.length; i += 1) {
+    const { field, dir } = stack[i];
     const accessor = ctx.accessors[field];
     if (!accessor) continue;
-    const aval = accessor(a);
-    const bval = accessor(b);
-    const aNull = isNullish(aval);
-    const bNull = isNullish(bval);
-    if (aNull && bNull) continue;
-    if (aNull) return 1;
-    if (bNull) return -1;
-    const cmp = compareNonNullValues(aval, bval, ctx.locale);
-    if (cmp !== 0) return applyDir(cmp, dir);
+    const cmp = compareNullableValues(accessor(a), accessor(b), dir, collator);
+    if (cmp !== 0) return cmp;
   }
   return 0;
 }
@@ -66,8 +84,56 @@ export function applySort<T>(
   stack: readonly SortKey[],
   ctx: SortContext<T>,
 ): T[] {
-  if (stack.length === 0) return rows.slice();
-  return rows.slice().sort((a, b) => compareRows(a, b, stack, ctx));
+  if (stack.length === 0 || rows.length <= 1) return rows.slice();
+  const activeKeys: Array<{ accessor: FieldAccessor<T>; dir: SortDir }> = [];
+  for (let i = 0; i < stack.length; i += 1) {
+    const entry = stack[i];
+    const accessor: FieldAccessor<T> | undefined = ctx.accessors[entry.field];
+    if (typeof accessor === "function") {
+      activeKeys.push({ accessor, dir: entry.dir });
+    }
+  }
+  if (activeKeys.length === 0) return rows.slice();
+
+  const collator = getCollator(ctx.locale);
+
+  if (activeKeys.length === 1) {
+    const { accessor, dir } = activeKeys[0];
+    const decorated = new Array<{ row: T; value: unknown }>(rows.length);
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      decorated[i] = { row, value: accessor(row) };
+    }
+    decorated.sort((a, b) => compareNullableValues(a.value, b.value, dir, collator));
+    const sorted = new Array<T>(decorated.length);
+    for (let i = 0; i < decorated.length; i += 1) {
+      sorted[i] = decorated[i].row;
+    }
+    return sorted;
+  }
+
+  const keyCount = activeKeys.length;
+  const decorated = new Array<{ row: T; values: unknown[] }>(rows.length);
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const values = new Array<unknown>(keyCount);
+    for (let k = 0; k < keyCount; k += 1) {
+      values[k] = activeKeys[k].accessor(row);
+    }
+    decorated[i] = { row, values };
+  }
+  decorated.sort((a, b) => {
+    for (let k = 0; k < keyCount; k += 1) {
+      const cmp = compareNullableValues(a.values[k], b.values[k], activeKeys[k].dir, collator);
+      if (cmp !== 0) return cmp;
+    }
+    return 0;
+  });
+  const sorted = new Array<T>(decorated.length);
+  for (let i = 0; i < decorated.length; i += 1) {
+    sorted[i] = decorated[i].row;
+  }
+  return sorted;
 }
 
 export function toggleSort(stack: SortStack, field: string, opts?: { multi?: boolean }): SortStack {

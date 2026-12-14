@@ -29,7 +29,7 @@ export function LeadPatientConcern({
   onOpen,
   onDownload,
   tx,
-  disabled = false,
+  disabled: disabledProp,
 }: {
   reason: LeadPortalRequestReason | null | undefined;
   documents: readonly DocumentItem[];
@@ -40,6 +40,7 @@ export function LeadPatientConcern({
   tx: Tx;
   disabled?: boolean;
 }) {
+  const disabled = disabledProp ?? false;
   const [confirming, setConfirming] = useState(false);
   const mode = patientConcernTransferMode(reason, currentConcern);
   const reasonKind = useMarkerKind("request_reason");

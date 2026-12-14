@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 
 import type { LeadCustody, LeadIdentityDocument, LeadRepresentative } from "../data/lead-portal-intake-api";
 import { uploadRepresentativeDocument, type RepresentativeUploadKind } from "../data/lead-risk-api";
+import { runWithFinally } from "../model/async-runner";
 import type { Tx } from "../model/lead-payer";
 import { leadErrorMessage } from "../model/leads-model";
 import { LEAD_UPLOAD_ACCEPT } from "@/pages/patient-lead/lead-request-model";
@@ -60,14 +61,19 @@ function UploadBlock({
     }
     setBusy(true);
     setError("");
-    try {
-      await uploadRepresentativeDocument(leadId, person.id, kind, file);
-      onUploaded();
-    } catch (uploadError) {
-      setError(leadErrorMessage(uploadError, tx, tx("Не удалось загрузить файл", "Hochladen fehlgeschlagen")));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await uploadRepresentativeDocument(leadId, person.id, kind, file);
+          onUploaded();
+        } catch (uploadError) {
+          setError(leadErrorMessage(uploadError, tx, tx("Не удалось загрузить файл", "Hochladen fehlgeschlagen")));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
   const rendered = files.length > 0 ? renderFiles?.(person, kind) : null;
   return (
@@ -137,7 +143,7 @@ export function LeadRepresentativeUploads({
   person,
   custody,
   tx,
-  disabled = false,
+  disabled: disabledProp,
   renderFiles,
   onUploaded,
 }: {
@@ -149,6 +155,7 @@ export function LeadRepresentativeUploads({
   renderFiles?: (person: LeadRepresentative, kind: RepresentativeUploadKind) => ReactNode;
   onUploaded: () => void;
 }) {
+  const disabled = disabledProp ?? false;
   const kinds: RepresentativeUploadKind[] = representativeNeedsAuthority(person, custody)
     ? ["identity", "authority"]
     : ["identity"];

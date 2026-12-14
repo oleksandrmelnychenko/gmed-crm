@@ -1,7 +1,7 @@
-import type { FormEvent, SetStateAction } from "react";
+import { useState, type FormEvent } from "react";
 
 import { AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
-import { EmailDomainWarning } from "@/components/email-domain-warning";
+import { EmailDomainWarning, knownNoMailEmailError } from "@/components/email-domain-warning";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
@@ -12,10 +12,15 @@ import {
   textareaClass as shellTextareaClass,
   tokens,
 } from "@/components/ui-shell";
+import type { CreateLeadBody } from "@/lib/api/types";
+import { isValidEmailAddress } from "@/lib/contact-validation";
 import type { Lang, Translations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { LEAD_SOURCE_SELECT_OPTIONS, useLeadLabels } from "../../model/leads-model";
-import type { LeadTranslator } from "../../model/leads-page-helpers";
+import { createLead, type CreateLeadResponse } from "../../data/leads-api";
+import { runWithFinally } from "../../model/async-runner";
+import { LEAD_SOURCE_SELECT_OPTIONS, blankLeadForm, useLeadLabels } from "../../model/leads-model";
+import { buildCreateLeadPayload, type LeadTranslator } from "../../model/leads-page-helpers";
+import { existingParentPatientFromError } from "../../model/parent-profile-reuse";
 import type { LeadForm } from "../../model/types";
 import { ServicesInternalNoteField } from "../lead-wizard-visibility";
 import {
@@ -26,37 +31,74 @@ import {
 
 export function CreateLeadSheet({
   open,
-  createBusy,
-  createError,
-  existingParentPatientId,
-  createForm,
+  canCreate,
   lang,
   t,
   tx,
+  localizeLeadError,
   onOpenChange,
-  onSetCreateForm,
-  onSubmit,
+  onCreated,
   onOpenExistingParentPatient,
 }: {
   open: boolean;
-  createBusy: boolean;
-  createError: string;
-  existingParentPatientId: string | null;
-  createForm: LeadForm;
+  canCreate: boolean;
   lang: Lang;
   t: Translations;
   tx: LeadTranslator;
+  localizeLeadError: (error: unknown, fallback?: string) => string;
   onOpenChange: (open: boolean) => void;
-  onSetCreateForm: (value: SetStateAction<LeadForm>) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onCreated: (created: CreateLeadResponse, payload: CreateLeadBody) => void;
   onOpenExistingParentPatient: (patientId: string) => void;
 }) {
   const { leadSourceLabel } = useLeadLabels();
+  const [createForm, setCreateForm] = useState<LeadForm>(blankLeadForm);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [existingParentPatientId, setExistingParentPatientId] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canCreate) return;
+    if (!isValidEmailAddress(createForm.email)) {
+      setExistingParentPatientId(null);
+      setCreateError(t.login_error_email_invalid);
+      return;
+    }
+    const createEmailNoMail = knownNoMailEmailError(createForm.email, lang);
+    if (createEmailNoMail) {
+      setExistingParentPatientId(null);
+      setCreateError(createEmailNoMail);
+      return;
+    }
+    setCreateBusy(true);
+    setCreateError("");
+    setExistingParentPatientId(null);
+
+    const payload = buildCreateLeadPayload(createForm);
+
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await createLead(payload);
+          setCreateForm(blankLeadForm());
+          onCreated(created, payload);
+        } catch (createFetchError) {
+          setExistingParentPatientId(
+            existingParentPatientFromError(createFetchError)?.patientId ?? null,
+          );
+          setCreateError(localizeLeadError(createFetchError, t.common_failed_create));
+        }
+      },
+      () => {
+        setCreateBusy(false);
+      },
+    );
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full gap-0 border-l border-border p-0 sm:max-w-2xl">
-        <form onSubmit={onSubmit} className="flex h-full flex-col">
+        <form onSubmit={(event) => void handleSubmit(event)} className="flex h-full flex-col">
           <AdminSheetScaffold
             title={t.leads_new}
             description={t.lead_create_description}
@@ -98,7 +140,7 @@ export function CreateLeadSheet({
                       className={shellInputClassName}
                       value={createForm.firstName}
                       onChange={(event) =>
-                        onSetCreateForm((current) => ({ ...current, firstName: event.target.value }))
+                        setCreateForm((current) => ({ ...current, firstName: event.target.value }))
                       }
                       required
                     />
@@ -110,7 +152,7 @@ export function CreateLeadSheet({
                       className={shellInputClassName}
                       value={createForm.lastName}
                       onChange={(event) =>
-                        onSetCreateForm((current) => ({ ...current, lastName: event.target.value }))
+                        setCreateForm((current) => ({ ...current, lastName: event.target.value }))
                       }
                       required
                     />
@@ -127,7 +169,7 @@ export function CreateLeadSheet({
                       className={shellInputClassName}
                       value={createForm.phone}
                       onChange={(event) =>
-                        onSetCreateForm((current) => ({ ...current, phone: event.target.value }))
+                        setCreateForm((current) => ({ ...current, phone: event.target.value }))
                       }
                     />
                   </LeadField>
@@ -140,7 +182,7 @@ export function CreateLeadSheet({
                       className={shellInputClassName}
                       value={createForm.email}
                       onChange={(event) =>
-                        onSetCreateForm((current) => ({ ...current, email: event.target.value }))
+                        setCreateForm((current) => ({ ...current, email: event.target.value }))
                       }
                     />
                     <EmailDomainWarning email={createForm.email} lang={lang} />
@@ -151,7 +193,7 @@ export function CreateLeadSheet({
                       className={shellInputClassName}
                       value={createForm.source}
                       onChange={(event) =>
-                        onSetCreateForm((current) => ({ ...current, source: event.target.value }))
+                        setCreateForm((current) => ({ ...current, source: event.target.value }))
                       }
                     >
                       <option value="">{tx("Не указан", "Nicht angegeben")}</option>
@@ -168,7 +210,7 @@ export function CreateLeadSheet({
                       className={shellInputClassName}
                       value={createForm.country}
                       onChange={(event) =>
-                        onSetCreateForm((current) => ({ ...current, country: event.target.value }))
+                        setCreateForm((current) => ({ ...current, country: event.target.value }))
                       }
                     />
                   </LeadField>
@@ -179,7 +221,7 @@ export function CreateLeadSheet({
                 <ServicesInternalNoteField
                   id="lead-create-internal-note"
                   value={createForm.notes}
-                  onChange={(value) => onSetCreateForm((current) => ({ ...current, notes: value }))}
+                  onChange={(value) => setCreateForm((current) => ({ ...current, notes: value }))}
                   tx={tx}
                   labelClassName={tokens.text.label}
                   textareaClassName={cn(shellTextareaClass, "min-h-[104px]")}

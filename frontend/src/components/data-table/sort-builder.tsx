@@ -1,6 +1,6 @@
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, Plus, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FloatingLayer } from "@/components/ui/floating-layer";
@@ -33,51 +33,38 @@ export type SortBuilderProps<T> = {
   className?: string;
 };
 
-export function SortBuilder<T>({
+type SortBuilderPanelProps<T> = {
+  anchorRef: RefObject<HTMLDivElement | null>;
+  columns: readonly ColumnDef<T>[];
+  value: SortStack;
+  onChange: (next: SortStack) => void;
+  translations: SortBuilderTranslations;
+  fallbackEmptyHint: string;
+  onClose: () => void;
+};
+
+function SortBuilderPanel<T>({
+  anchorRef,
   columns,
   value,
   onChange,
   translations,
-  className,
-}: SortBuilderProps<T>) {
-  const { t } = useLang();
-  const resolvedTranslations: SortBuilderTranslations = {
-    buttonLabel: t.common_sort,
-    addSort: t.table_sort_add,
-    clearAll: t.common_clear,
-    ascending: t.table_sort_ascending,
-    descending: t.table_sort_descending,
-    emptyHint: t.table_no_sort_applied,
-    moveUp: t.table_sort_move_up,
-    moveDown: t.table_sort_move_down,
-    remove: t.table_sort_remove,
-    unknownValue: t.common_unknown_value,
-    ...translations,
-  };
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  fallbackEmptyHint,
+  onClose,
+}: SortBuilderPanelProps<T>) {
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const panelPosition = useFixedDropdownPosition(menuRef, panelRef, open);
-  useOutsideClose(menuRef, () => setOpen(false), { enabled: open, panelRef });
+  const panelPosition = useFixedDropdownPosition(anchorRef, panelRef, true);
+  useOutsideClose(anchorRef, onClose, { enabled: true, panelRef });
 
   const sortable = useMemo(() => columns.filter((c) => c.sortable), [columns]);
 
-  const activeSummary = useMemo(() => {
-    if (value.length === 0) return resolvedTranslations.buttonLabel ?? t.common_sort;
-    const first = value[0];
-    const firstCol = columns.find((c) => c.id === first.field);
-    const firstLabel = firstCol?.label ?? resolvedTranslations.unknownValue ?? t.common_unknown_value;
-    const extra = value.length > 1 ? ` +${value.length - 1}` : "";
-    return `${firstLabel} ${first.dir === "asc" ? "↑" : "↓"}${extra}`;
-  }, [columns, resolvedTranslations.buttonLabel, resolvedTranslations.unknownValue, t.common_sort, t.common_unknown_value, value]);
-
   const availableForIndex = (index: number): ColumnDef<T>[] => {
     const usedOthers = new Set<string>();
-    value.forEach((sortKey, i) => {
+    for (let i = 0; i < value.length; i += 1) {
       if (i !== index) {
-        usedOthers.add(sortKey.field);
+        usedOthers.add(value[i].field);
       }
-    });
+    }
     return sortable.filter((c) => !usedOthers.has(c.id));
   };
 
@@ -115,6 +102,111 @@ export function SortBuilder<T>({
   const clearAll = () => onChange([]);
 
   return (
+    <FloatingLayer>
+      <div
+        ref={panelRef}
+        role="menu"
+        data-table-sort-menu
+        className="fixed z-[110] flex w-96 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+        style={fixedDropdownStyle(panelPosition)}
+      >
+        {value.length === 0 ? (
+          <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+            {translations.emptyHint ?? fallbackEmptyHint}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {value.map((key, index) => (
+              <SortRow
+                key={key.field}
+                sortKey={key}
+                columns={availableForIndex(index)}
+                canMoveUp={index > 0}
+                canMoveDown={index < value.length - 1}
+                onUpdate={(patch) => updateAt(index, patch)}
+                onRemove={() => removeAt(index)}
+                onMoveUp={() => moveUp(index)}
+                onMoveDown={() => moveDown(index)}
+                translations={translations}
+              />
+            ))}
+          </div>
+        )}
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+            disabled={value.length >= MAX_SORT_STACK || sortable.length <= value.length}
+            onClick={addSort}
+          >
+            <Plus className="size-3" />
+            <span>{translations.addSort}</span>
+          </Button>
+          {value.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+              onClick={clearAll}
+            >
+              {translations.clearAll}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </FloatingLayer>
+  );
+}
+
+function SortBuilderInner<T>({
+  columns,
+  value,
+  onChange,
+  translations,
+  className,
+}: SortBuilderProps<T>) {
+  const { t } = useLang();
+  const resolvedTranslations = useMemo<SortBuilderTranslations>(
+    () => ({
+      buttonLabel: t.common_sort,
+      addSort: t.table_sort_add,
+      clearAll: t.common_clear,
+      ascending: t.table_sort_ascending,
+      descending: t.table_sort_descending,
+      emptyHint: t.table_no_sort_applied,
+      moveUp: t.table_sort_move_up,
+      moveDown: t.table_sort_move_down,
+      remove: t.table_sort_remove,
+      unknownValue: t.common_unknown_value,
+      ...translations,
+    }),
+    [t, translations],
+  );
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
+
+  const activeSummary = useMemo(() => {
+    if (value.length === 0) return resolvedTranslations.buttonLabel ?? t.common_sort;
+    const first = value[0];
+    const firstCol = columns.find((c) => c.id === first.field);
+    const firstLabel =
+      firstCol?.label ?? resolvedTranslations.unknownValue ?? t.common_unknown_value;
+    const extra = value.length > 1 ? ` +${value.length - 1}` : "";
+    return `${firstLabel} ${first.dir === "asc" ? "↑" : "↓"}${extra}`;
+  }, [
+    columns,
+    resolvedTranslations.buttonLabel,
+    resolvedTranslations.unknownValue,
+    t.common_sort,
+    t.common_unknown_value,
+    value,
+  ]);
+
+  return (
     <div ref={menuRef} className={cn("relative inline-block", className)}>
       <Button
         type="button"
@@ -129,66 +221,21 @@ export function SortBuilder<T>({
         <ChevronDown className="size-3.5 text-muted-foreground" />
       </Button>
       {open ? (
-        <FloatingLayer>
-          <div
-            ref={panelRef}
-            role="menu"
-            data-table-sort-menu
-            className="fixed z-[110] flex w-96 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
-            style={fixedDropdownStyle(panelPosition)}
-          >
-            {value.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                {resolvedTranslations.emptyHint ?? t.table_no_sort_applied}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1">
-                {value.map((key, index) => (
-                  <SortRow
-                    key={key.field}
-                    sortKey={key}
-                    columns={availableForIndex(index)}
-                    canMoveUp={index > 0}
-                    canMoveDown={index < value.length - 1}
-                    onUpdate={(patch) => updateAt(index, patch)}
-                    onRemove={() => removeAt(index)}
-                    onMoveUp={() => moveUp(index)}
-                    onMoveDown={() => moveDown(index)}
-                    translations={resolvedTranslations}
-                  />
-                ))}
-              </div>
-            )}
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-                disabled={value.length >= MAX_SORT_STACK || sortable.length <= value.length}
-                onClick={addSort}
-              >
-                <Plus className="size-3" />
-                <span>{resolvedTranslations.addSort}</span>
-              </Button>
-              {value.length > 0 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-                  onClick={clearAll}
-                >
-                  {resolvedTranslations.clearAll}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </FloatingLayer>
+        <SortBuilderPanel
+          anchorRef={menuRef}
+          columns={columns}
+          value={value}
+          onChange={onChange}
+          translations={resolvedTranslations}
+          fallbackEmptyHint={t.table_no_sort_applied}
+          onClose={closeMenu}
+        />
       ) : null}
     </div>
   );
 }
+
+export const SortBuilder = memo(SortBuilderInner) as typeof SortBuilderInner;
 
 type SortRowProps<T> = {
   sortKey: SortKey;
@@ -202,7 +249,7 @@ type SortRowProps<T> = {
   translations?: SortBuilderTranslations;
 };
 
-function SortRow<T>({
+function SortRowInner<T>({
   sortKey,
   columns,
   canMoveUp,
@@ -287,3 +334,5 @@ function SortRow<T>({
     </div>
   );
 }
+
+const SortRow = memo(SortRowInner) as typeof SortRowInner;

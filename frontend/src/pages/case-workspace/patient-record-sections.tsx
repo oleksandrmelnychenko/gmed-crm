@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Activity, ClipboardList, FileHeart, LoaderCircle, Scissors } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +45,7 @@ import { MedicationIntelligencePanel } from "@/pages/patients/ui/sections/medica
 import { fetchProviders } from "@/pages/providers/data/provider-api";
 import type { ProviderSummary } from "@/pages/providers/model/types";
 
+import { runWithErrorHandling, throwError } from "./async-runner";
 import { CaseItemList } from "./case-item-list";
 import { useCaseWorkspace } from "./context";
 import { Field, Panel, inputBaseClassName, nativeSelectClassName, textareaBaseClassName } from "./primitives";
@@ -78,20 +79,20 @@ function mergeScoped<T extends EpisodeEntry>(
 }
 
 type PatientRecordState = {
+  loadedPatientId: string | null;
   profile: PatientClinicalProfile | null;
   providers: ProviderSummary[];
   allDoctors: AllDoctorOption[];
-  loading: boolean;
   error: string;
   busy: boolean;
 };
 
 function usePatientRecord(patientId: string | null) {
   const [state, setState] = useState<PatientRecordState>({
+    loadedPatientId: null,
     profile: null,
     providers: [],
     allDoctors: [],
-    loading: true,
     error: "",
     busy: false,
   });
@@ -100,7 +101,6 @@ function usePatientRecord(patientId: string | null) {
   useEffect(() => {
     if (!patientId) return;
     let active = true;
-    setState((current) => ({ ...current, loading: current.profile == null, error: "" }));
     Promise.all([
       fetchPatientClinical(patientId),
       fetchProviders(CLINICAL_PROVIDER_QUERY).catch(() => [] as ProviderSummary[]),
@@ -110,18 +110,19 @@ function usePatientRecord(patientId: string | null) {
         if (!active) return;
         setState((current) => ({
           ...current,
+          loadedPatientId: patientId,
           profile,
           providers: clinicalMedicalProviderRows(providers),
           allDoctors,
-          loading: false,
+          error: "",
         }));
       })
       .catch((err: unknown) => {
         if (!active) return;
         setState((current) => ({
           ...current,
+          loadedPatientId: patientId,
           error: err instanceof Error ? err.message : String(err),
-          loading: false,
         }));
       });
     return () => {
@@ -131,39 +132,54 @@ function usePatientRecord(patientId: string | null) {
 
   async function runSave(action: () => Promise<unknown>): Promise<boolean> {
     setState((current) => ({ ...current, busy: true, error: "" }));
-    try {
-      await action();
-      setVersion((current) => current + 1);
-      return true;
-    } catch (err: unknown) {
-      setState((current) => ({
-        ...current,
-        error: err instanceof Error ? err.message : String(err),
-      }));
-      return false;
-    } finally {
-      setState((current) => ({ ...current, busy: false }));
-    }
+    return runWithErrorHandling(
+      async () => {
+        await action();
+        setVersion((current) => current + 1);
+        return true;
+      },
+      (err: unknown) => {
+        setState((current) => ({
+          ...current,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+        return false;
+      },
+      () => {
+        setState((current) => ({ ...current, busy: false }));
+      },
+    );
   }
 
   async function runSaveOrThrow(action: () => Promise<unknown>): Promise<void> {
     setState((current) => ({ ...current, busy: true, error: "" }));
-    try {
-      await action();
-      setVersion((current) => current + 1);
-    } catch (err: unknown) {
-      setState((current) => ({
-        ...current,
-        error: err instanceof Error ? err.message : String(err),
-      }));
-      throw err;
-    } finally {
-      setState((current) => ({ ...current, busy: false }));
-    }
+    await runWithErrorHandling(
+      async () => {
+        await action();
+        setVersion((current) => current + 1);
+      },
+      (err: unknown) => {
+        setState((current) => ({
+          ...current,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+        return throwError(err);
+      },
+      () => {
+        setState((current) => ({ ...current, busy: false }));
+      },
+    );
   }
 
+  const samePatient = Boolean(patientId) && state.loadedPatientId === patientId;
+
   return {
-    ...state,
+    profile: samePatient ? state.profile : null,
+    providers: samePatient ? state.providers : [],
+    allDoctors: samePatient ? state.allDoctors : [],
+    loading: Boolean(patientId) && !samePatient,
+    error: samePatient ? state.error : "",
+    busy: state.busy,
     runSave,
     runSaveOrThrow,
     reload: () => setVersion((current) => current + 1),
@@ -478,33 +494,40 @@ function ScopedListSection<T extends EpisodeEntry>({
 }: ScopedListSectionProps<T>) {
   const { t } = useLang();
   const [scope, setScope] = useState<RecordScope>("episode");
-  const visible = scope === "episode"
-    ? full.filter((item) => inEpisode(item, caseUuid))
-    : [...full];
+  const visible = useMemo(
+    () =>
+      scope === "episode"
+        ? full.filter((item) => inEpisode(item, caseUuid))
+        : [...full],
+    [caseUuid, full, scope],
+  );
 
-  const effectiveColumns: ColumnDef<T>[] =
-    scope === "all"
-      ? [
-          ...columns,
-          {
-            id: "episode",
-            label: t.cases_clinical_case_id,
-            accessor: (item) => (inEpisode(item, caseUuid) ? caseCode : ""),
-            filterType: "enum",
-            filterOptions: () => [{ value: caseCode, label: caseCode }],
-            sortable: true,
-            width: 150,
-            render: (item) =>
-              inEpisode(item, caseUuid) ? (
-                <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-700">
-                  {caseCode}
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">—</span>
-              ),
-          },
-        ]
-      : columns;
+  const effectiveColumns = useMemo<ColumnDef<T>[]>(
+    () =>
+      scope === "all"
+        ? [
+            ...columns,
+            {
+              id: "episode",
+              label: t.cases_clinical_case_id,
+              accessor: (item) => (inEpisode(item, caseUuid) ? caseCode : ""),
+              filterType: "enum",
+              filterOptions: () => [{ value: caseCode, label: caseCode }],
+              sortable: true,
+              width: 150,
+              render: (item) =>
+                inEpisode(item, caseUuid) ? (
+                  <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-700">
+                    {caseCode}
+                  </span>
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                ),
+            },
+          ]
+        : columns,
+    [caseCode, caseUuid, columns, scope, t.cases_clinical_case_id],
+  );
 
   return (
     <div className="space-y-3">
@@ -558,6 +581,102 @@ export function CaseRecordBefundeSection() {
   const { patientId, caseUuid, caseCode, canEdit, lang } = useRecordContext();
   const { t } = useLang();
   const record = usePatientRecord(patientId);
+  const columns = useMemo<ColumnDef<ClinicalExamination>[]>(() => {
+    const label = (ru: string, de: string) => (lang === "de" ? de : ru);
+    return [
+      {
+        id: "title",
+        label: label("Название", "Titel"),
+        accessor: (item) => item.title,
+        filterType: "text",
+        searchable: true,
+        sortable: true,
+        required: true,
+        width: 300,
+        render: (item) => (
+          <span className="block max-w-[300px] truncate text-xs font-medium text-foreground">
+            {item.title}
+          </span>
+        ),
+      },
+      {
+        id: "kind",
+        label: label("Вид", "Art"),
+        accessor: (item) => (item.kind ? examinationKindLabel(item.kind, label) : ""),
+        filterType: "enum",
+        filterOptions: () =>
+          EXAMINATION_KINDS.map((kind) => ({
+            value: examinationKindLabel(kind, label),
+            label: examinationKindLabel(kind, label),
+          })),
+        sortable: true,
+        width: 160,
+        render: (item) =>
+          item.kind ? (
+            <span className="inline-flex rounded-full border border-border/60 bg-muted/25 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
+              {examinationKindLabel(item.kind, label)}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
+        id: "performed_on",
+        label: label("Дата", "Datum"),
+        accessor: (item) => item.performed_on ?? "",
+        filterType: "date",
+        sortable: true,
+        width: 130,
+        render: (item) => (
+          <span className="whitespace-nowrap font-mono text-xs text-foreground">
+            {item.performed_on ?? "—"}
+          </span>
+        ),
+      },
+      {
+        id: "status",
+        label: label("Статус", "Status"),
+        accessor: (item) =>
+          item.status === "pending"
+            ? label("Ожидается", "Ausstehend")
+            : label("Финальный", "Final"),
+        filterType: "enum",
+        filterOptions: () => [
+          { value: label("Финальный", "Final"), label: label("Финальный", "Final") },
+          { value: label("Ожидается", "Ausstehend"), label: label("Ожидается", "Ausstehend") },
+        ],
+        sortable: true,
+        width: 130,
+        render: (item) => (
+          <span
+            className={cn(
+              "inline-flex rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
+              item.status === "pending"
+                ? "border-amber-200 bg-amber-50 text-amber-700"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700",
+            )}
+          >
+            {item.status === "pending"
+              ? label("Ожидается", "Ausstehend")
+              : label("Финальный", "Final")}
+          </span>
+        ),
+      },
+      {
+        id: "result",
+        label: label("Результат", "Ergebnis"),
+        accessor: (item) => item.result ?? "",
+        filterType: "text",
+        searchable: true,
+        width: 320,
+        render: (item) => (
+          <span className="block max-w-[320px] truncate text-xs text-foreground">
+            {item.result?.trim() || "—"}
+          </span>
+        ),
+      },
+    ];
+  }, [lang]);
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   if (!patientId) return null;
   if (record.loading) return <RecordLoading />;
@@ -580,95 +699,7 @@ export function CaseRecordBefundeSection() {
       }}
       emptyTitle={tx("Обследований пока нет.", "Noch keine Befunde.")}
       addFirstLabel={t.cases_workspace_item_add}
-      columns={[
-        {
-          id: "title",
-          label: tx("Название", "Titel"),
-          accessor: (item) => item.title,
-          filterType: "text",
-          searchable: true,
-          sortable: true,
-          required: true,
-          width: 300,
-          render: (item) => (
-            <span className="block max-w-[300px] truncate text-xs font-medium text-foreground">
-              {item.title}
-            </span>
-          ),
-        },
-        {
-          id: "kind",
-          label: tx("Вид", "Art"),
-          accessor: (item) => (item.kind ? examinationKindLabel(item.kind, tx) : ""),
-          filterType: "enum",
-          filterOptions: () =>
-            EXAMINATION_KINDS.map((kind) => ({
-              value: examinationKindLabel(kind, tx),
-              label: examinationKindLabel(kind, tx),
-            })),
-          sortable: true,
-          width: 160,
-          render: (item) =>
-            item.kind ? (
-              <span className="inline-flex rounded-full border border-border/60 bg-muted/25 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
-                {examinationKindLabel(item.kind, tx)}
-              </span>
-            ) : (
-              <span className="text-xs text-muted-foreground">—</span>
-            ),
-        },
-        {
-          id: "performed_on",
-          label: tx("Дата", "Datum"),
-          accessor: (item) => item.performed_on ?? "",
-          filterType: "date",
-          sortable: true,
-          width: 130,
-          render: (item) => (
-            <span className="whitespace-nowrap font-mono text-xs text-foreground">
-              {item.performed_on ?? "—"}
-            </span>
-          ),
-        },
-        {
-          id: "status",
-          label: tx("Статус", "Status"),
-          accessor: (item) =>
-            item.status === "pending" ? tx("Ожидается", "Ausstehend") : tx("Финальный", "Final"),
-          filterType: "enum",
-          filterOptions: () => [
-            { value: tx("Финальный", "Final"), label: tx("Финальный", "Final") },
-            { value: tx("Ожидается", "Ausstehend"), label: tx("Ожидается", "Ausstehend") },
-          ],
-          sortable: true,
-          width: 130,
-          render: (item) => (
-            <span
-              className={cn(
-                "inline-flex rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
-                item.status === "pending"
-                  ? "border-amber-200 bg-amber-50 text-amber-700"
-                  : "border-emerald-200 bg-emerald-50 text-emerald-700",
-              )}
-            >
-              {item.status === "pending" ? tx("Ожидается", "Ausstehend") : tx("Финальный", "Final")}
-            </span>
-          ),
-        },
-        {
-          id: "result",
-          label: tx("Результат", "Ergebnis"),
-          accessor: (item) => item.result ?? "",
-          filterType: "text",
-          searchable: true,
-          width: 320,
-          render: (item) => (
-            <span className="block max-w-[320px] truncate text-xs text-foreground">
-              {item.result?.trim() || "—"}
-            </span>
-          ),
-        },
-      ]}
+      columns={columns}
       formContent={({ form, updateField, disabled }) => (
         <Panel icon={FileHeart} title={t.cases_workspace_section_befunde}>
           <Field label={tx("Название", "Titel")} required>
@@ -761,6 +792,65 @@ export function CaseRecordProceduresSection() {
   const { patientId, caseUuid, caseCode, canEdit, lang } = useRecordContext();
   const { t } = useLang();
   const record = usePatientRecord(patientId);
+  const columns = useMemo<ColumnDef<ClinicalProcedure>[]>(() => {
+    const label = (ru: string, de: string) => (lang === "de" ? de : ru);
+    return [
+      {
+        id: "label",
+        label: label("Описание", "Beschreibung"),
+        accessor: (item) => item.label,
+        filterType: "text",
+        searchable: true,
+        sortable: true,
+        required: true,
+        width: 360,
+        render: (item) => (
+          <span className="block max-w-[360px] truncate text-xs font-medium text-foreground">
+            {item.label}
+          </span>
+        ),
+      },
+      {
+        id: "ops_code",
+        label: label("Код OPS", "OPS-Code"),
+        accessor: (item) => item.ops_code ?? "",
+        filterType: "text",
+        sortable: true,
+        width: 140,
+        render: (item) => (
+          <span className="whitespace-nowrap font-mono text-xs text-foreground">
+            {item.ops_code?.trim() || "—"}
+          </span>
+        ),
+      },
+      {
+        id: "performed_on",
+        label: label("Дата", "Datum"),
+        accessor: (item) => item.performed_on ?? "",
+        filterType: "date",
+        sortable: true,
+        width: 130,
+        render: (item) => (
+          <span className="whitespace-nowrap font-mono text-xs text-foreground">
+            {item.performed_on ?? "—"}
+          </span>
+        ),
+      },
+      {
+        id: "note",
+        label: label("Заметка", "Notiz"),
+        accessor: (item) => item.note ?? "",
+        filterType: "text",
+        searchable: true,
+        width: 320,
+        render: (item) => (
+          <span className="block max-w-[320px] truncate text-xs text-foreground">
+            {item.note?.trim() || "—"}
+          </span>
+        ),
+      },
+    ];
+  }, [lang]);
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   if (!patientId) return null;
   if (record.loading) return <RecordLoading />;
@@ -783,62 +873,7 @@ export function CaseRecordProceduresSection() {
       }}
       emptyTitle={tx("Процедур пока нет.", "Noch keine Eingriffe.")}
       addFirstLabel={t.cases_workspace_item_add}
-      columns={[
-        {
-          id: "label",
-          label: tx("Описание", "Beschreibung"),
-          accessor: (item) => item.label,
-          filterType: "text",
-          searchable: true,
-          sortable: true,
-          required: true,
-          width: 360,
-          render: (item) => (
-            <span className="block max-w-[360px] truncate text-xs font-medium text-foreground">
-              {item.label}
-            </span>
-          ),
-        },
-        {
-          id: "ops_code",
-          label: tx("Код OPS", "OPS-Code"),
-          accessor: (item) => item.ops_code ?? "",
-          filterType: "text",
-          sortable: true,
-          width: 140,
-          render: (item) => (
-            <span className="whitespace-nowrap font-mono text-xs text-foreground">
-              {item.ops_code?.trim() || "—"}
-            </span>
-          ),
-        },
-        {
-          id: "performed_on",
-          label: tx("Дата", "Datum"),
-          accessor: (item) => item.performed_on ?? "",
-          filterType: "date",
-          sortable: true,
-          width: 130,
-          render: (item) => (
-            <span className="whitespace-nowrap font-mono text-xs text-foreground">
-              {item.performed_on ?? "—"}
-            </span>
-          ),
-        },
-        {
-          id: "note",
-          label: tx("Заметка", "Notiz"),
-          accessor: (item) => item.note ?? "",
-          filterType: "text",
-          searchable: true,
-          width: 320,
-          render: (item) => (
-            <span className="block max-w-[320px] truncate text-xs text-foreground">
-              {item.note?.trim() || "—"}
-            </span>
-          ),
-        },
-      ]}
+      columns={columns}
       formContent={({ form, updateField, disabled }) => (
         <Panel icon={Scissors} title={t.cases_workspace_section_procedures}>
           <Field label={tx("Описание", "Beschreibung")} required>
@@ -895,6 +930,39 @@ export function CaseRecordVerlaufSection() {
   const { patientId, caseUuid, caseCode, canEdit, lang } = useRecordContext();
   const { t } = useLang();
   const record = usePatientRecord(patientId);
+  const columns = useMemo<ColumnDef<ClinicalVerlaufEntry>[]>(() => {
+    const label = (ru: string, de: string) => (lang === "de" ? de : ru);
+    return [
+      {
+        id: "occurred_on",
+        label: label("Дата", "Datum"),
+        accessor: (item) => item.occurred_on ?? "",
+        filterType: "date",
+        sortable: true,
+        width: 130,
+        render: (item) => (
+          <span className="whitespace-nowrap font-mono text-xs text-foreground">
+            {item.occurred_on ?? "—"}
+          </span>
+        ),
+      },
+      {
+        id: "note",
+        label: label("Запись", "Eintrag"),
+        accessor: (item) => item.note,
+        filterType: "text",
+        searchable: true,
+        sortable: true,
+        required: true,
+        width: 560,
+        render: (item) => (
+          <span className="block max-w-[560px] truncate text-xs text-foreground">
+            {item.note}
+          </span>
+        ),
+      },
+    ];
+  }, [lang]);
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   if (!patientId) return null;
   if (record.loading) return <RecordLoading />;
@@ -917,36 +985,7 @@ export function CaseRecordVerlaufSection() {
       }}
       emptyTitle={tx("Записей пока нет.", "Noch keine Einträge.")}
       addFirstLabel={t.cases_workspace_item_add}
-      columns={[
-        {
-          id: "occurred_on",
-          label: tx("Дата", "Datum"),
-          accessor: (item) => item.occurred_on ?? "",
-          filterType: "date",
-          sortable: true,
-          width: 130,
-          render: (item) => (
-            <span className="whitespace-nowrap font-mono text-xs text-foreground">
-              {item.occurred_on ?? "—"}
-            </span>
-          ),
-        },
-        {
-          id: "note",
-          label: tx("Запись", "Eintrag"),
-          accessor: (item) => item.note,
-          filterType: "text",
-          searchable: true,
-          sortable: true,
-          required: true,
-          width: 560,
-          render: (item) => (
-            <span className="block max-w-[560px] truncate text-xs text-foreground">
-              {item.note}
-            </span>
-          ),
-        },
-      ]}
+      columns={columns}
       formContent={({ form, updateField, disabled }) => (
         <Panel icon={Activity} title={t.cases_workspace_section_verlauf}>
           <Field label={tx("Дата", "Datum")}>

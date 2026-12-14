@@ -34,7 +34,10 @@ type UseAppointmentQueryActionsOptions = {
 
 type UseAppointmentRouteHydrationOptions = {
   searchParams: URLSearchParams;
-  setSearchParams: SetSearchParams;
+  syncQuery: (
+    next: Record<string, string | null>,
+    options?: QuerySyncOptions,
+  ) => void;
   selectedId: string;
   detailOpen: boolean;
   canCreate: boolean;
@@ -42,6 +45,13 @@ type UseAppointmentRouteHydrationOptions = {
   setFilters: Dispatch<SetStateAction<FiltersState>>;
   openDetailWorkspace: (appointmentId: string) => void;
   onOpenCreateFromRoute: (context: AppointmentCreateContext) => void;
+};
+
+const CLEAR_CREATE_ROUTE_QUERY: Record<string, string | null> = {
+  create: null,
+  type: null,
+  date: null,
+  time: null,
 };
 
 export function useAppointmentQueryActions({
@@ -130,7 +140,7 @@ export function useAppointmentQueryActions({
 
 export function useAppointmentRouteHydration({
   searchParams,
-  setSearchParams,
+  syncQuery,
   selectedId,
   detailOpen,
   canCreate,
@@ -183,12 +193,7 @@ export function useAppointmentRouteHydration({
     } else if (canCreate && !createHandledRef.current) {
       createHandledRef.current = true;
       onOpenCreateFromRoute(appointmentCreateContextFromSearch(searchParams));
-      const params = new URLSearchParams(searchParams);
-      params.delete("create");
-      params.delete("type");
-      params.delete("date");
-      params.delete("time");
-      setSearchParams(params, { replace: true });
+      syncQuery(CLEAR_CREATE_ROUTE_QUERY, { replace: true });
     }
   }, [
     canCreate,
@@ -198,6 +203,6 @@ export function useAppointmentRouteHydration({
     openDetailWorkspace,
     searchParams,
     selectedId,
-    setSearchParams,
+    syncQuery,
   ]);
 }

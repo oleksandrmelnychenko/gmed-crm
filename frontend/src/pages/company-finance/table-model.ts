@@ -14,18 +14,21 @@ export function providerDisplayName(row: ProviderIdentity, fallback: string) {
   return row.provider_name?.trim() || fallback;
 }
 
-function matchesSearch(search: string, ...values: (string | null | undefined)[]) {
-  return normalize(values.filter(Boolean).join(" ")).includes(normalize(search));
+function matchesNormalizedSearch(needle: string, ...values: (string | null | undefined)[]) {
+  if (!needle) return true;
+  return normalize(values.filter(Boolean).join(" ")).includes(needle);
 }
 
 export function filterPatientPositions(rows: readonly CompanyPatientPosition[], side: PatientSideFilter, search: string) {
-  return rows.filter(row => matchesSearch(search, row.patient_name, row.patient_pid)
-    && (side === "all" || (side === "reconciliation" ? row.reconciliation_required : row.balance_side === side)));
+  const needle = normalize(search);
+  return rows.filter(row => (side === "all" || (side === "reconciliation" ? row.reconciliation_required : row.balance_side === side))
+    && matchesNormalizedSearch(needle, row.patient_name, row.patient_pid));
 }
 
 export function filterCounterpartyBalances(rows: readonly CompanyCounterpartyBalance[], side: CompanyBalanceSide | "all", search: string) {
-  return rows.filter(row => matchesSearch(search, row.recipient_name)
-    && (side === "all" || row.balance_side === side));
+  const needle = normalize(search);
+  return rows.filter(row => (side === "all" || row.balance_side === side)
+    && matchesNormalizedSearch(needle, row.recipient_name));
 }
 
 function matchesProviderStatus(row: CompanyProviderLiability, status: ProviderSettlementFilter) {
@@ -35,21 +38,33 @@ function matchesProviderStatus(row: CompanyProviderLiability, status: ProviderSe
 }
 
 export function filterProviderDocuments(rows: readonly CompanyProviderLiability[], status: ProviderSettlementFilter, selectedGroup: string | null, search = "") {
+  const needle = normalize(search);
   return rows.filter(row => (selectedGroup === null || providerGroupKey(row) === selectedGroup)
     && matchesProviderStatus(row, status)
-    && matchesSearch(search, row.provider_name, row.external_invoice_number, row.patient_name, row.patient_pid, row.order_number));
+    && matchesNormalizedSearch(needle, row.provider_name, row.external_invoice_number, row.patient_name, row.patient_pid, row.order_number));
 }
 
 export function filterProviderPositions(rows: readonly CompanyProviderPosition[], documents: readonly CompanyProviderLiability[], status: ProviderSettlementFilter, selectedGroup: string | null, search: string) {
-  const matchingGroups = new Set(filterProviderDocuments(documents, status, selectedGroup, search).map(providerGroupKey));
+  const needle = normalize(search);
+  const matchingGroups = new Set<string>();
+  for (const doc of documents) {
+    if (
+      (selectedGroup === null || providerGroupKey(doc) === selectedGroup)
+      && matchesProviderStatus(doc, status)
+      && matchesNormalizedSearch(needle, doc.provider_name, doc.external_invoice_number, doc.patient_name, doc.patient_pid, doc.order_number)
+    ) {
+      matchingGroups.add(providerGroupKey(doc));
+    }
+  }
   return rows.filter(row => {
-    if (selectedGroup !== null && providerGroupKey(row) !== selectedGroup) return false;
+    const groupKey = providerGroupKey(row);
+    if (selectedGroup !== null && groupKey !== selectedGroup) return false;
     if (status === "open" && Number(row.payable_remaining_gross) <= 0) return false;
     if (status === "in_review" && Number(row.in_review_remaining_gross ?? 0) <= 0) return false;
     if (status === "expected" && Number(row.expected_remaining_gross) <= 0) return false;
     if (status === "partial" && row.partial_invoice_count <= 0) return false;
     if (status === "settled" && row.settled_invoice_count <= 0) return false;
-    return matchesSearch(search, row.provider_name) || matchingGroups.has(providerGroupKey(row));
+    return matchesNormalizedSearch(needle, row.provider_name) || matchingGroups.has(groupKey);
   });
 }
 

@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { releaseDueDateState } from "../model/invoice-model";
 
 type Props = {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   termDays?: number;
@@ -21,7 +22,7 @@ type Props = {
 const pillButtonClass =
   "mt-1 inline-flex cursor-pointer rounded-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed";
 
-export function ReleaseDueDateField({ value, onChange, termDays, ariaLabel, disabled, className }: Props) {
+export function ReleaseDueDateField({ id, value, onChange, termDays, ariaLabel, disabled, className }: Props) {
   const { lang } = useLang();
   const de = lang === "de";
   const state = releaseDueDateState(value, new Date(), termDays);
@@ -34,6 +35,7 @@ export function ReleaseDueDateField({ value, onChange, termDays, ariaLabel, disa
   return (
     <>
       <Input
+        id={id}
         type="date"
         aria-label={ariaLabel}
         disabled={disabled}

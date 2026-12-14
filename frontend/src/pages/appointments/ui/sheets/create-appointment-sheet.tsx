@@ -86,6 +86,7 @@ import {
   buildCreateAppointmentPayload,
   validateCreateAppointmentForm,
 } from "@/pages/appointments/model/create-payload";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { filterAppointmentOwnerOptions } from "@/pages/appointments/model/staff-roles";
 import {
   AppointmentEditorSheet,
@@ -183,8 +184,8 @@ function useCreateAppointmentSheetContent({
   appointments,
   patients,
   providers,
-  providersError = "",
-  providersLoading = false,
+  providersError: providersErrorProp,
+  providersLoading: providersLoadingProp,
   taxonomyNodes,
   interpreters,
   staff,
@@ -196,6 +197,8 @@ function useCreateAppointmentSheetContent({
   onCreated,
   onPlannedNext,
 }: CreateAppointmentSheetProps) {
+  const providersError = providersErrorProp ?? "";
+  const providersLoading = providersLoadingProp ?? false;
   const {
     appointmentText,
     appointmentTypeLabel,
@@ -285,12 +288,6 @@ function useCreateAppointmentSheetContent({
     latestDraftRef.current = draft ?? null;
   }, [draft]);
 
-  useEffect(() => {
-    if (open) {
-      onDraftChange?.(form);
-    }
-  }, [form, onDraftChange, open]);
-
   function requestClose() {
     if (confirmDirtyDismiss(isDirty, t.common_overlay_dismiss_blocked)) {
       onDraftDiscard?.();
@@ -302,11 +299,12 @@ function useCreateAppointmentSheetContent({
     nextOpen: boolean,
     eventDetails?: AppointmentEditorSheetOpenChangeDetails,
   ) {
-    if (
-      !nextOpen &&
-      (isConfirmedDismiss(eventDetails) || (savedCount > 0 && !isDirty))
-    ) {
-      onDraftDiscard?.();
+    if (!nextOpen) {
+      if (isConfirmedDismiss(eventDetails) || (savedCount > 0 && !isDirty)) {
+        onDraftDiscard?.();
+      } else {
+        onDraftChange?.(form);
+      }
     }
 
     onOpenChange(nextOpen);
@@ -362,6 +360,7 @@ function useCreateAppointmentSheetContent({
       ),
     [
       appointments,
+      buildLocalScheduleWarnings,
       form.date,
       form.endDate,
       form.timeStart,
@@ -407,7 +406,7 @@ function useCreateAppointmentSheetContent({
 
       return filtered;
     },
-    [form.ownerUserId, staff, userId, userRole],
+    [appointmentText, form.ownerUserId, staff, userId, userRole],
   );
   useEffect(() => {
     if (providersLoading && providers.length === 0) {
@@ -558,70 +557,73 @@ function useCreateAppointmentSheetContent({
       busy: true,
       error: "",
     });
-    try {
-      const validation = validateCreateAppointmentForm(form, {
-        patientRequired: `${t.orders_patient}: ${t.cf_required}`,
-        titleRequired: `${t.appointments_title_col}: ${t.cf_required}`,
-        dateRequired: `${t.appointments_date}: ${t.cf_required}`,
-        medicalProviderRequired: appointmentText("appointments_medical_provider_required"),
-        timePairError: t.appointments_time_pair_error,
-        timeRangeError: t.appointments_time_range_error,
-        endDateBeforeStartError: appointmentText("appointments_end_date_before_start_error"),
-        endDateTooFarError: appointmentText("appointments_end_date_too_far_error"),
-        multiDayRepeatError: appointmentText("appointments_multi_day_recurrence_error"),
-        repeatIntervalError: t.appointments_repeat_interval_error,
-        repeatRequireEndError: t.appointments_repeat_require_end_error,
-      });
-      if (validation.error) {
-        dispatchSheetState({ error: validation.error, busy: false });
-        return;
-      }
-      const result = await apiFetch<{
-        id: string;
-        conflicts?: ConflictSummary;
-        series_created_count?: number;
-      }>("/appointments", {
-        method: "POST",
-        body: JSON.stringify(
-          buildCreateAppointmentPayload(
-            form,
-            validation.repeatInterval,
-            validation.repeatCount,
-          ),
-        ),
-      });
-      const notice = buildScheduleNotice(result.conflicts, localWarnings);
-      if (planNext) {
-        dispatchSheetState((current) => {
-          const next = nextAppointmentForm(current.form);
-          return {
-            form: next,
-            baseline: next,
-            conflicts: null,
-            error: "",
-            busy: false,
-            savedCount: current.savedCount + 1,
-            savedSummary: t.appointments_planned_saved
-              .replace("{count}", String(current.savedCount + 1))
-              .replace("{title}", form.title.trim())
-              .replace("{date}", formatAppDate(form.date)),
-            savedNotice: notice,
-          };
+    await runWithErrorHandling(
+      async () => {
+        const validation = validateCreateAppointmentForm(form, {
+          patientRequired: `${t.orders_patient}: ${t.cf_required}`,
+          titleRequired: `${t.appointments_title_col}: ${t.cf_required}`,
+          dateRequired: `${t.appointments_date}: ${t.cf_required}`,
+          medicalProviderRequired: appointmentText("appointments_medical_provider_required"),
+          timePairError: t.appointments_time_pair_error,
+          timeRangeError: t.appointments_time_range_error,
+          endDateBeforeStartError: appointmentText("appointments_end_date_before_start_error"),
+          endDateTooFarError: appointmentText("appointments_end_date_too_far_error"),
+          multiDayRepeatError: appointmentText("appointments_multi_day_recurrence_error"),
+          repeatIntervalError: t.appointments_repeat_interval_error,
+          repeatRequireEndError: t.appointments_repeat_require_end_error,
         });
-        onPlannedNext?.();
-        return;
-      }
-      onCreated({ id: result.id, notice });
-      onOpenChange(false);
-    } catch (submitError) {
-      dispatchSheetState({
-        error: formatScheduleConflictError(
-          submitError,
-          appointmentText("appointments_failed_to_create_appointment"),
-        ),
-        busy: false,
-      });
-    }
+        if (validation.error) {
+          dispatchSheetState({ error: validation.error, busy: false });
+          return;
+        }
+        const result = await apiFetch<{
+          id: string;
+          conflicts?: ConflictSummary;
+          series_created_count?: number;
+        }>("/appointments", {
+          method: "POST",
+          body: JSON.stringify(
+            buildCreateAppointmentPayload(
+              form,
+              validation.repeatInterval,
+              validation.repeatCount,
+            ),
+          ),
+        });
+        const notice = buildScheduleNotice(result.conflicts, localWarnings);
+        if (planNext) {
+          dispatchSheetState((current) => {
+            const next = nextAppointmentForm(current.form);
+            return {
+              form: next,
+              baseline: next,
+              conflicts: null,
+              error: "",
+              busy: false,
+              savedCount: current.savedCount + 1,
+              savedSummary: t.appointments_planned_saved
+                .replace("{count}", String(current.savedCount + 1))
+                .replace("{title}", form.title.trim())
+                .replace("{date}", formatAppDate(form.date)),
+              savedNotice: notice,
+            };
+          });
+          onPlannedNext?.();
+          return;
+        }
+        onCreated({ id: result.id, notice });
+        onOpenChange(false);
+      },
+      (submitError) => {
+        dispatchSheetState({
+          error: formatScheduleConflictError(
+            submitError,
+            appointmentText("appointments_failed_to_create_appointment"),
+          ),
+          busy: false,
+        });
+      },
+    );
   }
 
   const canPlanNext = Boolean(form.orderId);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { LoaderCircle } from "lucide-react";
 
@@ -7,12 +7,16 @@ import { Banner } from "@/components/ui-shell";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
-import { LeadRequestPage } from "@/pages/patient-lead/lead-request-page";
-
 import { hasCapability } from "@/lib/permissions";
 
 import { fetchLeadDetail } from "./data/leads-api";
 import { leadErrorMessage } from "./model/leads-model";
+
+const LeadRequestPage = lazy(() =>
+  import("@/pages/patient-lead/lead-request-page").then((module) => ({
+    default: module.LeadRequestPage,
+  })),
+);
 
 type Refusal =
   | { kind: "forbidden" }
@@ -55,15 +59,22 @@ export function LeadClientFormPage() {
   const refusal: Refusal | null = !mayFill
     ? { kind: "forbidden" }
     : state?.leadId === leadId ? state.refusal : null;
+  const loadingFallback = (
+    <div role="status" className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+      <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+      {tx("Загрузка…", "Wird geladen…")}
+    </div>
+  );
   if (mayFill && state?.leadId !== leadId) {
+    return loadingFallback;
+  }
+  if (!refusal) {
     return (
-      <div role="status" className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
-        <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-        {tx("Загрузка…", "Wird geladen…")}
-      </div>
+      <Suspense fallback={loadingFallback}>
+        <LeadRequestPage staffLeadId={leadId} />
+      </Suspense>
     );
   }
-  if (!refusal) return <LeadRequestPage staffLeadId={leadId} />;
   return (
     <div className="space-y-3" data-testid="lead-client-form-refused" data-reason={refusal.kind}>
       <Banner tone={refusal.kind === "error" ? "error" : "warning"} withIcon>

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, useState, type ReactNode, createContext } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { mergeSavedDraft, queuedDraftFields, scopedDraftPatch } from "./lead-request-autosave";
 import { LoaderCircle, Scale, ScanFace, Upload } from "lucide-react";
 
@@ -88,12 +88,13 @@ export function useIdentificationForm({
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }): IdentificationForm {
-  const [draft, setDraft] = useState<IdentificationDraft>(() => draftFromIdentification(request.identification));
+  const incoming = useMemo(() => draftFromIdentification(request.identification), [request.identification]);
+  const [draft, setDraft] = useState<IdentificationDraft>(incoming);
   const savedRef = useRef<IdentificationDraft>(draft);
   const queuedDraftRef = useRef<IdentificationDraft>(draft);
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
-  const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
+  const [refused, setRefused] = useState<RefusedValues>(() => ({ values: {}, codes: {} }));
 
   const save = useCallback(
     (snapshot: IdentificationDraft) => {
@@ -107,7 +108,7 @@ export function useIdentificationForm({
         let failed = false;
         let rejected = stillRejectedIdentification(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        for (;;) {
+        while (true) {
           const patch = scopedDraftPatch(identificationPatch(savedRef.current, snapshot, rejected), fields);
           if (Object.keys(patch).length === 0) break;
           onSaveState("saving");
@@ -147,7 +148,7 @@ export function useIdentificationForm({
 
   useAutosave(draft, save);
   useServerDraftSync({
-    incoming: draftFromIdentification(request.identification),
+    incoming,
     draft,
     savedRef,
     queuedDraftRef,
@@ -185,9 +186,9 @@ export function IdentificationFormField({
   form,
   field,
   text,
-  guardian = false,
-  required = false,
-  question = false,
+  guardian: guardianProp,
+  required: requiredProp,
+  question: questionProp,
   className,
   error,
   children,
@@ -202,6 +203,9 @@ export function IdentificationFormField({
   error?: string;
   children: ReactNode;
 }) {
+  const guardian = guardianProp ?? false;
+  const required = requiredProp ?? false;
+  const question = questionProp ?? false;
   const subject = useContext(IdentificationSubjectContext);
   const named = guardian && subject ? (text.identificationFieldsOther(subject) as Partial<Record<IdentificationField, string>>)[field] : undefined;
   return (
@@ -222,13 +226,14 @@ export function IdentificationTextInput({
   form,
   field,
   maxLength,
-  autoComplete = "off",
+  autoComplete: autoCompleteProp,
 }: {
   form: IdentificationForm;
   field: IdentificationTextField;
   maxLength: number;
   autoComplete?: string;
 }) {
+  const autoComplete = autoCompleteProp ?? "off";
   return (
     <Input
       {...controlProps(form, field)}
@@ -244,9 +249,9 @@ export function IdentificationTextInput({
 export function IdentificationTextArea({
   form,
   field,
-  maxLength = 2000,
-  rows = 3,
-  disabled = false,
+  maxLength: maxLengthProp,
+  rows: rowsProp,
+  disabled: disabledProp,
 }: {
   form: IdentificationForm;
   field: IdentificationTextField;
@@ -254,6 +259,9 @@ export function IdentificationTextArea({
   rows?: number;
   disabled?: boolean;
 }) {
+  const maxLength = maxLengthProp ?? 2000;
+  const rows = rowsProp ?? 3;
+  const disabled = disabledProp ?? false;
   return (
     <textarea
       {...controlProps(form, field)}
@@ -301,7 +309,7 @@ export function IdentificationCountrySelect({
   field,
   text,
   lang,
-  guardian = false,
+  guardian: guardianProp,
 }: {
   form: IdentificationForm;
   field: "birth_country" | "habitual_residence_country" | "pep_country" | "id_issuing_country";
@@ -309,6 +317,7 @@ export function IdentificationCountrySelect({
   lang: string;
   guardian?: boolean;
 }) {
+  const guardian = guardianProp ?? false;
   return (
     <CountrySelect
       value={form.draft[field] || null}
@@ -320,6 +329,8 @@ export function IdentificationCountrySelect({
   );
 }
 
+const EMPTY_DATE_BOUNDS: { min?: string; max?: string } = {};
+
 export function IdentityDocumentDataFields({
   form,
   text,
@@ -330,10 +341,13 @@ export function IdentityDocumentDataFields({
   lang: string;
 }) {
   const pickerLang = lang === "de" || lang === "ru" || lang === "uk" || lang === "en" ? lang : undefined;
-  const issuedBounds = { min: "1900-01-01", max: appDateKey() };
+  const today = appDateKey();
+  const issuedBounds = useMemo(() => ({ min: "1900-01-01", max: today }), [today]);
+  const issuedRefusal = useDateRefusal(lang, form.draft.id_issued_on, issuedBounds);
+  const validUntilRefusal = useDateRefusal(lang, form.draft.id_valid_until);
   const refusals = {
-    id_issued_on: useDateRefusal(lang, form.draft.id_issued_on, issuedBounds),
-    id_valid_until: useDateRefusal(lang, form.draft.id_valid_until),
+    id_issued_on: issuedRefusal,
+    id_valid_until: validUntilRefusal,
   };
   const dateInput = (field: "id_issued_on" | "id_valid_until", bounds: { min?: string; max?: string }) => refusals[field].wrap(
     <Input
@@ -369,7 +383,7 @@ export function IdentityDocumentDataFields({
           {dateInput("id_issued_on", issuedBounds)}
         </IdentificationFormField>
         <IdentificationFormField form={form} field="id_valid_until" text={text} error={dateError("id_valid_until")}>
-          {dateInput("id_valid_until", {})}
+          {dateInput("id_valid_until", EMPTY_DATE_BOUNDS)}
         </IdentificationFormField>
       </div>
     </div>
@@ -403,14 +417,14 @@ export function ContactChannelsField({ form, text }: { form: IdentificationForm;
   );
 }
 
-export function IdentityDocumentSection({
+export const IdentityDocumentSection = memo(function IdentityDocumentSection({
   request,
   text,
   enqueue,
   onChange,
   title,
   intro,
-  bare = false,
+  bare: bareProp,
   documents,
 }: {
   request: LeadRequest;
@@ -422,6 +436,7 @@ export function IdentityDocumentSection({
   bare?: boolean;
   documents?: LeadRequest["identity_documents"];
 }) {
+  const bare = bareProp ?? false;
   const consentReady = consentGiven(request, INQUIRY_CONSENT);
   const consentNoteAbove = useContext(ConsentNoteAboveContext);
   const full = uploadLimitReached(request);
@@ -567,14 +582,14 @@ export function IdentityDocumentSection({
       {body}
     </Section>
   );
-}
+});
 
 export function LegalQuestionsSection({
   form,
   text,
   guardian,
-  minor = false,
-  bare = false,
+  minor: minorProp,
+  bare: bareProp,
 }: {
   form: IdentificationForm;
   text: LeadRequestText;
@@ -582,6 +597,8 @@ export function LegalQuestionsSection({
   minor?: boolean;
   bare?: boolean;
 }) {
+  const minor = minorProp ?? false;
+  const bare = bareProp ?? false;
   const questions = (
       <div className="grid gap-3 lg:grid-cols-2" data-testid="lead-request-legal">
         {LEGAL_QUESTIONS.filter((question) => !(minor && question === "pep_self")).map((question) => (

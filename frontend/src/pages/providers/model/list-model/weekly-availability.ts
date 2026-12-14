@@ -238,11 +238,15 @@ function formatWeeklyAvailabilityIntervalList(
     .join(", ");
 }
 
+const AVAILABILITY_RANGE_RE = /^([^\d\s,;:]+)\s*[-–]\s*([^\d\s,;:]+)\s+(.+)$/u;
+const AVAILABILITY_SINGLE_RE = /^([^\d\s,;:]+)\s+(.+)$/u;
+
 function formatWeeklyAvailabilityRows(
   days: readonly WeeklyAvailabilityDay[],
   dayLabel: (day: WeeklyAvailabilityDayCode) => string,
   options: { displayMidnightEndAs24?: boolean } = {},
 ) {
+  const daysByCode = new Map(days.map((item) => [item.day, item]));
   const groups: Array<{
     startDay: WeeklyAvailabilityDayCode;
     endDay: WeeklyAvailabilityDayCode;
@@ -251,7 +255,7 @@ function formatWeeklyAvailabilityRows(
   }> = [];
 
   for (const day of WEEKLY_AVAILABILITY_DAYS) {
-    const row = days.find((item) => item.day === day);
+    const row = daysByCode.get(day);
     const intervals = row?.enabled ? normalizeAvailabilityIntervals(row.intervals) : [];
     if (intervals.length === 0) {
       continue;
@@ -394,7 +398,7 @@ export function parseWeeklyAvailability(value: string | null | undefined) {
     const trimmed = segment.trim();
     if (!trimmed) continue;
 
-    const rangeMatch = trimmed.match(/^([^\d\s,;:]+)\s*[-–]\s*([^\d\s,;:]+)\s+(.+)$/u);
+    const rangeMatch = trimmed.match(AVAILABILITY_RANGE_RE);
     if (rangeMatch) {
       const startDay = weeklyDayFromToken(rangeMatch[1] ?? "");
       const endDay = weeklyDayFromToken(rangeMatch[2] ?? "");
@@ -409,7 +413,7 @@ export function parseWeeklyAvailability(value: string | null | undefined) {
       }
     }
 
-    const singleMatch = trimmed.match(/^([^\d\s,;:]+)\s+(.+)$/u);
+    const singleMatch = trimmed.match(AVAILABILITY_SINGLE_RE);
     if (!singleMatch) continue;
     const day = weeklyDayFromToken(singleMatch[1] ?? "");
     if (!day) continue;
@@ -462,8 +466,9 @@ export function formatWeeklyAvailabilityDisplayItems(
     }
 
     const closedLabel = weeklyAvailabilityClosedLabel(lang);
+    const scheduleByDay = new Map(schedule.map((item) => [item.day, item]));
     return WEEKLY_AVAILABILITY_DAYS.map((day) => {
-      const row = schedule.find((item) => item.day === day);
+      const row = scheduleByDay.get(day);
       const dayLabel = weeklyAvailabilityDayLabel(day, lang);
       const intervals = row?.enabled ? normalizeAvailabilityIntervals(row.intervals) : [];
       if (intervals.length === 0) {

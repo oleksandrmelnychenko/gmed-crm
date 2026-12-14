@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useMemo,
   useReducer,
   useState,
@@ -58,13 +59,12 @@ const LazyProviderDetailPageView = lazy(
   () => import("./ui/sections/provider-detail-page-view"),
 );
 
-function SectionLoadingFallback({
-  label,
-  minHeight = "min-h-[320px]",
-}: {
+function SectionLoadingFallback(props: {
   label: string;
   minHeight?: string;
 }) {
+  const { label } = props;
+  const minHeight = props.minHeight ?? "min-h-[320px]";
   return (
     <div className={`flex ${minHeight} items-center justify-center text-sm text-muted-foreground`}>
       <LoaderCircle className="mr-2 size-4 animate-spin" />
@@ -130,10 +130,14 @@ function createInitialProvidersPageState(forceNonMedical: boolean): ProvidersPag
   };
 }
 
-function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}) {
+function useProvidersPageContent(props?: ProvidersPageProps) {
+  const detailRouteId = props?.detailRouteId ?? "";
   const { user } = useAuth();
   const { t, lang } = useLang();
-  const tr = { ...t.uiText, ...t } as unknown as Record<string, string>;
+  const tr = useMemo(
+    () => ({ ...t.uiText, ...t } as unknown as Record<string, string>),
+    [t],
+  );
   const l = (key: string) => t.uiText[key] ?? key;
   const detailPageMode = Boolean(detailRouteId);
   const { staffGo, canStaffPath } = useStaffNavigate();
@@ -208,7 +212,6 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
     catalogMode,
     setCatalogMode,
     peopleFilters,
-    setPeopleFilters,
     peopleVersion,
     deferredPeopleFilters,
     filters,
@@ -229,6 +232,7 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
   });
 
   const {
+    effectivePeopleFilters,
     existingDoctorOptions,
     existingDoctorOptionsBusy,
     existingDoctorOptionsError,
@@ -259,7 +263,6 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
     catalogMode,
     deferredPeopleFilters,
     peopleFilters,
-    setPeopleFilters,
     peopleVersion,
   });
 
@@ -307,11 +310,91 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
     staffBusy,
   } = pageState;
 
+  const toggleMobileFilters = useCallback(
+    () => setMobileFiltersOpen((current) => !current),
+    [],
+  );
+
+  const handleProviderTypeChange = useCallback(
+    (nextType: string) => {
+      setFilters((current) => ({
+        ...current,
+        providerType: nextType,
+        specializations: nextType === "non_medical" ? "" : current.specializations,
+        insuranceProvider: nextType === "non_medical" ? "" : current.insuranceProvider,
+        taxonomyNodeId: "",
+        taxonomyAttributeKey: "",
+        taxonomyAttributeValue: "",
+      }));
+      syncQuery({
+        provider_type: nextType || null,
+        specializations:
+          nextType === "non_medical" ? null : filters.specializations || null,
+        insurance:
+          nextType === "non_medical" ? null : filters.insuranceProvider || null,
+        taxonomy: null,
+        attr_key: null,
+        attr_value: null,
+      });
+    },
+    [filters.insuranceProvider, filters.specializations, setFilters, syncQuery],
+  );
+
+  const handleTaxonomyNodeChange = useCallback(
+    (nextValue: string) => {
+      setFilters((current) => ({
+        ...current,
+        taxonomyNodeId: nextValue,
+        taxonomyAttributeKey: "",
+        taxonomyAttributeValue: "",
+      }));
+      syncQuery({
+        taxonomy: nextValue || null,
+        attr_key: null,
+        attr_value: null,
+      });
+    },
+    [setFilters, syncQuery],
+  );
+
+  const handleTaxonomyAttributeKeyChange = useCallback(
+    (nextKey: string) => {
+      setFilters((current) => ({
+        ...current,
+        taxonomyAttributeKey: nextKey,
+        taxonomyAttributeValue: "",
+      }));
+      syncQuery({
+        attr_key: nextKey || null,
+        attr_value: null,
+      });
+    },
+    [setFilters, syncQuery],
+  );
+
+  const { openProvider, openProviderPerson } = actions;
+
+  const handleOpenCatalogPerson = useCallback(
+    (_personId: string, row: (typeof peopleRows)[number]) => openProviderPerson(row),
+    [openProviderPerson],
+  );
+
+  const handleOpenCatalogProvider = useCallback(
+    (providerId: string) => openProvider(providerId),
+    [openProvider],
+  );
+
+  const effectiveSortStack = useMemo(
+    () => (deferredSearch.trim() ? [] : sortStack),
+    [deferredSearch, sortStack],
+  );
+
   const { sortedAndFilteredProviders } = useProvidersListTableModel({
     deferredSearch: "",
+    includeColumns: false,
     lang,
     providers,
-    sortStack: deferredSearch.trim() ? [] : sortStack,
+    sortStack: effectiveSortStack,
     tr,
   });
 
@@ -501,53 +584,11 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
                 filterAttributeKeys={filterAttributeKeys}
                 filterAttributeValueOptions={filterAttributeValueOptions}
                 mobileFiltersOpen={mobileFiltersOpen}
-                onToggleMobileFilters={() => setMobileFiltersOpen((current) => !current)}
+                onToggleMobileFilters={toggleMobileFilters}
                 onSearchChange={setSearch}
-                onProviderTypeChange={(nextType) => {
-                  setFilters((current) => ({
-                    ...current,
-                    providerType: nextType,
-                    specializations: nextType === "non_medical" ? "" : current.specializations,
-                    insuranceProvider: nextType === "non_medical" ? "" : current.insuranceProvider,
-                    taxonomyNodeId: "",
-                    taxonomyAttributeKey: "",
-                    taxonomyAttributeValue: "",
-                  }));
-                  syncQuery({
-                    provider_type: nextType || null,
-                    specializations:
-                      nextType === "non_medical" ? null : filters.specializations || null,
-                    insurance:
-                      nextType === "non_medical" ? null : filters.insuranceProvider || null,
-                    taxonomy: null,
-                    attr_key: null,
-                    attr_value: null,
-                  });
-                }}
-                onTaxonomyNodeChange={(nextValue) => {
-                  setFilters((current) => ({
-                    ...current,
-                    taxonomyNodeId: nextValue,
-                    taxonomyAttributeKey: "",
-                    taxonomyAttributeValue: "",
-                  }));
-                  syncQuery({
-                    taxonomy: nextValue || null,
-                    attr_key: null,
-                    attr_value: null,
-                  });
-                }}
-                onTaxonomyAttributeKeyChange={(nextKey) => {
-                  setFilters((current) => ({
-                    ...current,
-                    taxonomyAttributeKey: nextKey,
-                    taxonomyAttributeValue: "",
-                  }));
-                  syncQuery({
-                    attr_key: nextKey || null,
-                    attr_value: null,
-                  });
-                }}
+                onProviderTypeChange={handleProviderTypeChange}
+                onTaxonomyNodeChange={handleTaxonomyNodeChange}
+                onTaxonomyAttributeKeyChange={handleTaxonomyAttributeKeyChange}
                 onServerFilterChange={setServerFilter}
               />
 
@@ -584,7 +625,7 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
               <LazyProviderPeopleCatalog
                 rows={peopleRows}
                 forceNonMedical={permissions.forceNonMedical}
-                filters={peopleFilters}
+                filters={effectivePeopleFilters}
                 insuranceProviders={insuranceProviders}
                 patients={peoplePatientOptions}
                 providers={parentProviderOptions}
@@ -596,8 +637,8 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
                 onFiltersChange={handlePeopleFiltersChange}
                 onResetFilters={resetPeopleFilters}
                 onRetry={refreshPeople}
-                onOpenPerson={(_, row) => actions.openProviderPerson(row)}
-                onOpenProvider={(providerId) => actions.openProvider(providerId)}
+                onOpenPerson={handleOpenCatalogPerson}
+                onOpenProvider={handleOpenCatalogProvider}
               />
             </Suspense>
           )}

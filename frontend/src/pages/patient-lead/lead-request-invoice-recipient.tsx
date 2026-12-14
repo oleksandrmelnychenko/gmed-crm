@@ -1,5 +1,5 @@
 import { Circle, CircleCheck, ContactRound, Wallet, ListPlus, UserRound, UsersRound, CircleAlert } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -97,8 +97,12 @@ import { actsAsVormund, asLeadCabinetLang, payerFieldLabel, recipientFieldLabel,
 type Refused = Partial<Record<keyof RecipientDraft, string>>;
 
 const EMAIL_DOMAIN_NO_MAIL = "email_domain_no_mail";
+const OTHER_PAYER_CHOICES_GUARDIAN = ["guardian", ...OTHER_PAYER_CHOICES] as const;
+const OTHER_PAYER_CHOICES_PARENT = ["other_parent", ...OTHER_PAYER_CHOICES] as const;
+const GUARDIAN_ONLY_PAYER_CHOICES = ["guardian"] as const;
+const PERSON_ONLY_PAYER_CHOICES = ["person"] as const;
 
-export function InvoiceRecipientSection({
+export const InvoiceRecipientSection = memo(function InvoiceRecipientSection({
   request,
   text,
   lang,
@@ -121,15 +125,15 @@ export function InvoiceRecipientSection({
   const onRecipientState = partState("recipient");
   const parents = guardian ? request.representation?.representatives.filter((person) => person.slot === "rep1" || person.slot === "rep2") ?? [] : [];
   const ownParent = parents.find((person) => person.mine) ?? null;
-  const [draft, setDraft] = useState<RecipientDraft>(() => draftFromRecipient(request.billing));
+  const incomingRecipient = useMemo(() => draftFromRecipient(request.billing), [request.billing]);
+  const [draft, setDraft] = useState<RecipientDraft>(incomingRecipient);
   const invoiceParent = parents.find((person) => person.id === draft.representative_id);
   const parentNotNamed = draft.recipient === "self" && !invoiceParent && (parents.length > 1 || Boolean(draft.representative_id));
   const parentChoiceShown = guardian && flowOf(draft).recipient === "self" && parents.length > 0
     && (!ownParent || parentNotNamed || Boolean(draft.representative_id && draft.representative_id !== ownParent.id));
   const parentChoiceNeeded = !invoiceParent && (parents.length > 1 || Boolean(draft.representative_id));
-  const initialSaved = draftFromRecipient(request.billing);
-  const savedRef = useRef<RecipientDraft>(initialSaved);
-  const queuedDraftRef = useRef<RecipientDraft>(initialSaved);
+  const savedRef = useRef<RecipientDraft>(incomingRecipient);
+  const queuedDraftRef = useRef<RecipientDraft>(incomingRecipient);
   const refusedRef = useRef<Refused>({});
   const [refused, setRefused] = useState<Refused>({});
   const refusedCodesRef = useRef<Refused>({});
@@ -159,7 +163,7 @@ export function InvoiceRecipientSection({
         const codes: Refused = Object.fromEntries(Object.keys(rejected).map((field) => [field, refusedCodesRef.current[field as keyof RecipientDraft] ?? ""]));
         let saved = false;
         let failed = false;
-        for (;;) {
+        while (true) {
           const patch = scopedDraftPatch(recipientPatch(savedRef.current, snapshot, rejected), fields);
           if (Object.keys(patch).length === 0) break;
           const typedEmail = (patch as Record<string, unknown>).recipient_email;
@@ -169,9 +173,9 @@ export function InvoiceRecipientSection({
             continue;
           }
           onRecipientState("saving");
+          const baseline = savedRef.current;
+          const replacing = payerReplaceConfirmedRef.current && (patch as Record<string, unknown>).invoice_recipient_is_payer === true;
           try {
-            const baseline = savedRef.current;
-            const replacing = payerReplaceConfirmedRef.current && (patch as Record<string, unknown>).invoice_recipient_is_payer === true;
             const next = await saveLeadInvoiceRecipient(request.lead_id, patch, recipientExpected(baseline), replacing);
             if (replacing) payerReplaceConfirmedRef.current = false;
             setPayerKept(false);
@@ -229,7 +233,7 @@ export function InvoiceRecipientSection({
   );
   useAutosave(draft, save);
   useServerDraftSync({
-    incoming: draftFromRecipient(request.billing),
+    incoming: incomingRecipient,
     draft,
     savedRef,
     queuedDraftRef,
@@ -673,9 +677,9 @@ export function InvoiceRecipientSection({
           onChange={onChange}
           onSaveState={partState("payer")}
           choices={request.access_kind === "guardian" && invoiceParent && !invoiceParent.mine
-            ? ["guardian", ...OTHER_PAYER_CHOICES]
+            ? OTHER_PAYER_CHOICES_GUARDIAN
             : otherParentOf(request, draft.representative_id) && (third || invoiceParent)
-              ? ["other_parent", ...OTHER_PAYER_CHOICES]
+              ? OTHER_PAYER_CHOICES_PARENT
               : OTHER_PAYER_CHOICES}
           flow={flow}
           recipient={draft}
@@ -724,7 +728,7 @@ export function InvoiceRecipientSection({
       ) : null}
     </>
   );
-}
+});
 
 function PayerKeptNotice({ text, className }: { text: LeadRequestText; className?: string }) {
   return (
@@ -734,11 +738,11 @@ function PayerKeptNotice({ text, className }: { text: LeadRequestText; className
   );
 }
 
-function PatientSidePayer({
+const PatientSidePayer = memo(function PatientSidePayer({
   request,
   editsRef,
-  parentSelected = false,
-  replacementConfirmed = false,
+  parentSelected: parentSelectedProp,
+  replacementConfirmed: replacementConfirmedProp,
   text,
   lang,
   identification,
@@ -757,6 +761,8 @@ function PatientSidePayer({
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }) {
+  const parentSelected = parentSelectedProp ?? false;
+  const replacementConfirmed = replacementConfirmedProp ?? false;
   if (staffForChild(request)) {
     return <ParentPayer request={request} text={text} enqueue={enqueue} onChange={onChange} onSaveState={onSaveState} />;
   }
@@ -772,19 +778,19 @@ function PatientSidePayer({
         enqueue={enqueue}
         onChange={onChange}
         onSaveState={onSaveState}
-        choices={template ? ["guardian"] : ["person"]}
+        choices={template ? GUARDIAN_ONLY_PAYER_CHOICES : PERSON_ONLY_PAYER_CHOICES}
       />
     );
   }
   return <OwnPayer request={request} editsRef={editsRef} parentSelected={parentSelected} text={text} replacementConfirmed={replacementConfirmed} enqueue={enqueue} onChange={onChange} onSaveState={onSaveState} />;
-}
+});
 
-function OwnPayer({
+const OwnPayer = memo(function OwnPayer({
   request,
   editsRef,
-  parentSelected = false,
+  parentSelected: parentSelectedProp,
   text,
-  replacementConfirmed = false,
+  replacementConfirmed: replacementConfirmedProp,
   enqueue,
   onChange,
   onSaveState,
@@ -798,6 +804,8 @@ function OwnPayer({
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }) {
+  const parentSelected = parentSelectedProp ?? false;
+  const replacementConfirmed = replacementConfirmedProp ?? false;
   const guardian = request.access_kind === "guardian";
   const template = guardian ? (request.payer_self_template ?? null) : null;
   const [draft] = useState<PayerDraft>(() => {
@@ -808,9 +816,9 @@ function OwnPayer({
   });
   usePayerAutosave({ request, draft, editsRef, enqueue, onChange, onSaveState, text, replacementConfirmed });
   return null;
-}
+});
 
-function ParentPayer({
+const ParentPayer = memo(function ParentPayer({
   request,
   text,
   enqueue,
@@ -857,9 +865,9 @@ function ParentPayer({
       </div>
     </Section>
   );
-}
+});
 
-function RecipientPayer({
+const RecipientPayer = memo(function RecipientPayer({
   request,
   text,
   lang,
@@ -905,11 +913,11 @@ function RecipientPayer({
   const [consentAskedAgain, setConsentAskedAgain] = useState(
     () => Boolean(kept && (kept.consentAskedAgain || kept.extras.contact_consent || request.payer?.cost_estimate_consent_at)),
   );
-  const initialExtras = recipientPayerExtras(fits ? request.payer : null);
-  const savedExtrasRef = useRef<RecipientPayerExtras>(initialExtras);
-  const queuedExtrasRef = useRef<RecipientPayerExtras>(initialExtras);
+  const incomingExtras = useMemo(() => recipientPayerExtras(fits ? request.payer : null), [fits, request.payer]);
+  const savedExtrasRef = useRef<RecipientPayerExtras>(incomingExtras);
+  const queuedExtrasRef = useRef<RecipientPayerExtras>(incomingExtras);
   useServerDraftSync({
-    incoming: recipientPayerExtras(fits ? request.payer : null),
+    incoming: incomingExtras,
     draft: extras,
     savedRef: savedExtrasRef,
     queuedDraftRef: queuedExtrasRef,
@@ -936,7 +944,9 @@ function RecipientPayer({
   const errorFor = (field: string) => (fieldError === field
     ? field === "payer_date_of_birth" && fieldErrorCode === PAYER_BORN_AFTER_PATIENT ? text.payerBornAfterPatient : text.invalidField
     : undefined);
-  const payerBirth = useDateRefusal(lang, extras.date_of_birth, { min: "1900-01-01", max: appDateKey() });
+  const today = appDateKey();
+  const payerBirthLimits = useMemo(() => ({ min: "1900-01-01", max: today }), [today]);
+  const payerBirth = useDateRefusal(lang, extras.date_of_birth, payerBirthLimits);
   const set = <K extends keyof RecipientPayerExtras>(field: K, value: RecipientPayerExtras[K]) => {
     editsRef.current.made += 1;
     const birthChanged = field === "date_of_birth" && value !== extras.date_of_birth;
@@ -1070,4 +1080,4 @@ function RecipientPayer({
       </div>
     </Section>
   );
-}
+});

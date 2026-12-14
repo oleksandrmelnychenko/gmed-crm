@@ -24,7 +24,7 @@ import { useLang } from "@/lib/i18n";
 import { hasCapability } from "@/lib/permissions";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
-import { BasketBillingQueue, useBasketBillingQueueCount } from "./basket-billing/queue";
+import { useBasketBillingQueueCount } from "./basket-billing/api";
 import { conciergeQueueBadge } from "./concierge-billing/model";
 import {
   DEFAULT_FILTERS,
@@ -86,6 +86,11 @@ const LazyConciergeBillingQueue = lazy(async () => {
   return { default: mod.ConciergeBillingQueue };
 });
 
+const LazyBasketBillingQueue = lazy(async () => {
+  const mod = await import("./basket-billing/queue");
+  return { default: mod.BasketBillingQueue };
+});
+
 function useStaffInvoicesPageContent() {
   const { t, lang } = useLang();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -101,16 +106,19 @@ function useStaffInvoicesPageContent() {
   const basketsActive = activeSource === "baskets";
 
   const [datevEverActive, setDatevEverActive] = useState(datevActive);
-  useEffect(() => {
-    if (datevActive) setDatevEverActive(true);
-  }, [datevActive]);
+  if (datevActive && !datevEverActive) {
+    setDatevEverActive(true);
+  }
 
   const datevDemo = searchParams.get("datev_mode") === "demo";
   const access = invoicesPermissions(user);
   const locale = lang === "de" ? "de-DE" : "ru-RU";
   const [accountingCurrency, setAccountingCurrency] = useState("EUR");
-  const formatMoney = (value: unknown, currency = "EUR") => formatCurrency(value, locale, currency);
-  const text = buildInvoicesPageText(t, lang);
+  const formatMoney = useCallback(
+    (value: unknown, currency = "EUR") => formatCurrency(value, locale, currency),
+    [locale],
+  );
+  const text = useMemo(() => buildInvoicesPageText(t, lang), [t, lang]);
 
   const canViewOrders = hasCapability(user, "orders.view");
   const canLoadOrderOptions = canViewOrders && access.canCreate;
@@ -375,6 +383,7 @@ function useStaffInvoicesPageContent() {
     dispatchInvoiceUiState,
     selectedCreateQuote,
     createDefaultDueDate,
+    syncFinancialForDetail: financial.syncForDetail,
     resetDetailTransactionForms: financial.resetDetailTransactionForms,
     setStatusConfirmation: dialogs.setStatusConfirmation,
     setStornoConfirmOpen: dialogs.setStornoConfirmOpen,
@@ -385,9 +394,12 @@ function useStaffInvoicesPageContent() {
     detail && access.canCreate && detail.status === "draft" && !isInvoiceReleased(detail),
   );
 
-  function openInvoice(invoiceId: string) {
-    showInvoice(invoiceId);
-  }
+  const openInvoice = useCallback(
+    (invoiceId: string) => {
+      showInvoice(invoiceId);
+    },
+    [showInvoice],
+  );
 
   function handleCloseDetailSheet() {
     dispatchWorkspaceState({
@@ -403,6 +415,7 @@ function useStaffInvoicesPageContent() {
     setInvoiceUiField("visibilityError", null);
     setInvoiceUiField("payerError", null);
     dialogs.setInvoicePdfPreview(null);
+    financial.syncForDetail(null);
     financial.resetDetailTransactionForms();
     syncQuery({ invoice: null }, { replace: false });
   }
@@ -531,7 +544,9 @@ function useStaffInvoicesPageContent() {
         ) : null}
 
         {basketsActive ? (
-          <BasketBillingQueue reloadToken={reloadToken} onCount={setBasketQueueLiveCount} />
+          <Suspense fallback={<LoadingState label={t.common_loading} />}>
+            <LazyBasketBillingQueue reloadToken={reloadToken} onCount={setBasketQueueLiveCount} />
+          </Suspense>
         ) : null}
 
         <div
@@ -682,7 +697,10 @@ function useStaffInvoicesPageContent() {
               dialogs.setDraftDeleteError(null);
               dialogs.setDraftDeleteOpen(true);
             },
-            onDetailUpdated: (detail) => dispatchWorkspaceState({ detail }),
+            onDetailUpdated: (updated) => {
+              dispatchWorkspaceState({ detail: updated });
+              financial.syncForDetail(updated);
+            },
             onReload: () => setReloadToken((current) => current + 1),
             onInternalNoteDirtyChange: financial.setInternalNoteDirty,
           },

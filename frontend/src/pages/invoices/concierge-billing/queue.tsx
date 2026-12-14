@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConciergeBell, RefreshCw } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -50,19 +50,16 @@ export function useConciergeBillingQueueCount(reloadToken: number): number {
   return allowed ? count : 0;
 }
 
-export function ConciergeBillingQueue({
-  initialPatientId = "",
-  reloadToken = 0,
-  onCount,
-  onOpenInvoice,
-  onChanged,
-}: {
+export function ConciergeBillingQueue(props: {
   initialPatientId?: string;
   reloadToken?: number;
   onCount?: (count: number) => void;
   onOpenInvoice?: (invoiceId: string) => void;
   onChanged?: () => void;
 }) {
+  const initialPatientId = props.initialPatientId ?? "";
+  const reloadToken = props.reloadToken ?? 0;
+  const { onCount, onOpenInvoice, onChanged } = props;
   const { lang, t } = useLang();
   const { user } = useAuth();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -73,21 +70,29 @@ export function ConciergeBillingQueue({
   const [unfilteredPatients, setUnfilteredPatients] = useState<ConciergeQueuePatientOption[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [patientId, setPatientId] = useState(initialPatientId);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(allowed);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [pricingItem, setPricingItem] = useState<ConciergeBillingQueueItem | null>(null);
   const [billingItem, setBillingItem] = useState<ConciergeBillingQueueItem | null>(null);
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const reload = useCallback(() => {
+    setBusy(true);
+    setRevision((value) => value + 1);
+  }, []);
   const loadFailed = tx(
     "Не удалось загрузить услуги Concierge к выставлению счёта.",
     "Abrechnungsbereite Concierge-Leistungen konnten nicht geladen werden.",
   );
+  const loadFailedRef = useRef(loadFailed);
+  const onCountRef = useRef(onCount);
+  useEffect(() => {
+    loadFailedRef.current = loadFailed;
+    onCountRef.current = onCount;
+  }, [loadFailed, onCount]);
 
   useEffect(() => {
     if (!allowed) return;
     let active = true;
-    setBusy(true);
     fetchConciergeBillingQueue(patientId || undefined)
       .then((data) => {
         if (!active) return;
@@ -96,11 +101,11 @@ export function ConciergeBillingQueue({
         setError(null);
         if (!patientId) {
           setUnfilteredPatients(conciergeQueuePatients(data.items));
-          onCount?.(data.items.length);
+          onCountRef.current?.(data.items.length);
         }
       })
       .catch(() => {
-        if (active) setError(loadFailed);
+        if (active) setError(loadFailedRef.current);
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -108,7 +113,7 @@ export function ConciergeBillingQueue({
     return () => {
       active = false;
     };
-  }, [allowed, patientId, revision, reloadToken, loadFailed, onCount]);
+  }, [allowed, patientId, revision, reloadToken]);
 
   const patients = useMemo(
     () => mergeConciergeQueuePatients(unfilteredPatients, conciergeQueuePatients(rows)),
@@ -334,7 +339,10 @@ export function ConciergeBillingQueue({
               aria-label={tx("Пациент", "Patient")}
               className="h-8 w-52 rounded-md bg-field text-xs"
               value={patientId}
-              onChange={(event) => setPatientId(event.target.value)}
+              onChange={(event) => {
+                setBusy(true);
+                setPatientId(event.target.value);
+              }}
             >
               <option value="">{tx("Все пациенты", "Alle Patienten")}</option>
               {patientId && !patients.some((patient) => patient.id === patientId) ? (

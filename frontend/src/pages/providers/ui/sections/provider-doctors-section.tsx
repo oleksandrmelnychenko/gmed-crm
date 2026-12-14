@@ -106,6 +106,9 @@ type ProviderDoctorTableRow = {
   rel?: DoctorRelationship;
 };
 
+const doctorTableRowId = (row: ProviderDoctorTableRow) => row.key;
+const contactTableRowId = (contact: DoctorSummary) => contact.id;
+
 function ProviderDoctorsTable({
   title,
   createLabel,
@@ -228,7 +231,7 @@ function ProviderDoctorsTable({
       },
       {
         id: "specializations",
-        label: l("providers_doctor_specializations"),
+        label: t.uiText.providers_doctor_specializations ?? "providers_doctor_specializations",
         accessor: (row) =>
           row.kind === "doctor"
             ? specializationText(row.doctor.specializations, row.doctor.fachbereich, lang)
@@ -286,7 +289,7 @@ function ProviderDoctorsTable({
       },
       {
         id: "contacts",
-        label: l("providers_contacts"),
+        label: t.uiText.providers_contacts ?? "providers_contacts",
         accessor: (row) =>
           row.kind === "doctor"
             ? contactSummary(row.doctor.contacts, row.doctor.phone, row.doctor.email)
@@ -309,7 +312,7 @@ function ProviderDoctorsTable({
       },
       {
         id: "patients",
-        label: l("providers_patients"),
+        label: t.uiText.providers_patients ?? "providers_patients",
         accessor: (row) => (row.kind === "doctor" ? row.doctor.patient_count : -1),
         sortable: true,
         width: 110,
@@ -334,14 +337,14 @@ function ProviderDoctorsTable({
           ) : null,
       },
     ],
-    [l, lang, onOpenProvider, t],
+    [doctorRelationshipTypeLabel, doctorRoleLabel, lang, onOpenProvider, t],
   );
 
   return (
     <DataTableSurface
       rows={pagination.pagedRows}
       columns={columns}
-      rowId={(row) => row.key}
+      rowId={doctorTableRowId}
       dictionary={t as unknown as Record<string, string>}
       emptyState={t.providers_no_doctors}
       expandRow={expandRow}
@@ -545,7 +548,7 @@ function ContactPersonsTable({
       },
       {
         id: "languages",
-        label: l("providers_languages"),
+        label: t.uiText.providers_languages ?? "providers_languages",
         accessor: (contact) =>
           contact.languages.map((language) => languageLabel(language, lang)).join(" "),
         width: 200,
@@ -567,7 +570,7 @@ function ContactPersonsTable({
       },
       {
         id: "contacts",
-        label: l("providers_contacts"),
+        label: t.uiText.providers_contacts ?? "providers_contacts",
         accessor: (contact) =>
           contactSummary(contact.contacts, contact.phone, contact.email) ?? "",
         searchable: true,
@@ -585,7 +588,7 @@ function ContactPersonsTable({
       },
       {
         id: "opening_hours",
-        label: l("providers_opening_hours"),
+        label: t.uiText.providers_opening_hours ?? "providers_opening_hours",
         accessor: (contact) => contact.opening_hours ?? "",
         width: 260,
         render: (contact) =>
@@ -596,14 +599,14 @@ function ContactPersonsTable({
           ),
       },
     ],
-    [l, lang, t],
+    [lang, personGenderLabel, t],
   );
 
   return (
     <DataTableSurface
       rows={contacts}
       columns={contactColumns}
-      rowId={(contact) => contact.id}
+      rowId={contactTableRowId}
       dictionary={t as unknown as Record<string, string>}
       onRowClick={(contact) => onOpen(contact)}
       emptyState={

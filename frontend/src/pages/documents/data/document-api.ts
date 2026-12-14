@@ -136,11 +136,15 @@ function post(path: string) {
   return apiFetch<{ ok: boolean }>(path, { method: "POST" });
 }
 
-export async function fetchDocumentBlob(id: string, noStore = false) {
-  return apiFetchFile(
-    `/documents/${id}/download`,
-    noStore ? { cache: "no-store" } : {},
-  );
+export async function fetchDocumentBlob(
+  id: string,
+  noStore = false,
+  signal?: AbortSignal,
+) {
+  const options: { cache?: RequestCache; signal?: AbortSignal } = {};
+  if (noStore) options.cache = "no-store";
+  if (signal) options.signal = signal;
+  return apiFetchFile(`/documents/${id}/download`, options);
 }
 
 async function safePreviewBlob(blob: Blob, contentType: string, filename?: string | null) {
@@ -164,18 +168,18 @@ function openBlobPreviewWindow(previewWindow: Window | null, blob: Blob) {
   if (!openedWindow) return false;
   openedWindow.opener = null;
   trackSessionWindow(openedWindow);
-  const objectUrl = URL.createObjectURL(blob);
-  trackSessionObjectUrl(objectUrl);
+  const url = URL.createObjectURL(blob);
+  trackSessionObjectUrl(url);
   try {
-    openedWindow.location.href = objectUrl;
+    openedWindow.location.href = url;
   } catch (error) {
-    untrackSessionObjectUrl(objectUrl);
-    URL.revokeObjectURL(objectUrl);
+    untrackSessionObjectUrl(url);
+    URL.revokeObjectURL(url);
     throw error;
   }
   window.setTimeout(() => {
-    untrackSessionObjectUrl(objectUrl);
-    URL.revokeObjectURL(objectUrl);
+    untrackSessionObjectUrl(url);
+    URL.revokeObjectURL(url);
   }, OBJECT_URL_REVOCATION_DELAY_MS);
   return true;
 }
@@ -251,7 +255,12 @@ export async function createPreviewObjectUrlFromFile(file: {
     ? await previewBlob.arrayBuffer()
     : undefined;
   const url = URL.createObjectURL(previewBlob);
-  trackSessionObjectUrl(url);
+  try {
+    trackSessionObjectUrl(url);
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
 
   return {
     contentType: previewType,
@@ -262,8 +271,9 @@ export async function createPreviewObjectUrlFromFile(file: {
 
 export async function createDocumentPreviewObjectUrl(
   id: string,
+  signal?: AbortSignal,
 ): Promise<DocumentPreviewObjectUrl> {
-  return createPreviewObjectUrlFromFile(await fetchDocumentBlob(id, true));
+  return createPreviewObjectUrlFromFile(await fetchDocumentBlob(id, true, signal));
 }
 
 export function revokeDocumentPreviewObjectUrl(url: string) {
@@ -340,6 +350,7 @@ export type DocumentListPage = {
 export async function fetchDocumentListPage(
   path: string,
   offset: number,
+  signal?: AbortSignal,
 ): Promise<DocumentListPage> {
   const separator = path.includes("?") ? "&" : "?";
   const params = new URLSearchParams({
@@ -347,9 +358,10 @@ export async function fetchDocumentListPage(
     offset: String(offset),
     limit: String(DOCUMENT_LIST_PAGE_SIZE),
   });
-  const page = await apiFetch<DocumentListPage | DocumentItem[]>(
-    `${path}${separator}${params.toString()}`,
-  );
+  const url = `${path}${separator}${params.toString()}`;
+  const page = signal
+    ? await apiFetch<DocumentListPage | DocumentItem[]>(url, { signal })
+    : await apiFetch<DocumentListPage | DocumentItem[]>(url);
   if (Array.isArray(page)) return { items: page, offset, has_more: false };
   return {
     items: Array.isArray(page.items) ? page.items : [],
@@ -358,26 +370,32 @@ export async function fetchDocumentListPage(
   };
 }
 
-export function fetchDocumentIntakeQueue() {
-  return apiFetch<DocumentItem[]>("/documents/intake-queue");
+export function fetchDocumentIntakeQueue(signal?: AbortSignal) {
+  return signal
+    ? apiFetch<DocumentItem[]>("/documents/intake-queue", { signal })
+    : apiFetch<DocumentItem[]>("/documents/intake-queue");
 }
 
 export async function fetchDocumentDetailBundle(
   id: string,
   canViewShares: boolean,
+  signal?: AbortSignal,
 ): Promise<DocumentDetailBundle> {
+  const opts = signal ? { signal } : undefined;
   const [detail, shares, versions, translationRequests, textExtraction] =
     await Promise.all([
-      apiFetch<DocumentItem>(`/documents/${id}`),
+      apiFetch<DocumentItem>(`/documents/${id}`, opts),
       canViewShares
-        ? apiFetch<DocumentShare[]>(`/documents/${id}/shares`).catch(() => [])
+        ? apiFetch<DocumentShare[]>(`/documents/${id}/shares`, opts).catch(() => [])
         : Promise.resolve([]),
-      apiFetch<DocumentItem[]>(`/documents/${id}/versions`).catch(() => []),
+      apiFetch<DocumentItem[]>(`/documents/${id}/versions`, opts).catch(() => []),
       apiFetch<TranslationRequest[]>(
         `/documents/${id}/translation-requests`,
+        opts,
       ).catch(() => []),
       apiFetch<DocumentTextExtraction>(
         `/documents/${id}/text-extraction`,
+        opts,
       ).catch(() => null),
     ]);
   return { detail, shares, versions, translationRequests, textExtraction };
@@ -385,22 +403,26 @@ export async function fetchDocumentDetailBundle(
 
 export async function fetchPatientDocumentContext(
   patientId: string,
+  signal?: AbortSignal,
 ): Promise<PatientDocumentContext> {
+  const opts = signal ? { signal } : undefined;
   const [orders, appointments, frameworkContracts, profile, relations] = await Promise.all(
     [
-      apiFetch<OrderOption[]>(`/orders?patient_id=${patientId}`).catch(
+      apiFetch<OrderOption[]>(`/orders?patient_id=${patientId}`, opts).catch(
         () => [],
       ),
       apiFetch<AppointmentOption[]>(
         `/appointments?patient_id=${patientId}`,
+        opts,
       ).catch(() => []),
       apiFetch<FrameworkContractOption[]>(
         `/patients/${patientId}/framework-contracts`,
+        opts,
       ).catch(() => null),
-      apiFetch<PatientDocumentProfile>(`/patients/${patientId}`).catch(
+      apiFetch<PatientDocumentProfile>(`/patients/${patientId}`, opts).catch(
         () => null,
       ),
-      apiFetch<DocumentRelationSource[]>(`/patients/${patientId}/relations`).catch(
+      apiFetch<DocumentRelationSource[]>(`/patients/${patientId}/relations`, opts).catch(
         () => [] as DocumentRelationSource[],
       ),
     ],
@@ -487,15 +509,20 @@ const translationQueueStatusParams: Record<TranslationQueueStatusFilter, string>
   all: "pending,in_progress,completed,cancelled",
 };
 
-export function fetchTranslationRequestQueue(status: TranslationQueueStatusFilter = "open") {
-  return apiFetch<TranslationRequest[]>(
-    `/documents/translation-requests?status=${translationQueueStatusParams[status]}`,
-  );
+export function fetchTranslationRequestQueue(
+  status: TranslationQueueStatusFilter = "open",
+  signal?: AbortSignal,
+) {
+  const url = `/documents/translation-requests?status=${translationQueueStatusParams[status]}`;
+  return signal
+    ? apiFetch<TranslationRequest[]>(url, { signal })
+    : apiFetch<TranslationRequest[]>(url);
 }
 
-export function fetchDocumentUploadAccess() {
+export function fetchDocumentUploadAccess(signal?: AbortSignal) {
   return apiFetch<{ can_upload: boolean }>("/documents/meta/upload-access", {
     cache: "no-store",
+    ...(signal ? { signal } : {}),
   });
 }
 

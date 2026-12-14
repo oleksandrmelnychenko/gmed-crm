@@ -303,13 +303,14 @@ export function buildProviderPeopleQuery(filters: Partial<ProviderPeopleFilters>
 
 export function fetchProviderPeople(
   filtersOrPath: Partial<ProviderPeopleFilters> | string = DEFAULT_PROVIDER_PEOPLE_FILTERS,
+  signal?: AbortSignal,
 ) {
   const path =
     typeof filtersOrPath === "string"
       ? filtersOrPath
       : buildProviderPeopleQuery(filtersOrPath);
 
-  return apiFetch<unknown>(path).then(normalizeProviderPeopleResponse);
+  return apiFetch<unknown>(path, { signal }).then(normalizeProviderPeopleResponse);
 }
 
 export function fetchProviderPeoplePatients() {

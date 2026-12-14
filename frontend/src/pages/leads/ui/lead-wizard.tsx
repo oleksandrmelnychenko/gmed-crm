@@ -1,5 +1,6 @@
 import "./lead-wizard-layout.css";
 
+import { useState } from "react";
 import { CircleAlert, LoaderCircle } from "lucide-react";
 
 import { ReadOnlyScope } from "@/components/read-only-scope";
@@ -63,6 +64,23 @@ export {
 } from "../model/lead-wizard-commercial-helpers";
 
 export function LeadWizard(props: LeadWizardProps) {
+  const [createSession, setCreateSession] = useState(0);
+  const [wasExisting, setWasExisting] = useState(false);
+  const isNewCreate = props.open && Boolean(props.createMode) && !props.leadId;
+  if (!props.open) {
+    if (wasExisting) setWasExisting(false);
+    return null;
+  }
+  if (props.leadId && !wasExisting) {
+    setWasExisting(true);
+  } else if (isNewCreate && wasExisting) {
+    setWasExisting(false);
+    setCreateSession((session) => session + 1);
+  }
+  return <LeadWizardOpen key={createSession} {...props} />;
+}
+
+function LeadWizardOpen(props: LeadWizardProps) {
   const wizard = useLeadWizardState(props);
   const {
     open,
@@ -184,7 +202,7 @@ export function LeadWizard(props: LeadWizardProps) {
     handleShowDetails,
     handleRefresh,
     handleReopen,
-    handleRepresentativeDetailsDraftChange,
+    trustedContactDetailsDraftRef,
   } = wizard;
 
   if (!leadId && !createMode) return null;
@@ -526,8 +544,8 @@ export function LeadWizard(props: LeadWizardProps) {
                       setStaffPersonTarget(target);
                     },
                     onPendingDetailsChange: setTrustedContactPendingDetails,
-                    onRepresentativeDetailsDraftChange:
-                      handleRepresentativeDetailsDraftChange,
+                    representativeDetailsDraftRef:
+                      trustedContactDetailsDraftRef,
                     onAfterRepresentativeUpload: afterRepresentativeUpload,
                   }
                 : null

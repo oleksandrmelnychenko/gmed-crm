@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { StatusChip } from "@/components/ui/status-chip";
 import { appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../model/async-runner";
 
 const MAX_SCAN_SIZE = 25 * 1024 * 1024;
 
@@ -17,7 +18,9 @@ type Props = {
   onSubmit: (scan: File, signedOn: string) => Promise<boolean>;
 };
 
-export function PaperSignatureSection({ lang, electronicFormExcluded, disabled = false, onSubmit }: Props) {
+export function PaperSignatureSection(props: Props) {
+  const { lang, electronicFormExcluded, onSubmit } = props;
+  const disabled = props.disabled ?? false;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const inputId = useId();
   const today = appDateKey();
@@ -32,14 +35,17 @@ export function PaperSignatureSection({ lang, electronicFormExcluded, disabled =
   async function submit() {
     if (!scan || tooLarge || !dateValid || !confirmed || blocked) return;
     setBusy(true);
-    try {
-      if (await onSubmit(scan, signedOn)) {
-        setScan(null);
-        setConfirmed(false);
-      }
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        if (await onSubmit(scan, signedOn)) {
+          setScan(null);
+          setConfirmed(false);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

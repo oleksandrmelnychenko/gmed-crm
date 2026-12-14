@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useRef,
   useState,
   type Dispatch,
@@ -33,6 +34,7 @@ import {
   updateProviderStaffRole,
   updateSpecialization,
 } from "../data/provider-api";
+import { runWithErrorHandling } from "./async-helpers";
 import {
   blankDoctorForm,
   blankProviderForm,
@@ -129,22 +131,28 @@ export function useProvidersPageActions({
   const [relationshipDeleteTarget, setRelationshipDeleteTarget] =
     useState<RelationshipDeleteTarget | null>(null);
 
-  const setField = <K extends keyof ProvidersPageState>(
-    field: K,
-    value: SetStateAction<ProvidersPageState[K]>,
-  ) => dispatchPageState(createProvidersPageFieldPatch(field, value));
+  const setField = useCallback(
+    <K extends keyof ProvidersPageState>(
+      field: K,
+      value: SetStateAction<ProvidersPageState[K]>,
+    ) => dispatchPageState(createProvidersPageFieldPatch(field, value)),
+    [dispatchPageState],
+  );
 
-  function openProvider(id: string) {
-    staffGo(`/providers/${id}`);
-  }
+  const openProvider = useCallback(
+    (id: string) => {
+      staffGo(`/providers/${id}`);
+    },
+    [staffGo],
+  );
 
-  function openProviderPerson(row: ProviderPeopleRow) {
+  const openProviderPerson = useCallback((row: ProviderPeopleRow) => {
     if (row.person_type === "doctor") {
       setDoctorDetailView({ source: "catalog", row });
       return;
     }
     setStaffDetailView({ source: "catalog", row });
-  }
+  }, []);
 
   function handleExistingDoctorSelect(identityId: string) {
     const doctor = existingDoctorOptions.find((row) => doctorIdentityValue(row) === identityId);
@@ -217,16 +225,20 @@ export function useProvidersPageActions({
     setField("createBusy", true);
     setField("createError", "");
 
-    try {
-      const created = await createProvider(payload);
-      refreshInsuranceProviderOptions();
-      setField("createOpen", false);
-      staffGo(`/providers/${created.id}`);
-    } catch (error) {
-      setField("createError", error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      setField("createBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const created = await createProvider(payload);
+        refreshInsuranceProviderOptions();
+        setField("createOpen", false);
+        staffGo(`/providers/${created.id}`);
+      },
+      (error) => {
+        setField("createError", error instanceof Error ? error.message : t.common_failed_create);
+      },
+      () => {
+        setField("createBusy", false);
+      },
+    );
   }
 
   async function handleUpdateProvider(event: FormEvent<HTMLFormElement>) {
@@ -250,19 +262,23 @@ export function useProvidersPageActions({
     setField("providerBusy", true);
     setField("providerError", "");
 
-    try {
-      await updateProvider(detail.id, payload);
-      refreshInsuranceProviderOptions();
-      if (providerEditOpen) {
-        setProviderEditOpen(false);
-      }
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("providerError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("providerBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await updateProvider(detail.id, payload);
+        refreshInsuranceProviderOptions();
+        if (providerEditOpen) {
+          setProviderEditOpen(false);
+        }
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("providerError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("providerBusy", false);
+      },
+    );
   }
 
   function openProviderEditSheet() {
@@ -288,15 +304,19 @@ export function useProvidersPageActions({
     setField("providerActionBusy", active ? "activate" : "deactivate");
     setField("providerError", "");
 
-    try {
-      await setProviderActive(detail.id, active);
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("providerError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("providerActionBusy", null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await setProviderActive(detail.id, active);
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("providerError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("providerActionBusy", null);
+      },
+    );
   }
 
   async function handleDeleteProvider() {
@@ -312,21 +332,25 @@ export function useProvidersPageActions({
     setField("providerActionBusy", "delete");
     setField("providerError", "");
 
-    try {
-      await deleteProvider(detail.id);
-      setField("detailOpen", false);
-      setField("selectedId", "");
-      setField("detail", null);
-      if (detailPageMode) {
-        staffGo(providerDetailBackPath);
-      } else {
-        refreshList();
-      }
-    } catch (error) {
-      setField("providerError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("providerActionBusy", null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await deleteProvider(detail.id);
+        setField("detailOpen", false);
+        setField("selectedId", "");
+        setField("detail", null);
+        if (detailPageMode) {
+          staffGo(providerDetailBackPath);
+        } else {
+          refreshList();
+        }
+      },
+      (error) => {
+        setField("providerError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("providerActionBusy", null);
+      },
+    );
   }
 
   async function handleDoctorSubmit(event: FormEvent<HTMLFormElement>) {
@@ -352,24 +376,28 @@ export function useProvidersPageActions({
     setField("doctorBusy", true);
     setField("doctorError", "");
 
-    try {
-      await saveProviderDoctor(providerId, doctorForm.id, payload);
-      refreshInsuranceProviderOptions();
-      setField("doctorDialogOpen", false);
-      setField("doctorForm", blankDoctorForm());
-      setCatalogPersonContext(null);
-      refreshList();
-      if (detail?.id === providerId) {
-        refreshDetail();
-      }
-      if (catalogMode === "people") {
-        refreshPeople();
-      }
-    } catch (error) {
-      setField("doctorError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("doctorBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await saveProviderDoctor(providerId, doctorForm.id, payload);
+        refreshInsuranceProviderOptions();
+        setField("doctorDialogOpen", false);
+        setField("doctorForm", blankDoctorForm());
+        setCatalogPersonContext(null);
+        refreshList();
+        if (detail?.id === providerId) {
+          refreshDetail();
+        }
+        if (catalogMode === "people") {
+          refreshPeople();
+        }
+      },
+      (error) => {
+        setField("doctorError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("doctorBusy", false);
+      },
+    );
   }
 
   function handleDoctorDialogOpenChange(open: boolean) {
@@ -394,18 +422,22 @@ export function useProvidersPageActions({
     setField("doctorBusy", true);
     setField("doctorError", "");
 
-    try {
-      await deleteProviderDoctor(detail.id, doctorId);
-      if (doctorForm.id === doctorId) {
-        setField("doctorForm", blankDoctorForm());
-      }
-      refreshDetail();
-      refreshList();
-    } catch (error) {
-      setField("doctorError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("doctorBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await deleteProviderDoctor(detail.id, doctorId);
+        if (doctorForm.id === doctorId) {
+          setField("doctorForm", blankDoctorForm());
+        }
+        refreshDetail();
+        refreshList();
+      },
+      (error) => {
+        setField("doctorError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("doctorBusy", false);
+      },
+    );
   }
 
   async function loadRelationshipTargetDoctors(providerId: string) {
@@ -424,19 +456,23 @@ export function useProvidersPageActions({
     }
 
     setField("relationshipTargetDoctorsBusy", true);
-    try {
-      const providerDetail = await fetchProviderDetail(providerId);
-      if (relationshipTargetDoctorsRequestRef.current !== requestId) return;
-      setField("relationshipTargetDoctors", providerDetail.doctors);
-    } catch (error) {
-      if (relationshipTargetDoctorsRequestRef.current !== requestId) return;
-      setField("relationshipError", providerLoadErrorMessage(error, t.common_failed_load));
-      setField("relationshipTargetDoctors", []);
-    } finally {
-      if (relationshipTargetDoctorsRequestRef.current === requestId) {
-        setField("relationshipTargetDoctorsBusy", false);
-      }
-    }
+    await runWithErrorHandling(
+      async () => {
+        const providerDetail = await fetchProviderDetail(providerId);
+        if (relationshipTargetDoctorsRequestRef.current !== requestId) return;
+        setField("relationshipTargetDoctors", providerDetail.doctors);
+      },
+      (error) => {
+        if (relationshipTargetDoctorsRequestRef.current !== requestId) return;
+        setField("relationshipError", providerLoadErrorMessage(error, t.common_failed_load));
+        setField("relationshipTargetDoctors", []);
+      },
+      () => {
+        if (relationshipTargetDoctorsRequestRef.current === requestId) {
+          setField("relationshipTargetDoctorsBusy", false);
+        }
+      },
+    );
   }
 
   function openDoctorRelationshipForm(
@@ -490,29 +526,33 @@ export function useProvidersPageActions({
     setField("relationshipBusy", true);
     setField("relationshipError", "");
 
-    try {
-      await saveProviderDoctorRelationship(
-        detail.id,
-        relationshipForm.sourceDoctorId,
-        relationshipForm.id,
-        {
-          target_doctor_id: relationshipForm.targetDoctorId,
-          target_provider_id: relationshipForm.targetProviderId,
-          relationship_type: relationshipForm.relationshipType,
-          description: relationshipForm.description.trim() || null,
-          notes: relationshipForm.notes.trim() || null,
-          is_active: relationshipForm.isActive,
-        },
-      );
-      setField("relationshipDialogOpen", false);
-      setField("relationshipForm", blankDoctorRelationshipForm());
-      setField("relationshipTargetDoctors", []);
-      refreshDetail();
-    } catch (error) {
-      setField("relationshipError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("relationshipBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await saveProviderDoctorRelationship(
+          detail.id,
+          relationshipForm.sourceDoctorId,
+          relationshipForm.id,
+          {
+            target_doctor_id: relationshipForm.targetDoctorId,
+            target_provider_id: relationshipForm.targetProviderId,
+            relationship_type: relationshipForm.relationshipType,
+            description: relationshipForm.description.trim() || null,
+            notes: relationshipForm.notes.trim() || null,
+            is_active: relationshipForm.isActive,
+          },
+        );
+        setField("relationshipDialogOpen", false);
+        setField("relationshipForm", blankDoctorRelationshipForm());
+        setField("relationshipTargetDoctors", []);
+        refreshDetail();
+      },
+      (error) => {
+        setField("relationshipError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("relationshipBusy", false);
+      },
+    );
   }
 
   function handleDeleteDoctorRelationship(
@@ -569,19 +609,23 @@ export function useProvidersPageActions({
     setRelationshipDeleteTarget(null);
     removeDoctorRelationshipLocally(target.sourceDoctorId, target.relationshipId);
 
-    try {
-      await deleteProviderDoctorRelationship(
-        detail.id,
-        target.sourceDoctorId,
-        target.relationshipId,
-      );
-      refreshDetail();
-    } catch (error) {
-      setField("relationshipError", error instanceof Error ? error.message : t.common_failed_update);
-      refreshDetail();
-    } finally {
-      setField("relationshipBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await deleteProviderDoctorRelationship(
+          detail.id,
+          target.sourceDoctorId,
+          target.relationshipId,
+        );
+        refreshDetail();
+      },
+      (error) => {
+        setField("relationshipError", error instanceof Error ? error.message : t.common_failed_update);
+        refreshDetail();
+      },
+      () => {
+        setField("relationshipBusy", false);
+      },
+    );
   }
 
   async function handleServiceSubmit(event: FormEvent<HTMLFormElement>) {
@@ -591,22 +635,26 @@ export function useProvidersPageActions({
     setField("serviceBusy", true);
     setField("serviceError", "");
 
-    try {
-      await saveProviderService(
-        detail.id,
-        serviceForm.id,
-        toServicePayload(serviceForm),
-      );
-      setField("serviceDialogOpen", false);
-      const isMedicalProvider = detail.provider_type === "medical";
-      setField("serviceForm", blankServiceForm(isMedicalProvider ? "range" : "fixed"));
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("serviceError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("serviceBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await saveProviderService(
+          detail.id,
+          serviceForm.id,
+          toServicePayload(serviceForm),
+        );
+        setField("serviceDialogOpen", false);
+        const isMedicalProvider = detail.provider_type === "medical";
+        setField("serviceForm", blankServiceForm(isMedicalProvider ? "range" : "fixed"));
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("serviceError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("serviceBusy", false);
+      },
+    );
   }
 
   function handleServiceDialogOpenChange(open: boolean) {
@@ -630,18 +678,22 @@ export function useProvidersPageActions({
     setField("serviceBusy", true);
     setField("serviceError", "");
 
-    try {
-      await deleteProviderService(detail.id, serviceId);
-      if (serviceForm.id === serviceId) {
-        setField("serviceForm", blankServiceForm(detail.provider_type === "medical" ? "range" : "fixed"));
-      }
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("serviceError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("serviceBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await deleteProviderService(detail.id, serviceId);
+        if (serviceForm.id === serviceId) {
+          setField("serviceForm", blankServiceForm(detail.provider_type === "medical" ? "range" : "fixed"));
+        }
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("serviceError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("serviceBusy", false);
+      },
+    );
   }
 
   async function handleStaffSubmit(event: FormEvent<HTMLFormElement>) {
@@ -662,23 +714,27 @@ export function useProvidersPageActions({
     setField("staffBusy", true);
     setField("staffError", "");
 
-    try {
-      await saveProviderStaff(providerId, staffForm.id, staffPayload);
-      setField("staffDialogOpen", false);
-      setField("staffForm", blankStaffForm());
-      setCatalogPersonContext(null);
-      refreshList();
-      if (detail?.id === providerId) {
-        refreshDetail();
-      }
-      if (catalogMode === "people") {
-        refreshPeople();
-      }
-    } catch (error) {
-      setField("staffError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("staffBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await saveProviderStaff(providerId, staffForm.id, staffPayload);
+        setField("staffDialogOpen", false);
+        setField("staffForm", blankStaffForm());
+        setCatalogPersonContext(null);
+        refreshList();
+        if (detail?.id === providerId) {
+          refreshDetail();
+        }
+        if (catalogMode === "people") {
+          refreshPeople();
+        }
+      },
+      (error) => {
+        setField("staffError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("staffBusy", false);
+      },
+    );
   }
 
   async function reloadSpecializations() {
@@ -690,15 +746,19 @@ export function useProvidersPageActions({
     setField("specializationBusy", true);
     setField("specializationError", "");
 
-    try {
-      await createSpecialization(payload);
-      await reloadSpecializations();
-    } catch (error) {
-      setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
-      throw error;
-    } finally {
-      setField("specializationBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await createSpecialization(payload);
+        await reloadSpecializations();
+      },
+      (error) => {
+        setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("specializationBusy", false);
+      },
+      true,
+    );
   }
 
   async function handleUpdateSpecialization(
@@ -708,48 +768,60 @@ export function useProvidersPageActions({
     setField("specializationBusy", true);
     setField("specializationError", "");
 
-    try {
-      await updateSpecialization(specializationId, payload);
-      await reloadSpecializations();
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
-      throw error;
-    } finally {
-      setField("specializationBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await updateSpecialization(specializationId, payload);
+        await reloadSpecializations();
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("specializationBusy", false);
+      },
+      true,
+    );
   }
 
   async function handleToggleSpecialization(specializationId: string, active: boolean) {
     setField("specializationBusy", true);
     setField("specializationError", "");
 
-    try {
-      await setSpecializationActive(specializationId, active);
-      await reloadSpecializations();
-    } catch (error) {
-      setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("specializationBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await setSpecializationActive(specializationId, active);
+        await reloadSpecializations();
+      },
+      (error) => {
+        setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("specializationBusy", false);
+      },
+    );
   }
 
   async function handleDeleteSpecialization(specializationId: string) {
     setField("specializationBusy", true);
     setField("specializationError", "");
 
-    try {
-      await deleteSpecialization(specializationId);
-      await reloadSpecializations();
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
-      throw error;
-    } finally {
-      setField("specializationBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await deleteSpecialization(specializationId);
+        await reloadSpecializations();
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("specializationError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("specializationBusy", false);
+      },
+      true,
+    );
   }
 
   function openSpecializationManager() {
@@ -766,44 +838,56 @@ export function useProvidersPageActions({
     setField("staffRoleBusy", true);
     setField("staffRoleError", "");
 
-    try {
-      await createProviderStaffRole(payload);
-      await reloadStaffRoles();
-    } catch (error) {
-      setField("staffRoleError", error instanceof Error ? error.message : t.common_failed_update);
-      throw error;
-    } finally {
-      setField("staffRoleBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await createProviderStaffRole(payload);
+        await reloadStaffRoles();
+      },
+      (error) => {
+        setField("staffRoleError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("staffRoleBusy", false);
+      },
+      true,
+    );
   }
 
   async function handleUpdateStaffRole(roleId: string, payload: Record<string, unknown>) {
     setField("staffRoleBusy", true);
     setField("staffRoleError", "");
 
-    try {
-      await updateProviderStaffRole(roleId, payload);
-      await reloadStaffRoles();
-    } catch (error) {
-      setField("staffRoleError", error instanceof Error ? error.message : t.common_failed_update);
-      throw error;
-    } finally {
-      setField("staffRoleBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await updateProviderStaffRole(roleId, payload);
+        await reloadStaffRoles();
+      },
+      (error) => {
+        setField("staffRoleError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("staffRoleBusy", false);
+      },
+      true,
+    );
   }
 
   async function handleToggleStaffRole(roleId: string, active: boolean) {
     setField("staffRoleBusy", true);
     setField("staffRoleError", "");
 
-    try {
-      await setProviderStaffRoleActive(roleId, active);
-      await reloadStaffRoles();
-    } catch (error) {
-      setField("staffRoleError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("staffRoleBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await setProviderStaffRoleActive(roleId, active);
+        await reloadStaffRoles();
+      },
+      (error) => {
+        setField("staffRoleError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("staffRoleBusy", false);
+      },
+    );
   }
 
   function openStaffRoleManager() {
@@ -829,18 +913,22 @@ export function useProvidersPageActions({
     setField("staffBusy", true);
     setField("staffError", "");
 
-    try {
-      await deleteProviderStaff(detail.id, staffId);
-      if (staffForm.id === staffId) {
-        setField("staffForm", blankStaffForm());
-      }
-      refreshList();
-      refreshDetail();
-    } catch (error) {
-      setField("staffError", error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setField("staffBusy", false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await deleteProviderStaff(detail.id, staffId);
+        if (staffForm.id === staffId) {
+          setField("staffForm", blankStaffForm());
+        }
+        refreshList();
+        refreshDetail();
+      },
+      (error) => {
+        setField("staffError", error instanceof Error ? error.message : t.common_failed_update);
+      },
+      () => {
+        setField("staffBusy", false);
+      },
+    );
   }
 
   function handleDetailSheetOpenChange(open: boolean) {

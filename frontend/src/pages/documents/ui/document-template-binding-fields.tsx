@@ -482,15 +482,7 @@ function BindingControl({
   );
 }
 
-export function DocumentTemplateBindingFields({
-  fields,
-  bindings,
-  lang,
-  templateId,
-  patientId,
-  useOrderServices = false,
-  onChange,
-}: {
+export function DocumentTemplateBindingFields(props: {
   fields: BindingFieldDef[];
   bindings: DocumentBindingForm;
   lang: "de" | "ru";
@@ -499,6 +491,8 @@ export function DocumentTemplateBindingFields({
   useOrderServices?: boolean;
   onChange: (key: string, value: string) => void;
 }) {
+  const { fields, bindings, lang, templateId, patientId, onChange } = props;
+  const useOrderServices = props.useOrderServices ?? false;
   if (templateId === "enhanced_due_diligence") {
     return (
       <EnhancedDueDiligenceBindingFields
