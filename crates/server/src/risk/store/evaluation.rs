@@ -5,12 +5,23 @@ pub async fn preview(
     lead_id: Uuid,
 ) -> Result<Option<(Vec<Fired>, Score, RiskConfig)>, sqlx::Error> {
     let config = load_config(conn).await?;
-    let Some(inputs) = crate::risk::inputs::load(conn, lead_id).await? else {
+    let Some((fired, score)) = preview_with_config(conn, lead_id, &config).await? else {
         return Ok(None);
     };
-    let fired = inputs.sent_evaluation(&config);
-    let score = crate::risk::score_fired(&fired, &config);
     Ok(Some((fired, score, config)))
+}
+
+pub async fn preview_with_config(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    config: &RiskConfig,
+) -> Result<Option<(Vec<Fired>, Score)>, sqlx::Error> {
+    let Some(inputs) = crate::risk::inputs::load_with_config(conn, lead_id, config).await? else {
+        return Ok(None);
+    };
+    let fired = inputs.sent_evaluation(config);
+    let score = crate::risk::score_fired(&fired, config);
+    Ok(Some((fired, score)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -71,7 +71,15 @@ pub(crate) const MINOR_GUARDIAN_SQL: &str = "(h.subject_kind = 'lead_guardian' \
          NOT IN ('authorised_representative', 'legal_guardian'))";
 
 pub async fn load(conn: &mut PgConnection, lead_id: Uuid) -> Result<Option<Inputs>, sqlx::Error> {
-    load_inner(conn, lead_id, false).await
+    load_inner(conn, lead_id, false, None).await
+}
+
+pub async fn load_with_config(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    config: &super::RiskConfig,
+) -> Result<Option<Inputs>, sqlx::Error> {
+    load_inner(conn, lead_id, false, Some(config)).await
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,27 +129,42 @@ pub async fn load_with_payer_draft(
     conn: &mut PgConnection,
     lead_id: Uuid,
 ) -> Result<Option<Inputs>, sqlx::Error> {
-    load_inner(conn, lead_id, true).await
+    load_inner(conn, lead_id, true, None).await
 }
 
 async fn load_inner(
     conn: &mut PgConnection,
     lead_id: Uuid,
     payer_draft: bool,
+    preloaded_config: Option<&super::RiskConfig>,
 ) -> Result<Option<Inputs>, sqlx::Error> {
-    let subjects = if payer_draft {
-        lead_enhanced_check::load_subjects_with_payer_draft(conn, lead_id).await?
-    } else {
-        lead_enhanced_check::load_subjects(conn, lead_id).await?
-    };
-    let Some(subjects) = subjects else {
+    let Some(active) = crate::routes::lead_representatives::load(conn, lead_id).await? else {
         return Ok(None);
     };
-    let roles = crate::routes::lead_parent_billing_role::current_roles(conn, lead_id).await?;
+    let mut cached_declaration: Option<Option<crate::routes::lead_payer::Declaration>> = None;
+    let roles = if active.representation.minor {
+        let recipient = crate::routes::lead_invoice_recipient::load(conn, lead_id).await?;
+        let declaration = crate::routes::lead_payer::load_declaration(conn, lead_id).await?;
+        let roles = crate::routes::lead_parent_billing_role::current_roles_from(
+            &active.representation,
+            recipient.as_ref(),
+            declaration.as_ref(),
+        );
+        cached_declaration = Some(declaration);
+        roles
+    } else {
+        None
+    };
+    let Some(subjects) =
+        lead_enhanced_check::load_subjects_with_roles(conn, lead_id, payer_draft, roles.as_ref())
+            .await?
+    else {
+        return Ok(None);
+    };
     let (paying, receiving) = roles
         .as_ref()
-        .map(|roles| (roles.paying.clone(), roles.receiving.clone()))
-        .unwrap_or_default();
+        .map(|roles| (roles.paying.as_slice(), roles.receiving.as_slice()))
+        .unwrap_or((&[], &[]));
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT l.date_of_birth,
                   g.former_citizenships, g.has_representative, g.under_guardianship,
@@ -238,8 +261,8 @@ async fn load_inner(
            WHERE l.id = $1"#
     )))
     .bind(lead_id)
-    .bind(&paying)
-    .bind(&receiving)
+    .bind(paying)
+    .bind(receiving)
     .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else {
@@ -256,53 +279,87 @@ async fn load_inner(
     let third_party =
         text("payer_kind").as_deref() == Some(crate::routes::lead_payer::PAYER_KIND_THIRD_PARTY);
     let payer_type = text("payer_type").filter(|_| third_party);
-    let active = crate::routes::lead_representatives::load(conn, lead_id)
-        .await?
-        .unwrap_or_default();
-    let canonical = crate::services::lead_guardian_identity::load(conn, lead_id).await?;
-    let paying_parent = if flag("statement_draft") {
-        None
-    } else {
-        let declaration = crate::routes::lead_payer::load_declaration(conn, lead_id).await?;
-        crate::routes::lead_representatives::payer_same_person(
-            &active.representation,
-            declaration
-                .as_ref()
-                .filter(|payer| payer.is_representative()),
-        )
-    };
-    let representatives = active.representation.representatives.iter()
+    let active_reps: Vec<&crate::routes::lead_representatives::Representative> = active
+        .representation
+        .representatives
+        .iter()
         .filter(|person| person.slot.is_some())
-        .filter(|person| roles.as_ref().is_none_or(|roles| roles.holds_a_role(person.id)))
-        .map(|person| {
-            use sha2::{Digest, Sha256};
-            let identity = canonical.iter().find(|identity| identity.contact_id == Some(person.id));
-            let citizenships = identity.map(|identity| identity.citizenships.clone()).unwrap_or_else(|| person.extras.citizenships.clone());
-            let residences = identity.map(|identity| identity.residences.clone()).unwrap_or_else(|| person.extras.country.clone().into_iter().collect());
-            let fallback = serde_json::json!({"id":person.id,"name":person.name(),"citizenships":citizenships,"residences":residences});
-            let legacy = identity.map(|identity| serde_json::json!({"contact":identity.contact,"extras":identity.extras}))
-                .unwrap_or(fallback);
-            let material = identity.map(|identity| risk_identity_material(&identity.contact))
-                .unwrap_or_else(|| serde_json::json!({"id":person.id,"name":person.name()}));
-            let mut fields = crate::routes::lead_representatives::representative_question_fields(&person.extras);
-            if paying_parent == Some(person.id) {
-                for (column, key) in [
-                    ("statement_pep_self", "pep_self"),
-                    ("statement_pep_related", "pep_related"),
-                    ("statement_sanctions_links", "sanctions_links"),
-                ] {
-                    if flag(column) {
-                        fields[key] = serde_json::Value::Bool(true);
+        .filter(|person| {
+            roles
+                .as_ref()
+                .is_none_or(|roles| roles.holds_a_role(person.id))
+        })
+        .collect();
+    let representatives = if active_reps.is_empty() {
+        Vec::new()
+    } else {
+        let canonical = crate::services::lead_guardian_identity::load(conn, lead_id).await?;
+        let paying_parent = if flag("statement_draft") || !active.representation.minor {
+            None
+        } else {
+            let declaration = match &cached_declaration {
+                Some(loaded) => loaded.as_ref(),
+                None => {
+                    cached_declaration =
+                        Some(crate::routes::lead_payer::load_declaration(conn, lead_id).await?);
+                    cached_declaration.as_ref().and_then(Option::as_ref)
+                }
+            };
+            crate::routes::lead_representatives::payer_same_person(
+                &active.representation,
+                declaration.filter(|payer| payer.is_representative()),
+            )
+        };
+        active_reps
+            .into_iter()
+            .map(|person| {
+                use sha2::{Digest, Sha256};
+                let identity = canonical
+                    .iter()
+                    .find(|identity| identity.contact_id == Some(person.id));
+                let citizenships = identity
+                    .map(|identity| identity.citizenships.clone())
+                    .unwrap_or_else(|| person.extras.citizenships.clone());
+                let residences = identity
+                    .map(|identity| identity.residences.clone())
+                    .unwrap_or_else(|| person.extras.country.clone().into_iter().collect());
+                let fallback = serde_json::json!({"id":person.id,"name":person.name(),"citizenships":citizenships,"residences":residences});
+                let legacy = identity
+                    .map(|identity| serde_json::json!({"contact":identity.contact,"extras":identity.extras}))
+                    .unwrap_or(fallback);
+                let material = identity
+                    .map(|identity| risk_identity_material(&identity.contact))
+                    .unwrap_or_else(|| serde_json::json!({"id":person.id,"name":person.name()}));
+                let mut fields = crate::routes::lead_representatives::representative_question_fields(
+                    &person.extras,
+                );
+                if paying_parent == Some(person.id) {
+                    for (column, key) in [
+                        ("statement_pep_self", "pep_self"),
+                        ("statement_pep_related", "pep_related"),
+                        ("statement_sanctions_links", "sanctions_links"),
+                    ] {
+                        if flag(column) {
+                            fields[key] = serde_json::Value::Bool(true);
+                        }
                     }
                 }
-            }
-            super::RepresentativeInputs {
-                id: person.id, name: person.name(), citizenships, residences,
-                fields,
-                identity_fingerprint: hex::encode(Sha256::digest(material.to_string().as_bytes())),
-                legacy_identity_fingerprint: hex::encode(Sha256::digest(legacy.to_string().as_bytes())),
-            }
-        }).collect();
+                super::RepresentativeInputs {
+                    id: person.id,
+                    name: person.name(),
+                    citizenships,
+                    residences,
+                    fields,
+                    identity_fingerprint: hex::encode(Sha256::digest(
+                        material.to_string().as_bytes(),
+                    )),
+                    legacy_identity_fingerprint: hex::encode(Sha256::digest(
+                        legacy.to_string().as_bytes(),
+                    )),
+                }
+            })
+            .collect()
+    };
     let statement_draft = third_party && flag("statement_draft");
     let statement_counts = payer_draft || !statement_draft;
     let mut inputs = Inputs {
@@ -348,7 +405,16 @@ async fn load_inner(
         today: Some(today),
         pending_unsent: Vec::new(),
     };
-    inputs.pending_unsent = pending_cabinet(conn, lead_id, &row, &active, &inputs).await?;
+    inputs.pending_unsent = pending_cabinet(
+        conn,
+        lead_id,
+        &row,
+        &active,
+        &inputs,
+        &mut cached_declaration,
+        preloaded_config,
+    )
+    .await?;
     if !statement_counts {
         let answered = |column: &str| {
             row.try_get::<Option<bool>, _>(column)
@@ -364,22 +430,38 @@ async fn load_inner(
             pending.push("T15");
         }
         if flag("statement_countries") {
-            let config = super::store::load_config(conn).await?;
-            if !super::evaluate(&inputs, &config)
+            let owned_config;
+            let config = match preloaded_config {
+                Some(config) => config,
+                None => {
+                    owned_config = super::store::load_config(conn).await?;
+                    &owned_config
+                }
+            };
+            if !super::evaluate(&inputs, config)
                 .iter()
                 .any(|fired| fired.key == "T6" && fired.subject == PAYER)
             {
                 pending.push("T6");
             }
         }
-        if let Some(marker) = text("statement_route_marker")
-            && let Some(declaration) =
-                crate::routes::lead_payer::load_declaration(conn, lead_id).await?
-            && crate::routes::lead_payer_link::payment_route_marker(lead_id, &declaration) == marker
-        {
-            pending.push("T9");
-            if inputs.order_payers < 2 {
-                pending.push("T8");
+        if let Some(marker) = text("statement_route_marker") {
+            let declaration = match &cached_declaration {
+                Some(loaded) => loaded.as_ref(),
+                None => {
+                    cached_declaration =
+                        Some(crate::routes::lead_payer::load_declaration(conn, lead_id).await?);
+                    cached_declaration.as_ref().and_then(Option::as_ref)
+                }
+            };
+            if let Some(declaration) = declaration
+                && crate::routes::lead_payer_link::payment_route_marker(lead_id, declaration)
+                    == marker
+            {
+                pending.push("T9");
+                if inputs.order_payers < 2 {
+                    pending.push("T8");
+                }
             }
         }
         for key in pending {
@@ -401,6 +483,8 @@ async fn pending_cabinet(
     row: &sqlx::postgres::PgRow,
     representation: &crate::routes::lead_representatives::Loaded,
     inputs: &Inputs,
+    cached_declaration: &mut Option<Option<crate::routes::lead_payer::Declaration>>,
+    preloaded_config: Option<&super::RiskConfig>,
 ) -> Result<Vec<(&'static str, &'static str)>, sqlx::Error> {
     use crate::routes::lead_portal_intake::{self as intake, marker_time, value_marker};
     use chrono::{DateTime, Utc};
@@ -421,7 +505,8 @@ async fn pending_cabinet(
             staff_marker(marker) && after(marker_time(Some(marker)), follow_up_sent_at)
         })
     });
-    let staff_waits = staff_after_send && staff_answers_wait(conn, lead_id, row, inputs).await?;
+    let staff_waits = staff_after_send
+        && staff_answers_wait(conn, lead_id, row, inputs, preloaded_config).await?;
     let by_staff = |key: &str| !staff_waits && markers.get(key).is_some_and(staff_marker);
     let unsent = |key: &str| {
         markers
@@ -450,36 +535,49 @@ async fn pending_cabinet(
     if unsent(intake::STATEMENTS_MARKER) || unsent(intake::ENHANCED_DETAILS_MARKER) {
         add(&["T2", "T3", "T14", "T15"], PATIENT);
     }
-    let personal = intake::unsent_personal_fields(
-        conn,
-        lead_id,
-        follow_up_sent_at,
-        &["citizenships", "country"],
-    )
-    .await?;
-    if personal.contains(&"citizenships") {
-        add(&["T1", "T3"], PATIENT);
-    }
-    if personal.contains(&"country") {
-        add(&["T2"], PATIENT);
-    }
-    let declaration = crate::routes::lead_payer::load_declaration(conn, lead_id).await?;
-    if let Some(declaration) = declaration.as_ref() {
-        if unsent(intake::PAYER_MARKER)
-            && digest_matches(
-                intake::PAYER_MARKER,
-                crate::routes::lead_payer::portal_marker_value(declaration),
-            )
-        {
-            add(&["T4", "T5", "T6", "T7"], PAYER);
-            add(&["T8", "T9"], PATIENT);
-            add(&["T8", "T9"], PAYER);
+    if markers.get("citizenships").is_some() || markers.get("country").is_some() {
+        let personal = intake::unsent_personal_fields(
+            conn,
+            lead_id,
+            follow_up_sent_at,
+            &["citizenships", "country"],
+        )
+        .await?;
+        if personal.contains(&"citizenships") {
+            add(&["T1", "T3"], PATIENT);
         }
-        if unsent(intake::BILLING_MARKER)
-            && digest_matches(intake::BILLING_MARKER, declaration.billing_marker_value())
-        {
-            add(&["T8", "T9"], PATIENT);
-            add(&["T8", "T9"], PAYER);
+        if personal.contains(&"country") {
+            add(&["T2"], PATIENT);
+        }
+    }
+    let check_payer_marker = unsent(intake::PAYER_MARKER);
+    let check_billing_marker = unsent(intake::BILLING_MARKER);
+    if check_payer_marker || check_billing_marker {
+        let declaration = match cached_declaration {
+            Some(loaded) => loaded.as_ref(),
+            None => {
+                *cached_declaration =
+                    Some(crate::routes::lead_payer::load_declaration(conn, lead_id).await?);
+                cached_declaration.as_ref().and_then(Option::as_ref)
+            }
+        };
+        if let Some(declaration) = declaration {
+            if check_payer_marker
+                && digest_matches(
+                    intake::PAYER_MARKER,
+                    crate::routes::lead_payer::portal_marker_value(declaration),
+                )
+            {
+                add(&["T4", "T5", "T6", "T7"], PAYER);
+                add(&["T8", "T9"], PATIENT);
+                add(&["T8", "T9"], PAYER);
+            }
+            if check_billing_marker
+                && digest_matches(intake::BILLING_MARKER, declaration.billing_marker_value())
+            {
+                add(&["T8", "T9"], PATIENT);
+                add(&["T8", "T9"], PAYER);
+            }
         }
     }
     let staff_saved_representative: Option<DateTime<Utc>> =
@@ -512,6 +610,7 @@ async fn staff_answers_wait(
     lead_id: Uuid,
     row: &sqlx::postgres::PgRow,
     inputs: &Inputs,
+    preloaded_config: Option<&super::RiskConfig>,
 ) -> Result<bool, sqlx::Error> {
     use super::store;
     if !row.try_get::<bool, _>("request_sent").unwrap_or(false) {
@@ -534,13 +633,20 @@ async fn staff_answers_wait(
     ) {
         return Ok(false);
     }
-    let config = store::load_config(conn).await?;
+    let owned_config;
+    let config = match preloaded_config {
+        Some(config) => config,
+        None => {
+            owned_config = store::load_config(conn).await?;
+            &owned_config
+        }
+    };
     let answers = store::load_block_answers(conn, lead_id, inputs, None).await?;
     Ok(store::block_states(
         &stored.triggers,
         stored.level(),
         &stored.requested_blocks,
-        &config,
+        config,
         &answers,
     )
     .iter()

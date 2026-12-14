@@ -51,16 +51,26 @@ pub(crate) async fn load_on(
         ))
     })
     .collect();
-    let logins: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        r#"SELECT trusted_contact_id, user_id
-           FROM lead_portal_access
-           WHERE lead_id = $1 AND kind = 'guardian' AND revoked_at IS NULL
-             AND trusted_contact_id IS NOT NULL
-           ORDER BY created_at, id"#,
-    )
-    .bind(lead_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    let contacts = lead
+        .try_get::<Option<Value>, _>("trusted_contacts")
+        .ok()
+        .flatten()
+        .and_then(|contacts| contacts.as_array().cloned())
+        .unwrap_or_default();
+    let logins: Vec<(Uuid, Uuid)> = if contacts.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as(
+            r#"SELECT trusted_contact_id, user_id
+               FROM lead_portal_access
+               WHERE lead_id = $1 AND kind = 'guardian' AND revoked_at IS NULL
+                 AND trusted_contact_id IS NOT NULL
+               ORDER BY created_at, id"#,
+        )
+        .bind(lead_id)
+        .fetch_all(&mut *conn)
+        .await?
+    };
     let uploads = sqlx::query(
         r#"SELECT u.document_id, u.kind, u.representative_id, u.created_at, u.reviewed_at,
                   u.uploaded_by, u.access_kind, d.original_filename, d.auto_name, d.file_size, d.mime_type,
@@ -117,36 +127,32 @@ pub(crate) async fn load_on(
     })
     .collect();
     let mut uploads: Vec<Upload> = uploads;
-    let contacts = lead
-        .try_get::<Option<Value>, _>("trusted_contacts")
-        .ok()
-        .flatten()
-        .and_then(|contacts| contacts.as_array().cloned())
-        .unwrap_or_default();
     let stored_ids: Vec<Uuid> = rows.keys().copied().collect();
     let mut effective_contacts = contacts.clone();
-    for identity in crate::services::lead_guardian_identity::load_on(conn, lead_id, on).await? {
-        let Some(id) = identity.contact_id else {
-            continue;
-        };
-        if let Some(contact) = effective_contacts
-            .iter_mut()
-            .find(|contact| entry_id(contact) == Some(id))
-        {
-            *contact = identity.contact;
-        }
-        if let Ok(mut effective) = serde_json::from_value::<Extras>(identity.extras) {
-            if let Some(stored) = rows.get(&id) {
-                effective.contact_origin = stored.contact_origin.clone();
-                effective.country_questions = stored.country_questions.clone();
-                effective.id_data_entered_at = stored.id_data_entered_at;
-                effective.id_data_entered_by_name = stored.id_data_entered_by_name.clone();
-                effective.id_data_client_at = stored.id_data_client_at;
-                effective.cabinet_email = stored.cabinet_email.clone();
-            } else {
-                effective.contact_origin = ORIGIN_STAFF.to_string();
+    if !contacts.is_empty() {
+        for identity in crate::services::lead_guardian_identity::load_on(conn, lead_id, on).await? {
+            let Some(id) = identity.contact_id else {
+                continue;
+            };
+            if let Some(contact) = effective_contacts
+                .iter_mut()
+                .find(|contact| entry_id(contact) == Some(id))
+            {
+                *contact = identity.contact;
             }
-            rows.insert(id, effective);
+            if let Ok(mut effective) = serde_json::from_value::<Extras>(identity.extras) {
+                if let Some(stored) = rows.get(&id) {
+                    effective.contact_origin = stored.contact_origin.clone();
+                    effective.country_questions = stored.country_questions.clone();
+                    effective.id_data_entered_at = stored.id_data_entered_at;
+                    effective.id_data_entered_by_name = stored.id_data_entered_by_name.clone();
+                    effective.id_data_client_at = stored.id_data_client_at;
+                    effective.cabinet_email = stored.cabinet_email.clone();
+                } else {
+                    effective.contact_origin = ORIGIN_STAFF.to_string();
+                }
+                rows.insert(id, effective);
+            }
         }
     }
     let answers = Answers {

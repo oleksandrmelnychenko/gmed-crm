@@ -11386,3 +11386,242 @@ async fn wizard_service_lines_print_the_discount_on_the_order_documents() {
         }
     }
 }
+
+#[tokio::test]
+async fn list_leads_flags_match_single_lead_readiness_across_all_states() {
+    let Some(app) = test_app().await else { return };
+    let pool = &app.suite.pool;
+    let ceo = app.auth_header("ceo");
+
+    let ready_lead = insert_patient_first_wizard_lead(&app, "list-ready").await;
+    let _seeded = seed_complete_lead_onboarding(&app, ready_lead).await;
+
+    let qual_only_lead = insert_patient_first_wizard_lead(&app, "list-qual-only").await;
+
+    let risk_held_lead = insert_patient_first_wizard_lead(&app, "list-risk-held").await;
+    sqlx::query(
+        r#"INSERT INTO lead_risk_assessments (lead_id, started_at, status, level, triggers, fingerprint)
+           VALUES ($1, now(), 'review_required', 2, '[]'::jsonb, 'fp-held')"#,
+    )
+    .bind(risk_held_lead)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let grandfathered_lead = insert_patient_first_wizard_lead(&app, "list-grandfathered").await;
+    sqlx::query(
+        r#"INSERT INTO lead_risk_assessments (lead_id, started_at, status, level, triggers, fingerprint)
+           VALUES ($1, NULL, 'grandfathered', 2, '[]'::jsonb, 'fp-gf')"#,
+    )
+    .bind(grandfathered_lead)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let preview_held_lead = insert_patient_first_wizard_lead(&app, "list-preview-held").await;
+    sqlx::query("UPDATE leads SET country = 'IR', citizenships = ARRAY['IR'] WHERE id = $1")
+        .bind(preview_held_lead)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let sanctioned_lead = insert_patient_first_wizard_lead(&app, "list-sanctioned").await;
+    let sanctions_version_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO sanctions_list_versions (
+               source, list_date, sha256, byte_size, entry_count, person_count, is_active, imported_by
+           ) VALUES (
+               'upload', CURRENT_DATE, repeat('a', 64), 1024, 1, 1, false, $1
+           )
+           RETURNING id"#,
+    )
+    .bind(app.ceo_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO sanctions_hits (
+               subject_kind, lead_id, subject_ref, subject_snapshot, subject_fingerprint,
+               list_version_id, list_logical_id, list_entry, entry_fingerprint, score,
+               status, decided_by, decided_at, decision_reason
+           ) VALUES (
+               'lead_patient', $1, 'patient', '{"name":"Case list-sanctioned"}'::jsonb, 'fp-subj-1',
+               $2, 'EU-BENCH-1', '{"name":"Case list-sanctioned"}'::jsonb, 'fp-entry-1', 1.0,
+               'confirmed', $3, now(), 'Confirmed test sanctions hit'
+           )"#,
+    )
+    .bind(sanctioned_lead)
+    .bind(sanctions_version_id)
+    .bind(app.ceo_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let minor_guardian_lead = insert_patient_first_wizard_lead(&app, "list-minor").await;
+    sqlx::query(
+        r#"UPDATE leads
+           SET email = NULL,
+               phone = NULL,
+               date_of_birth = (CURRENT_DATE - INTERVAL '10 years')::date,
+               trusted_contacts = '[{"id":"00000000-0000-0000-0000-000000000101","name":"Parent One","relation":"mother","email":"parent@example.test"}]'::jsonb
+           WHERE id = $1"#,
+    )
+    .bind(minor_guardian_lead)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let repeat_patient_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patients (
+               patient_id, first_name, last_name, birth_date, gender, email,
+               lifecycle_status, legal_status, created_by
+           ) VALUES (
+               'PAT-LIST-REP-1', 'Repeat', 'Patient', DATE '1988-03-03', 'male', 'rep@example.test',
+               'active', '{"compliance_completed": true, "dsgvo_signed": true}'::jsonb, $1
+           )
+           RETURNING id"#,
+    )
+    .bind(app.ceo_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let repeat_lead = insert_patient_first_wizard_lead(&app, "list-repeat").await;
+    sqlx::query(
+        r#"UPDATE leads
+           SET prospect_patient_id = $2,
+               repeat_patient_id = $2,
+               compliance_status = 'pending'
+           WHERE id = $1"#,
+    )
+    .bind(repeat_lead)
+    .bind(repeat_patient_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let portal_user_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO users (email, password_hash, name, role, is_active, password_reset_required)
+           VALUES ('list-portal@example.test', 'x', 'Portal Lead', 'patient', true, true)
+           RETURNING id"#,
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO token_families (id, user_id) VALUES (gen_random_uuid(), $1)")
+        .bind(portal_user_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE leads SET portal_user_id = $2 WHERE id = $1")
+        .bind(qual_only_lead)
+        .bind(portal_user_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO portal_login_emails (
+               lead_id, user_id, recipient, language, status, provider_message_id, sent_by, delivery_status
+           ) VALUES ($1, $2, 'list-portal@example.test', 'de', 'sent', 'msg-list-1', $3, 'delivered')"#,
+    )
+    .bind(qual_only_lead)
+    .bind(portal_user_id)
+    .bind(app.ceo_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO lead_attachments (lead_id, file_name, content_type, size_bytes, data, import_refused_at)
+           VALUES
+               ($1, 'a.pdf', 'application/pdf', 4, E'\\x25504446'::bytea, NULL),
+               ($1, 'b.pdf', 'application/pdf', 4, E'\\x25504446'::bytea, now())"#,
+    )
+    .bind(qual_only_lead)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Seed 30 ordinary unqualified leads to exercise batched paths at scale.
+    for i in 0..30 {
+        sqlx::query(
+            r#"INSERT INTO leads (
+                   first_name, last_name, email, source, intake_source,
+                   qualification_status, compliance_status, created_by
+               ) VALUES (
+                   'Bulk', $1, $2, 'manual', 'crm_manual',
+                   'new', 'pending', $3
+               )"#,
+        )
+        .bind(format!("Lead-{i}"))
+        .bind(format!("bulk-lead-{i}@example.test"))
+        .bind(app.sales_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, list_body) = json_request(&app, "GET", "/api/v1/leads", &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{list_body}");
+    let list_items = list_body.as_array().expect("leads array");
+    assert!(list_items.len() >= 38, "expected all seeded leads");
+
+    let by_id: std::collections::HashMap<Uuid, &Value> = list_items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id")?.as_str()?.parse::<Uuid>().ok()?;
+            Some((id, item))
+        })
+        .collect();
+
+    let checked_leads = [
+        ("ready", ready_lead, true, true),
+        ("qual_only", qual_only_lead, true, false),
+        ("risk_held", risk_held_lead, false, false),
+        ("grandfathered", grandfathered_lead, true, false),
+        ("preview_held", preview_held_lead, false, false),
+        ("sanctioned", sanctioned_lead, false, false),
+        ("minor_guardian", minor_guardian_lead, true, false),
+        ("repeat_inherited", repeat_lead, true, false),
+    ];
+
+    for (label, lead_id, expected_qual, expected_conv) in checked_leads {
+        let item = by_id
+            .get(&lead_id)
+            .unwrap_or_else(|| panic!("lead {label} ({lead_id}) missing from GET /api/v1/leads"));
+        let (detail_status, detail_body) =
+            json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &ceo, None).await;
+        assert_eq!(detail_status, StatusCode::OK, "{label}: {detail_body}");
+        assert_eq!(
+            item["qualification_ready"], detail_body["readiness"]["qualification_ready"],
+            "{label}: qualification_ready mismatch between list and detail"
+        );
+        assert_eq!(
+            item["conversion_ready"], detail_body["readiness"]["conversion_ready"],
+            "{label}: conversion_ready mismatch between list and detail"
+        );
+        assert_eq!(
+            item["qualification_ready"].as_bool(),
+            Some(expected_qual),
+            "{label}: unexpected qualification_ready"
+        );
+        assert_eq!(
+            item["conversion_ready"].as_bool(),
+            Some(expected_conv),
+            "{label}: unexpected conversion_ready"
+        );
+    }
+
+    let portal_item = by_id[&qual_only_lead];
+    assert_eq!(portal_item["attachment_count"], json!(2));
+    assert_eq!(portal_item["refused_attachment_count"], json!(1));
+    assert_eq!(portal_item["portal_account"]["is_active"], json!(true));
+    assert_eq!(
+        portal_item["portal_account"]["password_change_pending"],
+        json!(true)
+    );
+    assert!(portal_item["portal_account"]["last_login_at"].is_string());
+    assert_eq!(
+        portal_item["portal_account"]["login_email_delivery"],
+        json!("delivered")
+    );
+    assert!(portal_item["portal_intake"]["filled"].is_number());
+    assert!(portal_item["open_portal_requests"].is_array());
+}

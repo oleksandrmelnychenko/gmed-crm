@@ -649,40 +649,198 @@ pub(super) fn guardian_contact_present(contacts: &Value) -> bool {
 
 const LIST_READINESS_CONCURRENCY: usize = 8;
 
-const READINESS_ROW_SQL: &str = r#"SELECT id,
-                  intake_model,
-                  prospect_patient_id,
-                  qualification_status,
-                  compliance_status,
-                  converted_patient_id,
-                  date_of_birth,
-                  legal_sex,
-                  email,
-                  phone,
-                  trusted_contacts,
-                  street_address,
-                  city,
-                  zip_code,
-                  requested_specialties,
-                  country,
-                  wizard_state,
-                  consent_privacy_practices,
-                  consent_healthcare,
-                  -- A confirmed sanctions match of the lead (the person, the
-                  -- people and the bank screened with it) or of its patient
-                  -- record: final, the gate refuses every guarded action.
-                  EXISTS (
-                      SELECT 1 FROM sanctions_hits h
-                      WHERE h.status = 'confirmed'
-                        AND (h.lead_id = leads.id
-                             OR h.patient_id IN (leads.prospect_patient_id,
-                                                 leads.converted_patient_id))
+const LIST_QUALIFICATION_ROW_SQL: &str = r#"WITH target_leads AS (
+    SELECT l.id,
+           l.intake_model,
+           l.prospect_patient_id,
+           l.qualification_status,
+           l.compliance_status,
+           l.converted_patient_id,
+           l.date_of_birth,
+           l.legal_sex,
+           l.email,
+           l.phone,
+           l.trusted_contacts,
+           l.street_address,
+           l.city,
+           l.zip_code,
+           l.country,
+           l.requested_specialties,
+           l.consent_privacy_practices,
+           l.consent_healthcare
+    FROM leads l
+    WHERE l.id = ANY($1)
+),
+confirmed_sanctions AS (
+    SELECT DISTINCT h.lead_id AS lead_id
+    FROM sanctions_hits h
+    WHERE h.status = 'confirmed' AND h.lead_id = ANY($1)
+    UNION
+    SELECT DISTINCT l.id AS lead_id
+    FROM target_leads l
+    JOIN sanctions_hits h
+      ON h.status = 'confirmed'
+     AND h.patient_id = l.prospect_patient_id
+    WHERE l.prospect_patient_id IS NOT NULL
+    UNION
+    SELECT DISTINCT l.id AS lead_id
+    FROM target_leads l
+    JOIN sanctions_hits h
+      ON h.status = 'confirmed'
+     AND h.patient_id = l.converted_patient_id
+    WHERE l.converted_patient_id IS NOT NULL
+),
+cabinet_consents AS (
+    SELECT cr.lead_id,
+           bool_or(cr.consent_type = 'lead_inquiry_processing'
+                   AND (cr.context->>'access_kind' = 'guardian'
+                        OR cr.context ? 'recorded_by_staff'
+                        OR l.date_of_birth IS NULL
+                        OR l.date_of_birth
+                           <= ((now() AT TIME ZONE 'Europe/Berlin')::date - INTERVAL '18 years')))
+               AS cabinet_consent_privacy,
+           bool_or(cr.consent_type = 'health_data_processing'
+                   AND (cr.context->>'access_kind' = 'guardian'
+                        OR cr.context ? 'recorded_by_staff'
+                        OR l.date_of_birth IS NULL
+                        OR l.date_of_birth
+                           <= ((now() AT TIME ZONE 'Europe/Berlin')::date - INTERVAL '18 years')))
+               AS cabinet_consent_healthcare
+    FROM consent_records cr
+    JOIN target_leads l ON l.id = cr.lead_id
+    WHERE cr.lead_id = ANY($1)
+      AND cr.consent_type IN ('lead_inquiry_processing', 'health_data_processing')
+      AND cr.granted AND cr.revoked_at IS NULL
+      AND (cr.expires_at IS NULL OR cr.expires_at > now())
+    GROUP BY cr.lead_id
+),
+unsigned_payer_gwg AS (
+    SELECT DISTINCT d.lead_id
+    FROM documents d
+    JOIN lead_payer_declarations p
+      ON p.lead_id = d.lead_id AND p.payer_kind = 'third_party'
+    WHERE d.lead_id = ANY($1)
+      AND d.generated_template_id = 'gwg_identification'
+      AND d.status = 'active'
+      AND d.file_deleted_at IS NULL
+      AND (d.generated_bindings -> 'gwg_identification' ->> 'subject' = 'payer'
+           OR d.generated_bindings -> 'gwg_identification' ->> 'form' = 'legal_entity')
+      AND d.signed_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
+      )
+),
+repeat_dsgvo_docs AS (
+    SELECT DISTINCT l.id AS lead_id
+    FROM target_leads l
+    JOIN patients rp
+      ON rp.id = l.prospect_patient_id
+     AND rp.lifecycle_status IN ('active', 'inactive')
+    WHERE l.intake_model = 'patient_first'
+      AND l.prospect_patient_id IS NOT NULL
+      AND l.compliance_status <> 'signed'
+      AND (
+          EXISTS (
+              SELECT 1 FROM documents d
+              WHERE d.lead_id = l.id
+                AND d.status = 'active'
+                AND d.file_deleted_at IS NULL
+                AND d.compliance_kind = 'dsgvo'
+                AND d.signed_at IS NOT NULL
+                AND d.signed_at > COALESCE(
+                    (rp.legal_status->>'dsgvo_revoked_at')::timestamptz,
+                    '-infinity'::timestamptz)
+          )
+          OR EXISTS (
+              SELECT 1 FROM documents d
+              WHERE d.patient_id = l.prospect_patient_id
+                AND d.status = 'active'
+                AND d.file_deleted_at IS NULL
+                AND d.compliance_kind = 'dsgvo'
+                AND d.signed_at IS NOT NULL
+                AND d.signed_at > COALESCE(
+                    (rp.legal_status->>'dsgvo_revoked_at')::timestamptz,
+                    '-infinity'::timestamptz)
+          )
+      )
+)
+SELECT l.id,
+       l.intake_model,
+       l.prospect_patient_id,
+       l.qualification_status,
+       l.compliance_status,
+       l.converted_patient_id,
+       l.date_of_birth,
+       l.legal_sex,
+       l.email,
+       l.phone,
+       l.trusted_contacts,
+       l.street_address,
+       l.city,
+       l.zip_code,
+       l.country,
+       l.requested_specialties,
+       l.consent_privacy_practices,
+       l.consent_healthcare,
+       (cs.lead_id IS NOT NULL) AS sanctions_confirmed,
+       COALESCE(cc.cabinet_consent_privacy, false) AS cabinet_consent_privacy,
+       COALESCE(cc.cabinet_consent_healthcare, false) AS cabinet_consent_healthcare,
+       (upg.lead_id IS NOT NULL) AS payer_gwg_sheet_unsigned,
+       (rp.id IS NOT NULL) AS repeat_patient_active,
+       COALESCE((rp.legal_status->>'compliance_completed')::boolean, false) AS repeat_compliance_completed,
+       COALESCE((rp.legal_status->>'dsgvo_signed')::boolean, false) AS repeat_dsgvo_signed,
+       (rdd.lead_id IS NOT NULL) AS repeat_dsgvo_doc_signed
+FROM target_leads l
+LEFT JOIN confirmed_sanctions cs ON cs.lead_id = l.id
+LEFT JOIN cabinet_consents cc ON cc.lead_id = l.id
+LEFT JOIN unsigned_payer_gwg upg ON upg.lead_id = l.id
+LEFT JOIN patients rp
+  ON l.intake_model = 'patient_first'
+ AND rp.id = l.prospect_patient_id
+ AND rp.lifecycle_status IN ('active', 'inactive')
+LEFT JOIN repeat_dsgvo_docs rdd ON rdd.lead_id = l.id"#;
+
+const READINESS_ROW_SQL: &str = r#"SELECT leads.id,
+                  leads.intake_model,
+                  leads.prospect_patient_id,
+                  leads.qualification_status,
+                  leads.compliance_status,
+                  leads.converted_patient_id,
+                  leads.date_of_birth,
+                  leads.legal_sex,
+                  leads.email,
+                  leads.phone,
+                  leads.trusted_contacts,
+                  leads.street_address,
+                  leads.city,
+                  leads.zip_code,
+                  leads.requested_specialties,
+                  leads.country,
+                  leads.wizard_state,
+                  leads.consent_privacy_practices,
+                  leads.consent_healthcare,
+                  (
+                      EXISTS (
+                          SELECT 1 FROM sanctions_hits h
+                          WHERE h.status = 'confirmed' AND h.lead_id = leads.id
+                      )
+                      OR (
+                          leads.prospect_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM sanctions_hits h
+                              WHERE h.status = 'confirmed'
+                                AND h.patient_id = leads.prospect_patient_id
+                          )
+                      )
+                      OR (
+                          leads.converted_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM sanctions_hits h
+                              WHERE h.status = 'confirmed'
+                                AND h.patient_id = leads.converted_patient_id
+                          )
+                      )
                   ) AS sanctions_confirmed,
-                  -- The consents given in the cabinet count like the staff's
-                  -- record of a paper consent (owner 2026-10-20): an active
-                  -- record of the adult lead, or of a parent / guardian.
-                  -- A minor's own login never counts: only a parent's or the
-                  -- guardian's record (`access_kind = guardian`).
                   EXISTS (
                       SELECT 1 FROM consent_records cr
                       WHERE cr.lead_id = leads.id
@@ -707,10 +865,6 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                              OR leads.date_of_birth
                                 <= ((now() AT TIME ZONE 'Europe/Berlin')::date - INTERVAL '18 years'))
                   ) AS cabinet_consent_healthcare,
-                  -- How the client gave the newest active consent staff
-                  -- recorded in the client's form (owner 2026-10-30): the
-                  -- wizard and the patient card say «Записал сотрудник ·
-                  -- лично» instead of «в кабинете» / «на бумаге».
                   (SELECT cr.context->'recorded_by_staff'
                      FROM consent_records cr
                     WHERE cr.lead_id = leads.id
@@ -725,60 +879,90 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                       AND cr.granted AND cr.revoked_at IS NULL
                       AND (cr.expires_at IS NULL OR cr.expires_at > now())
                     ORDER BY cr.granted_at DESC LIMIT 1) AS cabinet_consent_healthcare_recorded,
-                  -- Repeat intakes (patient_first) reuse the compliance evidence
-                  -- already stored on the patient instead of demanding new copies.
-                  EXISTS (
-                      SELECT 1 FROM documents d
-                      WHERE (
-                              d.lead_id = leads.id
-                              OR (leads.prospect_patient_id IS NOT NULL
-                                  AND d.patient_id = leads.prospect_patient_id)
-                            )
-                        AND d.status = 'active'
-                        AND d.file_deleted_at IS NULL
-                        AND d.compliance_kind = 'identity'
-                        AND d.signed_at IS NOT NULL
+                  (
+                      EXISTS (
+                          SELECT 1 FROM documents d
+                          WHERE d.lead_id = leads.id
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND d.compliance_kind = 'identity'
+                            AND d.signed_at IS NOT NULL
+                      )
+                      OR (
+                          leads.prospect_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM documents d
+                              WHERE d.patient_id = leads.prospect_patient_id
+                                AND d.status = 'active'
+                                AND d.file_deleted_at IS NULL
+                                AND d.compliance_kind = 'identity'
+                                AND d.signed_at IS NOT NULL
+                          )
+                      )
                   ) AS identity_document_verified,
-                  EXISTS (
-                      SELECT 1 FROM documents d
-                      WHERE (
-                              d.lead_id = leads.id
-                              OR (leads.prospect_patient_id IS NOT NULL
-                                  AND d.patient_id = leads.prospect_patient_id)
-                            )
-                        AND d.status = 'active'
-                        AND d.file_deleted_at IS NULL
-                        AND d.compliance_kind = 'dsgvo'
-                        AND d.signed_at IS NOT NULL
-                        -- After the patient revoked the consent only one signed
-                        -- later counts (owner decision 2026-10-12).
-                        AND d.signed_at > COALESCE(
-                            (SELECT (rp.legal_status->>'dsgvo_revoked_at')::timestamptz
-                             FROM patients rp WHERE rp.id = leads.prospect_patient_id),
-                            '-infinity'::timestamptz)
+                  (
+                      EXISTS (
+                          SELECT 1 FROM documents d
+                          WHERE d.lead_id = leads.id
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND d.compliance_kind = 'dsgvo'
+                            AND d.signed_at IS NOT NULL
+                            AND d.signed_at > COALESCE(
+                                (rp.legal_status->>'dsgvo_revoked_at')::timestamptz,
+                                '-infinity'::timestamptz)
+                      )
+                      OR (
+                          leads.prospect_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM documents d
+                              WHERE d.patient_id = leads.prospect_patient_id
+                                AND d.status = 'active'
+                                AND d.file_deleted_at IS NULL
+                                AND d.compliance_kind = 'dsgvo'
+                                AND d.signed_at IS NOT NULL
+                                AND d.signed_at > COALESCE(
+                                    (rp.legal_status->>'dsgvo_revoked_at')::timestamptz,
+                                    '-infinity'::timestamptz)
+                          )
+                      )
                   ) AS dsgvo_document_signed,
-                  EXISTS (
-                      SELECT 1 FROM documents d
-                      WHERE (
-                              d.lead_id = leads.id
-                              OR (leads.prospect_patient_id IS NOT NULL
-                                  AND d.patient_id = leads.prospect_patient_id)
-                            )
-                        AND d.status = 'active'
-                        AND d.file_deleted_at IS NULL
-                        -- The Einverständniserklärung for a minor carries the
-                        -- Schweigepflichtsentbindung too (owner decision 2026-10-12).
-                        AND (d.compliance_kind = 'confidentiality_release'
-                             OR (d.compliance_kind = 'dsgvo'
-                                 AND COALESCE(NULLIF(btrim(d.generated_template_id), ''), btrim(d.art))
-                                     IN ('consent_data_release_child',
-                                         'consent_data_release_single',
-                                         'consent_data_release')))
-                        AND d.signed_at IS NOT NULL
-                        AND d.signed_at > COALESCE(
-                            (SELECT (rp.legal_status->>'confidentiality_release_revoked_at')::timestamptz
-                             FROM patients rp WHERE rp.id = leads.prospect_patient_id),
-                            '-infinity'::timestamptz)
+                  (
+                      EXISTS (
+                          SELECT 1 FROM documents d
+                          WHERE d.lead_id = leads.id
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND (d.compliance_kind = 'confidentiality_release'
+                                 OR (d.compliance_kind = 'dsgvo'
+                                     AND COALESCE(NULLIF(btrim(d.generated_template_id), ''), btrim(d.art))
+                                         IN ('consent_data_release_child',
+                                             'consent_data_release_single',
+                                             'consent_data_release')))
+                            AND d.signed_at IS NOT NULL
+                            AND d.signed_at > COALESCE(
+                                (rp.legal_status->>'confidentiality_release_revoked_at')::timestamptz,
+                                '-infinity'::timestamptz)
+                      )
+                      OR (
+                          leads.prospect_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM documents d
+                              WHERE d.patient_id = leads.prospect_patient_id
+                                AND d.status = 'active'
+                                AND d.file_deleted_at IS NULL
+                                AND (d.compliance_kind = 'confidentiality_release'
+                                     OR (d.compliance_kind = 'dsgvo'
+                                         AND COALESCE(NULLIF(btrim(d.generated_template_id), ''), btrim(d.art))
+                                             IN ('consent_data_release_child',
+                                                 'consent_data_release_single',
+                                                 'consent_data_release')))
+                                AND d.signed_at IS NOT NULL
+                                AND d.signed_at > COALESCE(
+                                    (rp.legal_status->>'confidentiality_release_revoked_at')::timestamptz,
+                                    '-infinity'::timestamptz)
+                          )
+                      )
                   ) AS confidentiality_release_signed,
                   EXISTS (
                       SELECT 1 FROM documents d
@@ -786,69 +970,69 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                         AND d.generated_template_id = 'enhanced_due_diligence'
                         AND d.status = 'active'
                         AND d.file_deleted_at IS NULL
-                   ) AS enhanced_due_diligence_document_generated,
-                   EXISTS (
-                       SELECT 1 FROM documents d
-                       WHERE d.lead_id = leads.id
-                         AND d.generated_template_id = 'enhanced_due_diligence'
-                         AND d.status = 'active'
-                         AND d.file_deleted_at IS NULL
-                         AND d.compliance_kind = 'enhanced_due_diligence'
-                         AND d.signed_at IS NOT NULL
-                   ) AS enhanced_due_diligence_document_signed,
-                   EXISTS (
-                       SELECT 1 FROM documents d
-                       WHERE d.lead_id = leads.id
-                         AND d.generated_template_id = 'gwg_identification'
-                         AND d.status = 'active'
-                         AND d.file_deleted_at IS NULL
-                         -- The payer's sheet: a person's (subject "payer") or an
-                         -- organisation's (the legal-entity form).
-                         AND (d.generated_bindings -> 'gwg_identification' ->> 'subject' = 'payer'
-                              OR d.generated_bindings -> 'gwg_identification' ->> 'form' = 'legal_entity')
-                         AND d.signed_at IS NULL
-                         -- A paper or QES signature is a new version of it.
-                         AND NOT EXISTS (
-                             SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
-                         )
-                         -- Only while a third party pays: a payer changed to
-                         -- the patient or a parent leaves that sheet behind.
-                         AND EXISTS (
-                             SELECT 1 FROM lead_payer_declarations p
-                             WHERE p.lead_id = leads.id AND p.payer_kind = 'third_party'
-                         )
-                   ) AS payer_gwg_sheet_unsigned,
-                  -- A repeat intake may inherit the patient's signed framework
-                  -- contract (wizard_state.framework_contract_id); that contract
-                  -- and its already generated document count as done.
+                  ) AS enhanced_due_diligence_document_generated,
                   EXISTS (
-                      SELECT 1 FROM framework_contracts fc
-                      WHERE (
-                              fc.lead_id = leads.id
-                              OR (leads.prospect_patient_id IS NOT NULL
-                                  AND fc.patient_id = leads.prospect_patient_id
-                                  AND fc.id::text = leads.wizard_state->>'framework_contract_id')
-                            )
-                        AND fc.status = 'signed'
-                        AND fc.signed_at IS NOT NULL
-                  ) AS contract_signed,
-                  (
-                    EXISTS (
                       SELECT 1 FROM documents d
                       WHERE d.lead_id = leads.id
-                        AND d.generated_template_id = 'framework_contract'
+                        AND d.generated_template_id = 'enhanced_due_diligence'
                         AND d.status = 'active'
                         AND d.file_deleted_at IS NULL
-                        -- one naming a parent who no longer contracts (W2 N1)
-                        AND document_terms_current(d.id) IS NOT FALSE
-                    )
-                    OR EXISTS (
-                      SELECT 1 FROM framework_contracts fc
-                      WHERE leads.prospect_patient_id IS NOT NULL
-                        AND fc.patient_id = leads.prospect_patient_id
-                        AND fc.id::text = leads.wizard_state->>'framework_contract_id'
-                        AND fc.status = 'signed'
-                    )
+                        AND d.compliance_kind = 'enhanced_due_diligence'
+                        AND d.signed_at IS NOT NULL
+                  ) AS enhanced_due_diligence_document_signed,
+                  EXISTS (
+                      SELECT 1 FROM documents d
+                      WHERE d.lead_id = leads.id
+                        AND d.generated_template_id = 'gwg_identification'
+                        AND d.status = 'active'
+                        AND d.file_deleted_at IS NULL
+                        AND (d.generated_bindings -> 'gwg_identification' ->> 'subject' = 'payer'
+                             OR d.generated_bindings -> 'gwg_identification' ->> 'form' = 'legal_entity')
+                        AND d.signed_at IS NULL
+                        AND NOT EXISTS (
+                            SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
+                        )
+                        AND EXISTS (
+                            SELECT 1 FROM lead_payer_declarations p
+                            WHERE p.lead_id = leads.id AND p.payer_kind = 'third_party'
+                        )
+                  ) AS payer_gwg_sheet_unsigned,
+                  (
+                      EXISTS (
+                          SELECT 1 FROM framework_contracts fc
+                          WHERE fc.lead_id = leads.id
+                            AND fc.status = 'signed'
+                            AND fc.signed_at IS NOT NULL
+                      )
+                      OR (
+                          leads.prospect_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM framework_contracts fc
+                              WHERE fc.patient_id = leads.prospect_patient_id
+                                AND fc.id::text = leads.wizard_state->>'framework_contract_id'
+                                AND fc.status = 'signed'
+                                AND fc.signed_at IS NOT NULL
+                          )
+                      )
+                  ) AS contract_signed,
+                  (
+                      EXISTS (
+                          SELECT 1 FROM documents d
+                          WHERE d.lead_id = leads.id
+                            AND d.generated_template_id = 'framework_contract'
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND document_terms_current(d.id) IS NOT FALSE
+                      )
+                      OR (
+                          leads.prospect_patient_id IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM framework_contracts fc
+                              WHERE fc.patient_id = leads.prospect_patient_id
+                                AND fc.id::text = leads.wizard_state->>'framework_contract_id'
+                                AND fc.status = 'signed'
+                          )
+                      )
                   ) AS framework_document_generated,
                   EXISTS (
                       SELECT 1 FROM orders o
@@ -871,8 +1055,6 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                         AND d.generated_template_id = 'single_order'
                         AND d.status = 'active'
                         AND d.file_deleted_at IS NULL
-                        -- one made before the last change of the terms or the
-                        -- payer says what no longer holds (Z2 BUG-1)
                         AND document_terms_current(d.id) IS NOT FALSE
                   ) AS order_document_generated,
                   EXISTS (
@@ -881,99 +1063,50 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                         AND d.generated_template_id = 'order_cost_estimate'
                         AND d.status = 'active'
                         AND d.file_deleted_at IS NULL
-                        -- an estimate printed before the prepayment terms changed is stale
                         AND document_terms_current(d.id) IS NOT FALSE
                   ) AS order_cost_estimate_document_generated,
-                  COALESCE((
-                      SELECT o.signed_patient
-                      FROM orders o
-                      WHERE o.source_lead_id = leads.id
-                      ORDER BY o.created_at DESC, o.id DESC
-                      LIMIT 1
-                  ), false) AS order_signed_patient,
-                  COALESCE((
-                      SELECT o.signed_agency
-                      FROM orders o
-                      WHERE o.source_lead_id = leads.id
-                      ORDER BY o.created_at DESC, o.id DESC
-                      LIMIT 1
-                  ), false) AS order_signed_agency,
-                  COALESCE((
-                      -- The quote's total against the order's services as the
-                      -- quote prices them (per line: net rounded to cents, VAT
-                      -- of the rounded net, none on a pass-through; invoiced
-                      -- and cancelled lines left out like the line check
-                      -- below), not the stored `total_estimated` a wizard save
-                      -- writes from its own state: a save that raced the
-                      -- confirmation left a just-accepted estimate "not
-                      -- matching the current order" (DEV QA 2026-10-25, F-F5).
-                      SELECT q.status = 'accepted'
-                             AND q.total_gross = COALESCE((
-                                 SELECT sum(
-                                     order_line_net(ol.quantity, ol.unit_price_snapshot, ol.discount_percent)
-                                     + CASE WHEN ol.is_cost_passthrough THEN 0
-                                            ELSE round(order_line_net(ol.quantity, ol.unit_price_snapshot, ol.discount_percent)
-                                                       * ol.vat_rate_snapshot / 100, 2)
-                                       END)
-                                 FROM order_leistungen ol
-                                 WHERE ol.order_id = o.id
-                                   AND ol.status NOT IN ('invoiced', 'cancelled')
-                             ), o.total_estimated)
-                      FROM orders o
-                      JOIN LATERAL (
-                          SELECT status, total_gross
-                          FROM quotes
-                          WHERE order_id = o.id
-                            AND status <> 'superseded'
-                          ORDER BY created_at DESC, id DESC
-                          LIMIT 1
-                      ) q ON true
-                      WHERE o.source_lead_id = leads.id
-                      ORDER BY o.created_at DESC, o.id DESC
-                      LIMIT 1
-                  ), false) AS quote_accepted,
-                  COALESCE((
-                      SELECT q.line_items
-                      FROM orders o
-                      JOIN LATERAL (
-                          SELECT line_items
-                          FROM quotes
-                          WHERE order_id = o.id
-                            AND status <> 'superseded'
-                          ORDER BY created_at DESC, id DESC
-                          LIMIT 1
-                      ) q ON true
-                      WHERE o.source_lead_id = leads.id
-                      ORDER BY o.created_at DESC, o.id DESC
-                      LIMIT 1
-                  ), '[]'::jsonb) AS quote_line_items,
-                  COALESCE((
-                      SELECT jsonb_agg(
-                          jsonb_build_object(
-                              'description', ol.description,
-                              'quantity', round(ol.quantity, 4),
-                              'unit_price', round(ol.unit_price_snapshot, 2),
-                              'vat_rate', round(CASE
-                                  WHEN ol.is_cost_passthrough THEN 0
-                                  ELSE ol.vat_rate_snapshot
-                              END, 2),
-                              'discount_percent', round(ol.discount_percent, 2)
+                  COALESCE(latest_order.signed_patient, false) AS order_signed_patient,
+                  COALESCE(latest_order.signed_agency, false) AS order_signed_agency,
+                  COALESCE(
+                      CASE
+                          WHEN latest_quote.status = 'accepted' THEN
+                              latest_quote.total_gross = COALESCE((
+                                  SELECT sum(
+                                      order_line_net(ol.quantity, ol.unit_price_snapshot, ol.discount_percent)
+                                      + CASE WHEN ol.is_cost_passthrough THEN 0
+                                             ELSE round(order_line_net(ol.quantity, ol.unit_price_snapshot, ol.discount_percent)
+                                                        * ol.vat_rate_snapshot / 100, 2)
+                                        END)
+                                  FROM order_leistungen ol
+                                  WHERE ol.order_id = latest_order.id
+                                    AND ol.status NOT IN ('invoiced', 'cancelled')
+                              ), latest_order.total_estimated)
+                          ELSE false
+                      END,
+                      false
+                  ) AS quote_accepted,
+                  COALESCE(latest_quote.line_items, '[]'::jsonb) AS quote_line_items,
+                  CASE
+                      WHEN latest_order.id IS NULL THEN '[]'::jsonb
+                      ELSE COALESCE((
+                          SELECT jsonb_agg(
+                              jsonb_build_object(
+                                  'description', ol.description,
+                                  'quantity', round(ol.quantity, 4),
+                                  'unit_price', round(ol.unit_price_snapshot, 2),
+                                  'vat_rate', round(CASE
+                                      WHEN ol.is_cost_passthrough THEN 0
+                                      ELSE ol.vat_rate_snapshot
+                                  END, 2),
+                                  'discount_percent', round(ol.discount_percent, 2)
+                              )
+                              ORDER BY ol.created_at, ol.id
                           )
-                          ORDER BY ol.created_at, ol.id
-                      )
-                      FROM order_leistungen ol
-                      WHERE ol.order_id = (
-                          SELECT o.id
-                          FROM orders o
-                          WHERE o.source_lead_id = leads.id
-                          ORDER BY o.created_at DESC, o.id DESC
-                          LIMIT 1
-                      )
-                        -- Keep readiness on the same commercial scope used by quote creation.
-                        AND ol.status NOT IN ('invoiced', 'cancelled')
-                  ), '[]'::jsonb) AS order_service_line_items,
-                  -- Only a VKS that records the medical work types it lists counts.
-                  -- Older versions may list agency services and must be recreated.
+                          FROM order_leistungen ol
+                          WHERE ol.order_id = latest_order.id
+                            AND ol.status NOT IN ('invoiced', 'cancelled')
+                      ), '[]'::jsonb)
+                  END AS order_service_line_items,
                   EXISTS (
                       SELECT 1 FROM documents d
                       WHERE d.lead_id = leads.id
@@ -983,8 +1116,6 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                         AND jsonb_typeof(d.generated_bindings -> '_cost_estimate_work_type_ids') = 'array'
                         AND d.generated_bindings -> '_cost_estimate_work_type_ids' <> '[]'::jsonb
                   ) AS cost_estimate_document_generated,
-                  -- The VKS is required only once the catalog has medical work
-                  -- types for one of the requested specialisations.
                   EXISTS (
                       SELECT 1
                       FROM jsonb_array_elements(
@@ -1003,28 +1134,37 @@ const READINESS_ROW_SQL: &str = r#"SELECT id,
                        AND work_type.is_active
                        AND work_type.deleted_at IS NULL
                   ) AS cost_estimate_catalog_available,
-                  COALESCE((
-                      SELECT CASE
-                          WHEN NOT o.prepayment_required THEN true
-                          ELSE COALESCE((
-                              SELECT order_recorded_cash_paid(o.id) >= COALESCE(
-                                         NULLIF(o.prepayment_amount, 0),
-                                         q.total_gross
-                                     )
-                              FROM quotes q
-                              WHERE q.order_id = o.id
-                                AND q.status <> 'superseded'
-                              ORDER BY q.created_at DESC, q.id DESC
-                              LIMIT 1
-                          ), false)
-                      END
-                      FROM orders o
-                      WHERE o.source_lead_id = leads.id
-                      ORDER BY o.created_at DESC, o.id DESC
-                      LIMIT 1
-                  ), false) AS prepayment_ready
+                  CASE
+                      WHEN latest_order.id IS NULL THEN false
+                      WHEN NOT latest_order.prepayment_required THEN true
+                      WHEN latest_quote.status IS NULL THEN false
+                      ELSE COALESCE(
+                          order_recorded_cash_paid(latest_order.id) >= COALESCE(
+                              NULLIF(latest_order.prepayment_amount, 0),
+                              latest_quote.total_gross
+                          ),
+                          false
+                      )
+                  END AS prepayment_ready
            FROM leads
-           WHERE id = ANY($1)"#;
+           LEFT JOIN patients rp ON rp.id = leads.prospect_patient_id
+           LEFT JOIN LATERAL (
+               SELECT o.id, o.signed_patient, o.signed_agency, o.total_estimated,
+                      o.prepayment_required, o.prepayment_amount
+               FROM orders o
+               WHERE o.source_lead_id = leads.id
+               ORDER BY o.created_at DESC, o.id DESC
+               LIMIT 1
+           ) latest_order ON true
+           LEFT JOIN LATERAL (
+               SELECT q.status, q.total_gross, q.line_items
+               FROM quotes q
+               WHERE q.order_id = latest_order.id
+                 AND q.status <> 'superseded'
+               ORDER BY q.created_at DESC, q.id DESC
+               LIMIT 1
+           ) latest_quote ON true
+           WHERE leads.id = ANY($1)"#;
 
 fn lead_readiness_db_error(
     lead_id: Uuid,
@@ -1047,13 +1187,6 @@ fn lead_row_needs_repeat_check(row: &sqlx::postgres::PgRow) -> bool {
             .is_some()
 }
 
-#[derive(Default)]
-struct MinorReadiness {
-    identified: bool,
-    contract_details_missing: Vec<String>,
-    uncounted_parents_unacknowledged: Vec<String>,
-}
-
 struct RepeatPatientReadiness {
     identity_verified: bool,
     dsgvo_signed: bool,
@@ -1069,14 +1202,14 @@ struct RepeatPatientReadiness {
     debt_attention_reason: Option<String>,
 }
 
-async fn load_minor_representatives_check(
+async fn load_minor_representatives_check_from_loaded(
     conn: &mut sqlx::PgConnection,
     lead_id: Uuid,
+    loaded: Option<&crate::routes::lead_representatives::Loaded>,
     check_identity: bool,
     today: NaiveDate,
 ) -> Result<(bool, Vec<String>), sqlx::Error> {
-    let Some(loaded) = crate::routes::lead_representatives::load_on(conn, lead_id, today).await?
-    else {
+    let Some(loaded) = loaded else {
         return Ok((false, Vec::new()));
     };
     let minor_identified = check_identity && loaded.minor_representatives_identified();
@@ -1086,7 +1219,7 @@ async fn load_minor_representatives_check(
     let contract_parent =
         crate::routes::documents::contracting_parent_contact(conn, lead_id).await?;
     let contract_details_missing = crate::routes::lead_representatives::missing_for_contract_party(
-        &loaded,
+        loaded,
         today,
         contract_parent,
     );
@@ -1248,52 +1381,39 @@ pub(super) async fn load_lead_conversion_readiness(
     state: &AppState,
     lead_id: Uuid,
 ) -> Result<Option<LeadConversionReadiness>, axum::response::Response> {
-    let (row, payer, enhanced_due_diligence_required, risk_assessment_held, self_disclosure) =
-        tokio::try_join!(
-            Box::pin(async {
-                let ids = [lead_id];
-                sqlx::query(READINESS_ROW_SQL)
-                    .bind(ids.as_slice())
-                    .fetch_optional(&state.db)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead readiness", e))
-            }),
-            Box::pin(async {
-                crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))
-            }),
-            Box::pin(async {
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
-                    .await
-                    .map(|check| check.required)
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-            Box::pin(async {
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                crate::risk::store::readiness_held(&mut conn, lead_id)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-            Box::pin(async {
-                crate::lead_self_disclosure::status(&state.db, lead_id)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-        )?;
+    let (row, self_disclosure, (config, assessment), demo_proofs) = tokio::try_join!(
+        Box::pin(async {
+            let ids = [lead_id];
+            sqlx::query(READINESS_ROW_SQL)
+                .bind(ids.as_slice())
+                .fetch_optional(&state.db)
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead readiness", e))
+        }),
+        Box::pin(async {
+            crate::lead_self_disclosure::status(&state.db, lead_id)
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+        }),
+        Box::pin(async {
+            let mut conn = state
+                .db
+                .acquire()
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+            let config = crate::risk::store::load_config(&mut conn)
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+            let assessment = crate::risk::store::load(&mut conn, lead_id)
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+            Ok((config, assessment))
+        }),
+        Box::pin(load_demo_onboarding_proofs(state, lead_id)),
+    )?;
 
     let Some(row) = row else { return Ok(None) };
     let mut input = lead_conversion_readiness_input(&row);
-    input.payer = payer;
-    input.enhanced_due_diligence_required = enhanced_due_diligence_required;
-    input.risk_assessment_held = risk_assessment_held;
     input.self_disclosure = self_disclosure;
 
     let today = crate::app_time::today();
@@ -1301,57 +1421,128 @@ pub(super) async fn load_lead_conversion_readiness(
     let check_minor_identity = is_minor && !input.identity_document_verified;
     let has_repeat_patient_check = lead_row_needs_repeat_check(&row);
 
-    let demo_proofs = if is_minor || has_repeat_patient_check || state.dev_demo_onboarding {
-        let (
-            (minor_identified, contract_details_missing),
+    let (
+        (
+            enhanced_required,
+            payer,
+            risk_assessment_held,
+            minor_identified,
+            contract_details_missing,
             uncounted_parents_unacknowledged,
-            repeat_patient,
-            demo_proofs,
-        ) = tokio::try_join!(
-            Box::pin(async {
-                if !is_minor {
-                    return Ok((false, Vec::new()));
-                }
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                load_minor_representatives_check(&mut conn, lead_id, check_minor_identity, today)
+        ),
+        repeat_patient,
+    ) = tokio::try_join!(
+        Box::pin(async {
+            let mut conn = state
+                .db
+                .acquire()
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+            let loaded_rep = if is_minor {
+                crate::routes::lead_representatives::load_on(&mut conn, lead_id, today)
                     .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-            Box::pin(async {
-                if !is_minor {
-                    return Ok(Vec::new());
-                }
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?
+            } else {
+                None
+            };
+            let roles = if let Some(loaded) = loaded_rep
+                .as_ref()
+                .filter(|loaded| loaded.representation.minor)
+            {
+                let recipient = crate::routes::lead_invoice_recipient::load(&mut conn, lead_id)
                     .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-            Box::pin(async {
-                if !has_repeat_patient_check {
-                    return Ok(None);
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+                let declaration = crate::routes::lead_payer::load_declaration(&mut conn, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+                crate::routes::lead_parent_billing_role::current_roles_from(
+                    &loaded.representation,
+                    recipient.as_ref(),
+                    declaration.as_ref(),
+                )
+            } else {
+                None
+            };
+            let enhanced_required =
+                crate::routes::lead_enhanced_check::enhanced_check_required_with_context(
+                    &mut conn,
+                    lead_id,
+                    &config,
+                    assessment.as_ref(),
+                    roles.as_ref(),
+                )
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+            let payer = crate::routes::lead_payer::load_payer_readiness_with_context(
+                &mut conn,
+                lead_id,
+                &config,
+                assessment.as_ref(),
+                enhanced_required,
+                loaded_rep.as_ref(),
+            )
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))?;
+            let risk_held = match assessment.as_ref() {
+                Some(assessment) if assessment.started() => assessment.holds(),
+                Some(assessment)
+                    if assessment.status == crate::risk::store::STATUS_GRANDFATHERED =>
+                {
+                    false
                 }
-                load_repeat_patient_readiness(state, lead_id, true).await
-            }),
-            Box::pin(load_demo_onboarding_proofs(state, lead_id)),
-        )?;
-        if minor_identified {
-            input.identity_document_verified = true;
-        }
-        input.contract_details_missing = contract_details_missing;
-        input.uncounted_parents_unacknowledged = uncounted_parents_unacknowledged;
-        if let Some(repeat_patient) = repeat_patient {
-            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
-        }
-        demo_proofs
-    } else {
-        Vec::new()
-    };
+                _ => crate::risk::store::preview_with_config(&mut conn, lead_id, &config)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?
+                    .is_some_and(|(_, score)| score.level >= 2),
+            };
+            let (minor_identified, contract_details_missing, uncounted) = if is_minor {
+                let (identified, missing) = load_minor_representatives_check_from_loaded(
+                    &mut conn,
+                    lead_id,
+                    loaded_rep.as_ref(),
+                    check_minor_identity,
+                    today,
+                )
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+                let uncounted =
+                    crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
+                        .await
+                        .map_err(|e| {
+                            lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                        })?;
+                (identified, missing, uncounted)
+            } else {
+                (false, Vec::new(), Vec::new())
+            };
+            Ok((
+                enhanced_required,
+                payer,
+                risk_held,
+                minor_identified,
+                contract_details_missing,
+                uncounted,
+            ))
+        }),
+        Box::pin(async {
+            if !has_repeat_patient_check {
+                return Ok(None);
+            }
+            load_repeat_patient_readiness(state, lead_id, true).await
+        }),
+    )?;
+
+    input.enhanced_due_diligence_required = enhanced_required;
+    input.payer = payer;
+    input.risk_assessment_held = risk_assessment_held;
+    if minor_identified {
+        input.identity_document_verified = true;
+    }
+    input.contract_details_missing = contract_details_missing;
+    input.uncounted_parents_unacknowledged = uncounted_parents_unacknowledged;
+    if let Some(repeat_patient) = repeat_patient {
+        apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
+    }
 
     Box::pin(finalize_lead_conversion_readiness(
         state,
@@ -1363,156 +1554,135 @@ pub(super) async fn load_lead_conversion_readiness(
     .map(Some)
 }
 
-async fn complete_lead_conversion_readiness_from_row(
-    state: &AppState,
-    lead_id: Uuid,
-    row: sqlx::postgres::PgRow,
-    self_disclosure: crate::lead_self_disclosure::Status,
-    parallel_subqueries: bool,
-) -> Result<LeadConversionReadiness, axum::response::Response> {
-    let mut input = lead_conversion_readiness_input(&row);
-    input.self_disclosure = self_disclosure;
-
-    let today = crate::app_time::today();
-    let is_minor = is_minor_on(input.date_of_birth, today);
-    let check_minor_identity = is_minor && !input.identity_document_verified;
-    let has_repeat_patient_check = lead_row_needs_repeat_check(&row);
-
-    let demo_proofs = if parallel_subqueries {
-        let (
-            payer,
-            enhanced_due_diligence_required,
-            risk_assessment_held,
-            minor,
-            repeat_patient,
-            demo_proofs,
-        ) = tokio::try_join!(
-            Box::pin(async {
-                crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))
-            }),
-            Box::pin(async {
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
-                    .await
-                    .map(|check| check.required)
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-            Box::pin(async {
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                crate::risk::store::readiness_held(&mut conn, lead_id)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
-            }),
-            Box::pin(async {
-                if !is_minor {
-                    return Ok(MinorReadiness::default());
-                }
-                let mut conn =
-                    state.db.acquire().await.map_err(|e| {
-                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                    })?;
-                let (identified, contract_details_missing) = load_minor_representatives_check(
-                    &mut conn,
-                    lead_id,
-                    check_minor_identity,
-                    today,
-                )
-                .await
-                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
-                let uncounted_parents_unacknowledged =
-                    crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
-                        .await
-                        .map_err(|e| {
-                            lead_readiness_db_error(lead_id, "load lead enhanced check", e)
-                        })?;
-                Ok(MinorReadiness {
-                    identified,
-                    contract_details_missing,
-                    uncounted_parents_unacknowledged,
-                })
-            }),
-            Box::pin(async {
-                if !has_repeat_patient_check {
-                    return Ok(None);
-                }
-                load_repeat_patient_readiness(state, lead_id, false).await
-            }),
-            Box::pin(load_demo_onboarding_proofs(state, lead_id)),
-        )?;
-        input.payer = payer;
-        input.enhanced_due_diligence_required = enhanced_due_diligence_required;
-        input.risk_assessment_held = risk_assessment_held;
-        if minor.identified {
-            input.identity_document_verified = true;
-        }
-        input.contract_details_missing = minor.contract_details_missing;
-        input.uncounted_parents_unacknowledged = minor.uncounted_parents_unacknowledged;
-        if let Some(repeat_patient) = repeat_patient {
-            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
-        }
-        demo_proofs
-    } else {
-        input.payer = crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
-            .await
-            .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))?;
-        let mut conn = state
-            .db
-            .acquire()
-            .await
-            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
-        input.enhanced_due_diligence_required =
-            crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
-                .await
-                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?
-                .required;
-        input.risk_assessment_held = crate::risk::store::readiness_held(&mut conn, lead_id)
-            .await
-            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
-        if is_minor {
-            let (minor_identified, contract_details_missing) =
-                load_minor_representatives_check(&mut conn, lead_id, check_minor_identity, today)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
-            if minor_identified {
-                input.identity_document_verified = true;
-            }
-            input.contract_details_missing = contract_details_missing;
-            input.uncounted_parents_unacknowledged =
-                crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
-                    .await
-                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
-        }
-        drop(conn);
-        if has_repeat_patient_check
-            && let Some(repeat_patient) =
-                load_repeat_patient_readiness(state, lead_id, false).await?
-        {
-            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
-        }
-        load_demo_onboarding_proofs(state, lead_id).await?
-    };
-
-    Box::pin(finalize_lead_conversion_readiness(
-        state,
-        lead_id,
-        input,
-        demo_proofs,
-    ))
-    .await
+fn has_non_empty_text(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !value.trim().is_empty())
 }
 
-fn unwrap_readiness_task(
-    joined: Result<Result<(Uuid, bool, bool), axum::response::Response>, tokio::task::JoinError>,
-    tasks: &mut tokio::task::JoinSet<Result<(Uuid, bool, bool), axum::response::Response>>,
-) -> Result<(Uuid, bool, bool), axum::response::Response> {
+fn has_requested_specialties(requested: &Value) -> bool {
+    match requested {
+        Value::Array(items) => items.iter().any(|value| match value {
+            Value::String(value) => !value.trim().is_empty(),
+            Value::Object(_) => true,
+            _ => false,
+        }),
+        Value::Object(items) => !items.is_empty(),
+        _ => false,
+    }
+}
+
+fn list_qualification_static_ok(row: &sqlx::postgres::PgRow, today: NaiveDate) -> bool {
+    let sanctions_confirmed: bool = row.try_get("sanctions_confirmed").unwrap_or(false);
+    let payer_gwg_sheet_unsigned: bool = row.try_get("payer_gwg_sheet_unsigned").unwrap_or(false);
+    if sanctions_confirmed || payer_gwg_sheet_unsigned {
+        return false;
+    }
+    let date_of_birth: Option<NaiveDate> = row.try_get("date_of_birth").ok().flatten();
+    if date_of_birth.is_none() {
+        return false;
+    }
+    let legal_sex: Option<String> = row.try_get("legal_sex").ok().flatten();
+    if !legal_sex.as_deref().is_some_and(is_valid_legal_sex) {
+        return false;
+    }
+    let consent_privacy = row.try_get("consent_privacy_practices").unwrap_or(false)
+        || row.try_get("cabinet_consent_privacy").unwrap_or(false);
+    let consent_healthcare = row.try_get("consent_healthcare").unwrap_or(false)
+        || row.try_get("cabinet_consent_healthcare").unwrap_or(false);
+    if !consent_privacy || !consent_healthcare {
+        return false;
+    }
+    let email: Option<String> = row.try_get("email").ok().flatten();
+    let phone: Option<String> = row.try_get("phone").ok().flatten();
+    if has_non_empty_text(email.as_deref()) || has_non_empty_text(phone.as_deref()) {
+        return true;
+    }
+    is_minor_on(date_of_birth, today)
+        && guardian_contact_present(
+            &row.try_get::<Value, _>("trusted_contacts")
+                .unwrap_or_else(|_| json!([])),
+        )
+}
+
+fn list_conversion_static_ok(row: &sqlx::postgres::PgRow) -> bool {
+    let qualification_status: String = row.try_get("qualification_status").unwrap_or_default();
+    if qualification_status != "qualified" {
+        return false;
+    }
+    if row
+        .try_get::<Option<Uuid>, _>("converted_patient_id")
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return false;
+    }
+    let consent_healthcare = row.try_get("consent_healthcare").unwrap_or(false)
+        || row.try_get("cabinet_consent_healthcare").unwrap_or(false);
+    if consent_healthcare {
+        let street: Option<String> = row.try_get("street_address").ok().flatten();
+        let city: Option<String> = row.try_get("city").ok().flatten();
+        let zip: Option<String> = row.try_get("zip_code").ok().flatten();
+        if !(has_non_empty_text(street.as_deref())
+            && has_non_empty_text(city.as_deref())
+            && has_non_empty_text(zip.as_deref()))
+        {
+            return false;
+        }
+    }
+    let country: Option<String> = row.try_get("country").ok().flatten();
+    if !has_non_empty_text(country.as_deref()) {
+        return false;
+    }
+    let requested_specialties: Value = row
+        .try_get("requested_specialties")
+        .unwrap_or_else(|_| json!([]));
+    has_requested_specialties(&requested_specialties)
+}
+
+fn conversion_deterministically_blocked(
+    input: &LeadConversionReadinessInput,
+    is_minor: bool,
+    has_demo_candidate: bool,
+) -> bool {
+    if !input.order_exists
+        || !input.order_service_ready
+        || !input.order_document_generated
+        || !input.framework_document_generated
+    {
+        return true;
+    }
+    if !input.package_covered
+        && (!input.order_cost_estimate_document_generated || !input.quote_accepted)
+    {
+        return true;
+    }
+    if !input.package_covered
+        && input.cost_estimate_catalog_available
+        && (!input.cost_estimate_work_types_selected || !input.cost_estimate_document_generated)
+    {
+        return true;
+    }
+    if !is_minor && !input.identity_document_verified {
+        return true;
+    }
+    if !has_demo_candidate {
+        if !input.contract_signed || !input.order_signed_patient || !input.order_signed_agency {
+            return true;
+        }
+        if !input.dsgvo_document_signed || !input.confidentiality_release_signed {
+            return true;
+        }
+        if input.self_disclosure.required && !input.self_disclosure.signed {
+            return true;
+        }
+    }
+    false
+}
+
+fn unwrap_join_task<T: 'static>(
+    joined: Result<Result<T, axum::response::Response>, tokio::task::JoinError>,
+    tasks: &mut tokio::task::JoinSet<Result<T, axum::response::Response>>,
+) -> Result<T, axum::response::Response> {
     match joined {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(response)) => {
@@ -1530,6 +1700,145 @@ fn unwrap_readiness_task(
     }
 }
 
+async fn load_risk_config_cached(
+    db: &gmed_db::DbPool,
+    cache: &mut Option<std::sync::Arc<crate::risk::RiskConfig>>,
+) -> Result<std::sync::Arc<crate::risk::RiskConfig>, axum::response::Response> {
+    if let Some(config) = cache {
+        return Ok(std::sync::Arc::clone(config));
+    }
+    let mut conn = db.acquire().await.map_err(|error| {
+        tracing::error!(%error, "acquire connection for risk config");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load lead readiness",
+        )
+    })?;
+    let loaded = crate::risk::store::load_config(&mut conn)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "load risk config");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load lead readiness",
+            )
+        })?;
+    let shared = std::sync::Arc::new(loaded);
+    *cache = Some(std::sync::Arc::clone(&shared));
+    Ok(shared)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn complete_list_conversion_survivor(
+    state: &AppState,
+    lead_id: Uuid,
+    mut input: LeadConversionReadinessInput,
+    is_minor: bool,
+    today: NaiveDate,
+    has_demo_candidate: bool,
+    config: std::sync::Arc<crate::risk::RiskConfig>,
+    assessment: Option<crate::risk::store::Assessment>,
+) -> Result<(Uuid, bool, bool), axum::response::Response> {
+    let mut conn = state
+        .db
+        .acquire()
+        .await
+        .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+    let loaded_rep = if is_minor {
+        crate::routes::lead_representatives::load_on(&mut conn, lead_id, today)
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?
+    } else {
+        None
+    };
+    let roles = if let Some(loaded) = loaded_rep
+        .as_ref()
+        .filter(|loaded| loaded.representation.minor)
+    {
+        let recipient = crate::routes::lead_invoice_recipient::load(&mut conn, lead_id)
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+        let declaration = crate::routes::lead_payer::load_declaration(&mut conn, lead_id)
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+        crate::routes::lead_parent_billing_role::current_roles_from(
+            &loaded.representation,
+            recipient.as_ref(),
+            declaration.as_ref(),
+        )
+    } else {
+        None
+    };
+    let enhanced_required =
+        crate::routes::lead_enhanced_check::enhanced_check_required_with_context(
+            &mut conn,
+            lead_id,
+            &config,
+            assessment.as_ref(),
+            roles.as_ref(),
+        )
+        .await
+        .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+    input.enhanced_due_diligence_required = enhanced_required;
+    input.payer = crate::routes::lead_payer::load_payer_readiness_with_context(
+        &mut conn,
+        lead_id,
+        &config,
+        assessment.as_ref(),
+        enhanced_required,
+        loaded_rep.as_ref(),
+    )
+    .await
+    .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))?;
+    if is_minor {
+        let check_minor_identity = !input.identity_document_verified;
+        let (minor_identified, contract_details_missing) =
+            load_minor_representatives_check_from_loaded(
+                &mut conn,
+                lead_id,
+                loaded_rep.as_ref(),
+                check_minor_identity,
+                today,
+            )
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+        if minor_identified {
+            input.identity_document_verified = true;
+        }
+        input.contract_details_missing = contract_details_missing;
+        input.uncounted_parents_unacknowledged =
+            crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+    }
+    drop(conn);
+    let demo_proofs = if has_demo_candidate {
+        load_demo_onboarding_proofs(state, lead_id).await?
+    } else {
+        Vec::new()
+    };
+    if demo_proofs.is_empty() {
+        let readiness = evaluate_lead_conversion_readiness(&input);
+        return Ok((
+            lead_id,
+            readiness.qualification_ready,
+            readiness.conversion_ready,
+        ));
+    }
+    let readiness = Box::pin(finalize_lead_conversion_readiness(
+        state,
+        lead_id,
+        input,
+        demo_proofs,
+    ))
+    .await?;
+    Ok((
+        lead_id,
+        readiness.qualification_ready,
+        readiness.conversion_ready,
+    ))
+}
+
 pub(super) async fn load_leads_conversion_readiness_flags(
     state: &AppState,
     lead_ids: &[Uuid],
@@ -1537,10 +1846,156 @@ pub(super) async fn load_leads_conversion_readiness_flags(
     if lead_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
-    let (base_rows, mut self_disclosures) = tokio::try_join!(
+    let (qual_rows, mut assessments, demo_candidates) = tokio::try_join!(
+        Box::pin(async {
+            sqlx::query(LIST_QUALIFICATION_ROW_SQL)
+                .bind(lead_ids)
+                .fetch_all(&state.db)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "load lead qualification preflight batch");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to load lead readiness",
+                    )
+                })
+        }),
+        Box::pin(async {
+            crate::risk::store::load_many(&state.db, lead_ids)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "load lead risk assessments batch");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to load lead readiness",
+                    )
+                })
+        }),
+        Box::pin(async {
+            if !state.dev_demo_onboarding {
+                return Ok(std::collections::HashSet::new());
+            }
+            crate::document_signatures::demo_onboarding::leads_with_completed_test_requests(
+                &state.db, lead_ids,
+            )
+            .await
+            .map_err(|code| {
+                tracing::error!(code, "load DEV demo onboarding candidate leads");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to load test signature evidence",
+                )
+            })
+        }),
+    )?;
+
+    let today = crate::app_time::today();
+    let mut flags = std::collections::HashMap::with_capacity(qual_rows.len());
+    let mut risk_held_map: std::collections::HashMap<Uuid, bool> = std::collections::HashMap::new();
+    let mut need_risk_preview_ids: Vec<Uuid> = Vec::new();
+    let mut demo_compliance_ids: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+    let mut qual_candidates: Vec<(Uuid, bool)> = Vec::new();
+
+    for row in &qual_rows {
+        let lead_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+        if !list_qualification_static_ok(row, today) {
+            flags.insert(lead_id, (false, false));
+            continue;
+        }
+        let compliance_status: String = row.try_get("compliance_status").unwrap_or_default();
+        let repeat_patient_active: bool = row.try_get("repeat_patient_active").unwrap_or(false);
+        let repeat_compliance_completed: bool =
+            row.try_get("repeat_compliance_completed").unwrap_or(false);
+        let repeat_dsgvo_signed: bool = row.try_get("repeat_dsgvo_signed").unwrap_or(false);
+        let repeat_dsgvo_doc_signed: bool = row.try_get("repeat_dsgvo_doc_signed").unwrap_or(false);
+        let compliance_signed = compliance_status == "signed"
+            || (repeat_patient_active
+                && (repeat_compliance_completed || repeat_dsgvo_signed || repeat_dsgvo_doc_signed));
+
+        if !compliance_signed {
+            if !demo_candidates.contains(&lead_id) {
+                flags.insert(lead_id, (false, false));
+                continue;
+            }
+            demo_compliance_ids.insert(lead_id);
+        }
+
+        match assessments.get(&lead_id) {
+            Some(assessment) if assessment.started() => {
+                risk_held_map.insert(lead_id, assessment.holds());
+            }
+            Some(assessment) if assessment.status == crate::risk::store::STATUS_GRANDFATHERED => {
+                risk_held_map.insert(lead_id, false);
+            }
+            _ => {
+                need_risk_preview_ids.push(lead_id);
+            }
+        }
+        if !demo_compliance_ids.contains(&lead_id) {
+            qual_candidates.push((lead_id, list_conversion_static_ok(row)));
+        }
+    }
+
+    let mut cached_risk_config: Option<std::sync::Arc<crate::risk::RiskConfig>> = None;
+    if !need_risk_preview_ids.is_empty() {
+        let config = load_risk_config_cached(&state.db, &mut cached_risk_config).await?;
+        let mut preview_tasks: tokio::task::JoinSet<
+            Result<(Uuid, bool), axum::response::Response>,
+        > = tokio::task::JoinSet::new();
+        for lead_id in need_risk_preview_ids {
+            while preview_tasks.len() >= LIST_READINESS_CONCURRENCY {
+                let Some(joined) = preview_tasks.join_next().await else {
+                    break;
+                };
+                let (id, held) = unwrap_join_task(joined, &mut preview_tasks)?;
+                risk_held_map.insert(id, held);
+            }
+            let db = state.db.clone();
+            let config = std::sync::Arc::clone(&config);
+            preview_tasks.spawn(async move {
+                let mut conn = db
+                    .acquire()
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+                let held = crate::risk::store::preview_with_config(&mut conn, lead_id, &config)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?
+                    .is_some_and(|(_, score)| score.level >= 2);
+                Ok((lead_id, held))
+            });
+        }
+        while let Some(joined) = preview_tasks.join_next().await {
+            let (id, held) = unwrap_join_task(joined, &mut preview_tasks)?;
+            risk_held_map.insert(id, held);
+        }
+    }
+
+    let mut full_check_ids: Vec<Uuid> = Vec::new();
+    for (lead_id, conversion_static_ok) in qual_candidates {
+        if risk_held_map.get(&lead_id).copied().unwrap_or(false) {
+            flags.insert(lead_id, (false, false));
+        } else if !conversion_static_ok {
+            flags.insert(lead_id, (true, false));
+        } else {
+            full_check_ids.push(lead_id);
+        }
+    }
+    for &lead_id in &demo_compliance_ids {
+        if risk_held_map.get(&lead_id).copied().unwrap_or(false) {
+            flags.insert(lead_id, (false, false));
+        } else {
+            full_check_ids.push(lead_id);
+        }
+    }
+
+    if full_check_ids.is_empty() {
+        return Ok(flags);
+    }
+
+    let (base_rows, mut self_disclosures, mut repeat_readiness) = tokio::try_join!(
         Box::pin(async {
             sqlx::query(READINESS_ROW_SQL)
-                .bind(lead_ids)
+                .bind(&full_check_ids)
                 .fetch_all(&state.db)
                 .await
                 .map_err(|e| {
@@ -1552,7 +2007,7 @@ pub(super) async fn load_leads_conversion_readiness_flags(
                 })
         }),
         Box::pin(async {
-            load_self_disclosures_batch(&state.db, lead_ids)
+            load_self_disclosures_batch(&state.db, &full_check_ids)
                 .await
                 .map_err(|e| {
                     tracing::error!(error = %e, "load lead self disclosure batch");
@@ -1562,47 +2017,206 @@ pub(super) async fn load_leads_conversion_readiness_flags(
                     )
                 })
         }),
+        Box::pin(load_repeat_patient_readiness_batch(
+            &state.db,
+            &full_check_ids,
+        )),
     )?;
 
-    let mut flags = std::collections::HashMap::with_capacity(base_rows.len());
+    let mut survivors: Vec<(Uuid, LeadConversionReadinessInput, bool, bool)> = Vec::new();
+    for row in base_rows {
+        let lead_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+        let mut input = lead_conversion_readiness_input(&row);
+        input.self_disclosure = self_disclosures.remove(&lead_id).unwrap_or_default();
+        input.risk_assessment_held = risk_held_map.get(&lead_id).copied().unwrap_or(false);
+        if let Some(repeat_patient) = repeat_readiness.remove(&lead_id) {
+            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
+        }
+        let is_minor = is_minor_on(input.date_of_birth, today);
+        let has_demo_candidate = demo_candidates.contains(&lead_id);
+        if !demo_compliance_ids.contains(&lead_id)
+            && conversion_deterministically_blocked(&input, is_minor, has_demo_candidate)
+        {
+            flags.insert(lead_id, (true, false));
+            continue;
+        }
+        survivors.push((lead_id, input, is_minor, has_demo_candidate));
+    }
+
+    if survivors.is_empty() {
+        return Ok(flags);
+    }
+
+    let config = load_risk_config_cached(&state.db, &mut cached_risk_config).await?;
     let mut tasks: tokio::task::JoinSet<Result<(Uuid, bool, bool), axum::response::Response>> =
         tokio::task::JoinSet::new();
-    let parallel_subqueries = base_rows.len() <= 2;
-
-    for row in base_rows {
+    for (lead_id, input, is_minor, has_demo_candidate) in survivors {
         while tasks.len() >= LIST_READINESS_CONCURRENCY {
             let Some(joined) = tasks.join_next().await else {
                 break;
             };
-            let (lead_id, qualification_ready, conversion_ready) =
-                unwrap_readiness_task(joined, &mut tasks)?;
-            flags.insert(lead_id, (qualification_ready, conversion_ready));
+            let (id, qualification_ready, conversion_ready) = unwrap_join_task(joined, &mut tasks)?;
+            flags.insert(id, (qualification_ready, conversion_ready));
         }
-        let lead_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
-        let self_disclosure = self_disclosures.remove(&lead_id).unwrap_or_default();
         let state = state.clone();
+        let config = std::sync::Arc::clone(&config);
+        let assessment = assessments.remove(&lead_id);
         tasks.spawn(async move {
-            let readiness = Box::pin(complete_lead_conversion_readiness_from_row(
+            Box::pin(complete_list_conversion_survivor(
                 &state,
                 lead_id,
-                row,
-                self_disclosure,
-                parallel_subqueries,
+                input,
+                is_minor,
+                today,
+                has_demo_candidate,
+                config,
+                assessment,
             ))
-            .await?;
-            Ok((
-                lead_id,
-                readiness.qualification_ready,
-                readiness.conversion_ready,
-            ))
+            .await
         });
     }
     while let Some(joined) = tasks.join_next().await {
-        let (lead_id, qualification_ready, conversion_ready) =
-            unwrap_readiness_task(joined, &mut tasks)?;
-        flags.insert(lead_id, (qualification_ready, conversion_ready));
+        let (id, qualification_ready, conversion_ready) = unwrap_join_task(joined, &mut tasks)?;
+        flags.insert(id, (qualification_ready, conversion_ready));
     }
     Ok(flags)
+}
+
+fn repeat_patient_readiness_from_row(
+    row: &sqlx::postgres::PgRow,
+    lead_id: Uuid,
+    today: NaiveDate,
+) -> (Uuid, RepeatPatientReadiness) {
+    let legal: Value = row.try_get("legal_status").unwrap_or_else(|_| json!({}));
+    let document_expired = row
+        .try_get::<Option<NaiveDate>, _>("passport_expiry")
+        .ok()
+        .flatten()
+        .is_some_and(|valid_until| valid_until < today);
+    let patient_id: Uuid = row.try_get("patient_id").unwrap_or_default();
+    let inherited = row
+        .try_get::<Option<Uuid>, _>("contract_patient_id")
+        .ok()
+        .flatten()
+        == Some(patient_id);
+    let own_contract = row
+        .try_get::<Option<Uuid>, _>("contract_lead_id")
+        .ok()
+        .flatten()
+        == Some(lead_id);
+    let signed_at: Option<chrono::DateTime<chrono::Utc>> = row.try_get("signed_at").ok().flatten();
+    let contract_linked = (inherited || own_contract) && signed_at.is_some();
+    let contract_status = row
+        .try_get::<Option<String>, _>("contract_status")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let contract_signed =
+        contract_linked && crate::routes::order_intakes::contract_usable(&contract_status);
+    let contract_terminated = (inherited || own_contract) && contract_status == "terminated";
+    let order_document_generated = row.try_get("order_document_generated").unwrap_or(false);
+    let order_cost_estimate_document_generated = row
+        .try_get("order_cost_estimate_document_generated")
+        .unwrap_or(false);
+    let package_covered = row
+        .try_get::<Option<String>, _>("package_coverage_status")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("covered");
+    (
+        patient_id,
+        RepeatPatientReadiness {
+            identity_verified: legal["identity_verified"] == true && !document_expired,
+            dsgvo_signed: legal["dsgvo_signed"] == true,
+            confidentiality_release_signed: legal["confidentiality_release_signed"] == true,
+            compliance_completed: legal["compliance_completed"] == true,
+            contract_signed,
+            contract_terminated,
+            inherited,
+            order_document_generated,
+            order_cost_estimate_document_generated,
+            package_covered,
+            debt_attention: false,
+            debt_attention_reason: None,
+        },
+    )
+}
+
+async fn load_repeat_patient_readiness_batch(
+    db: &gmed_db::DbPool,
+    lead_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, RepeatPatientReadiness>, axum::response::Response> {
+    if lead_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = sqlx::query(
+        r#"SELECT l.id AS lead_id,
+                  p.id AS patient_id, p.legal_status, p.passport_expiry,
+                  fc.patient_id AS contract_patient_id, fc.lead_id AS contract_lead_id,
+                  fc.status AS contract_status, fc.signed_at,
+                  o.package_coverage_status,
+                  COALESCE(o.order_document_generated, false) AS order_document_generated,
+                  COALESCE(o.order_cost_estimate_document_generated, false)
+                      AS order_cost_estimate_document_generated
+           FROM leads l
+           JOIN patients p ON p.id = l.prospect_patient_id
+           LEFT JOIN LATERAL (
+               SELECT o.contract_id,
+                      o.package_coverage_status,
+                      EXISTS(
+                          SELECT 1 FROM documents d
+                          WHERE d.order_id = o.id
+                            AND d.generated_template_id = 'single_order'
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND d.order_intake_context = repeat_order_document_context(o.id)
+                            AND document_terms_current(d.id) IS NOT FALSE
+                            AND NOT EXISTS(
+                                SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
+                            )
+                      ) AS order_document_generated,
+                      EXISTS(
+                          SELECT 1 FROM documents d
+                          WHERE d.order_id = o.id
+                            AND d.generated_template_id = 'order_cost_estimate'
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND d.order_intake_context = repeat_order_document_context(o.id)
+                            AND document_terms_current(d.id) IS NOT FALSE
+                            AND NOT EXISTS(
+                                SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
+                            )
+                      ) AS order_cost_estimate_document_generated
+               FROM orders o
+               WHERE o.source_lead_id = l.id
+               ORDER BY o.created_at DESC, o.id DESC
+               LIMIT 1
+           ) o ON true
+           LEFT JOIN framework_contracts fc ON fc.id = o.contract_id
+           WHERE l.id = ANY($1) AND l.intake_model = 'patient_first'
+             AND l.prospect_patient_id IS NOT NULL
+             AND p.lifecycle_status IN ('active', 'inactive')"#,
+    )
+    .bind(lead_ids)
+    .fetch_all(db)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, "load repeat patient document checks batch");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to check patient documents",
+        )
+    })?;
+    let today = crate::app_time::today();
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let lead_id = row.try_get::<Uuid, _>("lead_id").unwrap_or_default();
+            let (_, readiness) = repeat_patient_readiness_from_row(row, lead_id, today);
+            (lead_id, readiness)
+        })
+        .collect())
 }
 
 async fn load_repeat_patient_readiness(
@@ -1620,8 +2234,6 @@ async fn load_repeat_patient_readiness(
                       AS order_cost_estimate_document_generated
            FROM leads l
            JOIN patients p ON p.id = l.prospect_patient_id
-           -- The current order of the lead, as the main readiness reads it;
-           -- a lead with several orders must not answer with an older one.
            LEFT JOIN LATERAL (
                SELECT o.contract_id,
                       o.package_coverage_status,
@@ -1669,71 +2281,20 @@ async fn load_repeat_patient_readiness(
         )
     })?;
     let Some(row) = row else { return Ok(None) };
-    let legal: Value = row.try_get("legal_status").unwrap_or_else(|_| json!({}));
-    let document_expired = row
-        .try_get::<Option<NaiveDate>, _>("passport_expiry")
-        .ok()
-        .flatten()
-        .is_some_and(|valid_until| valid_until < crate::app_time::today());
-    let patient_id: Uuid = row.try_get("patient_id").unwrap_or_default();
-    let inherited = row
-        .try_get::<Option<Uuid>, _>("contract_patient_id")
-        .ok()
-        .flatten()
-        == Some(patient_id);
-    let own_contract = row
-        .try_get::<Option<Uuid>, _>("contract_lead_id")
-        .ok()
-        .flatten()
-        == Some(lead_id);
-    let signed_at: Option<chrono::DateTime<chrono::Utc>> = row.try_get("signed_at").ok().flatten();
-    let contract_linked = (inherited || own_contract) && signed_at.is_some();
-    let contract_status = row
-        .try_get::<Option<String>, _>("contract_status")
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    let contract_signed =
-        contract_linked && crate::routes::order_intakes::contract_usable(&contract_status);
-    let contract_terminated = (inherited || own_contract) && contract_status == "terminated";
-    let order_document_generated = row.try_get("order_document_generated").unwrap_or(false);
-    let order_cost_estimate_document_generated = row
-        .try_get("order_cost_estimate_document_generated")
-        .unwrap_or(false);
-    let package_covered = row
-        .try_get::<Option<String>, _>("package_coverage_status")
-        .ok()
-        .flatten()
-        .as_deref()
-        == Some("covered");
-    let (debt_attention, debt_attention_reason) = if include_debt {
+    let (patient_id, mut readiness) =
+        repeat_patient_readiness_from_row(&row, lead_id, crate::app_time::today());
+    if include_debt {
         let debt =
             crate::routes::debt_management::load_patient_debt_management_state(state, patient_id)
                 .await?;
-        (
-            debt.overdue_invoice_count > 0,
-            debt.payload
-                .get("attention_reason")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        )
-    } else {
-        (false, None)
-    };
-    Ok(Some(RepeatPatientReadiness {
-        identity_verified: legal["identity_verified"] == true && !document_expired,
-        dsgvo_signed: legal["dsgvo_signed"] == true,
-        confidentiality_release_signed: legal["confidentiality_release_signed"] == true,
-        compliance_completed: legal["compliance_completed"] == true,
-        contract_signed,
-        contract_terminated,
-        inherited,
-        order_document_generated,
-        order_cost_estimate_document_generated,
-        package_covered,
-        debt_attention,
-        debt_attention_reason,
-    }))
+        readiness.debt_attention = debt.overdue_invoice_count > 0;
+        readiness.debt_attention_reason = debt
+            .payload
+            .get("attention_reason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+    }
+    Ok(Some(readiness))
 }
 
 fn apply_loaded_repeat_patient_readiness(

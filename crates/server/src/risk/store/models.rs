@@ -148,6 +148,26 @@ pub async fn load(
     .map(Assessment::from_row))
 }
 
+pub async fn load_many(
+    db: &gmed_db::DbPool,
+    lead_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Assessment>, sqlx::Error> {
+    if lead_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {ASSESSMENT_COLUMNS} FROM lead_risk_assessments WHERE lead_id = ANY($1)"
+    )))
+    .bind(lead_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(Assessment::from_row)
+        .map(|assessment| (assessment.lead_id, assessment))
+        .collect())
+}
+
 pub(super) async fn load_for_update(
     conn: &mut PgConnection,
     lead_id: Uuid,

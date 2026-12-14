@@ -1074,40 +1074,50 @@ pub(super) async fn review_portal_upload(
     Json(json!({ "document_id": document_id, "reviewed_at": reviewed_at })).into_response()
 }
 
-pub(crate) async fn attach_list_progress(db: &gmed_db::DbPool, leads: &mut [Value]) {
-    let ids: Vec<Uuid> = leads
-        .iter()
-        .filter_map(|lead| lead.get("id").and_then(Value::as_str))
-        .filter_map(|id| Uuid::parse_str(id).ok())
-        .collect();
+pub(crate) async fn load_list_progress(
+    db: &gmed_db::DbPool,
+    ids: &[Uuid],
+) -> std::collections::HashMap<Uuid, Value> {
     if ids.is_empty() {
-        return;
+        return std::collections::HashMap::new();
     }
     let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT l.id, {PERSONAL_DATA_COLUMNS}, l.portal_submitted_at,
-                  -- The medical documents, as before; a copy of the identity
-                  -- document is not one of "N documents".
-                  (SELECT count(*) FROM lead_portal_uploads u
-                   JOIN documents d ON d.id = u.document_id
-                   WHERE u.lead_id = l.id AND u.kind = 'medical' AND u.withdrawn_at IS NULL
-                     AND d.file_deleted_at IS NULL) AS documents,
-                  (SELECT count(*) FROM lead_portal_access a
-                   WHERE a.lead_id = l.id AND a.revoked_at IS NULL) AS guardians
+        r#"WITH medical_docs AS (
+               SELECT u.lead_id, COUNT(*) AS documents
+               FROM lead_portal_uploads u
+               JOIN documents d ON d.id = u.document_id
+               WHERE u.lead_id = ANY($1)
+                 AND u.kind = 'medical'
+                 AND u.withdrawn_at IS NULL
+                 AND d.file_deleted_at IS NULL
+               GROUP BY u.lead_id
+           ),
+           active_guardians AS (
+               SELECT a.lead_id, COUNT(*) AS guardians
+               FROM lead_portal_access a
+               WHERE a.lead_id = ANY($1)
+                 AND a.revoked_at IS NULL
+               GROUP BY a.lead_id
+           )
+           SELECT l.id, {PERSONAL_DATA_COLUMNS}, l.portal_submitted_at,
+                  COALESCE(md.documents, 0) AS documents,
+                  COALESCE(ag.guardians, 0) AS guardians
            FROM leads l
+           LEFT JOIN medical_docs md ON md.lead_id = l.id
+           LEFT JOIN active_guardians ag ON ag.lead_id = l.id
            WHERE l.id = ANY($1)"#
     )))
-    .bind(&ids)
+    .bind(ids)
     .fetch_all(db)
     .await
     {
         Ok(rows) => rows,
         Err(error) => {
             tracing::warn!(%error, "load lead portal progress for the list");
-            return;
+            return std::collections::HashMap::new();
         }
     };
-    let by_id: std::collections::HashMap<Uuid, Value> = rows
-        .iter()
+    rows.iter()
         .filter_map(|row| {
             let id = row.try_get::<Uuid, _>("id").ok()?;
             let data = PersonalData::from_row(row);
@@ -1125,19 +1135,7 @@ pub(crate) async fn attach_list_progress(db: &gmed_db::DbPool, leads: &mut [Valu
                 }),
             ))
         })
-        .collect();
-    for lead in leads.iter_mut() {
-        let Some(id) = lead
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|id| Uuid::parse_str(id).ok())
-        else {
-            continue;
-        };
-        if let (Some(object), Some(progress)) = (lead.as_object_mut(), by_id.get(&id)) {
-            object.insert("portal_intake".into(), progress.clone());
-        }
-    }
+        .collect()
 }
 
 pub(crate) async fn purge_portal_intake_in_tx(

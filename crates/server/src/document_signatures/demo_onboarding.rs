@@ -1,5 +1,32 @@
 use super::*;
 
+pub(crate) async fn leads_with_completed_test_requests(
+    db: &gmed_db::DbPool,
+    lead_ids: &[Uuid],
+) -> Result<std::collections::HashSet<Uuid>, &'static str> {
+    if lead_ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT DISTINCT source.lead_id
+           FROM document_signature_requests r
+           JOIN documents source ON source.id = r.source_document_id
+           JOIN documents result ON result.id = r.result_document_id
+           WHERE source.lead_id = ANY($1)
+             AND r.test_mode
+             AND r.status = 'completed'
+             AND result.status = 'active'
+             AND result.file_deleted_at IS NULL
+             AND result.storage_key IS NOT NULL
+             AND r.report_storage_key IS NOT NULL"#,
+    )
+    .bind(lead_ids)
+    .fetch_all(db)
+    .await
+    .map_err(|_| "signature_database_error")?;
+    Ok(ids.into_iter().collect())
+}
+
 pub(crate) async fn current_documents(
     state: &AppState,
     lead_id: Uuid,

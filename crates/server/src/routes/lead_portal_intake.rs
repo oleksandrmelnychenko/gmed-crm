@@ -85,7 +85,7 @@ pub(crate) use personal_identification::{
 };
 #[allow(unused_imports)]
 pub(crate) use staff_intake::{
-    attach_list_progress, purge_portal_intake_in_tx, upload_document_meta,
+    load_list_progress, purge_portal_intake_in_tx, upload_document_meta,
 };
 #[allow(unused_imports)]
 pub(crate) use uploads_submit::{

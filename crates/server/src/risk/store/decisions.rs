@@ -348,13 +348,3 @@ pub async fn review_notice(conn: &mut PgConnection, lead_id: Uuid) -> Result<boo
     .await
     .map(|value| value.unwrap_or(false))
 }
-
-pub async fn readiness_held(conn: &mut PgConnection, lead_id: Uuid) -> Result<bool, sqlx::Error> {
-    match load(conn, lead_id).await? {
-        Some(assessment) if assessment.started() => Ok(assessment.holds()),
-        Some(assessment) if assessment.status == STATUS_GRANDFATHERED => Ok(false),
-        _ => Ok(preview(conn, lead_id)
-            .await?
-            .is_some_and(|(_, score, _)| score.level >= 2)),
-    }
-}

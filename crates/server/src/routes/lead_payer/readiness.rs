@@ -299,13 +299,24 @@ pub(crate) async fn load_payer_state(
     conn: &mut PgConnection,
     lead_id: Uuid,
 ) -> Result<PayerState, sqlx::Error> {
+    load_payer_state_with_context(conn, lead_id, None, None).await
+}
+
+pub(crate) async fn load_payer_state_with_context(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    enhanced_required: Option<bool>,
+    preloaded_rep: Option<&lead_representatives::Loaded>,
+) -> Result<PayerState, sqlx::Error> {
     let declaration_columns = DECLARATION_COLUMNS
         .split(',')
         .map(|column| format!("d.{}", column.trim()))
         .collect::<Vec<_>>()
         .join(", ");
     let Some(row) = sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT lead.citizenships AS lead_citizenships, {declaration_columns},
+        r#"SELECT lead.citizenships AS lead_citizenships,
+                  lead.date_of_birth AS lead_date_of_birth,
+                  {declaration_columns},
                   latest_order.id AS order_id, latest_order.order_number,
                   latest_order.signed_patient, latest_order.signed_agency,
                   cost.id AS cost_document_id, cost.signed_at AS cost_signed_at,
@@ -399,27 +410,48 @@ pub(crate) async fn load_payer_state(
                     .unwrap_or_default(),
             });
         }
-        if state.declaration.as_ref().is_some_and(|declaration| {
-            declaration.is_representative()
-                || declaration.payer_kind == PAYER_KIND_SELF
-                || (declaration.is_third_party() && !declaration.is_organisation())
-        }) && let Some(loaded) = lead_representatives::load(&mut *conn, lead_id).await?
+        let lead_is_minor = crate::routes::leads::is_minor_on(
+            row.try_get::<Option<NaiveDate>, _>("lead_date_of_birth")
+                .ok()
+                .flatten(),
+            crate::app_time::today(),
+        );
+        if lead_is_minor
+            && state.declaration.as_ref().is_some_and(|declaration| {
+                declaration.is_representative()
+                    || declaration.payer_kind == PAYER_KIND_SELF
+                    || (declaration.is_third_party() && !declaration.is_organisation())
+            })
         {
-            state.paying_parent = lead_representatives::payer_same_person(
-                &loaded.representation,
-                state.declaration.as_ref(),
-            )
-            .is_some();
-            state.minor_self = loaded.representation.minor
-                && state
-                    .declaration
-                    .as_ref()
-                    .is_some_and(|declaration| declaration.payer_kind == PAYER_KIND_SELF);
+            let owned_rep;
+            let loaded = match preloaded_rep {
+                Some(loaded) => Some(loaded),
+                None => {
+                    owned_rep = lead_representatives::load(&mut *conn, lead_id).await?;
+                    owned_rep.as_ref()
+                }
+            };
+            if let Some(loaded) = loaded {
+                state.paying_parent = lead_representatives::payer_same_person(
+                    &loaded.representation,
+                    state.declaration.as_ref(),
+                )
+                .is_some();
+                state.minor_self = loaded.representation.minor
+                    && state
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|declaration| declaration.payer_kind == PAYER_KIND_SELF);
+            }
         }
-        state.funds_optional =
-            !crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut *conn, lead_id)
-                .await?
-                .required;
+        state.funds_optional = match enhanced_required {
+            Some(required) => !required,
+            None => {
+                !crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut *conn, lead_id)
+                    .await?
+                    .required
+            }
+        };
     }
     if let Some(order_id) = row.try_get::<Option<Uuid>, _>("order_id").ok().flatten() {
         state.order_id = Some(order_id);
@@ -458,17 +490,26 @@ pub(crate) async fn load_payer_state(
     Ok(state)
 }
 
-pub(crate) async fn load_payer_readiness(
-    db: &gmed_db::DbPool,
+pub(crate) async fn load_payer_readiness_with_context(
+    conn: &mut PgConnection,
     lead_id: Uuid,
+    config: &crate::risk::RiskConfig,
+    assessment: Option<&crate::risk::store::Assessment>,
+    enhanced_required: bool,
+    preloaded_rep: Option<&lead_representatives::Loaded>,
 ) -> Result<PayerReadiness, sqlx::Error> {
-    let mut conn = db.acquire().await?;
-    let state = load_payer_state(&mut conn, lead_id).await?;
+    let state =
+        load_payer_state_with_context(conn, lead_id, Some(enhanced_required), preloaded_rep)
+            .await?;
     let mut readiness = state.readiness();
-    if payer_identification_missing(&mut conn, lead_id, &state).await? {
-        readiness.reasons.push(PayerReason::PayerNotIdentified);
+    if state.is_third_party() && !state.paying_parent {
+        let required =
+            payer_identification_required_with_context(conn, lead_id, config, assessment).await?;
+        if required && !payer_identified(conn, lead_id).await? {
+            readiness.reasons.push(PayerReason::PayerNotIdentified);
+        }
     }
-    let problems = payer_person_document_problems(&mut conn, lead_id, &state).await?;
+    let problems = payer_person_document_problems(conn, lead_id, &state).await?;
     if problems
         .iter()
         .any(|problem| *problem != "id_document_expired")
@@ -549,10 +590,11 @@ pub(super) async fn payer_identification_required(
     conn: &mut PgConnection,
     lead_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
+    let assessment = crate::risk::store::load(conn, lead_id).await?;
     let payer_person = |key: &str, subject: &str| {
         subject == crate::risk::SUBJECT_PAYER && PAYER_PERSON_TRIGGERS.contains(&key)
     };
-    match crate::risk::store::load(conn, lead_id).await? {
+    match assessment {
         Some(assessment) if assessment.started() => Ok(assessment.level() >= 2
             || assessment
                 .triggers
@@ -569,6 +611,37 @@ pub(super) async fn payer_identification_required(
                         .iter()
                         .any(|trigger| payer_person(trigger.key, trigger.subject))
             })),
+    }
+}
+
+async fn payer_identification_required_with_context(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    config: &crate::risk::RiskConfig,
+    assessment: Option<&crate::risk::store::Assessment>,
+) -> Result<bool, sqlx::Error> {
+    let payer_person = |key: &str, subject: &str| {
+        subject == crate::risk::SUBJECT_PAYER && PAYER_PERSON_TRIGGERS.contains(&key)
+    };
+    match assessment {
+        Some(assessment) if assessment.started() => Ok(assessment.level() >= 2
+            || assessment
+                .triggers
+                .iter()
+                .any(|trigger| payer_person(&trigger.key, &trigger.subject))),
+        Some(assessment) if assessment.status == crate::risk::store::STATUS_GRANDFATHERED => {
+            Ok(false)
+        }
+        _ => Ok(
+            crate::risk::store::preview_with_config(conn, lead_id, config)
+                .await?
+                .is_some_and(|(fired, score)| {
+                    score.level >= 2
+                        || fired
+                            .iter()
+                            .any(|trigger| payer_person(trigger.key, trigger.subject))
+                }),
+        ),
     }
 }
 
@@ -715,18 +788,6 @@ pub(super) async fn record_payer_person_change(
     .execute(conn)
     .await?;
     Ok(())
-}
-
-pub(crate) async fn payer_identification_missing(
-    conn: &mut PgConnection,
-    lead_id: Uuid,
-    state: &PayerState,
-) -> Result<bool, sqlx::Error> {
-    if !state.is_third_party() || state.paying_parent {
-        return Ok(false);
-    }
-    Ok(payer_identification_required(conn, lead_id).await?
-        && !payer_identified(conn, lead_id).await?)
 }
 
 pub(crate) fn gate_response(reasons: &[PayerReason]) -> Response {

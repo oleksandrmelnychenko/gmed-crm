@@ -233,9 +233,18 @@ async fn load_subjects_inner(
     payer_draft: bool,
 ) -> Result<Option<Subjects>, sqlx::Error> {
     let roles = crate::routes::lead_parent_billing_role::current_roles(conn, lead_id).await?;
+    load_subjects_with_roles(conn, lead_id, payer_draft, roles.as_ref()).await
+}
+
+pub(crate) async fn load_subjects_with_roles(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    payer_draft: bool,
+    roles: Option<&crate::routes::lead_parent_billing_role::CurrentRoles>,
+) -> Result<Option<Subjects>, sqlx::Error> {
     let (paying, receiving) = roles
-        .map(|roles| (roles.paying, roles.receiving))
-        .unwrap_or_default();
+        .map(|roles| (roles.paying.as_slice(), roles.receiving.as_slice()))
+        .unwrap_or((&[], &[]));
     let guardian_pays = crate::risk::inputs::guardian_pays_sql!("$3");
     let guardian_receives = crate::risk::inputs::guardian_receives_sql!("$4");
     let Some(row) = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -332,8 +341,8 @@ async fn load_subjects_inner(
     )))
     .bind(lead_id)
     .bind(payer_draft)
-    .bind(&paying)
-    .bind(&receiving)
+    .bind(paying)
+    .bind(receiving)
     .fetch_optional(&mut *conn)
     .await?
     else {
@@ -431,6 +440,25 @@ async fn load_subjects_inner(
         }
     }
     Ok(Some(subjects))
+}
+
+pub(crate) async fn enhanced_check_required_with_context(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    config: &crate::risk::RiskConfig,
+    assessment: Option<&crate::risk::store::Assessment>,
+    roles: Option<&crate::routes::lead_parent_billing_role::CurrentRoles>,
+) -> Result<bool, sqlx::Error> {
+    let level = assessment
+        .filter(|assessment| assessment.started())
+        .map_or(1, crate::risk::store::Assessment::level);
+    if level >= 2 {
+        return Ok(true);
+    }
+    let Some(subjects) = load_subjects_with_roles(conn, lead_id, false, roles).await? else {
+        return Ok(false);
+    };
+    Ok(evaluate_with(&subjects, &config.list_2).required)
 }
 
 pub(crate) async fn enhanced_check_triggers(

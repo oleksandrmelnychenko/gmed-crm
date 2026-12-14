@@ -82,10 +82,45 @@ impl CurrentRoles {
     }
 }
 
+pub(crate) fn current_roles_from(
+    representation: &lead_representatives::Representation,
+    recipient: Option<&Recipient>,
+    payer: Option<&lead_payer::Declaration>,
+) -> Option<CurrentRoles> {
+    if !representation.minor {
+        return None;
+    }
+    let mut roles = CurrentRoles {
+        paying: Vec::new(),
+        receiving: Vec::new(),
+    };
+    for person in &representation.representatives {
+        let held = roles_of(person.id, recipient, payer, representation);
+        if held.pays {
+            roles.paying.push(person.id);
+        }
+        if held.receives_invoice {
+            roles.receiving.push(person.id);
+        }
+    }
+    Some(roles)
+}
+
 pub(crate) async fn current_roles(
     conn: &mut sqlx::PgConnection,
     lead_id: Uuid,
 ) -> Result<Option<CurrentRoles>, sqlx::Error> {
+    let dob: Option<Option<chrono::NaiveDate>> =
+        sqlx::query_scalar("SELECT date_of_birth FROM leads WHERE id = $1")
+            .bind(lead_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(dob) = dob else {
+        return Ok(None);
+    };
+    if !crate::routes::leads::is_minor_on(dob, crate::app_time::today()) {
+        return Ok(None);
+    }
     let active = lead_representatives::load(conn, lead_id)
         .await?
         .unwrap_or_default();
@@ -94,25 +129,11 @@ pub(crate) async fn current_roles(
     }
     let recipient = lead_invoice_recipient::load(conn, lead_id).await?;
     let payer = lead_payer::load_declaration(conn, lead_id).await?;
-    let mut roles = CurrentRoles {
-        paying: Vec::new(),
-        receiving: Vec::new(),
-    };
-    for person in &active.representation.representatives {
-        let held = roles_of(
-            person.id,
-            recipient.as_ref(),
-            payer.as_ref(),
-            &active.representation,
-        );
-        if held.pays {
-            roles.paying.push(person.id);
-        }
-        if held.receives_invoice {
-            roles.receiving.push(person.id);
-        }
-    }
-    Ok(Some(roles))
+    Ok(current_roles_from(
+        &active.representation,
+        recipient.as_ref(),
+        payer.as_ref(),
+    ))
 }
 
 async fn set_billing_role(

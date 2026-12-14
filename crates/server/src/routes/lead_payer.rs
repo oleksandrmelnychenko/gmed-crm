@@ -73,9 +73,10 @@ pub(crate) use readiness::{
     CostAssumptionDocument, CostAssumptionPayer, PayerIdentification, PayerReadiness, PayerReason,
     PayerState, SigningDocument, carry_over_to_patient, check_contract_agency_signature,
     check_order_agency_signature, check_signature_request, cost_assumption_payer, gate_response,
-    load_payer_identification, load_payer_readiness, load_payer_state, open_lead_of_order,
-    payer_identification_missing, payer_is_representative, payer_person_document_missing,
-    payer_person_document_problems, representative_pays, set_lead_citizenships,
+    load_payer_identification, load_payer_readiness_with_context, load_payer_state,
+    load_payer_state_with_context, open_lead_of_order, payer_is_representative,
+    payer_person_document_missing, payer_person_document_problems, representative_pays,
+    set_lead_citizenships,
 };
 
 pub fn router() -> Router<AppState> {

@@ -70,12 +70,22 @@ macro_rules! repeat_patient_consented_sql {
 
 macro_rules! lead_signed_document_sql {
     () => {
-        r#"EXISTS (
-        SELECT 1 FROM documents sd
-        WHERE (sd.lead_id = l.id
-               OR (l.prospect_patient_id IS NOT NULL AND sd.patient_id = l.prospect_patient_id))
-          AND sd.signed_at IS NOT NULL
-          AND COALESCE(sd.compliance_kind, '') NOT IN ('identity', 'enhanced_due_diligence')
+        r#"(
+        EXISTS (
+            SELECT 1 FROM documents sd
+            WHERE sd.lead_id = l.id
+              AND sd.signed_at IS NOT NULL
+              AND COALESCE(sd.compliance_kind, '') NOT IN ('identity', 'enhanced_due_diligence')
+        )
+        OR (
+            l.prospect_patient_id IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM documents sd
+                WHERE sd.patient_id = l.prospect_patient_id
+                  AND sd.signed_at IS NOT NULL
+                  AND COALESCE(sd.compliance_kind, '') NOT IN ('identity', 'enhanced_due_diligence')
+            )
+        )
     )"#
     };
 }
