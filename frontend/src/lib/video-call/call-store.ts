@@ -642,6 +642,17 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     if (base.phase === "idle" || !call) return;
     if (how === "end" && !call.can_end) return;
     const wasJoined = joined;
+    // Closing the pre-join of a call I was rung for and never entered says
+    // no, so the caller is not left ringing; my own call is closed by the
+    // server's 5-minute rule.
+    const meId = deps.me()?.id ?? null;
+    const declines =
+      how === "leave" &&
+      base.phase === "prejoin" &&
+      !wasJoined &&
+      meId !== null &&
+      call.initiator_user_id !== meId &&
+      myState(call, meId) === "invited";
     epoch += 1;
     entering = false;
     joined = false;
@@ -657,8 +668,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     try {
       if (how === "end") await deps.api.endVideoCall(call.id);
       else if (wasJoined) await deps.api.leaveVideoCall(call.id);
+      else if (declines) await deps.api.declineVideoCall(call.id);
     } catch {
-      /* The server closes a call nobody is in on its own (webhook, reconciler). */
+      /* The server closes a call nobody is in on its own (webhook, reconciler);
+         a decline it refuses (`video_call_not_declinable`) changes nothing. */
     }
     // A refresh begun before the POST answered is dropped by its sequence
     // number; the epoch stays, so a call entered meanwhile is not cut off.

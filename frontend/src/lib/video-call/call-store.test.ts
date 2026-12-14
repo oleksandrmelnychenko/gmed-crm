@@ -898,6 +898,94 @@ describe("video call store", () => {
     expect(context.store.getSnapshot().incoming).toEqual([]);
   });
 
+  it("cancelling_the_prejoin_of_an_incoming_call_declines_it", async () => {
+    // Anna calls me; I answer, look at the pre-join and close it.
+    const context = setup({ active: [makeCall()] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+    await context.store.openPrejoin("call-1");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+
+    // The server declines; the call ends for Anna.
+    context.api.declineVideoCall.mockImplementationOnce(async () => {
+      context.server.active = [];
+    });
+    await context.store.leave();
+    await flush();
+
+    expect(context.api.declineVideoCall).toHaveBeenCalledTimes(1);
+    expect(context.api.declineVideoCall).toHaveBeenCalledWith("call-1");
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().phase).toBe("idle");
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    // A decline the server refuses (409) is not retried and does not ring again.
+    const again = setup({ active: [makeCall({ id: "call-2" })] });
+    await again.store.openPrejoin("call-2");
+    again.api.declineVideoCall.mockRejectedValueOnce(apiError(409, "video_call_not_declinable"));
+    await again.store.leave();
+    await flush();
+    again.clock.advance(30_000);
+    await flush();
+    expect(again.api.declineVideoCall).toHaveBeenCalledTimes(1);
+    expect(again.store.getSnapshot().incoming).toEqual([]);
+
+    // Leaving twice sends one decline.
+    const twice = setup({ active: [makeCall({ id: "call-3" })] });
+    await twice.store.openPrejoin("call-3");
+    await Promise.all([twice.store.leave(), twice.store.leave()]);
+    await flush();
+    expect(twice.api.declineVideoCall).toHaveBeenCalledTimes(1);
+
+    // Someone who was in the call, dropped and reopened the pre-join is not
+    // declining it: nothing is sent.
+    const back = setup({
+      active: [
+        makeCall({
+          id: "call-4",
+          state: "active",
+          participants: [person(STAFF_CALLER, true, "present"), person(STAFF_ME, true, "left")],
+        }),
+      ],
+    });
+    await back.store.refresh();
+    await back.store.openPrejoin("call-4");
+    await back.store.leave();
+    await flush();
+    expect(back.api.declineVideoCall).not.toHaveBeenCalled();
+    expect(back.api.leaveVideoCall).not.toHaveBeenCalled();
+
+    // A cancel after the join was sent is a leave, not a decline.
+    const entered = setup({ active: [makeCall({ id: "call-5" })] });
+    await connected(entered, "call-5");
+    await entered.store.leave();
+    await flush();
+    expect(entered.api.declineVideoCall).not.toHaveBeenCalled();
+    expect(entered.api.leaveVideoCall).toHaveBeenCalledWith("call-5");
+  });
+
+  it("cancelling_my_own_prejoin_sends_nothing", async () => {
+    const mine = makeCall({
+      initiator_user_id: STAFF_ME.id,
+      staff_joined_at: null,
+      participants: [person(STAFF_ME, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const context = setup({ active: [mine] });
+    context.api.createVideoCall.mockResolvedValueOnce(mine);
+    await context.store.startCall({ peerUserId: PATIENT.id });
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+
+    await context.store.leave();
+    await flush();
+    context.clock.advance(30_000);
+    await flush();
+
+    expect(context.api.declineVideoCall).not.toHaveBeenCalled();
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+    expect(context.api.endVideoCall).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().phase).toBe("idle");
+  });
+
   it("the snapshot keeps its identity until something changes", async () => {
     const context = setup({ active: [makeCall()] });
     const before = context.store.getSnapshot();
