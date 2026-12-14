@@ -575,7 +575,7 @@ export function Topbar() {
             : "min-h-[calc(3.25rem+var(--safe-area-top))] lg:min-h-[calc(3rem+var(--safe-area-top))] pointer-coarse:min-h-[calc(3.5rem+var(--safe-area-top))]",
         )}
       >
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1 xl:shrink-0">
           {isPatientPortal ? (
             // Patients and leads on a phone: a labelled menu button; the bare
             // panel icon was not obvious (owner 2026-10-27). Wide screens keep the icon.
@@ -624,13 +624,15 @@ export function Topbar() {
           </div>
         </div>
 
-        {/* Page title + primary actions portal here from PageHeader (lg+) */}
+        {/* Page title + primary actions portal here from PageHeader (lg+). From xl
+            it keeps the readable title PageHeader plans for (120 px + 34 px
+            chrome): the online avatars give way first, then the call panel. */}
         <div
           id="topbar-page-slot"
-          className="ml-8 mr-3 hidden min-w-0 flex-1 items-center lg:flex sm:ml-12 sm:mr-5"
+          className="ml-8 mr-3 hidden min-w-0 flex-1 items-center lg:flex sm:ml-12 sm:mr-5 xl:min-w-[154px]"
         />
 
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2 xl:min-w-0 xl:shrink [&>*:not([data-topbar-gives-way])]:shrink-0">
           {/* A running call stays here while the person moves through the app. */}
           <VideoCallHeaderPanel />
 
@@ -669,9 +671,11 @@ export function Topbar() {
             />
           ) : null}
 
-          {/* Online users avatars; below lg they live in the "more" menu. */}
+          {/* Online users avatars; below lg they live in the "more" menu. In a full
+              bar (from xl) they give way, clipped, so the page
+              title keeps its room. */}
           {!isPatientPortal && onlineUsersWithSelf.length > 0 && (
-            <div className="hidden lg:flex">
+            <div data-topbar-gives-way className="hidden min-w-0 overflow-hidden lg:flex">
               <OnlineAvatars
                 users={onlineUsersWithSelf}
                 onToggle={() => {

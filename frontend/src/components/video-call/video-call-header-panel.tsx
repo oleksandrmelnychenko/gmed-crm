@@ -21,7 +21,7 @@ import { useCallClock, useCallScreen } from "./video-call-provider";
 /**
  * The call in the top bar: who, how long, and the controls. Its footprint is
  * fixed per breakpoint so the bar never grows or wraps: below `sm` only
- * duration, «Развернуть» and «Выйти»; the name is shown from `xl` (below it
+ * duration, «Развернуть» and «Выйти»; the name is shown from 1536 px (below it
  * is read out, the mini window shows it); up to 1800 px
  * icon buttons named by their tooltip; from 1800 px the buttons carry their
  * words (at 1536 px, `2xl`, the worded panel squeezed the logo while sharing:
@@ -73,8 +73,8 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           reconnecting ? "bg-amber-500" : inCall && !ringingOut ? "bg-emerald-500" : "bg-muted-foreground",
         )}
       />
-      {/* Below `xl` read out only: shown, it squeezed the logo off the 1024 px staff bar and pushed the portal's 360 px bar over its edge (the mini window names the person). */}
-      <span title={name} className="sr-only text-[13px] font-medium text-foreground xl:not-sr-only xl:max-w-[7rem] xl:truncate min-[1800px]:max-w-[10rem]">
+      {/* Below 1536 px read out only: shown, it took the room of the logo (1024 px) and of the page title (1280 px) and pushed the portal's 360 px bar over its edge (the mini window names the person). */}
+      <span title={name} className="sr-only text-[13px] font-medium text-foreground min-[1536px]:not-sr-only min-[1536px]:max-w-[7rem] min-[1536px]:truncate">
         {name}
       </span>
       {ringingOut ? (

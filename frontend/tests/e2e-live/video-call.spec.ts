@@ -235,9 +235,22 @@ async function expectNoLiveCapture(page: Page, label: string, timeout = 15_000) 
 type BarMetrics = Awaited<ReturnType<typeof barMetrics>>;
 
 /**
+ * The page title in the top bar (the page's only `<h1>` from `lg`) is visible
+ * and readable: the whole title, or at least 100 px of a long one. A crowded
+ * bar squeezed it to 0 px (CI `realtime.live.spec.ts`, 2026-12-14).
+ */
+async function expectTitleReadable(page: Page, label: string) {
+  const title = topBar(page).getByRole("heading", { level: 1 });
+  await expect(title, `${label}: page title visible`).toBeVisible();
+  const { shown, full } = await title.evaluate((node) => ({ shown: node.clientWidth, full: node.scrollWidth }));
+  expect(shown, `${label}: page title readable (${shown} of ${full} px)`).toBeGreaterThanOrEqual(Math.min(full, 100));
+}
+
+/**
  * The bar and panel at one width during the call, against the same bar idle:
  * no overflow, the left group (menu button + logo) squeezed no more than idle
- * and clear of the panel, the idle height, the panel inside the window.
+ * and clear of the panel, the idle height, the panel inside the window; from
+ * 1280 px the page title stays readable.
  */
 async function expectBarFits(
   page: Page,
@@ -259,6 +272,8 @@ async function expectBarFits(
   expect(metrics.height, `${label} at ${width}: same height as idle`).toBe(idle?.height);
   expect(metrics.panelLeft ?? -1, `${label} at ${width}: panel inside the window`).toBeGreaterThanOrEqual(0);
   expect(metrics.panelRight ?? Infinity, `${label} at ${width}: panel inside the window`).toBeLessThanOrEqual(metrics.viewport);
+  // Only the staff bar carries the page title; the patient is measured at 360 px.
+  if (width >= 1280) await expectTitleReadable(page, `${label} at ${width}`);
 }
 
 /**
@@ -331,6 +346,7 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
       await expect(topBar(pm)).toBeVisible();
       const idle = await barMetrics(pm);
       expect(idle.scrollWidth, `idle manager bar at ${width}: no overflow`).toBeLessThanOrEqual(idle.clientWidth + 1);
+      if (width >= 1280) await expectTitleReadable(pm, `idle manager bar at ${width}`);
       idleBars.set(width, idle);
     }
     await pm.setViewportSize(DESKTOP);

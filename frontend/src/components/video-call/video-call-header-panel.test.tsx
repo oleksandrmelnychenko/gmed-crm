@@ -52,8 +52,8 @@ describe("VideoCallHeaderPanelView", () => {
   it("shows the other person, the duration and every control while connected", () => {
     const html = panel();
     expect(html).toContain("Probe Patientin");
-    // Below `xl` the name is read out only: shown, it squeezed the logo off the 1024 px staff bar (live run 2026-12-14).
-    expect(html).toMatch(/<span title="Probe Patientin" class="sr-only [^"]*xl:not-sr-only[^"]*">Probe Patientin<\/span>/);
+    // Below 1536 px the name is read out only: shown, it took the room of the logo (1024 px) and of the page title (1280 px).
+    expect(html).toMatch(/<span title="Probe Patientin" class="sr-only [^"]*min-\[1536px\]:not-sr-only[^"]*">Probe Patientin<\/span>/);
     expect(html).toContain("01:05");
     // Room for up to 4 h ("3:59:59") without the panel growing.
     expect(html).toContain("min-w-[6ch]");
