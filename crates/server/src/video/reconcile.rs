@@ -674,12 +674,10 @@ async fn open_presence(
 
 /// How many different people ever had a presence row in the call.
 async fn people_ever(state: &AppState, call_id: Uuid) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT count(DISTINCT user_id) FROM video_call_presence WHERE call_id = $1",
-    )
-    .bind(call_id)
-    .fetch_one(&state.db)
-    .await
+    sqlx::query_scalar("SELECT count(DISTINCT user_id) FROM video_call_presence WHERE call_id = $1")
+        .bind(call_id)
+        .fetch_one(&state.db)
+        .await
 }
 
 /// The staff side of a call's presence rows.

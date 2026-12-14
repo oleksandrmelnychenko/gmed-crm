@@ -2378,9 +2378,15 @@ async fn ending_for_all_while_ringing_leaves_a_missed_notice() {
     };
     let case = patient_case(&test, "video-end-ringing").await;
     let (call_id, _) = rung_call(&test, &case).await;
-    lifecycle::record_join(&test.state, call_id, case.manager, "PA_endring0001", Utc::now())
-        .await
-        .unwrap();
+    lifecycle::record_join(
+        &test.state,
+        call_id,
+        case.manager,
+        "PA_endring0001",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
     let end = format!("/{call_id}/end");
     let (status, _) = call_api(&test.app, "POST", &end, &case.manager_bearer, None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -2420,9 +2426,15 @@ async fn a_ring_that_ends_as_staff_left_leaves_a_missed_notice() {
     let case = patient_case(&test, "video-staff-left-ring").await;
     let (call_id, room) = rung_call(&test, &case).await;
     let started = staff_joined_at(&test.pool, call_id).await;
-    lifecycle::record_join(&test.state, call_id, case.manager, "PA_leftring001", started)
-        .await
-        .unwrap();
+    lifecycle::record_join(
+        &test.state,
+        call_id,
+        case.manager,
+        "PA_leftring001",
+        started,
+    )
+    .await
+    .unwrap();
     lifecycle::record_leave(
         &test.state,
         call_id,
@@ -2436,8 +2448,7 @@ async fn a_ring_that_ends_as_staff_left_leaves_a_missed_notice() {
 
     // 60 s after the leave, still under the 2 minutes of the no-answer rule.
     let outcome =
-        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(60))
-            .await;
+        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(60)).await;
     assert_eq!(outcome.closed_staff_left, 1, "{outcome:?}");
     assert_eq!(
         end_state(&test.pool, call_id).await,
@@ -2461,8 +2472,7 @@ async fn a_ring_that_ends_as_staff_left_leaves_a_missed_notice() {
     test.livekit
         .set_room(&answered_room, &[(answered.portal, "PA_portal")]);
     let outcome =
-        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(60))
-            .await;
+        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(60)).await;
     assert_eq!(outcome.closed_staff_left, 1, "{outcome:?}");
     assert!(call_notices(&test.pool, answered_id).await.is_empty());
 }
@@ -3575,11 +3585,9 @@ async fn the_age_rules_still_close_calls_while_livekit_is_down() {
     test.livekit.set_room(&broken_room, &[]);
     test.livekit.break_room(&broken_room);
     let broken_started = staff_joined_at(&test.pool, broken_id).await;
-    let outcome = reconcile::reconcile_open_calls(
-        &test.state,
-        broken_started + chrono::Duration::minutes(2),
-    )
-    .await;
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, broken_started + chrono::Duration::minutes(2))
+            .await;
     assert!(!outcome.livekit_unreachable, "{outcome:?}");
     assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
     assert_eq!(outcome.failed_calls, 1, "{outcome:?}");
@@ -3831,9 +3839,15 @@ async fn an_unanswered_ring_is_closed_as_missed_after_two_minutes() {
     let (call_id, room) = rung_call(&test, &case).await;
     let started = staff_joined_at(&test.pool, call_id).await;
     assert!(
-        lifecycle::record_join(&test.state, call_id, case.manager, "PA_ringing0001", started)
-            .await
-            .unwrap()
+        lifecycle::record_join(
+            &test.state,
+            call_id,
+            case.manager,
+            "PA_ringing0001",
+            started
+        )
+        .await
+        .unwrap()
     );
     test.livekit
         .set_room(&room, &[(case.manager, "PA_ringing0001")]);
