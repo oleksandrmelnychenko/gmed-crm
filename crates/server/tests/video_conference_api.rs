@@ -2462,6 +2462,84 @@ async fn an_erased_patients_calls_leave_the_list() {
 }
 
 #[tokio::test]
+async fn a_call_record_is_deleted_twelve_months_after_its_end() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "retention").await;
+    let (ceo, _) = colleague(&test, "retention", "ceo").await;
+    let mut calls = Vec::new();
+    // expired, just inside the term, still open
+    for close in [true, true, false] {
+        let call_id = started_call(&test, &case.manager_bearer, &[ceo]).await;
+        if close {
+            assert_eq!(
+                post_action(&test.app, &case.manager_bearer, call_id, "end").await,
+                StatusCode::NO_CONTENT
+            );
+        }
+        calls.push(call_id);
+    }
+    let now = chrono::Utc::now();
+    let months = gmed_server::video::privacy::CALL_RETENTION_MONTHS;
+    for (call_id, offset) in [(calls[0], "1 day"), (calls[1], "-1 day")] {
+        sqlx::query(
+            r#"UPDATE video_calls
+               SET created_at = $2 - make_interval(months => $3) - $4::interval - interval '1 hour',
+                   ended_at = $2 - make_interval(months => $3) - $4::interval
+               WHERE id = $1"#,
+        )
+        .bind(call_id)
+        .bind(now)
+        .bind(months)
+        .bind(offset)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    }
+    let rows_of = |table: &'static str, call_id: Uuid| {
+        let pool = test.pool.clone();
+        async move {
+            let sql = match table {
+                "video_call_participants" => {
+                    "SELECT count(*) FROM video_call_participants WHERE call_id = $1"
+                }
+                "video_call_presence" => {
+                    "SELECT count(*) FROM video_call_presence WHERE call_id = $1"
+                }
+                _ => "SELECT count(*) FROM user_notifications WHERE entity_id = $1",
+            };
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(call_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(rows_of("video_call_participants", calls[0]).await > 0);
+
+    // Other tests share the database: only this test's rows are asserted.
+    gmed_server::video::privacy::purge_expired_calls(&test.pool, now)
+        .await
+        .unwrap();
+
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM video_calls WHERE id = ANY($1)")
+        .bind(&calls)
+        .fetch_all(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(users(&left), users(&[calls[1], calls[2]]));
+    for table in [
+        "video_call_participants",
+        "video_call_presence",
+        "user_notifications",
+    ] {
+        assert_eq!(rows_of(table, calls[0]).await, 0, "{table}");
+    }
+    assert!(rows_of("video_call_participants", calls[1]).await > 0);
+}
+
+#[tokio::test]
 async fn a_participant_who_lost_access_no_longer_sees_the_open_call_in_recent() {
     let Some(test) = video_test().await else {
         return;

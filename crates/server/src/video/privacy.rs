@@ -67,3 +67,59 @@ pub async fn export_patient_calls(db: &PgPool, patient_id: Uuid) -> Result<Value
     .fetch_one(db)
     .await
 }
+
+/// How long a finished call's record (who, when, how long) is kept: twelve
+/// calendar months after its end (spec decision 14).
+pub const CALL_RETENTION_MONTHS: i32 = 12;
+const RETENTION_FIRST_RUN_AFTER: std::time::Duration = std::time::Duration::from_secs(300);
+const RETENTION_EVERY: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// Deletes the calls that ended more than [`CALL_RETENTION_MONTHS`] before
+/// `now`, with their participants and presence rows (foreign keys cascade)
+/// and the notifications that point at them, in one transaction. An open
+/// call has no end and is never touched; the audit log keeps its own rules.
+/// Returns the number of deleted calls.
+pub async fn purge_expired_calls(
+    db: &PgPool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<u64, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        r#"DELETE FROM user_notifications
+           WHERE entity_type = 'video_call'
+             AND entity_id IN (
+                 SELECT id FROM video_calls
+                 WHERE ended_at < $1 - make_interval(months => $2))"#,
+    )
+    .bind(now)
+    .bind(CALL_RETENTION_MONTHS)
+    .execute(&mut *tx)
+    .await?;
+    let deleted =
+        sqlx::query("DELETE FROM video_calls WHERE ended_at < $1 - make_interval(months => $2)")
+            .bind(now)
+            .bind(CALL_RETENTION_MONTHS)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    tx.commit().await?;
+    Ok(deleted)
+}
+
+/// Daily retention run. It also runs while video calls are switched off, so
+/// records of an earlier period still expire.
+pub fn spawn_retention(db: PgPool) {
+    tokio::spawn(async move {
+        tokio::time::sleep(RETENTION_FIRST_RUN_AFTER).await;
+        let mut ticker = tokio::time::interval(RETENTION_EVERY);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            match purge_expired_calls(&db, chrono::Utc::now()).await {
+                Ok(0) => {}
+                Ok(deleted) => tracing::info!(deleted, "expired video call records deleted"),
+                Err(error) => tracing::warn!(%error, "delete expired video call records"),
+            }
+        }
+    });
+}
