@@ -188,30 +188,3 @@ pub(super) async fn lead_enhanced_check_required(
         .map(|check| check.required)
         .map_err(failed)
 }
-
-pub(crate) async fn render_gwg_staff_training_pdf(
-    state: &AppState,
-    sheet: &GwgStaffTrainingSheet,
-    record_id: Uuid,
-    generated_at: chrono::DateTime<chrono::Utc>,
-) -> Result<Vec<u8>, axum::response::Response> {
-    let agency = load_agency_contract_settings(state).await?;
-    let reference = generated_document_number_for_template(
-        GWG_STAFF_TRAINING_TEMPLATE_ID,
-        record_id,
-        generated_at,
-    );
-    let sheet_owned = sheet.clone();
-    spawn_pdf_build("gwg_staff_training", move || {
-        build_gwg_staff_training_pdf(&sheet_owned, &agency, &reference)
-            .map(|generated| generated.bytes)
-    })
-    .await
-    .map_err(|error| {
-        tracing::error!(error, "build GwG instruction sheet");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to generate the GwG instruction sheet",
-        )
-    })
-}

@@ -139,10 +139,8 @@ pub(crate) use generation_lead::{
     LeadDocumentGeneration, SystemConsentFormVersion, generate_consent_form_version_as_system,
     generate_lead_document,
 };
-pub(crate) use gwg_aml_pdfs::{
-    GWG_STAFF_INSTRUCTIONS, GWG_STAFF_TRAINING_LABEL, GWG_STAFF_TRAINING_TEMPLATE_ID,
-    GwgStaffReliability, GwgStaffTrainingSheet, render_gwg_staff_training_pdf,
-};
+#[cfg(test)]
+pub(crate) use gwg_aml_pdfs::{GWG_STAFF_INSTRUCTIONS, GwgStaffReliability, GwgStaffTrainingSheet};
 pub(crate) use lead_forms::{payer_estimate_catalog_rows, payer_invoice_line_label};
 pub(crate) use lead_forms_disclosure::lead_single_form_group;
 #[allow(unused_imports)]

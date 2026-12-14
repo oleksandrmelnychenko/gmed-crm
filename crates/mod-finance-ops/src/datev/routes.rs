@@ -1,5 +1,4 @@
 use super::provider::{self, Credentials, Tokens};
-use crate::{audit, auth::middleware::AuthUser, state::AppState};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Query, State},
@@ -9,6 +8,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::{audit, auth::middleware::AuthUser, state::AppState};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
@@ -85,11 +85,11 @@ fn output(value: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
 
-fn datev_crypto_scope(purpose: &str) -> (crate::crypto::Domain, String) {
+fn datev_crypto_scope(purpose: &str) -> (gmed_shared::crypto::Domain, String) {
     let domain = if purpose == "datev-pending-v1" {
-        crate::crypto::Domain::DatevOauthPending
+        gmed_shared::crypto::Domain::DatevOauthPending
     } else {
-        crate::crypto::Domain::DatevCredentials
+        gmed_shared::crypto::Domain::DatevCredentials
     };
     (domain, format!("datev:{purpose}"))
 }
@@ -469,7 +469,7 @@ async fn finish_exchange(
     let password_reset_required: bool = user.try_get("password_reset_required").map_err(db)?;
     let password_changed_at: Option<DateTime<Utc>> =
         user.try_get("password_changed_at").map_err(db)?;
-    if crate::auth::middleware::password_change_required(
+    if gmed_server_core::auth::middleware::password_change_required(
         password_reset_required,
         password_changed_at,
         settings.password_expire_days,

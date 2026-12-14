@@ -1,8 +1,6 @@
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
-pub(crate) use gmed_doc_engine::docx_render::{
-    ConvertError, converter_available, docx_to_pdf, prepare_docx,
-};
+pub(crate) use gmed_doc_engine::docx_render::{ConvertError, docx_to_pdf};
 
 const INVALID_PDF: &str = "The converted document could not be read";
 const LETTERHEAD_XOBJECT: &str = "GmedLetterhead";

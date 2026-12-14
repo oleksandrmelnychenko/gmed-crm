@@ -158,7 +158,10 @@ def main() -> int:
 
     backend = read_source_tree(
         BACKEND_PATH,
-        (BACKEND_PATH.with_suffix(""),),
+        (
+            BACKEND_PATH.with_suffix(""),
+            ROOT / "crates" / "doc-pdfs" / "src",
+        ),
     )
     frontend = FRONTEND_PATH.read_text(encoding="utf-8")
     lead_wizard = read_source_tree(

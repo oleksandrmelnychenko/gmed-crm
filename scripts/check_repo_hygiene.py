@@ -54,7 +54,12 @@ FORBIDDEN_TRACKED_PATHS = (
 # 20261116150005 drops the stored key of the earlier mail provider and audits
 # the switch to eusend inside the migration transaction (no handler insert).
 AUDIT_INSERT_BUDGET = 6
-AUDIT_SEARCH_PATH = "crates/server/src/routes/"
+AUDIT_SEARCH_PATHS = (
+    "crates/server/src/routes/",
+    "crates/mod-ops/src/",
+    "crates/mod-finance-ops/src/",
+)
+AUDIT_SEARCH_PATH = ", ".join(AUDIT_SEARCH_PATHS)
 AUDIT_PATTERN = "INSERT INTO audit_log"
 
 # Non-increasing RBAC capability ratchet: new route handlers must authorize via
@@ -93,7 +98,7 @@ def count_route_pattern(pattern: str) -> int:
     `git grep -c` reports per-file match counts as `path:N`; we sum the
     right-hand side."""
     result = subprocess.run(
-        ["git", "grep", "-c", "-F", pattern, "--", AUDIT_SEARCH_PATH],
+        ["git", "grep", "-c", "-F", pattern, "--", *AUDIT_SEARCH_PATHS],
         capture_output=True,
         text=True,
     )

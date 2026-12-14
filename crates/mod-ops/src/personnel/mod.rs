@@ -19,8 +19,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
-use crate::{audit, auth::middleware::AuthUser, routes::documents::MAX_FILE_SIZE, state::AppState};
+use crate::blob_storage::MAX_FILE_SIZE;
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::{audit, auth::middleware::AuthUser, state::AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -368,7 +369,7 @@ impl Employee {
             "personnel_number": self.personnel_number,
             "employment_start": self.employment_start,
             "employment_end": self.employment_end,
-            "is_active": self.is_active_on(crate::app_time::today()),
+            "is_active": self.is_active_on(gmed_doc_engine::app_time::today()),
             "notes": self.notes,
             "created_at": self.created_at.to_rfc3339(),
             "updated_at": self.updated_at.to_rfc3339(),

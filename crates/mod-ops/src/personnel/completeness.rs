@@ -13,9 +13,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{Employee, err, format_month, internal, late_days, load_employees, parse_month};
-use crate::{auth::middleware::AuthUser, state::AppState};
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::personnel::{ArchivePeriod, archived_late};
+use gmed_server_core::{auth::middleware::AuthUser, state::AppState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellStatus {
@@ -99,7 +99,7 @@ async fn first_arrivals(
                     row.try_get("category").ok()?,
                     row.try_get("period_month").ok()?,
                 ),
-                crate::app_time::date_of(first_at),
+                gmed_doc_engine::app_time::date_of(first_at),
             ))
         })
         .collect())
@@ -136,7 +136,7 @@ pub(crate) async fn missing_for_month(
     let categories = expected_categories(state).await?;
     let arrivals = first_arrivals(state, month, month).await?;
     let late = late_days(state).await;
-    let today = crate::app_time::today();
+    let today = gmed_doc_engine::app_time::today();
     let mut missing = Vec::new();
     for employee in &employees {
         let employed = employed_in(employee, month);
@@ -158,7 +158,7 @@ pub(crate) fn previous_month(today: NaiveDate) -> NaiveDate {
 pub(crate) async fn missing_for_previous_month(
     state: &AppState,
 ) -> Result<MissingReport, sqlx::Error> {
-    let month = previous_month(crate::app_time::today());
+    let month = previous_month(gmed_doc_engine::app_time::today());
     Ok(MissingReport {
         month,
         missing: missing_for_month(state, month).await?,
@@ -179,7 +179,7 @@ pub(crate) async fn get_completeness(
     if let Err(response) = auth.require_capability(Capability::PersonnelView) {
         return response;
     }
-    let today = crate::app_time::today();
+    let today = gmed_doc_engine::app_time::today();
     let current = today.with_day(1).unwrap_or(today);
     let to = query.to.as_deref().and_then(parse_month).unwrap_or(current);
     let from = query
@@ -281,7 +281,7 @@ pub(crate) async fn send_monthly_reminder(state: &AppState) -> Result<u64, sqlx:
     .fetch_all(&state.db)
     .await?;
     for row in &rows {
-        crate::realtime::publish_notification_event(
+        gmed_server_core::realtime::publish_notification_event(
             state,
             row.get::<Uuid, _>("user_id"),
             "notification.created",

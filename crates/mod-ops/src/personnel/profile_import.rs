@@ -12,12 +12,9 @@ use uuid::Uuid;
 
 use super::documents::{Blob, TargetFields, accept_file, archive, resolve_target, sha256_hex};
 use super::{Employee, err, internal, load_employee};
-use crate::{
-    auth::middleware::AuthUser,
-    routes::documents::{read_document_storage_bytes, remove_document_blob, store_document_blob},
-    state::AppState,
-};
+use crate::blob_storage::{read_document_storage_bytes, remove_document_blob, store_document_blob};
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::{auth::middleware::AuthUser, state::AppState};
 
 pub(crate) fn suggested_category(kind: &str) -> &'static str {
     match kind {

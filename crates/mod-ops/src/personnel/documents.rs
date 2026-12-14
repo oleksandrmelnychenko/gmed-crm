@@ -18,18 +18,17 @@ use super::{
     internal, late_days, load_category, load_employee, parse_date, parse_month, record_event,
     record_event_logged,
 };
-use crate::{
-    auth::middleware::AuthUser,
+use crate::blob_storage::{
+    MAX_FILE_SIZE, read_document_storage_bytes, remove_document_blob, remove_document_blob_checked,
+    store_document_blob,
+};
+use gmed_doc_engine::{
     file_scan::{FileScanOutcome, scan_upload_bytes},
     file_sniff::validate_upload_magic_bytes,
-    routes::documents::{
-        MAX_FILE_SIZE, read_document_storage_bytes, remove_document_blob,
-        remove_document_blob_checked, store_document_blob,
-    },
-    state::AppState,
 };
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::personnel::{ArchivePeriod, archive_file_name, archived_late, extension_for_mime};
+use gmed_server_core::{auth::middleware::AuthUser, state::AppState};
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -51,7 +50,7 @@ impl Target {
                 month: month.month(),
             },
             (None, Some(date)) => ArchivePeriod::Date(date),
-            (None, None) => ArchivePeriod::Date(crate::app_time::today()),
+            (None, None) => ArchivePeriod::Date(gmed_doc_engine::app_time::today()),
         }
     }
 
@@ -168,7 +167,7 @@ pub(crate) async fn resolve_target(
             .ok_or_else(|| unprocessable("Enter the document date (YYYY-MM-DD)"))?;
         (None, Some(date))
     };
-    let horizon = crate::app_time::today() + chrono::Duration::days(366);
+    let horizon = gmed_doc_engine::app_time::today() + chrono::Duration::days(366);
     if period_month
         .or(document_date)
         .is_some_and(|date| date > horizon)
@@ -477,7 +476,7 @@ fn row_archived_late(row: &PgRow, late_days: i64) -> bool {
     };
     archived_late(
         period,
-        crate::app_time::date_of(reference),
+        gmed_doc_engine::app_time::date_of(reference),
         u32::try_from(late_days).unwrap_or(0),
     )
 }
@@ -586,12 +585,18 @@ pub(crate) async fn accept_file(
     let mime_type = match validate_upload_magic_bytes(Some(file_name), Some(claimed_mime), data) {
         Ok(Some(value)) => value,
         Ok(None) => return Err(refused()),
-        Err(message) => return Err(crate::file_sniff::upload_refusal(message)),
+        Err(message) => return Err(gmed_doc_engine::file_sniff::upload_refusal(message)),
     };
     if extension_for_mime(&mime_type).is_none() {
         return Err(refused());
     }
-    match scan_upload_bytes(Some(file_name), data).await {
+    match scan_upload_bytes(
+        Some(file_name),
+        data,
+        gmed_server_core::config::is_production_env_from_process(),
+    )
+    .await
+    {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
             tracing::warn!(

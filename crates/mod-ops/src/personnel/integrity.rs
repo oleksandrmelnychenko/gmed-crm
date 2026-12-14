@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use super::documents::read_verified;
 use super::{err, internal, record_event_logged, tsa, tsa_url};
-use crate::{auth::middleware::AuthUser, state::AppState};
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::{auth::middleware::AuthUser, state::AppState};
 
 pub(crate) const GENESIS_HASH: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
@@ -374,7 +374,7 @@ async fn report_failures(
     match rows {
         Ok(rows) => {
             for row in rows {
-                crate::realtime::publish_notification_event(
+                gmed_server_core::realtime::publish_notification_event(
                     state,
                     row.get::<Uuid, _>("user_id"),
                     "notification.created",
@@ -586,7 +586,7 @@ pub(crate) async fn anchor_now(
     if let Err(response) = auth.require_capability(Capability::PersonnelManage) {
         return response;
     }
-    if let Err(error) = create_anchor(&state, crate::app_time::today()).await {
+    if let Err(error) = create_anchor(&state, gmed_doc_engine::app_time::today()).await {
         return internal(error, "create chain anchor");
     }
     if let Err(error) = stamp_pending(&state).await {
@@ -595,7 +595,7 @@ pub(crate) async fn anchor_now(
     match sqlx::query(sqlx::AssertSqlSafe(format!(
         "{ANCHOR_SELECT} WHERE anchor_date = $1"
     )))
-    .bind(crate::app_time::today())
+    .bind(gmed_doc_engine::app_time::today())
     .fetch_optional(&state.db)
     .await
     {
@@ -654,7 +654,7 @@ pub fn spawn_scheduler(state: AppState) {
 }
 
 async fn run_scheduled(state: &AppState) {
-    match create_anchor(state, crate::app_time::today()).await {
+    match create_anchor(state, gmed_doc_engine::app_time::today()).await {
         Ok(Some(id)) => tracing::info!(anchor_id = %id, "personnel archive anchored"),
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, "personnel anchor"),

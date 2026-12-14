@@ -15,12 +15,9 @@ use super::documents::{
     resolve_target, sha256_hex,
 };
 use super::{err, internal, load_employee, record_event};
-use crate::{
-    auth::middleware::AuthUser,
-    routes::documents::{remove_document_blob, store_document_blob},
-    state::AppState,
-};
+use crate::blob_storage::{remove_document_blob, store_document_blob};
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::{auth::middleware::AuthUser, state::AppState};
 
 fn may_submit(auth: &AuthUser) -> bool {
     auth.can_any(&[Capability::PersonnelUpload, Capability::DocumentsIntake])
@@ -127,7 +124,7 @@ async fn notify_ceos_of_intake(state: &AppState) {
     match rows {
         Ok(rows) => {
             for row in rows {
-                crate::realtime::publish_notification_event(
+                gmed_server_core::realtime::publish_notification_event(
                     state,
                     row.get::<Uuid, _>("user_id"),
                     "notification.created",
