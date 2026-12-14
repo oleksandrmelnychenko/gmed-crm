@@ -57,7 +57,7 @@ import {
   portalPaymentMethodLabel,
   type MollieReturnBanner,
 } from "./model/portal-invoices-model";
-import { PortalStatCard as StatCard } from "./ui/portal-page-layout";
+import { PortalSummary } from "./ui/portal-page-layout";
 import { PortalInvoiceAccountStatementSection } from "./ui/sections/portal-invoice-account-statement";
 import { PortalInvoiceListSection } from "./ui/sections/portal-invoice-list-section";
 
@@ -556,24 +556,20 @@ export function PatientInvoicesPage() {
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
 
-      <section className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
-        <StatCard label={copy.visibleInvoices} value={String(invoices.length)} />
-        <StatCard
-          className="order-first col-span-2 md:order-none md:col-span-1"
-          label={copy.outstandingBalance}
-          value={
-            hiddenAmountCount > 0 ? copy.partlyHidden : <span className="money">{totalBalance}</span>
-          }
-          description={hiddenAmountCount > 0 ? undefined : outstandingCreditNote}
-        />
-        <StatCard
-          label={copy.missingPaymentProof}
-          value={String(proofPendingCount)}
-          description={
-            overdueCount > 0 ? formatPortalCountLabel(copy.overdueCount, overdueCount) : undefined
-          }
-        />
-      </section>
+      <PortalSummary items={[
+        {
+          label: copy.outstandingBalance,
+          value: hiddenAmountCount > 0 ? copy.partlyHidden : <span className="money">{totalBalance}</span>,
+          note: hiddenAmountCount > 0 ? undefined : outstandingCreditNote,
+          visible: true,
+        },
+        {
+          label: copy.missingPaymentProof,
+          value: proofPendingCount,
+          note: overdueCount > 0 ? formatPortalCountLabel(copy.overdueCount, overdueCount) : undefined,
+          visible: true,
+        },
+      ]} />
 
       {accountStatement ? (
         <PortalInvoiceAccountStatementSection

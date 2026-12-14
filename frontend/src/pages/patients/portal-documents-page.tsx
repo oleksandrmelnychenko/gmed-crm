@@ -443,6 +443,18 @@ export function PatientDocumentsPage({ initialWorkspace }: PatientDocumentsPageP
     dispatchDocumentsState({ busyId: null });
   }
 
+  // One upload button, in the head of the first card of the page.
+  const requiredShown = Boolean(documentAlerts && documentAlerts.configured_rule_count > 0);
+  const uploadAction = (
+    <Button
+      className="h-auto min-h-11 whitespace-normal rounded-lg text-center text-xs sm:h-8 sm:min-h-0 sm:whitespace-nowrap pointer-coarse:min-h-11"
+      onClick={() => dispatchDocumentsState({ uploadOpen: true })}
+    >
+      <Upload className="size-4 shrink-0" />
+      {t.portal_documents_upload_documents}
+    </Button>
+  );
+
   if (loading) {
     return (
       <div className="min-h-[320px]">
@@ -454,17 +466,6 @@ export function PatientDocumentsPage({ initialWorkspace }: PatientDocumentsPageP
   return (
     <TabShell className="mt-0 w-full min-h-0 min-w-0 max-w-none space-y-3">
       <PageHeader
-        pageAction={
-          <Button
-            className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11"
-            onClick={() =>
-              dispatchDocumentsState({ uploadOpen: true, uploadInitialKind: "general", notice: "" })
-            }
-          >
-            <Upload className="size-4 shrink-0" />
-            {t.portal_documents_upload_documents}
-          </Button>
-        }
         title={<SectionHeading icon={Files}>{t.portal_documents_my_documents}</SectionHeading>}
         actions={
           <>
@@ -512,6 +513,7 @@ export function PatientDocumentsPage({ initialWorkspace }: PatientDocumentsPageP
           t={t}
           l={l}
           onStartIdentityUpload={startIdentityUpload}
+          uploadAction={uploadAction}
         />
       ) : null}
 
@@ -534,6 +536,7 @@ export function PatientDocumentsPage({ initialWorkspace }: PatientDocumentsPageP
             busyId={busyId}
             portalLang={portalLang}
             t={t}
+            uploadAction={requiredShown ? undefined : uploadAction}
             onOpenPreview={(item, fromTranslation) =>
               void openPreview({ kind: "released", item, fromTranslation })
             }

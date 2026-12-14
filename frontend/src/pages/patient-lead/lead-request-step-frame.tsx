@@ -59,7 +59,7 @@ export type StepProps = {
   nav: StepNav;
 };
 
-export const GRID = "grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3";
+export const GRID = "grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid";
 export const EMPTY_EXTRA_MISSING: readonly { label: string; field: string | null }[] = [];
 
 export function usePartStates() {
@@ -168,7 +168,7 @@ export function StepFrame({
           data-testid="lead-request-step-invalid"
         >
           <p className="font-medium">{text.stepInvalidTitle}</p>
-          <ul className="mt-1.5 list-outside list-disc space-y-1 pl-5 text-sm leading-5 sm:mt-1 sm:space-y-0.5 sm:text-[13px]">
+          <ul className="mt-1.5 space-y-1 text-sm leading-5 sm:mt-1 sm:space-y-0.5 sm:text-[13px]">
             {invalid.map(({ label, element }) => (
               <li key={label} className="break-words">
                 <button

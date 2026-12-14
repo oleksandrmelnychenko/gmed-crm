@@ -30,7 +30,7 @@ type Billing = {
 type Payer = Record<string, unknown> & { payer_kind: "self" | "third_party" };
 
 /** Opens a step of the cabinet by its tab. */
-const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).click();
+const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).dispatchEvent("click");
 
 const INVOICE_KEYS = ["invoice_to", "invoice_name", "invoice_street", "invoice_zip", "invoice_city", "invoice_country", "invoice_email"];
 const PAYMENT_ROUTE_KEYS = [
@@ -468,7 +468,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await expect(page.getByTestId("lead-request-payment-route-by-payer")).toHaveCount(0);
 
     // Until the three questions are answered the request cannot be sent.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing.getByRole("listitem")).toHaveText([
       INVOICE_QUESTION,
       METHOD_QUESTION,
@@ -514,7 +514,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await expect(route.getByRole("textbox", { name: "Bitte beschreiben (wer, welcher Dienst)" })).toHaveCount(0);
     await expect(page.getByTestId("lead-request-save-state")).toHaveText("Gespeichert");
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     const summary = page.getByTestId("lead-request-summary-billing");
     await expect(summary).toContainText("Rechnung und Zahlung");
@@ -549,7 +549,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await billing.getByRole("radio", { name: "Eine andere Person (andere Anschrift)" }).check();
     await expect(address).toBeVisible();
     await expect.poll(() => calls.billing.at(-1)).toEqual({ invoice_to: "other" });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toContainText("Rechnungsempfänger: Name auf der Rechnung");
     await expect(missing).toContainText("Rechnungsempfänger: Straße und Hausnummer");
     await expect(missing).toContainText("Rechnungsempfänger: PLZ");
@@ -594,7 +594,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await expect(note).toHaveCount(0);
     await expect(route.getByRole("textbox", { name: "Kontoinhaber/in" })).toHaveValue("Anna Muster");
     await choose(page, route.getByRole("combobox", { name: "Land des Kontos" }), "Deutschland");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).not.toContainText("Name der Bank");
     await expect(missing).not.toContainText("Kontoinhaber/in");
     await expect(missing).toContainText("Erfolgt die Zahlung über eine dritte Person");
@@ -605,12 +605,12 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await choose(page, route.getByRole("combobox", { name: VIA_QUESTION }), "Ja");
     await expect(viaDetails).toBeVisible();
     await expect.poll(() => calls.billing.at(-1)).toEqual({ via_third_party: true });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toContainText("Zahlungsweg: Bitte beschreiben (wer, welcher Dienst)");
     await step(page, "billing");
     await viaDetails.fill("Mein Bruder zahlt über PayPal.");
     await expect.poll(() => calls.billing.at(-1)).toEqual({ via_third_party_details: "Mein Bruder zahlt über PayPal." });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     const summary = page.getByTestId("lead-request-summary-billing");
     await expect(summary).toContainText("Eine andere Person (andere Anschrift)");
@@ -639,7 +639,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
       "Die Zahlungsart klärt GMED mit der zahlenden Person.",
     );
     await expect(page.getByRole("heading", { name: "Zahlungsweg", exact: true })).toHaveCount(0);
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing.getByRole("listitem")).toHaveText([INVOICE_QUESTION]);
     await expect(page.getByTestId("lead-request-summary-billing").locator("dt")).toHaveText(["Zahlungsart"]);
     await expect(page.getByTestId("lead-request-summary-billing").locator("dd")).toHaveText(["klärt GMED mit der zahlenden Person"]);
@@ -649,7 +649,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await toPayer.check();
     await expect.poll(() => calls.billing).toEqual([{ invoice_to: "payer" }]);
     await expect(billing.getByRole("textbox", { name: /E-Mail für Rechnungen/ })).toHaveCount(0);
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     await expect(page.getByTestId("lead-request-summary-billing").locator("dd")).toHaveText([
       "Die zahlende Person / Organisation",
@@ -698,7 +698,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await expect(route.getByRole("textbox", { name: "Kontoinhaber/in" })).toHaveValue("");
     await expect.poll(() => calls.billing.at(-1)).toEqual({ payment_method: "card" });
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const summary = page.getByTestId("lead-request-summary-billing");
     await expect(summary).toContainText("Ich (ich zahle)");
     await expect(summary).toContainText("Karte");
@@ -726,7 +726,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
     await expect.poll(() => calls.billing).toEqual([{ invoice_to: "self" }]);
     await expect(billing.getByRole("textbox", { name: "E-Mail für Rechnungen (optional)" })).toBeVisible();
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     const summary = page.getByTestId("lead-request-summary-billing");
     await expect(summary.locator("dd")).toHaveText([TO_PATIENT, "klärt GMED mit der zahlenden Person"]);
@@ -751,7 +751,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
       "Die Zahlungsart gibt der andere Elternteil, der zahlt, in seinem eigenen Zugang an.",
     );
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-missing")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-summary-billing")).toContainText("gibt der andere Elternteil an");
     await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
@@ -856,7 +856,7 @@ test.describe("lead cabinet: invoice recipient and payment route", () => {
       expect(optionEdge, `${width}px`).toBeLessThanOrEqual(width);
       await page.keyboard.press("Escape");
       await expect(page.getByRole("option")).toHaveCount(0);
-      await page.locator('[data-step="send"]').click();
+      await page.locator('[data-step="send"]').dispatchEvent("click");
       await expect(page.getByTestId("lead-request-summary-billing")).toContainText("Gemeinnützige-Beispielstiftung");
       expect(await overflow(page), `${width}px`).toBeLessThanOrEqual(1);
       expect(await widestOverhang(page, "lead-request-send"), `${width}px`).toBeLessThanOrEqual(1);

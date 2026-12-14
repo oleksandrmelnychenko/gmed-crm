@@ -138,7 +138,7 @@ function PersonCoreFields({
             text={text}
             error={errorFor("first_name")}
             required
-            className={withIdentification ? "sm:col-start-1 lg:col-start-auto" : undefined}
+            className={withIdentification ? "sm:col-start-1" : undefined}
           >
             <Input
               {...nameFieldProps("first_name")}

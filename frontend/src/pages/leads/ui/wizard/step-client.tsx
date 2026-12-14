@@ -466,7 +466,7 @@ export function StepClient({
               className="wizard-notice mb-2 flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-5 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
             >
               <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 basis-48">
                 <span className="font-medium">{tx("Шаг не завершён. ", "Schritt noch offen. ")}</span>
                 {masterOpenIssues.map((issue) => issue.message).join(" · ")}
               </span>

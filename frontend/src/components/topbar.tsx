@@ -557,11 +557,11 @@ export function Topbar() {
               aria-label={leadShell?.toggleSidebar ?? portalShellCopy.toggleSidebar}
               aria-expanded={compactViewport ? !navCollapsed : undefined}
               data-testid="portal-menu-button"
-              className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:size-8 lg:min-w-0 lg:justify-center lg:border-transparent lg:px-0 lg:text-muted-foreground pointer-coarse:h-11 pointer-coarse:min-w-11"
+              className="flex size-11 items-center justify-center rounded-lg text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:size-8 lg:min-w-0 lg:justify-center lg:border-transparent lg:px-0 lg:text-muted-foreground pointer-coarse:h-11 pointer-coarse:min-w-11"
             >
               <Menu aria-hidden="true" className="size-[18px] lg:hidden" />
               <PanelLeft aria-hidden="true" className="hidden size-[17px] lg:block" />
-              <span className="lg:sr-only">{leadShell?.menu ?? portalShellCopy.menu}</span>
+              <span className="sr-only">{leadShell?.menu ?? portalShellCopy.menu}</span>
             </button>
           ) : (
             <TopbarIconButton
@@ -769,7 +769,7 @@ export function Topbar() {
                     data-testid={`portal-lang-${code}`}
                     onClick={() => selectPatientPortalLang(code)}
                     className={cn(
-                      "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7 sm:min-h-0 sm:px-2 pointer-coarse:min-h-10",
+                      "inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7 sm:min-h-0 sm:px-2",
                       active
                         ? "bg-card text-foreground shadow-xs ring-1 ring-border/70"
                         : "text-muted-foreground hover:text-foreground",

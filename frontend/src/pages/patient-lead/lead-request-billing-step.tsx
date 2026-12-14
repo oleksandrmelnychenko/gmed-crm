@@ -44,7 +44,7 @@ const InsuranceSection = memo(function InsuranceSection({
   });
   return (
     <Section icon={ShieldPlus} title={childSectionTitle(text, "insurance", request.minor)}>
-      <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-request-insurance">
+      <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 cabinet-form-grid" data-testid="lead-request-insurance">
         <LabeledField
           id="lead-request-has_insurance"
           label={hasInsuranceLabel(text, request)}

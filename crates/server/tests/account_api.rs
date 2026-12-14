@@ -500,6 +500,14 @@ async fn portal_themes_follow_the_cabinet_without_changing_personal_preferences(
     .execute(&pool)
     .await
     .unwrap();
+    // All three cabinets start on GMED Light; an own guardian default tells the two settings apart.
+    sqlx::query(
+        r#"UPDATE system_settings SET value = '{"selectedId":"gmed-green","themes":[]}'
+           WHERE key = 'guardian_portal_default_theme'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         json_request(&app, "GET", default_path, Some(&guardian), None).await,
         (
@@ -516,7 +524,7 @@ async fn portal_themes_follow_the_cabinet_without_changing_personal_preferences(
         json_request(&app, "GET", default_path, Some(&guardian), None)
             .await
             .1,
-        json!({"selectedId":"gmed-graphite","themes":[]})
+        json!({"selectedId":"gmed-light","themes":[]})
     );
     let patient_id: Uuid = sqlx::query_scalar(
         "INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)

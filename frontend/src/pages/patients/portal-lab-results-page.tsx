@@ -8,7 +8,7 @@ import {
   LineChart as LineChartIcon,
   RefreshCw,
   Search,
-  TestTubes,
+  Droplet,
   X,
 } from "lucide-react";
 
@@ -26,11 +26,14 @@ import {
   analyteSeriesKey,
   buildLabAnalyteSeries,
   buildLabCategoryGroups,
+  buildLabMatrix,
   formatLabDate,
   isAbnormalLabFlag,
   sortLabResultsFlat,
   type LabSortMode,
   type PortalLabAnalyteSeries,
+  type PortalLabMatrix,
+  type PortalLabMatrixRow,
   type PortalLabResult,
 } from "./model/portal-lab-results-model";
 import { PortalLabChart } from "./ui/portal-lab-chart";
@@ -528,9 +531,13 @@ export function PatientLabResultsPage() {
       const key = analyteSeriesKey(row.analyte_name, row.unit);
       if (!allSeriesByKey.has(key)) return;
       setSelectedSeriesKey(key);
-      setInlineChartRowId((current) => (current === row.id ? null : row.id));
+      setInlineChartRowId((current) => (current === row.id && !chartsVisible ? null : row.id));
+      // With the chart card open the row only picks what it shows; the chart under the row is for the collapsed card.
+      if (chartsVisible) {
+        document.querySelector("[data-testid=\"portal-lab-charts-section\"]")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     },
-    [allSeriesByKey],
+    [allSeriesByKey, chartsVisible],
   );
 
   if (labs === null && !error) {
@@ -553,7 +560,7 @@ export function PatientLabResultsPage() {
               key={item.id}
               item={item}
               series={series}
-              chartOpen={inlineChartRowId === item.id && series !== null}
+              chartOpen={inlineChartRowId === item.id && series !== null && !chartsVisible}
               showCategoryTag={showCategoryTag}
               portalLang={portalLang}
               analyteLabel={tr(item.analyte_name)}
@@ -597,7 +604,7 @@ export function PatientLabResultsPage() {
                   key={item.id}
                   item={item}
                   series={series}
-                  chartOpen={inlineChartRowId === item.id && series !== null}
+                  chartOpen={inlineChartRowId === item.id && series !== null && !chartsVisible}
                   showCategoryTag={showCategoryTag}
                   portalLang={portalLang}
                   analyteLabel={tr(item.analyte_name)}
@@ -607,6 +614,126 @@ export function PatientLabResultsPage() {
                   closeChartLabel={copy.closeChart}
                   onToggleRowChart={handleToggleRowChart}
                 />
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const chartButton = (row: PortalLabMatrixRow, large: boolean) => {
+    const series = allSeriesByKey.get(row.key) ?? null;
+    if (!series) return null;
+    const chartOpen = inlineChartRowId === row.latest.id;
+    return (
+      <button
+        type="button"
+        onClick={() => handleToggleRowChart(row.latest)}
+        title={chartOpen ? copy.closeChart : copy.openChart}
+        aria-label={`${chartOpen ? copy.closeChart : copy.openChart}: ${row.analyteName}`}
+        aria-expanded={chartOpen}
+        className={cn(
+          "inline-flex items-center justify-center rounded-md transition-colors",
+          large ? "size-8 border pointer-coarse:size-10" : "size-6",
+          chartOpen
+            ? "border-primary/40 bg-primary/15 text-primary"
+            : "border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <LineChartIcon aria-hidden="true" className="size-3.5" />
+      </button>
+    );
+  };
+
+  const matrixValue = (item: PortalLabResult | undefined) => item ? (
+    <span
+      title={item.laboratory_name?.trim() || undefined}
+      className={cn("font-mono font-semibold tabular-nums", labFlagClass(item.abnormal_flag))}
+    >
+      {item.result_text}
+      {labFlagArrow(item.abnormal_flag)}
+    </span>
+  ) : <span className="text-muted-foreground">—</span>;
+
+  // One row per analyte, one column per day (newest first): a value reads against its earlier ones.
+  const renderMatrix = (matrix: PortalLabMatrix, rowsToShow: PortalLabMatrixRow[]) => (
+    <div className="@container min-w-0">
+      <div className="divide-y divide-border/40 @2xl:hidden" data-testid="portal-lab-results-mobile">
+        {rowsToShow.map((row) => {
+          const series = allSeriesByKey.get(row.key) ?? null;
+          const chartOpen = inlineChartRowId === row.latest.id && series !== null;
+          return (
+            <div key={row.key} className="px-3 py-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
+                    {tr(row.analyteName)}
+                    {row.unit ? <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{row.unit}</span> : null}
+                  </p>
+                  {row.referenceText ? (
+                    <p className="mt-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {copy.colReference}: {row.referenceText}
+                    </p>
+                  ) : null}
+                </div>
+                {chartButton(row, true)}
+              </div>
+              <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[13px]">
+                {matrix.dates.filter((date) => row.cells.has(date)).map((date) => (
+                  <Fragment key={date}>
+                    <dt className="tabular-nums text-muted-foreground">{date}</dt>
+                    <dd>{matrixValue(row.cells.get(date))}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+              {chartOpen && series && !chartsVisible ? (
+                <div className="mt-2">
+                  <PortalLabChart series={series} lang={portalLang} compact />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="hidden overflow-x-auto @2xl:block">
+        <table className="w-full border-collapse text-left text-xs" data-testid="portal-lab-matrix">
+          <thead className="border-b border-border/50 bg-muted/25">
+            <tr>
+              <th scope="col" className={cn(LAB_HEAD_CELL_CLASS, "sticky left-0 z-[1] min-w-56 bg-muted")}>{copy.colParameter}</th>
+              <th scope="col" className={cn(LAB_HEAD_CELL_CLASS, "min-w-28")}>{copy.colReference}</th>
+              {matrix.dates.map((date) => (
+                <th key={date} scope="col" className={cn(LAB_HEAD_CELL_CLASS, "min-w-24 whitespace-nowrap text-right tabular-nums")}>{date}</th>
+              ))}
+              <th scope="col" className={cn(LAB_HEAD_CELL_CLASS, "w-10 text-right")} aria-label={copy.openChart} />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/30">
+            {rowsToShow.map((row) => {
+              const series = allSeriesByKey.get(row.key) ?? null;
+              const chartOpen = inlineChartRowId === row.latest.id && series !== null;
+              return (
+                <Fragment key={row.key}>
+                  <tr className="group transition-colors hover:bg-muted/35">
+                    <th scope="row" className={cn(LAB_BODY_CELL_CLASS, "sticky left-0 z-[1] bg-card text-left font-medium [overflow-wrap:anywhere] group-hover:bg-muted")}>
+                      {tr(row.analyteName)}
+                      {row.unit ? <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{row.unit}</span> : null}
+                    </th>
+                    <td className={cn(LAB_BODY_CELL_CLASS, "font-mono tabular-nums text-muted-foreground")}>{row.referenceText ?? "—"}</td>
+                    {matrix.dates.map((date) => (
+                      <td key={date} className={cn(LAB_BODY_CELL_CLASS, "whitespace-nowrap text-right")}>{matrixValue(row.cells.get(date))}</td>
+                    ))}
+                    <td className="px-1.5 py-1 text-right align-middle">{chartButton(row, false)}</td>
+                  </tr>
+                  {chartOpen && series && !chartsVisible ? (
+                    <tr className="bg-muted/15">
+                      <td colSpan={matrix.dates.length + 3} className="p-2.5">
+                        <PortalLabChart series={series} lang={portalLang} compact />
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
               );
             })}
           </tbody>
@@ -645,7 +772,7 @@ export function PatientLabResultsPage() {
       {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
 
       {allLabs.length === 0 ? (
-        <EmptyCell>{copy.empty}</EmptyCell>
+        <div className="rounded-xl border border-border/70 bg-card p-3"><EmptyCell>{copy.empty}</EmptyCell></div>
       ) : (
         <>
           {/* Interactive X/Y Trend Chart Card (Y = level + green reference band, X = time) */}
@@ -678,48 +805,6 @@ export function PatientLabResultsPage() {
 
               {chartsVisible && activeSeries ? (
                 <div className="space-y-2.5 p-3 sm:p-3.5">
-                  <div
-                    role="tablist"
-                    aria-label={copy.chartHeading}
-                    className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]"
-                  >
-                    {visibleSeries.slice(0, 36).map((item) => {
-                      const active = item.key === activeSeries.key;
-                      const abnormal = isAbnormalLabFlag(item.latestPoint.abnormalFlag);
-                      const normal = item.latestPoint.abnormalFlag === "normal";
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setSelectedSeriesKey(item.key)}
-                          className={cn(
-                            "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors pointer-coarse:min-h-10",
-                            active
-                              ? "border-primary bg-primary/10 font-semibold text-foreground"
-                              : "border-border/60 bg-background text-muted-foreground hover:border-border hover:text-foreground",
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              normal
-                                ? "bg-emerald-500"
-                                : abnormal
-                                  ? "bg-rose-500"
-                                  : "bg-muted-foreground/50",
-                            )}
-                          />
-                          <span className="max-w-[14rem] truncate">{tr(item.analyteName)}</span>
-                          <span className="font-mono text-[11px] tabular-nums opacity-80">
-                            {item.latestPoint.displayValue}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
                   <PortalLabChart series={activeSeries} lang={portalLang} />
                 </div>
               ) : null}
@@ -821,7 +906,7 @@ export function PatientLabResultsPage() {
               <div
                 role="tablist"
                 aria-label={copy.allCategories}
-                className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:thin]"
+                className="flex flex-wrap gap-1.5"
               >
                 <button
                   type="button"
@@ -888,8 +973,9 @@ export function PatientLabResultsPage() {
               {filteredGroups.map((group, groupIndex) => {
                 const open = isGroupExpanded(group.key, groupIndex);
                 const limit = categoryVisibleLimits[group.key] ?? CATEGORY_BATCH_SIZE;
-                const visibleRows = group.rows.slice(0, limit);
-                const remaining = group.rows.length - visibleRows.length;
+                const matrix = buildLabMatrix(group.rows);
+                const visibleRows = matrix.rows.slice(0, limit);
+                const remaining = matrix.rows.length - visibleRows.length;
 
                 return (
                   <section
@@ -932,7 +1018,7 @@ export function PatientLabResultsPage() {
 
                     {open ? (
                       <>
-                        {renderCompactTable(visibleRows, false)}
+                        {renderMatrix(matrix, visibleRows)}
                         {remaining > 0 ? (
                           <div className="flex flex-wrap items-center justify-center gap-2 border-t border-border/40 bg-muted/15 px-3 py-2">
                             <Button
@@ -958,11 +1044,11 @@ export function PatientLabResultsPage() {
                                 onClick={() =>
                                   setCategoryVisibleLimits((prev) => ({
                                     ...prev,
-                                    [group.key]: group.rows.length,
+                                    [group.key]: matrix.rows.length,
                                   }))
                                 }
                               >
-                                {copy.showAll(group.rows.length)}
+                                {copy.showAll(matrix.rows.length)}
                               </Button>
                             ) : null}
                           </div>
@@ -980,7 +1066,7 @@ export function PatientLabResultsPage() {
             >
               <header className="flex items-center gap-2 border-b border-border/60 px-3 py-2.5 sm:px-4">
                 <h2 className="text-sm font-semibold text-foreground">
-                  <SectionHeading icon={TestTubes}>{copy.title}</SectionHeading>
+                  <SectionHeading icon={Droplet}>{copy.title}</SectionHeading>
                 </h2>
                 <Badge variant="outline" className="rounded-full font-mono text-[11px] tabular-nums">
                   {flatRows.length}

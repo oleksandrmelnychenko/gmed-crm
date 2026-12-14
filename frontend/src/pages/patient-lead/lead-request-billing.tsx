@@ -384,10 +384,10 @@ export const BillingSections = memo(function BillingSections({
             ) : null}
           </div>
           {draft.invoice_to === "other" ? (
-            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-request-invoice-address">
-              <LabeledField {...labeled("invoice_name", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_name", 200)}</LabeledField>
-              <LabeledField {...labeled("invoice_address_supplement", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_address_supplement", 200)}</LabeledField>
-              <LabeledField {...labeled("invoice_street", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_street", 200)}</LabeledField>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid" data-testid="lead-request-invoice-address">
+              <LabeledField {...labeled("invoice_name", "sm:col-span-2")}>{textInput("invoice_name", 200)}</LabeledField>
+              <LabeledField {...labeled("invoice_address_supplement", "sm:col-span-2")}>{textInput("invoice_address_supplement", 200)}</LabeledField>
+              <LabeledField {...labeled("invoice_street", "sm:col-span-2")}>{textInput("invoice_street", 200)}</LabeledField>
               <LabeledField {...labeled("invoice_zip")}>{textInput("invoice_zip", 20)}</LabeledField>
               <LabeledField {...labeled("invoice_city")}>{textInput("invoice_city", 200)}</LabeledField>
               <LabeledField {...labeled("invoice_country")}>{countrySelect("invoice_country")}</LabeledField>
@@ -424,7 +424,7 @@ export const BillingSections = memo(function BillingSections({
       <RouteFrame bare={bare || !asksPaymentRoute(context.routeBy)} title={text.sectionPaymentRoute}>
         {asksPaymentRoute(context.routeBy) ? (
           <div className="space-y-3" data-testid="lead-request-payment-route">
-            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
               {paymentMethodField}
               {asks("payment_method_details") ? (
                 <LabeledField {...labeled("payment_method_details")}>{textInput("payment_method_details", 200)}</LabeledField>
@@ -572,7 +572,7 @@ function BillingExtras({
   });
 
   return (
-    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-request-payment-route-extras">
+    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid" data-testid="lead-request-payment-route-extras">
       {viaThirdParty ? (
         <LabeledField
           id="lead-request-via_third_party_kind"

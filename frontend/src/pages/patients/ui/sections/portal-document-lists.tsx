@@ -10,6 +10,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
+import type { ReactNode } from "react";
+
 import { autoTranslationLegalCopy } from "@/components/screen-translation";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -34,6 +36,10 @@ import {
 } from "../../model/portal-documents-model";
 import { PortalDateChip, PortalSection as Section } from "../portal-page-layout";
 
+// Every row action has one size; from a wide card on they stand in one line beside the text.
+const ACTIONS = "grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5 @3xl:flex-nowrap @3xl:justify-end";
+const ACTION = "h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:h-8 sm:min-h-0 sm:w-auto sm:whitespace-nowrap sm:px-2.5 sm:py-0 pointer-coarse:min-h-11";
+
 const EMPTY_TRANSLATION_REQUESTS: PortalTranslationRequestItem[] = [];
 
 type PortalReleasedDocumentRowProps = {
@@ -43,10 +49,7 @@ type PortalReleasedDocumentRowProps = {
   linkedOriginal: PortalDocumentItem | null;
   documentTranslationRequests: PortalTranslationRequestItem[];
   translationLegalCopy: ReturnType<typeof autoTranslationLegalCopy>;
-  formatPortalFileSize: (bytes: number | null | undefined) => string;
-  portalDocumentTypeLabels: (art: string, category?: string | null) => string[];
   portalStatusLabel: (status: string) => string;
-  portalDocumentSourceLabel: (ursprung: string | null | undefined, klinik: string | null | undefined) => string;
   t: Translations;
   onOpenPreview: (item: PortalDocumentItem, fromTranslation?: PortalDocumentItem | null) => void;
   onDownload: (item: PortalDocumentItem) => void;
@@ -61,10 +64,7 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
   linkedOriginal,
   documentTranslationRequests,
   translationLegalCopy,
-  formatPortalFileSize,
-  portalDocumentTypeLabels,
   portalStatusLabel,
-  portalDocumentSourceLabel,
   t,
   onOpenPreview,
   onDownload,
@@ -75,7 +75,7 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
     <ListItem
       className="min-w-0 space-y-2 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2 shadow-none last:border-b-0 [content-visibility:auto] [contain-intrinsic-size:auto_112px]"
     >
-      <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-start">
+      <div className="flex min-w-0 flex-col gap-2 @3xl:flex-row @3xl:items-start">
         <button
           type="button"
           data-testid="portal-document-preview-trigger"
@@ -111,7 +111,7 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
               ) : null}
               {item.outdated ? (
                 <StatusBadge tone="neutral">{t.portal_documents_outdated}</StatusBadge>
-              ) : item.status === "draft" ? null : (
+              ) : item.status === "draft" || item.status === "active" ? null : (
                 <StatusBadge status={item.status}>
                   {portalStatusLabel(item.status)}
                 </StatusBadge>
@@ -120,37 +120,15 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
                 title={t.portal_documents_released_at}
                 timestamp={item.shared_at}
               />
-              <span className="text-xs text-muted-foreground">
-                {formatPortalFileSize(item.file_size)}
-              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>{portalDocumentTypeLabels(item.art, item.category).join(" · ")}</span>
-              <span>
-                <span className="font-mono">{t.portal_documents_source}: </span>
-                {portalDocumentSourceLabel(item.ursprung, item.klinik)}
-              </span>
-            </div>
-            {item.original_filename && item.original_filename !== item.auto_name ? (
-              <StatusChip
-                title={t.portal_documents_filename}
-                tone="neutral"
-                className="max-w-full items-start"
-              >
-                <FileText aria-hidden="true" className="mt-0.5" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {item.original_filename}
-                </span>
-              </StatusChip>
-            ) : null}
           </div>
         </button>
-        <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5 lg:max-w-72 lg:justify-end">
+        <div className={ACTIONS}>
           <Button
             type="button"
             variant="outline"
             data-testid="portal-document-preview-button"
-            className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1 pointer-coarse:min-h-11"
+            className={ACTION}
             disabled={isBusy}
             onClick={() => onOpenPreview(item)}
           >
@@ -159,7 +137,7 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
           </Button>
           <Button
             variant="outline"
-            className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1 pointer-coarse:min-h-11"
+            className={ACTION}
             disabled={isBusy}
             onClick={() => onDownload(item)}
           >
@@ -172,7 +150,7 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
           </Button>
           <Button
             variant="outline"
-            className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1 pointer-coarse:min-h-11"
+            className={ACTION}
             disabled={isBusy}
             onClick={() => onRequestTranslation(item)}
           >
@@ -182,7 +160,7 @@ const PortalReleasedDocumentRow = memo(function PortalReleasedDocumentRow({
           {item.requires_confirmation && !item.confirmed ? (
             <Button
               variant="default"
-              className="col-span-2 h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:col-span-1 sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1 pointer-coarse:min-h-11"
+              className={cn(ACTION, "col-span-2 sm:col-span-1")}
               disabled={isBusy}
               onClick={() => onConfirm(item.id)}
             >
@@ -280,7 +258,7 @@ const PortalUploadedDocumentRow = memo(function PortalUploadedDocumentRow({
     <ListItem
       className="min-w-0 space-y-2 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2 shadow-none last:border-b-0 [content-visibility:auto] [contain-intrinsic-size:auto_96px]"
     >
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
+      <div className="flex min-w-0 flex-col gap-2 @3xl:flex-row @3xl:items-start">
         <button
           type="button"
           data-testid="portal-upload-preview-trigger"
@@ -304,35 +282,24 @@ const PortalUploadedDocumentRow = memo(function PortalUploadedDocumentRow({
                 title={t.portal_documents_uploaded}
                 timestamp={item.created_at}
               />
-              <span className="text-xs text-muted-foreground">
-                {formatPortalFileSize(item.file_size)}
-              </span>
             </div>
-            {uploadMeta ? (
-              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                {uploadMeta}
-              </p>
-            ) : null}
-            {item.original_filename && item.original_filename !== item.auto_name ? (
-              <StatusChip
-                title={t.portal_documents_filename}
-                tone="neutral"
-                className="max-w-full items-start"
-              >
-                <FileText aria-hidden="true" className="mt-0.5" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {uploadMeta ? <span className="[overflow-wrap:anywhere]">{uploadMeta}</span> : null}
+              {item.original_filename && item.original_filename !== item.auto_name ? (
+                <span title={t.portal_documents_filename} className="min-w-0 [overflow-wrap:anywhere]">
                   {item.original_filename}
                 </span>
-              </StatusChip>
-            ) : null}
+              ) : null}
+              <span>{formatPortalFileSize(item.file_size)}</span>
+            </div>
           </div>
         </button>
-        <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5">
+        <div className={ACTIONS}>
           <Button
             type="button"
             variant="outline"
             data-testid="portal-upload-preview-button"
-            className="min-h-11 w-full shrink-0 rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-fit pointer-coarse:h-auto pointer-coarse:min-h-11"
+            className={ACTION}
             disabled={isBusy}
             onClick={() => onOpenPreview(item)}
           >
@@ -341,7 +308,7 @@ const PortalUploadedDocumentRow = memo(function PortalUploadedDocumentRow({
           </Button>
           <Button
             variant="outline"
-            className="min-h-11 w-full shrink-0 rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-fit pointer-coarse:h-auto pointer-coarse:min-h-11"
+            className={ACTION}
             disabled={isBusy}
             onClick={() => onDownload(item)}
           >
@@ -369,7 +336,9 @@ export function PortalReleasedDocumentsSection({
   onDownload,
   onRequestTranslation,
   onConfirm,
+  uploadAction,
 }: {
+  uploadAction?: ReactNode;
   documents: PortalDocumentItem[];
   visibleDocuments: PortalDocumentItem[];
   translationRequests: PortalTranslationRequestItem[];
@@ -381,8 +350,7 @@ export function PortalReleasedDocumentsSection({
   onRequestTranslation: (item: PortalDocumentItem) => void;
   onConfirm: (documentId: string) => void;
 }) {
-  const { formatPortalFileSize, portalDocumentTypeLabels, portalStatusLabel } = usePortalLabels();
-  const { portalDocumentSourceLabel } = usePortalDocumentLanguageHelpers();
+  const { portalStatusLabel } = usePortalLabels();
   const translationLegalCopy = autoTranslationLegalCopy(portalLang);
   const translationRequestsByDocId = useMemo(() => {
     const map = new Map<string, PortalTranslationRequestItem[]>();
@@ -412,9 +380,10 @@ export function PortalReleasedDocumentsSection({
       title={t.portal_documents_released_to_me}
       className="p-3 sm:p-3"
       accessory={
-        visibleDocuments.length > 0 ? (
-          <CountBadge>{visibleDocuments.length}</CountBadge>
-        ) : undefined
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {visibleDocuments.length > 0 ? <CountBadge>{visibleDocuments.length}</CountBadge> : null}
+          {uploadAction}
+        </div>
       }
     >
       {visibleDocuments.length === 0 ? (
@@ -427,7 +396,7 @@ export function PortalReleasedDocumentsSection({
           </p>
         </EmptyCell>
       ) : (
-        <div className="space-y-2">
+        <div className="@container space-y-2">
           {visibleDocuments.map((item) => {
             const isTranslated = isPortalTranslatedDocument(item);
             return (
@@ -441,10 +410,7 @@ export function PortalReleasedDocumentsSection({
                   translationRequestsByDocId.get(item.id) ?? EMPTY_TRANSLATION_REQUESTS
                 }
                 translationLegalCopy={translationLegalCopy}
-                formatPortalFileSize={formatPortalFileSize}
-                portalDocumentTypeLabels={portalDocumentTypeLabels}
                 portalStatusLabel={portalStatusLabel}
-                portalDocumentSourceLabel={portalDocumentSourceLabel}
                 t={t}
                 onOpenPreview={onOpenPreview}
                 onDownload={onDownload}
@@ -485,7 +451,7 @@ export function PortalUploadedDocumentsSection({
       {uploads.length === 0 ? (
         <EmptyCell>{t.portal_documents_no_portal_uploads_yet}</EmptyCell>
       ) : (
-        <div className="space-y-2">
+        <div className="@container space-y-2">
           {uploads.map((item) => {
             const uploadMeta = [
               portalDocumentTypeLabels(item.art, item.category)[1] ?? null,

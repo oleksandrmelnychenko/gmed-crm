@@ -11,7 +11,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { Building2, ConciergeBell, LoaderCircle, LockKeyhole, Plus, RefreshCw } from "lucide-react";
+import { ConciergeBell, LoaderCircle, LockKeyhole, Plus, RefreshCw } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
@@ -177,6 +177,8 @@ function CancelServiceButton({
   );
 }
 
+const REQUEST_BUTTON = "h-auto min-h-11 whitespace-normal rounded-lg text-center text-xs sm:h-8 sm:min-h-0 sm:whitespace-nowrap pointer-coarse:min-h-11";
+
 export function PatientServicesPage() {
   const [requestOpen, setRequestOpen] = useState(false);
   const {
@@ -312,11 +314,6 @@ export function PatientServicesPage() {
   return (
     <div className="w-full min-w-0 max-w-none space-y-3">
       <PageHeader
-        pageAction={subscriptionPaused ? undefined : tariffMissing ? (
-          <Button variant="outline" className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" data-testid="portal-services-request-locked" onClick={() => setTariffLockOpen(true)}>
-            <LockKeyhole className="size-4 shrink-0" aria-hidden="true" />{t.services_request_title}
-          </Button>
-        ) : <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => setRequestOpen(true)}><Plus className="size-4 shrink-0" />{t.services_request_title}</Button>}
         title={t.services_title}
         actions={<>
           <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted sm:h-9 sm:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11">
@@ -363,13 +360,23 @@ export function PatientServicesPage() {
         <section className="space-y-3">
           <Section
             icon={ConciergeBell} title={t.services_history_title}
-            accessory={services.length > 0 ? <CountBadge>{services.length}</CountBadge> : undefined}
+            accessory={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {services.length > 0 ? <CountBadge>{services.length}</CountBadge> : null}
+                {subscriptionPaused ? null : tariffMissing ? (
+                  <Button variant="outline" className={REQUEST_BUTTON} data-testid="portal-services-request-locked" onClick={() => setTariffLockOpen(true)}>
+                    <LockKeyhole className="size-4 shrink-0" aria-hidden="true" />{t.services_request_title}
+                  </Button>
+                ) : (
+                  <Button className={REQUEST_BUTTON} onClick={() => setRequestOpen(true)}><Plus className="size-4 shrink-0" />{t.services_request_title}</Button>
+                )}
+              </div>
+            }
           >
 
             {services.length === 0 ? (
               <EmptyCell>
-                <p className="text-base font-semibold text-foreground">{t.services_empty_title}</p>
-                <p className="mt-2 text-sm text-muted-foreground">{t.services_empty_description}</p>
+                <p className="text-sm text-muted-foreground">{t.services_empty_title}</p>
               </EmptyCell>
             ) : (
               services.map((item) => {
@@ -379,35 +386,28 @@ export function PatientServicesPage() {
                 const { starts_at: start, ends_at: end } = item;
                 const period = formatPortalTimeWindow(start, end);
                 return (
-                  <ListItem key={item.id} className="portal-service-card space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap gap-2">
-                          <StatusBadge status={portalServiceStatus(item)} tone={serviceStatusBadgeTone(item.status)}>
-                            {portalStatusLabel(portalServiceStatus(item))}
-                          </StatusBadge>
-                          <CountBadge>
-                            {conciergeServiceKindLabel(item.service_kind)}
-                          </CountBadge>
-                          {portalServiceTaxonomyLabel(item, lang) ? (
-                            <CountBadge>
-                              {portalServiceTaxonomyLabel(item, lang)}
-                            </CountBadge>
-                          ) : null}
-                          {item.request_source && item.request_source !== "patient_portal" && <CountBadge>{conciergeServiceSourceLabel(item.request_source)}</CountBadge>}
-                        </div>
-                        <h2 className="mt-2 text-base font-semibold text-foreground">{item.title}</h2>
-                        {context || contextParts.length === 0 ? <p className="mt-1 text-sm text-muted-foreground">
-                          {context || t.services_care_team_pending}
-                        </p> : null}
+                  <ListItem key={item.id} className="portal-service-card space-y-2.5 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-3 shadow-none first:pt-0 last:border-b-0 last:pb-0">
+                    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5">
+                      <div className="min-w-0 flex-1 basis-56">
+                        <h2 className="text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{item.title}</h2>
+                        <p className="mt-0.5 text-sm text-muted-foreground">
+                          {[
+                            conciergeServiceKindLabel(item.service_kind),
+                            portalServiceTaxonomyLabel(item, lang),
+                            item.request_source && item.request_source !== "patient_portal" ? conciergeServiceSourceLabel(item.request_source) : null,
+                            context || (contextParts.length === 0 ? t.services_care_team_pending : null),
+                          ].filter(Boolean).join(" · ")}
+                        </p>
                       </div>
-                      <Building2 className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {period ? <PortalDateChip title={start && end ? t.portal_appointments_time_window : start ? t.services_preferred_start : t.services_preferred_end}>{period}</PortalDateChip> : null}
+                        <StatusBadge status={portalServiceStatus(item)} tone={serviceStatusBadgeTone(item.status)}>
+                          {portalStatusLabel(portalServiceStatus(item))}
+                        </StatusBadge>
+                      </div>
                     </div>
 
-                    {period && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span>{start && end ? t.portal_appointments_time_window : start ? t.services_preferred_start : t.services_preferred_end}</span>
-                      <PortalDateChip>{period}</PortalDateChip>
-                    </div>}
+                    {item.vendor_name || item.booking_reference || serviceDetailsRows(item.details_kind, item.details, lang).length > 0 || (item.patient_budget != null && item.patient_budget !== "") ? (
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                       {item.vendor_name && <InfoRow label={t.services_vendor} value={item.vendor_name} />}
                       {item.booking_reference && <InfoRow label={t.services_booking_reference} value={item.booking_reference} />}
@@ -417,11 +417,11 @@ export function PatientServicesPage() {
                       {item.patient_budget != null && item.patient_budget !== "" ? (
                         <InfoRow label={t.services_your_budget} value={<span className="money">{formatMoneyLabel(item.patient_budget, item.currency)}</span>} />
                       ) : null}
-                      <InfoRow label={t.services_created_at} value={<PortalDateChip timestamp={item.created_at} />} />
                     </div>
+                    ) : null}
 
                     {portalServiceNotes(item).map((note) => (
-                      <div key={note.kind} className={cn("rounded-lg px-3 py-2 text-sm leading-6 text-foreground", tokens.surface.mutedCard)}>
+                      <div key={note.kind} className="text-sm leading-6 text-foreground">
                         <p className="text-xs font-medium text-muted-foreground">
                           {note.kind === "own" ? t.services_own_note : t.services_care_team_note}
                         </p>

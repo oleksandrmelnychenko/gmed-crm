@@ -69,14 +69,15 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
     <>
       <div
         className={cn(
-          "flex flex-col items-stretch gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between",
+          "flex flex-col items-stretch lg:flex-row lg:flex-wrap lg:items-start lg:justify-between",
+          portal ? "gap-0" : "gap-3",
           !portal && topbarSlot && (actionsInTopbar || !hasActions) && "lg:hidden",
           !portal && topbarSlot && hasActions && !actionsFitTopbar && "lg:justify-end",
           portal && !inPageActions && !pageAction && "lg:sr-only",
         )}
       >
         <div className={cn("min-w-0", pageAction && "flex w-full flex-wrap items-center justify-between gap-2", !portal && topbarSlot && "lg:hidden")}>
-          <InPageTitle className={cn("min-w-0 line-clamp-2 break-words text-lg font-semibold leading-snug tracking-tight text-foreground lg:truncate", portal && "lg:sr-only")} title={titleText}>{title}</InPageTitle>
+          <InPageTitle className={cn("min-w-0 line-clamp-2 break-words text-lg font-semibold leading-snug tracking-tight text-foreground lg:truncate", portal && "sr-only")} title={titleText}>{title}</InPageTitle>
           {pageAction ? (
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-lg:[&>*]:min-w-0 max-lg:[&_:is(button,a)]:min-h-11 max-lg:[&_:is(button,a)]:h-auto max-lg:[&_:is(button,a)]:whitespace-normal max-lg:[&_:is(button,a)]:py-2 max-lg:[&_:is(button,a)]:text-center">
               {pageAction}
@@ -84,7 +85,7 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
           ) : null}
         </div>
         {inPageActions ? (
-          <div className="grid w-full grid-cols-2 items-center gap-2 max-[380px]:grid-cols-1 lg:flex lg:w-auto lg:flex-wrap max-lg:[&>*]:min-w-0 max-lg:[&>[data-slot=badge]]:col-span-full max-lg:[&>[data-slot=badge]]:h-auto max-lg:[&>[data-slot=badge]]:min-h-6 max-lg:[&>[data-slot=badge]]:w-full max-lg:[&>[data-slot=badge]]:whitespace-normal max-lg:[&>button:only-child]:col-span-full max-lg:[&>a:only-child]:col-span-full max-lg:[&_:is(button,a)]:min-h-11 max-lg:[&>:is(button,a)]:h-auto max-lg:[&>:is(button,a)]:whitespace-normal max-lg:[&>:is(button,a)]:py-2 max-lg:[&>:is(button,a)]:text-center">{actions}</div>
+          <div className={portal ? "flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:gap-2 max-lg:[&_:is(button,a)]:h-8 max-lg:[&_:is(button,a)]:px-2.5 max-lg:[&_:is(button,a)]:text-xs" : "grid w-full grid-cols-2 items-center gap-2 max-[380px]:grid-cols-1 lg:flex lg:w-auto lg:flex-wrap max-lg:[&>*]:min-w-0 max-lg:[&>[data-slot=badge]]:col-span-full max-lg:[&>[data-slot=badge]]:h-auto max-lg:[&>[data-slot=badge]]:min-h-6 max-lg:[&>[data-slot=badge]]:w-full max-lg:[&>[data-slot=badge]]:whitespace-normal max-lg:[&>button:only-child]:col-span-full max-lg:[&>a:only-child]:col-span-full max-lg:[&_:is(button,a)]:min-h-11 max-lg:[&>:is(button,a)]:h-auto max-lg:[&>:is(button,a)]:whitespace-normal max-lg:[&>:is(button,a)]:py-2 max-lg:[&>:is(button,a)]:text-center"}>{actions}</div>
         ) : null}
       </div>
       {topbarSlot && (!portal || hasActions)

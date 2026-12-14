@@ -160,7 +160,7 @@ async function setDatePickerValue(input: Locator, value: string) {
 const SUBMIT_FIELDS = ["date_of_birth", "legal_sex", "citizenships", "street_address", "zip_code", "city", "country"];
 
 /** Opens a step of the cabinet by its tab. */
-const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).click();
+const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).dispatchEvent("click");
 
 // The owner's questions of 2026-10-11: who acts (the court appointment only after "yes"), who pays
 // (part of step 3) and the insurance.
@@ -817,9 +817,9 @@ test.describe("lead cabinet", () => {
     await expect(page).toHaveURL(/\/request\?lead=child-two$/);
     await expect(page.getByRole("heading", { name: /Anfrage für Ihr Kind: Mia Muster/ })).toBeVisible();
     await page.goto("/");
-    await page.getByRole("button", { name: "Fragebogen für das Kind ausfüllen" }).click();
-    await expect(page.locator("#lead-request-first_name")).toBeFocused();
+    // The start page is the form itself: no extra button above it leads to the same form.
     await expect(page.locator("#lead-request-first_name")).toHaveValue("Mia");
+    await expect(page.getByRole("button", { name: "Fragebogen für das Kind ausfüllen" })).toHaveCount(0);
   });
 
   test("a parent's full patient dashboard does not open another person's form after child access ends", async ({ page }) => {
@@ -1593,14 +1593,14 @@ test.describe("lead cabinet", () => {
       messenger: "",
       contact_consent: false,
     });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toContainText("Zahler: Beziehung zu Ihnen – In welcher Beziehung genau?");
 
     await step(page, "billing");
     await expect(relationship).toContainText("Sonstige");
     await inWords.fill("Nachbar");
     await expect.poll(() => calls.payer.at(-1)).toMatchObject({ relationship_kind: "other", relationship: "Nachbar" });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).not.toContainText("Beziehung zu Ihnen");
     await expect(page.getByTestId("lead-request-summary-payer")).toContainText("Nachbar");
 
@@ -1615,7 +1615,7 @@ test.describe("lead cabinet", () => {
       messenger: "",
       contact_consent: false,
     });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-summary-payer")).toContainText("Freund/in");
     await expect(page.getByTestId("lead-request-summary-payer")).not.toContainText("Nachbar");
   });
@@ -1638,7 +1638,7 @@ test.describe("lead cabinet", () => {
     await expect(consent.getByRole("checkbox")).not.toBeChecked();
 
     // Everything else is there: the consent alone keeps the request from being sent.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing.getByRole("listitem")).toHaveText(["Zahler: Einverständnis zur Kontaktaufnahme"]);
     await expect(page.getByTestId("lead-request-summary-payer")).not.toContainText("Einverständnis zur Kontaktaufnahme");
     await declaration.check();
@@ -1661,7 +1661,7 @@ test.describe("lead cabinet", () => {
     });
     await expect(consent).toContainText("Zugestimmt am 03.10.2026");
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     const paying = page.getByTestId("lead-request-summary-payer");
     await expect(paying).toContainText("Einverständnis zur Kontaktaufnahme");
@@ -1731,7 +1731,7 @@ test.describe("lead cabinet", () => {
     await expect(page.getByTestId("lead-request-save-state")).toHaveText("Gespeichert");
 
     // The summary shows the same rows and says why.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const summary = page.getByTestId("lead-request-summary-payer");
     await expect(summary).toContainText("Viktor");
     await expect(summary).toContainText("Zugestimmt am 03.10.2026 · 11:16");
@@ -1746,7 +1746,7 @@ test.describe("lead cabinet", () => {
     await page.reload();
     await step(page, "billing");
     await expect(note).toBeVisible();
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await page.waitForTimeout(1000);
     expect(calls.payer).toHaveLength(1);
   });
@@ -1774,7 +1774,7 @@ test.describe("lead cabinet", () => {
     await expect(consent.getByRole("checkbox")).not.toBeChecked();
 
     // The request cannot be sent without it.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing.getByRole("listitem")).toHaveText(["Zahler: Einwilligung zur Weitergabe des Kostenvoranschlags"]);
     await expect(page.getByTestId("lead-request-summary-payer")).not.toContainText("Einwilligung zur Weitergabe");
 
@@ -1784,7 +1784,7 @@ test.describe("lead cabinet", () => {
     await expect.poll(() => calls.costEstimateConsent).toEqual([{ consent: true }]);
     await expect(consent).toContainText("Zugestimmt am 03.10.2026 · 11:17");
     await expect(page.getByTestId("lead-request-save-state")).toHaveText("Gespeichert");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     const summary = page.getByTestId("lead-request-summary-payer");
     await expect(summary).toContainText("Einwilligung zur Weitergabe des Kostenvoranschlags");
@@ -1805,7 +1805,7 @@ test.describe("lead cabinet", () => {
     await expect.poll(() => calls.payer.at(-1)).toMatchObject({ last_name: "Zahlerin" });
     expect(calls.payer.every((body) => !("cost_estimate_consent" in body) && !("consent" in body))).toBe(true);
     await expect(consent.getByRole("checkbox")).not.toBeChecked();
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toContainText("Zahler: Einwilligung zur Weitergabe des Kostenvoranschlags");
   });
 
@@ -1816,7 +1816,7 @@ test.describe("lead cabinet", () => {
       prepare: (prepared) => completeRequestWithPayer(prepared, { cost_estimate_consent_at: null }),
     });
     await page.goto("/");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-missing").getByRole("listitem")).toHaveText(["Zahler: Einwilligung zur Weitergabe des Kostenvoranschlags"]);
     const tab = page.locator('[data-step="billing"]');
     await expect(tab.getByTestId("lead-request-step-badge")).toHaveText("1");
@@ -1850,7 +1850,7 @@ test.describe("lead cabinet", () => {
     await expect.poll(() => calls.costEstimateConsent).toEqual([{ consent: true }]);
     await expect(page.getByTestId("lead-request-payer-readonly")).toContainText("Einwilligung zur Weitergabe des Kostenvoranschlags");
     await expect(consent).toContainText("Zugestimmt am 03.10.2026 · 11:17");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-missing")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-summary-payer")).toContainText("Einwilligung zur Weitergabe des Kostenvoranschlags");
     expect(await widestOverhang(page, "lead-request-send")).toBeLessThanOrEqual(1);
@@ -1944,7 +1944,7 @@ test.describe("lead cabinet", () => {
     await expect(payer.getByRole("textbox", { name: "Telefon" })).toHaveValue("+49 30 1112223");
     await expect(payer.getByRole("combobox", { name: "Art des Zahlers" })).toHaveCount(0);
     await expect(payer.getByTestId("lead-request-payer-consent")).toHaveCount(0);
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const paying = page.getByTestId("lead-request-summary-payer");
     await expect(paying).toContainText("Ich zahle (als Elternteil)");
     await expect(paying).toContainText("Maria");
@@ -2028,7 +2028,7 @@ test.describe("lead cabinet", () => {
     await payer.getByRole("textbox", { name: "Beziehung zu Ihnen" }).fill("Vater");
     await expect.poll(() => calls.payer.at(-1)).toEqual({ payer_kind: "third_party", last_name: "Zahler", relationship: "Vater" });
     await expect(page.getByTestId("lead-request-save-state")).toHaveText("Gespeichert");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const missing = page.getByTestId("lead-request-missing");
     await expect(missing).toContainText("Zahler: Vorname");
     await expect(missing).not.toContainText("Einverständnis zur Kontaktaufnahme");

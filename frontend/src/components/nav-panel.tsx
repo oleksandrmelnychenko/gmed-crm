@@ -503,7 +503,7 @@ function NavSkeleton({ collapsed }: { collapsed: boolean }) {
 }
 
 // Labels too long for one line of the open sidebar ("Правовая информация и защита данных",
-// "Meine Benachrichtigungen", "Was nach der Anfrage kommt") wrap instead of being cut off.
+// "Meine Benachrichtigungen") wrap instead of being cut off.
 const WRAPPING_NAV_ITEM_IDS: ReadonlySet<string> = new Set(["trusted_persons", "legal", "notifications", "after_request"]);
 
 function NavGroup({

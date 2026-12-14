@@ -177,7 +177,7 @@
 .patient-portal-theme .portal-action-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "badges badges" "title meta" "description meta";
+  grid-template-areas: "badges meta" "title meta" "description meta";
   align-items: center;
   column-gap: 12px;
 }

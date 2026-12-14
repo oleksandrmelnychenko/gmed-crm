@@ -201,6 +201,10 @@ export function useRequestPatch(onChange: (request: LeadRequest) => void, reques
 }
 export const AutosaveSavedContext = createContext<(() => void) | null>(null);
 export const SaveBlockedContext = createContext(0);
+/** «Шаг N из M» of the open step, shown in every step footer. */
+export const StepPositionContext = createContext<string | null>(null);
+/** The shown step's name: a section titled the same does not repeat it under the phone's step line. */
+export const StepNameContext = createContext<string | null>(null);
 
 export function runDraftSave<Result>(enqueue: RequestQueue, fields: ReadonlySet<string>, task: () => Promise<Result>) {
   return fields.size === 0 ? task() : enqueue(task);
@@ -273,9 +277,11 @@ export function CabinetSection({
 }) {
   const sectionIcon = icon ?? FileText;
   const compact = compactProp ?? true;
+  const stepName = useContext(StepNameContext);
+  const repeatsStepName = !accessory && typeof title === "string" && title === stepName;
   return (
     <section data-cabinet-section className={cn("min-w-0 overflow-x-clip rounded-xl border border-border/60 bg-card", className)}>
-      <div data-cabinet-section-header className={cn("flex flex-wrap items-center justify-between gap-2", compact ? "px-2.5 pt-2.5 sm:px-3 sm:pt-3" : "px-2.5 pt-2.5 sm:px-4 sm:pt-4")}>
+      <div data-cabinet-section-header data-repeats-step-name={repeatsStepName || undefined} className={cn("flex flex-wrap items-center justify-between gap-2", compact ? "px-2.5 pt-2.5 sm:px-3 sm:pt-3" : "px-2.5 pt-2.5 sm:px-4 sm:pt-4")}>
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="min-w-0 max-w-full break-words text-sm font-semibold text-foreground"><SectionHeading icon={sectionIcon}>{title}</SectionHeading></h3>
         </div>
@@ -308,7 +314,7 @@ export function ConsentNeededNote({ children }: { children: ReactNode }) {
   return (
     <p
       role="note"
-      className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium leading-5 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+      className="flex w-fit max-w-full items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium leading-5 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
       data-testid="lead-request-consent-needed"
     >
       <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -324,15 +330,17 @@ export function StepFooter({
   status?: ReactNode;
   children: ReactNode;
 }) {
+  const position = useContext(StepPositionContext);
   return (
     <div
       data-cabinet-step-footer=""
       className="sticky bottom-0 z-10 -mx-2.5 mt-auto shrink-0 bg-card sm:-mx-5"
     >
       <div className="lead-step-footer-inner border-t border-border/60 bg-card px-2.5 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5 sm:pt-2.5">
-        {status ? (
-          <div className="lead-step-footer-status mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground sm:mb-1.5 sm:justify-end sm:text-[11px]">
-            {status}
+        {status || position ? (
+          <div className="lead-step-footer-status mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground sm:mb-1.5 sm:text-[11px]">
+            {position ? <span data-testid="lead-request-step-position" className="max-sm:hidden">{position}</span> : null}
+            <span className="ml-auto inline-flex items-center">{status}</span>
           </div>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-2">{children}</div>
@@ -661,7 +669,7 @@ export const MissingList = memo(function MissingList({
       data-testid={testId}
     >
       <p className="font-medium">{title}</p>
-      <ul className="mt-1.5 list-outside list-disc space-y-1 pl-5 text-sm leading-5 sm:mt-1 sm:space-y-0.5 sm:text-[13px]">
+      <ul className="mt-1.5 space-y-1 text-sm leading-5 sm:mt-1 sm:space-y-0.5 sm:text-[13px]">
         {items.map(({ label, field }) => (
           <li key={label} className="break-words">
             {goTo && step && field ? (
@@ -690,7 +698,7 @@ export function MissingItemLink({
   return (
     <button
       type="button"
-      className="inline-flex min-h-10 items-center py-1 text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline sm:min-h-0 sm:py-0"
+      className="inline py-1 text-left leading-6 underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline sm:min-h-0 sm:py-0"
       data-testid="lead-request-missing-item"
       data-field={field}
       onClick={onClick}
@@ -839,7 +847,7 @@ export function SentLockHint({ text, className }: { text: LeadRequestText; class
 
 export function InfoNote({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200" data-testid={testId}>
+    <p className="flex w-fit max-w-full items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200" data-testid={testId}>
       <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
       <span>{children}</span>
     </p>

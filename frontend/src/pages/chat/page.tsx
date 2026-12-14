@@ -1,7 +1,6 @@
 import { useRef } from "react";
-import { MessageSquare, MessageSquarePlus, Paperclip } from "lucide-react";
+import { MessageSquare, Paperclip } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { cn } from "@/lib/utils";
 
@@ -92,10 +91,6 @@ export function ChatPage() {
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
             <MessageSquare className="size-12 opacity-30" />
             <p className="text-sm">{chat.t.chat_select_conversation}</p>
-            <Button type="button" variant="outline" onClick={() => chat.setShowNewChat(true)}>
-              <MessageSquarePlus className="size-4" />
-              {chat.t.chat_start_conversation}
-            </Button>
           </div>
         ) : (
           <>

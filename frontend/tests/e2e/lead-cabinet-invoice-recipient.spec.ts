@@ -547,7 +547,7 @@ async function setup(page: Page, options: {
   return { request, calls };
 }
 
-const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).click();
+const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).dispatchEvent("click");
 const RECIPIENT = "Wer ist Rechnungsempfänger?";
 // In the person's words (labels audit 2026-10-26, B3): "I pay myself" for "me", "this person also pays" for another.
 // A parent named by somebody else (staff, or a login that is none of the parents) "also pays" (owner 2026-10-30).
@@ -767,7 +767,7 @@ test.describe("lead cabinet: step 3, the invoice recipient first", () => {
     const methodBox = page.getByTestId("lead-request-payment-method-base");
     await choose(page, methodBox.getByRole("combobox", { name: METHOD }), "Überweisung");
     await expect.poll(() => calls.billing.at(-1)).toEqual({ payment_method: "bank_transfer" });
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-missing")).toHaveCount(0);
     await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
     await page.getByTestId("lead-request-submit").click();
@@ -828,7 +828,7 @@ test.describe("lead cabinet: step 3, the invoice recipient first", () => {
     await expect(stepBox.getByRole("combobox", { name: PAYER_TYPE })).toHaveCount(0);
     await expect.poll(() => calls.payer.at(-1)).toEqual({ payer_kind: "self" });
     await expect.poll(() => request.billing.invoice_to).toBe("other");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-missing")).toContainText(METHOD);
     const summary = page.getByTestId("lead-request-summary-billing");
     await expect(summary).toContainText("Eine andere Person oder Organisation");

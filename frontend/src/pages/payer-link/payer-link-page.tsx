@@ -38,6 +38,7 @@ import {
 } from "./payer-link-session";
 import { Notice } from "./payer-link-parts";
 import { payerLinkText } from "./payer-link-text";
+import { usePublicCabinetTheme } from "./use-public-cabinet-theme";
 
 const PAYER_PATH = "/payer";
 const COMPLETED_PATH = "/payer/completed";
@@ -85,6 +86,7 @@ type View =
 type OpenLink = { token: string | null; generation: number };
 
 export function PayerLinkPage() {
+  usePublicCabinetTheme();
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   const secrets = tabSecrets();
@@ -326,11 +328,11 @@ export function PayerLinkPage() {
     case "form":
       body = (
         <div className="space-y-5">
-          {!completed ? <div className="space-y-1">
-            <h1 className="text-xl font-semibold leading-tight">{text.pageTitle}</h1>
-            <p className="text-sm leading-6 text-muted-foreground">{text.namedYou(view.questionnaire.patient_name, view.questionnaire.payer_type !== "person")}</p>
-          </div> : null}
           <PayerLinkForm
+            intro={<div className="space-y-1">
+              <h1 className="text-xl font-semibold leading-tight">{text.pageTitle}</h1>
+              <p className="text-sm leading-6 text-muted-foreground">{text.namedYou(view.questionnaire.patient_name, view.questionnaire.payer_type !== "person")}</p>
+            </div>}
             questionnaire={view.questionnaire}
             client={client}
             text={text}
@@ -359,7 +361,7 @@ export function PayerLinkPage() {
         </header>
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
           <div className={cn("mx-auto w-full pt-5 pb-[max(4rem,calc(1.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom))))] pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))] sm:pt-6", completed ? "max-w-2xl sm:pt-12" : "max-w-5xl")}>
-            <div key={generation} className="rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6 sm:py-6">
+            <div key={generation} className={cn(!draftLoaded && "rounded-2xl border border-border/70 bg-card px-4 py-5 sm:px-6 sm:py-6")}>
               {body}
             </div>
           </div>

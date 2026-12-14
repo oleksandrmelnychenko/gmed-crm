@@ -1,6 +1,6 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Activity, ArrowUpRight, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
+import { Activity, ArrowUpRight, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, Droplet, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
 import { ScreenTranslateButton, ScreenTranslationDisclaimer, useScreenTranslation } from "@/components/screen-translation";
 import { StaffLink } from "@/components/staff-link";
@@ -182,12 +182,6 @@ export function portalMedicalRecordText(lang: PortalLang) {
       en: "Open lab results",
       es: "Abrir análisis",
     }),
-    labsSummaryHint: portalText(lang, {
-      ru: "Все показатели сгруппированы по категориям с графиками динамики и референсами в разделе «Анализы».",
-      de: "Alle Werte sind nach Kategorien sortiert sowie mit Verlaufsdiagrammen und Referenzbereichen im Bereich „Laborwerte“ verfügbar.",
-      en: "All parameters are grouped by category with reference-range trend charts in the Lab results section.",
-      es: "Todos los parámetros están agrupados por categoría con gráficos de tendencia y rangos de referencia en Análisis.",
-    }),
     vitals: portalText(lang, {
       ru: "Показатели",
       de: "Vitalwerte",
@@ -249,15 +243,15 @@ function renderMedicalRecordSection(
 function renderMedicalRecordRows<T extends { id: string }>(
   items: T[],
   render: (item: T) => ReactNode,
-  rowClass = "border-border/50 bg-background",
+  rowClass = "",
 ) {
   return (
-    <div className="space-y-1.5 p-3">
+    <div className="divide-y divide-border/50 px-3 sm:px-4">
       {items.map((item) => (
         <div
           key={item.id}
           className={cn(
-            "min-w-0 rounded-lg border px-3 py-2 [overflow-wrap:anywhere] [content-visibility:auto] [contain-intrinsic-size:auto_56px]",
+            "min-w-0 py-2.5 [overflow-wrap:anywhere] [content-visibility:auto] [contain-intrinsic-size:auto_56px]",
             rowClass,
           )}
         >
@@ -328,6 +322,21 @@ export function PatientMedicalRecordPage() {
     resolved: ptx({ ru: "Завершён", de: "Abgeschlossen", en: "Resolved", es: "Resuelto" }),
   };
 
+  const lateralityLabel: Record<string, string> = {
+    left: ptx({ de: "links", ru: "слева", en: "left", es: "izquierda" }),
+    right: ptx({ de: "rechts", ru: "справа", en: "right", es: "derecha" }),
+    bilateral: ptx({ de: "beidseits", ru: "с обеих сторон", en: "both sides", es: "bilateral" }),
+  };
+  const examinationKindLabel: Record<string, string> = {
+    sonography: ptx({ de: "Sonografie", ru: "УЗИ", en: "Ultrasound", es: "Ecografía" }),
+    lab: ptx({ de: "Labor", ru: "Лаборатория", en: "Laboratory", es: "Laboratorio" }),
+    histology: ptx({ de: "Histologie", ru: "Гистология", en: "Histology", es: "Histología" }),
+    ecg: ptx({ de: "EKG", ru: "ЭКГ", en: "ECG", es: "ECG" }),
+    microbiology: ptx({ de: "Mikrobiologie", ru: "Микробиология", en: "Microbiology", es: "Microbiología" }),
+    radiology: ptx({ de: "Radiologie", ru: "Лучевая диагностика", en: "Radiology", es: "Radiología" }),
+    exam: ptx({ de: "Untersuchung", ru: "Осмотр", en: "Examination", es: "Exploración" }),
+    other: ptx({ de: "Sonstiges", ru: "Другое", en: "Other", es: "Otro" }),
+  };
   const rowTitle = "text-sm font-medium text-foreground";
   const rowMeta = "text-xs text-muted-foreground";
   const headCell = "px-2.5 py-2 text-xs font-medium text-muted-foreground";
@@ -584,12 +593,12 @@ export function PatientMedicalRecordPage() {
                         {diagnoses.map((item) => (
                           <li key={item.id} className={cn("leading-snug", item.parent_id && "ml-3")}>
                             <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                              {item.certainty === "verdacht" ? <span className="text-sm font-medium text-amber-700 dark:text-amber-400 sm:text-[13px]">V.a.</span> : null}
-                              {item.certainty === "zustand_nach" ? <span className="text-sm font-medium text-foreground sm:text-[13px]">Z.n.</span> : null}
-                              <span className="text-sm font-medium text-sky-700 dark:text-sky-400 sm:text-[13px]">{tr(item.label)}</span>
+                              {item.certainty === "verdacht" ? <span className="text-sm font-medium text-amber-700 dark:text-amber-400 sm:text-[13px]">{ptx({ de: "V.a.", ru: "Подозрение:", en: "Suspected:", es: "Sospecha:" })}</span> : null}
+                              {item.certainty === "zustand_nach" ? <span className="text-sm font-medium text-foreground sm:text-[13px]">{ptx({ de: "Z.n.", ru: "Состояние после:", en: "Status post:", es: "Estado tras:" })}</span> : null}
+                              <span className="text-sm font-medium text-foreground sm:text-[13px]">{tr(item.label)}</span>
                               {item.icd_code ? <span className="font-mono text-xs text-muted-foreground sm:text-[11px]">{item.icd_code}</span> : null}
                               {item.status && diagnosisStatus[item.status] ? <span className="text-xs text-muted-foreground sm:text-[11px]">{diagnosisStatus[item.status]}</span> : null}
-                              {[item.grade, item.laterality].filter((part) => part?.trim()).map((part) => (
+                              {[item.grade, item.laterality ? (lateralityLabel[item.laterality] ?? item.laterality) : null].filter((part) => part?.trim()).map((part) => (
                                 <span key={part} className="text-xs text-muted-foreground sm:text-[11px]">{part}</span>
                               ))}
                             </span>
@@ -827,7 +836,7 @@ export function PatientMedicalRecordPage() {
             </div>
           </section>
 
-          {!hasClinicalEntries ? <EmptyCell>{copy.empty}</EmptyCell> : null}
+          {!hasClinicalEntries ? <div className="rounded-xl border border-border/70 bg-card p-3"><EmptyCell>{copy.empty}</EmptyCell></div> : null}
 
           {record.procedures.length > 0 ? renderMedicalRecordSection(Activity, copy.procedures, "portal-medical-procedures", record.procedures.length, renderMedicalRecordRows(record.procedures, (item) => (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -841,7 +850,7 @@ export function PatientMedicalRecordPage() {
             <>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className={rowTitle}>{tr(item.title)}</span>
-                {item.kind?.trim() ? <StatusChip>{tr(item.kind)}</StatusChip> : null}
+                {item.kind?.trim() ? <StatusChip>{examinationKindLabel[item.kind] ?? tr(item.kind)}</StatusChip> : null}
                 {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
                 {doctorLine(item) ? <span className={cn(rowMeta, "sm:ml-auto")}>{doctorLine(item)}</span> : null}
               </div>
@@ -849,12 +858,9 @@ export function PatientMedicalRecordPage() {
             </>
           ))) : null}
 
-          {labs.length > 0 ? renderMedicalRecordSection(TestTubes, copy.labs, "portal-medical-labs", labs.length, (
+          {labs.length > 0 ? renderMedicalRecordSection(Droplet, copy.labs, "portal-medical-labs", labs.length, (
             <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3.5">
               <div className="min-w-0 flex-1 space-y-2">
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {copy.labsSummaryHint}
-                </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {abnormalLabCount > 0 ? (
                     <Badge

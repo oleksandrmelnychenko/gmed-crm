@@ -484,7 +484,7 @@ export const InvoiceRecipientSection = memo(function InvoiceRecipientSection({
                 </NativeComboboxSelect>
               </LabeledField>
               {draft.type ? (
-                <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 cabinet-form-grid">
                   {organisation ? (
                     <>
                       <LabeledField {...labeled("organisation_name", true, "sm:col-span-2")}>
@@ -525,8 +525,8 @@ export const InvoiceRecipientSection = memo(function InvoiceRecipientSection({
                       ) : null}
                     </>
                   )}
-                  <LabeledField {...labeled("address_supplement", false, "sm:col-span-2 lg:col-span-3")}>{textInput("address_supplement", 200)}</LabeledField>
-                  <LabeledField {...labeled("street", true, "sm:col-span-2 lg:col-span-3")}>{textInput("street", 200)}</LabeledField>
+                  <LabeledField {...labeled("address_supplement", false, "sm:col-span-2")}>{textInput("address_supplement", 200)}</LabeledField>
+                  <LabeledField {...labeled("street", true, "sm:col-span-2")}>{textInput("street", 200)}</LabeledField>
                   <LabeledField {...labeled("zip", true)}>{textInput("zip", 20)}</LabeledField>
                   <LabeledField {...labeled("city", true)}>{textInput("city", PERSON_CITY_MAX)}</LabeledField>
                   <LabeledField {...labeled("country", true)}>
@@ -548,7 +548,7 @@ export const InvoiceRecipientSection = memo(function InvoiceRecipientSection({
                     recipientPays && identification ? (
                       <PaymentReasonField identification={identification} text={text} />
                     ) : (
-                      <LabeledField {...labeled("payment_reason", true, "sm:col-span-2 lg:col-span-3")}>
+                      <LabeledField {...labeled("payment_reason", true, "sm:col-span-2")}>
                         <textarea
                           {...control("payment_reason")}
                           className={cn(textareaClass, "text-base md:text-sm")}
@@ -991,7 +991,7 @@ const RecipientPayer = memo(function RecipientPayer({
           {!readyToReplace ? <StatusChip id="lead-request-payer-replacement-needs" data-testid="lead-request-payer-replacement-needs" role="status" tone="warning" className="flex items-start rounded-lg whitespace-normal px-3 py-2 text-left leading-5"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span className="min-w-0 break-words">{text.recipient.confirmPayerNeedsFields}</span></StatusChip> : null}
           {replacementDeclined ? <PayerKeptNotice text={text} /> : null}
         </div> : null}
-        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
           {organisation ? (
             <LabeledField
               id="lead-request-payer_register_number"

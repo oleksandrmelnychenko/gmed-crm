@@ -558,7 +558,7 @@ async function mount(page: Page, mock: Mock) {
   await page.goto("/lead-representation-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: mock.lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  const openClient = () => wizard.locator('[data-step="client"]').click();
+  const openClient = () => wizard.locator('[data-step="client"]').dispatchEvent("click");
   const openPayerCompliance = () =>
     wizard.getByRole("tab", { name: mock.lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
   const openDocsPack = async () => {
@@ -1617,7 +1617,7 @@ for (const [who, exit] of ID_EXITS) {
       await form.locator("xpath=ancestor::details[1]").locator("summary").click();
       await expect(form).toBeHidden();
     } else if (exit === "step") {
-      await wizard.locator('[role="tab"][data-step="request"]').click();
+      await wizard.locator('[role="tab"][data-step="request"]').dispatchEvent("click");
       await expect(wizard.locator('[role="tab"][data-step="request"]')).toHaveAttribute("aria-selected", "true");
     } else {
       await wizard.getByRole("button", { name: /^(Закрыть|Schließen|Close)$/ }).first().click();

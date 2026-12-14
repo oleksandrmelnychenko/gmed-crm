@@ -61,7 +61,8 @@ const HealthConsentSection = memo(function HealthConsentSection({
         withdrawAfterSend
         invalidText={missingShown && healthConsentMissing(request) ? text.healthConsentRequired : null}
       />
-      {!consentReady ? <ConsentNeededNote>{text.healthConsentRequired}</ConsentNeededNote> : null}
+      {/* Once the checkbox itself carries the error, the note would say the same a second time. */}
+      {!consentReady && !(missingShown && healthConsentMissing(request)) ? <ConsentNeededNote>{text.healthConsentRequired}</ConsentNeededNote> : null}
     </Section>
   );
 });
@@ -174,7 +175,7 @@ const DocumentsUploadSection = memo(function DocumentsUploadSection({
           }}
         />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <p className="min-w-0 flex-1 basis-64 text-xs leading-5 text-muted-foreground">{text.documentsIntro}</p>
+          <p className="min-w-0 flex-1 basis-64 text-xs sm:flex-none sm:basis-auto leading-5 text-muted-foreground">{text.documentsIntro}</p>
           <Button
             type="button"
             className="cabinet-upload-action h-auto min-h-11 w-full max-w-full justify-center gap-1.5 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"

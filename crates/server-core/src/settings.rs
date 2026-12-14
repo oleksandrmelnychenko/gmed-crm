@@ -366,7 +366,10 @@ async fn portal_theme_snapshot(
     id: &str,
 ) -> Result<Value, UpdateError> {
     let themes = match id {
-        "gmed-graphite" | "gmed-orange" | "gmed-clay" | "gmed-ink" | "gmed-green" => vec![],
+        "gmed-graphite" | "gmed-light" | "gmed-orange" | "gmed-clay" | "gmed-ink"
+        | "gmed-green" => {
+            vec![]
+        }
         _ => {
             let theme = sqlx::query_scalar::<_, Value>(
                 "SELECT theme FROM users u,

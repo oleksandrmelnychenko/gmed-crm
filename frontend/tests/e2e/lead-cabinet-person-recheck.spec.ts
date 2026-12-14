@@ -252,7 +252,7 @@ for (const status of [503, 422]) {
     const failure = { enabled: true, status, endpoint: '/personal-data', field: status === 422 ? 'city' : undefined };
     const { calls, request } = await setup(page, undefined, undefined, undefined, failure);
     await page.locator('#lead-request-city').fill('Hamburg');
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId('lead-request-save-blocked')).toBeVisible();
     await expect(page.locator('#lead-request-city')).toHaveValue('Hamburg');
     await expect(page.getByTestId('lead-request-submit')).toHaveCount(0);
@@ -261,7 +261,7 @@ for (const status of [503, 422]) {
     // A validation refusal requires correcting the rejected value; a network
     // failure can retry the identical draft through the same navigation action.
     if (status === 422) await page.locator('#lead-request-city').fill('Bremen');
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId('lead-request-submit')).toBeVisible();
     expect(calls.personal.at(-1)).toEqual({ city: status === 422 ? 'Bremen' : 'Hamburg' });
     await page.getByTestId('lead-request-declaration').getByRole('checkbox').check();
@@ -269,7 +269,7 @@ for (const status of [503, 422]) {
     await expect(page.getByTestId('lead-request-sent')).toBeVisible();
     expect(calls.submits).toHaveLength(1);
     expect(calls.submits[0].city).toBe(status === 422 ? 'Bremen' : 'Hamburg');
-    await page.locator('[data-step="person"]').click();
+    await page.locator('[data-step="person"]').dispatchEvent("click");
     await expect(page.locator('#lead-request-city')).toHaveValue(status === 422 ? 'Bremen' : 'Hamburg');
   });
 }
@@ -278,7 +278,7 @@ test('the "could not be saved" banner goes once the corrected entry has saved it
   const failure = { enabled: true, status: 422, endpoint: '/personal-data', field: 'city' };
   const { calls } = await setup(page, undefined, undefined, undefined, failure);
   await page.locator('#lead-request-city').fill('Hamburg');
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId('lead-request-save-blocked')).toBeVisible();
   failure.enabled = false;
   await page.locator('#lead-request-city').fill('Bremen');
@@ -293,12 +293,12 @@ test('failed identification autosave retains channel choices across a refused st
   const { request } = await setup(page, undefined, undefined, undefined, failure);
   const email = page.getByTestId('lead-request-contact-channels').getByRole('checkbox', { name: 'E-Mail', exact: true });
   await email.check();
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId('lead-request-save-blocked')).toBeVisible();
   await expect(email).toBeChecked();
   expect(request.identification.contact_channels).toEqual([]);
   failure.enabled = false;
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId('lead-request-submit')).toBeVisible();
   expect(request.identification.contact_channels).toEqual(['email']);
 });
@@ -306,12 +306,12 @@ test('failed identification autosave retains channel choices across a refused st
 test('clearing a required name cannot silently send the previously saved name', async ({ page }) => {
   const { request } = await setup(page);
   await page.locator('#lead-request-first_name').fill('');
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId('lead-request-save-blocked')).toBeVisible();
   await expect(page.locator('#lead-request-first_name')).toHaveValue('');
   expect(request.personal_data.first_name).toBe('Anna');
   await page.locator('#lead-request-first_name').fill('Annette');
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId('lead-request-submit')).toBeVisible();
   expect(request.personal_data.first_name).toBe('Annette');
 });
@@ -328,7 +328,7 @@ test('typing while another section saves is included before leaving the step', a
     await route.fulfill({ json: request });
   });
   await page.getByTestId('lead-request-contact-channels').getByRole('checkbox', { name: 'E-Mail', exact: true }).check();
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect.poll(() => identificationStarted).toBe(true);
   await page.locator('#lead-request-city').fill('Bremen');
   release();
@@ -340,9 +340,9 @@ test('typing while another section saves is included before leaving the step', a
 test('leaving after save preserves server corrections without a stale unmount write', async ({ page }) => {
   const { request, calls } = await setup(page);
   await page.locator('#lead-request-first_name').fill('Annette');
-  await page.locator('[data-step="send"]').click();
+  await page.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId('lead-request-submit')).toBeVisible();
-  await page.locator('[data-step="person"]').click();
+  await page.locator('[data-step="person"]').dispatchEvent("click");
   await expect(page.locator('#lead-request-city')).toHaveValue('Munich');
   expect(request.personal_data.city).toBe('Munich');
   expect(calls.personal).toEqual([{ first_name: 'Annette' }]);

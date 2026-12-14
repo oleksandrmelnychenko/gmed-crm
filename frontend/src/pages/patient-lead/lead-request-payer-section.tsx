@@ -434,10 +434,10 @@ export const PayerSection = memo(function PayerSection({
 
   if (ownAccountOnly) {
     return (
-      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-request-payer-own-account">
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid" data-testid="lead-request-payer-own-account">
         {identification && draft.payer_kind ? (
           <>
-            <LabeledField {...field("payer_own_account", true, "sm:col-span-2 lg:col-span-3")}>
+            <LabeledField {...field("payer_own_account", true, "sm:col-span-2")}>
               <YesNoSelect
                 id="lead-request-payer_own_account"
                 className="sm:max-w-[calc(50%-0.5rem)]"
@@ -449,7 +449,7 @@ export const PayerSection = memo(function PayerSection({
               />
             </LabeledField>
             {draft.acts_on_own_account === "no" ? (
-              <LabeledField {...field("payer_beneficial_owner", true, "sm:col-span-2 lg:col-span-3")}>
+              <LabeledField {...field("payer_beneficial_owner", true, "sm:col-span-2")}>
                 <textarea
                   {...fieldProps("payer_beneficial_owner")}
                   className={cn(textareaClass, "text-base md:text-sm")}
@@ -464,7 +464,7 @@ export const PayerSection = memo(function PayerSection({
           </>
         ) : null}
         {fieldError === "payer" ? (
-          <p role="alert" className="text-xs text-destructive sm:col-span-2 lg:col-span-3">
+          <p role="alert" className="text-xs text-destructive sm:col-span-2">
             {text.notSaved}
           </p>
         ) : null}
@@ -475,9 +475,9 @@ export const PayerSection = memo(function PayerSection({
   return (
     <div className="space-y-3" data-testid="lead-request-payer">
       <Section icon={Wallet} title={text.recipient.payerSection}>
-        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
           <LabeledField
-            {...field("payer_kind", true, "w-full max-w-xl sm:col-span-2 lg:col-span-3")}
+            {...field("payer_kind", true, "w-full max-w-xl sm:col-span-2")}
             label={question ?? payerFieldLabel(text, "payer_kind", guardian, payerType)}
           >
             <NativeComboboxSelect
@@ -495,7 +495,7 @@ export const PayerSection = memo(function PayerSection({
             </NativeComboboxSelect>
           </LabeledField>
           {fieldError === "payer" ? (
-            <p role="alert" className="text-xs text-destructive sm:col-span-2 lg:col-span-3" data-testid="lead-request-payer-not-saved">
+            <p role="alert" className="text-xs text-destructive sm:col-span-2" data-testid="lead-request-payer-not-saved">
               {fieldErrorCode === PAYER_REPLACEMENT_UNCONFIRMED ? text.recipient.payerReplaceKept : text.notSaved}
             </p>
           ) : null}
@@ -504,7 +504,7 @@ export const PayerSection = memo(function PayerSection({
       {thirdParty ? (
         <>
           <Section icon={UserRound} title={text.payerBlockPerson}>
-            <div className={cn("grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3", !organisation && "2xl:grid-cols-4")}>
+            <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 cabinet-form-grid">
               {organisation ? (
                 <>
                   <LabeledField {...field("payer_organisation_name", true, "sm:col-span-2")}>
@@ -603,7 +603,7 @@ export const PayerSection = memo(function PayerSection({
                     />)}
                   </LabeledField>
                   {!typed ? (
-                    <LabeledField {...field("payer_relationship", false, "sm:col-span-2 lg:col-span-3 2xl:col-span-4")}>
+                    <LabeledField {...field("payer_relationship", false, "sm:col-span-2")}>
                       <Input
                         {...fieldProps("payer_relationship")}
                         className={inputClass}
@@ -652,7 +652,7 @@ export const PayerSection = memo(function PayerSection({
             </div>
           </Section>
           <Section icon={Phone} title={text.payerBlockContact}>
-            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
               <LabeledField {...field("payer_email", organisation ? orgMask : contactRequired("payer_email"))}>
                 <Input
                   {...fieldProps("payer_email")}
@@ -698,7 +698,7 @@ export const PayerSection = memo(function PayerSection({
             </div>
           </Section>
           <Section icon={MapPin} title={organisation ? text.payerSeat : text.payerResidence}>
-            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
               <LabeledField {...field("payer_country", organisation || contactRequired("payer_country"))}>
                 <CountrySelect
                   value={draft.country || null}
@@ -781,7 +781,7 @@ export function PaymentReasonField({ identification, text }: { identification: I
       id="lead-request-payment_background"
       label={text.recipient.paymentReason}
       error={error}
-      className="sm:col-span-2 lg:col-span-3"
+      className="sm:col-span-2"
     >
       <IdentificationTextArea form={identification} field="payment_background" maxLength={2000} rows={3} />
     </LabeledField>

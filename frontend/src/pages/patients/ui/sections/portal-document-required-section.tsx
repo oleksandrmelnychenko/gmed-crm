@@ -8,12 +8,15 @@ import {
   Languages,
   Mail,
   Receipt,
+  TriangleAlert,
 } from "lucide-react";
+
+import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { portalFilterClass } from "@/components/ui/portal-tab-style";
 import { HeadingMarker } from "@/components/ui/section-heading";
-import { Banner, CountBadge, StatusBadge } from "@/components/ui-shell";
+import { CountBadge, StatusBadge } from "@/components/ui-shell";
 import { formatPluralCount, type Lang, type Translations } from "@/lib/i18n";
 import type { PortalLang } from "@/lib/portal-i18n";
 import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
@@ -36,7 +39,9 @@ export function PortalDocumentRequiredSection({
   t,
   l,
   onStartIdentityUpload,
+  uploadAction,
 }: {
+  uploadAction?: ReactNode;
   documentAlerts: PortalDocumentAlertsSummary;
   requiredProgress: ReturnType<typeof portalRequiredDocumentProgress>;
   lang: Lang;
@@ -51,12 +56,15 @@ export function PortalDocumentRequiredSection({
       title={t.portal_documents_required_documents}
       className="p-3 sm:p-3"
       accessory={
-        requiredProgress.ownTotal > 0 ? (
-          <CountBadge>
-            {t.portal_documents_fulfilled}: {requiredProgress.ownFulfilled}/
-            {requiredProgress.ownTotal}
-          </CountBadge>
-        ) : undefined
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {requiredProgress.ownTotal > 0 ? (
+            <CountBadge>
+              {t.portal_documents_fulfilled}: {requiredProgress.ownFulfilled}/
+              {requiredProgress.ownTotal}
+            </CountBadge>
+          ) : null}
+          {uploadAction}
+        </div>
       }
     >
       {documentAlerts.document_pack_complete || documentAlerts.missing_documents.length === 0 ? (
@@ -67,68 +75,47 @@ export function PortalDocumentRequiredSection({
           <p className="text-sm text-muted-foreground" data-testid="portal-documents-consent-hint">
             {l("portal_documents_consent_sent_by_gmed")}
           </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            {requiredProgress.consentsMissing.map((item) => (
-              <StatusBadge key={item.key} tone="neutral">
+            <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <p className="min-w-0 flex-1 basis-48 text-sm font-medium text-foreground">
+              {portalLang === "en" || portalLang === "es"
+                ? (requiredProgress.ownMissing.length === 1
+                    ? t.portal_documents_missing_required_document_one
+                    : t.portal_documents_missing_required_document_many
+                  ).replace("{count}", String(requiredProgress.ownMissing.length))
+                : formatPluralCount(lang, requiredProgress.ownMissing.length, {
+                    one: t.portal_documents_missing_required_document_one,
+                    few: t.portal_documents_missing_required_document_many,
+                    many: t.portal_documents_missing_required_document_many,
+                  })}
+            </p>
+            {requiredProgress.ownMissing.map((item) => (
+              <StatusBadge key={item.key} tone="warning">
                 {localizeRequiredDocumentLabel(item.key, item.label, l)}
               </StatusBadge>
             ))}
-          </div>
-        </div>
-      ) : (
-        <Banner tone="warning" withIcon>
-          <div className="space-y-3">
-            <div>
-              <p className="font-semibold">
-                {portalLang === "en" || portalLang === "es"
-                  ? (requiredProgress.ownMissing.length === 1
-                      ? t.portal_documents_missing_required_document_one
-                      : t.portal_documents_missing_required_document_many
-                    ).replace("{count}", String(requiredProgress.ownMissing.length))
-                  : formatPluralCount(lang, requiredProgress.ownMissing.length, {
-                      one: t.portal_documents_missing_required_document_one,
-                      few: t.portal_documents_missing_required_document_many,
-                      many: t.portal_documents_missing_required_document_many,
-                    })}
-              </p>
-              <p className="mt-1 text-sm">
-                {t.portal_documents_use_the_upload_form_below_to_send_the_missing_items_to_your_care}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {requiredProgress.ownMissing.map((item) => (
-                <StatusBadge key={item.key} tone="warning">
-                  {localizeRequiredDocumentLabel(item.key, item.label, l)}
-                </StatusBadge>
-              ))}
-              {requiredProgress.ownMissing.some((item) => isIdentityRuleKey(item.key)) ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-11 w-full rounded-lg sm:h-8 sm:min-h-0 sm:w-auto"
-                  onClick={onStartIdentityUpload}
-                >
-                  <IdCard className="size-4" />
-                  {t.portal_documents_upload_identity_document}
-                </Button>
-              ) : null}
-            </div>
-            {requiredProgress.consentsMissing.length > 0 ? (
-              <div className="space-y-1.5">
-                <p className="text-sm" data-testid="portal-documents-consent-hint">
-                  {l("portal_documents_consent_sent_by_gmed")}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {requiredProgress.consentsMissing.map((item) => (
-                    <StatusBadge key={item.key} tone="neutral">
-                      {localizeRequiredDocumentLabel(item.key, item.label, l)}
-                    </StatusBadge>
-                  ))}
-                </div>
-              </div>
+            {requiredProgress.ownMissing.some((item) => isIdentityRuleKey(item.key)) ? (
+              <Button
+                type="button"
+                className="min-h-11 w-full rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-auto pointer-coarse:min-h-11"
+                onClick={onStartIdentityUpload}
+              >
+                <IdCard className="size-4" />
+                {t.portal_documents_upload_identity_document}
+              </Button>
             ) : null}
           </div>
-        </Banner>
+          {requiredProgress.consentsMissing.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+              <p className="text-sm text-muted-foreground" data-testid="portal-documents-consent-hint">
+                {l("portal_documents_consent_sent_by_gmed")}
+              </p>
+            </div>
+          ) : null}
+        </div>
       )}
     </Section>
   );
@@ -152,7 +139,7 @@ export function PortalDocumentCategoryBar({
       <div
         role="group"
         aria-label={t.portal_documents_category}
-        className="flex snap-x flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:justify-center sm:overflow-visible"
+        className="flex flex-wrap items-center gap-1.5 sm:justify-center"
       >
         {PORTAL_DOCUMENT_CATEGORY_TABS.map((tab) => {
           const count = categoryCounts.get(tab.key) ?? 0;

@@ -567,7 +567,6 @@ function usePatientAppointmentsPageContent() {
     <TabShell className="mt-0 w-full min-h-0 min-w-0 max-w-none space-y-3">
       <PageHeader
         // A paused subscription keeps the agreed visits readable; new requests are closed.
-        pageAction={subscriptionPaused ? undefined : <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => setRequestSheetOpen(true)}><Plus className="size-4 shrink-0" />{t.portal_appointments_send_appointment_request}</Button>}
         title={t.portal_appointments_my_appointments}
         actions={
           <>
@@ -610,7 +609,16 @@ function usePatientAppointmentsPageContent() {
         <section className="space-y-3">
           <Section
             icon={CalendarDays} title={t.portal_appointments_scheduled_visits}
-            accessory={scheduledCount > 0 ? <CountBadge>{scheduledCount}</CountBadge> : undefined}
+            accessory={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {scheduledCount > 0 ? <CountBadge>{scheduledCount}</CountBadge> : null}
+                {subscriptionPaused ? null : (
+                  <Button className="h-auto min-h-11 whitespace-normal rounded-lg text-center text-xs sm:h-8 sm:min-h-0 sm:whitespace-nowrap pointer-coarse:min-h-11" onClick={() => setRequestSheetOpen(true)}>
+                    <Plus className="size-4 shrink-0" />{t.portal_appointments_send_appointment_request}
+                  </Button>
+                )}
+              </div>
+            }
           >
 
             {appointments.length === 0 ? (
@@ -618,14 +626,14 @@ function usePatientAppointmentsPageContent() {
                 <p className="text-base font-semibold text-foreground">{t.portal_appointments_no_appointments_yet}</p>
               </EmptyCell>
             ) : (
-              <div className="space-y-3">
+              <div>
                 {orderedAppointments.map((item, index) => (
                   <Fragment key={item.id}>
                   {/* The list is the server's: today's and coming visits first, in date order, then
                       the past ones, newest first. The line says where the past ones begin — without
                       it the list read as out of date order (verification 2026-11-10). */}
                   {index > 0 && index === firstPastVisitIndex ? (
-                    <p className="pt-1 text-xs font-semibold text-muted-foreground" data-testid="portal-appointments-past-heading">
+                    <p className="border-t border-border/60 pb-1 pt-3 text-xs font-semibold text-muted-foreground" data-testid="portal-appointments-past-heading">
                       {ptx({
                         de: "Vergangene Termine",
                         ru: "Прошедшие визиты",
@@ -634,34 +642,35 @@ function usePatientAppointmentsPageContent() {
                       })}
                     </p>
                   ) : null}
-                  <ListItem className="space-y-2.5">
-                    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                      <h2 className="min-w-0 text-base font-semibold leading-snug text-foreground">{tr(item.title)}</h2>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                  <ListItem className="space-y-1.5 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2.5 shadow-none first:pt-0 last:border-b-0 last:pb-0">
+                    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5">
+                      <h2 className="min-w-0 flex-1 basis-56 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">{tr(item.title)}</h2>
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-medium tabular-nums" data-slot="visit-schedule">
+                        {item.date || item.time_start || item.time_end ? (
+                          isMultiDayAppointment(item) ? (
+                            <PortalDateChip><time dateTime={item.date}>{multiDayAppointmentLabel(item, formatPortalDate)}</time></PortalDateChip>
+                          ) : (
+                            <PortalDateChip>
+                              {item.date ? <time dateTime={item.date}>{formatPortalDate(item.date)}</time> : null}
+                              {item.time_start ? (item.date ? " · " : "") + item.time_start.slice(0, 5) + (item.time_end ? "–" + item.time_end.slice(0, 5) : "") : item.time_end ? (item.date ? " · " : "") + t.appointments_until + " " + item.time_end.slice(0, 5) : ""}
+                            </PortalDateChip>
+                          )
+                        ) : null}
                         <StatusBadge status={item.status} className={appointmentStatusTone(item.status)}>
                           {portalStatusLabel(item.status)}
                         </StatusBadge>
-                        {item.appointment_type && <StatusBadge tone="neutral" className="normal-case tracking-normal">{appointmentTypeLabel(item.appointment_type)}</StatusBadge>}
-                        {item.care_path_kind && <StatusBadge tone="brand" className="normal-case tracking-normal">{appointmentCarePathKindLabel(item.care_path_kind)}</StatusBadge>}
                       </div>
                     </div>
-                    {item.date || item.time_start || item.time_end ? (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium tabular-nums" data-slot="visit-schedule">
-                      {isMultiDayAppointment(item) ? (
-                        <PortalDateChip><time dateTime={item.date}>{multiDayAppointmentLabel(item, formatPortalDate)}</time></PortalDateChip>
-                      ) : (
-                        <PortalDateChip>
-                          {item.date ? <time dateTime={item.date}>{formatPortalDate(item.date)}</time> : null}
-                          {item.time_start ? (item.date ? " · " : "") + item.time_start.slice(0, 5) + (item.time_end ? "–" + item.time_end.slice(0, 5) : "") : item.time_end ? (item.date ? " · " : "") + t.appointments_until + " " + item.time_end.slice(0, 5) : ""}
-                        </PortalDateChip>
-                      )}
-                    </div>
-                    ) : null}
                     <div className="flex flex-wrap items-start gap-x-4 gap-y-2 text-sm text-foreground">
                       {item.doctor_name ? <span className="inline-flex min-w-0 items-start gap-1.5"><UserRound aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span>{item.doctor_name}</span></span> : null}
                       {item.provider_name && !item.location?.toLocaleLowerCase().includes(item.provider_name.toLocaleLowerCase()) ? <span className="inline-flex min-w-0 items-start gap-1.5"><Building2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span>{item.provider_name}</span></span> : null}
                       {item.location ? (
                         <span className="inline-flex min-w-0 items-start gap-1.5 text-muted-foreground"><MapPin aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{item.location}</span></span>
+                      ) : null}
+                      {[item.appointment_type ? appointmentTypeLabel(item.appointment_type) : null, item.care_path_kind ? appointmentCarePathKindLabel(item.care_path_kind) : null].filter(Boolean).length > 0 ? (
+                        <span className="text-muted-foreground">
+                          {[item.appointment_type ? appointmentTypeLabel(item.appointment_type) : null, item.care_path_kind ? appointmentCarePathKindLabel(item.care_path_kind) : null].filter(Boolean).join(" · ")}
+                        </span>
                       ) : null}
                     </div>
                   </ListItem>

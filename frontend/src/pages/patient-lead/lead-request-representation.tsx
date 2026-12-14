@@ -761,7 +761,7 @@ const RepresentativeBlock = memo(function RepresentativeBlock({
     <div
       role="group"
       aria-labelledby={`lead-request-representative-${slot}-title`}
-      className="space-y-3 rounded-xl border border-border bg-card p-2.5 sm:p-3"
+      className="space-y-3 border-t border-border pt-3"
       data-testid={`lead-request-representative-${slot}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -783,8 +783,8 @@ const RepresentativeBlock = memo(function RepresentativeBlock({
           </Button>
         ) : null}
       </div>
-      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="sm:col-span-2 lg:col-span-3">
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
+        <div className="sm:col-span-2">
           {identityLocked && !hintsAbove ? (
             <CabinetHint className="mb-2" testId={`lead-request-${slot}-identity-locked`}>
               {text.representativeIdentityLocked}
@@ -843,7 +843,7 @@ const RepresentativeBlock = memo(function RepresentativeBlock({
           </LabeledField>
         ) : null}
         {minor && asked("street") ? (
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2">
             <Button
               type="button"
               variant="outline"
@@ -857,10 +857,10 @@ const RepresentativeBlock = memo(function RepresentativeBlock({
           </div>
         ) : null}
         {asked("address_supplement") ? (
-          <LabeledField {...labeled("address_supplement", "sm:col-span-2 lg:col-span-3")}>{textInput("address_supplement", 200)}</LabeledField>
+          <LabeledField {...labeled("address_supplement", "sm:col-span-2")}>{textInput("address_supplement", 200)}</LabeledField>
         ) : null}
         {asked("street") ? (
-          <LabeledField {...labeled("street", "sm:col-span-2 lg:col-span-3")}>{textInput("street", 200)}</LabeledField>
+          <LabeledField {...labeled("street", "sm:col-span-2")}>{textInput("street", 200)}</LabeledField>
         ) : null}
         {asked("zip") ? <LabeledField {...labeled("zip")}>{textInput("zip", 20)}</LabeledField> : null}
         {asked("city") ? <LabeledField {...labeled("city")}>{textInput("city", PERSON_CITY_MAX)}</LabeledField> : null}

@@ -622,3 +622,46 @@ export function computeLabYAxisGeometry(series: Pick<PortalLabAnalyteSeries, "po
     refBandHigh,
   };
 }
+
+export type PortalLabMatrixRow = {
+  key: string;
+  analyteName: string;
+  unit: string | null;
+  referenceText: string | null;
+  /** The newest result of the analyte: its chart button and reference come from it. */
+  latest: PortalLabResult;
+  /** One result per day column (the newest of that day), keyed by the column's label. */
+  cells: Map<string, PortalLabResult>;
+};
+
+export type PortalLabMatrix = {
+  /** Day columns, newest first. */
+  dates: string[];
+  rows: PortalLabMatrixRow[];
+};
+
+/** One row per analyte and one column per day, so a value reads against its earlier ones. */
+export function buildLabMatrix(results: PortalLabResult[]): PortalLabMatrix {
+  const newestOfDate = new Map<string, string>();
+  const rows = new Map<string, PortalLabMatrixRow>();
+  for (const item of results) {
+    const date = formatLabDate(item.measured_at);
+    if ((newestOfDate.get(date) ?? "") < item.measured_at) newestOfDate.set(date, item.measured_at);
+    const key = analyteSeriesKey(item.analyte_name, item.unit);
+    let row = rows.get(key);
+    if (!row) {
+      row = { key, analyteName: item.analyte_name, unit: item.unit?.trim() || null, referenceText: null, latest: item, cells: new Map() };
+      rows.set(key, row);
+    }
+    if (item.measured_at > row.latest.measured_at) row.latest = item;
+    const shown = row.cells.get(date);
+    if (!shown || item.measured_at > shown.measured_at) row.cells.set(date, item);
+  }
+  for (const row of rows.values()) {
+    row.referenceText = row.latest.reference_text?.trim()
+      || [...row.cells.values()].map((item) => item.reference_text?.trim()).find(Boolean)
+      || null;
+  }
+  const dates = [...newestOfDate.entries()].sort((a, b) => (a[1] < b[1] ? 1 : -1)).map(([date]) => date);
+  return { dates, rows: [...rows.values()] };
+}

@@ -107,7 +107,7 @@ describe("contrast levels apart from the theme", () => {
 
   it("stores the level with the theme choice and ignores unknown levels", () => {
     expect(parseAppearancePreferences(JSON.stringify({ selectedId: DEFAULT_THEME.id, themes: [], contrast: "softer" })).contrast).toBe("softer");
-    expect(parseAppearancePreferences(JSON.stringify({ selectedId: DEFAULT_THEME.id, themes: [], contrast: "high" }))).toEqual(EMPTY_APPEARANCE);
+    expect(parseAppearancePreferences(JSON.stringify({ selectedId: DEFAULT_THEME.id, themes: [], contrast: "high" }))).toEqual({ selectedId: DEFAULT_THEME.id, themes: [] });
     const theme = parseAppearanceTheme(JSON.stringify(custom));
     expect(addAppearanceTheme({ ...EMPTY_APPEARANCE, contrast: "soft" }, theme).contrast).toBe("soft");
   });
@@ -134,7 +134,7 @@ describe("own control colours", () => {
     expect(preferences.controls).toEqual({ inputBorder: "#112233", text: "#000000" });
     expect(withControls(DEFAULT_THEME, preferences.controls).colors.inputBorder).toBe("#112233");
     expect(withControls(DEFAULT_THEME, undefined)).toBe(DEFAULT_THEME);
-    expect(parseAppearancePreferences(JSON.stringify({ ...stored, controls: { focus: "nope" } }))).toEqual(EMPTY_APPEARANCE);
+    expect(parseAppearancePreferences(JSON.stringify({ ...stored, controls: { focus: "nope" } }))).toEqual({ selectedId: DEFAULT_THEME.id, themes: [] });
   });
 
   it("uses the heading marker for section dots unless a personal dot colour is set", () => {

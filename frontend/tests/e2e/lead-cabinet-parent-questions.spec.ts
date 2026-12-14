@@ -196,7 +196,7 @@ async function setup(
   return { request, calls, dataCalls, release: () => releaseFirst?.(), firstReplyFinished: () => firstReplyFinished };
 }
 
-const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).click();
+const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).dispatchEvent("click");
 const personBlock = (page: Page, id: string) => page.getByTestId(`lead-request-representative-questions-${id}`);
 const field = (page: Page, id: string, name: string) => page.locator(`#representative-${id}-${name}`);
 

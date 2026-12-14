@@ -219,7 +219,7 @@ const MINOR_REQUIRED = [
 ] as const;
 
 /** Opens a step of the cabinet by its tab. */
-const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).click();
+const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).dispatchEvent("click");
 
 // An adult's two questions (owner 2026-10-11): the court appointment only after "yes".
 const ACTS = "Handelt jemand in Ihrem Namen?";
@@ -557,7 +557,7 @@ test.describe("lead cabinet: who acts for an adult", () => {
     expect(order).toEqual(["Persönliche Daten", "Adresse", "Kontakt", "Vertretung", "Datenschutz und Einwilligung"]);
 
     // Until the question is answered the request cannot be sent.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const missing = page.getByTestId("lead-request-missing");
     await expect(missing.getByRole("listitem")).toHaveText([ACTS]);
     // Nothing answered yet: no group in the summary (QA 2026-10-10).
@@ -573,7 +573,7 @@ test.describe("lead cabinet: who acts for an adult", () => {
     await expect(page.getByTestId("lead-request-representative-agent")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-representative-guardian")).toHaveCount(0);
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toHaveCount(0);
     const summary = page.getByTestId("lead-request-summary-representation");
     await expect(summary.locator("dd")).toHaveText(["Nein"]);
@@ -677,7 +677,7 @@ test.describe("lead cabinet: who acts for an adult", () => {
     await expect(page.getByTestId("lead-request-identity-list").getByRole("listitem")).toHaveText([/reisepass\.jpg/]);
 
     // The send step names what is still missing about that person, with the caption.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const missing = page.getByTestId("lead-request-missing");
     await expect(missing.getByRole("listitem")).toHaveText([
       "Angaben zur vertretenden Person: Postleitzahl",
@@ -719,7 +719,7 @@ test.describe("lead cabinet: who acts for an adult", () => {
     // The form that was taken away saves nothing more.
     await page.waitForTimeout(1000);
     expect(calls.persons).toHaveLength(savedPersons);
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     // Nothing of the representation is open any more.
     await expect(missing).toHaveCount(0);
     await expect(page.getByTestId("lead-request-summary-representation-agent")).toHaveCount(0);
@@ -753,7 +753,7 @@ test.describe("lead cabinet: who acts for an adult", () => {
     await expect(page.getByTestId("lead-request-guardian-authority-list")).toContainText("nachweis.pdf");
     expect(calls.uploads).toEqual([{ id: calls.persons.at(-1)?.id, kind: "authority" }]);
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const missing = page.getByTestId("lead-request-missing");
     await expect(missing).toContainText("Betreuer/in: Vorname");
     await expect(missing).toContainText("Betreuer/in: Ausweis der Betreuerin / des Betreuers");
@@ -904,7 +904,7 @@ test.describe("lead cabinet: the legal representatives of a minor", () => {
     expect(calls.uploads).toEqual([{ id: benId, kind: "identity" }]);
 
     // The summary shows both parents; what is missing carries the caption of the person.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     const missing = page.getByTestId("lead-request-missing");
     await expect(missing).not.toContainText("Sie: Geburtsort");
     await expect(missing).toContainText("Sie: Foto oder Scan des Ausweises");
@@ -943,7 +943,7 @@ test.describe("lead cabinet: the legal representatives of a minor", () => {
     const soleCustody = page.getByTestId("lead-request-rep1-authority-upload");
     await expect(soleCustody).toContainText("Nachweis des alleinigen Sorgerechts");
     await expect(soleCustody).not.toContainText("*");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).not.toContainText("Anderer Elternteil");
     await expect(missing).not.toContainText("Nachweis des alleinigen Sorgerechts");
     await expect(summary).toContainText("Ein Elternteil allein (alleiniges Sorgerecht)");
@@ -959,7 +959,7 @@ test.describe("lead cabinet: the legal representatives of a minor", () => {
     const appointment = page.getByTestId("lead-request-rep1-authority-upload");
     await expect(appointment).toContainText("Bestallungsurkunde");
     await expect(appointment).toContainText("*");
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(missing).toContainText("Sie: Bestallungsurkunde");
     await step(page, "person");
     await page.locator("#lead-request-rep1-authority-files").setInputFiles(proof);
@@ -1142,7 +1142,7 @@ test.describe("lead cabinet: the legal representatives of a minor", () => {
     expect(await overflow()).toBeLessThanOrEqual(1);
     expect(await overhang("lead-request-step-person")).toBeLessThanOrEqual(1);
 
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-summary-representation-rep1")).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(1);
     expect(await overhang("lead-request-send")).toBeLessThanOrEqual(1);

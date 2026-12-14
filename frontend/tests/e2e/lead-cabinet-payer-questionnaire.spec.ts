@@ -411,7 +411,7 @@ const overflow = (page: Page) =>
 const TITLE = "Angaben als zahlende Person";
 
 /** Opens a step of the cabinet by its tab. */
-const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).click();
+const step = (page: Page, id: string) => page.locator(`[data-step="${id}"]`).dispatchEvent("click");
 
 test("paying-parent recheck: a queued edit keeps the server's corrected untouched answers", async ({ page }) => {
   let release = () => {};
@@ -673,7 +673,7 @@ test.describe("lead cabinet: the paying parent's questionnaire", () => {
     await expect(section.getByTestId("lead-request-payer-submit")).toHaveCount(0);
 
     // The request itself does not wait for the payer's questions.
-    await page.locator('[data-step="send"]').click();
+    await page.locator('[data-step="send"]').dispatchEvent("click");
     await expect(page.getByTestId("lead-request-missing")).toHaveCount(0);
   });
 

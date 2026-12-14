@@ -1,4 +1,4 @@
-import { PortalInfoRow as InfoRow, PortalStatCard as StatCard, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
+import { PortalInfoRow as InfoRow, PortalSummary, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, CalendarClock, CircleCheck, Layers, LoaderCircle, PackageCheck, Pause, ReceiptText, RefreshCw } from "lucide-react";
 
@@ -215,21 +215,21 @@ export function PatientSubscriptionsPage() {
           <p className="text-sm text-muted-foreground">{t.portal_subscriptions_empty_title}</p>
         </Section>
       ) : <>
-        <section className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
-          <StatCard
-            className="col-span-2 md:col-span-1"
-            label={t.portal_subscriptions_total}
-            value={String(subscriptions.length)}
-            description={[
+        <PortalSummary items={[
+          {
+            label: t.portal_subscriptions_total,
+            value: subscriptions.length,
+            note: [
               `${grouped.active.length} ${pluralWord(lang, grouped.active.length, COUNTED_ACTIVE)}`,
               grouped.paused.length > 0
                 ? `${grouped.paused.length} ${pluralWord(lang, grouped.paused.length, COUNTED_PAUSED)}`
                 : "",
-            ].filter(Boolean).join(" · ")}
-          />
-          <StatCard label={t.portal_subscriptions_included_services} value={String(serviceCount)} />
-          <StatCard label={t.portal_subscriptions_payment_attention} value={String(paymentAttentionCount)} />
-        </section>
+            ].filter(Boolean).join(" · "),
+            visible: true,
+          },
+          { label: t.portal_subscriptions_included_services, value: serviceCount, visible: true },
+          { label: t.portal_subscriptions_payment_attention, value: paymentAttentionCount, visible: true },
+        ]} />
         {([
           [t.portal_subscriptions_active, CircleCheck, grouped.active],
           [PAUSED_SECTION_TITLE[lang === "de" ? "de" : "ru"], Pause, grouped.paused],
