@@ -52,6 +52,13 @@ services:
       # keeps the scan mandatory; the backend refuses to start with both flags set.
       GMED_UPLOAD_SCANNER_REQUIRED: "false"
       GMED_UPLOAD_SCANNER_DISABLED: "true"
+      # Video calls: the LiveKit service below, over the internal network.
+      # Key and secret are required here (scripts/deploy-dev-current.sh
+      # generates them), so a missing one fails the render before any swap
+      # instead of stopping the backend on a partial set.
+      GMED_LIVEKIT_URL: "http://livekit:7880"
+      GMED_LIVEKIT_API_KEY: "${GMED_LIVEKIT_API_KEY:?Set the DEV LiveKit API key}"
+      GMED_LIVEKIT_API_SECRET: "${GMED_LIVEKIT_API_SECRET:?Set the DEV LiveKit API secret}"
     networks: [default, invoice-internal, translation-internal]
     # Publish the metrics-only listener so monitoring's Prometheus can
     # scrape `gmed-dev:9091` via tailnet. The main API port (3000)
@@ -95,6 +102,58 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Video calls media server (DEV only; PROD has no such service and the
+  # backend keeps the feature off there). The browser reaches its signalling
+  # through Caddy at /livekit (port 7880 stays internal) and sends media
+  # straight to 7882/udp, or 7881/tcp as the fallback. It advertises only
+  # GMED_LIVEKIT_NODE_IP and asks no outside STUN server (use_external_ip
+  # false); no TURN, no Redis. The configuration is strict: an unknown key
+  # stops the server. The secret lives only in the env file.
+  # Profile `video`: the main `up` of the DEV deploy ignores it, and
+  # scripts/deploy-dev-current.sh starts it on its own after the release is
+  # final, so a failed pull or a busy port only warns. Nothing depends on it.
+  livekit:
+    profiles: ["video"]
+    image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
+    restart: unless-stopped
+    ports:
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # A 6-person call (camera, microphone, screen share each) is forwarding
+    # only, no transcoding: a few hundred MiB and about one core. The limits
+    # leave headroom and keep a runaway server from starving the DEV host.
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 2.0
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+          node_ip: "${GMED_LIVEKIT_NODE_IP:?Set GMED_LIVEKIT_NODE_IP (the DEV host public IPv4)}"
+        keys:
+          "${GMED_LIVEKIT_API_KEY:?Set the DEV LiveKit API key}": "${GMED_LIVEKIT_API_SECRET:?Set the DEV LiveKit API secret}"
+        webhook:
+          api_key: "${GMED_LIVEKIT_API_KEY:?Set the DEV LiveKit API key}"
+          urls:
+            - http://backend:3000/api/v1/public/livekit/webhook
+        room:
+          max_participants: 8
+          empty_timeout: 300
+          # The backend keeps a call open 60 s after the last staff member left.
+          departure_timeout: 60
+        logging:
+          level: info
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # --- Observability exporters --------------------------------------
   # Identical to PROD's sidecars in shape, with DEV-specific config.

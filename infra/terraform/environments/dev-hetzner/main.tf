@@ -41,6 +41,23 @@ module "firewall" {
   allow_http        = true
   allow_https       = true
   labels            = local.labels
+
+  # Video calls: LiveKit media straight from the browsers (UDP, with TCP as
+  # the fallback). Signalling stays on 443 through Caddy.
+  extra_inbound_rules = [
+    {
+      description = "LiveKit ICE/TCP"
+      protocol    = "tcp"
+      port        = "7881"
+      source_ips  = ["0.0.0.0/0", "::/0"]
+    },
+    {
+      description = "LiveKit ICE/UDP"
+      protocol    = "udp"
+      port        = "7882"
+      source_ips  = ["0.0.0.0/0", "::/0"]
+    },
+  ]
 }
 
 module "compute" {

@@ -215,9 +215,9 @@ export function IntakeBatchUploadDialog({
                       {formatFileSize(item.file.size)}
                       {item.error ? ` · ${item.error}` : ""}
                     </p>
-                    {item.duplicateOf?.length && item.status !== "uploaded" ? (
+                    {item.duplicates?.labels.length && item.status !== "uploaded" ? (
                       <p data-testid="intake-duplicate-warning" className="mt-0.5 text-xs text-amber-700">
-                        {metaText.intakeDuplicate(item.duplicateOf.join(", "))}
+                        {metaText.intakeDuplicate(item.duplicates)}
                       </p>
                     ) : null}
                   </div>

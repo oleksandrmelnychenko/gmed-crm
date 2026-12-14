@@ -36,6 +36,8 @@ import {
   usePatientDetailLabels,
 } from "../../model/detail-model";
 import type { RelationItem } from "../../model/detail-tab-types";
+import type { PatientDetail } from "../../model/list-model";
+import { apiFetch } from "@/lib/api";
 import {
   blankRelationForm,
   relationFormToPayload,
@@ -337,6 +339,29 @@ function PatientRelationEditorSheet({
                     : current.form.relatedName,
                 },
               }));
+              // An existing patient (e.g. the father) brings his phone, e-mail and
+              // address (owner 2026-12-13); fields staff already typed stay.
+              void apiFetch<PatientDetail>(`/patients/${nextPatientId}`)
+                .then((detail) => {
+                  dispatchRelationState((current) => {
+                    if (current.form.relatedPatientId !== nextPatientId) return {};
+                    const keep = (value: string, next: string | null | undefined) =>
+                      value.trim() ? value : (next ?? "").trim();
+                    return {
+                      form: {
+                        ...current.form,
+                        phone: keep(current.form.phone, detail.phone_primary),
+                        email: keep(current.form.email, detail.email),
+                        addressSupplement: keep(current.form.addressSupplement, detail.address_supplement),
+                        addressStreet: keep(current.form.addressStreet, detail.address_street),
+                        addressZip: keep(current.form.addressZip, detail.address_zip),
+                        addressCity: keep(current.form.addressCity, detail.address_city),
+                        addressCountry: keep(current.form.addressCountry, detail.address_country),
+                      },
+                    };
+                  });
+                })
+                .catch(() => {});
             }}
           >
             <option value="">

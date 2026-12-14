@@ -76,6 +76,9 @@ fn build_app_inner(app_state: state::AppState) -> Router {
         rate_limit::apply_auth_tight(routes::portal_access_request::public_router());
     let pay_link_public = rate_limit::apply_pay_link(payments::public_pay_link_router());
     let payment_webhook_public = rate_limit::apply_webhook(payments::public_webhook_router());
+    // LiveKit's webhook: outside `require_auth` (no IP allow-list, no
+    // maintenance mode); the general per-IP bucket fits one LiveKit server.
+    let livekit_webhook_public = rate_limit::apply_general(video::public_webhook_router());
 
     let misc_public = rate_limit::apply_general(
         Router::new()
@@ -124,6 +127,7 @@ fn build_app_inner(app_state: state::AppState) -> Router {
         .merge(access_request_public)
         .merge(pay_link_public)
         .merge(payment_webhook_public)
+        .merge(livekit_webhook_public)
         .merge(misc_public)
         .merge(protected)
         .fallback(api_not_found);

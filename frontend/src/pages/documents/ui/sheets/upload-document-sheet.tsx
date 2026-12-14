@@ -43,6 +43,7 @@ import {
   type DocumentsPageMetaText,
   type DocumentsPageText,
   type DocumentsPageTranslations,
+  type UploadDuplicates,
 } from "../../model/document-page-helpers";
 import type {
   AppointmentOption,
@@ -76,7 +77,7 @@ export type UploadDocumentSheetProps = {
   setUploadForm: Dispatch<SetStateAction<UploadFormState>>;
   uploadBusy: boolean;
   uploadError: string;
-  uploadDuplicateOf: string[];
+  uploadDuplicates: UploadDuplicates;
   uploadMedicalLocked: boolean;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   canManage: boolean;
@@ -102,7 +103,7 @@ export function UploadDocumentSheet({
   setUploadForm,
   uploadBusy,
   uploadError,
-  uploadDuplicateOf,
+  uploadDuplicates,
   uploadMedicalLocked,
   onFileChange,
   canManage,
@@ -149,9 +150,9 @@ export function UploadDocumentSheet({
                       selected={uploadForm.file}
                       onChange={onFileChange}
                     />
-                    {uploadForm.file && uploadDuplicateOf.length > 0 ? (
+                    {uploadForm.file && uploadDuplicates.labels.length > 0 ? (
                       <p data-testid="upload-duplicate-warning" className="mt-1 text-xs text-amber-700">
-                        {metaText.intakeDuplicate(uploadDuplicateOf.join(", "))}
+                        {metaText.intakeDuplicate(uploadDuplicates)}
                       </p>
                     ) : null}
                   </Field>

@@ -144,7 +144,7 @@ pub(super) fn portal_export_documents_sql() -> String {
     )
 }
 
-pub(super) const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
+pub(super) const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 15] = [
     (
         "consent_choice_history",
         &[
@@ -366,6 +366,16 @@ pub(super) const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
             "improvement_notes",
             "submitted_at",
             "reviewed_at",
+        ],
+    ),
+    (
+        "video_calls",
+        &[
+            "created_at",
+            "staff_joined_at",
+            "ended_at",
+            "end_reason",
+            "participants",
         ],
     ),
 ];

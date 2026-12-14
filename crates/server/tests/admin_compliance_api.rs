@@ -3448,3 +3448,313 @@ async fn erasure_cleans_source_lead_portal_choices_mail_uploads_and_guardians() 
         .unwrap();
     assert!(!active);
 }
+
+/// A call row with its participants, as the video module stores it. Returns
+/// the call id and the room name.
+async fn seed_video_call(
+    pool: &PgPool,
+    patient_id: Option<Uuid>,
+    created_by: Uuid,
+    participants: &[Uuid],
+    age: &str,
+) -> (Uuid, String) {
+    let room = format!("gmed-{}", Uuid::new_v4().simple());
+    let call_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO video_calls
+               (room_name, kind, patient_id, created_by, created_at,
+                staff_joined_at, ended_at, end_reason)
+           VALUES ($1, 'direct', $2, $3, now() - $4::interval,
+                   now() - $4::interval + interval '1 minute',
+                   now() - $4::interval + interval '30 minutes', 'completed')
+           RETURNING id"#,
+    )
+    .bind(&room)
+    .bind(patient_id)
+    .bind(created_by)
+    .bind(age)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    for user in participants {
+        sqlx::query("INSERT INTO video_call_participants (call_id, user_id) VALUES ($1, $2)")
+            .bind(call_id)
+            .bind(user)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    (call_id, room)
+}
+
+async fn seed_video_presence(pool: &PgPool, call_id: Uuid, user_id: Uuid, age: &str) {
+    sqlx::query(
+        r#"INSERT INTO video_call_presence (call_id, user_id, session_id, joined_at, left_at)
+           VALUES ($1, $2, $3, now() - $4::interval, now() - $4::interval + interval '5 minutes')"#,
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .bind(format!("PA_{}", Uuid::new_v4().simple()))
+    .bind(age)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_video_notification(pool: &PgPool, user_id: Uuid, call_id: Uuid) {
+    sqlx::query(
+        r#"INSERT INTO user_notifications (user_id, kind, title, entity_type, entity_id)
+           VALUES ($1, 'video_call_invite', 'Video call', 'video_call', $2)"#,
+    )
+    .bind(user_id)
+    .bind(call_id)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn anonymising_a_patient_deletes_the_patients_video_calls() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("erasure-video");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let login = seed_user(&pool, &format!("{tag}-login"), "patient").await;
+    let staff = seed_user(&pool, &format!("{tag}-staff"), "patient_manager").await;
+    let colleague = seed_user(&pool, &format!("{tag}-colleague"), "sales").await;
+    seed_patient_assignment(&pool, patient_id, login, admin_id).await;
+
+    let (patient_call, _) =
+        seed_video_call(&pool, Some(patient_id), staff, &[staff, login], "2 hours").await;
+    seed_video_presence(&pool, patient_call, staff, "119 minutes").await;
+    seed_video_presence(&pool, patient_call, login, "118 minutes").await;
+    seed_video_notification(&pool, login, patient_call).await;
+    seed_video_notification(&pool, staff, patient_call).await;
+    let (colleague_call, _) =
+        seed_video_call(&pool, None, staff, &[staff, colleague], "3 hours").await;
+    seed_video_presence(&pool, colleague_call, staff, "179 minutes").await;
+    seed_video_notification(&pool, colleague, colleague_call).await;
+
+    let execution =
+        erase_through_register(&app, patient_id, &auth_header_for(admin_id, "ceo")).await;
+    assert_eq!(
+        execution["execution"]["removed_video_calls"], 1,
+        "{execution}"
+    );
+
+    let count = |sql: &'static str, id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM video_calls WHERE patient_id = $1",
+            patient_id
+        )
+        .await,
+        0
+    );
+    for sql in [
+        "SELECT count(*) FROM video_calls WHERE id = $1",
+        "SELECT count(*) FROM video_call_participants WHERE call_id = $1",
+        "SELECT count(*) FROM video_call_presence WHERE call_id = $1",
+    ] {
+        assert_eq!(count(sql, patient_call).await, 0, "{sql}");
+    }
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM user_notifications WHERE entity_type = 'video_call' AND entity_id = $1",
+            patient_call
+        )
+        .await,
+        0
+    );
+
+    // The colleague call has no patient: it stays whole.
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM video_calls WHERE id = $1",
+            colleague_call
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM video_call_participants WHERE call_id = $1",
+            colleague_call
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM video_call_presence WHERE call_id = $1",
+            colleague_call
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM user_notifications WHERE entity_type = 'video_call' AND entity_id = $1",
+            colleague_call
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn the_patient_export_lists_video_calls_without_room_names_or_staff_names() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("export-video");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let login = seed_user(&pool, &format!("{tag}-login"), "patient").await;
+    let staff_tag = format!("{tag}-staff");
+    let staff = seed_user(&pool, &staff_tag, "patient_manager").await;
+    let colleague = seed_user(&pool, &format!("{tag}-colleague"), "sales").await;
+    seed_patient_assignment(&pool, patient_id, login, admin_id).await;
+
+    // Inserted newest first: the export orders by the start of the call.
+    let (newer, newer_room) =
+        seed_video_call(&pool, Some(patient_id), staff, &[staff, login], "1 hour").await;
+    seed_video_presence(&pool, newer, staff, "59 minutes").await;
+    seed_video_presence(&pool, newer, staff, "50 minutes").await;
+    let (older, older_room) =
+        seed_video_call(&pool, Some(patient_id), staff, &[staff, login], "2 days").await;
+    seed_video_presence(&pool, older, staff, "47 hours").await;
+    seed_video_presence(&pool, older, login, "46 hours").await;
+    // A call between colleagues is nobody's data export.
+    let (other, other_room) =
+        seed_video_call(&pool, None, staff, &[staff, colleague], "1 day").await;
+    seed_video_presence(&pool, other, staff, "23 hours").await;
+
+    let staff_export = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/admin/compliance/patient/{patient_id}/export?format=json"),
+        &auth_header_for(admin_id, "ceo"),
+        None,
+    )
+    .await;
+    assert_eq!(staff_export.0, StatusCode::OK, "{}", staff_export.1);
+    let portal_export = json_request(
+        &app,
+        "GET",
+        "/api/v1/me/export?format=json",
+        &auth_header_for(login, "patient"),
+        None,
+    )
+    .await;
+    assert_eq!(portal_export.0, StatusCode::OK, "{}", portal_export.1);
+
+    for (audience, body) in [("staff", &staff_export.1), ("portal", &portal_export.1)] {
+        let calls = body["video_calls"].as_array().expect(audience);
+        assert_eq!(calls.len(), 2, "{audience}: {body}");
+        // Oldest first.
+        assert_eq!(
+            calls[0]["participants"].as_array().unwrap().len(),
+            2,
+            "{audience}"
+        );
+        let first: Vec<(&str, bool, bool)> = calls[0]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["role"].as_str().unwrap(),
+                    p["joined_at"].is_string(),
+                    p["left_at"].is_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            first,
+            [("patient_manager", true, true), ("patient", true, true)],
+            "{audience}"
+        );
+        // Two connections of the staff member; the login never connected.
+        let second: Vec<(&str, bool, bool)> = calls[1]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["role"].as_str().unwrap(),
+                    p["joined_at"].is_string(),
+                    p["left_at"].is_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            second,
+            [
+                ("patient_manager", true, true),
+                ("patient_manager", true, true),
+                ("patient", false, false)
+            ],
+            "{audience}"
+        );
+        for call in calls {
+            assert!(call["created_at"].is_string(), "{audience}");
+            assert!(call["staff_joined_at"].is_string(), "{audience}");
+            assert!(call["ended_at"].is_string(), "{audience}");
+            assert_eq!(call["end_reason"], "completed", "{audience}");
+            let mut keys: Vec<&str> = call
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                [
+                    "created_at",
+                    "end_reason",
+                    "ended_at",
+                    "participants",
+                    "staff_joined_at"
+                ],
+                "{audience}"
+            );
+            for participant in call["participants"].as_array().unwrap() {
+                let mut keys: Vec<&str> = participant
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                keys.sort_unstable();
+                assert_eq!(keys, ["joined_at", "left_at", "role"], "{audience}");
+            }
+        }
+        let text = body.to_string();
+        for forbidden in [
+            older_room.as_str(),
+            newer_room.as_str(),
+            other_room.as_str(),
+            staff_tag.as_str(),
+            &staff.to_string(),
+            &colleague.to_string(),
+            &older.to_string(),
+            &newer.to_string(),
+            &other.to_string(),
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{audience} export leaks {forbidden}"
+            );
+        }
+    }
+}

@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { SelectField, type SelectFieldOption } from "@/components/ui/select-field";
+import type { EnterChoice } from "@/lib/video-call/call-store";
+import { openCameraPreview } from "@/lib/video-call/livekit-room";
+import { initialsOf, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
+
+import { useCallScreen } from "./video-call-provider";
+
+/** `""` = the browser's default device, `"off"` = enter without it. */
+export interface PrejoinChoice {
+  camera: string;
+  microphone: string;
+}
+
+const OFF = "off";
+
+function deviceOptions(
+  devices: { id: string; label: string }[],
+  word: string,
+  offWord: string,
+): SelectFieldOption[] {
+  const listed = devices.map((device, index) => ({ value: device.id, label: device.label || `${word} ${index + 1}` }));
+  return [...(listed.length > 0 ? listed : [{ value: "", label: word }]), { value: OFF, label: offWord }];
+}
+
+/** The device shown as chosen: the default means the first listed one. */
+function shownDevice(choice: string, devices: { id: string }[]): string {
+  return choice === "" && devices[0] ? devices[0].id : choice;
+}
+
+export function enterChoiceOf(choice: PrejoinChoice): EnterChoice {
+  const id = (value: string) => (value === "" || value === OFF ? undefined : value);
+  return {
+    mic: choice.microphone !== OFF,
+    cam: choice.camera !== OFF,
+    micDeviceId: id(choice.microphone),
+    camDeviceId: id(choice.camera),
+  };
+}
+
+/**
+ * Before entering: the own picture, camera and microphone, «Войти в звонок».
+ * A patient waits here until a GMED staff member is in. Closing the dialog
+ * before entering cancels the pre-join; while connecting it cannot be closed.
+ */
+export function VideoCallPrejoinView({
+  screen,
+  choice,
+  previewDenied,
+  previewMissing = false,
+  entering = false,
+  previewRef,
+  onChoiceChange,
+  onEnter,
+  onRetry,
+  onCancel,
+  onLeave,
+}: {
+  screen: CallScreen;
+  choice: PrejoinChoice;
+  previewDenied: boolean;
+  /** No camera on this device: not a refusal, the call goes on with the microphone. */
+  previewMissing?: boolean;
+  /** The enter request is out (before the store says «connecting»): devices are fixed. */
+  entering?: boolean;
+  previewRef: (element: HTMLVideoElement | null) => void;
+  onChoiceChange: (choice: PrejoinChoice) => void;
+  onEnter: () => void;
+  onRetry: () => void;
+  onCancel: () => void;
+  onLeave: () => void;
+}) {
+  const { snapshot, texts } = screen;
+  const call = snapshot.call;
+  const connecting = snapshot.phase === "connecting";
+  const busy = connecting || entering;
+  const open = Boolean(call) && (snapshot.phase === "prejoin" || connecting);
+  if (!call) return null;
+
+  const waiting = snapshot.waitingForStaff && !screen.isStaff;
+  const cameraOff = choice.camera === OFF;
+  const showPreview = snapshot.phase === "prejoin" && !entering && !waiting && !cameraOff && !previewDenied && !previewMissing;
+  const name = otherPartyLabel(call, screen.meId);
+  const denied = snapshot.error === "device_denied" || previewDenied;
+  const errorText =
+    snapshot.error === "call_full"
+      ? texts.call_full
+      : snapshot.error === "connect_failed"
+        ? texts.connect_failed
+        : denied
+          ? texts.device_denied
+          : previewMissing && !cameraOff
+            ? texts.camera_missing
+            : null;
+  const { cameras, microphones } = snapshot.devices;
+
+  return (
+    <Dialog
+      open={open}
+      allowImplicitDismissal
+      onOpenChange={(next, details) => {
+        // The X and Escape cancel; a stray click beside the dialog does not
+        // (an answered call would stop ringing here).
+        if (next || connecting) return;
+        if (details?.reason === "outside-press") {
+          details.cancel();
+          return;
+        }
+        onCancel();
+      }}
+    >
+      <DialogContent
+        data-testid="video-call-prejoin"
+        showCloseButton={!connecting}
+        closeLabel={texts.leave}
+        className="sm:max-w-md"
+      >
+        <div className="grid gap-1">
+          <DialogTitle>{screen.isStaff ? texts.call : texts.call_with_gmed}</DialogTitle>
+          {name ? <DialogDescription>{name}</DialogDescription> : null}
+        </div>
+
+        <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
+          {showPreview ? (
+            <video ref={previewRef} autoPlay playsInline muted className="size-full -scale-x-100 object-cover" />
+          ) : (
+            <span aria-hidden="true" className="flex size-16 items-center justify-center rounded-full bg-background text-xl font-semibold text-foreground">
+              {initialsOf(name || texts.you)}
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5">
+            <span className="text-[13px] font-medium text-foreground">{texts.camera}</span>
+            <SelectField
+              aria-label={texts.camera}
+              value={shownDevice(choice.camera, cameras)}
+              options={deviceOptions(cameras, texts.camera, texts.camera_off)}
+              disabled={busy}
+              onValueChange={(camera) => onChoiceChange({ ...choice, camera })}
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-[13px] font-medium text-foreground">{texts.mic}</span>
+            <SelectField
+              aria-label={texts.mic}
+              value={shownDevice(choice.microphone, microphones)}
+              options={deviceOptions(microphones, texts.mic, texts.mic_off)}
+              disabled={busy}
+              onValueChange={(microphone) => onChoiceChange({ ...choice, microphone })}
+            />
+          </label>
+        </div>
+
+        {waiting ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {texts.waiting_staff}
+          </p>
+        ) : null}
+        {errorText ? (
+          <p role="alert" className="text-sm text-destructive">
+            {errorText}
+          </p>
+        ) : null}
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          {connecting ? (
+            // The join is under way: the call's own «Выйти» is the way out.
+            <Button type="button" variant="outline" size="lg" aria-label={texts.leave} onClick={onLeave}>
+              {texts.leave}
+            </Button>
+          ) : null}
+          {denied ? (
+            <Button type="button" variant="outline" size="lg" aria-label={texts.retry} onClick={onRetry} disabled={busy}>
+              {texts.retry}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="lg"
+            aria-label={texts.enter}
+            onClick={onEnter}
+            disabled={waiting || busy}
+          >
+            {texts.enter}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The own camera picture while the pre-join is open; released on every way out. */
+function useCameraPreview(active: boolean, deviceId: string, attempt: number, onGranted: () => void) {
+  const [denied, setDenied] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [element, setElement] = useState<HTMLVideoElement | null>(null);
+  const previewRef = useRef<{ stop(): void } | null>(null);
+  const grantedRef = useRef(onGranted);
+  useEffect(() => {
+    grantedRef.current = onGranted;
+  }, [onGranted]);
+
+  const stop = useCallback(() => {
+    previewRef.current?.stop();
+    previewRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!active || !element) return undefined;
+    let cancelled = false;
+    let detach: (() => void) | null = null;
+    void openCameraPreview(deviceId || undefined).then(
+      (preview) => {
+        if (cancelled) {
+          preview.stop();
+          return;
+        }
+        previewRef.current = preview;
+        detach = preview.attach(element);
+        setDenied(false);
+        setMissing(false);
+        grantedRef.current();
+      },
+      (error: unknown) => {
+        if (cancelled) return;
+        // A device without a camera is not a refusal.
+        const name = error instanceof Error ? error.name : "";
+        const noCamera = name === "NotFoundError" || name === "OverconstrainedError";
+        setMissing(noCamera);
+        setDenied(!noCamera);
+      },
+    );
+    return () => {
+      cancelled = true;
+      detach?.();
+      stop();
+    };
+  }, [active, attempt, deviceId, element, stop]);
+
+  return { denied, missing, setElement, stop, setDenied };
+}
+
+export function VideoCallPrejoin() {
+  const screen = useCallScreen();
+  const [choice, setChoice] = useState<PrejoinChoice>({ camera: "", microphone: "" });
+  const [attempt, setAttempt] = useState(0);
+  const [entering, setEntering] = useState(false);
+  const snapshot = screen?.snapshot;
+  const actions = screen?.actions;
+  const prejoinOpen = snapshot?.phase === "prejoin";
+  const waiting = Boolean(snapshot?.waitingForStaff) && !screen?.isStaff;
+  const loadDevices = useCallback(() => void actions?.loadDevices(), [actions]);
+
+  const preview = useCameraPreview(
+    // Never while entering: the room asks for the camera then, once.
+    Boolean(prejoinOpen && !waiting && !entering && choice.camera !== OFF),
+    choice.camera,
+    attempt,
+    loadDevices,
+  );
+
+  const callId = snapshot?.call?.id ?? null;
+  useEffect(() => {
+    if (prejoinOpen && callId) loadDevices();
+  }, [callId, loadDevices, prejoinOpen]);
+
+  if (!screen || !snapshot || !actions) return null;
+
+  const enter = () => {
+    // The preview holds the camera; the room takes it anew.
+    preview.stop();
+    setEntering(true);
+    void actions.enter(enterChoiceOf(choice)).finally(() => setEntering(false));
+  };
+
+  return (
+    <VideoCallPrejoinView
+      screen={screen}
+      choice={choice}
+      previewDenied={preview.denied}
+      previewMissing={preview.missing}
+      entering={entering}
+      previewRef={preview.setElement}
+      onChoiceChange={setChoice}
+      onEnter={enter}
+      onRetry={() => {
+        preview.setDenied(false);
+        // The room was refused the devices: enter again, without re-opening
+        // the preview in the same click (the camera is asked for once).
+        if (snapshot.error === "device_denied") enter();
+        else setAttempt((value) => value + 1);
+      }}
+      onLeave={() => void actions.leave()}
+      onCancel={() => {
+        // Before entering, «leave» drops the pre-join. For a call I was rung
+        // for and never entered, cancelling (button, X or Escape) declines it
+        // on the server; for my own call the server hears nothing.
+        if (snapshot.phase === "prejoin") void actions.leave();
+      }}
+    />
+  );
+}

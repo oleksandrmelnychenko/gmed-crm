@@ -30,9 +30,11 @@ import {
 } from "./document-model";
 import {
   MAX_DOCUMENT_UPLOAD_BYTES,
+  NO_UPLOAD_DUPLICATES,
   type DocumentsPageMetaText,
   type DocumentsPageTranslations,
   type IntakeUploadItem,
+  type UploadDuplicates,
 } from "./document-page-helpers";
 import type {
   AppointmentOption,
@@ -43,28 +45,61 @@ import type {
   UploadFormState,
 } from "./types";
 
-async function documentsNamedLike(fileName: string): Promise<string[]> {
-  const name = fileName.trim();
-  if (!name) return [];
+async function fileSha256(file: File): Promise<string | null> {
   try {
+    if (!globalThis.crypto?.subtle) return null;
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+  } catch {
+    return null;
+  }
+}
+
+function duplicateLabel(document: DocumentItem): string {
+  return (
+    [document.document_number, document.patient_name].filter(Boolean).join(" · ") ||
+    document.auto_name
+  );
+}
+
+/**
+ * The same content anywhere in the archive, whatever its name (owner
+ * 2026-12-13); otherwise the same file name, which may be a new version
+ * (client 2026-12-12). Both are warnings, never a refusal.
+ */
+export async function documentsLikeFile(file: File): Promise<UploadDuplicates> {
+  try {
+    const sha256 = await fileSha256(file);
+    if (sha256) {
+      const page = await fetchDocumentListPage(
+        `/documents?${new URLSearchParams({ content_sha256: sha256 }).toString()}`,
+        0,
+      );
+      if (page.items.length > 0) {
+        return {
+          labels: page.items.slice(0, 3).map(duplicateLabel),
+          sameContent: true,
+        };
+      }
+    }
+    const name = file.name.trim();
+    if (!name) return NO_UPLOAD_DUPLICATES;
     const page = await fetchDocumentListPage(
       `/documents?${new URLSearchParams({ search: name }).toString()}`,
       0,
     );
-    return page.items
+    const labels = page.items
       .filter(
         (document) =>
           document.original_filename?.trim().toLowerCase() === name.toLowerCase(),
       )
       .slice(0, 3)
-      .map(
-        (document) =>
-          [document.document_number, document.patient_name]
-            .filter(Boolean)
-            .join(" · ") || document.auto_name,
-      );
+      .map(duplicateLabel);
+    return { labels, sameContent: false };
   } catch {
-    return [];
+    return NO_UPLOAD_DUPLICATES;
   }
 }
 
@@ -121,7 +156,9 @@ export function useDocumentsUploadAndIntake({
   >([]);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadError, setUploadError] = useState("");
-  const [uploadDuplicateOf, setUploadDuplicateOf] = useState<string[]>([]);
+  const [uploadDuplicates, setUploadDuplicates] = useState<UploadDuplicates>(
+    NO_UPLOAD_DUPLICATES,
+  );
 
   const [intakeUploadItems, setIntakeUploadItems] = useState<IntakeUploadItem[]>(
     [],
@@ -176,11 +213,11 @@ export function useDocumentsUploadAndIntake({
 
   async function findIntakeDuplicates(items: IntakeUploadItem[]) {
     for (const item of items) {
-      const labels = await documentsNamedLike(item.file.name);
-      if (labels.length === 0) continue;
+      const duplicates = await documentsLikeFile(item.file);
+      if (duplicates.labels.length === 0) continue;
       setIntakeUploadItems((current) =>
         current.map((entry) =>
-          entry.id === item.id ? { ...entry, duplicateOf: labels } : entry,
+          entry.id === item.id ? { ...entry, duplicates } : entry,
         ),
       );
     }
@@ -343,10 +380,12 @@ export function useDocumentsUploadAndIntake({
       ...current,
       file,
     }));
-    setUploadDuplicateOf([]);
+    setUploadDuplicates(NO_UPLOAD_DUPLICATES);
     if (file) {
-      void documentsNamedLike(file.name).then((labels) => {
-        setUploadDuplicateOf((current) => (labels.length > 0 ? labels : current));
+      void documentsLikeFile(file).then((duplicates) => {
+        setUploadDuplicates((current) =>
+          duplicates.labels.length > 0 ? duplicates : current,
+        );
       });
     }
   }
@@ -619,7 +658,7 @@ export function useDocumentsUploadAndIntake({
     uploadAppointments,
     uploadBusy,
     uploadError,
-    uploadDuplicateOf,
+    uploadDuplicates,
     uploadMedicalLocked,
     intakeUploadItems,
     setIntakeUploadItems,

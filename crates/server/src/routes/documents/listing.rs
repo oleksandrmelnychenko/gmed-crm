@@ -26,6 +26,7 @@ pub(super) struct DocumentListQuery {
     pub(super) paged: Option<bool>,
     pub(super) offset: Option<i64>,
     pub(super) limit: Option<i64>,
+    pub(super) content_sha256: Option<String>,
 }
 
 pub(super) const DOCUMENT_LIST_BATCH: i64 = 300;
@@ -551,6 +552,7 @@ pub(super) const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.
                   OR (d.version_root_document_id = ANY($26)
                       AND EXISTS(SELECT 1 FROM documents newer WHERE newer.replaces_document_id = d.id)))
              AND ($27::text IS NULL OR document_signature_state(d.id) = $27)
+             AND ($29::text IS NULL OR d.content_sha256 = $29)
              -- Validity filter (services::document_validity, 30 days =
              -- EXPIRING_DAYS); $25 is the Berlin day.
              -- A signed Kostenvoranschlag is an accepted offer whose date no
@@ -629,6 +631,7 @@ pub(super) async fn attach_previous_versions(
             .bind(None::<String>)
             .bind(crate::app_time::today())
             .bind(Some(roots))
+            .bind(None::<String>)
             .bind(None::<String>)
             .bind(None::<String>)
             .fetch_all(&state.db)
@@ -793,6 +796,11 @@ pub(super) async fn list_documents(
         Some(_) => return err(StatusCode::BAD_REQUEST, "Invalid signature_state filter"),
     };
 
+    let content_sha256_filter = query
+        .content_sha256
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()));
     let paged = query.paged.unwrap_or(false);
     let requested_offset = query.offset.unwrap_or(0).max(0);
     if paged && requested_offset > DOCUMENT_LIST_MAX_OFFSET {
@@ -848,6 +856,7 @@ pub(super) async fn list_documents(
             .bind(None::<Vec<Uuid>>)
             .bind(signature_state_filter.as_deref())
             .bind(list_sort)
+            .bind(content_sha256_filter.as_deref())
             .fetch_all(&state.db)
             .await
         {

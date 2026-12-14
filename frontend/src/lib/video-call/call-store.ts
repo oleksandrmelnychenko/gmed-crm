@@ -1,0 +1,875 @@
+import { livekitUrl, type VideoCall } from "./api";
+import {
+  DISCONNECT_REMOVED,
+  DISCONNECT_TAKEN_OVER,
+  type CallDevice,
+  type CallRoom,
+  type CallRoomEvent,
+  type RoomTile,
+} from "./livekit-room";
+import type { TabClaim } from "./tab-claim";
+
+/**
+ * The one call of this tab, outside any page: header panel, mini window and
+ * expanded view are views of this store, so moving between sections (or a
+ * page falling into the error boundary) never ends the call. Only `leave`,
+ * `endForAll`, `reset` and an end on the server disconnect the room.
+ *
+ * Plain TypeScript with injected dependencies; the server is the truth and
+ * every realtime event only triggers a re-read (`refresh`).
+ */
+
+/** How long a ring stays on screen, counted from when this tab first saw it. */
+export const RING_WINDOW_MS = 45_000;
+/** While connected the idle logout is told about activity this often. */
+export const ACTIVITY_INTERVAL_MS = 60_000;
+/** While waiting for staff or ringing, the server is re-read this often (a lost event must not strand anyone). */
+export const POLL_INTERVAL_MS = 10_000;
+/** sessionStorage: the call this tab was connected to (survives a reload; never a token). */
+const CONNECTED_CALL_KEY = "gmed_video_call_connected";
+
+export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
+export type VideoCallView = "panel" | "expanded";
+export type VideoCallError = "device_denied" | "connect_failed" | "call_full";
+export type VideoCallNotice = { kind: "declined" | "ended" | "staff_left"; name?: string };
+
+export interface CallTile {
+  key: string;
+  userId: string;
+  name: string;
+  role: string;
+  isLocal: boolean;
+  kind: "camera" | "screen";
+  micOn: boolean;
+  camOn: boolean;
+}
+
+export interface VideoCallSnapshot {
+  phase: VideoCallPhase;
+  view: VideoCallView;
+  call: VideoCall | null;
+  waitingForStaff: boolean;
+  incoming: VideoCall[];
+  resumable: VideoCall | null;
+  micOn: boolean;
+  camOn: boolean;
+  sharing: boolean;
+  canShareScreen: boolean;
+  audioBlocked: boolean;
+  devices: { cameras: CallDevice[]; microphones: CallDevice[] };
+  tiles: CallTile[];
+  connectedAt: number | null;
+  error: VideoCallError | null;
+  notice: VideoCallNotice | null;
+}
+
+export interface VideoCallApi {
+  fetchActiveVideoCalls(): Promise<VideoCall[]>;
+  fetchVideoCall(id: string): Promise<VideoCall>;
+  createVideoCall(input: { peerUserId: string; patientId?: string | null }): Promise<VideoCall>;
+  joinVideoCall(id: string): Promise<{ token: string; call: VideoCall }>;
+  leaveVideoCall(id: string): Promise<void>;
+  declineVideoCall(id: string): Promise<void>;
+  endVideoCall(id: string): Promise<void>;
+}
+
+export interface VideoCallStoreDeps {
+  api: VideoCallApi;
+  createRoom: () => Promise<CallRoom>;
+  now: () => number;
+  setTimer: (fn: () => void, ms: number) => unknown;
+  clearTimer: (handle: unknown) => void;
+  claim: TabClaim;
+  markActivity: () => void;
+  me: () => { id: string; isStaff: boolean } | null;
+  listCallDevices: () => Promise<{ cameras: CallDevice[]; microphones: CallDevice[] }>;
+  canShareScreen: () => boolean;
+  /** Defaults to `sessionStorage`. */
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** The media server URL; defaults to `livekitUrl(window.location)`. */
+  serverUrl?: () => string;
+}
+
+export interface EnterChoice {
+  mic: boolean;
+  cam: boolean;
+  micDeviceId?: string;
+  camDeviceId?: string;
+}
+
+export interface VideoCallStore {
+  getSnapshot(): VideoCallSnapshot;
+  subscribe(listener: () => void): () => void;
+  refresh(): Promise<void>;
+  onRealtimeEvent(callId: string): void;
+  /** Creates (or reuses) the call and opens the pre-join; API errors are rethrown. */
+  startCall(input: { peerUserId: string; patientId?: string | null }): Promise<void>;
+  openPrejoin(callId: string): Promise<void>;
+  enter(choice: EnterChoice): Promise<void>;
+  decline(callId: string): Promise<void>;
+  toggleMic(): Promise<void>;
+  toggleCam(): Promise<void>;
+  toggleScreenShare(): Promise<void>;
+  loadDevices(): Promise<void>;
+  switchDevice(kind: "camera" | "microphone", deviceId: string): Promise<void>;
+  enableAudio(): Promise<void>;
+  setView(view: VideoCallView): void;
+  leave(): Promise<void>;
+  endForAll(): Promise<void>;
+  reset(): void;
+}
+
+type BaseState = Omit<VideoCallSnapshot, "incoming" | "resumable" | "tiles">;
+
+/** The server's code of a failed request: the video routes put it in `body.code`, the chat's own checks (e.g. 422 `patient_context_required`) only in `body.error`, which `ApiRequestError.code` carries. */
+export function errorCode(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  const { body, code } = error as { body?: { code?: unknown } | null; code?: unknown };
+  if (typeof body?.code === "string") return body.code;
+  return typeof code === "string" ? code : null;
+}
+
+function errorStatus(error: unknown): number | null {
+  if (typeof error !== "object" || error === null) return null;
+  const { status } = error as { status?: unknown };
+  return typeof status === "number" ? status : null;
+}
+
+/** The call is gone for me: ended, unknown, or no longer allowed. */
+function isGone(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === 404 || status === 403 || errorCode(error) === "video_call_ended";
+}
+
+const TILE_RANK = (tile: RoomTile) => {
+  if (!tile.isLocal) return tile.kind === "screen" ? 0 : 1;
+  return tile.kind === "camera" ? 2 : 3;
+};
+
+/** A remote screen first, then the others, the own camera, the own screen last. */
+export function sortTiles<T extends RoomTile>(tiles: T[]): T[] {
+  return tiles
+    .map((tile, index) => ({ tile, index }))
+    .sort((a, b) => TILE_RANK(a.tile) - TILE_RANK(b.tile) || a.index - b.index)
+    .map(({ tile }) => tile);
+}
+
+/** The notice for a call that ended on the server while I was in it. */
+export function noticeFor(call: VideoCall | null, meId: string | null): VideoCallNotice {
+  if (call?.end_reason === "declined") {
+    const name =
+      call.kind === "direct"
+        ? call.participants.find((p) => p.state === "declined" && p.user_id !== meId)?.name
+        : undefined;
+    return name ? { kind: "declined", name } : { kind: "declined" };
+  }
+  if (call?.end_reason === "staff_left") return { kind: "staff_left" };
+  return { kind: "ended" };
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function defaultStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined {
+  try {
+    return typeof sessionStorage === "undefined" ? undefined : sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
+  const storage = deps.storage ?? defaultStorage();
+  const serverUrl = deps.serverUrl ?? (() => livekitUrl(window.location));
+  const canShare = deps.canShareScreen();
+
+  const initialBase = (): BaseState => ({
+    phase: "idle",
+    view: "panel",
+    call: null,
+    waitingForStaff: false,
+    micOn: false,
+    camOn: false,
+    sharing: false,
+    canShareScreen: canShare,
+    audioBlocked: false,
+    devices: { cameras: [], microphones: [] },
+    connectedAt: null,
+    error: null,
+    notice: null,
+  });
+
+  /** Everything that ends the time in a call, back to idle. */
+  const outOfCall: Partial<BaseState> = {
+    phase: "idle",
+    call: null,
+    waitingForStaff: false,
+    micOn: false,
+    camOn: false,
+    sharing: false,
+    audioBlocked: false,
+    connectedAt: null,
+  };
+
+  let base = initialBase();
+  let snapshot: VideoCallSnapshot = { ...base, incoming: [], resumable: null, tiles: [] };
+  const listeners = new Set<() => void>();
+
+  let active: VideoCall[] = [];
+  const firstSeen = new Map<string, number>();
+  const claimedElsewhere = new Set<string>();
+  /** Answered or declined in this tab: never rings here again. */
+  const handled = new Set<string>();
+  /** Left here, the server's leave still in flight: not offered again. */
+  const leaving = new Set<string>();
+  /** Taken over by another device or removed: not offered again until entered anew. */
+  const noResume = new Set<string>();
+
+  let room: CallRoom | null = null;
+  let roomOff: (() => void) | null = null;
+  let roomTiles: RoomTile[] = [];
+  /** Bumped by everything that makes earlier answers stale. */
+  let epoch = 0;
+  let refreshSeq = 0;
+  let entering = false;
+  let joined = false;
+  let pendingChoice: EnterChoice | null = null;
+  const chosen: { camera?: string; microphone?: string } = {};
+  const toggling = new Set<"mic" | "cam" | "screen">();
+  let ringTimer: unknown = null;
+  let ringTimerAt: number | null = null;
+  let activityTimer: unknown = null;
+  let pollTimer: unknown = null;
+
+  // --- storage ---------------------------------------------------------------
+  const remembered = (): string | null => {
+    try {
+      return storage?.getItem(CONNECTED_CALL_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const remember = (callId: string) => {
+    try {
+      storage?.setItem(CONNECTED_CALL_KEY, callId);
+    } catch {
+      /* Storage unavailable: a reload just does not offer the call again. */
+    }
+  };
+  const forget = () => {
+    try {
+      storage?.removeItem(CONNECTED_CALL_KEY);
+    } catch {
+      /* Storage unavailable. */
+    }
+  };
+
+  // --- derived state ---------------------------------------------------------
+  const myState = (call: VideoCall, meId: string) => call.participants.find((p) => p.user_id === meId)?.state;
+
+  const ringingForMe = (meId: string, now: number) =>
+    active.filter(
+      (call) =>
+        call.state === "ringing" &&
+        // The server rings only once a staff member is in.
+        call.staff_joined_at !== null &&
+        call.initiator_user_id !== meId &&
+        call.id !== base.call?.id &&
+        !handled.has(call.id) &&
+        !claimedElsewhere.has(call.id) &&
+        myState(call, meId) === "invited" &&
+        (firstSeen.get(call.id) ?? now) + RING_WINDOW_MS > now,
+    );
+
+  const computeIncoming = (): VideoCall[] => {
+    const me = deps.me();
+    return me ? ringingForMe(me.id, deps.now()) : [];
+  };
+
+  const computeResumable = (): VideoCall | null => {
+    const me = deps.me();
+    if (!me || base.phase !== "idle") return null;
+    const stored = remembered();
+    return (
+      active.find(
+        (call) =>
+          call.state !== "ended" &&
+          !leaving.has(call.id) &&
+          !noResume.has(call.id) &&
+          (myState(call, me.id) === "present" || call.id === stored),
+      ) ?? null
+    );
+  };
+
+  const computeTiles = (): CallTile[] => {
+    const people = base.call?.participants ?? [];
+    return sortTiles(roomTiles).map((tile) => {
+      const person = people.find((p) => p.user_id === tile.userId);
+      return { ...tile, name: person?.name ?? "", role: person?.role ?? "" };
+    });
+  };
+
+  const scheduleRingTimer = (incoming: VideoCall[]) => {
+    let next: number | null = null;
+    for (const call of incoming) {
+      const expiry = (firstSeen.get(call.id) ?? deps.now()) + RING_WINDOW_MS;
+      if (next === null || expiry < next) next = expiry;
+    }
+    if (next === ringTimerAt) return;
+    if (ringTimer !== null) deps.clearTimer(ringTimer);
+    ringTimer = null;
+    ringTimerAt = next;
+    if (next === null) return;
+    ringTimer = deps.setTimer(
+      () => {
+        ringTimer = null;
+        ringTimerAt = null;
+        publish();
+      },
+      Math.max(0, next - deps.now()),
+    );
+  };
+
+  const schedulePoll = (next: VideoCallSnapshot) => {
+    const needed = (next.phase === "prejoin" && next.waitingForStaff) || next.incoming.length > 0;
+    if (!needed) {
+      if (pollTimer !== null) deps.clearTimer(pollTimer);
+      pollTimer = null;
+      return;
+    }
+    if (pollTimer !== null) return;
+    pollTimer = deps.setTimer(() => {
+      pollTimer = null;
+      // Re-arms through `publish`, also when the refresh failed or was stale.
+      void refresh().then(() => publish());
+    }, POLL_INTERVAL_MS);
+  };
+
+  function publish(patch: Partial<BaseState> = {}) {
+    base = { ...base, ...patch };
+    const next: VideoCallSnapshot = {
+      ...base,
+      incoming: computeIncoming(),
+      resumable: computeResumable(),
+      tiles: computeTiles(),
+    };
+    scheduleRingTimer(next.incoming);
+    schedulePoll(next);
+    const keys = Object.keys(next) as (keyof VideoCallSnapshot)[];
+    if (keys.every((key) => sameValue(next[key], snapshot[key]))) return;
+    snapshot = next;
+    for (const listener of [...listeners]) listener();
+  }
+
+  // --- room ------------------------------------------------------------------
+  const inCall = () => base.phase === "connected" || base.phase === "reconnecting";
+
+  const stopActivity = () => {
+    if (activityTimer !== null) deps.clearTimer(activityTimer);
+    activityTimer = null;
+  };
+  const startActivity = () => {
+    stopActivity();
+    const tick = () => {
+      activityTimer = null;
+      if (!inCall()) return;
+      deps.markActivity();
+      activityTimer = deps.setTimer(tick, ACTIVITY_INTERVAL_MS);
+    };
+    activityTimer = deps.setTimer(tick, ACTIVITY_INTERVAL_MS);
+  };
+
+  /** Detaches and disconnects the room (stopping every local track). */
+  const releaseRoom = (): Promise<void> => {
+    const current = room;
+    room = null;
+    roomOff?.();
+    roomOff = null;
+    roomTiles = [];
+    return current ? current.disconnect().catch(() => undefined) : Promise.resolve();
+  };
+
+  const onRoomEvent = (owner: CallRoom) => (event: CallRoomEvent) => {
+    if (owner !== room) return;
+    switch (event.type) {
+      case "tracks":
+        roomTiles = event.tiles;
+        publish();
+        return;
+      case "local":
+        publish({ micOn: event.micOn, camOn: event.camOn, sharing: event.sharing });
+        return;
+      case "audio":
+        publish({ audioBlocked: event.blocked });
+        return;
+      case "connection":
+        if (event.state === "reconnecting" && base.phase === "connected") publish({ phase: "reconnecting" });
+        else if (event.state === "connected" && base.phase === "reconnecting") publish({ phase: "connected" });
+        else if (event.state === "disconnected" && inCall()) {
+          if (event.reason === DISCONNECT_TAKEN_OVER || event.reason === DISCONNECT_REMOVED) endedHere();
+          else void roomDropped();
+        }
+        return;
+    }
+  };
+
+  /** The call ended on the server (or is no longer mine) while I had it open. */
+  const endedOnServer = (call: VideoCall | null, callId: string) => {
+    epoch += 1;
+    entering = false;
+    joined = false;
+    pendingChoice = null;
+    stopActivity();
+    void releaseRoom();
+    forget();
+    handled.add(callId);
+    publish({ ...outOfCall, error: null, notice: noticeFor(call, deps.me()?.id ?? null) });
+  };
+
+  /** In the call on another device now, or removed from it: over in this tab, nothing to resume. */
+  const endedHere = () => {
+    const call = base.call;
+    if (!call) return;
+    noResume.add(call.id);
+    endedOnServer(null, call.id);
+  };
+
+  /** The room dropped on its own (network, media server): end or offer again. */
+  const roomDropped = async () => {
+    const call = base.call;
+    if (!call) return;
+    const at = ++epoch;
+    entering = false;
+    stopActivity();
+    void releaseRoom();
+    // Neither a resume offer nor an error until the server said whether the
+    // call still runs (the media server often closes the room before the
+    // realtime event of a hang-up arrives). `remember`ed stays.
+    leaving.add(call.id);
+    publish({ ...outOfCall, error: null, notice: null });
+    let fresh: VideoCall | null = null;
+    let gone = false;
+    try {
+      fresh = await deps.api.fetchVideoCall(call.id);
+    } catch (error) {
+      gone = isGone(error);
+    }
+    leaving.delete(call.id);
+    if (at !== epoch) return;
+    if (gone || fresh?.state === "ended") {
+      joined = false;
+      forget();
+      handled.add(call.id);
+      publish({ notice: noticeFor(fresh, deps.me()?.id ?? null) });
+    } else {
+      publish({ error: "connect_failed" });
+    }
+    await refresh();
+  };
+
+  // --- server state ----------------------------------------------------------
+  type Detail = { id: string; call: VideoCall | null; gone: boolean };
+
+  const refresh = async (): Promise<void> => {
+    if (!deps.me()) return;
+    const seq = ++refreshSeq;
+    const at = epoch;
+    const ids = [...new Set([base.call?.id ?? null, remembered()])].filter((id): id is string => id !== null);
+    let calls: VideoCall[];
+    let details: Detail[];
+    try {
+      [calls, details] = await Promise.all([
+        deps.api.fetchActiveVideoCalls().catch((error: unknown) => {
+          if (errorCode(error) === "video_not_configured") return [] as VideoCall[];
+          throw error;
+        }),
+        Promise.all(
+          ids.map((id) =>
+            deps.api.fetchVideoCall(id).then(
+              (call): Detail => ({ id, call, gone: false }),
+              (error: unknown): Detail => ({ id, call: null, gone: isGone(error) }),
+            ),
+          ),
+        ),
+      ]);
+    } catch {
+      return; // Network trouble: keep what we have; the next event reads again.
+    }
+    if (seq !== refreshSeq || at !== epoch) return;
+    apply(calls, details);
+  };
+
+  const apply = (calls: VideoCall[], details: Detail[]) => {
+    const now = deps.now();
+    active = calls;
+    for (const id of [...firstSeen.keys()]) if (!calls.some((call) => call.id === id)) firstSeen.delete(id);
+    // The window starts when the call can ring here: once a staff member is in.
+    for (const call of calls) {
+      if (call.state === "ringing" && call.staff_joined_at !== null && !firstSeen.has(call.id)) {
+        firstSeen.set(call.id, now);
+      }
+    }
+
+    const stored = remembered();
+    const storedDetail = stored ? details.find((d) => d.id === stored) : undefined;
+    if (stored && stored !== base.call?.id && (storedDetail?.gone || storedDetail?.call?.state === "ended")) {
+      forget();
+    }
+
+    const current = base.call;
+    if (current) {
+      const detail = details.find((d) => d.id === current.id);
+      const fresh = detail?.call ?? calls.find((call) => call.id === current.id) ?? null;
+      if (detail?.gone || fresh?.state === "ended") {
+        endedOnServer(fresh, current.id);
+        return;
+      }
+      if (fresh) base = { ...base, call: fresh };
+      if (base.waitingForStaff && base.phase === "prejoin" && fresh?.staff_joined_at && pendingChoice && !entering) {
+        publish();
+        void runEnter(pendingChoice);
+        return;
+      }
+    }
+    publish();
+  };
+
+  // --- entering --------------------------------------------------------------
+  const runEnter = async (choice: EnterChoice) => {
+    const call = base.call;
+    if (!call) return;
+    entering = true;
+    const at = ++epoch;
+    try {
+      publish({ error: null, notice: null });
+      let created: CallRoom;
+      try {
+        created = await deps.createRoom();
+      } catch {
+        // `livekit-client` did not load (an old chunk after a deploy, offline).
+        if (at === epoch) publish({ phase: "prejoin", waitingForStaff: false, error: "connect_failed" });
+        return;
+      }
+      if (at !== epoch) {
+        void created.disconnect().catch(() => undefined);
+        return;
+      }
+      room = created;
+      roomOff = created.onEvent(onRoomEvent(created));
+
+      let micOn = false;
+      let camOn = false;
+      if (choice.mic) {
+        try {
+          await created.setMicrophone(true, choice.micDeviceId);
+          micOn = true;
+        } catch {
+          /* Refused or missing: the call can still go on with the camera. */
+        }
+        if (at !== epoch) return;
+      }
+      if (choice.cam) {
+        try {
+          await created.setCamera(true, choice.camDeviceId);
+          camOn = true;
+        } catch {
+          /* Refused or missing: microphone only. */
+        }
+        if (at !== epoch) return;
+      }
+      if ((choice.mic || choice.cam) && !micOn && !camOn) {
+        void releaseRoom();
+        pendingChoice = null;
+        publish({ waitingForStaff: false, error: "device_denied" });
+        return;
+      }
+      if (choice.micDeviceId) chosen.microphone = choice.micDeviceId;
+      if (choice.camDeviceId) chosen.camera = choice.camDeviceId;
+      publish({ phase: "connecting", micOn, camOn });
+
+      let token: string;
+      // Set before the answer: a leave while the join is in flight must tell
+      // the server, which may already have rung the other side.
+      joined = true;
+      try {
+        const answer = await deps.api.joinVideoCall(call.id);
+        if (at !== epoch) return;
+        token = answer.token;
+        base = { ...base, call: answer.call };
+      } catch (error) {
+        if (at !== epoch) return;
+        joined = false;
+        void releaseRoom();
+        const back: Partial<BaseState> = { phase: "prejoin", micOn: false, camOn: false };
+        const code = errorCode(error);
+        if (code === "video_call_waiting_for_staff") publish({ ...back, waitingForStaff: true });
+        else if (code === "video_call_full") publish({ ...back, waitingForStaff: false, error: "call_full" });
+        else if (isGone(error)) endedOnServer(null, call.id);
+        else publish({ ...back, waitingForStaff: false, error: "connect_failed" });
+        return;
+      }
+
+      try {
+        // The token lives only in this call frame.
+        await created.connect(serverUrl(), token);
+      } catch {
+        if (at !== epoch) return;
+        void releaseRoom();
+        publish({ phase: "prejoin", micOn: false, camOn: false, waitingForStaff: false, error: "connect_failed" });
+        return;
+      }
+      if (at !== epoch || room !== created) {
+        // Left (or reset) while connecting: this room is not ours any more.
+        void created.disconnect().catch(() => undefined);
+        return;
+      }
+      remember(call.id);
+      handled.add(call.id);
+      pendingChoice = null;
+      publish({ phase: "connected", connectedAt: deps.now(), waitingForStaff: false, micOn, camOn });
+      startActivity();
+    } finally {
+      if (at === epoch) entering = false;
+    }
+  };
+
+  // --- leaving ---------------------------------------------------------------
+  const finish = async (how: "leave" | "end") => {
+    const call = base.call;
+    if (base.phase === "idle" || !call) return;
+    if (how === "end" && !call.can_end) return;
+    const wasJoined = joined;
+    // Closing the pre-join of a call I was rung for and never entered says
+    // no, so the caller is not left ringing; my own call is closed by the
+    // server's 5-minute rule.
+    const meId = deps.me()?.id ?? null;
+    const declines =
+      how === "leave" &&
+      base.phase === "prejoin" &&
+      !wasJoined &&
+      meId !== null &&
+      call.initiator_user_id !== meId &&
+      myState(call, meId) === "invited";
+    epoch += 1;
+    entering = false;
+    joined = false;
+    pendingChoice = null;
+    stopActivity();
+    const disconnecting = releaseRoom();
+    leaving.add(call.id);
+    handled.add(call.id);
+    deps.claim.release(call.id);
+    forget();
+    publish({ ...outOfCall, error: null, notice: null });
+    await disconnecting;
+    try {
+      if (how === "end") await deps.api.endVideoCall(call.id);
+      else if (wasJoined) await deps.api.leaveVideoCall(call.id);
+      else if (declines) await deps.api.declineVideoCall(call.id);
+    } catch {
+      /* The server closes a call nobody is in on its own (webhook, reconciler);
+         a decline it refuses (`video_call_not_declinable`) changes nothing. */
+    }
+    // A refresh begun before the POST answered is dropped by its sequence
+    // number; the epoch stays, so a call entered meanwhile is not cut off.
+    await refresh();
+    leaving.delete(call.id);
+    publish();
+  };
+
+  deps.claim.onClaimed((callId) => {
+    claimedElsewhere.add(callId);
+    publish();
+  });
+
+  return {
+    getSnapshot: () => snapshot,
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    refresh,
+
+    onRealtimeEvent() {
+      // The event says only that something changed; the server says what.
+      void refresh();
+    },
+
+    async startCall(input) {
+      const me = deps.me();
+      if (!me?.isStaff || entering || (base.phase !== "idle" && base.phase !== "prejoin")) return;
+      const at = ++epoch;
+      const call = await deps.api.createVideoCall(input);
+      if (at !== epoch) return;
+      handled.add(call.id);
+      noResume.delete(call.id);
+      publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
+    },
+
+    async openPrejoin(callId) {
+      if (entering || (base.phase !== "idle" && base.phase !== "prejoin")) return;
+      pendingChoice = null;
+      noResume.delete(callId);
+      handled.add(callId);
+      deps.claim.claim(callId);
+      let call = active.find((c) => c.id === callId) ?? (base.call?.id === callId ? base.call : null);
+      const at = ++epoch;
+      if (!call) {
+        try {
+          call = await deps.api.fetchVideoCall(callId);
+        } catch {
+          publish();
+          return;
+        }
+        if (at !== epoch) return;
+      }
+      if (call.state === "ended") {
+        publish({ notice: noticeFor(call, deps.me()?.id ?? null) });
+        return;
+      }
+      publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
+    },
+
+    async enter(choice) {
+      if (base.phase !== "prejoin" || entering || !base.call) return;
+      pendingChoice = choice;
+      await runEnter(choice);
+    },
+
+    async decline(callId) {
+      handled.add(callId);
+      deps.claim.claim(callId);
+      if (base.call?.id === callId && base.phase === "prejoin") {
+        epoch += 1;
+        entering = false;
+        pendingChoice = null;
+        void releaseRoom();
+        publish({ ...outOfCall, error: null });
+      } else {
+        publish();
+      }
+      try {
+        await deps.api.declineVideoCall(callId);
+      } catch (error) {
+        // `video_call_not_declinable`: already in it elsewhere, nothing to undo.
+        // Anything else: the server never heard the decline, so it rings again here.
+        if (errorCode(error) !== "video_call_not_declinable") {
+          handled.delete(callId);
+          publish();
+        }
+      }
+      await refresh();
+    },
+
+    async toggleMic() {
+      const current = room;
+      if (!current || !inCall() || toggling.has("mic")) return;
+      toggling.add("mic");
+      const next = !base.micOn;
+      try {
+        await current.setMicrophone(next, next ? chosen.microphone : undefined);
+        if (room === current) publish({ micOn: next });
+      } catch {
+        /* Refused: stays as it was. */
+      } finally {
+        toggling.delete("mic");
+      }
+    },
+
+    async toggleCam() {
+      const current = room;
+      if (!current || !inCall() || toggling.has("cam")) return;
+      toggling.add("cam");
+      const next = !base.camOn;
+      try {
+        await current.setCamera(next, next ? chosen.camera : undefined);
+        if (room === current) publish({ camOn: next });
+      } catch {
+        /* Refused: stays as it was. */
+      } finally {
+        toggling.delete("cam");
+      }
+    },
+
+    async toggleScreenShare() {
+      const current = room;
+      if (!current || !inCall() || !base.canShareScreen || toggling.has("screen")) return;
+      toggling.add("screen");
+      const next = !base.sharing;
+      try {
+        await current.setScreenShare(next);
+        if (room === current) publish({ sharing: next });
+      } catch {
+        /* The picker was dismissed: nothing is shared. */
+      } finally {
+        toggling.delete("screen");
+      }
+    },
+
+    async loadDevices() {
+      try {
+        publish({ devices: await deps.listCallDevices() });
+      } catch {
+        /* No device list: the defaults are used. */
+      }
+    },
+
+    async switchDevice(kind, deviceId) {
+      chosen[kind] = deviceId;
+      const current = room;
+      if (!current || !inCall()) return;
+      try {
+        await current.switchDevice(kind, deviceId);
+      } catch {
+        /* The device went away: the current one stays. */
+      }
+    },
+
+    async enableAudio() {
+      const current = room;
+      if (!current) return;
+      try {
+        await current.startAudio();
+        if (room === current) publish({ audioBlocked: false });
+      } catch {
+        /* Still blocked: the flag stays. */
+      }
+    },
+
+    setView(view) {
+      publish({ view });
+    },
+
+    leave: () => finish("leave"),
+
+    endForAll: () => finish("end"),
+
+    reset() {
+      epoch += 1;
+      refreshSeq += 1;
+      entering = false;
+      joined = false;
+      pendingChoice = null;
+      stopActivity();
+      void releaseRoom();
+      forget();
+      active = [];
+      firstSeen.clear();
+      claimedElsewhere.clear();
+      handled.clear();
+      leaving.clear();
+      noResume.clear();
+      delete chosen.camera;
+      delete chosen.microphone;
+      base = initialBase();
+      publish();
+    },
+  };
+}

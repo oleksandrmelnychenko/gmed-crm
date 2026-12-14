@@ -626,6 +626,9 @@ pub(super) async fn anonymize_patient_record_in_tx(
     .await
     .map_err(|e| failed(e, "remove patient notifications"))?
     .rows_affected();
+    let removed_video_calls = crate::video::privacy::delete_patient_calls_in_tx(tx, patient_id)
+        .await
+        .map_err(|e| failed(e, "remove video calls"))?;
 
     let disabled_portal_accounts =
         disable_patient_portal_accounts_in_tx(tx, patient_id, &source_lead_ids)
@@ -661,6 +664,7 @@ pub(super) async fn anonymize_patient_record_in_tx(
             "removed_contacts": removed_contacts,
             "removed_medication_plan_imports": removed_medication_plan_imports,
             "removed_notifications": removed_notifications,
+            "removed_video_calls": removed_video_calls,
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),
@@ -686,6 +690,7 @@ pub(super) async fn anonymize_patient_record_in_tx(
             "removed_contacts": removed_contacts,
             "removed_medication_plan_imports": removed_medication_plan_imports,
             "removed_notifications": removed_notifications,
+            "removed_video_calls": removed_video_calls,
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),

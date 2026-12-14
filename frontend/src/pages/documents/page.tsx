@@ -1177,7 +1177,7 @@ function StaffDocumentsPage({
               setUploadForm={uploadIntake.setUploadForm}
               uploadBusy={uploadIntake.uploadBusy}
               uploadError={uploadIntake.uploadError}
-              uploadDuplicateOf={uploadIntake.uploadDuplicateOf}
+              uploadDuplicates={uploadIntake.uploadDuplicates}
               uploadMedicalLocked={uploadIntake.uploadMedicalLocked}
               onFileChange={uploadIntake.handleUploadFileChange}
               canManage={canManage}

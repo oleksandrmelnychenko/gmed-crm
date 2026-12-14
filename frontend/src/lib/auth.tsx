@@ -52,6 +52,8 @@ export interface User {
   lead_portal?: { requests: number } | null;
   patients?: PortalPatient[];
   idle_logout_minutes?: number | null;
+  /** The server has a media server configured: video calls can be used. */
+  video_calls_enabled?: boolean;
 }
 
 export type SignOutReason = "explicit" | "idle" | "expired";

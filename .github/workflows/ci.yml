@@ -591,13 +591,33 @@ jobs:
           ACME_EMAIL: ops@example.test
           GMED_INVOICE_PARSER_API_KEY: synthetic-compose-validation-key-000000000
           GMED_MT_API_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+          GMED_LIVEKIT_API_KEY: synthetic-compose-validation-key
+          GMED_LIVEKIT_API_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
+          GMED_LIVEKIT_NODE_IP: 192.0.2.10
+        # Rendered as the deploy's main `up` sees it, and with the `video`
+        # profile so the separately started LiveKit service stays validated.
+        run: |
+          for profile in "" video; do
+            docker compose ${profile:+--profile "$profile"} \
+              -f docker-compose.yml \
+              -f docker-compose.release.yml \
+              -f docker-compose.hetzner.yml \
+              -f docker-compose.dev-hetzner.yml \
+              config > /dev/null
+          done
+
+      # The Caddyfile is shared by DEV and PROD. Same image line as
+      # docker-compose.hetzner.yml (caddy:2-alpine), pinned here to the digest
+      # it named on 2026-12-14 (Caddy v2.11.9) so the check is reproducible.
+      - name: Validate Caddyfile
+        if: matrix.image == 'compose'
         run: >-
-          docker compose
-          -f docker-compose.yml
-          -f docker-compose.release.yml
-          -f docker-compose.hetzner.yml
-          -f docker-compose.dev-hetzner.yml
-          config > /dev/null
+          docker run --rm
+          -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro"
+          -e CADDY_HOSTNAME=example.test
+          -e ACME_EMAIL=ops@example.test
+          caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+          caddy validate --config /etc/caddy/Caddyfile
 
       - name: Validate monitoring compose stack
         if: matrix.image == 'compose'

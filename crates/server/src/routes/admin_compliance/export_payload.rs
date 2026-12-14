@@ -569,6 +569,10 @@ pub(crate) async fn build_patient_export_payload(
         crate::consent_choices::patient::export_history(&state.db, patient_id, !portal).await,
         "consent_choice_history",
     )?;
+    let video_calls = require_patient_export_section(
+        crate::video::privacy::export_patient_calls(&state.db, patient_id).await,
+        "video_calls",
+    )?;
 
     let mut export = serde_json::json!({
         "export_type": "DSGVO Art. 15 - Right of Access",
@@ -774,6 +778,7 @@ pub(crate) async fn build_patient_export_payload(
         "medication_ai_analyses": medication_ai_analyses,
         "medication_ai_analysis_events": medication_ai_analysis_events,
         "consent_choice_history": consent_choice_history,
+        "video_calls": video_calls,
     });
     if let (Some(fields), Value::Object(residence)) = (
         export.get_mut("patient").and_then(Value::as_object_mut),

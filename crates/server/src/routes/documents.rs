@@ -171,6 +171,7 @@ pub(crate) use signatures::{
     is_dsgvo_consent_or_identity_document, is_other_person_document, is_payer_gwg_sheet,
     legal_status_kinds_of_signed_document, record_document_signature_tx,
 };
+pub use storage::backfill_document_content_hashes;
 #[allow(unused_imports)]
 pub(crate) use storage::{
     AutoPreparationDocumentSendResult, MAX_FILE_SIZE, NewStoredDocument, StagedDocumentDelete,

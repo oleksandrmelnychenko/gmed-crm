@@ -164,7 +164,7 @@ pub(super) fn ensure_chat_workspace_role(auth: &AuthUser) -> Result<(), axum::re
     ))
 }
 
-pub(super) async fn load_active_peer(
+pub(crate) async fn load_active_peer(
     state: &AppState,
     user_id: Uuid,
 ) -> Result<Option<(String, Role)>, axum::response::Response> {
@@ -471,7 +471,7 @@ pub(super) async fn ensure_message_peer_access_with_patient_scope(
     Ok(None)
 }
 
-pub(super) async fn ensure_message_peer_write_access(
+pub(crate) async fn ensure_message_peer_write_access(
     state: &AppState,
     auth: &AuthUser,
     peer_id: Uuid,

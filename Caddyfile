@@ -14,11 +14,41 @@
 #
 # We forward to the frontend container (nginx on :8080). The frontend
 # already reverse-proxies `/api/*` to the backend, so Caddy stays
-# single-route — keeping the chain to two hops (client → Caddy → nginx)
+# single-route (besides `/livekit/rtc` for video calls) — keeping the chain to two hops (client → Caddy → nginx)
 # and the rate-limit accounting predictable. The backend has
 # `TRUST_FORWARDED_HEADERS=true` set in the Hetzner compose override,
 # so `rate_limit.rs` keys off the original client IP rather than the
 # inter-container hop.
+
+# Log encoding shared by the access log (site block) and the default log,
+# which carries the error entries of failed requests with the same request
+# fields (a failed /livekit request would otherwise log its join token).
+(redacted_request_log) {
+	format filter {
+		wrap json
+		fields {
+			request>uri query {
+				replace code REDACTED
+				replace state REDACTED
+				replace token REDACTED
+				replace access_token REDACTED
+				# LiveKit's join request (/livekit/rtc/v1): the browser's
+				# session offer with its network addresses.
+				replace join_request REDACTED
+				# Patient names and e-mail addresses typed into searches.
+				replace search REDACTED
+				replace q REDACTED
+				replace email REDACTED
+			}
+			# Caddy already masks Authorization and Cookie; the payer
+			# link's credentials and the website intake secret travel in
+			# these headers.
+			request>headers>X-Payer-Link delete
+			request>headers>X-Payer-Session delete
+			request>headers>X-Intake-Token delete
+		}
+	}
+}
 
 {
 	email {$ACME_EMAIL}
@@ -26,6 +56,9 @@
 	# rate-limit quota, set CADDY_ACME_CA="https://acme-staging-v02.api.letsencrypt.org/directory"
 	# and uncomment the line below.
 	# acme_ca {$CADDY_ACME_CA}
+	log default {
+		import redacted_request_log
+	}
 }
 
 {$CADDY_HOSTNAME} {
@@ -36,7 +69,9 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		?Referrer-Policy "strict-origin-when-cross-origin"
-		?Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Video calls need camera, microphone and screen sharing on this
+		# origin only; without them the browser refuses the devices silently.
+		?Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), geolocation=()"
 		-Server
 	}
 
@@ -69,16 +104,36 @@
 	# violations in the browser console without blocking anything.
 	header ?{$GMED_CSP_HEADER:Content-Security-Policy} "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' wss://{host} http://127.0.0.1:47913; frame-src 'self' blob:; worker-src 'self' blob:; object-src blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
-	reverse_proxy frontend:8080 {
-		# Pin client IP from the TLS-terminating edge and drop any client-supplied
-		# RFC 7239 Forwarded header so downstream cannot be confused by spoofed hops.
-		header_up X-Real-IP {remote_host}
-		header_up -Forwarded
-		transport http {
-			# A long-running upload or download must not be killed by a
-			# default 30s read timeout on the upstream.
-			read_timeout 10m
-			write_timeout 10m
+	# Video call signalling to the LiveKit service, prefix stripped. Only
+	# what livekit-client 2.26 requests is public: the WebSocket at
+	# /livekit/rtc/v1 (fallback /livekit/rtc) and its .../validate check.
+	# The rest of LiveKit's HTTP surface (its server API under /twirp) is
+	# 404 here; the backend reaches it over the compose network. Only DEV
+	# runs a `livekit` service; elsewhere this route answers 502 and no
+	# client calls it (the feature is off there). The join token travels in
+	# the query string: the log filter hides it.
+	@livekit_signal path /livekit/rtc /livekit/rtc/*
+	handle @livekit_signal {
+		uri strip_prefix /livekit
+		reverse_proxy livekit:7880
+	}
+
+	handle /livekit/* {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy frontend:8080 {
+			# Pin client IP from the TLS-terminating edge and drop any client-supplied
+			# RFC 7239 Forwarded header so downstream cannot be confused by spoofed hops.
+			header_up X-Real-IP {remote_host}
+			header_up -Forwarded
+			transport http {
+				# A long-running upload or download must not be killed by a
+				# default 30s read timeout on the upstream.
+				read_timeout 10m
+				write_timeout 10m
+			}
 		}
 	}
 
@@ -86,26 +141,6 @@
 	# log driver we plug in later, e.g. Loki) can ingest them as-is.
 	log {
 		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri query {
-					replace code REDACTED
-					replace state REDACTED
-					replace token REDACTED
-					replace access_token REDACTED
-					# Patient names and e-mail addresses typed into searches.
-					replace search REDACTED
-					replace q REDACTED
-					replace email REDACTED
-				}
-				# Caddy already masks Authorization and Cookie; the payer
-				# link's credentials and the website intake secret travel in
-				# these headers.
-				request>headers>X-Payer-Link delete
-				request>headers>X-Payer-Session delete
-				request>headers>X-Intake-Token delete
-			}
-		}
+		import redacted_request_log
 	}
 }

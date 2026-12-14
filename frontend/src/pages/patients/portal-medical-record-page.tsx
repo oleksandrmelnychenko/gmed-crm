@@ -1,4 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
+import { mainDiagnosesFirst } from "@/pages/patients/model/diagnosis-order";
 import { Fragment, useEffect, useState } from "react";
 import { Activity, ArrowUpRight, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
@@ -219,7 +220,8 @@ function clinicalDate(value: Text): string {
 }
 
 /** A sub-diagnosis follows the diagnosis it belongs to, as in the staff card's tree. */
-function diagnosisTree(items: Diagnosis[]): Diagnosis[] {
+function diagnosisTree(entered: Diagnosis[]): Diagnosis[] {
+  const items = mainDiagnosesFirst(entered);
   const ids = new Set(items.map((item) => item.id));
   const out: Diagnosis[] = [];
   const add = (parent: string | null) => {
@@ -342,6 +344,7 @@ export function PatientMedicalRecordPage() {
           /^\d{4}-\d{2}-\d{2}/.test(item.einnahme_bis) &&
           item.einnahme_bis.slice(0, 10) < today,
       ));
+  const shownMedicationCount = medicationList.filter((item) => !endedMedication(item)).length;
   const medicationGroupLabels: Record<string, string> = {
     dauer: ptx({ ru: "Постоянная", de: "Dauermedikation", en: "Long-term medication", es: "Medicación continua" }),
     besondere: ptx({ ru: "В особое время", de: "Zu besonderen Zeiten", en: "Special schedule", es: "En horarios especiales" }),
@@ -380,11 +383,7 @@ export function PatientMedicalRecordPage() {
       label: ptx({ ru: "На паузе", de: "Pausiert", en: "On hold", es: "En pausa" }),
       rows: medicationList.filter(heldMedication),
     },
-    {
-      key: "ended",
-      label: ptx({ ru: "Приём завершён", de: "Einnahme beendet", en: "Completed", es: "Finalizada" }),
-      rows: medicationList.filter(endedMedication),
-    },
+    // Finished medications are not shown to the patient (owner 2026-12-13).
   ].filter((group) => group.rows.length > 0);
   const splitAllergies = splitAllergiesByPriority(record?.allergies ?? []);
   const labs = record?.lab_results ?? [];
@@ -402,7 +401,7 @@ export function PatientMedicalRecordPage() {
       record.allergies.length > 0 ||
       diagnoses.length > 0 ||
       activeRecommendations.length > 0 ||
-      medicationList.length > 0 ||
+      shownMedicationCount > 0 ||
       doctors.length > 0 ||
       record.procedures.length > 0 ||
       record.examinations.length > 0 ||
@@ -627,8 +626,8 @@ export function PatientMedicalRecordPage() {
                 {/* Table or cards by the column's own width: beside the menu and the side column a
                     1024 px window left the 760 px table scrolling sideways (QA 2026-12-08, T6-17). */}
                 <div className="@container min-w-0" data-testid="portal-medical-medications">
-                  {columnTitle(Pill, copy.medications, medicationList.length)}
-                  {medicationList.length === 0 ? dash : (
+                  {columnTitle(Pill, copy.medications, shownMedicationCount)}
+                  {shownMedicationCount === 0 ? dash : (
                     <>
                     <div className="space-y-3 @3xl:hidden" data-testid="portal-medical-medications-mobile">
                       {medicationGroups.map((group) => (

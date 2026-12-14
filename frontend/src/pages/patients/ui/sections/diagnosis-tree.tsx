@@ -1,4 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
+import { diagnosisKindRank } from "@/pages/patients/model/diagnosis-order";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -21,7 +22,7 @@ import type {
 import { specializationLabelForItem } from "@/pages/providers/model/specialization-labels";
 import type { ProviderSummary, SpecializationItem } from "@/pages/providers/model/types";
 
-import { ClinicalRecordSource } from "./clinical-record-source";
+import { ClinicalRecordSource, clinicalNoteWithoutImportLine } from "./clinical-record-source";
 import { doctorsForProviderBranch } from "./provider-doctor-selection";
 
 type Bilingual = (ru: string, de: string) => string;
@@ -547,9 +548,9 @@ function DiagnosisRow({
               </span>
             ) : null}
           </div>
-          {node.note ? (
-            <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">
-              {node.note}
+          {clinicalNoteWithoutImportLine(node.note, node) ? (
+            <p className="min-w-0 max-w-full whitespace-pre-line break-words text-[11px] text-muted-foreground">
+              {clinicalNoteWithoutImportLine(node.note, node)}
               {node.note_visible_to_patient ? (
                 <span className="ml-1.5 text-[10px] font-medium">
                   · {tx("видно пациенту", "für Patienten sichtbar")}
@@ -1050,6 +1051,9 @@ export function DiagnosisTreeSection({
       list.push(node);
       map.set(node.parent_cid, list);
     }
+    // Main diagnoses first, secondary ones below (owner 2026-12-13); the
+    // entered order stays within each kind.
+    for (const list of map.values()) list.sort((a, b) => diagnosisKindRank(a.kind) - diagnosisKindRank(b.kind));
     return map;
   }, [nodes]);
 

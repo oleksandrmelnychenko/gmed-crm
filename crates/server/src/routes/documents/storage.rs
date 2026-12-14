@@ -152,6 +152,61 @@ pub(crate) fn seal_document_bytes(data: &[u8]) -> Result<std::borrow::Cow<'_, [u
         .map_err(|error| format!("seal document blob: {error}"))
 }
 
+pub async fn backfill_document_content_hashes(
+    db: &gmed_db::DbPool,
+    limit: i64,
+) -> Result<(u64, u64), sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT id, storage_key FROM documents
+          WHERE content_sha256 IS NULL AND NOT content_sha256_unreadable
+            AND file_deleted_at IS NULL
+            AND NULLIF(BTRIM(storage_key), '') IS NOT NULL
+          ORDER BY created_at DESC
+          LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    let scanned = rows.len() as u64;
+    let mut filled = 0_u64;
+    for row in rows {
+        let id: Uuid = row.try_get("id")?;
+        let storage_key: String = row.try_get("storage_key")?;
+        let hash = match resolve_safe_upload_path(&storage_key) {
+            Ok(path) => match tokio::fs::read(&path).await {
+                Ok(bytes) => tokio::task::spawn_blocking(move || {
+                    open_document_bytes(bytes)
+                        .map(|data| crate::routes::lead_portal_intake::content_sha256(&data))
+                })
+                .await
+                .ok()
+                .and_then(Result::ok),
+                Err(_) => None,
+            },
+            Err(_) => None,
+        };
+        match hash {
+            Some(hash) => {
+                sqlx::query(
+                    "UPDATE documents SET content_sha256 = $2 WHERE id = $1 AND content_sha256 IS NULL",
+                )
+                .bind(id)
+                .bind(hash)
+                .execute(db)
+                .await?;
+                filled += 1;
+            }
+            None => {
+                sqlx::query("UPDATE documents SET content_sha256_unreadable = true WHERE id = $1")
+                    .bind(id)
+                    .execute(db)
+                    .await?;
+            }
+        }
+    }
+    Ok((scanned, filled))
+}
+
 pub(crate) fn open_document_bytes(bytes: Vec<u8>) -> Result<Vec<u8>, std::io::Error> {
     if !crate::crypto::is_sealed_blob_prefix(&bytes) && !crate::crypto::require_encrypted_blobs() {
         return Ok(bytes);
@@ -1304,6 +1359,7 @@ pub(crate) async fn persist_document_file(
     let compact_filename = compact_storage_filename(&original_filename, 96);
     let storage_key = format!("{}_{}", Uuid::new_v4(), compact_filename);
     let file_size = data.len() as i64;
+    let content_sha256 = crate::routes::lead_portal_intake::content_sha256(data);
 
     if let Err(e) = tokio::fs::create_dir_all(FsPath::new(UPLOAD_DIR)).await {
         tracing::error!(error = %e, "create document upload directory");
@@ -1349,7 +1405,7 @@ pub(crate) async fn persist_document_file(
                 addressee_institution, financial_status, payment_due_date, payment_date,
                 payment_method, version_root_document_id, replaces_document_id,
                 version_number, uploaded_by, document_number, order_intake_context,
-                medical_specialty, created_at
+                medical_specialty, content_sha256, created_at
            ) VALUES (
                 $1, $2, $3, $4, $5, $6, $7,
                 $8, $9, $10, $11, $12, $13, $14,
@@ -1359,7 +1415,7 @@ pub(crate) async fn persist_document_file(
                 $26, $27, $28, $29,
                 $30, $31, $32, $33,
                 $34, $35, $36, $37, $38, $39, $40,
-                $41,
+                $41, $42,
                 -- A document generated for an order shows the order's current
                 -- terms, so it is never dated before the last change of them
                 -- (`client_terms_changed_at`, written by an earlier request's
@@ -1418,7 +1474,8 @@ pub(crate) async fn persist_document_file(
             .generated_bindings
             .and_then(|bindings| bindings.get("_order_intake_context")),
     )
-    .bind(input.medical_specialty);
+    .bind(input.medical_specialty)
+    .bind(&content_sha256);
     let inserted = if let Some(tx) = contract_tx.as_mut() {
         insert.execute(&mut **tx).await
     } else {

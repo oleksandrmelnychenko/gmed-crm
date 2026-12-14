@@ -100,7 +100,7 @@ export default defineConfig(({ mode, command }) => {
           ...(proxyHeaders ? { headers: proxyHeaders } : {}),
         },
         // Local LiveKit server (WSL); Caddy strips the same prefix on DEV.
-        '/livekit': {
+        '/livekit/rtc': {
           target: 'http://localhost:7880',
           changeOrigin: true,
           ws: true,

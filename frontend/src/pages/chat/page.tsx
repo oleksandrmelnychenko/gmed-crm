@@ -19,7 +19,13 @@ import {
   Check,
   CheckCheck,
   LoaderCircle,
+  Video,
 } from "lucide-react";
+import { useVideoCall } from "@/components/video-call/video-call-provider";
+import { toast } from "@/components/ui/toast";
+import { hasCapability } from "@/lib/permissions";
+import { videoCallTexts } from "@/lib/video-call/texts";
+import { errorCode } from "@/lib/video-call/call-store";
 import {
   chatE2EPreviewText,
   chatE2EUnavailableText,
@@ -75,6 +81,52 @@ import { CHAT_ATTACHMENT_ACCEPT, CHAT_ATTACHMENT_MAX_COUNT, chatAttachmentMime, 
 import { createE2ERescueQueue, type E2ERescueJob } from "./model/e2e-rescue";
 import { buildAttachmentFormData, buildTextMessagePayload } from "./model/outgoing";
 import { ChatAttachment, PendingAttachment } from "./ui/chat-attachment";
+
+/** «Видеозвонок» in the conversation header: staff with `video_calls.use` only, never the portal. */
+function ChatVideoCallButton({
+  peerId,
+  patientId,
+  onPatientRequired,
+}: {
+  peerId: string;
+  patientId: string | undefined;
+  onPatientRequired: () => void;
+}) {
+  const { user } = useAuth();
+  const { lang } = useLang();
+  const { snapshot, actions, enabled, isStaff } = useVideoCall();
+  const [starting, setStarting] = useState(false);
+  if (!enabled || !isStaff || !hasCapability(user, "video_calls.use")) return null;
+  const texts = videoCallTexts(lang);
+
+  const start = async () => {
+    setStarting(true);
+    try {
+      await actions.startCall({ peerUserId: peerId, patientId: patientId ?? null });
+    } catch (error) {
+      // The chat's own check answers 422 `{ error: "patient_context_required" }` (no `code` in the body).
+      if (errorCode(error) === "patient_context_required") onPatientRequired();
+      else toast.error(texts.connect_failed);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      title={texts.call}
+      aria-label={texts.call}
+      disabled={starting || snapshot.phase !== "idle"}
+      onClick={() => void start()}
+      className="min-h-11 shrink-0 sm:min-h-0 pointer-coarse:min-h-11"
+    >
+      <Video aria-hidden="true" />
+      <span className="hidden sm:inline">{texts.call}</span>
+    </Button>
+  );
+}
 
 function formatSharedPatient(patient: ChatSharedPatient) {
   return patient.patient_id ? `${patient.name} (${patient.patient_id})` : patient.name;
@@ -1741,6 +1793,15 @@ function useChatPageContent() {
                   </p>
                 </div>
               </div>
+              <ChatVideoCallButton
+                peerId={activePeer}
+                patientId={effectivePatientId}
+                onPatientRequired={() => {
+                  // The server needs the patient the call is about: the chat's own «select the patient».
+                  setSecureStatus(lang === "de" ? "Patient auswählen…" : "Выберите пациента…");
+                  document.getElementById("chat-patient-context-select")?.focus();
+                }}
+              />
               <button
                 type="button"
                 aria-label={t.chat_search_messages}

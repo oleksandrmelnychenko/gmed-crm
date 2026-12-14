@@ -1,0 +1,264 @@
+import { useState, type ReactNode } from "react";
+import {
+  LoaderCircle,
+  Mic,
+  MicOff,
+  Minimize2,
+  MonitorOff,
+  MonitorUp,
+  PhoneOff,
+  Settings2,
+  Video,
+  VideoOff,
+  Volume2,
+  X,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select-field";
+import { cn } from "@/lib/utils";
+import type { CallTile } from "@/lib/video-call/call-store";
+import {
+  formatCallDuration,
+  isInCall,
+  otherPartyLabel,
+  participantOf,
+  participantRoleLabel,
+  type CallScreen,
+} from "@/lib/video-call/view-model";
+
+import { TrackView } from "./track-view";
+import { useCallClock, useCallScreen } from "./video-call-provider";
+
+/**
+ * The expanded call: every picture with name and role, and all controls.
+ * Escape and «Свернуть» go back to the panel; only «Выйти» and «Завершить
+ * для всех» end anything.
+ */
+export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now: number }) {
+  const { snapshot, actions, texts } = screen;
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const call = snapshot.call;
+  const open = Boolean(call) && isInCall(snapshot) && snapshot.view === "expanded";
+  if (!call) return null;
+
+  const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
+  const columns =
+    snapshot.tiles.length <= 1 ? "grid-cols-1" : snapshot.tiles.length <= 4 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 lg:grid-cols-3";
+
+  const toggleDevices = () => {
+    if (!devicesOpen) void actions.loadDevices();
+    setDevicesOpen(!devicesOpen);
+  };
+
+  return (
+    <Dialog
+      open={open}
+      allowImplicitDismissal
+      onOpenChange={(next) => {
+        // Escape collapses to the panel; it never leaves the call.
+        if (!next) actions.setView("panel");
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        data-testid="video-call-overlay"
+        className="inset-0 top-0 left-0 right-0 flex h-[var(--vvh,100dvh)] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-3 rounded-none bg-background p-3 pt-[max(0.75rem,var(--safe-area-top))] pb-[max(0.75rem,var(--safe-area-bottom))] ring-0 sm:left-0 sm:right-0 sm:w-full sm:max-h-none sm:max-w-none sm:translate-x-0 sm:p-4"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <DialogTitle className="min-w-0 truncate pr-0 text-base font-semibold sm:pr-0">
+            {otherPartyLabel(call, screen.meId)}
+          </DialogTitle>
+          {snapshot.phase === "reconnecting" ? (
+            <span className="flex items-center gap-1 text-sm text-muted-foreground">
+              <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+              {texts.reconnecting}
+            </span>
+          ) : ringingOut ? (
+            <span className="text-sm text-muted-foreground">{texts.calling}</span>
+          ) : (
+            <span className="font-mono text-sm tabular-nums text-muted-foreground">
+              {formatCallDuration(snapshot.connectedAt, now)}
+            </span>
+          )}
+          {snapshot.sharing ? <span className="text-sm text-muted-foreground">{texts.sharing}</span> : null}
+        </div>
+
+        <div className={cn("grid min-h-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
+          {snapshot.tiles.map((tile) => (
+            <CallTileView key={tile.key} tile={tile} screen={screen} />
+          ))}
+        </div>
+
+        {devicesOpen ? (
+          <div className="grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2">
+            <DeviceSelect
+              label={texts.camera}
+              devices={snapshot.devices.cameras}
+              onChange={(id) => void actions.switchDevice("camera", id)}
+            />
+            <DeviceSelect
+              label={texts.mic}
+              devices={snapshot.devices.microphones}
+              onChange={(id) => void actions.switchDevice("microphone", id)}
+            />
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-stretch justify-center gap-2">
+          <ControlButton
+            label={snapshot.micOn ? texts.mic : texts.mic_off}
+            icon={snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
+            onClick={() => void actions.toggleMic()}
+          />
+          <ControlButton
+            label={snapshot.camOn ? texts.camera : texts.camera_off}
+            icon={snapshot.camOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
+            onClick={() => void actions.toggleCam()}
+          />
+          {snapshot.canShareScreen ? (
+            <ControlButton
+              label={snapshot.sharing ? texts.stop_sharing : texts.screen}
+              icon={snapshot.sharing ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
+              onClick={() => void actions.toggleScreenShare()}
+            />
+          ) : null}
+          <ControlButton
+            label={texts.devices}
+            icon={devicesOpen ? <X aria-hidden="true" /> : <Settings2 aria-hidden="true" />}
+            onClick={toggleDevices}
+          />
+          {snapshot.audioBlocked ? (
+            <ControlButton
+              label={texts.enable_audio}
+              icon={<Volume2 aria-hidden="true" />}
+              variant="secondary"
+              onClick={() => void actions.enableAudio()}
+            />
+          ) : null}
+          {call.can_end ? (
+            <ControlButton
+              label={texts.end_for_all}
+              icon={<PhoneOff aria-hidden="true" />}
+              variant="destructive"
+              onClick={() => void actions.endForAll()}
+            />
+          ) : null}
+          <ControlButton
+            label={texts.leave}
+            icon={<PhoneOff aria-hidden="true" />}
+            variant="outline"
+            onClick={() => void actions.leave()}
+          />
+          <ControlButton
+            label={texts.collapse}
+            icon={<Minimize2 aria-hidden="true" />}
+            variant="outline"
+            onClick={() => actions.setView("panel")}
+          />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CallTileView({ tile, screen }: { tile: CallTile; screen: CallScreen }) {
+  const { texts, snapshot } = screen;
+  const person = participantOf(snapshot.call, tile.userId);
+  const role = tile.isLocal ? "" : participantRoleLabel(person ?? { role: tile.role, is_staff: false }, screen);
+  const camera = tile.kind === "camera";
+  return (
+    <figure className="relative m-0 min-h-[8rem] overflow-hidden rounded-lg border border-border bg-muted">
+      <TrackView
+        trackKey={tile.key}
+        bindKey={`${tile.key}:${snapshot.connectedAt ?? 0}`}
+        showVideo={!camera || tile.camOn}
+        name={tile.name}
+        attach={screen.attach}
+        mirrored={tile.isLocal && camera}
+        fit={camera ? "cover" : "contain"}
+        className="absolute inset-0"
+      />
+      <figcaption className="absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-x-2 gap-y-1 bg-gradient-to-t from-black/60 to-transparent px-2.5 pt-4 pb-2 text-[12px] text-white">
+        <span className="font-medium">{tile.isLocal ? texts.you : tile.name}</span>
+        {role ? <span className="opacity-80">{role}</span> : null}
+        {!camera ? <span className="opacity-80">{texts.screen}</span> : null}
+        {camera && !tile.micOn ? (
+          <span className="inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">
+            <MicOff aria-hidden="true" className="size-3" />
+            {texts.mic_off}
+          </span>
+        ) : null}
+        {camera && !tile.camOn ? (
+          <span className="inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">
+            <VideoOff aria-hidden="true" className="size-3" />
+            {texts.camera_off}
+          </span>
+        ) : null}
+      </figcaption>
+    </figure>
+  );
+}
+
+function DeviceSelect({
+  label,
+  devices,
+  onChange,
+}: {
+  label: string;
+  devices: { id: string; label: string }[];
+  onChange: (id: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  const options = devices.map((device, index) => ({ value: device.id, label: device.label || `${label} ${index + 1}` }));
+  const current = value || options[0]?.value || "";
+  return (
+    <div className="grid gap-1.5">
+      <span className="text-[13px] font-medium text-foreground">{label}</span>
+      <SelectField
+        aria-label={label}
+        value={current}
+        options={options.length > 0 ? options : [{ value: "", label, disabled: true }]}
+        disabled={options.length === 0}
+        onValueChange={(next) => {
+          setValue(next);
+          onChange(next);
+        }}
+      />
+    </div>
+  );
+}
+
+function ControlButton({
+  label,
+  icon,
+  onClick,
+  variant = "secondary",
+}: {
+  label: string;
+  icon: ReactNode;
+  onClick: () => void;
+  variant?: "secondary" | "outline" | "destructive";
+}) {
+  return (
+    <Button
+      type="button"
+      variant={variant}
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      className="h-auto min-h-11 min-w-[5.5rem] flex-col gap-1 px-3 py-2 text-[12px] whitespace-normal"
+    >
+      {icon}
+      <span>{label}</span>
+    </Button>
+  );
+}
+
+export function VideoCallOverlay() {
+  const screen = useCallScreen();
+  const now = useCallClock(screen?.snapshot.phase === "connected" && screen.snapshot.view === "expanded");
+  if (!screen) return null;
+  return <VideoCallOverlayView screen={screen} now={now} />;
+}

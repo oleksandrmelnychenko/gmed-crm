@@ -31,6 +31,9 @@ const ROUTINE_READ_ROUTE_SUFFIXES: &[&str] = &[
     "/stats/leads/by-status",
     "/users/online",
     "/video-calls/active",
+    // The call screen re-reads its call every 10 s while it rings or waits.
+    // Matched against the route template, so only the read of the call itself.
+    "/video-calls/{call_id}",
 ];
 
 #[derive(Debug, Clone)]
@@ -556,6 +559,33 @@ mod tests {
             &Method::POST,
             "/api/v1/video-calls/active",
             200
+        ));
+    }
+
+    #[test]
+    fn reading_one_call_is_routine_and_its_changes_stay_audited() {
+        // `route` is the matched route template, as the router nests it.
+        assert!(is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/{call_id}",
+            200
+        ));
+        assert!(!is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/{call_id}",
+            404
+        ));
+        for action in ["join", "leave", "decline", "end"] {
+            assert!(!is_routine_background_read(
+                &Method::POST,
+                &format!("/api/v1/video-calls/{{call_id}}/{action}"),
+                204
+            ));
+        }
+        assert!(!is_routine_background_read(
+            &Method::POST,
+            "/api/v1/video-calls",
+            201
         ));
     }
 

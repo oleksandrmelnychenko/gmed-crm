@@ -56,6 +56,11 @@ services:
       GMED_MAIL_FROM: "${GMED_MAIL_FROM:-}"
       GMED_MAIL_REPLY_TO: "${GMED_MAIL_REPLY_TO:-}"
       GMED_CONSOLE_URL: "${GMED_CONSOLE_URL:-}"
+      # Video calls through a self-hosted LiveKit server. All three empty (the
+      # default) = feature off; set all three or none.
+      GMED_LIVEKIT_URL: "${GMED_LIVEKIT_URL:-}"
+      GMED_LIVEKIT_API_KEY: "${GMED_LIVEKIT_API_KEY:-}"
+      GMED_LIVEKIT_API_SECRET: "${GMED_LIVEKIT_API_SECRET:-}"
       GMED_UPLOAD_SCANNER_REQUIRED: "true"
       DOCUMENT_OCR_TIMEOUT_SECONDS: "${GMED_DOCUMENT_OCR_TIMEOUT_SECONDS:-30}"
       DOCUMENT_OCR_MAX_CONCURRENCY: "${GMED_DOCUMENT_OCR_MAX_CONCURRENCY:-2}"

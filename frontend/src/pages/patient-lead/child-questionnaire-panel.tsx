@@ -1,6 +1,7 @@
 import { ClipboardPenLine, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { portalProfileTabClass } from "@/components/app-shell/portal-patient-switcher";
 import { StaffLink } from "@/components/staff-link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
@@ -13,10 +14,9 @@ import { leadRequestText } from "./lead-request-text";
 
 type ChildForm = { id: string; name: string; submitted: boolean };
 
-export function ChildQuestionnairePanel() {
+/** The forms of the parent's minor children; only the request API grants access to a form. */
+function useChildQuestionnaireForms() {
   const { user } = useAuth();
-  const lang = useInterfaceLang();
-  const text = leadRequestText(lang);
   const count = user?.lead_portal?.requests ?? 0;
   const [forms, setForms] = useState<ChildForm[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -41,6 +41,49 @@ export function ChildQuestionnairePanel() {
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [count, revision]);
+  return { count, forms, failed, refresh };
+}
+
+/**
+ * The children's forms as tabs beside the profile tabs (owner 2026-12-13):
+ * a child who is not a patient yet gets a tab that opens its form.
+ */
+export function ChildQuestionnaireTabs() {
+  const lang = useInterfaceLang();
+  const text = leadRequestText(lang);
+  const { forms } = useChildQuestionnaireForms();
+  if (!forms?.length) return null;
+  return (
+    <>
+      {forms.map(({ id, name, submitted }) => (
+        <StaffLink
+          key={id}
+          data-testid={`portal-child-form-tab-${id}`}
+          className={portalProfileTabClass(false)}
+          to={`/request?lead=${encodeURIComponent(id)}`}
+          state={{ childQuestionnaireId: id }}
+        >
+          <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/80">
+            <ClipboardPenLine className="size-3.5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block max-w-[14rem] truncate text-sm font-semibold leading-tight">{name || text.childFormTitle}</span>
+            <span className={cn("block text-[11px] leading-4", submitted ? "text-muted-foreground" : "font-medium text-primary")}>
+              {submitted ? text.childFormTitle : text.fillChildForm}
+            </span>
+          </span>
+        </StaffLink>
+      ))}
+    </>
+  );
+}
+
+/** Entry from the parent's own account or dashboard when no profile tabs are shown. */
+export function ChildQuestionnairePanel() {
+  const { user } = useAuth();
+  const lang = useInterfaceLang();
+  const text = leadRequestText(lang);
+  const { count, forms, failed, refresh } = useChildQuestionnaireForms();
 
   const represented = user?.patients?.filter((patient) => patient.access_kind === "guardian") ?? [];
   if (!count && represented.length === 0) return null;

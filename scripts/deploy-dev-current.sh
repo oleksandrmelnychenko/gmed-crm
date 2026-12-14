@@ -342,6 +342,27 @@ fi
 if ! grep -q '^GMED_MT_API_KEY=.' "$STAGING_DIR/release.env"; then
   upsert_env GMED_MT_API_KEY "$(openssl rand -hex 32)"
 fi
+# Video calls (LiveKit): key pair shared by the livekit service and the backend.
+if ! grep -q '^GMED_LIVEKIT_API_KEY=.' "$STAGING_DIR/release.env"; then
+  upsert_env GMED_LIVEKIT_API_KEY gmed-dev
+fi
+if ! grep -q '^GMED_LIVEKIT_API_SECRET=.' "$STAGING_DIR/release.env"; then
+  upsert_env GMED_LIVEKIT_API_SECRET "$(openssl rand -hex 32)"
+fi
+# The address LiveKit advertises for media: the source address of the default
+# route, read locally (no packet is sent). A failure here must not stop the
+# deploy: without a public address calls cannot connect, everything else runs.
+# The 127.0.0.1 fallback is looked up again on the next deploy.
+if ! grep -q '^GMED_LIVEKIT_NODE_IP=.' "$STAGING_DIR/release.env" ||
+   grep -qx 'GMED_LIVEKIT_NODE_IP=127\.0\.0\.1' "$STAGING_DIR/release.env"; then
+  livekit_node_ip="$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+  if [[ ! "$livekit_node_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ||
+        "$livekit_node_ip" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.) ]]; then
+    echo "WARNING: no public IPv4 for LiveKit (got '${livekit_node_ip}'); video calls will not connect until GMED_LIVEKIT_NODE_IP is set in $RELEASE_ENV."
+    livekit_node_ip=127.0.0.1
+  fi
+  upsert_env GMED_LIVEKIT_NODE_IP "$livekit_node_ip"
+fi
 
 required_keys=(
   GMED_DATABASE_URL
@@ -507,3 +528,23 @@ compose "$REPO_DIR" ps
 
 echo "DEV deploy complete; rollback backup: $BACKUP_PATH"
 SWAPPED=0
+
+# Video calls are optional: LiveKit (compose profile `video`) starts only now,
+# after the release is final, and any failure (pull, port, start, answer) is
+# reported, never fatal; even a hangup here rolls nothing back.
+livekit_ready=0
+if compose "$REPO_DIR" --profile video up -d --no-build livekit; then
+  for _attempt in $(seq 1 30); do
+    if compose "$REPO_DIR" exec -T caddy wget -q -T 3 --spider http://livekit:7880/ >/dev/null 2>&1; then
+      livekit_ready=1
+      break
+    fi
+    sleep 2
+  done
+fi
+if [[ "$livekit_ready" -eq 1 ]]; then
+  echo "livekit: reachable from caddy."
+else
+  echo "WARNING: livekit did not start or answer within 60 s; video calls are unavailable (docker logs gmed-crm-livekit-1)."
+fi
+compose "$REPO_DIR" --profile video ps livekit || true

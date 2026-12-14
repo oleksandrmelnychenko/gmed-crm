@@ -708,6 +708,14 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
     path: "/privacy",
     roles: ["ceo"],
   },
+  // The link of a video call invitation: every signed-in role (the server
+  // decides whether the person is in the call).
+  {
+    id: "call",
+    match: "prefix",
+    path: "/call",
+    roles: ALL_STAFF_ROLES,
+  },
   {
     id: "dashboard",
     match: "exact",
@@ -772,6 +780,11 @@ function normalizePathname(pathname: string): string {
   return base.startsWith("/") ? base : `/${base}`;
 }
 
+/** `/call/<id>`: the link of a video call, open to every signed-in login. */
+function isCallLinkPath(p: string): boolean {
+  return /^\/call\/[^/]+$/.test(p);
+}
+
 /**
  * Whether a patient may open this pathname inside the portal shell.
  * Query string is ignored; only mounted portal routes are allowed.
@@ -796,6 +809,7 @@ const TRUSTED_PERSONS_ITEM: PatientPortalNavItem = {
 export function canAccessPatientPortalRoute(pathname: string): boolean {
   const p = normalizePathname(pathname);
   return (
+    isCallLinkPath(p) ||
     p === PATIENT_LEAD_REQUEST_ITEM.to ||
     p === TRUSTED_PERSONS_ITEM.to ||
     PATIENT_PORTAL_NAV_ITEMS.some((item) => item.to === p)
@@ -829,7 +843,7 @@ const LEAD_PORTAL_NAV_ITEMS: readonly PatientPortalNavItem[] = [
 
 export function canAccessLeadPortalRoute(pathname: string): boolean {
   const p = normalizePathname(pathname);
-  return p === PATIENT_LEAD_REQUEST_ITEM.to || p === TRUSTED_PERSONS_ITEM.to || LEAD_PORTAL_NAV_ITEMS.some((item) => item.to === p);
+  return isCallLinkPath(p) || p === PATIENT_LEAD_REQUEST_ITEM.to || p === TRUSTED_PERSONS_ITEM.to || LEAD_PORTAL_NAV_ITEMS.some((item) => item.to === p);
 }
 
 export function listLeadPortalNavItems(): PatientPortalNavItem[] {

@@ -56,7 +56,9 @@ export interface IdleTrackerOptions {
 }
 
 export interface IdleTracker {
-  activity: () => void;
+  /** Input in this tab. Ignored while the warning is open: only "continue" (or another tab) ends it. */
+  activity: (at?: number) => void;
+  /** "Continue working": a fresh stamp for every tab, the warning closes. */
   stayActive: () => void;
   check: () => number;
 }
@@ -101,9 +103,10 @@ export function createIdleTracker(options: IdleTrackerOptions): IdleTracker {
   };
 
   return {
-    activity() {
+    activity(at = now()) {
       if (ended || warningDeadline !== null) return;
-      const at = now();
+      // The first input after a sleep past the limit (or into the warning)
+      // must not revive the session: the phase is checked before it counts.
       const phase = idlePhase(Math.max(lastSeen, options.readStamp() ?? 0), at, options.limitMinutes);
       if (phase.kind !== "active") {
         check();
@@ -119,6 +122,27 @@ export function createIdleTracker(options: IdleTrackerOptions): IdleTracker {
       setWarning(null);
     },
     check,
+  };
+}
+
+/** The trackers running in this tab (one per mounted `useIdleLogout`). */
+const liveTrackers = new Set<IdleTracker>();
+
+/**
+ * Counts as input for every tracker of this browser, like a pointer event:
+ * this tab's trackers take it (same warning and expiry gating), and their
+ * stamp write tells the other tabs. Used while a video call runs without
+ * mouse or keyboard input.
+ */
+export function markUserActivity(now: number = Date.now()): void {
+  for (const tracker of liveTrackers) tracker.activity(now);
+}
+
+/** Lets `markUserActivity` reach `tracker`; returns the unregister. */
+export function registerIdleTracker(tracker: IdleTracker): () => void {
+  liveTrackers.add(tracker);
+  return () => {
+    liveTrackers.delete(tracker);
   };
 }
 
@@ -194,6 +218,7 @@ export function useIdleLogout(active: boolean, onIdle: () => void, limitMinutes:
       onWarning: setWarningDeadline,
     });
     trackerRef.current = tracker;
+    const unregister = registerIdleTracker(tracker);
     const check = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(check, tracker.check());
@@ -217,6 +242,7 @@ export function useIdleLogout(active: boolean, onIdle: () => void, limitMinutes:
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("storage", onStorage);
       window.clearTimeout(timer);
+      unregister();
       if (trackerRef.current === tracker) trackerRef.current = null;
       setWarningDeadline(null);
     };

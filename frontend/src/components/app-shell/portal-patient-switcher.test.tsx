@@ -23,7 +23,7 @@ describe("portalPatientRoleLabel", () => {
 });
 
 describe("PortalPatientSwitcherBanner", () => {
-  it("renders visible 1-click profile cards for both parent and child alongside the accessible #portal-patient combobox", () => {
+  it("renders one tab per person, the open profile marked as current", () => {
     const html = renderToStaticMarkup(
       <PortalPatientSwitcherBanner
         patients={familyPatients}
@@ -34,17 +34,28 @@ describe("PortalPatientSwitcherBanner", () => {
     );
 
     expect(html).toContain('data-testid="portal-patient-switcher"');
-    expect(html).toContain("Переключить кабинет: вы или ребёнок");
-    expect(html).toContain('for="portal-patient"');
-    expect(html).toContain("Пациент");
-    expect(html).toContain('id="portal-patient"');
+    expect(html).toContain('aria-label="Переключить кабинет: вы или ребёнок"');
+    expect(html).not.toContain('id="portal-patient"');
+    expect(html).toContain('aria-current="page"');
     expect(html).toContain('data-testid="portal-patient-card-mother"');
     expect(html).toContain('data-testid="portal-patient-card-child"');
     expect(html).toContain("Synthetic Mother");
     expect(html).toContain("Мой профиль");
     expect(html).toContain("Synthetic Child");
     expect(html).toContain("Ребёнок / подопечный");
-    expect(html).toContain("Открыть");
+  });
+
+  it("adds the extra tabs after the people", () => {
+    const html = renderToStaticMarkup(
+      <PortalPatientSwitcherBanner
+        patients={familyPatients}
+        selectedPatientId="mother"
+        lang="ru"
+        onSelect={() => {}}
+        extraTabs={<a href="/request?lead=l1">Synthetic Form Child</a>}
+      />,
+    );
+    expect(html.indexOf("Synthetic Child")).toBeLessThan(html.indexOf("Synthetic Form Child"));
   });
 
   it("uses German copy when lang is de", () => {
@@ -58,9 +69,7 @@ describe("PortalPatientSwitcherBanner", () => {
     );
 
     expect(html).toContain("Profil wechseln: Sie oder Ihr Kind");
-    expect(html).toContain("Patient / Patientin");
     expect(html).toContain("Kind / Vertretung");
-    expect(html).toContain("Öffnen");
   });
 });
 

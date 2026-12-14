@@ -1,0 +1,415 @@
+import type {
+  LocalAudioTrack,
+  LocalVideoTrack,
+  Participant,
+  RemoteTrack,
+  Room,
+  Track,
+} from "livekit-client";
+
+/**
+ * The only place that touches LiveKit objects and the browser's media APIs.
+ * The call store sees a `CallRoom` and plain events, never a LiveKit type;
+ * `livekit-client` is loaded with a dynamic `import()` so it stays out of the
+ * main bundle.
+ */
+
+/** A picture tile as the room knows it; the store adds name and role from the call. */
+export interface RoomTile {
+  /** `<user id>:camera` or `<user id>:screen`; what `attach` takes. */
+  key: string;
+  userId: string;
+  isLocal: boolean;
+  kind: "camera" | "screen";
+  micOn: boolean;
+  camOn: boolean;
+}
+
+export type CallRoomEvent =
+  | { type: "tracks"; tiles: RoomTile[] }
+  | {
+      type: "connection";
+      state: "connected" | "reconnecting" | "disconnected";
+      /** For `disconnected`: `taken_over`, `removed`, or another LiveKit `DisconnectReason` name. */
+      reason?: string;
+    }
+  | { type: "local"; micOn: boolean; camOn: boolean; sharing: boolean }
+  /** The browser blocks sound until the person interacts (`startAudio`). */
+  | { type: "audio"; blocked: boolean };
+
+export interface CallRoom {
+  connect(url: string, token: string): Promise<void>;
+  /** Stops every local track, also one taken before `connect`. */
+  disconnect(): Promise<void>;
+  /** Before `connect`: takes (or drops) the device, rejecting when it is refused. */
+  setMicrophone(on: boolean, deviceId?: string): Promise<void>;
+  /** Off unpublishes and stops the camera track, so the device light goes out. */
+  setCamera(on: boolean, deviceId?: string): Promise<void>;
+  setScreenShare(on: boolean): Promise<void>;
+  switchDevice(kind: "camera" | "microphone", deviceId: string): Promise<void>;
+  startAudio(): Promise<void>;
+  onEvent(listener: (event: CallRoomEvent) => void): () => void;
+  /** Shows the tile's track in `element` (re-bound when the track changes); returns the detach. */
+  attach(trackKey: string, element: HTMLMediaElement): () => void;
+}
+
+export type CallDevice = { id: string; label: string };
+
+/**
+ * No public STUN/TURN server may ever be contacted: an empty (but present)
+ * list also keeps LiveKit from using ICE servers the media server sends.
+ */
+export function connectOptions(): { rtcConfig: { iceServers: [] } } {
+  return { rtcConfig: { iceServers: [] } };
+}
+
+type LivekitModule = typeof import("livekit-client");
+
+/**
+ * The stable reasons the store acts on: `taken_over` (the same person joined
+ * from another device or tab) and `removed` (the server removed the
+ * participant, e.g. access revoked). Other reasons pass through as LiveKit names.
+ */
+export const DISCONNECT_TAKEN_OVER = "taken_over";
+export const DISCONNECT_REMOVED = "removed";
+
+function disconnectReason(lk: LivekitModule, reason: number | undefined): string | undefined {
+  if (reason === undefined) return undefined;
+  if (reason === lk.DisconnectReason.DUPLICATE_IDENTITY) return DISCONNECT_TAKEN_OVER;
+  if (reason === lk.DisconnectReason.PARTICIPANT_REMOVED) return DISCONNECT_REMOVED;
+  return lk.DisconnectReason[reason] ?? String(reason);
+}
+
+export async function createLivekitRoom(): Promise<CallRoom> {
+  const lk = await import("livekit-client");
+  const room = new lk.Room({ adaptiveStream: true, dynacast: true, stopLocalTrackOnUnpublish: true });
+  return wrapRoom(lk, room);
+}
+
+function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
+  const Source = lk.Track.Source;
+  const listeners = new Set<(event: CallRoomEvent) => void>();
+  const attached = new Map<string, Set<HTMLMediaElement>>();
+  const bound = new Map<HTMLMediaElement, Track>();
+  const audioElements = new Map<RemoteTrack, HTMLMediaElement[]>();
+  let audioBox: HTMLDivElement | null = null;
+  let connected = false;
+  let closed = false;
+  // Devices taken before `connect`; published once the room is connected.
+  let heldMic: LocalAudioTrack | null = null;
+  let heldCam: LocalVideoTrack | null = null;
+
+  const emit = (event: CallRoomEvent) => {
+    for (const listener of listeners) listener(event);
+  };
+
+  const trackFor = (key: string): Track | undefined => {
+    const split = key.lastIndexOf(":");
+    const identity = key.slice(0, split);
+    const kind = key.slice(split + 1);
+    const participant: Participant | undefined =
+      room.localParticipant.identity === identity
+        ? room.localParticipant
+        : room.remoteParticipants.get(identity);
+    const publication = participant?.getTrackPublication(kind === "screen" ? Source.ScreenShare : Source.Camera);
+    return publication?.track ?? undefined;
+  };
+
+  const rebind = () => {
+    for (const [key, elements] of attached) {
+      const track = trackFor(key);
+      for (const element of elements) {
+        const current = bound.get(element);
+        if (current === track) continue;
+        current?.detach(element);
+        if (track) {
+          track.attach(element);
+          bound.set(element, track);
+        } else {
+          bound.delete(element);
+        }
+      }
+    }
+  };
+
+  const tiles = (): RoomTile[] => {
+    const list: RoomTile[] = [];
+    const add = (participant: Participant, isLocal: boolean) => {
+      const camera = participant.getTrackPublication(Source.Camera);
+      const microphone = participant.getTrackPublication(Source.Microphone);
+      const screen = participant.getTrackPublication(Source.ScreenShare);
+      const micOn = Boolean(microphone && !microphone.isMuted);
+      list.push({
+        key: `${participant.identity}:camera`,
+        userId: participant.identity,
+        isLocal,
+        kind: "camera",
+        micOn,
+        camOn: Boolean(camera?.track && !camera.isMuted),
+      });
+      if (screen?.track) {
+        list.push({
+          key: `${participant.identity}:screen`,
+          userId: participant.identity,
+          isLocal,
+          kind: "screen",
+          micOn,
+          camOn: true,
+        });
+      }
+    };
+    add(room.localParticipant, true);
+    for (const participant of room.remoteParticipants.values()) add(participant, false);
+    return list;
+  };
+
+  const localState = () => {
+    if (!connected) return { micOn: heldMic !== null, camOn: heldCam !== null, sharing: false };
+    const local = room.localParticipant;
+    return {
+      micOn: local.isMicrophoneEnabled,
+      camOn: Boolean(local.getTrackPublication(Source.Camera)?.track) && local.isCameraEnabled,
+      sharing: local.isScreenShareEnabled,
+    };
+  };
+
+  const sync = () => {
+    if (closed || !connected) return;
+    rebind();
+    emit({ type: "tracks", tiles: tiles() });
+    emit({ type: "local", ...localState() });
+  };
+
+  const emitAudio = () => emit({ type: "audio", blocked: !room.canPlaybackAudio });
+
+  // Remote sound plays from hidden elements owned here, so it goes on while
+  // no view of the call is mounted (an error boundary, `/legal`).
+  const playAudio = (track: RemoteTrack) => {
+    if (track.kind !== "audio" || audioElements.has(track) || typeof document === "undefined") return;
+    if (!audioBox) {
+      audioBox = document.createElement("div");
+      audioBox.hidden = true;
+      document.body.appendChild(audioBox);
+    }
+    const element = track.attach();
+    audioBox.appendChild(element);
+    audioElements.set(track, [element]);
+  };
+  const stopAudio = (track: RemoteTrack) => {
+    const elements = audioElements.get(track);
+    if (!elements) return;
+    audioElements.delete(track);
+    for (const element of elements) {
+      track.detach(element);
+      element.remove();
+    }
+  };
+
+  room
+    .on("participantConnected", sync)
+    .on("participantDisconnected", sync)
+    .on("trackPublished", sync)
+    .on("trackUnpublished", sync)
+    .on("trackSubscribed", (track) => {
+      playAudio(track);
+      sync();
+    })
+    .on("trackUnsubscribed", (track) => {
+      stopAudio(track);
+      sync();
+    })
+    .on("trackMuted", sync)
+    .on("trackUnmuted", sync)
+    .on("localTrackPublished", sync)
+    .on("localTrackUnpublished", sync)
+    .on("audioPlaybackChanged", emitAudio)
+    .on("reconnecting", () => emit({ type: "connection", state: "reconnecting" }))
+    .on("signalReconnecting", () => emit({ type: "connection", state: "reconnecting" }))
+    .on("reconnected", () => {
+      emit({ type: "connection", state: "connected" });
+      sync();
+    })
+    .on("disconnected", (reason) => {
+      if (closed) return;
+      connected = false;
+      emit({ type: "connection", state: "disconnected", reason: disconnectReason(lk, reason) });
+    });
+
+  const stopHeld = () => {
+    heldMic?.stop();
+    heldCam?.stop();
+    heldMic = null;
+    heldCam = null;
+  };
+
+  return {
+    async connect(url, token) {
+      await room.connect(url, token, connectOptions());
+      if (closed) return;
+      connected = true;
+      const held = [heldMic, heldCam].filter((track): track is LocalAudioTrack | LocalVideoTrack => track !== null);
+      heldMic = null;
+      heldCam = null;
+      for (const track of held) {
+        if (closed) {
+          track.stop();
+          continue;
+        }
+        try {
+          await room.localParticipant.publishTrack(track);
+          // Disconnected while publishing: the device must not stay open.
+          if (closed) track.stop();
+        } catch {
+          track.stop();
+        }
+      }
+      emit({ type: "connection", state: "connected" });
+      emitAudio();
+      sync();
+    },
+
+    async disconnect() {
+      closed = true;
+      connected = false;
+      stopHeld();
+      for (const [element, track] of bound) track.detach(element);
+      bound.clear();
+      attached.clear();
+      for (const track of [...audioElements.keys()]) stopAudio(track);
+      audioBox?.remove();
+      audioBox = null;
+      try {
+        await room.disconnect(true);
+      } finally {
+        listeners.clear();
+      }
+    },
+
+    async setMicrophone(on, deviceId) {
+      if (closed) return;
+      if (!connected) {
+        heldMic?.stop();
+        heldMic = null;
+        if (!on) return;
+        const track = await lk.createLocalAudioTrack(deviceId ? { deviceId } : undefined);
+        // Disconnected while the browser was asking: the device must not stay open.
+        if (closed) track.stop();
+        else heldMic = track;
+        return;
+      }
+      await room.localParticipant.setMicrophoneEnabled(on, deviceId ? { deviceId } : undefined);
+      sync();
+    },
+
+    async setCamera(on, deviceId) {
+      if (closed) return;
+      if (!connected) {
+        heldCam?.stop();
+        heldCam = null;
+        if (!on) return;
+        const track = await lk.createLocalVideoTrack(deviceId ? { deviceId } : undefined);
+        if (closed) track.stop();
+        else heldCam = track;
+        return;
+      }
+      const local = room.localParticipant;
+      if (on) {
+        await local.setCameraEnabled(true, deviceId ? { deviceId } : undefined);
+      } else {
+        // Muting would keep the device open; unpublishing with stop turns the light off.
+        const track = local.getTrackPublication(Source.Camera)?.track;
+        if (track) await local.unpublishTrack(track, true);
+      }
+      sync();
+    },
+
+    async setScreenShare(on) {
+      if (closed || !connected) return;
+      await room.localParticipant.setScreenShareEnabled(on, on ? { audio: true } : undefined);
+      sync();
+    },
+
+    async switchDevice(kind, deviceId) {
+      if (closed) return;
+      if (!connected) {
+        const held = kind === "camera" ? heldCam : heldMic;
+        await held?.setDeviceId(deviceId);
+        return;
+      }
+      await room.switchActiveDevice(kind === "camera" ? "videoinput" : "audioinput", deviceId);
+      sync();
+    },
+
+    async startAudio() {
+      await room.startAudio();
+      emitAudio();
+    },
+
+    onEvent(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    attach(trackKey, element) {
+      if (closed) return () => undefined;
+      let elements = attached.get(trackKey);
+      if (!elements) {
+        elements = new Set();
+        attached.set(trackKey, elements);
+      }
+      elements.add(element);
+      rebind();
+      return () => {
+        const set = attached.get(trackKey);
+        set?.delete(element);
+        if (set?.size === 0) attached.delete(trackKey);
+        bound.get(element)?.detach(element);
+        bound.delete(element);
+      };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Outside a room: the pre-join screen.
+
+export async function listCallDevices(): Promise<{ cameras: CallDevice[]; microphones: CallDevice[] }> {
+  const media = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
+  if (!media?.enumerateDevices) return { cameras: [], microphones: [] };
+  const devices = await media.enumerateDevices();
+  const pick = (kind: MediaDeviceKind) =>
+    devices
+      .filter((device) => device.kind === kind && device.deviceId !== "")
+      .map((device) => ({ id: device.deviceId, label: device.label }));
+  return { cameras: pick("videoinput"), microphones: pick("audioinput") };
+}
+
+/** The own picture before any room exists; `stop` releases the camera. */
+export async function openCameraPreview(
+  deviceId?: string,
+): Promise<{ attach(element: HTMLVideoElement): () => void; stop(): void }> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: deviceId ? { deviceId: { exact: deviceId } } : true,
+    audio: false,
+  });
+  return {
+    attach(element) {
+      element.muted = true;
+      element.srcObject = stream;
+      void element.play().catch(() => undefined);
+      return () => {
+        if (element.srcObject === stream) element.srcObject = null;
+      };
+    },
+    stop() {
+      for (const track of stream.getTracks()) track.stop();
+    },
+  };
+}
+
+/** False where the browser cannot capture the screen (phones). */
+export function canShareScreen(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
+}

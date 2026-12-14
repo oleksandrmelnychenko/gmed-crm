@@ -91,8 +91,17 @@ export const MAX_DOCUMENT_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 export type IntakeUploadStatus = "queued" | "uploading" | "uploaded" | "error";
 
+/** Documents already in the archive like a file about to be uploaded. */
+export type UploadDuplicates = { labels: string[]; sameContent: boolean };
+
+export const NO_UPLOAD_DUPLICATES: UploadDuplicates = {
+  labels: [],
+  sameContent: false,
+};
+
 export type IntakeUploadItem = {
-  duplicateOf?: string[];
+  /** Documents already stored with the same content or file name. */
+  duplicates?: UploadDuplicates;
   error: string;
   file: File;
   id: string;
@@ -245,8 +254,17 @@ export function buildDocumentsPageMetaText(lang: Lang) {
       lang === "ru"
         ? `${name}: файл больше 25 МБ.`
         : `${name}: Datei ist größer als 25 MB.`,
-    intakeDuplicate: (names: string) =>
-      lang === "ru" ? `Уже загружен: ${names}` : `Bereits hochgeladen: ${names}`,
+    intakeDuplicate: (duplicates: UploadDuplicates) => {
+      const names = duplicates.labels.join(", ");
+      if (duplicates.sameContent) {
+        return lang === "ru"
+          ? `Такой же файл уже есть: ${names}`
+          : `Dieselbe Datei liegt bereits vor: ${names}`;
+      }
+      return lang === "ru"
+        ? `Файл с таким именем уже есть: ${names}`
+        : `Datei mit diesem Namen liegt bereits vor: ${names}`;
+    },
     intakeQueued: lang === "ru" ? "В очереди" : "Wartet",
     intakeUploading: lang === "ru" ? "Загружается" : "Wird hochgeladen",
     intakeUploaded: lang === "ru" ? "Ожидает проверки" : "Wartet auf Prüfung",
