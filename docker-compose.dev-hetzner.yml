@@ -106,7 +106,11 @@ services:
   # GMED_LIVEKIT_NODE_IP and asks no outside STUN server (use_external_ip
   # false); no TURN, no Redis. The configuration is strict: an unknown key
   # stops the server. The secret lives only in the env file.
+  # Profile `video`: the main `up` of the DEV deploy ignores it, and
+  # scripts/deploy-dev-current.sh starts it on its own after the release is
+  # final, so a failed pull or a busy port only warns. Nothing depends on it.
   livekit:
+    profiles: ["video"]
     image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
     restart: unless-stopped
     ports:

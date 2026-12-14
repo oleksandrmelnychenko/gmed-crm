@@ -594,13 +594,17 @@ jobs:
           GMED_LIVEKIT_API_KEY: synthetic-compose-validation-key
           GMED_LIVEKIT_API_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
           GMED_LIVEKIT_NODE_IP: 192.0.2.10
-        run: >-
-          docker compose
-          -f docker-compose.yml
-          -f docker-compose.release.yml
-          -f docker-compose.hetzner.yml
-          -f docker-compose.dev-hetzner.yml
-          config > /dev/null
+        # Rendered as the deploy's main `up` sees it, and with the `video`
+        # profile so the separately started LiveKit service stays validated.
+        run: |
+          for profile in "" video; do
+            docker compose ${profile:+--profile "$profile"} \
+              -f docker-compose.yml \
+              -f docker-compose.release.yml \
+              -f docker-compose.hetzner.yml \
+              -f docker-compose.dev-hetzner.yml \
+              config > /dev/null
+          done
 
       # The Caddyfile is shared by DEV and PROD. Same image line as
       # docker-compose.hetzner.yml (caddy:2-alpine), pinned here to the digest

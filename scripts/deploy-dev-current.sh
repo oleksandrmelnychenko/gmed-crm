@@ -529,18 +529,22 @@ compose "$REPO_DIR" ps
 echo "DEV deploy complete; rollback backup: $BACKUP_PATH"
 SWAPPED=0
 
-# Video calls are optional: an unreachable LiveKit is reported, never fatal.
-# Checked after the release is final, so even a hangup here rolls nothing back.
+# Video calls are optional: LiveKit (compose profile `video`) starts only now,
+# after the release is final, and any failure (pull, port, start, answer) is
+# reported, never fatal; even a hangup here rolls nothing back.
 livekit_ready=0
-for _attempt in $(seq 1 30); do
-  if compose "$REPO_DIR" exec -T caddy wget -q -T 3 --spider http://livekit:7880/ >/dev/null 2>&1; then
-    livekit_ready=1
-    break
-  fi
-  sleep 2
-done
+if compose "$REPO_DIR" --profile video up -d --no-build livekit; then
+  for _attempt in $(seq 1 30); do
+    if compose "$REPO_DIR" exec -T caddy wget -q -T 3 --spider http://livekit:7880/ >/dev/null 2>&1; then
+      livekit_ready=1
+      break
+    fi
+    sleep 2
+  done
+fi
 if [[ "$livekit_ready" -eq 1 ]]; then
   echo "livekit: reachable from caddy."
 else
-  echo "WARNING: livekit did not answer within 60 s; video calls are unavailable (docker logs gmed-crm-livekit-1)."
+  echo "WARNING: livekit did not start or answer within 60 s; video calls are unavailable (docker logs gmed-crm-livekit-1)."
 fi
+compose "$REPO_DIR" --profile video ps livekit || true
