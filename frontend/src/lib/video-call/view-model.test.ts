@@ -157,10 +157,16 @@ describe("conference view model", () => {
     const emil = absent.find((p) => p.userId === "u-emil")!;
     const later = joined + 121_000;
 
-    // Emil declined: at once (his invitation is older than 30 s). Dora: once «Без ответа».
-    expect(canRingAgain(connected, ME, true, emil, joined + 1_000)).toBe(true);
+    // Emil declined: waits 30 s from staff_joined_at (GREATEST(invited_at, staff_joined_at)). Dora: once «Без ответа».
+    expect(canRingAgain(connected, ME, true, emil, joined + 1_000)).toBe(false);
+    expect(canRingAgain(connected, ME, true, emil, joined + 29_999)).toBe(false);
+    expect(canRingAgain(connected, ME, true, emil, joined + 30_000)).toBe(true);
     expect(canRingAgain(connected, ME, true, dora, joined + 1_000)).toBe(false);
     expect(canRingAgain(connected, ME, true, dora, later)).toBe(true);
+
+    // Before staff_joined_at is set, nobody can be rung again.
+    const noStaffYet = makeSnapshot({ phase: "connected", call: makeCall({ ...conference, staff_joined_at: null }) });
+    expect(canRingAgain(noStaffYet, ME, true, emil, later)).toBe(false);
 
     // Only staff who are in the call themselves.
     expect(canRingAgain(connected, ME, false, emil, later)).toBe(false);
@@ -168,7 +174,7 @@ describe("conference view model", () => {
     expect(canRingAgain(connected, "u-dora", true, emil, later)).toBe(false);
     expect(canRingAgain(connected, null, true, emil, later)).toBe(false);
 
-    // Never within 30 s of the last invitation.
+    // Never within 30 s of the last invitation (when invited_at > staff_joined_at).
     const fresh = { ...emil, invitedAt: new Date(later - 29_000).toISOString() };
     expect(canRingAgain(connected, ME, true, fresh, later)).toBe(false);
     expect(canRingAgain(connected, ME, true, { ...fresh, invitedAt: new Date(later - 30_000).toISOString() }, later)).toBe(

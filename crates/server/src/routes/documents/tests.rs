@@ -5971,7 +5971,7 @@ fn a_payers_invoice_line_names_the_type_of_service_only() {
         "interpreter_hours".to_string(),
     )];
     let label = |description, passthrough, rate: i64| {
-        super::payer_invoice_line_label(
+        gmed_doc_pdfs::documents::payer_pdfs::payer_invoice_line_label(
             description,
             passthrough,
             rust_decimal::Decimal::new(rate, 0),

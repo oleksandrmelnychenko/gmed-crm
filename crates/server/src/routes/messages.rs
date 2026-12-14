@@ -1,6 +1,5 @@
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 use axum::{Router, http::StatusCode, response::Response};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::auth::middleware::AuthUser;
@@ -160,13 +159,4 @@ pub(crate) async fn load_callable_portal_rows(
     search_pattern: &str,
 ) -> Result<Vec<sqlx::postgres::PgRow>, Response> {
     load_callable_portal_rows_with_deps(&ServerMessagesDeps, state, auth, search_pattern).await
-}
-
-pub(crate) async fn shared_patients_of_portal(
-    state: &AppState,
-    staff_auth: &AuthUser,
-    portal_user_id: Uuid,
-) -> Result<Vec<Value>, Response> {
-    shared_patients_of_portal_with_deps(&ServerMessagesDeps, state, staff_auth, portal_user_id)
-        .await
 }

@@ -539,6 +539,11 @@ async fn routes_answer_503_when_video_is_not_configured() {
         ("POST", format!("/{call}/end"), None),
         (
             "POST",
+            format!("/{call}/participants"),
+            Some(json!({ "user_id": Uuid::new_v4() })),
+        ),
+        (
+            "POST",
             format!("/{call}/participants/{}/ring", Uuid::new_v4()),
             None,
         ),

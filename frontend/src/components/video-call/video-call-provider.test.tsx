@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { VideoCallSnapshot, VideoCallStore } from "@/lib/video-call/call-store";
+
+import { mountElement } from "./test-react-mount";
+import { makeCall, makeSnapshot } from "./video-call-test-fixtures";
+import { VideoCallProvider } from "./video-call-provider";
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  const { wrapReactHooks } = await import("./test-react-mount");
+  return wrapReactHooks(actual);
+});
+
+const authState = vi.hoisted(() => ({
+  user: null as null | { id: string; role: string; video_calls_enabled: boolean },
+  loading: false,
+}));
+
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => authState,
+}));
+
+vi.mock("@/lib/realtime", () => ({
+  useRealtimeSubscription: vi.fn(),
+}));
+
+vi.mock("@/lib/mobile/runtime", () => ({
+  isNativeRuntime: () => false,
+}));
+
+vi.mock("@/lib/staff-route-access", () => ({
+  isLeadPortalUser: () => false,
+}));
+
+const storeHarness = vi.hoisted(() => {
+  let snap: VideoCallSnapshot = {
+    phase: "idle",
+    view: "panel",
+    call: null,
+    waitingForStaff: false,
+    incoming: [],
+    open: [],
+    resumable: null,
+    micOn: false,
+    camOn: false,
+    sharing: false,
+    canShareScreen: false,
+    audioBlocked: false,
+    devices: { cameras: [], microphones: [] },
+    tiles: [],
+    connectedAt: null,
+    error: null,
+    notice: null,
+    finished: 0,
+  };
+  const listeners = new Set<() => void>();
+  const noop = () => Promise.resolve();
+  const store: VideoCallStore = {
+    getSnapshot: () => snap,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    refresh: vi.fn(noop),
+    onRealtimeEvent: vi.fn(),
+    startCall: vi.fn(noop),
+    addParticipant: vi.fn(noop),
+    ringAgain: vi.fn(noop),
+    openPrejoin: vi.fn(noop),
+    enter: vi.fn(noop),
+    decline: vi.fn(noop),
+    toggleMic: vi.fn(noop),
+    toggleCam: vi.fn(noop),
+    toggleScreenShare: vi.fn(noop),
+    loadDevices: vi.fn(noop),
+    switchDevice: vi.fn(noop),
+    enableAudio: vi.fn(noop),
+    setView: vi.fn(),
+    leave: vi.fn(noop),
+    endForAll: vi.fn(noop),
+    reset: vi.fn(),
+  };
+  return {
+    store,
+    setSnapshot(next: VideoCallSnapshot) {
+      snap = next;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+});
+
+vi.mock("@/lib/video-call/call-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video-call/call-store")>();
+  return {
+    ...actual,
+    createVideoCallStore: () => storeHarness.store,
+  };
+});
+
+const soundMocks = vi.hoisted(() => {
+  const instances: { play: ReturnType<typeof vi.fn>; unlock: ReturnType<typeof vi.fn>; armUnlock: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }[] = [];
+  const createCallSounds = vi.fn(() => {
+    const inst = {
+      play: vi.fn(),
+      unlock: vi.fn(),
+      armUnlock: vi.fn(),
+      dispose: vi.fn(),
+    };
+    instances.push(inst);
+    return inst;
+  });
+  return { instances, createCallSounds };
+});
+
+vi.mock("@/lib/video-call/call-sounds", () => ({
+  browserAudioFactory: () => null,
+  browserLocalStorage: () => undefined,
+  createCallSounds: soundMocks.createCallSounds,
+}));
+
+beforeEach(() => {
+  authState.user = { id: "staff-1", role: "patient_manager", video_calls_enabled: true };
+  authState.loading = false;
+  storeHarness.setSnapshot(makeSnapshot({ phase: "idle", call: null, incoming: [], tiles: [] }));
+  soundMocks.instances.length = 0;
+  soundMocks.createCallSounds.mockClear();
+  vi.stubGlobal("window", {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("VideoCallProvider call sounds lifecycle", () => {
+  it("loads_call_sounds_lazily_and_disposes_on_sign_out_and_unmount", async () => {
+    const root = mountElement(
+      <VideoCallProvider>
+        <div />
+      </VideoCallProvider>,
+    );
+
+    // Idle with no incoming calls: call-sounds is not loaded or created.
+    await Promise.resolve();
+    expect(soundMocks.createCallSounds).not.toHaveBeenCalled();
+
+    // Incoming ring arrives -> lazily imports call-sounds and plays ringtone.
+    storeHarness.setSnapshot(makeSnapshot({ phase: "idle", call: null, incoming: [makeCall({ id: "ring-1" })], tiles: [] }));
+    await vi.waitFor(() => {
+      expect(soundMocks.createCallSounds).toHaveBeenCalledTimes(1);
+      expect(soundMocks.instances[0]!.play).toHaveBeenCalledWith({ kind: "ring", key: "ring-1" });
+    });
+
+    // Sign-out (enabled flips to false) disposes call sounds (closing AudioContext).
+    authState.user = null;
+    root.rerender(
+      <VideoCallProvider>
+        <div />
+      </VideoCallProvider>,
+    );
+    expect(soundMocks.instances[0]!.dispose).toHaveBeenCalledTimes(1);
+
+    // Sign back in with an incoming ring, then unmount provider -> disposes again.
+    authState.user = { id: "staff-1", role: "patient_manager", video_calls_enabled: true };
+    storeHarness.setSnapshot(makeSnapshot({ phase: "idle", call: null, incoming: [makeCall({ id: "ring-2" })], tiles: [] }));
+    root.rerender(
+      <VideoCallProvider>
+        <div />
+      </VideoCallProvider>,
+    );
+    await vi.waitFor(() => {
+      expect(soundMocks.createCallSounds).toHaveBeenCalledTimes(2);
+      expect(soundMocks.instances[1]!.play).toHaveBeenCalledWith({ kind: "ring", key: "ring-2" });
+    });
+
+    root.unmount();
+    expect(soundMocks.instances[1]!.dispose).toHaveBeenCalledTimes(1);
+  });
+});

@@ -20,6 +20,8 @@ members = [
     "crates/mod-clinical",
     "crates/mod-platform",
     "crates/mod-concierge",
+    "crates/mod-appointments",
+    "crates/mod-invoices",
     "crates/server",
     "crates/scan-agent",
 ]

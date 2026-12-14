@@ -1,12 +1,53 @@
 import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "@/lib/api";
 import type { VideoCallParticipant, VideoCallParticipantState } from "@/lib/video-call/api";
 import type { VideoCallSnapshot } from "@/lib/video-call/call-store";
 
+import { mountElement, textOf } from "./test-react-mount";
 import { VideoCallOverlayView } from "./video-call-overlay";
 import { ME, PEER, buttonNames, makeCall, makeScreen, makeTile } from "./video-call-test-fixtures";
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  const { wrapReactHooks } = await import("./test-react-mount");
+  return wrapReactHooks(actual);
+});
+
+vi.mock("@base-ui/react/button", () => ({
+  Button: ({ children, ...props }: ComponentProps<"button">) => <button {...props}>{children}</button>,
+}));
+
+vi.mock("lucide-react", () => {
+  const icon = (name: string) => (props: ComponentProps<"svg">) => <svg data-icon={name} {...props} />;
+  return Object.fromEntries(
+    [
+      "CheckIcon",
+      "ChevronDownIcon",
+      "LoaderCircle",
+      "Mic",
+      "MicOff",
+      "Minimize2",
+      "MonitorOff",
+      "MonitorUp",
+      "PhoneOff",
+      "Settings2",
+      "UserPlus",
+      "Video",
+      "VideoOff",
+      "Volume2",
+      "X",
+    ].map((name) => [name, icon(name)]),
+  );
+});
+
+const toastErrorMock = vi.hoisted(() => vi.fn<(text: string) => void>());
+
+vi.mock("@/components/ui/toast", () => ({
+  toast: { error: toastErrorMock, info: vi.fn(), success: vi.fn() },
+}));
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) => (open ? <div data-dialog-open="true">{children}</div> : null),
@@ -20,6 +61,35 @@ function overlay(snapshot: Partial<VideoCallSnapshot>, options: { portal?: boole
     <VideoCallOverlayView screen={makeScreen({ view: "expanded", ...snapshot }, options)} now={61_000} />,
   );
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function apiError(status: number, body: Record<string, unknown>): ApiRequestError {
+  return new ApiRequestError("refused", {
+    status,
+    code: typeof body.error === "string" ? body.error : "http_error",
+    body: body as never,
+  });
+}
+
+const flush = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+afterEach(() => {
+  toastErrorMock.mockReset();
+});
 
 describe("VideoCallOverlayView", () => {
   it("the_overlay_shows_end_for_all_only_with_can_end", () => {
@@ -162,6 +232,96 @@ describe("VideoCallOverlayView", () => {
     const html = overlay({ call: makeCall({ kind: "group", participants: people(6) }), tiles });
     expect(html.match(/<figure\b/g)?.length).toBe(6);
     expect(html).toMatch(/class="grid [^"]*lg:grid-cols-3/);
+  });
+});
+
+describe("VideoCallOverlayView ring-again interactions", () => {
+  function ringAgainButtons(root: ReturnType<typeof mountElement>) {
+    return root.findAll((el) => el.type === "button" && textOf(el).includes("Позвонить ещё раз"));
+  }
+
+  function makeRingableScreen() {
+    const call = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 121_000).toISOString(),
+      participants: people(4, { 2: "invited", 3: "declined" }),
+    });
+    return makeScreen({ view: "expanded", call });
+  }
+
+  it("clicking_ring_again_tracks_concurrent_inflight_people_independently", async () => {
+    const screen = makeRingableScreen();
+    const first = deferred<void>();
+    const second = deferred<void>();
+    vi.mocked(screen.actions.ringAgain).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const root = mountElement(<VideoCallOverlayView screen={screen} now={61_000} />);
+    expect(ringAgainButtons(root)).toHaveLength(2);
+    expect(ringAgainButtons(root).map((b) => Boolean(b.props.disabled))).toEqual([false, false]);
+
+    // Click Kollegin 2 (u-2): only u-2 is disabled.
+    (ringAgainButtons(root)[0]!.props.onClick as () => void)();
+    expect(screen.actions.ringAgain).toHaveBeenCalledWith("u-2");
+    expect(ringAgainButtons(root).map((b) => Boolean(b.props.disabled))).toEqual([true, false]);
+
+    // Click Kollegin 3 (u-3) while u-2 is still in flight: both are disabled.
+    (ringAgainButtons(root)[1]!.props.onClick as () => void)();
+    expect(screen.actions.ringAgain).toHaveBeenCalledWith("u-3");
+    expect(ringAgainButtons(root).map((b) => Boolean(b.props.disabled))).toEqual([true, true]);
+
+    // u-2 finishes first: u-2 re-enables while u-3 stays disabled.
+    first.resolve();
+    await flush();
+    expect(ringAgainButtons(root).map((b) => Boolean(b.props.disabled))).toEqual([false, true]);
+
+    // u-3 finishes: both enabled again.
+    second.resolve();
+    await flush();
+    expect(ringAgainButtons(root).map((b) => Boolean(b.props.disabled))).toEqual([false, false]);
+    expect(toastErrorMock).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("shows_error_toast_on_403_and_500_without_refreshing", async () => {
+    const screen = makeRingableScreen();
+    vi.mocked(screen.actions.ringAgain)
+      .mockRejectedValueOnce(apiError(403, { error: "Forbidden", code: "video_call_not_present" }))
+      .mockRejectedValueOnce(apiError(500, { error: "Internal Server Error" }));
+
+    const root = mountElement(<VideoCallOverlayView screen={screen} now={61_000} />);
+
+    (ringAgainButtons(root)[0]!.props.onClick as () => void)();
+    await vi.waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith("Сначала войдите в звонок");
+    });
+    expect(screen.actions.refresh).not.toHaveBeenCalled();
+
+    (ringAgainButtons(root)[1]!.props.onClick as () => void)();
+    await vi.waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith("Не удалось подключиться к звонку");
+    });
+    expect(screen.actions.refresh).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("silently_ignores_rung_recently_and_not_ringable_and_refreshes", async () => {
+    const screen = makeRingableScreen();
+    vi.mocked(screen.actions.ringAgain)
+      .mockRejectedValueOnce(apiError(409, { error: "Conflict", code: "video_call_rung_recently" }))
+      .mockRejectedValueOnce(apiError(409, { error: "Conflict", code: "video_call_not_ringable" }));
+
+    const root = mountElement(<VideoCallOverlayView screen={screen} now={61_000} />);
+
+    (ringAgainButtons(root)[0]!.props.onClick as () => void)();
+    await flush();
+    expect(toastErrorMock).not.toHaveBeenCalled();
+    expect(screen.actions.refresh).toHaveBeenCalledTimes(1);
+
+    (ringAgainButtons(root)[1]!.props.onClick as () => void)();
+    await flush();
+    expect(toastErrorMock).not.toHaveBeenCalled();
+    expect(screen.actions.refresh).toHaveBeenCalledTimes(2);
+    root.unmount();
   });
 });
 

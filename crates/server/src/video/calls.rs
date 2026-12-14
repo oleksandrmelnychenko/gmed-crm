@@ -625,10 +625,20 @@ async fn active_calls(
     .await
     .map_err(|error| failed(error, "load active video calls"))?;
     let mut calls = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let call = call_from_row(row);
-        if reads_open_call(&state, &call, &auth).await? {
-            calls.push(view_for(&state, &call, &auth).await?);
+    if !rows.is_empty() && access::user_has_live_session(&state, auth.user_id).await? {
+        for row in &rows {
+            let call = call_from_row(row);
+            if access::participant_may_stay_with_live_session(
+                &state,
+                &call,
+                auth.user_id,
+                auth.role,
+                true,
+            )
+            .await?
+            {
+                calls.push(view_for(&state, &call, &auth).await?);
+            }
         }
     }
     Ok(Json(json!({ "calls": calls })).into_response())
@@ -746,10 +756,31 @@ async fn recent_calls(
     .await
     .map_err(|error| failed(error, "load recent video calls"))?;
 
+    let mut live_session: Option<bool> = None;
     let mut listed = Vec::with_capacity(rows.len());
     for row in &rows {
         let call = call_from_row(row);
-        if reads_open_call(&state, &call, &auth).await? {
+        if !call.is_open() {
+            listed.push((call, row));
+            continue;
+        }
+        let has_live_session = match live_session {
+            Some(live) => live,
+            None => {
+                let live = access::user_has_live_session(&state, auth.user_id).await?;
+                live_session = Some(live);
+                live
+            }
+        };
+        if access::participant_may_stay_with_live_session(
+            &state,
+            &call,
+            auth.user_id,
+            auth.role,
+            has_live_session,
+        )
+        .await?
+        {
             listed.push((call, row));
         }
     }
@@ -873,6 +904,7 @@ async fn callable_people(
     configured(&state)?;
     auth.require_capability(Capability::VideoCallsUse)?;
     let search = callable_search(query.search.as_deref());
+    let search_pattern = contains_pattern(&search);
 
     let video_roles: Vec<String> = gmed_domain::access::capabilities::STAFF_ROLES
         .iter()
@@ -888,14 +920,14 @@ async fn callable_people(
              AND id <> $1
              AND role <> 'patient'
              AND role = ANY($2)
-             AND ($3 = '' OR name ILIKE $4)
+             AND ($3 = '' OR name ILIKE $4 ESCAPE '\')
            ORDER BY lower(name), id
            LIMIT $5"#,
     )
     .bind(auth.user_id)
     .bind(&video_roles)
     .bind(&search)
-    .bind(contains_pattern(&search))
+    .bind(&search_pattern)
     .bind(i64::try_from(CALLABLE_LIMIT).unwrap_or(i64::MAX))
     .fetch_all(&state.db)
     .await
@@ -911,29 +943,53 @@ async fn callable_people(
         })
         .collect();
 
-    // The chat's own portal peers (its search also matches the e-mail, so
-    // all of them are read and filtered by name here).
-    let needle = search.to_lowercase();
-    for row in messages::load_callable_portal_rows(&state, &auth, "%%").await? {
+    // Portal peers and their accessible shared patients come back from one
+    // name-only SQL query ordered by lower(name), id, patient_id with
+    // patient_view_rules applied once.
+    let mut portal_count = 0usize;
+    let mut current_portal: Option<CallablePerson> = None;
+    for row in messages::load_callable_portal_rows(&state, &auth, &search_pattern).await? {
         let Ok(id) = row.try_get::<Uuid, _>("id") else {
             continue;
         };
-        let name = row.try_get::<String, _>("name").unwrap_or_default();
-        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+        let Ok(patient_uuid) = row.try_get::<Uuid, _>("patient_id") else {
+            continue;
+        };
+        let patient_entry = json!({
+            "id": patient_uuid,
+            "name": row.try_get::<String, _>("patient_name").unwrap_or_default(),
+            "patient_id": row
+                .try_get::<Option<String>, _>("patient_code")
+                .ok()
+                .flatten(),
+        });
+        if let Some(person) = current_portal.as_mut()
+            && person.id == id
+        {
+            if let Some(shared) = person.shared_patients.as_mut() {
+                shared.push(patient_entry);
+            }
             continue;
         }
-        let shared = messages::shared_patients_of_portal(&state, &auth, id).await?;
-        // A login without a patient I may open is not mine to call.
-        if shared.is_empty() {
-            continue;
+        if let Some(finished) = current_portal.take() {
+            people.push(finished);
+            portal_count += 1;
+            if portal_count >= CALLABLE_LIMIT {
+                break;
+            }
         }
-        people.push(CallablePerson {
+        current_portal = Some(CallablePerson {
             id,
-            name,
+            name: row.try_get::<String, _>("name").unwrap_or_default(),
             role: row.try_get::<String, _>("role").unwrap_or_default(),
             is_staff: false,
-            shared_patients: Some(shared),
+            shared_patients: Some(vec![patient_entry]),
         });
+    }
+    if portal_count < CALLABLE_LIMIT
+        && let Some(person) = current_portal
+    {
+        people.push(person);
     }
     people.sort_by(|a, b| {
         a.name
@@ -1180,61 +1236,35 @@ async fn check_added(
     Ok(Some(resolved))
 }
 
-/// `POST /video-calls/{id}/participants` («Добавить участника»): a staff
-/// member who is in the call right now adds one more person under the same
-/// access rule. Everything is decided under the call row's lock, so an add
-/// racing «Завершить для всех» either finds the call ended (409) or commits
-/// first and its invitation is taken back by the close. A direct call
-/// becomes a conference; a portal login added to a call without a patient
-/// sets the call's patient. The added person alone is rung after the commit.
-async fn add_participant(
-    State(state): State<AppState>,
-    Extension(auth): Extension<AuthUser>,
-    Path(call_id): Path<Uuid>,
-    body: Result<Json<AddParticipant>, JsonRejection>,
-) -> Result<Response, Response> {
-    configured(&state)?;
-    let call = participant_call(&state, &auth, call_id).await?;
-    if !counts_as_staff(auth.role) {
-        return Err(coded(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Only GMED staff can add a participant",
-        ));
-    }
-    auth.require_capability(Capability::VideoCallsUse)?;
-    // Whoever lost the right to the call no longer reads it, nor adds to it.
-    if !reads_open_call(&state, &call, &auth).await? {
-        return Err(not_found());
-    }
-    let Ok(Json(body)) = body else {
-        return Err(invalid(INVALID_INVITEES));
-    };
+/// Maximum attempts when a concurrent mutation changes the call's patient or
+/// participant set between the read-only access check and the `FOR UPDATE`
+/// lock.
+const MAX_CALL_MUTATION_RETRIES: usize = 3;
 
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|error| failed(error, "begin video call add"))?;
-    let locked = lock_call(&mut tx, call.id)
-        .await
-        .map_err(|error| failed(error, "lock video call"))?;
-    let Some(call) = locked.filter(CallRow::is_open) else {
-        return Err(call_ended());
-    };
-    let (present, already, taken): (bool, bool, i64) = sqlx::query_as(
+async fn check_add_participant_invariants<'e, E>(
+    executor: E,
+    call_id: Uuid,
+    caller_id: Uuid,
+    target_id: Uuid,
+) -> Result<Vec<Uuid>, Response>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let (present, already, taken, participant_ids): (bool, bool, i64, Vec<Uuid>) = sqlx::query_as(
         r#"SELECT
                EXISTS (SELECT 1 FROM video_call_presence
                        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL),
                EXISTS (SELECT 1 FROM video_call_participants
                        WHERE call_id = $1 AND user_id = $3),
                (SELECT count(*) FROM video_call_participants
-                WHERE call_id = $1 AND declined_at IS NULL)"#,
+                WHERE call_id = $1 AND declined_at IS NULL),
+               ARRAY(SELECT user_id FROM video_call_participants
+                     WHERE call_id = $1 ORDER BY user_id)"#,
     )
-    .bind(call.id)
-    .bind(auth.user_id)
-    .bind(body.user_id)
-    .fetch_one(&mut *tx)
+    .bind(call_id)
+    .bind(caller_id)
+    .bind(target_id)
+    .fetch_one(executor)
     .await
     .map_err(|error| failed(error, "check video call add"))?;
     if !present {
@@ -1258,48 +1288,130 @@ async fn add_participant(
             "The video call is full",
         ));
     }
-    // The checks read through the pool; none of them locks the call row.
-    let patient_id = check_added(&state, &auth, &call, body.user_id, body.patient_id).await?;
+    Ok(participant_ids)
+}
 
-    sqlx::query(
-        "INSERT INTO video_call_participants (call_id, user_id, invited_by) VALUES ($1, $2, $3)",
-    )
-    .bind(call.id)
-    .bind(body.user_id)
-    .bind(auth.user_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|error| failed(error, "add video call participant"))?;
-    sqlx::query(
-        r#"UPDATE video_calls
-           SET kind = CASE WHEN kind = 'direct' THEN 'group' ELSE kind END,
-               patient_id = COALESCE(patient_id, $2)
-           WHERE id = $1"#,
-    )
-    .bind(call.id)
-    .bind(patient_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|error| failed(error, "update video call for the added participant"))?;
-    audit::write_in_transaction(
-        &mut tx,
-        &audit::domain_event(
-            "video_call_participant_added",
-            Some(auth.user_id),
-            "video_call",
-            Some(call.id),
-            json!({ "call_id": call.id, "user_id": body.user_id, "patient_id": patient_id }),
-        ),
-    )
-    .await
-    .map_err(|error| failed(error, "audit video call participant added"))?;
-    let call = lifecycle::load_call(&mut tx, call.id)
+/// `POST /video-calls/{id}/participants` («Добавить участника»): a staff
+/// member who is in the call right now adds one more person under the same
+/// access rule. Read-only access checks run before taking the call row's
+/// `FOR UPDATE` lock so no second pool connection is checked out under the
+/// transaction; under the lock all cheap invariants and the participant
+/// snapshot are re-verified so an add racing «Завершить для всех» or another
+/// add stays consistent. A direct call becomes a conference; a portal login
+/// added to a call without a patient sets the call's patient. The added
+/// person alone is rung after the commit.
+async fn add_participant(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+    body: Result<Json<AddParticipant>, JsonRejection>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    let mut call = participant_call(&state, &auth, call_id).await?;
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can add a participant",
+        ));
+    }
+    auth.require_capability(Capability::VideoCallsUse)?;
+    // Whoever lost the right to the call no longer reads it, nor adds to it.
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
+    }
+    let Ok(Json(body)) = body else {
+        return Err(invalid(INVALID_INVITEES));
+    };
+
+    let mut committed_call = None;
+    for attempt in 0..MAX_CALL_MUTATION_RETRIES {
+        if attempt > 0 && !reads_open_call(&state, &call, &auth).await? {
+            return Err(not_found());
+        }
+        if !call.is_open() {
+            return Err(call_ended());
+        }
+        let snapshot_participants =
+            check_add_participant_invariants(&state.db, call.id, auth.user_id, body.user_id)
+                .await?;
+        let patient_id = check_added(&state, &auth, &call, body.user_id, body.patient_id).await?;
+
+        let mut tx = state
+            .db
+            .begin()
+            .await
+            .map_err(|error| failed(error, "begin video call add"))?;
+        let locked = lock_call(&mut tx, call.id)
+            .await
+            .map_err(|error| failed(error, "lock video call"))?;
+        let Some(locked_call) = locked.filter(CallRow::is_open) else {
+            return Err(call_ended());
+        };
+        let current_participants =
+            check_add_participant_invariants(&mut *tx, locked_call.id, auth.user_id, body.user_id)
+                .await?;
+        if locked_call.patient_id != call.patient_id
+            || current_participants != snapshot_participants
+        {
+            let _ = tx.rollback().await;
+            call = locked_call;
+            continue;
+        }
+
+        sqlx::query(
+            "INSERT INTO video_call_participants (call_id, user_id, invited_by) VALUES ($1, $2, $3)",
+        )
+        .bind(locked_call.id)
+        .bind(body.user_id)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
         .await
-        .map_err(|error| failed(error, "reload video call"))?
-        .ok_or_else(not_found)?;
-    tx.commit()
+        .map_err(|error| failed(error, "add video call participant"))?;
+        sqlx::query(
+            r#"UPDATE video_calls
+               SET kind = CASE WHEN kind = 'direct' THEN 'group' ELSE kind END,
+                   patient_id = COALESCE(patient_id, $2)
+               WHERE id = $1"#,
+        )
+        .bind(locked_call.id)
+        .bind(patient_id)
+        .execute(&mut *tx)
         .await
-        .map_err(|error| failed(error, "commit video call add"))?;
+        .map_err(|error| failed(error, "update video call for the added participant"))?;
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "video_call_participant_added",
+                Some(auth.user_id),
+                "video_call",
+                Some(locked_call.id),
+                json!({
+                    "call_id": locked_call.id,
+                    "user_id": body.user_id,
+                    "patient_id": patient_id
+                }),
+            ),
+        )
+        .await
+        .map_err(|error| failed(error, "audit video call participant added"))?;
+        let reloaded = lifecycle::load_call(&mut tx, locked_call.id)
+            .await
+            .map_err(|error| failed(error, "reload video call"))?
+            .ok_or_else(not_found)?;
+        tx.commit()
+            .await
+            .map_err(|error| failed(error, "commit video call add"))?;
+        committed_call = Some(reloaded);
+        break;
+    }
+    let Some(call) = committed_call else {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_changed",
+            "The video call changed while adding a participant",
+        ));
+    };
     // Detached, like the first ring: a dropped request must not lose it.
     let notices_state = state.clone();
     let (adder, invitee) = (auth.user_id, body.user_id);
@@ -1315,64 +1427,42 @@ async fn add_participant(
 /// How soon the same person may be rung again after their last invitation.
 const RING_AGAIN_AFTER_SECONDS: i64 = 30;
 
-/// `POST /video-calls/{id}/participants/{user_id}/ring` («Позвонить ещё
-/// раз»): a staff member who is in the call rings a participant again who
-/// declined or did not answer. The same gates as «Добавить участника»; the
-/// person must be a participant (not the caller, not the initiator) with no
-/// open connection, must not have been invited in the last 30 s and must
-/// still pass the access rule against the call's parties with the caller as
-/// the inviter. The decline is cleared, the caller becomes the inviter and
-/// the invitation time is now; only that person is rung after the commit
-/// (the per-call e-mail rule unchanged: a portal login gets one e-mail per call).
-async fn ring_again(
-    State(state): State<AppState>,
-    Extension(auth): Extension<AuthUser>,
-    Path((call_id, user_id)): Path<(Uuid, Uuid)>,
-) -> Result<Response, Response> {
-    configured(&state)?;
-    let call = participant_call(&state, &auth, call_id).await?;
-    if !counts_as_staff(auth.role) {
-        return Err(coded(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Only GMED staff can ring a participant again",
-        ));
-    }
-    auth.require_capability(Capability::VideoCallsUse)?;
-    if !reads_open_call(&state, &call, &auth).await? {
-        return Err(not_found());
-    }
-
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|error| failed(error, "begin video call ring again"))?;
-    let locked = lock_call(&mut tx, call.id)
-        .await
-        .map_err(|error| failed(error, "lock video call"))?;
-    let Some(call) = locked.filter(CallRow::is_open) else {
-        return Err(call_ended());
-    };
+async fn check_ring_again_invariants<'e, E>(
+    executor: E,
+    call: &CallRow,
+    caller_id: Uuid,
+    user_id: Uuid,
+) -> Result<Vec<Uuid>, Response>
+where
+    E: sqlx::PgExecutor<'e>,
+{
     let row = sqlx::query(
         r#"SELECT
                EXISTS (SELECT 1 FROM video_call_presence
                        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL) AS caller_present,
                p.user_id IS NOT NULL AS listed,
                p.declined_at IS NOT NULL AS declined,
-               COALESCE(p.invited_at > now() - make_interval(secs => $4), false) AS recent,
+               COALESCE(
+                   p.invited_at IS NOT NULL
+                       AND GREATEST(p.invited_at, COALESCE($5::timestamptz, p.invited_at))
+                           > now() - make_interval(secs => $4),
+                   false
+               ) AS recent,
                EXISTS (SELECT 1 FROM video_call_presence
-                       WHERE call_id = $1 AND user_id = $3 AND left_at IS NULL) AS target_present,
+                       WHERE call_id = $1 AND user_id = $3) AS target_entered,
                (SELECT count(*) FROM video_call_participants
-                WHERE call_id = $1 AND declined_at IS NULL) AS taken
+                WHERE call_id = $1 AND declined_at IS NULL) AS taken,
+               ARRAY(SELECT user_id FROM video_call_participants
+                     WHERE call_id = $1 ORDER BY user_id) AS participant_ids
            FROM (SELECT 1) AS one
            LEFT JOIN video_call_participants p ON p.call_id = $1 AND p.user_id = $3"#,
     )
     .bind(call.id)
-    .bind(auth.user_id)
+    .bind(caller_id)
     .bind(user_id)
     .bind(RING_AGAIN_AFTER_SECONDS as f64)
-    .fetch_one(&mut *tx)
+    .bind(call.staff_joined_at)
+    .fetch_one(executor)
     .await
     .map_err(|error| failed(error, "check video call ring again"))?;
     if !row.get::<bool, _>("caller_present") {
@@ -1383,14 +1473,14 @@ async fn ring_again(
         ));
     }
     if !row.get::<bool, _>("listed")
-        || user_id == auth.user_id
+        || user_id == caller_id
         || call.created_by == Some(user_id)
-        || row.get::<bool, _>("target_present")
+        || row.get::<bool, _>("target_entered")
     {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_not_ringable",
-            "Only a participant who is not in the call can be rung again",
+            "Only a participant who has not entered the call can be rung again",
         ));
     }
     if row.get::<bool, _>("recent") {
@@ -1410,56 +1500,130 @@ async fn ring_again(
             "The video call is full",
         ));
     }
-    // The access rule reads through the pool; it does not lock the call row.
-    let parties = access::load_parties(&state, &call).await?;
-    let allowed = match messages::load_active_peer(&state, user_id).await? {
-        Some((_, role)) => {
-            access::person_may_take_part(&state, &parties, user_id, role, Some(auth.user_id))
-                .await?
-        }
-        None => false,
-    };
-    if !allowed {
-        return Err(invitees_not_allowed(&[user_id]));
+    Ok(row.get("participant_ids"))
+}
+
+/// `POST /video-calls/{id}/participants/{user_id}/ring` («Позвонить ещё
+/// раз»): a staff member who is in the call rings a participant again who
+/// declined or did not answer. The same gates as «Добавить участника»; the
+/// person must be a participant (not the caller, not the initiator) who never
+/// entered the call, must not have been rung in the last 30 s (counted from
+/// the later of `invited_at` and `staff_joined_at`) and must still pass the
+/// access rule against the call's parties with the caller as the inviter.
+/// The decline is cleared, the caller becomes the inviter and the invitation
+/// time is now; only that person is rung after the commit (replacing any old
+/// invite notice atomically under the call row's share lock; the per-call
+/// e-mail rule unchanged: a portal login gets one e-mail per call).
+async fn ring_again(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((call_id, user_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    let mut call = participant_call(&state, &auth, call_id).await?;
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can ring a participant again",
+        ));
+    }
+    auth.require_capability(Capability::VideoCallsUse)?;
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
     }
 
-    sqlx::query(
-        r#"UPDATE video_call_participants
-           SET declined_at = NULL, invited_by = $3, invited_at = now()
-           WHERE call_id = $1 AND user_id = $2"#,
-    )
-    .bind(call.id)
-    .bind(user_id)
-    .bind(auth.user_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|error| failed(error, "ring a video call participant again"))?;
-    audit::write_in_transaction(
-        &mut tx,
-        &audit::domain_event(
-            "video_call_participant_rung",
-            Some(auth.user_id),
-            "video_call",
-            Some(call.id),
-            json!({ "call_id": call.id, "user_id": user_id }),
-        ),
-    )
-    .await
-    .map_err(|error| failed(error, "audit video call participant rung"))?;
-    let call = lifecycle::load_call(&mut tx, call.id)
+    let mut committed_call = None;
+    for attempt in 0..MAX_CALL_MUTATION_RETRIES {
+        if attempt > 0 && !reads_open_call(&state, &call, &auth).await? {
+            return Err(not_found());
+        }
+        if !call.is_open() {
+            return Err(call_ended());
+        }
+        // Read-only invariant and access checks run before taking the call row
+        // lock so no second pool connection is checked out under the tx.
+        let snapshot_participants =
+            check_ring_again_invariants(&state.db, &call, auth.user_id, user_id).await?;
+        let parties = access::load_parties(&state, &call).await?;
+        let allowed = match messages::load_active_peer(&state, user_id).await? {
+            Some((_, role)) => {
+                access::person_may_take_part(&state, &parties, user_id, role, Some(auth.user_id))
+                    .await?
+            }
+            None => false,
+        };
+        if !allowed {
+            return Err(invitees_not_allowed(&[user_id]));
+        }
+
+        let mut tx = state
+            .db
+            .begin()
+            .await
+            .map_err(|error| failed(error, "begin video call ring again"))?;
+        let locked = lock_call(&mut tx, call.id)
+            .await
+            .map_err(|error| failed(error, "lock video call"))?;
+        let Some(locked_call) = locked.filter(CallRow::is_open) else {
+            return Err(call_ended());
+        };
+        let current_participants =
+            check_ring_again_invariants(&mut *tx, &locked_call, auth.user_id, user_id).await?;
+        if locked_call.patient_id != call.patient_id
+            || current_participants != snapshot_participants
+        {
+            let _ = tx.rollback().await;
+            call = locked_call;
+            continue;
+        }
+
+        sqlx::query(
+            r#"UPDATE video_call_participants
+               SET declined_at = NULL, invited_by = $3, invited_at = now()
+               WHERE call_id = $1 AND user_id = $2"#,
+        )
+        .bind(locked_call.id)
+        .bind(user_id)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
         .await
-        .map_err(|error| failed(error, "reload video call"))?
-        .ok_or_else(not_found)?;
-    tx.commit()
+        .map_err(|error| failed(error, "ring a video call participant again"))?;
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "video_call_participant_rung",
+                Some(auth.user_id),
+                "video_call",
+                Some(locked_call.id),
+                json!({ "call_id": locked_call.id, "user_id": user_id }),
+            ),
+        )
         .await
-        .map_err(|error| failed(error, "commit video call ring again"))?;
-    // Detached, like an add. The old invitation notice (an unanswered ring
-    // keeps it) goes first, so the person has one.
+        .map_err(|error| failed(error, "audit video call participant rung"))?;
+        let reloaded = lifecycle::load_call(&mut tx, locked_call.id)
+            .await
+            .map_err(|error| failed(error, "reload video call"))?
+            .ok_or_else(not_found)?;
+        tx.commit()
+            .await
+            .map_err(|error| failed(error, "commit video call ring again"))?;
+        committed_call = Some(reloaded);
+        break;
+    }
+    let Some(call) = committed_call else {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_changed",
+            "The video call changed while ringing a participant",
+        ));
+    };
+    // Detached, like an add. The old invitation notice (if any) is replaced
+    // atomically under the call row's share lock inside `notify::ring_again`.
     let notices_state = state.clone();
     let caller = auth.user_id;
     tokio::spawn(async move {
-        notify::withdraw_invitation(&notices_state, call_id, user_id).await;
-        notify::ring_added(&notices_state, call_id, caller, user_id).await;
+        notify::ring_again(&notices_state, call_id, caller, user_id).await;
         notify::changed(&notices_state, call_id).await;
     });
 
@@ -1769,5 +1933,15 @@ mod tests {
         // 5. Otherwise answered, for the caller and for an invitee.
         assert_eq!(case(|f| f.i_created = true), "answered");
         assert_eq!(case(|_| {}), "answered");
+    }
+
+    #[test]
+    fn contains_pattern_escapes_ilike_wildcards_and_backslashes() {
+        assert_eq!(contains_pattern(""), "%%");
+        assert_eq!(contains_pattern("anna"), "%anna%");
+        assert_eq!(contains_pattern("a_b"), r"%a\_b%");
+        assert_eq!(contains_pattern("50%"), r"%50\%%");
+        assert_eq!(contains_pattern(r"a\b"), r"%a\\b%");
+        assert_eq!(contains_pattern(r"\%_"), r"%\\\%\_%");
     }
 }

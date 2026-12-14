@@ -1,37 +1,18 @@
-import type { VideoCallSnapshot } from "./call-store";
+import { callSoundFor, type CallSound, type CallSoundKind } from "./call-sound-decision";
+
+export { callSoundFor, type CallSound, type CallSoundKind };
 
 /**
  * The call's two sounds, made with the Web Audio API (no audio files): the
  * ring tone while an incoming card is on screen, and a quiet ring-back for
  * the caller while their own call rings and nobody else has entered.
  *
- * Browsers start an `AudioContext` suspended until the first user gesture:
- * the provider calls `unlock()` on the first pointerdown/keydown. A sound
- * asked for while the context is suspended starts silently and sounds from
- * the first cycle after it runs. Nothing here throws or logs.
+ * Browsers start an `AudioContext` suspended until an activating user gesture:
+ * unlock listeners stay armed until `ctx.state === "running"` and re-arm if a
+ * sound later finds the context suspended again. A sound asked for while the
+ * context is suspended starts silently and sounds from the first cycle after it
+ * runs. Nothing here throws or logs.
  */
-
-export type CallSoundKind = "ring" | "ringback";
-
-/** The sound the snapshot asks for; `key` names the call it belongs to. */
-export interface CallSound {
-  kind: CallSoundKind;
-  key: string;
-}
-
-/**
- * The ring while a card is shown (the store's 45 s window; answer, decline,
- * another tab, the call ending or a reset take the card away); otherwise the
- * ring-back while my own connected call still rings and nobody else is in it.
- */
-export function callSoundFor(snapshot: VideoCallSnapshot): CallSound | null {
-  const card = snapshot.incoming[0];
-  if (card) return { kind: "ring", key: card.id };
-  const call = snapshot.call;
-  if (!call || snapshot.phase !== "connected" || call.state !== "ringing") return null;
-  if (snapshot.tiles.some((tile) => !tile.isLocal)) return null;
-  return { kind: "ringback", key: call.id };
-}
 
 /** The part of `AudioContext` the sounds use. */
 export interface AudioContextLike {
@@ -39,6 +20,7 @@ export interface AudioContextLike {
   readonly currentTime: number;
   readonly destination: unknown;
   resume(): Promise<void>;
+  close?(): Promise<void> | void;
   createOscillator(): OscillatorLike;
   createGain(): GainLike;
 }
@@ -62,6 +44,9 @@ export interface GainLike {
 /** Makes the context; `null` where the browser has no Web Audio. */
 export type AudioFactory = () => AudioContextLike | null;
 
+/** Event target for autoplay-unlock gestures and `pagehide` lease release. */
+export type CallSoundsTarget = Pick<EventTarget, "addEventListener" | "removeEventListener">;
+
 export interface CallSoundsDeps {
   audio: AudioFactory;
   setTimer: (fn: () => void, ms: number) => unknown;
@@ -70,13 +55,17 @@ export interface CallSoundsDeps {
   /** Shared between the tabs of this browser (localStorage): one tab rings per call. */
   storage?: Storage;
   tabId?: string;
+  /** Browser window or test event target; defaults to `window` when present. */
+  target?: CallSoundsTarget | null;
 }
 
 export interface CallSounds {
   /** Plays `sound` (or nothing): the same sound again changes nothing. */
   play(sound: CallSound | null): void;
-  /** The first user gesture: create and resume the context. */
+  /** Attempts to create and resume the context on a user gesture. */
   unlock(): void;
+  /** Arms gesture unlock listeners until the context reaches `running`. */
+  armUnlock(): void;
   dispose(): void;
 }
 
@@ -98,7 +87,20 @@ const PATTERNS: Record<CallSoundKind, Pattern> = {
 
 const RAMP_SECONDS = 0.02;
 /** localStorage key of the tab that rings for a call. */
-const LEASE_PREFIX = "gmed_video_call_ring_owner:";
+export const RING_LEASE_PREFIX = "gmed_video_call_ring_owner:";
+
+const UNLOCK_EVENTS = ["pointerdown", "click", "touchend", "keydown"] as const;
+const NON_ACTIVATING_KEYS = new Set([
+  "Escape",
+  "Tab",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+]);
 
 /** `window.AudioContext ?? window.webkitAudioContext`, or `null`. */
 export function browserAudioFactory(): AudioContextLike | null {
@@ -111,18 +113,32 @@ export function browserAudioFactory(): AudioContextLike | null {
   return Context ? new Context() : null;
 }
 
+/** `window.localStorage`, or `undefined` when unavailable. */
+export function browserLocalStorage(): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createCallSounds(deps: CallSoundsDeps): CallSounds {
   const tabId = deps.tabId ?? Math.random().toString(36).slice(2);
+  const target: CallSoundsTarget | null =
+    deps.target !== undefined ? deps.target : typeof window !== "undefined" ? window : null;
   let context: AudioContextLike | null = null;
   let contextFailed = false;
+  let disposed = false;
   let current: CallSound | null = null;
   let timer: unknown = null;
   /** Whether the current cycle made a sound (a skipped one is made up on unlock). */
   let sounding = false;
+  let unlockArmed = false;
   let nodes: { oscillators: OscillatorLike[]; gain: GainLike }[] = [];
 
   const ensureContext = (): AudioContextLike | null => {
-    if (context || contextFailed) return context;
+    if (disposed || context || contextFailed) return context;
     try {
       context = deps.audio();
     } catch {
@@ -132,16 +148,41 @@ export function createCallSounds(deps: CallSoundsDeps): CallSounds {
     return context;
   };
 
-  const leaseKey = (sound: CallSound) => `${LEASE_PREFIX}${sound.key}`;
+  const leaseKey = (sound: CallSound) => `${RING_LEASE_PREFIX}${sound.key}`;
   const leaseMs = (sound: CallSound) => PATTERNS[sound.kind].cycleMs * 2;
+
+  const pruneExpiredLeases = (storage: Storage, now: number) => {
+    try {
+      const stale: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (!key || !key.startsWith(RING_LEASE_PREFIX)) continue;
+        const raw = storage.getItem(key);
+        if (!raw) {
+          stale.push(key);
+          continue;
+        }
+        try {
+          const lease = JSON.parse(raw) as { until?: unknown };
+          if (typeof lease.until !== "number" || lease.until <= now) stale.push(key);
+        } catch {
+          stale.push(key);
+        }
+      }
+      for (const key of stale) storage.removeItem(key);
+    } catch {
+      /* Storage unavailable. */
+    }
+  };
 
   /** Whether this tab may sound `sound` now; renews the lease when it may. */
   const holdLease = (sound: CallSound): boolean => {
     if (sound.kind !== "ring" || !deps.storage) return true;
     try {
+      const now = deps.now();
+      pruneExpiredLeases(deps.storage, now);
       const raw = deps.storage.getItem(leaseKey(sound));
       const lease = raw ? (JSON.parse(raw) as { tab?: unknown; until?: unknown }) : null;
-      const now = deps.now();
       if (lease && lease.tab !== tabId && typeof lease.until === "number" && lease.until > now) return false;
       deps.storage.setItem(leaseKey(sound), JSON.stringify({ tab: tabId, until: now + leaseMs(sound) }));
     } catch {
@@ -179,14 +220,36 @@ export function createCallSounds(deps: CallSoundsDeps): CallSounds {
     nodes = [];
   };
 
+  const disarmUnlock = () => {
+    if (!unlockArmed || !target) return;
+    unlockArmed = false;
+    for (const eventName of UNLOCK_EVENTS) {
+      target.removeEventListener(eventName, onUnlockGesture, true);
+    }
+  };
+
+  const armUnlock = () => {
+    if (disposed || unlockArmed || contextFailed || !target) return;
+    if (context?.state === "running") return;
+    unlockArmed = true;
+    for (const eventName of UNLOCK_EVENTS) {
+      target.addEventListener(eventName, onUnlockGesture, true);
+    }
+  };
+
   /** Schedules one cycle of `sound` from now; `false` when nothing could sound. */
   const soundCycle = (sound: CallSound): boolean => {
     const ctx = ensureContext();
-    if (!ctx || ctx.state !== "running") return false;
+    if (!ctx) return false;
+    if (ctx.state !== "running") {
+      armUnlock();
+      return false;
+    }
     if (!holdLease(sound)) return false;
     const pattern = PATTERNS[sound.kind];
+    // Stop and disconnect any prior cycle's nodes so lagged timers cannot overlap or leak them.
+    silence();
     try {
-      nodes = [];
       const start = ctx.currentTime;
       for (const [from, to] of pattern.bursts) {
         const gain = ctx.createGain();
@@ -216,6 +279,7 @@ export function createCallSounds(deps: CallSoundsDeps): CallSounds {
 
   const tick = () => {
     timer = null;
+    if (disposed) return;
     const sound = current;
     if (!sound) return;
     sounding = soundCycle(sound);
@@ -231,35 +295,80 @@ export function createCallSounds(deps: CallSoundsDeps): CallSounds {
     sounding = false;
   };
 
+  const unlock = () => {
+    if (disposed) return;
+    const ctx = ensureContext();
+    if (!ctx) {
+      disarmUnlock();
+      return;
+    }
+    if (ctx.state === "running") {
+      disarmUnlock();
+      if (current && !sounding) {
+        if (timer !== null) deps.clearTimer(timer);
+        tick();
+      }
+      return;
+    }
+    let resumed: Promise<void>;
+    try {
+      resumed = ctx.resume();
+    } catch {
+      return;
+    }
+    void Promise.resolve(resumed)
+      .then(() => {
+        if (disposed || ctx !== context) return;
+        if (ctx.state !== "running") return;
+        disarmUnlock();
+        // A sound waiting silently starts now instead of at its next cycle.
+        if (current && !sounding) {
+          if (timer !== null) deps.clearTimer(timer);
+          tick();
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  function onUnlockGesture(event: Event) {
+    if (event.type === "keydown") {
+      const key = (event as { key?: unknown }).key;
+      if (typeof key === "string" && NON_ACTIVATING_KEYS.has(key)) return;
+    }
+    unlock();
+  }
+
+  const onPageHide = () => {
+    stop();
+  };
+  target?.addEventListener("pagehide", onPageHide);
+
   return {
     play(sound) {
+      if (disposed) return;
       if (sound?.kind === current?.kind && sound?.key === current?.key) return;
       stop();
       if (!sound) return;
       current = sound;
       tick();
     },
-    unlock() {
-      const ctx = ensureContext();
-      if (!ctx || ctx.state === "running") return;
-      let resumed: Promise<void>;
-      try {
-        resumed = ctx.resume();
-      } catch {
-        return;
-      }
-      void Promise.resolve(resumed)
-        .then(() => {
-          // A sound waiting silently starts now instead of at its next cycle.
-          if (current && !sounding && ctx.state === "running") {
-            if (timer !== null) deps.clearTimer(timer);
-            tick();
-          }
-        })
-        .catch(() => undefined);
-    },
+    unlock,
+    armUnlock,
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      disarmUnlock();
+      target?.removeEventListener("pagehide", onPageHide);
       stop();
+      const ctx = context;
+      context = null;
+      if (ctx?.close) {
+        try {
+          void Promise.resolve(ctx.close()).catch(() => undefined);
+        } catch {
+          /* Already closed. */
+        }
+      }
     },
   };
 }

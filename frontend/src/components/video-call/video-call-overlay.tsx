@@ -60,25 +60,37 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   useEffect(() => {
     if (!mayAdd) setAddOpen(false);
   }, [mayAdd]);
-  // The person a «Позвонить ещё раз» is on its way for (one at a time).
-  const [ringing, setRinging] = useState<string | null>(null);
+  // People whose «Позвонить ещё раз» request is currently in flight.
+  const [ringing, setRinging] = useState<ReadonlySet<string>>(() => new Set());
   if (!call) return null;
 
   const ringAgain = async (userId: string) => {
-    setRinging(userId);
+    if (ringing.has(userId)) return;
+    setRinging((prev) => {
+      const next = new Set(prev);
+      next.add(userId);
+      return next;
+    });
     try {
       await actions.ringAgain(userId);
     } catch (error) {
-      // Rung by someone else meanwhile or back in the call: the next read shows it.
       const code = errorCode(error);
-      if (staffTexts && code !== "video_call_rung_recently" && code !== "video_call_not_ringable") {
+      if (code === "video_call_rung_recently" || code === "video_call_not_ringable") {
+        // Rung by someone else meanwhile or back in the call: refresh to show current state.
+        void actions.refresh();
+      } else if (staffTexts) {
         // The refusal words live with the people picker (its own chunk).
         const { callRefusal, refusalToast } = await import("./video-call-people-picker");
         const text = refusalToast(callRefusal(error, texts, staffTexts), texts, staffTexts);
         if (text) toast.error(text);
       }
     } finally {
-      setRinging(null);
+      setRinging((prev) => {
+        if (!prev.has(userId)) return prev;
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
     }
   };
 
@@ -144,7 +156,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
                     variant="link"
                     size="sm"
                     className="h-auto shrink-0 p-0"
-                    disabled={ringing === person.userId}
+                    disabled={ringing.has(person.userId)}
                     onClick={() => void ringAgain(person.userId)}
                   >
                     {staffTexts.ring_again}

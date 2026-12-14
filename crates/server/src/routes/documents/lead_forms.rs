@@ -1,6 +1,5 @@
 use super::*;
 
-pub(crate) use gmed_doc_pdfs::documents::payer_pdfs::payer_invoice_line_label;
 #[allow(unused_imports)]
 pub(super) use gmed_doc_pdfs::documents::payer_pdfs::{
     PAPER_FORM_BLANK, PAPER_FORM_YES_NO, PAYER_COST_ESTIMATE_PRIVACY_SENTENCE,

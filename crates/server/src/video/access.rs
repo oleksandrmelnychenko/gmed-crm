@@ -64,8 +64,17 @@ pub struct CallParties {
 /// The parties of `call` from its participant rows. A participant whose
 /// role cannot be read is neither staff nor the portal login.
 pub async fn load_parties(state: &AppState, call: &CallRow) -> Result<CallParties, Response> {
+    let (parties, _) = load_parties_and_inviter(state, call, None).await?;
+    Ok(parties)
+}
+
+async fn load_parties_and_inviter(
+    state: &AppState,
+    call: &CallRow,
+    inviter_for: Option<Uuid>,
+) -> Result<(CallParties, Option<Uuid>), Response> {
     let rows = sqlx::query(
-        r#"SELECT p.user_id, u.role
+        r#"SELECT p.user_id, u.role, p.invited_by
            FROM video_call_participants p
            JOIN users u ON u.id = p.user_id
            WHERE p.call_id = $1
@@ -80,8 +89,12 @@ pub async fn load_parties(state: &AppState, call: &CallRow) -> Result<CallPartie
         initiator: call.created_by,
         ..CallParties::default()
     };
+    let mut inviter = None;
     for row in &rows {
         let user_id: Uuid = row.get("user_id");
+        if inviter_for == Some(user_id) {
+            inviter = row.get("invited_by");
+        }
         match Role::parse(row.get::<&str, _>("role")) {
             Some(Role::Patient) => {
                 parties.portal_user_id.get_or_insert(user_id);
@@ -90,7 +103,7 @@ pub async fn load_parties(state: &AppState, call: &CallRow) -> Result<CallPartie
             None => {}
         }
     }
-    Ok(parties)
+    Ok((parties, inviter))
 }
 
 /// Whether the patient's cabinet lets `staff_user_id` talk with the portal
@@ -157,6 +170,18 @@ pub async fn person_may_take_part(
     if messages::load_active_peer(state, user_id).await?.is_none() {
         return Ok(false);
     }
+    person_may_take_part_active(state, parties, user_id, role, inviter).await
+}
+
+/// Same rule as [`person_may_take_part`], assuming `user_id` has already been
+/// confirmed active.
+async fn person_may_take_part_active(
+    state: &AppState,
+    parties: &CallParties,
+    user_id: Uuid,
+    role: Role,
+    inviter: Option<Uuid>,
+) -> Result<bool, Response> {
     if counts_as_staff(role) {
         if !staff_role_may_take_part(role, Role::can) {
             return Ok(false);
@@ -197,6 +222,68 @@ pub async fn person_may_take_part(
     Ok(false)
 }
 
+/// Whether `user_id` is an active account with a live session (an unrevoked
+/// token family holding an unused, unexpired refresh token, as the
+/// `active_sessions` view of migration `20260407000002_auth_tokens` defines
+/// it; a family has no expiry of its own).
+pub async fn user_has_live_session(state: &AppState, user_id: Uuid) -> Result<bool, Response> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM users u
+               WHERE u.id = $1
+                 AND u.is_active
+                 AND EXISTS (
+                     SELECT 1 FROM token_families tf
+                     WHERE tf.user_id = u.id
+                       AND NOT tf.is_revoked
+                       AND EXISTS (
+                           SELECT 1 FROM refresh_tokens rt
+                           WHERE rt.family_id = tf.id
+                             AND NOT rt.is_used
+                             AND rt.expires_at > now()
+                       )
+                 )
+           )"#,
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| failed(error, "check video call participant account"))
+}
+
+/// Same rule as [`participant_may_stay`], using a preloaded result of
+/// [`user_has_live_session`] so multi-call endpoints (`/active`, `/recent`)
+/// check caller liveness once per request and skip party/chat/cabinet queries
+/// on staff-only open calls (`patient_id.is_none()`).
+pub async fn participant_may_stay_with_live_session(
+    state: &AppState,
+    call: &CallRow,
+    user_id: Uuid,
+    role: Role,
+    has_live_session: bool,
+) -> Result<bool, Response> {
+    if !has_live_session {
+        return Ok(false);
+    }
+    if counts_as_staff(role) {
+        if !staff_role_may_take_part(role, Role::can) {
+            return Ok(false);
+        }
+        if call.patient_id.is_none() {
+            return Ok(true);
+        }
+        let parties = load_parties(state, call).await?;
+        return person_may_take_part_active(state, &parties, user_id, role, None).await;
+    }
+
+    if call.patient_id.is_none() {
+        return Ok(false);
+    }
+    let (parties, inviter) = load_parties_and_inviter(state, call, Some(user_id)).await?;
+    person_may_take_part_active(state, &parties, user_id, role, inviter).await
+}
+
 /// Whether `user_id` may (still) take part in `call`: an active account with
 /// a live session (an unrevoked token family holding an unused, unexpired
 /// refresh token, as the `active_sessions` view of migration
@@ -210,38 +297,8 @@ pub async fn participant_may_stay(
     user_id: Uuid,
     role: Role,
 ) -> Result<bool, Response> {
-    let row = sqlx::query(
-        r#"SELECT u.is_active
-                  AND EXISTS (
-                      SELECT 1 FROM token_families tf
-                      WHERE tf.user_id = u.id
-                        AND NOT tf.is_revoked
-                        AND EXISTS (
-                            SELECT 1 FROM refresh_tokens rt
-                            WHERE rt.family_id = tf.id
-                              AND NOT rt.is_used
-                              AND rt.expires_at > now()
-                        )
-                  ) AS signed_in,
-                  (SELECT p.invited_by FROM video_call_participants p
-                   WHERE p.call_id = $2 AND p.user_id = u.id) AS invited_by
-           FROM users u
-           WHERE u.id = $1"#,
-    )
-    .bind(user_id)
-    .bind(call.id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|error| failed(error, "check video call participant account"))?;
-    let Some(row) = row else {
-        return Ok(false);
-    };
-    if row.get::<Option<bool>, _>("signed_in") != Some(true) {
-        return Ok(false);
-    }
-    let inviter: Option<Uuid> = row.get("invited_by");
-    let parties = load_parties(state, call).await?;
-    person_may_take_part(state, &parties, user_id, role, inviter).await
+    let has_live_session = user_has_live_session(state, user_id).await?;
+    participant_may_stay_with_live_session(state, call, user_id, role, has_live_session).await
 }
 
 fn failed(error: sqlx::Error, step: &'static str) -> Response {

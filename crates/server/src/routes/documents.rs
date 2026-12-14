@@ -141,7 +141,7 @@ pub(crate) use generation_lead::{
 };
 #[cfg(test)]
 pub(crate) use gwg_aml_pdfs::{GWG_STAFF_INSTRUCTIONS, GwgStaffReliability, GwgStaffTrainingSheet};
-pub(crate) use lead_forms::{payer_estimate_catalog_rows, payer_invoice_line_label};
+pub(crate) use lead_forms::payer_estimate_catalog_rows;
 pub(crate) use lead_forms_disclosure::lead_single_form_group;
 #[allow(unused_imports)]
 pub(crate) use legal_forms::{

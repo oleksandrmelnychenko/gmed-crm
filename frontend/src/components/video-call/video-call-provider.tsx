@@ -15,7 +15,8 @@ import { isNativeRuntime } from "@/lib/mobile/runtime";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import * as videoCallApi from "@/lib/video-call/api";
-import { browserAudioFactory, callSoundFor, createCallSounds, type CallSounds } from "@/lib/video-call/call-sounds";
+import { callSoundFor, type CallSound } from "@/lib/video-call/call-sound-decision";
+import type { CallSounds } from "@/lib/video-call/call-sounds";
 import {
   createVideoCallStore,
   type VideoCallSnapshot,
@@ -161,28 +162,6 @@ function applySignedInUser(resetCall: boolean, me: Me | null) {
   if (me) void shared.store.refresh();
 }
 
-/** The app's call sounds, created on first use (no audio context before). */
-let sounds: CallSounds | null = null;
-
-function sharedSounds(): CallSounds {
-  sounds ??= createCallSounds({
-    audio: browserAudioFactory,
-    setTimer: (fn, ms) => window.setTimeout(fn, ms),
-    clearTimer: (handle) => window.clearTimeout(handle as number),
-    now: () => Date.now(),
-    storage: safeLocalStorage(),
-  });
-  return sounds;
-}
-
-function safeLocalStorage(): Storage | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
 function safeSessionStorage(): Storage | undefined {
   try {
     return window.sessionStorage;
@@ -233,30 +212,69 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
     if (enabled && holder?.me) void holder.store.refresh();
   });
 
-  // The ring tone and the ring-back; never while video calls are off.
+  // The ring tone and the ring-back; lazy-loaded only when enabled and a sound
+  // or active call flow needs audio, and disposed on sign-out or unmount.
   const sound = enabled ? callSoundFor(live) : null;
   const soundKind = sound?.kind ?? null;
   const soundKey = sound?.key ?? null;
+  const inCallFlow = enabled && live.phase !== "idle";
+  const soundsRef = useRef<CallSounds | null>(null);
+  const soundsPromiseRef = useRef<Promise<CallSounds | null> | null>(null);
+  const desiredSoundRef = useRef<CallSound | null>(null);
+  const loadSoundsRef = useRef<(() => Promise<CallSounds | null>) | null>(null);
+
   useEffect(() => {
     if (!enabled) return;
-    const sounds = sharedSounds();
-    // Browsers unlock audio on a user gesture: the first one resumes the context.
-    const unlock = () => {
-      sounds.unlock();
-      window.removeEventListener("pointerdown", unlock, true);
-      window.removeEventListener("keydown", unlock, true);
+    let cancelled = false;
+    loadSoundsRef.current = () => {
+      if (soundsRef.current) return Promise.resolve(soundsRef.current);
+      if (!soundsPromiseRef.current) {
+        soundsPromiseRef.current = import("@/lib/video-call/call-sounds")
+          .then(({ browserAudioFactory, browserLocalStorage, createCallSounds }) => {
+            if (cancelled) return null;
+            const created = createCallSounds({
+              audio: browserAudioFactory,
+              setTimer: (fn, ms) => window.setTimeout(fn, ms),
+              clearTimer: (handle) => window.clearTimeout(handle as number),
+              now: () => Date.now(),
+              storage: browserLocalStorage(),
+              target: window,
+            });
+            soundsRef.current = created;
+            return created;
+          })
+          .catch(() => {
+            soundsPromiseRef.current = null;
+            return null;
+          });
+      }
+      return soundsPromiseRef.current;
     };
-    window.addEventListener("pointerdown", unlock, true);
-    window.addEventListener("keydown", unlock, true);
     return () => {
-      window.removeEventListener("pointerdown", unlock, true);
-      window.removeEventListener("keydown", unlock, true);
+      cancelled = true;
+      loadSoundsRef.current = null;
+      soundsPromiseRef.current = null;
+      soundsRef.current?.dispose();
+      soundsRef.current = null;
     };
   }, [enabled]);
+
   useEffect(() => {
-    if (!enabled && !sounds) return;
-    sharedSounds().play(soundKind && soundKey ? { kind: soundKind, key: soundKey } : null);
-  }, [enabled, soundKind, soundKey]);
+    const next: CallSound | null = enabled && soundKind && soundKey ? { kind: soundKind, key: soundKey } : null;
+    desiredSoundRef.current = next;
+    if (!enabled) return;
+    if (soundsRef.current) {
+      soundsRef.current.play(next);
+      if (!next && inCallFlow) soundsRef.current.armUnlock();
+      return;
+    }
+    if (!next && !inCallFlow) return;
+    void loadSoundsRef.current?.().then((instance) => {
+      if (!instance || soundsRef.current !== instance) return;
+      instance.play(desiredSoundRef.current);
+      if (!desiredSoundRef.current) instance.armUnlock();
+    });
+  }, [enabled, inCallFlow, soundKind, soundKey]);
 
   const attach = useCallback<Attach>(
     (trackKey, element) => shared?.room?.attach(trackKey, element) ?? noDetach,

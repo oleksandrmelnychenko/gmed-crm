@@ -169,10 +169,11 @@ export function VideoCallPeoplePickerView({
                 {isRefused ? <span className="shrink-0 text-xs font-medium text-destructive">{texts.not_allowed}</span> : null}
               </label>
               {picked && patients.length > 1 ? (
-                <div className="grid gap-1.5 pl-7" aria-invalid={patientRequired && !picked.patientId ? true : undefined}>
+                <div className="grid gap-1.5 pl-7">
                   <span className="text-xs font-medium text-foreground">{texts.patient}</span>
                   <SelectField
                     aria-label={texts.patient}
+                    aria-invalid={patientRequired && !picked.patientId ? true : undefined}
                     value={picked.patientId ?? ""}
                     className={cn(patientRequired && !picked.patientId && "border-destructive ring-3 ring-destructive/20")}
                     options={patients.map((patient) => ({

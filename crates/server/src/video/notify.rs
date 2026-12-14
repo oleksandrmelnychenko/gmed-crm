@@ -154,7 +154,7 @@ pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
     let Some(invitees) = ring_targets(state, &call, joiner, None).await else {
         return;
     };
-    deliver_ring(state, &call, &invitees).await;
+    deliver_ring(state, &call, &invitees, false).await;
 }
 
 /// Rings `invitee` alone after `adder` added them to the running call
@@ -169,7 +169,21 @@ pub async fn ring_added(state: &AppState, call_id: Uuid, adder: Uuid, invitee: U
     let Some(invitees) = ring_targets(state, &call, adder, Some(invitee)).await else {
         return;
     };
-    deliver_ring(state, &call, &invitees).await;
+    deliver_ring(state, &call, &invitees, false).await;
+}
+
+/// Rings `invitee` again («Позвонить ещё раз»): replaces any prior
+/// `video_call_invite` row for `invitee` atomically inside the `FOR SHARE`
+/// lock on the open call row, so a concurrent close sees either the old or
+/// the replacement invite row and never loses `video_call_missed`.
+pub async fn ring_again(state: &AppState, call_id: Uuid, caller: Uuid, invitee: Uuid) {
+    let Some(call) = current_call(state, call_id).await.filter(CallRow::is_open) else {
+        return;
+    };
+    let Some(invitees) = ring_targets(state, &call, caller, Some(invitee)).await else {
+        return;
+    };
+    deliver_ring(state, &call, &invitees, true).await;
 }
 
 /// The participants of `call` a ring may reach: not `except` (whose action
@@ -245,15 +259,26 @@ async fn ring_targets(
 /// its share lock on the call until the ring is out, so a close waits and
 /// then removes the rows. A call closed before leaves no invitation behind
 /// and does not ring. Then the portal logins' e-mails.
-async fn deliver_ring(state: &AppState, call: &CallRow, invitees: &[PgRow]) {
+async fn deliver_ring(
+    state: &AppState,
+    call: &CallRow,
+    invitees: &[PgRow],
+    replace_existing: bool,
+) {
     if invitees.is_empty() {
         return;
     }
     let call_id = call.id;
     let patient_notices = cabinet_lists_notices(state, call.patient_id).await;
-    let (written, still_invited) =
-        match write_invitations(state, call, invitees, patient_notices).await {
-            Ok(Some((tx, written, still_invited))) => {
+    let (replaced, written, still_invited) =
+        match write_invitations(state, call, invitees, patient_notices, replace_existing).await {
+            Ok(Some(pending)) => {
+                let PendingInvitations {
+                    tx,
+                    replaced,
+                    written,
+                    still_invited,
+                } = pending;
                 let targets: Vec<Uuid> = invitees
                     .iter()
                     .map(|row| row.get("user_id"))
@@ -267,7 +292,7 @@ async fn deliver_ring(state: &AppState, call: &CallRow, invitees: &[PgRow]) {
                     tracing::warn!(%call_id, %error, "commit the video call invitation notices");
                     return;
                 }
-                (written, still_invited)
+                (replaced, written, still_invited)
             }
             Ok(None) => return,
             Err(error) => {
@@ -275,6 +300,7 @@ async fn deliver_ring(state: &AppState, call: &CallRow, invitees: &[PgRow]) {
                 return;
             }
         };
+    publish_notice_event(state, "notification.deleted", call_id, &replaced).await;
     publish_notice_event(state, "notification.created", call_id, &written).await;
 
     for row in invitees {
@@ -322,28 +348,32 @@ pub async fn withdraw_invitation(state: &AppState, call_id: Uuid, user_id: Uuid)
     publish_notice_event(state, "notification.deleted", call_id, &removed).await;
 }
 
-/// The open transaction holding the call's share lock, the written
-/// `(notice id, user_id)` pairs and the invitees who had not declined when
-/// the lock was taken.
-type PendingInvitations = (
-    sqlx::Transaction<'static, sqlx::Postgres>,
-    Vec<(Uuid, Uuid)>,
-    HashSet<Uuid>,
-);
+/// The open transaction holding the call's share lock, any replaced
+/// `(notice id, user_id)` pairs, the newly written `(notice id, user_id)`
+/// pairs and the invitees who had not declined when the lock was taken.
+struct PendingInvitations {
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    replaced: Vec<(Uuid, Uuid)>,
+    written: Vec<(Uuid, Uuid)>,
+    still_invited: HashSet<Uuid>,
+}
 
 /// Locks the open call (`FOR SHARE`) and writes the invitation notices in a
 /// transaction the caller commits after the ring. `None` when the call is
 /// closed already. Who declined is read again under the lock: a decline
 /// takes the call row `FOR UPDATE`, so it either committed before (and its
 /// person is skipped here) or waits for this transaction and then removes
-/// the notice itself. Each notice's `caller_name` is the row's `inviter_name`.
-/// A portal login gets no notice when its cabinet is closed
-/// (`patient_notices` false).
+/// the notice itself. When `replace_existing` is true («Позвонить ещё раз»),
+/// any prior `video_call_invite` rows for each target are deleted right
+/// before inserting the replacement inside the same `FOR SHARE` transaction.
+/// Each notice's `caller_name` is the row's `inviter_name`. A portal login
+/// gets no notice when its cabinet is closed (`patient_notices` false).
 async fn write_invitations(
     state: &AppState,
     call: &CallRow,
     invitees: &[PgRow],
     patient_notices: bool,
+    replace_existing: bool,
 ) -> Result<Option<PendingInvitations>, sqlx::Error> {
     let mut tx = state.db.begin().await?;
     let open: Option<Uuid> = sqlx::query_scalar(
@@ -366,6 +396,7 @@ async fn write_invitations(
     .await?
     .into_iter()
     .collect();
+    let mut replaced = Vec::new();
     let mut written = Vec::new();
     for row in invitees {
         let user_id: Uuid = row.get("user_id");
@@ -376,6 +407,22 @@ async fn write_invitations(
         if is_patient && !patient_notices {
             continue;
         }
+        if replace_existing {
+            let old_ids: Vec<Uuid> = sqlx::query_scalar(
+                r#"DELETE FROM user_notifications
+                   WHERE entity_type = 'video_call'
+                     AND entity_id = $1
+                     AND kind = $2
+                     AND user_id = $3
+                   RETURNING id"#,
+            )
+            .bind(call.id)
+            .bind(INVITE)
+            .bind(user_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            replaced.extend(old_ids.into_iter().map(|id| (id, user_id)));
+        }
         let patient_id = if is_patient { call.patient_id } else { None };
         let params = json!({ "caller_name": row.get::<Option<String>, _>("inviter_name") });
         if let Some(id) =
@@ -384,7 +431,12 @@ async fn write_invitations(
             written.push((id, user_id));
         }
     }
-    Ok(Some((tx, written, still_invited)))
+    Ok(Some(PendingInvitations {
+        tx,
+        replaced,
+        written,
+        still_invited,
+    }))
 }
 
 struct InviteRecipient {

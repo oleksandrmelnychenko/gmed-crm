@@ -149,15 +149,15 @@ function manualClock() {
   };
 }
 
-/** Tabs of one browser: a claim reaches every other tab. */
+/** Tabs of one browser: a claim reaches every other tab with callId and ringKey. */
 function claimBus() {
-  const tabs = new Set<Set<(callId: string) => void>>();
+  const tabs = new Set<Set<(callId: string, ringKey?: string) => void>>();
   return (): TabClaim => {
-    const own = new Set<(callId: string) => void>();
+    const own = new Set<(callId: string, ringKey?: string) => void>();
     tabs.add(own);
     return {
-      claim(callId) {
-        for (const tab of tabs) if (tab !== own) for (const listener of tab) listener(callId);
+      claim(callId, ringKey) {
+        for (const tab of tabs) if (tab !== own) for (const listener of tab) listener(callId, ringKey);
       },
       release: () => undefined,
       onClaimed(listener) {
@@ -403,6 +403,44 @@ describe("an old conference after a reload", () => {
     server.active = [invitedMe(-35, { staff_joined_at: joinedAgo(60) })];
     await second.store.refresh();
     expect(second.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+  });
+
+  it("a_rering_claimed_in_one_tab_stays_silent_in_a_tab_with_stale_active_list", async () => {
+    const server = fakeServer([invitedMe(5, { staff_joined_at: joinedAgo(60) })]);
+    const tab = claimBus();
+    const clock = manualClock();
+    const first = setup({ server, clock, claim: tab() });
+    const second = setup({ server, clock, claim: tab() });
+    await first.store.refresh();
+    await second.store.refresh();
+    await first.store.decline("conf-1");
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+
+    // Re-ring arrives; Tab 1 refreshes and answers BEFORE Tab 2 refreshes its stale active list.
+    clock.advance(40_000);
+    const reRung = invitedMe(-35, { staff_joined_at: joinedAgo(60) });
+    server.active = [reRung];
+    await first.store.refresh();
+    await first.store.openPrejoin("conf-1");
+
+    // Tab 2 now catches up from /active: it must not ring for the already-claimed re-ring.
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+
+    // First-ring race: Tab 1 claims a brand-new call before Tab 2 ever loaded it.
+    const brandNew = makeConference({
+      id: "conf-fresh",
+      staff_joined_at: joinedAgo(-40),
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "invited", STAFF_CALLER.id, joinedAgo(-40)),
+      ],
+    });
+    server.active = [reRung, brandNew];
+    await first.store.refresh();
+    await first.store.decline("conf-fresh");
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming).toEqual([]);
   });
 
   it("the_rung_memory_is_per_person_and_invitation", async () => {
@@ -1324,6 +1362,56 @@ describe("video call store", () => {
     expect(context.store.getSnapshot().call?.id).toBe("conf-1");
   });
 
+  it("start_call_reusing_a_peer_initiated_direct_call_handles_and_claims_its_exact_ring_key", async () => {
+    const invitedAt = joinedAgo(5);
+    const peerDirect = makeCall({
+      id: "call-reused",
+      initiator_user_id: STAFF_CALLER.id,
+      staff_joined_at: joinedAgo(5),
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id, invitedAt),
+        person(STAFF_ME, true, "invited", STAFF_CALLER.id, invitedAt),
+      ],
+    });
+    const server = fakeServer([peerDirect]);
+    const tab = claimBus();
+    const clock = manualClock();
+    // Tab 2 already saw the incoming ring; Tab 1 has not refreshed /active yet.
+    const first = setup({ server, clock, claim: tab() });
+    const second = setup({ server, clock, claim: tab() });
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming.map((c) => c.id)).toEqual(["call-reused"]);
+
+    server.api.createVideoCall.mockResolvedValueOnce(peerDirect);
+    await first.store.startCall({ userIds: [STAFF_CALLER.id] });
+
+    expect(first.store.getSnapshot().phase).toBe("prejoin");
+    expect(first.store.getSnapshot().call?.id).toBe("call-reused");
+    // Exact ringKey was broadcast so Tab 2 stops ringing immediately.
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+
+    // Closing prejoin on Tab 1 even if the decline POST fails must not re-ring Tab 1 for this invitation.
+    server.api.declineVideoCall.mockRejectedValueOnce(apiError(503, "network"));
+    await first.store.leave();
+    expect(first.store.getSnapshot().incoming).toEqual([]);
+
+    // openPrejoin via fetchVideoCall (call not yet in active) also broadcasts the exact ringKey.
+    const fetchedCall = makeCall({
+      id: "call-fetched",
+      initiator_user_id: STAFF_CALLER.id,
+      staff_joined_at: joinedAgo(2),
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id, joinedAgo(2)),
+        person(STAFF_ME, true, "invited", STAFF_CALLER.id, joinedAgo(2)),
+      ],
+    });
+    server.calls.set("call-fetched", fetchedCall);
+    await first.store.openPrejoin("call-fetched");
+    server.active = [fetchedCall];
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+  });
+
   it("the_chat_call_still_starts_with_one_invitee", async () => {
     const mine = makeCall({
       initiator_user_id: STAFF_ME.id,
@@ -1414,6 +1502,114 @@ describe("video call store", () => {
     context.api.ringVideoCallParticipant.mockClear();
     await context.store.ringAgain(INTERPRETER.id);
     expect(context.api.ringVideoCallParticipant).not.toHaveBeenCalled();
+  });
+
+  it("add_participant_and_ring_again_update_active_and_preserve_unrelated_incoming_from_inflight_refresh", async () => {
+    const initial = makeCall({
+      id: "call-1",
+      state: "active",
+      staff_joined_at: joinedAgo(10),
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id, joinedAgo(10)),
+        person(STAFF_ME, true, "present", STAFF_CALLER.id, joinedAgo(10)),
+      ],
+    });
+    const context = setup({ active: [initial] });
+    await context.store.refresh();
+    await connected(context, "call-1");
+
+    // 1. In-flight refresh running while addParticipant resolves.
+    const activeRefresh1 = deferred<VideoCall[]>();
+    const detailRefresh1 = deferred<VideoCall>();
+    context.api.fetchActiveVideoCalls.mockReturnValueOnce(activeRefresh1.promise);
+    context.api.fetchVideoCall.mockReturnValueOnce(detailRefresh1.promise);
+    const inFlight1 = context.store.refresh();
+
+    const addedAnswer = makeCall({
+      ...initial,
+      kind: "group",
+      participants: [...initial.participants, person(INTERPRETER, true, "invited", STAFF_ME.id, joinedAgo(1))],
+    });
+    context.api.addVideoCallParticipant.mockResolvedValueOnce(addedAnswer);
+    await context.store.addParticipant({ userId: INTERPRETER.id });
+
+    // `active` (`open`) updated in place immediately alongside `call`.
+    expect(context.store.getSnapshot().call?.participants.map((p) => p.user_id)).toEqual([
+      STAFF_CALLER.id,
+      STAFF_ME.id,
+      INTERPRETER.id,
+    ]);
+    expect(context.store.getSnapshot().open[0]?.participants.map((p) => p.user_id)).toEqual([
+      STAFF_CALLER.id,
+      STAFF_ME.id,
+      INTERPRETER.id,
+    ]);
+
+    const unrelatedIncoming1 = makeCall({
+      id: "call-incoming-1",
+      staff_joined_at: joinedAgo(1),
+      participants: [
+        person(COLLEAGUE, true, "present", COLLEAGUE.id, joinedAgo(1)),
+        person(STAFF_ME, true, "invited", COLLEAGUE.id, joinedAgo(1)),
+      ],
+    });
+    activeRefresh1.resolve([initial, unrelatedIncoming1]);
+    detailRefresh1.resolve(initial);
+    await inFlight1;
+
+    // Both the newer added participant AND the unrelated incoming call survive.
+    expect(context.store.getSnapshot().call?.participants.map((p) => p.user_id)).toEqual([
+      STAFF_CALLER.id,
+      STAFF_ME.id,
+      INTERPRETER.id,
+    ]);
+    expect(context.store.getSnapshot().open.find((c) => c.id === "call-1")?.participants.map((p) => p.user_id)).toEqual([
+      STAFF_CALLER.id,
+      STAFF_ME.id,
+      INTERPRETER.id,
+    ]);
+    expect(context.store.getSnapshot().incoming.map((c) => c.id)).toEqual(["call-incoming-1"]);
+
+    // 2. In-flight refresh running while ringAgain resolves.
+    const activeRefresh2 = deferred<VideoCall[]>();
+    const detailRefresh2 = deferred<VideoCall>();
+    context.api.fetchActiveVideoCalls.mockReturnValueOnce(activeRefresh2.promise);
+    context.api.fetchVideoCall.mockReturnValueOnce(detailRefresh2.promise);
+    const inFlight2 = context.store.refresh();
+
+    const reRungAt = "2026-12-13T10:05:00Z";
+    const rungAnswer = makeCall({
+      ...addedAnswer,
+      participants: [
+        ...initial.participants,
+        person(INTERPRETER, true, "invited", STAFF_ME.id, reRungAt),
+      ],
+    });
+    context.api.ringVideoCallParticipant.mockResolvedValueOnce(rungAnswer);
+    await context.store.ringAgain(INTERPRETER.id);
+
+    const unrelatedIncoming2 = makeCall({
+      id: "call-incoming-2",
+      staff_joined_at: joinedAgo(0),
+      participants: [
+        person(COLLEAGUE, true, "present", COLLEAGUE.id, joinedAgo(0)),
+        person(STAFF_ME, true, "invited", COLLEAGUE.id, joinedAgo(0)),
+      ],
+    });
+    activeRefresh2.resolve([addedAnswer, unrelatedIncoming1, unrelatedIncoming2]);
+    detailRefresh2.resolve(addedAnswer);
+    await inFlight2;
+
+    expect(
+      context.store.getSnapshot().call?.participants.find((p) => p.user_id === INTERPRETER.id)?.invited_at,
+    ).toBe(reRungAt);
+    expect(
+      context.store
+        .getSnapshot()
+        .open.find((c) => c.id === "call-1")
+        ?.participants.find((p) => p.user_id === INTERPRETER.id)?.invited_at,
+    ).toBe(reRungAt);
+    expect(context.store.getSnapshot().incoming.map((c) => c.id)).toEqual(["call-incoming-1", "call-incoming-2"]);
   });
 
   it("open_calls_are_in_the_snapshot", async () => {

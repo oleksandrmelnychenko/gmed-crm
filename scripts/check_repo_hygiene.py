@@ -62,6 +62,8 @@ AUDIT_SEARCH_PATHS = (
     "crates/mod-clinical/src/",
     "crates/mod-platform/src/",
     "crates/mod-concierge/src/",
+    "crates/mod-appointments/src/",
+    "crates/mod-invoices/src/",
 )
 AUDIT_SEARCH_PATH = ", ".join(AUDIT_SEARCH_PATHS)
 AUDIT_PATTERN = "INSERT INTO audit_log"

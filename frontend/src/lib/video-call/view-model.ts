@@ -105,8 +105,9 @@ export const RING_AGAIN_AFTER_MS = 30_000;
 /**
  * Whether «Позвонить ещё раз» shows next to `person`: I am staff and in the
  * call, the person declined or no longer rings («Без ответа»), is not the
- * initiator, was invited at least 30 s ago, and a decliner coming back would
- * not make a seventh person. The server checks all of it again.
+ * initiator, was rung at least 30 s ago (`GREATEST(invited_at, staff_joined_at)`),
+ * and a decliner coming back would not make a seventh person. The server checks
+ * all of it again.
  */
 export function canRingAgain(
   snapshot: VideoCallSnapshot,
@@ -119,8 +120,8 @@ export function canRingAgain(
   if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
   if (participantOf(call, meId)?.state !== "present") return false;
   if (person.userId === call.initiator_user_id) return false;
-  const invited = Date.parse(person.invitedAt);
-  if (!(now - invited >= RING_AGAIN_AFTER_MS)) return false;
+  const started = ringStartedAt(call, person.invitedAt);
+  if (started === null || !(now - started >= RING_AGAIN_AFTER_MS)) return false;
   if (person.state === "declined") {
     return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
   }

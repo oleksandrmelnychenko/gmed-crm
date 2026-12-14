@@ -289,6 +289,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   /** Bumped by everything that makes earlier answers stale. */
   let epoch = 0;
   let refreshSeq = 0;
+  /** Per call id, the `refreshSeq` at which a local mutation (`addParticipant`/`ringAgain`) wrote `answer`. */
+  const mutatedAtSeq = new Map<string, number>();
   let entering = false;
   let joined = false;
   let pendingChoice: EnterChoice | null = null;
@@ -525,7 +527,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     stopActivity();
     void releaseRoom();
     forget();
-    handled.add(keyOf(callId));
+    handled.add(call ? ringKey(call, deps.me()?.id ?? null) : keyOf(callId));
     publish({ ...outOfCall, error: null, notice: noticeFor(call, deps.me()?.id ?? null) });
   };
 
@@ -562,8 +564,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     if (gone || fresh?.state === "ended") {
       joined = false;
       forget();
-      handled.add(keyOf(call.id));
-      publish({ notice: noticeFor(fresh, deps.me()?.id ?? null) });
+      const meId = deps.me()?.id ?? null;
+      handled.add(ringKey(fresh ?? call, meId));
+      publish({ notice: noticeFor(fresh, meId) });
     } else {
       publish({ error: "connect_failed" });
     }
@@ -599,7 +602,27 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       return; // Network trouble: keep what we have; the next event reads again.
     }
     if (seq !== refreshSeq || at !== epoch) return;
-    apply(calls, details);
+    let nextCalls = calls;
+    let nextDetails = details;
+    for (const [id, floor] of [...mutatedAtSeq]) {
+      if (seq > floor) {
+        mutatedAtSeq.delete(id);
+        continue;
+      }
+      const known = base.call?.id === id ? base.call : (active.find((c) => c.id === id) ?? null);
+      if (!known) continue;
+      nextCalls = nextCalls.map((c) => (c.id === id && c.state !== "ended" ? known : c));
+      nextDetails = nextDetails.map((d) =>
+        d.id === id && !d.gone && d.call?.state !== "ended" ? { ...d, call: known } : d,
+      );
+    }
+    apply(nextCalls, nextDetails);
+  };
+
+  const applyMutation = (answer: VideoCall) => {
+    mutatedAtSeq.set(answer.id, refreshSeq);
+    active = active.map((c) => (c.id === answer.id ? answer : c));
+    publish({ call: answer });
   };
 
   const apply = (calls: VideoCall[], details: Detail[]) => {
@@ -748,7 +771,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         return;
       }
       remember(call.id);
-      handled.add(keyOf(call.id));
+      handled.add(ringKey(base.call ?? call, deps.me()?.id ?? null));
       pendingChoice = null;
       publish({ phase: "connected", connectedAt: deps.now(), waitingForStaff: false, micOn, camOn });
       startActivity();
@@ -788,8 +811,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     stopActivity();
     const disconnecting = releaseRoom();
     leaving.add(call.id);
-    handled.add(keyOf(call.id));
-    deps.claim.release(call.id);
+    const key = ringKey(call, meId);
+    handled.add(key);
+    deps.claim.release(call.id, key);
     forget();
     publish({ ...outOfCall, error: null, notice: null });
     await disconnecting;
@@ -808,8 +832,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     publish({ finished: base.finished + 1 });
   };
 
-  deps.claim.onClaimed((callId) => {
-    claimedElsewhere.add(keyOf(callId));
+  deps.claim.onClaimed((callId, claimedKey) => {
+    claimedElsewhere.add(claimedKey ?? keyOf(callId));
     publish();
   });
 
@@ -836,7 +860,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       const at = ++epoch;
       const call = await deps.api.createVideoCall(input);
       if (at !== epoch) return;
-      handled.add(keyOf(call.id));
+      const key = ringKey(call, me.id);
+      handled.add(key);
+      if (call.initiator_user_id !== me.id) deps.claim.claim(call.id, key);
       noResume.delete(call.id);
       publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
     },
@@ -848,9 +874,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       const answer = await deps.api.addVideoCallParticipant(call.id, input);
       // Left (or moved on) while the add ran: the answer is not ours any more.
       if (base.call?.id !== call.id) return;
-      // A read begun before the add must not bring the old list back.
-      refreshSeq += 1;
-      publish({ call: answer });
+      // Keep the newer answer for this call without dropping unrelated calls from an in-flight refresh.
+      applyMutation(answer);
     },
 
     async ringAgain(userId) {
@@ -858,17 +883,19 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       if (!call) return;
       const answer = await deps.api.ringVideoCallParticipant(call.id, userId);
       if (base.call?.id !== call.id) return;
-      refreshSeq += 1;
-      publish({ call: answer });
+      applyMutation(answer);
     },
 
     async openPrejoin(callId) {
       if (entering || (base.phase !== "idle" && base.phase !== "prejoin")) return;
       pendingChoice = null;
       noResume.delete(callId);
-      handled.add(keyOf(callId));
-      deps.claim.claim(callId);
       let call = active.find((c) => c.id === callId) ?? (base.call?.id === callId ? base.call : null);
+      if (call) {
+        const key = ringKey(call, deps.me()?.id ?? null);
+        handled.add(key);
+        deps.claim.claim(callId, key);
+      }
       const at = ++epoch;
       if (!call) {
         try {
@@ -878,6 +905,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
           return;
         }
         if (at !== epoch) return;
+        const key = ringKey(call, deps.me()?.id ?? null);
+        handled.add(key);
+        deps.claim.claim(callId, key);
       }
       if (call.state === "ended") {
         publish({ notice: noticeFor(call, deps.me()?.id ?? null) });
@@ -893,8 +923,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     },
 
     async decline(callId) {
-      handled.add(keyOf(callId));
-      deps.claim.claim(callId);
+      const key = keyOf(callId);
+      handled.add(key);
+      deps.claim.claim(callId, key);
       if (base.call?.id === callId && base.phase === "prejoin") {
         epoch += 1;
         entering = false;
@@ -910,7 +941,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         // `video_call_not_declinable`: already in it elsewhere, nothing to undo.
         // Anything else: the server never heard the decline, so it rings again here.
         if (errorCode(error) !== "video_call_not_declinable") {
-          handled.delete(keyOf(callId));
+          handled.delete(key);
           publish();
         }
       }
@@ -1003,6 +1034,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     reset() {
       epoch += 1;
       refreshSeq += 1;
+      mutatedAtSeq.clear();
       entering = false;
       joined = false;
       pendingChoice = null;

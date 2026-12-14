@@ -1,0 +1,301 @@
+use std::collections::BTreeSet;
+
+use chrono::NaiveDate;
+use serde_json::json;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use gmed_server_core::audit;
+use gmed_server_core::state::AppState;
+
+pub const ACCESS_DAYS_SETTING: &str = "interpreter_booking_access_days";
+pub const DEFAULT_ACCESS_DAYS: i64 = 14;
+pub const MAX_ACCESS_DAYS: i64 = 365;
+const EXPIRY_SWEEP_INTERVAL_SECS: u64 = 15 * 60;
+
+pub type BookingPair = (Uuid, Uuid);
+
+fn active_booking_sql(patient: &str, interpreter: &str, days: &str, today: &str) -> String {
+    format!(
+        r#"EXISTS (
+               SELECT 1
+               FROM appointments booking
+               WHERE booking.patient_id = {patient}
+                 AND booking.interpreter_id = {interpreter}
+                 AND booking.status <> 'cancelled'
+                 AND booking.interpreter_response IS DISTINCT FROM 'declined'
+                 AND COALESCE(booking.end_date, booking.date) + {days}::int > {today}::date
+           )"#
+    )
+}
+
+fn normalize_access_days(raw: Option<&str>) -> i64 {
+    raw.and_then(|value| value.trim().trim_matches('"').parse::<i64>().ok())
+        .filter(|days| (1..=MAX_ACCESS_DAYS).contains(days))
+        .unwrap_or(DEFAULT_ACCESS_DAYS)
+}
+
+pub async fn access_days(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    let raw =
+        sqlx::query_scalar::<_, String>("SELECT value::text FROM system_settings WHERE key = $1")
+            .bind(ACCESS_DAYS_SETTING)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(normalize_access_days(raw.as_deref()))
+}
+
+fn unique_pairs(pairs: &[BookingPair]) -> Vec<BookingPair> {
+    pairs
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub async fn grant_in_tx(
+    conn: &mut PgConnection,
+    pairs: &[BookingPair],
+    actor: Uuid,
+    cause: &str,
+) -> Result<(), sqlx::Error> {
+    let pairs = unique_pairs(pairs);
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let days = access_days(conn).await?;
+    let today = gmed_doc_engine::app_time::today();
+    let counts_sql = format!("SELECT {}", active_booking_sql("$1", "$2", "$3", "$4"));
+    for (patient_id, interpreter_id) in pairs {
+        let counts = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe::<&str>(&counts_sql))
+            .bind(patient_id)
+            .bind(interpreter_id)
+            .bind(days as i32)
+            .bind(today)
+            .fetch_one(&mut *conn)
+            .await?;
+        if !counts {
+            continue;
+        }
+        let granted = sqlx::query_scalar::<_, Uuid>(
+            r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
+               VALUES ($1, $2, $3, 'interpreter_booking')
+               ON CONFLICT (patient_id, user_id) DO UPDATE
+               SET revoked_at = NULL,
+                   assigned_by = EXCLUDED.assigned_by,
+                   assigned_at = now(),
+                   source = 'interpreter_booking',
+                   revoked_by = NULL
+               WHERE patient_assignments.revoked_at IS NOT NULL
+                 AND patient_assignments.manually_revoked_at IS DISTINCT FROM
+                     patient_assignments.revoked_at
+               RETURNING id"#,
+        )
+        .bind(patient_id)
+        .bind(interpreter_id)
+        .bind(actor)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if granted.is_some() {
+            audit::write_in_transaction(
+                conn,
+                &audit::domain_event(
+                    "grant_booking_patient_access",
+                    Some(actor),
+                    "patient",
+                    Some(patient_id),
+                    json!({
+                        "user_id": interpreter_id,
+                        "source": "interpreter_booking",
+                        "cause": cause,
+                    }),
+                ),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn booked_pairs_in_tx(
+    conn: &mut PgConnection,
+    appointment_ids: &[Uuid],
+) -> Result<Vec<BookingPair>, sqlx::Error> {
+    if appointment_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(
+        r#"SELECT DISTINCT patient_id, interpreter_id
+           FROM appointments
+           WHERE id = ANY($1) AND interpreter_id IS NOT NULL"#,
+    )
+    .bind(appointment_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| Ok((row.try_get("patient_id")?, row.try_get("interpreter_id")?)))
+        .collect()
+}
+
+pub async fn end_unbooked_in_tx(
+    conn: &mut PgConnection,
+    pairs: &[BookingPair],
+    actor: Option<Uuid>,
+    cause: &str,
+) -> Result<u64, sqlx::Error> {
+    let pairs = unique_pairs(pairs);
+    if pairs.is_empty() {
+        return Ok(0);
+    }
+    let (patients, interpreters): (Vec<Uuid>, Vec<Uuid>) = pairs.into_iter().unzip();
+    let link_ids = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT link.id
+           FROM patient_assignments link
+           JOIN UNNEST($1::uuid[], $2::uuid[]) AS pair(patient_id, user_id)
+             ON pair.patient_id = link.patient_id AND pair.user_id = link.user_id
+           WHERE link.source = 'interpreter_booking'
+             AND link.revoked_at IS NULL
+           ORDER BY link.id
+           FOR UPDATE OF link"#,
+    )
+    .bind(&patients)
+    .bind(&interpreters)
+    .fetch_all(&mut *conn)
+    .await?;
+    end_links_without_booking(
+        conn,
+        &link_ids,
+        actor,
+        cause,
+        gmed_doc_engine::app_time::today(),
+    )
+    .await
+}
+
+async fn end_links_without_booking(
+    conn: &mut PgConnection,
+    link_ids: &[Uuid],
+    actor: Option<Uuid>,
+    cause: &str,
+    today: NaiveDate,
+) -> Result<u64, sqlx::Error> {
+    if link_ids.is_empty() {
+        return Ok(0);
+    }
+    let days = access_days(conn).await?;
+    let ended = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"UPDATE patient_assignments link
+           SET revoked_at = now()
+           WHERE link.id = ANY($1)
+             AND link.source = 'interpreter_booking'
+             AND link.revoked_at IS NULL
+             AND NOT {}
+           RETURNING link.patient_id, link.user_id,
+                     (SELECT max(COALESCE(booking.end_date, booking.date))
+                      FROM appointments booking
+                      WHERE booking.patient_id = link.patient_id
+                        AND booking.interpreter_id = link.user_id
+                        AND booking.status <> 'cancelled'
+                        AND booking.interpreter_response IS DISTINCT FROM 'declined')
+                         AS last_booking_date"#,
+        active_booking_sql("link.patient_id", "link.user_id", "$2", "$3")
+    )))
+    .bind(link_ids)
+    .bind(days as i32)
+    .bind(today)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in &ended {
+        let patient_id: Uuid = row.try_get("patient_id")?;
+        let interpreter_id: Uuid = row.try_get("user_id")?;
+        let last_booking_date: Option<NaiveDate> = row.try_get("last_booking_date")?;
+        audit::write_in_transaction(
+            conn,
+            &audit::domain_event(
+                "end_booking_patient_access",
+                actor,
+                "patient",
+                Some(patient_id),
+                json!({
+                    "user_id": interpreter_id,
+                    "source": "interpreter_booking",
+                    "reason": if last_booking_date.is_some() { "expired" } else { "no_active_booking" },
+                    "last_booking_date": last_booking_date,
+                    "access_days": days,
+                    "cause": cause,
+                }),
+            ),
+        )
+        .await?;
+    }
+    Ok(ended.len() as u64)
+}
+
+pub async fn end_expired_links(
+    pool: &gmed_db::DbPool,
+    today: NaiveDate,
+) -> Result<u64, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let days = access_days(&mut tx).await?;
+    let candidates = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
+        r#"SELECT link.id
+           FROM patient_assignments link
+           WHERE link.source = 'interpreter_booking'
+             AND link.revoked_at IS NULL
+             AND NOT {}
+           ORDER BY link.id
+           FOR UPDATE OF link SKIP LOCKED"#,
+        active_booking_sql("link.patient_id", "link.user_id", "$1", "$2")
+    )))
+    .bind(days as i32)
+    .bind(today)
+    .fetch_all(&mut *tx)
+    .await?;
+    let ended =
+        end_links_without_booking(&mut tx, &candidates, None, "expiry_sweep", today).await?;
+    tx.commit().await?;
+    Ok(ended)
+}
+
+pub fn spawn_expiry_sweeper(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_secs(EXPIRY_SWEEP_INTERVAL_SECS));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            match end_expired_links(&state.db, gmed_doc_engine::app_time::today()).await {
+                Ok(0) => {}
+                Ok(ended) => tracing::info!(ended, "Interpreter booking patient links ended"),
+                Err(error) => {
+                    tracing::warn!(%error, "Interpreter booking patient link sweep failed")
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn access_days_default_to_fourteen_and_stay_in_range() {
+        assert_eq!(normalize_access_days(None), 14);
+        assert_eq!(normalize_access_days(Some("21")), 21);
+        assert_eq!(normalize_access_days(Some("\"7\"")), 7);
+        assert_eq!(normalize_access_days(Some("0")), 14);
+        assert_eq!(normalize_access_days(Some("366")), 14);
+        assert_eq!(normalize_access_days(Some("soon")), 14);
+    }
+
+    #[test]
+    fn pairs_are_deduplicated() {
+        let patient = Uuid::new_v4();
+        let interpreter = Uuid::new_v4();
+        assert_eq!(
+            unique_pairs(&[(patient, interpreter), (patient, interpreter)]),
+            vec![(patient, interpreter)]
+        );
+    }
+}

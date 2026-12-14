@@ -1,14 +1,24 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 function readRustRouteModule(name: string): string {
-  const routesDir = new URL("../../../crates/server/src/routes/", import.meta.url);
-  const parts = [readFileSync(new URL(`${name}.rs`, routesDir), "utf8")];
-  const subDir = new URL(`${name}/`, routesDir);
-  if (existsSync(subDir)) {
-    for (const file of readdirSync(subDir)
-      .filter((entry) => entry.endsWith(".rs") && entry !== "tests.rs")
-      .sort()) {
-      parts.push(readFileSync(new URL(file, subDir), "utf8"));
+  const searchDirs = [
+    new URL("../../../crates/server/src/routes/", import.meta.url),
+    new URL("../../../crates/mod-concierge/src/", import.meta.url),
+    new URL("../../../crates/mod-appointments/src/", import.meta.url),
+  ];
+  const parts: string[] = [];
+  for (const baseDir of searchDirs) {
+    const fileUrl = new URL(`${name}.rs`, baseDir);
+    if (existsSync(fileUrl)) {
+      parts.push(readFileSync(fileUrl, "utf8"));
+    }
+    const subDir = new URL(`${name}/`, baseDir);
+    if (existsSync(subDir)) {
+      for (const file of readdirSync(subDir)
+        .filter((entry) => entry.endsWith(".rs") && entry !== "tests.rs")
+        .sort()) {
+        parts.push(readFileSync(new URL(file, subDir), "utf8"));
+      }
     }
   }
   return parts.join("\n");
@@ -23,7 +33,7 @@ import {
 import { uiText } from "./i18n";
 
 describe("generated workflow task labels", () => {
-  const source = readFileSync(new URL("../../../crates/server/src/routes/workflow_checklists.rs", import.meta.url), "utf8");
+  const source = readRustRouteModule("workflow_checklists");
   const templates = [...source.matchAll(/item_key: "([^"]+)",\s+item_text: "([^"]+)"/g)];
 
   it.each(["de", "ru"] as const)("localizes every generated order task in %s", (lang) => {

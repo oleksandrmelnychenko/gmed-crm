@@ -114,7 +114,7 @@ export interface CallablePerson {
   name: string;
   role: string;
   is_staff: boolean;
-  shared_patients?: { id: string; name: string; patient_id: string }[];
+  shared_patients?: { id: string; name: string; patient_id: string | null }[];
 }
 
 export async function fetchCallablePeople(search: string): Promise<CallablePerson[]> {

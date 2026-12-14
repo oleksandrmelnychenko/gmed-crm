@@ -607,11 +607,11 @@ pub(super) async fn load_allowed_peer_rows<D: MessagesDeps>(
         )
     })?;
 
-    rows.extend(load_callable_portal_rows_with_deps(deps, state, auth, search_pattern).await?);
+    rows.extend(load_chat_portal_rows_with_deps(deps, state, auth, search_pattern).await?);
     Ok(rows)
 }
 
-pub async fn load_callable_portal_rows_with_deps<D: MessagesDeps>(
+async fn load_chat_portal_rows_with_deps<D: MessagesDeps>(
     deps: &D,
     state: &AppState,
     auth: &AuthUser,
@@ -676,6 +676,85 @@ pub async fn load_callable_portal_rows_with_deps<D: MessagesDeps>(
                 rows.push(row);
             }
         }
+    }
+    Ok(rows)
+}
+
+/// Loads callable portal peers and their accessible shared patients in O(1) SQL
+/// queries for `/video-calls/callable`: matches `u.name` only (with literal
+/// backslash escaping via `ESCAPE '\'`), orders by `lower(u.name), u.id, p.id`,
+/// and applies `patient_view_rules` once using the caller's preloaded scope.
+pub async fn load_callable_portal_rows_with_deps<D: MessagesDeps>(
+    deps: &D,
+    state: &AppState,
+    auth: &AuthUser,
+    search_pattern: &str,
+) -> Result<Vec<sqlx::postgres::PgRow>, axum::response::Response> {
+    if !can_have_patient_chat(auth.role) {
+        return Ok(Vec::new());
+    }
+    let today = app_time::today();
+    let view_scope = deps.load_patient_view_rule_scope(state, auth).await?;
+    let baseline_view = auth.role == Role::Ceo || auth.can(Capability::PatientsView);
+    let patient_rows = sqlx::query(
+        r#"SELECT DISTINCT
+                  p.id AS patient_id,
+                  BTRIM(concat_ws(' ', p.first_name, p.last_name)) AS patient_name,
+                  p.patient_id AS patient_code,
+                  u.id,
+                  u.name,
+                  u.email,
+                  u.role,
+                  lower(u.name) AS name_sort
+           FROM patient_assignments pa_staff
+           JOIN patient_assignments pa_patient
+             ON pa_patient.patient_id = pa_staff.patient_id
+            AND pa_patient.revoked_at IS NULL
+           JOIN patients p
+             ON p.id = pa_patient.patient_id
+           JOIN users u
+             ON u.id = pa_patient.user_id
+           WHERE pa_staff.user_id = $1
+             AND pa_staff.revoked_at IS NULL
+             AND p.is_active = true
+             AND p.lifecycle_status = 'active'
+             AND NOT (
+                 pa_patient.source = 'lead_guardian'
+                 AND p.birth_date IS NOT NULL
+                 AND (p.birth_date + INTERVAL '18 years')::date <= $3
+             )
+             AND u.is_active = true
+             AND u.role = 'patient'
+             AND u.id <> $1
+             AND ($2::text = '%%' OR u.name ILIKE $2 ESCAPE '\')
+           ORDER BY name_sort, u.id, p.id"#,
+    )
+    .bind(auth.user_id)
+    .bind(search_pattern)
+    .bind(today)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, user_id = %auth.user_id, "load callable portal peers");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load allowed chat peers",
+        )
+    })?;
+
+    let mut rows = Vec::with_capacity(patient_rows.len());
+    for row in patient_rows {
+        let Ok(pid) = row.try_get::<Uuid, _>("patient_id") else {
+            continue;
+        };
+        let allowed = auth.role == Role::Ceo
+            || deps
+                .patient_view_rule_decision(&view_scope, pid)
+                .unwrap_or(baseline_view);
+        if !allowed {
+            continue;
+        }
+        rows.push(row);
     }
     Ok(rows)
 }

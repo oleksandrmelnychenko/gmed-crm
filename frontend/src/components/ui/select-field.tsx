@@ -22,6 +22,7 @@ export function SelectField({
   className,
   title,
   "aria-label": ariaLabel,
+  "aria-invalid": ariaInvalid,
   "data-readonly": readOnlyExempt,
 }: {
   value: string
@@ -31,6 +32,7 @@ export function SelectField({
   className?: string
   title?: string
   "aria-label"?: string
+  "aria-invalid"?: boolean
 } & ReadOnlyExemptProps) {
   const updateOverlayField = useOverlayDirtyField(value)
   const readOnly = useReadOnly()
@@ -53,6 +55,7 @@ export function SelectField({
         data-slot="select-field-trigger"
         title={title}
         aria-label={ariaLabel}
+        aria-invalid={ariaInvalid}
         className={cn(
           "flex h-11 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-input bg-field px-3 py-2 text-base text-foreground outline-none transition-colors hover:bg-muted/35 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-50 md:h-9 md:text-sm",
           className,

@@ -1,13 +1,45 @@
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/lib/api";
 import type { CallablePerson } from "@/lib/video-call/api";
 import { videoCallStaffTexts, videoCallTexts } from "@/lib/video-call/texts";
 import type { PickedPerson } from "@/pages/video-calls/model";
 
-import { VideoCallPeoplePickerView, callRefusal, refusalToast, startCallSucceeded } from "./video-call-people-picker";
+import { mountElement, textOf } from "./test-react-mount";
+import {
+  VideoCallPeoplePicker,
+  VideoCallPeoplePickerView,
+  callRefusal,
+  refusalToast,
+  startCallSucceeded,
+  type PeoplePickerSelection,
+} from "./video-call-people-picker";
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  const { wrapReactHooks } = await import("./test-react-mount");
+  return wrapReactHooks(actual);
+});
+
+vi.mock("@base-ui/react/button", () => ({
+  Button: ({ children, ...props }: ComponentProps<"button">) => <button {...props}>{children}</button>,
+}));
+
+vi.mock("@base-ui/react/input", () => ({
+  Input: (props: ComponentProps<"input">) => <input {...props} />,
+}));
+
+const fetchCallablePeopleMock = vi.hoisted(() => vi.fn<(search: string) => Promise<CallablePerson[]>>());
+
+vi.mock("@/lib/video-call/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video-call/api")>();
+  return {
+    ...actual,
+    fetchCallablePeople: fetchCallablePeopleMock,
+  };
+});
 
 /** Synthetic people only. */
 const COLLEAGUES: CallablePerson[] = ["1", "2", "3", "4", "5", "6"].map((n) => ({
@@ -23,7 +55,7 @@ const FAMILY: CallablePerson = {
   is_staff: false,
   shared_patients: [
     { id: "p-uuid-1", name: "Probe Kind Eins", patient_id: "P-0001" },
-    { id: "p-uuid-2", name: "Probe Kind Zwei", patient_id: "P-0002" },
+    { id: "p-uuid-2", name: "Probe Kind Zwei", patient_id: null },
   ],
 };
 const SINGLE: CallablePerson = {
@@ -68,8 +100,24 @@ function submitButton(html: string, label: string): string {
   return new RegExp(`<button[^>]*>(?:(?!</button>).)*${label}(?:(?!</button>).)*</button>`, "s").exec(html)?.[0] ?? "";
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const flushMicrotasks = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
 describe("VideoCallPeoplePickerView", () => {
-  it("a_portal_login_with_two_patients_asks_which_patient", () => {
+  it("a_portal_login_with_two_patients_asks_which_patient_and_marks_trigger_aria_invalid", () => {
     const unticked = render();
     expect(unticked).not.toContain('aria-label="Пациент"');
 
@@ -78,7 +126,9 @@ describe("VideoCallPeoplePickerView", () => {
     expect(ticked).not.toContain('aria-invalid="true"');
 
     const required = render({ selected: [pick(FAMILY)], patientRequired: true });
-    expect(required).toContain('aria-invalid="true"');
+    // `aria-invalid="true"` is placed on the SelectField trigger button itself, not on the wrapper div.
+    expect(required).toMatch(/<button[^>]*data-slot="select-field-trigger"[^>]*aria-label="Пациент"[^>]*aria-invalid="true"/);
+    expect(required).not.toMatch(/<div[^>]*aria-invalid="true"/);
 
     // One shared patient: nothing to choose.
     expect(render({ selected: [pick(SINGLE)] })).not.toContain('aria-label="Пациент"');
@@ -129,6 +179,179 @@ describe("VideoCallPeoplePickerView", () => {
     const html = render({ selected: [pick(COLLEAGUES[0]!)] });
     expect(html).not.toContain("<form");
     expect(chosen).toContain('type="button"');
+  });
+});
+
+describe("VideoCallPeoplePicker stateful behavior", () => {
+  beforeEach(() => {
+    fetchCallablePeopleMock.mockReset();
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function mountPicker(overrides: Partial<ComponentProps<typeof VideoCallPeoplePicker>> = {}) {
+    const onSubmit = vi.fn<(selection: PeoplePickerSelection) => void>();
+    const root = mountElement(
+      <VideoCallPeoplePicker
+        mode="many"
+        texts={videoCallStaffTexts("ru")}
+        lang="ru"
+        excludeUserIds={[]}
+        refused={[]}
+        patientRequired={false}
+        submitLabel="Позвонить"
+        busy={false}
+        loadErrorText="Произошла ошибка"
+        retryLabel="Повторить"
+        onSubmit={onSubmit}
+        {...overrides}
+      />,
+    );
+    return { root, onSubmit };
+  }
+
+  function setSearch(root: ReturnType<typeof mountElement>, value: string) {
+    const input = root.find((el) => el.type === "input" && el.props.type === "search");
+    expect(input).toBeDefined();
+    (input!.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+  }
+
+  function toggleRow(root: ReturnType<typeof mountElement>, name: string) {
+    const label = root.find((el) => el.type === "label" && textOf(el).includes(name));
+    expect(label).toBeDefined();
+    const box = label!.children.find(
+      (child) => typeof child !== "string" && child.type === "input" && child.props.type === "checkbox",
+    );
+    expect(box && typeof box !== "string").toBe(true);
+    if (box && typeof box !== "string") {
+      (box.props.onChange as () => void)();
+    }
+  }
+
+  it("debounces_fetchCallablePeople_and_cancels_stale_requestSeq_responses", async () => {
+    const first = deferred<CallablePerson[]>();
+    const second = deferred<CallablePerson[]>();
+    fetchCallablePeopleMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const { root } = mountPicker();
+    expect(fetchCallablePeopleMock).not.toHaveBeenCalled();
+
+    // Typing before 250 ms cancels the initial empty fetch.
+    vi.advanceTimersByTime(200);
+    setSearch(root, "  Anna  ");
+    vi.advanceTimersByTime(249);
+    expect(fetchCallablePeopleMock).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(fetchCallablePeopleMock).toHaveBeenCalledTimes(1);
+    expect(fetchCallablePeopleMock).toHaveBeenCalledWith("Anna");
+
+    // A second query starts while the first is still in flight.
+    setSearch(root, "Clara");
+    vi.advanceTimersByTime(250);
+    expect(fetchCallablePeopleMock).toHaveBeenCalledTimes(2);
+    expect(fetchCallablePeopleMock).toHaveBeenLastCalledWith("Clara");
+
+    // Newer response arrives first.
+    second.resolve([COLLEAGUES[1]!]);
+    await flushMicrotasks();
+    expect(root.text()).toContain("Kollegin 2");
+    expect(root.text()).not.toContain("Kollegin 1");
+
+    // Stale first response resolves late and is ignored by requestSeq.
+    first.resolve([COLLEAGUES[0]!]);
+    await flushMicrotasks();
+    expect(root.text()).toContain("Kollegin 2");
+    expect(root.text()).not.toContain("Kollegin 1");
+
+    // A stale rejection also does not overwrite the good list with an error banner.
+    const third = deferred<CallablePerson[]>();
+    const fourth = deferred<CallablePerson[]>();
+    fetchCallablePeopleMock.mockReturnValueOnce(third.promise).mockReturnValueOnce(fourth.promise);
+    setSearch(root, "Dora");
+    vi.advanceTimersByTime(250);
+    setSearch(root, "Emil");
+    vi.advanceTimersByTime(250);
+    fourth.resolve([COLLEAGUES[2]!]);
+    await flushMicrotasks();
+    third.reject(new Error("stale failure"));
+    await flushMicrotasks();
+    expect(root.text()).toContain("Kollegin 3");
+    expect(root.text()).not.toContain("Произошла ошибка");
+
+    root.unmount();
+  });
+
+  it("shows_load_error_and_retries_on_click", async () => {
+    fetchCallablePeopleMock
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([COLLEAGUES[0]!]);
+
+    const { root } = mountPicker();
+    vi.advanceTimersByTime(250);
+    await flushMicrotasks();
+
+    expect(root.text()).toContain("Произошла ошибка");
+    const retryBtn = root.find((el) => el.type === "button" && textOf(el).includes("Повторить"));
+    expect(retryBtn).toBeDefined();
+
+    (retryBtn!.props.onClick as () => void)();
+    vi.advanceTimersByTime(250);
+    await flushMicrotasks();
+
+    expect(fetchCallablePeopleMock).toHaveBeenCalledTimes(2);
+    expect(root.text()).not.toContain("Произошла ошибка");
+    expect(root.text()).toContain("Kollegin 1");
+    root.unmount();
+  });
+
+  it("keeps_ticked_people_listed_and_submitted_across_search_changes", async () => {
+    fetchCallablePeopleMock
+      .mockResolvedValueOnce([COLLEAGUES[0]!, COLLEAGUES[1]!])
+      .mockResolvedValueOnce([COLLEAGUES[2]!]);
+
+    const { root, onSubmit } = mountPicker();
+    vi.advanceTimersByTime(250);
+    await flushMicrotasks();
+
+    // Tick Kollegin 1 from the first result set.
+    toggleRow(root, "Kollegin 1");
+
+    // Search narrows to Kollegin 3 only; Kollegin 1 must remain visible and checked.
+    setSearch(root, "3");
+    vi.advanceTimersByTime(250);
+    await flushMicrotasks();
+
+    expect(root.text()).toContain("Kollegin 1");
+    expect(root.text()).toContain("Kollegin 3");
+    expect(root.text()).not.toContain("Kollegin 2");
+
+    // Tick Kollegin 3 as well, then submit both.
+    toggleRow(root, "Kollegin 3");
+    const submitBtn = root.find((el) => el.type === "button" && textOf(el).includes("Позвонить"));
+    expect(submitBtn).toBeDefined();
+    expect(submitBtn!.props.disabled).toBe(false);
+    (submitBtn!.props.onClick as () => void)();
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      userIds: ["u-1", "u-3"],
+      patientId: null,
+      portalUserId: null,
+      portalHasPatientChoice: false,
+    });
+
+    // Unticking Kollegin 1 removes them since they are not in the current search results.
+    toggleRow(root, "Kollegin 1");
+    expect(root.text()).not.toContain("Kollegin 1");
+    expect(root.text()).toContain("Kollegin 3");
+    root.unmount();
   });
 });
 

@@ -30,7 +30,10 @@ ROUTE_SOURCES: list[tuple[str, pathlib.Path]] = [
     ("Invoices", REPO_ROOT / "crates/server/src/routes/invoices.rs"),
 ]
 EXTRA_ROUTE_SOURCES: dict[str, list[pathlib.Path]] = {
-    "Invoices": [REPO_ROOT / "crates/billing-core/src/document_terms.rs"],
+    "Invoices": [
+        REPO_ROOT / "crates/mod-invoices/src/invoices.rs",
+        REPO_ROOT / "crates/billing-core/src/document_terms.rs",
+    ],
 }
 OUTPUT_FILE = REPO_ROOT / "frontend/src/lib/api/generated-contracts.ts"
 
@@ -581,6 +584,12 @@ def generate_contracts_ts() -> str:
         for extra in EXTRA_ROUTE_SOURCES.get(prefix, []):
             if extra.is_file():
                 source_files.append(extra)
+            extra_sub_dir = extra.with_suffix("")
+            if extra_sub_dir.is_dir():
+                for child in sorted(extra_sub_dir.rglob("*.rs")):
+                    if child.name == "tests.rs" or child.name.endswith("_tests.rs"):
+                        continue
+                    source_files.append(child)
         items: list[RustItem] = []
         seen_names: set[str] = set()
         for src in source_files:

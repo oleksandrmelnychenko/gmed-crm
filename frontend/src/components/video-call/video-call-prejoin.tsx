@@ -297,9 +297,10 @@ export function VideoCallPrejoin() {
       }}
       onLeave={() => void actions.leave()}
       onCancel={() => {
-        // Before entering, «leave» drops the pre-join. For a call I was rung
-        // for and never entered, cancelling (button, X or Escape) declines it
-        // on the server; for my own call the server hears nothing.
+        // Before entering, «leave» drops the pre-join: for a call I was rung
+        // for and never entered, cancelling (X or Escape) declines it on the
+        // server; for my own never-rung call it sends a leave so the server
+        // closes it at once.
         if (snapshot.phase === "prejoin") void actions.leave();
       }}
     />

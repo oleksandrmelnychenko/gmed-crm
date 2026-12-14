@@ -1702,6 +1702,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmed-mod-appointments"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "gmed-db",
+ "gmed-doc-engine",
+ "gmed-domain",
+ "gmed-mod-concierge",
+ "gmed-mod-finance-ops",
+ "gmed-ops-core",
+ "gmed-server-core",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "gmed-mod-clinical"
 version = "0.1.0"
 dependencies = [
@@ -1796,6 +1819,49 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "gmed-mod-invoices"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "gmed-billing-core",
+ "gmed-db",
+ "gmed-doc-engine",
+ "gmed-doc-pdfs",
+ "gmed-domain",
+ "gmed-einvoice",
+ "gmed-mod-finance-ops",
+ "gmed-ops-core",
+ "gmed-pdf-core",
+ "gmed-sanctions-core",
+ "gmed-server-core",
+ "gmed-shared",
+ "hex",
+ "hmac",
+ "http",
+ "lopdf 0.47.0",
+ "pdf-extract",
+ "printpdf",
+ "qrcode",
+ "rand 0.10.4",
+ "regex",
+ "reqwest",
+ "rust_decimal",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "subtle",
  "tokio",
  "tracing",
  "uuid",
@@ -1958,9 +2024,11 @@ dependencies = [
  "gmed-identity-ocr",
  "gmed-medication-intel",
  "gmed-mod-analytics",
+ "gmed-mod-appointments",
  "gmed-mod-clinical",
  "gmed-mod-concierge",
  "gmed-mod-finance-ops",
+ "gmed-mod-invoices",
  "gmed-mod-ops",
  "gmed-mod-platform",
  "gmed-ops-core",
