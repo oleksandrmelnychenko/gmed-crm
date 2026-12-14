@@ -74,6 +74,8 @@ export interface VideoCallSnapshot {
   connectedAt: number | null;
   error: VideoCallError | null;
   notice: VideoCallNotice | null;
+  /** Bumped each time the server has been told that I left, ended or cancelled a call here (a cue to re-read lists). */
+  finished: number;
 }
 
 export interface VideoCallApi {
@@ -216,6 +218,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     connectedAt: null,
     error: null,
     notice: null,
+    finished: 0,
   });
 
   /** Everything that ends the time in a call, back to idle. */
@@ -708,8 +711,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     if (how === "end" && !call.can_end) return;
     const wasJoined = joined;
     // Closing the pre-join of a call I was rung for and never entered says
-    // no, so the caller is not left ringing; my own call is closed by the
-    // server's 5-minute rule.
+    // no, so the caller is not left ringing. Cancelling my own call that never
+    // rang (no staff member entered) is a leave: the server closes it at once.
     const meId = deps.me()?.id ?? null;
     const declines =
       how === "leave" &&
@@ -718,6 +721,13 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       meId !== null &&
       call.initiator_user_id !== meId &&
       myState(call, meId) === "invited";
+    const cancelsOwn =
+      how === "leave" &&
+      base.phase === "prejoin" &&
+      !wasJoined &&
+      meId !== null &&
+      call.initiator_user_id === meId &&
+      call.staff_joined_at === null;
     epoch += 1;
     entering = false;
     joined = false;
@@ -732,7 +742,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     await disconnecting;
     try {
       if (how === "end") await deps.api.endVideoCall(call.id);
-      else if (wasJoined) await deps.api.leaveVideoCall(call.id);
+      else if (wasJoined || cancelsOwn) await deps.api.leaveVideoCall(call.id);
       else if (declines) await deps.api.declineVideoCall(call.id);
     } catch {
       /* The server closes a call nobody is in on its own (webhook, reconciler);
@@ -742,7 +752,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     // number; the epoch stays, so a call entered meanwhile is not cut off.
     await refresh();
     leaving.delete(call.id);
-    publish();
+    publish({ finished: base.finished + 1 });
   };
 
   deps.claim.onClaimed((callId) => {

@@ -74,6 +74,7 @@ const IDLE_SNAPSHOT: VideoCallSnapshot = {
   connectedAt: null,
   error: null,
   notice: null,
+  finished: 0,
 };
 
 const done = () => Promise.resolve();

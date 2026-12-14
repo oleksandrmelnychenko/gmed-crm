@@ -62,6 +62,7 @@ export function makeSnapshot(overrides: Partial<VideoCallSnapshot> = {}): VideoC
     connectedAt: 1_000,
     error: null,
     notice: null,
+    finished: 0,
     ...overrides,
   };
 }

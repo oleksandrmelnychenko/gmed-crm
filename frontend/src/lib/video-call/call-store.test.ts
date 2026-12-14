@@ -1044,7 +1044,7 @@ describe("video call store", () => {
     expect(entered.api.leaveVideoCall).toHaveBeenCalledWith("call-5");
   });
 
-  it("cancelling_my_own_prejoin_sends_nothing", async () => {
+  it("cancelling_my_own_unrung_call_tells_the_server", async () => {
     const mine = makeCall({
       initiator_user_id: STAFF_ME.id,
       staff_joined_at: null,
@@ -1054,16 +1054,39 @@ describe("video call store", () => {
     context.api.createVideoCall.mockResolvedValueOnce(mine);
     await context.store.startCall({ userIds: [PATIENT.id] });
     expect(context.store.getSnapshot().phase).toBe("prejoin");
+    expect(context.store.getSnapshot().finished).toBe(0);
 
-    await context.store.leave();
+    // The server closes a never-rung call of its initiator at once (missed, no notices).
+    const answer = deferred<void>();
+    context.api.leaveVideoCall.mockReturnValueOnce(answer.promise);
+    const leaving = context.store.leave();
     await flush();
-    context.clock.advance(30_000);
-    await flush();
-
-    expect(context.api.declineVideoCall).not.toHaveBeenCalled();
-    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
-    expect(context.api.endVideoCall).not.toHaveBeenCalled();
     expect(context.store.getSnapshot().phase).toBe("idle");
+    // «Последние звонки» re-reads only once the server heard it.
+    expect(context.store.getSnapshot().finished).toBe(0);
+    answer.resolve();
+    await leaving;
+
+    expect(context.api.leaveVideoCall).toHaveBeenCalledTimes(1);
+    expect(context.api.leaveVideoCall).toHaveBeenCalledWith(mine.id);
+    expect(context.api.declineVideoCall).not.toHaveBeenCalled();
+    expect(context.api.endVideoCall).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().finished).toBe(1);
+  });
+
+  it("a_refused_cancel_of_my_own_call_is_swallowed", async () => {
+    const mine = makeCall({
+      initiator_user_id: STAFF_ME.id,
+      staff_joined_at: null,
+      participants: [person(STAFF_ME, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const context = setup({ active: [mine] });
+    context.api.createVideoCall.mockResolvedValueOnce(mine);
+    await context.store.startCall({ userIds: [PATIENT.id] });
+    context.api.leaveVideoCall.mockRejectedValueOnce(apiError(409, "video_call_ended"));
+    await expect(context.store.leave()).resolves.toBeUndefined();
+    expect(context.store.getSnapshot().phase).toBe("idle");
+    expect(context.store.getSnapshot().error).toBeNull();
   });
 
   it("a_conference_invitee_rings_after_two_others_answered", async () => {

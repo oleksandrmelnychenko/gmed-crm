@@ -150,6 +150,7 @@ export function VideoCallsPage() {
   const requestSeq = useRef(0);
   const openCount = call.snapshot.open.length;
   const previousOpenCount = useRef(openCount);
+  const finished = call.snapshot.finished;
 
   useEffect(() => {
     if (mode === "redirect") staffGo("/", { replace: true });
@@ -160,6 +161,11 @@ export function VideoCallsPage() {
     if (openCount < previousOpenCount.current) setReload((value) => value + 1);
     previousOpenCount.current = openCount;
   }, [openCount]);
+
+  // The server heard my leave or my cancelled start: no phantom «Идёт» row.
+  useEffect(() => {
+    if (finished > 0) setReload((value) => value + 1);
+  }, [finished]);
 
   useEffect(() => {
     if (mode !== "page") return;
