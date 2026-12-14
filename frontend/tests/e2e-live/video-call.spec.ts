@@ -32,6 +32,8 @@ const DESKTOP = { width: 1280, height: 800 };
 /** The staff widths of check (d); the panel shows its words from 1800 px. */
 const BAR_WIDTHS = [1024, 1280, 1536, 1800];
 
+type Box = { x: number; y: number; width: number; height: number };
+
 test.use({
   ...(process.env.E2E_CHANNEL ? { channel: process.env.E2E_CHANNEL } : {}),
   launchOptions: {
@@ -340,14 +342,67 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
 
     await connectCall(pm, pt);
 
+    // 3b. The mini window, dragged by its body, moves off the chat's send button and stays inside.
+    const sendButton = pm.getByRole("main").getByRole("button", { name: "Отправить", exact: true });
+    const sendBox = await sendButton.boundingBox();
+    const startBox = await miniWindow(pm).boundingBox();
+    expect(sendBox && startBox, "send button and mini window on screen").toBeTruthy();
+    const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    await pm.mouse.move(startBox!.x + startBox!.width / 2, startBox!.y + startBox!.height / 2);
+    await pm.mouse.down();
+    await pm.mouse.move(startBox!.x - 500, startBox!.y - 300, { steps: 10 });
+    await pm.mouse.up();
+    await expect.poll(async () => (await miniWindow(pm).boundingBox())?.x ?? Infinity).toBeLessThan(startBox!.x - 400);
+    const draggedBox = (await miniWindow(pm).boundingBox())!;
+    expect(overlaps(draggedBox, sendBox!), "dragged mini window clear of the send button").toBe(false);
+    expect(draggedBox.x).toBeGreaterThanOrEqual(0);
+    expect(draggedBox.y).toBeGreaterThanOrEqual(0);
+    // The drag pressed nothing: not expanded, still in the call.
+    await expect(pm.getByTestId("video-call-overlay")).toHaveCount(0);
+    await expect(panel(pm)).toBeVisible();
+    // Dragged onto the page's edge it stays inside the window.
+    const midBox = (await miniWindow(pm).boundingBox())!;
+    await pm.mouse.move(midBox.x + midBox.width / 2, midBox.y + midBox.height / 2);
+    await pm.mouse.down();
+    await pm.mouse.move(-400, -400, { steps: 6 });
+    await pm.mouse.up();
+    const clampedBox = (await miniWindow(pm).boundingBox())!;
+    expect(clampedBox.x, "clamped left").toBeGreaterThanOrEqual(0);
+    expect(clampedBox.y, "clamped top").toBeGreaterThanOrEqual(0);
+    // Back to a spot clear of the send button and the top bar, kept for the session.
+    await pm.mouse.move(clampedBox.x + clampedBox.width / 2, clampedBox.y + clampedBox.height / 2);
+    await pm.mouse.down();
+    await pm.mouse.move(draggedBox.x + draggedBox.width / 2, draggedBox.y + draggedBox.height / 2, { steps: 6 });
+    await pm.mouse.up();
+    const placedBox = (await miniWindow(pm).boundingBox())!;
+    expect(overlaps(placedBox, sendBox!), "mini window clear of the send button").toBe(false);
+    const stored = await pm.evaluate(() => window.sessionStorage.getItem("gmed_video_mini_window_position"));
+    expect(JSON.parse(stored ?? "null"), "position kept for the session").toEqual({
+      x: Math.round(placedBox.x),
+      y: Math.round(placedBox.y),
+    });
+
     // 4. (a) The manager moves to «Пациенты» inside the app: the call goes on.
     await pm.getByRole("link", { name: /^Пациенты$/ }).first().click();
     await expect(pm).toHaveURL(/\/patients(\?|$)/);
     await expect(panel(pm)).toBeVisible();
     await expect(miniWindow(pm)).toBeVisible();
+    const afterNavigation = (await miniWindow(pm).boundingBox())!;
+    expect(Math.abs(afterNavigation.x - placedBox.x), "mini window keeps its place across navigation").toBeLessThanOrEqual(1);
+    expect(Math.abs(afterNavigation.y - placedBox.y), "mini window keeps its place across navigation").toBeLessThanOrEqual(1);
     await expectPlaying(miniWindow(pm).locator("video"), "manager still sees the patient on /patients");
     await expectPlaying(miniWindow(pt).locator("video"), "patient still sees the manager");
     await shot(pm, "1-manager-patients-page-header-panel-and-mini-window.png");
+
+    // A muted microphone: a distinct button in the header, in words in the mini window.
+    await panel(pm).getByRole("button", { name: RU.mic, exact: true }).click();
+    const mutedButton = panel(pm).getByRole("button", { name: RU.mic_off, exact: true });
+    await expect(mutedButton).toHaveAttribute("data-variant", "destructive");
+    await expect(miniWindow(pm).getByText(RU.mic_off, { exact: true })).toBeVisible();
+    await shot(pm, "5-muted-states.png");
+    await mutedButton.click();
+    await expect(panel(pm).getByRole("button", { name: RU.mic, exact: true })).toHaveAttribute("data-variant", "ghost");
+    await expect(miniWindow(pm).getByText(RU.mic_off, { exact: true })).toHaveCount(0);
 
     // Expanded view with both pictures.
     await panel(pm).getByRole("button", { name: RU.expand }).click();
