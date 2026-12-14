@@ -10,9 +10,9 @@ const CALL = makeCall({
   kind: "group",
   patient_id: null,
   participants: [
-    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
-    { user_id: "u-int", name: "Dora Dolmetsch", role: "interpreter", is_staff: true, state: "present", invited_by: ME },
-    { user_id: "u-col", name: "Clara Kollegin", role: "billing", is_staff: true, state: "present", invited_by: ME },
+    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
+    { user_id: "u-int", name: "Dora Dolmetsch", role: "interpreter", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
+    { user_id: "u-col", name: "Clara Kollegin", role: "billing", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
   ],
 });
 
@@ -21,11 +21,11 @@ describe("addRefusal", () => {
     const ru = addRefusal(["u-int"], "u-patient", CALL, videoCallStaffTexts("ru"));
     // The picked person is marked; the participant is named from the call the adder sees.
     expect(ru.refused).toEqual(["u-patient", "u-int"]);
-    expect(ru.notice).toBe("Нельзя добавить: Dora Dolmetsch");
+    expect(ru.notice).toBe("Нельзя добавить, пока в звонке: Dora Dolmetsch");
 
     const two = addRefusal(["u-patient", "u-int", "u-col"], "u-patient", CALL, videoCallStaffTexts("de"));
     expect(two.refused).toEqual(["u-patient", "u-int", "u-col"]);
-    expect(two.notice).toBe("Hinzufügen nicht möglich: Dora Dolmetsch, Clara Kollegin");
+    expect(two.notice).toBe("Nicht möglich, solange im Anruf: Dora Dolmetsch, Clara Kollegin");
   });
 
   it("a_refusal_of_only_the_picked_person_needs_no_notice", () => {

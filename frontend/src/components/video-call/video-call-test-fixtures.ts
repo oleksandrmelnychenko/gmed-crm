@@ -21,8 +21,8 @@ export function makeCall(overrides: Partial<VideoCall> = {}): VideoCall {
     patient_id: "p-1",
     initiator_user_id: ME,
     participants: [
-      { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
-      { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present", invited_by: ME },
+      { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
+      { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present", invited_by: ME, invited_at: "2026-12-13T10:00:00Z" },
     ],
     can_end: false,
     ...overrides,
@@ -76,6 +76,7 @@ export function makeActions(): VideoCallStore {
     onRealtimeEvent: vi.fn(),
     startCall: vi.fn(done),
     addParticipant: vi.fn(done),
+    ringAgain: vi.fn(done),
     openPrejoin: vi.fn(done),
     enter: vi.fn(done),
     decline: vi.fn(done),

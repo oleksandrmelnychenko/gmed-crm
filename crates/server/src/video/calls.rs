@@ -43,6 +43,10 @@ pub fn router() -> Router<AppState> {
         .route("/video-calls/{call_id}", get(get_call))
         .route("/video-calls/{call_id}/join", post(join_call))
         .route("/video-calls/{call_id}/participants", post(add_participant))
+        .route(
+            "/video-calls/{call_id}/participants/{user_id}/ring",
+            post(ring_again),
+        )
         .route("/video-calls/{call_id}/leave", post(leave_call))
         .route("/video-calls/{call_id}/decline", post(decline_call))
         .route("/video-calls/{call_id}/end", post(end_call))
@@ -61,6 +65,10 @@ pub struct ParticipantView {
     /// Who invited this person: the initiator, or whoever added them to the
     /// running call (the initiator's own row names the initiator).
     pub invited_by: Option<Uuid>,
+    /// When this person was last invited: with the create, by «Добавить
+    /// участника» or by «Позвонить ещё раз». The browser's ring window and
+    /// «Вызов…» count from it (or from the first staff join, if later).
+    pub invited_at: DateTime<Utc>,
 }
 
 /// A call as the browser reads it.
@@ -206,7 +214,7 @@ where
     E: sqlx::PgExecutor<'e>,
 {
     let rows = sqlx::query(
-        r#"SELECT p.user_id, p.invited_by, u.name, u.role,
+        r#"SELECT p.user_id, p.invited_by, p.invited_at, u.name, u.role,
                   p.declined_at IS NOT NULL AS declined,
                   EXISTS (SELECT 1 FROM video_call_presence pr
                           WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
@@ -251,6 +259,7 @@ where
                     "invited"
                 },
                 invited_by: row.get("invited_by"),
+                invited_at: row.get("invited_at"),
             }
         })
         .collect();
@@ -662,6 +671,15 @@ pub fn recent_outcome(facts: &RecentFacts) -> &'static str {
 /// How many recent calls `GET /video-calls/recent` lists.
 const RECENT_CALLS: i64 = 30;
 
+/// [`CALL_COLUMNS`] qualified with the table alias `alias` (for a join).
+fn qualified_call_columns(alias: &str) -> String {
+    CALL_COLUMNS
+        .split(',')
+        .map(|column| format!("{alias}.{}", column.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// One other participant of a recent call.
 #[derive(Debug, Clone, Serialize)]
 struct RecentPerson {
@@ -685,8 +703,9 @@ struct RecentCall {
 }
 
 /// `GET /video-calls/recent`: my 30 most recent calls, newest first. Only
-/// calls I take part in, and of those only the ones I created, that rang or
-/// that I was in: a call closed before it rang is not an invitee's. An open
+/// calls I take part in, and of those only the ones that rang (a staff
+/// join), that I was in, or that I created and are still open: a call closed
+/// before it rang (a start cancelled at the camera check) is nobody's. An open
 /// call I no longer read ([`reads_open_call`]) is left out, as in `/active`.
 async fn recent_calls(
     State(state): State<AppState>,
@@ -694,8 +713,9 @@ async fn recent_calls(
 ) -> Result<Response, Response> {
     configured(&state)?;
     auth.require_capability(Capability::VideoCallsUse)?;
+    let columns = qualified_call_columns("c");
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {CALL_COLUMNS},
+        "SELECT {columns},
                 me.declined_at IS NOT NULL AS i_declined,
                 EXISTS (SELECT 1 FROM video_call_presence pr
                         WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
@@ -713,8 +733,8 @@ async fn recent_calls(
                                  OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
          FROM video_calls c
          JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
-         WHERE c.created_by = $1
-            OR c.staff_joined_at IS NOT NULL
+         WHERE c.staff_joined_at IS NOT NULL
+            OR (c.created_by = $1 AND c.ended_at IS NULL)
             OR EXISTS (SELECT 1 FROM video_call_presence pr
                        WHERE pr.call_id = c.id AND pr.user_id = $1)
          ORDER BY c.created_at DESC, c.id
@@ -869,7 +889,7 @@ async fn callable_people(
              AND role <> 'patient'
              AND role = ANY($2)
              AND ($3 = '' OR name ILIKE $4)
-           ORDER BY name, id
+           ORDER BY lower(name), id
            LIMIT $5"#,
     )
     .bind(auth.user_id)
@@ -1292,8 +1312,167 @@ async fn add_participant(
     Ok(Json(view).into_response())
 }
 
-/// `POST /video-calls/{id}/leave`: closes my connections; a call (direct or
-/// conference) that nobody is in any more closes at once. Leaving an ended call is a no-op.
+/// How soon the same person may be rung again after their last invitation.
+const RING_AGAIN_AFTER_SECONDS: i64 = 30;
+
+/// `POST /video-calls/{id}/participants/{user_id}/ring` («Позвонить ещё
+/// раз»): a staff member who is in the call rings a participant again who
+/// declined or did not answer. The same gates as «Добавить участника»; the
+/// person must be a participant (not the caller, not the initiator) with no
+/// open connection, must not have been invited in the last 30 s and must
+/// still pass the access rule against the call's parties with the caller as
+/// the inviter. The decline is cleared, the caller becomes the inviter and
+/// the invitation time is now; only that person is rung after the commit
+/// (the per-call e-mail rule unchanged: a portal login gets one e-mail per call).
+async fn ring_again(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((call_id, user_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    let call = participant_call(&state, &auth, call_id).await?;
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can ring a participant again",
+        ));
+    }
+    auth.require_capability(Capability::VideoCallsUse)?;
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
+    }
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin video call ring again"))?;
+    let locked = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock video call"))?;
+    let Some(call) = locked.filter(CallRow::is_open) else {
+        return Err(call_ended());
+    };
+    let row = sqlx::query(
+        r#"SELECT
+               EXISTS (SELECT 1 FROM video_call_presence
+                       WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL) AS caller_present,
+               p.user_id IS NOT NULL AS listed,
+               p.declined_at IS NOT NULL AS declined,
+               COALESCE(p.invited_at > now() - make_interval(secs => $4), false) AS recent,
+               EXISTS (SELECT 1 FROM video_call_presence
+                       WHERE call_id = $1 AND user_id = $3 AND left_at IS NULL) AS target_present,
+               (SELECT count(*) FROM video_call_participants
+                WHERE call_id = $1 AND declined_at IS NULL) AS taken
+           FROM (SELECT 1) AS one
+           LEFT JOIN video_call_participants p ON p.call_id = $1 AND p.user_id = $3"#,
+    )
+    .bind(call.id)
+    .bind(auth.user_id)
+    .bind(user_id)
+    .bind(RING_AGAIN_AFTER_SECONDS as f64)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "check video call ring again"))?;
+    if !row.get::<bool, _>("caller_present") {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "video_call_not_present",
+            "Only a person in the call can ring a participant again",
+        ));
+    }
+    if !row.get::<bool, _>("listed")
+        || user_id == auth.user_id
+        || call.created_by == Some(user_id)
+        || row.get::<bool, _>("target_present")
+    {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_not_ringable",
+            "Only a participant who is not in the call can be rung again",
+        ));
+    }
+    if row.get::<bool, _>("recent") {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_rung_recently",
+            "This person was rung less than 30 seconds ago",
+        ));
+    }
+    let taken: i64 = row.get("taken");
+    if row.get::<bool, _>("declined")
+        && usize::try_from(taken).unwrap_or(usize::MAX) >= access::MAX_PEOPLE_PER_CALL
+    {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_full",
+            "The video call is full",
+        ));
+    }
+    // The access rule reads through the pool; it does not lock the call row.
+    let parties = access::load_parties(&state, &call).await?;
+    let allowed = match messages::load_active_peer(&state, user_id).await? {
+        Some((_, role)) => {
+            access::person_may_take_part(&state, &parties, user_id, role, Some(auth.user_id))
+                .await?
+        }
+        None => false,
+    };
+    if !allowed {
+        return Err(invitees_not_allowed(&[user_id]));
+    }
+
+    sqlx::query(
+        r#"UPDATE video_call_participants
+           SET declined_at = NULL, invited_by = $3, invited_at = now()
+           WHERE call_id = $1 AND user_id = $2"#,
+    )
+    .bind(call.id)
+    .bind(user_id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "ring a video call participant again"))?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_participant_rung",
+            Some(auth.user_id),
+            "video_call",
+            Some(call.id),
+            json!({ "call_id": call.id, "user_id": user_id }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call participant rung"))?;
+    let call = lifecycle::load_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "reload video call"))?
+        .ok_or_else(not_found)?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit video call ring again"))?;
+    // Detached, like an add. The old invitation notice (an unanswered ring
+    // keeps it) goes first, so the person has one.
+    let notices_state = state.clone();
+    let caller = auth.user_id;
+    tokio::spawn(async move {
+        notify::withdraw_invitation(&notices_state, call_id, user_id).await;
+        notify::ring_added(&notices_state, call_id, caller, user_id).await;
+        notify::changed(&notices_state, call_id).await;
+    });
+
+    let view = view_for(&state, &call, &auth).await?;
+    Ok(Json(view).into_response())
+}
+
+/// `POST /video-calls/{id}/leave`: closes my connections. When I was in the
+/// call (direct or conference), nobody is connected any more and LiveKit
+/// lists nobody else in the room, it closes at once; the initiator of a call
+/// that never rang closes it at once; a leave of somebody who was never in
+/// the call closes nothing ([`lifecycle::record_leave`]). Leaving an ended
+/// call is a no-op.
 async fn leave_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1427,8 +1606,10 @@ async fn decline_call(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /video-calls/{id}/end`: a staff participant ends the call for
-/// everyone. Ending an ended call is a no-op.
+/// `POST /video-calls/{id}/end` («Завершить для всех»): a staff participant
+/// who still reads the call ends it for everyone, whether or not they are
+/// connected, as `ended_by_staff`; a portal login gets 403, one who lost the
+/// right to the call 404. Ending an ended call is a no-op.
 async fn end_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1457,6 +1638,15 @@ async fn end_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_columns_are_qualified_with_the_alias() {
+        assert_eq!(
+            qualified_call_columns("c"),
+            "c.id, c.room_name, c.kind, c.patient_id, c.created_by, c.created_at, \
+             c.staff_joined_at, c.ended_at, c.end_reason"
+        );
+    }
 
     #[test]
     fn invitee_lists_are_validated() {

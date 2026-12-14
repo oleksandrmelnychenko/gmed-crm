@@ -80,8 +80,8 @@ describe("VideoCallOverlayView", () => {
     expect(buttonNames(overlay({ phase: "prejoin" }))).not.toContain("Добавить участника");
     const notPresent = makeCall({
       participants: [
-        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-x" },
-        { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present", invited_by: "u-x" },
+        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-x", invited_at: "2026-12-13T10:00:00Z" },
+        { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present", invited_by: "u-x", invited_at: "2026-12-13T10:00:00Z" },
       ],
     });
     expect(buttonNames(overlay({ call: notPresent }))).not.toContain("Добавить участника");
@@ -118,6 +118,41 @@ describe("VideoCallOverlayView", () => {
     expect(overlay({ call: old })).toContain("Kollegin 2 · Без ответа");
     expect(overlay({ call: old })).not.toContain("Вызов…");
     expect(overlay({ call: old }, { lang: "de" })).toContain("Kollegin 2 · Nicht angenommen");
+
+    // Added (or rung again) 10 s ago in that old call: rung again, by the server's invitation time.
+    const added = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 121_000).toISOString(),
+      participants: people(3, { 2: "invited" }, { 2: new Date(61_000 - 10_000).toISOString() }),
+    });
+    expect(overlay({ call: added })).toContain("Kollegin 2 · Вызов…");
+  });
+
+  it("ring_again_is_a_text_button_next_to_declined_and_unanswered_people", () => {
+    const ringAgain = (html: string) => html.match(/>Позвонить ещё раз</g)?.length ?? 0;
+    // Kollegin 2 rang two minutes without an answer, Kollegin 3 declined.
+    const old = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 121_000).toISOString(),
+      participants: people(4, { 2: "invited", 3: "declined" }),
+    });
+    const html = overlay({ call: old });
+    expect(ringAgain(html)).toBe(2);
+    expect(html).toMatch(/Kollegin 2 · Без ответа[\s\S]*?>Позвонить ещё раз</);
+    expect(html).toMatch(/Kollegin 3 · Отклонено[\s\S]*?>Позвонить ещё раз</);
+    expect(overlay({ call: old }, { lang: "de" })).toContain(">Erneut anrufen<");
+
+    // Still ringing: nothing to ring again yet.
+    const fresh = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 10_000).toISOString(),
+      participants: people(3, { 2: "invited" }),
+    });
+    expect(ringAgain(overlay({ call: fresh }))).toBe(0);
+
+    // Never in the portal, never before I am in the call.
+    expect(overlay({ call: old }, { portal: true, lang: "en" })).not.toContain("Ring again");
+    expect(ringAgain(overlay({ call: old, phase: "reconnecting" }))).toBe(0);
   });
 
   it("six_people_fit_the_tile_grid", () => {
@@ -130,8 +165,15 @@ describe("VideoCallOverlayView", () => {
   });
 });
 
+/** Invited before every staff join of these tests. */
+const LONG_AGO = "1969-01-01T00:00:00Z";
+
 /** Me (present) plus `count - 1` colleagues, present unless `states` says otherwise. */
-function people(count: number, states: Record<number, VideoCallParticipantState> = {}): VideoCallParticipant[] {
+function people(
+  count: number,
+  states: Record<number, VideoCallParticipantState> = {},
+  invitedAt: Record<number, string> = {},
+): VideoCallParticipant[] {
   return Array.from({ length: count }, (_, n) => ({
     user_id: n === 0 ? ME : `u-${n}`,
     name: n === 0 ? "Testa Muster" : `Kollegin ${n}`,
@@ -139,6 +181,7 @@ function people(count: number, states: Record<number, VideoCallParticipantState>
     is_staff: true,
     state: states[n] ?? "present",
     invited_by: ME,
+    invited_at: invitedAt[n] ?? LONG_AGO,
   }));
 }
 

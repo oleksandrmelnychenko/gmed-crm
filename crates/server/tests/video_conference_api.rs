@@ -1029,6 +1029,320 @@ async fn the_view_names_who_invited_each_person() {
     assert_eq!(invited_by_of(&view, second), json!(first), "{view}");
 }
 
+fn invited_at_of(view: &Value, user_id: Uuid) -> chrono::DateTime<Utc> {
+    let participant = view["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|participant| participant["user_id"] == json!(user_id))
+        .unwrap_or_else(|| panic!("participant {user_id} in {view}"));
+    let raw = participant["invited_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("invited_at of {user_id} in {view}"));
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .unwrap_or_else(|error| panic!("{raw}: {error}"))
+        .with_timezone(&Utc)
+}
+
+#[tokio::test]
+async fn the_view_gives_each_persons_invitation_time() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "invited-at", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "invited-at", "ceo").await;
+    let (concierge, _) = colleague(&test, "invited-at", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo]).await;
+    connect(&test, call_id, &[manager]).await;
+    let created: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT created_at FROM video_calls WHERE id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    // The people of the create were invited with it.
+    sqlx::query("UPDATE video_call_participants SET invited_at = $2 WHERE call_id = $1")
+        .bind(call_id)
+        .bind(created)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    let (status, view) = add(&test.app, &manager_bearer, call_id, concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(invited_at_of(&view, manager), created, "{view}");
+    assert_eq!(invited_at_of(&view, ceo), created, "{view}");
+    assert!(invited_at_of(&view, concierge) > created, "{view}");
+    // Every reader gets the same times.
+    let view = view_of(&test.app, &ceo_bearer, call_id).await;
+    assert!(invited_at_of(&view, concierge) > created, "{view}");
+}
+
+// ---------------------------------------------------------------------------
+// «Позвонить ещё раз» (additions of 14.12.2026)
+// ---------------------------------------------------------------------------
+
+/// `POST /video-calls/{id}/participants/{user_id}/ring`.
+async fn ring(app: &Router, bearer: &str, call_id: Uuid, user_id: Uuid) -> (StatusCode, Value) {
+    let path = format!("/{call_id}/participants/{user_id}/ring");
+    call_api(app, "POST", &path, bearer, None, None).await
+}
+
+/// Moves `user_id`'s last invitation `seconds` into the past.
+async fn invited_ago(pool: &PgPool, call_id: Uuid, user_id: Uuid, seconds: i64) {
+    sqlx::query(
+        "UPDATE video_call_participants SET invited_at = now() - make_interval(secs => $3)
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .bind(seconds as f64)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn assert_code(status: StatusCode, body: &Value, expected: StatusCode, code: &str) {
+    assert_eq!(status, expected, "{body}");
+    assert_eq!(body["code"], code, "{body}");
+}
+
+#[tokio::test]
+async fn a_declined_colleague_is_rung_again_and_answers() {
+    let fake = FakeMailApi::default();
+    let api_url = start_fake_mail_api(fake.clone()).await;
+    let Some(test) = video_test_with_mail(Some(api_url)).await else {
+        return;
+    };
+    let case = patient_case(&test, "ring-again").await;
+    let (interpreter, interpreter_bearer) =
+        assigned(&test, &case, "ring-again", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, interpreter]).await;
+    connect(&test, call_id, &[case.manager]).await;
+    support::wait_until("the patient's invitation e-mail", || async {
+        fake.received().len() == 1
+    })
+    .await;
+    assert_eq!(
+        post_action(&test.app, &interpreter_bearer, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        !notified(&test.pool, call_id, "video_call_invite")
+            .await
+            .contains(&interpreter)
+    );
+    invited_ago(&test.pool, call_id, interpreter, 60).await;
+    let before = Utc::now();
+    let ringing_before = event_count(&test.pool, call_id, "video_call.ringing").await;
+    let updated_before = event_count(&test.pool, call_id, "video_call.updated").await;
+
+    let (status, view) = ring(&test.app, &case.manager_bearer, call_id, interpreter).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(participant_state(&view, interpreter), "invited");
+    assert_eq!(invited_by_of(&view, interpreter), json!(case.manager));
+    assert!(invited_at_of(&view, interpreter) >= before - chrono::Duration::seconds(1));
+    wait_for_events(
+        &test.pool,
+        call_id,
+        "video_call.updated",
+        updated_before + 1,
+    )
+    .await;
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), ringing_before + 1, "{events:?}");
+    assert_eq!(ringing.last().unwrap().targets, users(&[interpreter]));
+    assert_eq!(
+        notified(&test.pool, call_id, "video_call_invite")
+            .await
+            .into_iter()
+            .filter(|user| *user == interpreter)
+            .count(),
+        1
+    );
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_participant_rung").await,
+        1
+    );
+    let context: Value = sqlx::query_scalar(
+        "SELECT context FROM audit_log WHERE entity_type = 'video_call' AND entity_id = $1
+           AND action = 'video_call_participant_rung'",
+    )
+    .bind(call_id)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        context,
+        json!({ "call_id": call_id, "user_id": interpreter })
+    );
+
+    // The interpreter answers this time.
+    let (status, joined) = join(&test.app, &interpreter_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+
+    // The patient who did not answer is rung again: one notice, still one e-mail per call.
+    invited_ago(&test.pool, call_id, case.portal, 60).await;
+    let (status, view) = ring(&test.app, &case.manager_bearer, call_id, case.portal).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    // The interpreter's join told everybody too: wait for the ring itself.
+    wait_for_events(
+        &test.pool,
+        call_id,
+        "video_call.ringing",
+        ringing_before + 2,
+    )
+    .await;
+    support::wait_until("the patient's new invitation notice", || async {
+        notified(&test.pool, call_id, "video_call_invite")
+            .await
+            .contains(&case.portal)
+    })
+    .await;
+    assert_eq!(
+        notified(&test.pool, call_id, "video_call_invite")
+            .await
+            .into_iter()
+            .filter(|user| *user == case.portal)
+            .count(),
+        1
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fake.received().len(), 1, "no second e-mail");
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_participant_rung").await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn ring_again_is_refused_to_whoever_may_not_and_for_whoever_cannot_be_rung() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "ring-refused").await;
+    let (interpreter, interpreter_bearer) =
+        assigned(&test, &case, "ring-refused", "interpreter").await;
+    let (ceo, ceo_bearer) = assigned(&test, &case, "ring-refused", "ceo").await;
+    let (outsider, _) = colleague(&test, "ring-refused", "concierge").await;
+    let (_, stranger_bearer) = colleague(&test, "ring-refused", "patient_manager").await;
+    let call_id = started_call(
+        &test,
+        &case.manager_bearer,
+        &[case.portal, interpreter, ceo],
+    )
+    .await;
+    connect(&test, call_id, &[case.manager, case.portal]).await;
+    let manager = &case.manager_bearer;
+
+    // Whoever may not: a patient, staff not in the call, staff outside it.
+    let (status, body) = ring(&test.app, &case.portal_bearer, call_id, interpreter).await;
+    assert_code(status, &body, StatusCode::FORBIDDEN, "forbidden");
+    let (status, body) = ring(&test.app, &ceo_bearer, call_id, interpreter).await;
+    assert_code(
+        status,
+        &body,
+        StatusCode::FORBIDDEN,
+        "video_call_not_present",
+    );
+    let (status, _) = ring(&test.app, &stranger_bearer, call_id, interpreter).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Not ringable: in the call, myself, not a participant.
+    for target in [case.portal, case.manager, outsider] {
+        let (status, body) = ring(&test.app, manager, call_id, target).await;
+        assert_code(
+            status,
+            &body,
+            StatusCode::CONFLICT,
+            "video_call_not_ringable",
+        );
+    }
+    // Rung less than 30 s ago (the first staff join just rang everybody).
+    let (status, body) = ring(&test.app, manager, call_id, interpreter).await;
+    assert_code(
+        status,
+        &body,
+        StatusCode::CONFLICT,
+        "video_call_rung_recently",
+    );
+    // Lost the right to the patient: refused by name.
+    assert_eq!(
+        post_action(&test.app, &interpreter_bearer, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    invited_ago(&test.pool, call_id, interpreter, 60).await;
+    revoke_assignment(&test.pool, case.patient, interpreter).await;
+    let (status, body) = ring(&test.app, manager, call_id, interpreter).await;
+    assert_refused(status, &body, &[interpreter]);
+    let view = view_of(&test.app, manager, call_id).await;
+    assert_eq!(participant_state(&view, interpreter), "declined");
+
+    // The initiator is never rung again: the CEO, in the call now, may not ring the manager who left.
+    connect(&test, call_id, &[ceo]).await;
+    sqlx::query(
+        "UPDATE video_call_presence SET left_at = now()
+         WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL",
+    )
+    .bind(call_id)
+    .bind(case.manager)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    invited_ago(&test.pool, call_id, case.manager, 60).await;
+    let (status, body) = ring(&test.app, &ceo_bearer, call_id, case.manager).await;
+    assert_code(
+        status,
+        &body,
+        StatusCode::CONFLICT,
+        "video_call_not_ringable",
+    );
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_participant_rung").await,
+        0
+    );
+
+    // An ended call.
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "end").await,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = ring(&test.app, &ceo_bearer, call_id, interpreter).await;
+    assert_code(status, &body, StatusCode::CONFLICT, "video_call_ended");
+}
+
+#[tokio::test]
+async fn a_decliner_is_not_rung_back_into_a_full_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "ring-full", "patient_manager").await;
+    let mut invitees = Vec::new();
+    for _ in 0..5 {
+        invitees.push(colleague(&test, "ring-full", "concierge").await);
+    }
+    let ids: Vec<Uuid> = invitees.iter().map(|(id, _)| *id).collect();
+    let call_id = started_call(&test, &manager_bearer, &ids).await;
+    connect(&test, call_id, &[manager]).await;
+    let (decliner, decliner_bearer) = invitees[0].clone();
+    assert_eq!(
+        post_action(&test.app, &decliner_bearer, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    let (sixth, _) = colleague(&test, "ring-full", "concierge").await;
+    let (status, view) = add(&test.app, &manager_bearer, call_id, sixth, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    invited_ago(&test.pool, call_id, decliner, 60).await;
+
+    let (status, body) = ring(&test.app, &manager_bearer, call_id, decliner).await;
+    assert_code(status, &body, StatusCode::CONFLICT, "video_call_full");
+    // One who did not answer takes no new place: rung again in a full call.
+    invited_ago(&test.pool, call_id, ids[1], 60).await;
+    let (status, view) = ring(&test.app, &manager_bearer, call_id, ids[1]).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+}
+
 #[tokio::test]
 async fn the_last_invitee_declining_closes_the_conference_as_declined() {
     let Some(test) = video_test().await else {
@@ -1472,6 +1786,116 @@ async fn the_last_person_leaving_closes_the_call_after_livekit_reported_the_leav
     );
 }
 
+/// Two people in the call; the CEO's leave was reported by LiveKit, the
+/// manager's join was not. Returns the call and its room.
+async fn last_one_in_the_database(
+    test: &VideoTest,
+    prefix: &str,
+) -> (Uuid, String, Uuid, Uuid, String) {
+    let (manager, manager_bearer) = colleague(test, prefix, "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(test, prefix, "ceo").await;
+    let (concierge, _) = colleague(test, prefix, "concierge").await;
+    let call_id = started_call(test, &manager_bearer, &[ceo, concierge]).await;
+    connect(test, call_id, &[ceo]).await;
+    let room = room_name(&test.pool, call_id).await;
+    (call_id, room, manager, ceo, ceo_bearer)
+}
+
+#[tokio::test]
+async fn the_last_leave_closes_at_once_when_livekit_lists_nobody_else() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (call_id, room, _, ceo, ceo_bearer) = last_one_in_the_database(&test, "leave-empty").await;
+    // LiveKit still lists the leaver (the browser is disconnecting): not somebody else.
+    test.livekit
+        .set_room(&room, &[(ceo, session_of(ceo).as_str())]);
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    let asked = test.livekit.calls("ListParticipants");
+    assert_eq!(asked, vec![json!({ "room": room })]);
+}
+
+#[tokio::test]
+async fn the_last_leave_keeps_the_call_open_while_livekit_lists_another_person() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (call_id, room, manager, ceo, ceo_bearer) =
+        last_one_in_the_database(&test, "leave-listed").await;
+    // The manager is connected, but LiveKit has not reported the join yet.
+    let manager_session = session_of(manager);
+    test.livekit.set_room(
+        &room,
+        &[
+            (ceo, session_of(ceo).as_str()),
+            (manager, manager_session.as_str()),
+        ],
+    );
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(!is_present(&test.pool, call_id, ceo).await);
+    // Recorded as the reconciler would.
+    assert!(is_present(&test.pool, call_id, manager).await);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_last_leave_keeps_the_call_open_when_livekit_cannot_be_asked() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (call_id, room, _, ceo, ceo_bearer) = last_one_in_the_database(&test, "leave-broken").await;
+    test.livekit.break_room(&room);
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(!is_present(&test.pool, call_id, ceo).await);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_call_that_never_rang_does_not_ask_livekit() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "cancel-no-list", "patient_manager").await;
+    let (ceo, _) = colleague(&test, "cancel-no-list", "ceo").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo], None).await;
+    assert!(status.is_success(), "{created}");
+    let call_id = call_id_of(&created);
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert!(test.livekit.calls("ListParticipants").is_empty());
+}
+
 #[tokio::test]
 async fn a_leave_by_someone_who_never_entered_does_not_close_with_a_wrong_reason() {
     let Some(test) = video_test().await else {
@@ -1527,12 +1951,14 @@ async fn a_participant_who_lost_access_cannot_end_the_call() {
     assert!(end_state(&test.pool, call_id).await.0);
 }
 
-/// Waits until another connection waits for a row lock in this database.
+/// Waits until another connection waits for a row lock on the video tables in
+/// this database (another suite's lock wait does not count).
 async fn wait_for_a_lock_wait(pool: &PgPool) {
     support::wait_until("a connection waiting for a lock", || async {
         sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                            WHERE datname = current_database() AND wait_event_type = 'Lock'
+                              AND query ILIKE '%video_call%')",
         )
         .fetch_one(pool)
         .await
@@ -1751,7 +2177,7 @@ async fn callable_of(app: &Router, bearer: &str, search: &str) -> Vec<Value> {
 }
 
 /// A closed call written straight into the tables: `creator` invited
-/// `others` at `created_at`; nobody ever connected.
+/// `others` at `created_at` and it rang at once; nobody ever connected.
 async fn seed_closed_call(
     pool: &PgPool,
     creator: Uuid,
@@ -1759,8 +2185,9 @@ async fn seed_closed_call(
     created_at: chrono::DateTime<Utc>,
 ) -> Uuid {
     let call_id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO video_calls (room_name, kind, created_by, created_at, ended_at, end_reason)
-           VALUES ($1, $2, $3, $4, $4 + interval '5 minutes', 'missed')
+        r#"INSERT INTO video_calls
+               (room_name, kind, created_by, created_at, staff_joined_at, ended_at, end_reason)
+           VALUES ($1, $2, $3, $4, $4, $4 + interval '5 minutes', 'missed')
            RETURNING id"#,
     )
     .bind(lifecycle::new_room_name())
@@ -1951,10 +2378,34 @@ async fn a_call_that_never_rang_is_not_in_the_invitees_list() {
         (true, Some("missed".to_string()))
     );
 
+    // Closed before it rang: nobody's, not even the creator's.
     assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
+    assert!(recent_of(&test.app, &manager_bearer).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_start_cancelled_at_the_camera_check_is_not_listed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "recent-cancel", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "recent-cancel", "ceo").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    // Open and mine: listed (as «Идёт») while the camera check is on screen.
     let mine = recent_of(&test.app, &manager_bearer).await;
     assert_eq!(ids_of(&mine, "id"), vec![call_id]);
-    assert_eq!(mine[0]["outcome"], "unanswered");
+    assert_eq!(mine[0]["outcome"], "open");
+    assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(end_state(&test.pool, call_id).await.0);
+    assert!(recent_of(&test.app, &manager_bearer).await.is_empty());
+    assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
 }
 
 #[tokio::test]

@@ -25,7 +25,7 @@ import {
  * Conferences from the «Видеозвонки» menu between three (and four) browsers
  * against a real LiveKit server: ringing several people at once, a decline,
  * «Добавить участника», a refused add, a cancelled start, an ignored call
- * after the ring window, «Последние звонки» and the layout. Runs only against
+ * after the ring window, «Позвонить ещё раз», «Последние звонки» and the layout. Runs only against
  * a local stack (it writes data):
  *
  *   bash //wsl.localhost/Ubuntu-24.04/home/oleks/gmed-video-stack/run-spec.sh <output-dir> video-conference.spec.ts
@@ -548,18 +548,22 @@ test("a cancelled start leaves nothing running; an ignored call does not ring ag
     // (5) «Позвонить», then cancel the camera check.
     await openVideoCallsFromMenu(pm);
     expect(await activeCalls(pm)).toEqual([]);
+    // The recent list before the start (earlier tests' calls, or none).
+    await expect(pm.getByText(RU_STAFF.no_calls).or(recentRows(pm).first())).toBeVisible({ timeout: 20_000 });
+    const countBefore = await recentRows(pm).count();
+    const newestBefore = countBefore > 0 ? await recentRows(pm).first().textContent() : null;
     const prejoin = await ringFromMenu(pm, [TEAMLEAD.name]);
     await prejoin.press("Escape");
     await expect(prejoin).toHaveCount(0);
     await expect(panel(pm)).toHaveCount(0);
     await expect.poll(() => activeCalls(pm), { timeout: 15_000 }).toEqual([]);
     await expect(pm.getByRole("heading", { name: RU_STAFF.running_now }), "no «Сейчас идёт»").toHaveCount(0);
-    const cancelled = await expectNewestRecent(pm, "manager", {
-      names: [TEAMLEAD.name],
-      outgoing: true,
-      outcome: RU_STAFF.outcome_unanswered,
-    });
-    await expect(cancelled).not.toContainText(RU_STAFF.outcome_open);
+    // A start that never rang is not a recent call, not even «Идёт».
+    await pm.reload();
+    await expect(pm.getByText(RU_STAFF.no_calls).or(recentRows(pm).first())).toBeVisible({ timeout: 20_000 });
+    await expect(recentRows(pm), "the cancelled start is not listed").toHaveCount(countBefore);
+    if (newestBefore) await expect(recentRows(pm).first()).toHaveText(newestBefore);
+    await expect(recentRows(pm).filter({ hasText: RU_STAFF.outcome_open })).toHaveCount(0);
     await shot(pm, "c4-cancelled-start.png");
     await expect(tl.getByTestId("incoming-video-call"), "the cancelled start rang nobody").toHaveCount(0);
 
@@ -613,6 +617,69 @@ test("a cancelled start leaves nothing running; an ignored call does not ring ag
       await expect.poll(() => activeCalls(page), { timeout: 30_000 }).toEqual([]);
     }
     await expectNewestRecent(ip, "interpreter", { names: [PM.name, TEAMLEAD.name], outgoing: false, outcome: "length" });
+    expect(callErrors(), "call errors in the console").toEqual([]);
+  } finally {
+    await closeAll([manager, teamlead, interpreter]);
+  }
+});
+
+test("«Позвонить ещё раз»: a colleague who declined is rung again, gets the card and answers", async ({ browser }) => {
+  test.setTimeout(300_000);
+  requireLocalStack();
+  const manager = await signIn(browser, PM.email);
+  const teamlead = await signIn(browser, TEAMLEAD.email);
+  const interpreter = await signIn(browser, INTERPRETER.email);
+  const callErrors = watchConsole([
+    ["pm", manager],
+    ["teamlead", teamlead],
+    ["interpreter", interpreter],
+  ]);
+  const pm = manager.page;
+  const tl = teamlead.page;
+  const ip = interpreter.page;
+  try {
+    await tl.goto("/");
+    await ip.goto("/");
+    await openVideoCallsFromMenu(pm);
+    expect(await activeCalls(pm)).toEqual([]);
+    await ringFromMenu(pm, [TEAMLEAD.name, INTERPRETER.name]);
+    await enter(pm);
+    const rungAt = Date.now();
+    await answer(tl, PM.name);
+
+    // The interpreter declines.
+    const card = ip.getByTestId("incoming-video-call");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.getByRole("button", { name: RU.decline }).click();
+    await expect(card).toHaveCount(0);
+    await expectTiles(pm, "manager", 2, [TEAMLEAD.name]);
+    const row = overlay(pm).getByRole("listitem").filter({ hasText: `${INTERPRETER.name} · ${RU.participant_declined}` });
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Thirty seconds after the ring the manager may ring again.
+    const ringAgain = row.getByRole("button", { name: RU_STAFF.ring_again, exact: true });
+    const wait = 31_000 - (Date.now() - rungAt);
+    if (wait > 0) await pm.waitForTimeout(wait);
+    await expect(ringAgain).toBeVisible({ timeout: 10_000 });
+    await shot(pm, "c5-ring-again-button.png");
+    await ringAgain.click();
+    await expect(overlay(pm).getByText(`${INTERPRETER.name} · ${RU.calling}`)).toBeVisible({ timeout: 15_000 });
+
+    // The same tab that declined gets a new card naming the manager, and answers.
+    await answer(ip, PM.name);
+    await expectTiles(pm, "manager", 3, [TEAMLEAD.name, INTERPRETER.name]);
+    await expectTiles(ip, "interpreter", 3, [PM.name, TEAMLEAD.name]);
+    await expect(overlay(pm).getByRole("button", { name: RU_STAFF.ring_again })).toHaveCount(0);
+
+    await endForAll(pm);
+    for (const [who, page] of [
+      ["manager", pm],
+      ["teamlead", tl],
+      ["interpreter", ip],
+    ] as const) {
+      await expectNoLiveCapture(page, who, 30_000);
+      await expect.poll(() => activeCalls(page), { timeout: 30_000 }).toEqual([]);
+    }
     expect(callErrors(), "call errors in the console").toEqual([]);
   } finally {
     await closeAll([manager, teamlead, interpreter]);

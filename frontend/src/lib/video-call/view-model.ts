@@ -1,7 +1,7 @@
 import { formatRoleLabel } from "@/lib/role-labels";
 
 import type { CallablePerson, VideoCall, VideoCallParticipant } from "./api";
-import { RING_START_LIMIT_MS, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
+import { RING_START_LIMIT_MS, ringStartedAt, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
 import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
 /**
@@ -55,28 +55,34 @@ export function callerOf(call: VideoCall, meId: string | null): VideoCallPartici
   return inviter ?? call.participants.find((p) => p.user_id === call.initiator_user_id) ?? call.participants[0];
 }
 
+export interface AbsentParticipant {
+  userId: string;
+  name: string;
+  state: "invited" | "declined";
+  /** When they were last invited (the server's `invited_at`). */
+  invitedAt: string;
+}
+
 /** The people of the call who are not in it: still rung or said no, in invitation order (never me). */
-export function absentParticipants(
-  call: VideoCall,
-  meId: string | null,
-): { userId: string; name: string; state: "invited" | "declined" }[] {
-  const absent: { userId: string; name: string; state: "invited" | "declined" }[] = [];
+export function absentParticipants(call: VideoCall, meId: string | null): AbsentParticipant[] {
+  const absent: AbsentParticipant[] = [];
   for (const p of call.participants) {
     if (p.user_id === meId) continue;
-    if (p.state === "invited" || p.state === "declined") absent.push({ userId: p.user_id, name: p.name, state: p.state });
+    if (p.state === "invited" || p.state === "declined") {
+      absent.push({ userId: p.user_id, name: p.name, state: p.state, invitedAt: p.invited_at });
+    }
   }
   return absent;
 }
 
 /**
- * Whether an invited person can still be ringing: two minutes from the first
- * staff join, or from when this tab saw them added (`addedAt`). Afterwards the
- * people line says «Без ответа».
+ * Whether an invited person can still be ringing: two minutes from when they
+ * were last invited (`invitedAt`) or from the first staff join, whichever is
+ * later. Afterwards the people line says «Без ответа».
  */
-export function stillRinging(call: VideoCall, now: number, addedAt: number | null = null): boolean {
-  if (call.staff_joined_at === null) return true;
-  const start = Math.max(Date.parse(call.staff_joined_at), addedAt ?? Number.NEGATIVE_INFINITY);
-  return !(now - start > RING_START_LIMIT_MS);
+export function stillRinging(call: VideoCall, invitedAt: string | null, now: number): boolean {
+  const start = ringStartedAt(call, invitedAt);
+  return start === null || !(now - start > RING_START_LIMIT_MS);
 }
 
 /** At most this many people in one call (`access::MAX_PEOPLE_PER_CALL` on the server). */
@@ -91,6 +97,34 @@ export function canAddParticipant(snapshot: VideoCallSnapshot, meId: string | nu
   if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
   if (participantOf(call, meId)?.state !== "present") return false;
   return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
+}
+
+/** How soon the server lets the same person be rung again after their last invitation. */
+export const RING_AGAIN_AFTER_MS = 30_000;
+
+/**
+ * Whether «Позвонить ещё раз» shows next to `person`: I am staff and in the
+ * call, the person declined or no longer rings («Без ответа»), is not the
+ * initiator, was invited at least 30 s ago, and a decliner coming back would
+ * not make a seventh person. The server checks all of it again.
+ */
+export function canRingAgain(
+  snapshot: VideoCallSnapshot,
+  meId: string | null,
+  isStaff: boolean,
+  person: AbsentParticipant,
+  now: number,
+): boolean {
+  const call = snapshot.call;
+  if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
+  if (participantOf(call, meId)?.state !== "present") return false;
+  if (person.userId === call.initiator_user_id) return false;
+  const invited = Date.parse(person.invitedAt);
+  if (!(now - invited >= RING_AGAIN_AFTER_MS)) return false;
+  if (person.state === "declined") {
+    return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
+  }
+  return !stillRinging(call, person.invitedAt, now);
 }
 
 /** A ticked person of the picker; `patientId` is the patient chosen for a portal login with several. */

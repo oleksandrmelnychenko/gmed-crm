@@ -3,10 +3,19 @@ import { describe, expect, it } from "vitest";
 import { makeCall, makeSnapshot } from "@/components/video-call/video-call-test-fixtures";
 
 import type { VideoCallParticipant } from "./api";
-import { absentParticipants, callerOf, callResetNeeded, canAddParticipant, otherPartyLabel, stillRinging } from "./view-model";
+import {
+  absentParticipants,
+  callerOf,
+  callResetNeeded,
+  canAddParticipant,
+  canRingAgain,
+  otherPartyLabel,
+  stillRinging,
+} from "./view-model";
 
 // Synthetic people only.
 const ME = "u-staff-1";
+const INVITED = "2026-12-13T09:00:00Z";
 
 function person(
   id: string,
@@ -15,7 +24,15 @@ function person(
   invitedBy: string | null = "u-anna",
   isStaff = true,
 ): VideoCallParticipant {
-  return { user_id: id, name, role: isStaff ? "patient_manager" : "patient", is_staff: isStaff, state, invited_by: invitedBy };
+  return {
+    user_id: id,
+    name,
+    role: isStaff ? "patient_manager" : "patient",
+    is_staff: isStaff,
+    state,
+    invited_by: invitedBy,
+    invited_at: INVITED,
+  };
 }
 
 /** Anna started it; Clara is in, Dora was rung, Emil declined, Fritz left. */
@@ -59,19 +76,22 @@ describe("conference view model", () => {
   it("an_invited_person_is_rung_only_for_two_minutes", () => {
     const joined = Date.parse("2026-12-14T10:00:00Z");
     const call = makeCall({ staff_joined_at: "2026-12-14T10:00:00Z" });
-    expect(stillRinging(call, joined + 120_000)).toBe(true);
-    expect(stillRinging(call, joined + 120_001)).toBe(false);
-    // Added later in this tab: the two minutes count from the add.
-    expect(stillRinging(call, joined + 600_000, joined + 550_000)).toBe(true);
-    expect(stillRinging(call, joined + 700_000, joined + 550_000)).toBe(false);
+    // Invited with the create, before the staff join: the two minutes count from the join.
+    const withCreate = "2026-12-14T09:58:00Z";
+    expect(stillRinging(call, withCreate, joined + 120_000)).toBe(true);
+    expect(stillRinging(call, withCreate, joined + 120_001)).toBe(false);
+    // Added or rung again later (the server's `invited_at`): from that time, also on a fresh page.
+    const later = new Date(joined + 550_000).toISOString();
+    expect(stillRinging(call, later, joined + 600_000)).toBe(true);
+    expect(stillRinging(call, later, joined + 700_000)).toBe(false);
     // Before a staff member is in nothing rings yet, so nothing has run out.
-    expect(stillRinging(makeCall({ staff_joined_at: null }), joined + 999_999)).toBe(true);
+    expect(stillRinging(makeCall({ staff_joined_at: null }), withCreate, joined + 999_999)).toBe(true);
   });
 
   it("absent_people_are_named_with_their_state", () => {
     expect(absentParticipants(conference, ME)).toEqual([
-      { userId: "u-dora", name: "Dora Test", state: "invited" },
-      { userId: "u-emil", name: "Emil Test", state: "declined" },
+      { userId: "u-dora", name: "Dora Test", state: "invited", invitedAt: INVITED },
+      { userId: "u-emil", name: "Emil Test", state: "declined", invitedAt: INVITED },
     ]);
     // I am never listed, whatever my own state.
     const rung = makeCall({ participants: [person("u-anna", "Anna Test", "present"), person(ME, "Boris Test", "invited")] });
@@ -126,6 +146,45 @@ describe("conference view model", () => {
       participants: [...conference.participants, person("u-gerd", "Gerd Test", "invited")],
     });
     expect(canAddParticipant(makeSnapshot({ phase: "connected", call: full }), ME, true)).toBe(false);
+  });
+
+  it("ring_again_is_offered_for_declined_and_unanswered_people_only", () => {
+    // Invited at 09:00 (INVITED), rung by the staff join at 10:00:05.
+    const joined = Date.parse(conference.staff_joined_at!);
+    const connected = makeSnapshot({ phase: "connected", call: conference });
+    const absent = absentParticipants(conference, ME);
+    const dora = absent.find((p) => p.userId === "u-dora")!;
+    const emil = absent.find((p) => p.userId === "u-emil")!;
+    const later = joined + 121_000;
+
+    // Emil declined: at once (his invitation is older than 30 s). Dora: once «Без ответа».
+    expect(canRingAgain(connected, ME, true, emil, joined + 1_000)).toBe(true);
+    expect(canRingAgain(connected, ME, true, dora, joined + 1_000)).toBe(false);
+    expect(canRingAgain(connected, ME, true, dora, later)).toBe(true);
+
+    // Only staff who are in the call themselves.
+    expect(canRingAgain(connected, ME, false, emil, later)).toBe(false);
+    expect(canRingAgain(makeSnapshot({ phase: "reconnecting", call: conference }), ME, true, emil, later)).toBe(false);
+    expect(canRingAgain(connected, "u-dora", true, emil, later)).toBe(false);
+    expect(canRingAgain(connected, null, true, emil, later)).toBe(false);
+
+    // Never within 30 s of the last invitation.
+    const fresh = { ...emil, invitedAt: new Date(later - 29_000).toISOString() };
+    expect(canRingAgain(connected, ME, true, fresh, later)).toBe(false);
+    expect(canRingAgain(connected, ME, true, { ...fresh, invitedAt: new Date(later - 30_000).toISOString() }, later)).toBe(
+      true,
+    );
+
+    // Never the initiator (the server never rings them).
+    const anna = { userId: "u-anna", name: "Anna Test", state: "invited" as const, invitedAt: INVITED };
+    expect(canRingAgain(connected, ME, true, anna, later)).toBe(false);
+
+    // A decliner back would make a seventh person: not while six have not declined.
+    const full = makeCall({
+      ...conference,
+      participants: [...conference.participants, person("u-gerd", "Gerd Test", "invited")],
+    });
+    expect(canRingAgain(makeSnapshot({ phase: "connected", call: full }), ME, true, emil, later)).toBe(false);
   });
 
   it("a_conference_label_is_the_first_present_person_and_the_count", () => {

@@ -15,6 +15,7 @@ import { isNativeRuntime } from "@/lib/mobile/runtime";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import * as videoCallApi from "@/lib/video-call/api";
+import { browserAudioFactory, callSoundFor, createCallSounds, type CallSounds } from "@/lib/video-call/call-sounds";
 import {
   createVideoCallStore,
   type VideoCallSnapshot,
@@ -80,6 +81,7 @@ const NOOP_ACTIONS: VideoCallStore = {
   onRealtimeEvent: () => undefined,
   startCall: done,
   addParticipant: done,
+  ringAgain: done,
   openPrejoin: done,
   enter: done,
   decline: done,
@@ -159,6 +161,28 @@ function applySignedInUser(resetCall: boolean, me: Me | null) {
   if (me) void shared.store.refresh();
 }
 
+/** The app's call sounds, created on first use (no audio context before). */
+let sounds: CallSounds | null = null;
+
+function sharedSounds(): CallSounds {
+  sounds ??= createCallSounds({
+    audio: browserAudioFactory,
+    setTimer: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimer: (handle) => window.clearTimeout(handle as number),
+    now: () => Date.now(),
+    storage: safeLocalStorage(),
+  });
+  return sounds;
+}
+
+function safeLocalStorage(): Storage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 function safeSessionStorage(): Storage | undefined {
   try {
     return window.sessionStorage;
@@ -208,6 +232,31 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
   useRealtimeSubscription(REALTIME_CONNECTED_EVENTS, () => {
     if (enabled && holder?.me) void holder.store.refresh();
   });
+
+  // The ring tone and the ring-back; never while video calls are off.
+  const sound = enabled ? callSoundFor(live) : null;
+  const soundKind = sound?.kind ?? null;
+  const soundKey = sound?.key ?? null;
+  useEffect(() => {
+    if (!enabled) return;
+    const sounds = sharedSounds();
+    // Browsers unlock audio on a user gesture: the first one resumes the context.
+    const unlock = () => {
+      sounds.unlock();
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
+  }, [enabled]);
+  useEffect(() => {
+    if (!enabled && !sounds) return;
+    sharedSounds().play(soundKind && soundKey ? { kind: soundKind, key: soundKey } : null);
+  }, [enabled, soundKind, soundKey]);
 
   const attach = useCallback<Attach>(
     (trackKey, element) => shared?.room?.attach(trackKey, element) ?? noDetach,

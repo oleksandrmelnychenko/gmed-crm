@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api";
 
 import type { VideoCall, VideoCallParticipant } from "./api";
+import { callSoundFor } from "./call-sounds";
 import {
   createVideoCallStore,
   errorCode,
@@ -21,12 +22,15 @@ const STORAGE_KEY = "gmed_video_call_connected";
 
 const COLLEAGUE = { id: "staff-3", name: "Clara Test" };
 const INTERPRETER = { id: "staff-4", name: "Dora Test" };
+/** An invitation older than every staff join of these tests: the ring counts from the staff join. */
+const LONG_AGO = "1969-01-01T00:00:00Z";
 
 function person(
   who: { id: string; name: string },
   isStaff: boolean,
   state: VideoCallParticipant["state"],
   invitedBy: string | null = null,
+  invitedAt: string = LONG_AGO,
 ): VideoCallParticipant {
   return {
     user_id: who.id,
@@ -35,6 +39,7 @@ function person(
     is_staff: isStaff,
     state,
     invited_by: invitedBy,
+    invited_at: invitedAt,
   };
 }
 
@@ -207,6 +212,7 @@ function fakeServer(active: VideoCall[] = [], calls: VideoCall[] = []) {
     }),
     createVideoCall: vi.fn<VideoCallApi["createVideoCall"]>(async () => makeCall()),
     addVideoCallParticipant: vi.fn<VideoCallApi["addVideoCallParticipant"]>(async (id) => makeCall({ id })),
+    ringVideoCallParticipant: vi.fn<VideoCallApi["ringVideoCallParticipant"]>(async (id) => makeCall({ id })),
     joinVideoCall: vi.fn(async (id: string) => {
       server.tokens += 1;
       const found = server.calls.get(id) ?? server.active.find((call) => call.id === id) ?? makeCall({ id });
@@ -303,8 +309,8 @@ describe("an old conference after a reload", () => {
     const first = setup({ active: [makeConference({ staff_joined_at: joinedAgo(10) })], storage, clock });
     await first.store.refresh();
     expect(first.store.getSnapshot().incoming).toHaveLength(1);
-    // Ids only.
-    expect(JSON.parse(storage.values.get(RUNG_KEY) ?? "[]")).toEqual(["conf-1"]);
+    // Ids and the invitation time only.
+    expect(JSON.parse(storage.values.get(RUNG_KEY) ?? "[]")).toEqual([`${STAFF_ME.id}:conf-1:${LONG_AGO}`]);
 
     clock.advance(5_000);
     const reloaded = setup({ active: [makeConference({ staff_joined_at: joinedAgo(10) })], storage, clock });
@@ -314,6 +320,144 @@ describe("an old conference after a reload", () => {
     // A sign-out forgets them.
     reloaded.store.reset();
     expect(storage.values.has(RUNG_KEY)).toBe(false);
+  });
+
+  /** The conference with my own row invited `secondsAgo` before the manual clock's start. */
+  const invitedMe = (secondsAgo: number, overrides: Partial<VideoCall> = {}) =>
+    makeConference({
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "invited", COLLEAGUE.id, joinedAgo(secondsAgo)),
+      ],
+      ...overrides,
+    });
+
+  it("a_person_added_late_to_an_old_call_rings_on_a_fresh_load", async () => {
+    // The call rang ten minutes ago; Clara added me ten seconds ago.
+    const context = setup({ active: [invitedMe(10, { staff_joined_at: joinedAgo(600) })] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+    // Added more than two minutes ago: old news on a fresh load.
+    const late = setup({ active: [invitedMe(121, { staff_joined_at: joinedAgo(600) })] });
+    await late.store.refresh();
+    expect(late.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("the_ring_counts_from_the_staff_join_when_it_came_after_the_invitation", async () => {
+    // Invited with the create three minutes ago, rung by the staff join ten seconds ago.
+    const context = setup({ active: [invitedMe(180, { staff_joined_at: joinedAgo(10) })] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+  });
+
+  it("a_person_rung_again_rings_again_even_after_declining_in_this_tab", async () => {
+    const context = setup({ active: [invitedMe(5, { staff_joined_at: joinedAgo(60) })] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+    await context.store.decline("conf-1");
+    context.server.active = [
+      invitedMe(5, {
+        staff_joined_at: joinedAgo(60),
+        participants: [
+          person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+          person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+          person(STAFF_ME, true, "declined", COLLEAGUE.id, joinedAgo(5)),
+        ],
+      }),
+    ];
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    // Forty seconds later Anna rings me again: a new invitation, a new card.
+    context.clock.advance(40_000);
+    context.server.active = [
+      makeConference({
+        staff_joined_at: joinedAgo(60),
+        participants: [
+          person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+          person(COLLEAGUE, true, "present", STAFF_CALLER.id),
+          person(STAFF_ME, true, "invited", STAFF_CALLER.id, new Date(context.clock.now()).toISOString()),
+        ],
+      }),
+    ];
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+    // It rings for its own 45 s.
+    context.clock.advance(45_000);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("another_tab_answering_one_invitation_does_not_hide_the_next", async () => {
+    const server = fakeServer([invitedMe(5, { staff_joined_at: joinedAgo(60) })]);
+    const tab = claimBus();
+    const clock = manualClock();
+    const first = setup({ server, clock, claim: tab() });
+    const second = setup({ server, clock, claim: tab() });
+    await first.store.refresh();
+    await second.store.refresh();
+    await first.store.decline("conf-1");
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+
+    clock.advance(40_000);
+    server.active = [invitedMe(-35, { staff_joined_at: joinedAgo(60) })];
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+  });
+
+  it("the_rung_memory_is_per_person_and_invitation", async () => {
+    const storage = memoryStorage();
+    const clock = manualClock();
+    const first = setup({ active: [invitedMe(5)], storage, clock });
+    await first.store.refresh();
+    expect(first.store.getSnapshot().incoming).toHaveLength(1);
+
+    // Another person signs in to the same tab: they inherit nothing.
+    const otherCall = makeConference({
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(COLLEAGUE, true, "invited", STAFF_CALLER.id, joinedAgo(5)),
+      ],
+    });
+    const other = setup({ active: [otherCall], storage, clock, me: { id: COLLEAGUE.id, isStaff: true } });
+    await other.store.refresh();
+    expect(other.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+
+    // A reload after I was rung again: the new invitation rings.
+    clock.advance(40_000);
+    const reloaded = setup({ active: [invitedMe(-35)], storage, clock });
+    await reloaded.store.refresh();
+    expect(reloaded.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+    // An entry of the old format (a bare call id) is ignored.
+    const legacy = setup({ active: [invitedMe(5)], storage: memoryStorage({ [RUNG_KEY]: '["conf-1"]' }), clock });
+    await legacy.store.refresh();
+    expect(legacy.store.getSnapshot().incoming).toHaveLength(1);
+  });
+
+  it("a_listed_call_that_becomes_ringable_rings_as_news", async () => {
+    // Listed, but I am not invited (declined) in an old call.
+    const declined = makeConference({
+      staff_joined_at: joinedAgo(600),
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "declined", STAFF_CALLER.id, joinedAgo(600)),
+      ],
+    });
+    const context = setup({ active: [declined] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    context.clock.advance(5_000);
+    context.server.active = [
+      makeConference({
+        staff_joined_at: joinedAgo(600),
+        participants: [
+          person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+          person(STAFF_ME, true, "invited", STAFF_CALLER.id, joinedAgo(600)),
+        ],
+      }),
+    ];
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
   });
 });
 
@@ -1103,6 +1247,37 @@ describe("video call store", () => {
     expect(context.store.getSnapshot().incoming).toEqual([]);
   });
 
+  it("the_ring_tone_follows_the_card_through_every_exit", async () => {
+    const ring = { kind: "ring", key: "conf-1" };
+    // Declined here.
+    const declined = setup({ active: [makeConference()] });
+    await declined.store.refresh();
+    expect(callSoundFor(declined.store.getSnapshot())).toEqual(ring);
+    await declined.store.decline("conf-1");
+    expect(callSoundFor(declined.store.getSnapshot())).toBeNull();
+    // The 45 s are over.
+    const ignored = setup({ active: [makeConference()] });
+    await ignored.store.refresh();
+    ignored.clock.advance(45_000);
+    expect(callSoundFor(ignored.store.getSnapshot())).toBeNull();
+    // The call ended on the server.
+    const ended = setup({ active: [makeConference()] });
+    await ended.store.refresh();
+    ended.server.active = [];
+    await ended.store.refresh();
+    expect(callSoundFor(ended.store.getSnapshot())).toBeNull();
+    // A sign-out resets the tab.
+    const reset = setup({ active: [makeConference()] });
+    await reset.store.refresh();
+    reset.store.reset();
+    expect(callSoundFor(reset.store.getSnapshot())).toBeNull();
+    // Answered: the pre-join is no ring and no ring-back.
+    const answered = setup({ active: [makeConference()] });
+    await answered.store.refresh();
+    await answered.store.openPrejoin("conf-1");
+    expect(callSoundFor(answered.store.getSnapshot())).toBeNull();
+  });
+
   it("an_added_participant_rings_in_a_running_call", async () => {
     // Anna and Clara have talked for ten minutes; then Clara adds me.
     const running = makeCall({
@@ -1207,6 +1382,38 @@ describe("video call store", () => {
     expect(snapshot.call?.kind).toBe("group");
     expect(snapshot.call?.participants.map((p) => p.user_id)).toEqual([STAFF_CALLER.id, STAFF_ME.id, INTERPRETER.id]);
     expect(snapshot.phase).toBe("connected");
+  });
+
+  it("ring_again_shows_the_new_invitation_and_rethrows_a_refusal", async () => {
+    const context = setup({ active: [makeCall()] });
+    await connected(context);
+    const answer = makeCall({
+      kind: "group",
+      state: "active",
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "present", STAFF_CALLER.id),
+        person(INTERPRETER, true, "invited", STAFF_ME.id, "2026-12-13T10:05:00Z"),
+      ],
+    });
+    context.api.ringVideoCallParticipant.mockResolvedValueOnce(answer);
+
+    await context.store.ringAgain(INTERPRETER.id);
+    expect(context.api.ringVideoCallParticipant).toHaveBeenCalledWith("call-1", INTERPRETER.id);
+    const rung = context.store.getSnapshot().call?.participants.find((p) => p.user_id === INTERPRETER.id);
+    expect(rung).toMatchObject({ state: "invited", invited_by: STAFF_ME.id, invited_at: "2026-12-13T10:05:00Z" });
+
+    // A refusal comes back to the caller; the call stays as it was.
+    const before = context.store.getSnapshot();
+    context.api.ringVideoCallParticipant.mockRejectedValueOnce(apiError(409, "video_call_rung_recently"));
+    await expect(context.store.ringAgain(INTERPRETER.id)).rejects.toMatchObject({ status: 409 });
+    expect(context.store.getSnapshot()).toBe(before);
+
+    // Not in a call: nothing is sent.
+    await context.store.leave();
+    context.api.ringVideoCallParticipant.mockClear();
+    await context.store.ringAgain(INTERPRETER.id);
+    expect(context.api.ringVideoCallParticipant).not.toHaveBeenCalled();
   });
 
   it("open_calls_are_in_the_snapshot", async () => {
