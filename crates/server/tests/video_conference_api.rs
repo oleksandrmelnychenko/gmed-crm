@@ -4,18 +4,29 @@
 //! only under the chat's rules for every staff member in the call; a request
 //! with one person who may not take part is refused as a whole.
 
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use gmed_server::video::lifecycle;
+use gmed_server::video::notify;
+use gmed_server::video::reconcile;
+
+use crate::support;
 use crate::video_calls_api::{
-    VideoTest, call_api, call_count, call_events, call_id_of, call_notices, events_of, join,
-    patient_case, seed_patient, seed_patient_assignment, seed_user, sign_in, token_claims,
-    unique_tag, users, video_test, wait_for_events,
+    FakeMailApi, PatientCase, VideoTest, audit_count, call_api, call_count, call_events,
+    call_id_of, call_notices, connected_call, end_state, events_of, join, participant_state,
+    patient_case, removed_identities, revoke_assignment, room_name, seed_patient,
+    seed_patient_assignment, seed_user, sign_in, start_fake_mail_api, token_claims, unique_tag,
+    users, video_test, video_test_with_mail, view_of, wait_for_events,
 };
 
 /// `POST /video-calls` with the new body.
@@ -540,4 +551,824 @@ async fn every_participant_of_a_conference_gets_a_token() {
     }
     assert!(rooms[0].is_string());
     assert!(rooms.iter().all(|room| *room == rooms[0]), "{rooms:?}");
+}
+
+// ---------------------------------------------------------------------------
+// «Добавить участника», decline and close rules (Task 2)
+// ---------------------------------------------------------------------------
+
+/// `POST /video-calls/{id}/participants`.
+async fn add(
+    app: &Router,
+    bearer: &str,
+    call_id: Uuid,
+    user_id: Uuid,
+    patient_id: Option<Uuid>,
+) -> (StatusCode, Value) {
+    let mut body = json!({ "user_id": user_id });
+    if let Some(patient_id) = patient_id {
+        body["patient_id"] = json!(patient_id);
+    }
+    let path = format!("/{call_id}/participants");
+    call_api(app, "POST", &path, bearer, Some(body), None).await
+}
+
+/// `POST /video-calls/{id}/{action}` without a body.
+async fn post_action(app: &Router, bearer: &str, call_id: Uuid, action: &str) -> StatusCode {
+    let path = format!("/{call_id}/{action}");
+    call_api(app, "POST", &path, bearer, None, None).await.0
+}
+
+/// A colleague of `role` assigned to the case's patient.
+async fn assigned(
+    test: &VideoTest,
+    case: &PatientCase,
+    prefix: &str,
+    role: &str,
+) -> (Uuid, String) {
+    let (id, bearer) = colleague(test, prefix, role).await;
+    seed_patient_assignment(&test.pool, case.patient, id, test.admin_id).await;
+    (id, bearer)
+}
+
+/// A call `bearer` created with `invitees` and joined through the API (the
+/// first staff join, which rings); nobody is connected yet.
+async fn started_call(test: &VideoTest, bearer: &str, invitees: &[Uuid]) -> Uuid {
+    let (status, created) = create_with(&test.app, bearer, invitees, None).await;
+    assert!(status.is_success(), "{created}");
+    let call_id = call_id_of(&created);
+    let (status, joined) = join(&test.app, bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
+    call_id
+}
+
+fn session_of(user: Uuid) -> String {
+    format!("PA_{}", user.simple())
+}
+
+/// `people` connected to the call's room: presence rows as LiveKit's
+/// webhook writes them, and LiveKit's participant list agreeing.
+async fn connect(test: &VideoTest, call_id: Uuid, people: &[Uuid]) {
+    let now = Utc::now();
+    let sessions: Vec<String> = people.iter().map(|user| session_of(*user)).collect();
+    for (user, session) in people.iter().zip(&sessions) {
+        assert!(
+            lifecycle::record_join(&test.state, call_id, *user, session, now)
+                .await
+                .unwrap()
+        );
+    }
+    let listed: Vec<(Uuid, &str)> = people
+        .iter()
+        .copied()
+        .zip(sessions.iter().map(String::as_str))
+        .collect();
+    let room = room_name(&test.pool, call_id).await;
+    test.livekit.set_room(&room, &listed);
+}
+
+async fn is_present(pool: &PgPool, call_id: Uuid, user_id: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM video_call_presence
+                        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL)",
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn name_of(pool: &PgPool, user_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The users holding a notice of `kind` about the call, one entry per row.
+async fn notified(pool: &PgPool, call_id: Uuid, kind: &str) -> Vec<Uuid> {
+    call_notices(pool, call_id)
+        .await
+        .into_iter()
+        .filter(|notice| notice.kind == kind)
+        .map(|notice| notice.user_id)
+        .collect()
+}
+
+async fn event_count(pool: &PgPool, call_id: Uuid, event_type: &str) -> usize {
+    events_of(&call_events(pool, call_id).await, event_type).len()
+}
+
+async fn call_patient(pool: &PgPool, call_id: Uuid) -> Option<Uuid> {
+    sqlx::query_scalar("SELECT patient_id FROM video_calls WHERE id = $1")
+        .bind(call_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn participant_count(pool: &PgPool, call_id: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM video_call_participants WHERE call_id = $1")
+        .bind(call_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+fn invited_by_of(view: &Value, user_id: Uuid) -> Value {
+    view["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|participant| participant["user_id"] == json!(user_id))
+        .map(|participant| participant["invited_by"].clone())
+        .unwrap_or_else(|| panic!("participant {user_id} in {view}"))
+}
+
+#[tokio::test]
+async fn a_present_staff_member_adds_an_interpreter_and_only_the_interpreter_rings() {
+    let fake = FakeMailApi::default();
+    let api_url = start_fake_mail_api(fake.clone()).await;
+    let Some(test) = video_test_with_mail(Some(api_url)).await else {
+        return;
+    };
+    let case = patient_case(&test, "add-interpreter").await;
+    let (interpreter, _) = assigned(&test, &case, "add-interpreter", "interpreter").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    support::wait_until("the patient's invitation e-mail", || async {
+        fake.received().len() == 1
+    })
+    .await;
+    let portal_notices_before = call_notices(&test.pool, call_id)
+        .await
+        .iter()
+        .filter(|notice| notice.user_id == case.portal)
+        .count();
+    let ringing_before = event_count(&test.pool, call_id, "video_call.ringing").await;
+    let updated_before = event_count(&test.pool, call_id, "video_call.updated").await;
+
+    let (status, view) = add(&test.app, &case.manager_bearer, call_id, interpreter, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["kind"], "group", "{view}");
+    assert_eq!(participant_state(&view, interpreter), "invited");
+    wait_for_events(
+        &test.pool,
+        call_id,
+        "video_call.updated",
+        updated_before + 1,
+    )
+    .await;
+
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), ringing_before + 1, "{events:?}");
+    assert_eq!(ringing.last().unwrap().targets, users(&[interpreter]));
+    let notices = call_notices(&test.pool, call_id).await;
+    let invites: Vec<_> = notices
+        .iter()
+        .filter(|notice| notice.kind == "video_call_invite" && notice.user_id == interpreter)
+        .collect();
+    assert_eq!(invites.len(), 1, "{notices:?}");
+    assert_eq!(invites[0].patient_id, None);
+    assert_eq!(
+        invites[0].params,
+        json!({ "caller_name": name_of(&test.pool, case.manager).await })
+    );
+    let portal_notices = notices
+        .iter()
+        .filter(|notice| notice.user_id == case.portal)
+        .count();
+    assert_eq!(portal_notices, portal_notices_before, "{notices:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fake.received().len(), 1, "no second e-mail");
+
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_participant_added").await,
+        1
+    );
+    let context: Value = sqlx::query_scalar(
+        "SELECT context FROM audit_log WHERE entity_type = 'video_call' AND entity_id = $1
+           AND action = 'video_call_participant_added'",
+    )
+    .bind(call_id)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        context,
+        json!({ "call_id": call_id, "user_id": interpreter, "patient_id": case.patient })
+    );
+}
+
+#[tokio::test]
+async fn a_direct_call_with_a_third_person_is_no_longer_reused() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-reuse").await;
+    let (interpreter, _) = assigned(&test, &case, "add-reuse", "interpreter").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    let (status, view) = add(&test.app, &case.manager_bearer, call_id, interpreter, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+
+    let (status, created) =
+        create_with(&test.app, &case.manager_bearer, &[case.portal], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_ne!(call_id_of(&created), call_id);
+    assert_eq!(created["kind"], "direct");
+}
+
+#[tokio::test]
+async fn only_a_present_staff_member_may_add() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-present").await;
+    let (interpreter, interpreter_bearer) =
+        assigned(&test, &case, "add-present", "interpreter").await;
+    let (ceo, _) = colleague(&test, "add-present", "ceo").await;
+    let (_, stranger_bearer) = colleague(&test, "add-present", "patient_manager").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, interpreter]).await;
+    connect(&test, call_id, &[case.manager, case.portal]).await;
+
+    let (status, refused) = add(&test.app, &case.portal_bearer, call_id, ceo, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, refused) = add(&test.app, &interpreter_bearer, call_id, ceo, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "video_call_not_present", "{refused}");
+    let (status, refused) = add(&test.app, &stranger_bearer, call_id, ceo, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_eq!(call_count(&test.pool, ceo).await, 0);
+    assert_eq!(participant_count(&test.pool, call_id).await, 3);
+}
+
+#[tokio::test]
+async fn adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-patient").await;
+    let (interpreter, _) = assigned(&test, &case, "add-patient", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[interpreter]).await;
+    connect(&test, call_id, &[case.manager, interpreter]).await;
+    assert_eq!(call_patient(&test.pool, call_id).await, None);
+
+    let (status, view) = add(&test.app, &case.manager_bearer, call_id, case.portal, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["patient_id"], json!(case.patient), "{view}");
+    assert_eq!(view["kind"], "group");
+    assert_eq!(call_patient(&test.pool, call_id).await, Some(case.patient));
+
+    for role in ["billing", "it_admin"] {
+        let (other, _) = assigned(&test, &case, "add-patient", role).await;
+        let call_id = started_call(&test, &case.manager_bearer, &[other]).await;
+        connect(&test, call_id, &[case.manager, other]).await;
+        let (status, refused) =
+            add(&test.app, &case.manager_bearer, call_id, case.portal, None).await;
+        assert_refused(status, &refused, &[other]);
+        assert_eq!(call_patient(&test.pool, call_id).await, None, "{role}");
+        assert_eq!(participant_count(&test.pool, call_id).await, 2, "{role}");
+        assert_eq!(
+            audit_count(&test.pool, call_id, "video_call_participant_added").await,
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn staff_who_may_not_talk_with_patients_cannot_be_added_to_a_patient_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-no-patient-chat").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    for role in ["billing", "it_admin"] {
+        let (other, _) = assigned(&test, &case, "add-no-patient-chat", role).await;
+        let (status, refused) = add(&test.app, &case.manager_bearer, call_id, other, None).await;
+        assert_refused(status, &refused, &[other]);
+        assert_eq!(call_count(&test.pool, other).await, 0, "{role}");
+    }
+    // The CEO has patient chat, through an assignment like every role.
+    let (ceo, _) = assigned(&test, &case, "add-no-patient-chat", "ceo").await;
+    let (status, view) = add(&test.app, &case.manager_bearer, call_id, ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+}
+
+#[tokio::test]
+async fn any_colleague_may_be_added_to_a_staff_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (it_admin, it_bearer) = colleague(&test, "add-colleague", "it_admin").await;
+    let (ceo, _) = colleague(&test, "add-colleague", "ceo").await;
+    let (interpreter, _) = colleague(&test, "add-colleague", "interpreter").await;
+    let call_id = started_call(&test, &it_bearer, &[ceo]).await;
+    connect(&test, call_id, &[it_admin, ceo]).await;
+
+    let (status, view) = add(&test.app, &it_bearer, call_id, interpreter, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["kind"], "group");
+}
+
+#[tokio::test]
+async fn the_seventh_person_cannot_be_added() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "add-seventh", "patient_manager").await;
+    let mut invitees = Vec::new();
+    for _ in 0..5 {
+        invitees.push(colleague(&test, "add-seventh", "concierge").await);
+    }
+    let ids: Vec<Uuid> = invitees.iter().map(|(id, _)| *id).collect();
+    let call_id = started_call(&test, &manager_bearer, &ids).await;
+    connect(&test, call_id, &[manager]).await;
+    let (seventh, _) = colleague(&test, "add-seventh", "concierge").await;
+
+    let (status, refused) = add(&test.app, &manager_bearer, call_id, seventh, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "video_call_full", "{refused}");
+    assert_eq!(call_count(&test.pool, seventh).await, 0);
+
+    let decliner = &invitees[0].1;
+    assert_eq!(
+        post_action(&test.app, decliner, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    let (status, view) = add(&test.app, &manager_bearer, call_id, seventh, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["participants"].as_array().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn an_existing_participant_cannot_be_added_again() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-again").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    for person in [case.portal, case.manager] {
+        let (status, refused) = add(&test.app, &case.manager_bearer, call_id, person, None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "video_call_already_invited", "{refused}");
+    }
+    assert_eq!(participant_count(&test.pool, call_id).await, 2);
+}
+
+#[tokio::test]
+async fn adding_to_an_ended_call_is_refused() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-ended").await;
+    let (interpreter, _) = assigned(&test, &case, "add-ended", "interpreter").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    assert_eq!(
+        post_action(&test.app, &case.manager_bearer, call_id, "end").await,
+        StatusCode::NO_CONTENT
+    );
+    let (status, refused) = add(&test.app, &case.manager_bearer, call_id, interpreter, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "video_call_ended", "{refused}");
+    assert_eq!(call_count(&test.pool, interpreter).await, 0);
+}
+
+#[tokio::test]
+async fn add_and_end_at_once_leave_no_invitation_for_an_ended_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-race").await;
+    let (interpreter, _) = assigned(&test, &case, "add-race", "interpreter").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    let updated_before = event_count(&test.pool, call_id, "video_call.updated").await;
+
+    let end_path = format!("/{call_id}/end");
+    let ((add_status, add_body), (end_status, _)) = tokio::join!(
+        add(&test.app, &case.manager_bearer, call_id, interpreter, None),
+        call_api(
+            &test.app,
+            "POST",
+            &end_path,
+            &case.manager_bearer,
+            None,
+            None
+        ),
+    );
+    assert_eq!(end_status, StatusCode::NO_CONTENT);
+    match add_status {
+        StatusCode::OK => {
+            // The detached ring of the add has run.
+            wait_for_events(
+                &test.pool,
+                call_id,
+                "video_call.updated",
+                updated_before + 1,
+            )
+            .await;
+        }
+        StatusCode::CONFLICT => assert_eq!(add_body["code"], "video_call_ended", "{add_body}"),
+        other => panic!("add answered {other}: {add_body}"),
+    }
+    assert!(end_state(&test.pool, call_id).await.0);
+    let invites: Vec<Uuid> = notified(&test.pool, call_id, "video_call_invite").await;
+    assert!(!invites.contains(&interpreter), "{invites:?}");
+}
+
+#[tokio::test]
+async fn one_decline_in_a_conference_keeps_the_call_open() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "decline-one", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "decline-one", "ceo").await;
+    let (concierge, _) = colleague(&test, "decline-one", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
+    assert_eq!(
+        users(&notified(&test.pool, call_id, "video_call_invite").await),
+        users(&[ceo, concierge])
+    );
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    let view = view_of(&test.app, &manager_bearer, call_id).await;
+    assert_eq!(participant_state(&view, ceo), "declined");
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_declined").await,
+        1
+    );
+    assert_eq!(
+        notified(&test.pool, call_id, "video_call_invite").await,
+        vec![concierge]
+    );
+}
+
+#[tokio::test]
+async fn the_view_names_who_invited_each_person() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-invited-by").await;
+    let (first, first_bearer) = assigned(&test, &case, "add-invited-by", "interpreter").await;
+    let (second, _) = assigned(&test, &case, "add-invited-by", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, first]).await;
+    connect(&test, call_id, &[case.manager, first]).await;
+
+    let (status, view) = add(&test.app, &first_bearer, call_id, second, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(invited_by_of(&view, second), json!(first), "{view}");
+    assert_eq!(invited_by_of(&view, case.portal), json!(case.manager));
+    assert_eq!(invited_by_of(&view, first), json!(case.manager));
+    let view = view_of(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(invited_by_of(&view, second), json!(first), "{view}");
+}
+
+#[tokio::test]
+async fn the_last_invitee_declining_closes_the_conference_as_declined() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "decline-all", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "decline-all", "ceo").await;
+    let (concierge, concierge_bearer) = colleague(&test, "decline-all", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert_eq!(
+        post_action(&test.app, &concierge_bearer, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("declined".to_string()))
+    );
+    assert!(
+        notified(&test.pool, call_id, "video_call_missed")
+            .await
+            .is_empty()
+    );
+    assert!(call_notices(&test.pool, call_id).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_caller_hanging_up_alone_closes_the_conference_as_missed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "leave-alone", "patient_manager").await;
+    let (ceo, _) = colleague(&test, "leave-alone", "ceo").await;
+    let (concierge, _) = colleague(&test, "leave-alone", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
+    connect(&test, call_id, &[manager]).await;
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+}
+
+#[tokio::test]
+async fn a_conference_goes_on_after_one_person_leaves() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "leave-one", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "leave-one", "ceo").await;
+    let (concierge, _) = colleague(&test, "leave-one", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
+    connect(&test, call_id, &[manager, ceo, concierge]).await;
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(!is_present(&test.pool, call_id, ceo).await);
+    assert!(is_present(&test.pool, call_id, manager).await);
+}
+
+#[tokio::test]
+async fn the_third_invitee_who_never_answered_gets_a_missed_notice() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "missed-third", "patient_manager").await;
+    let (ceo, _) = colleague(&test, "missed-third", "ceo").await;
+    let (concierge, _) = colleague(&test, "missed-third", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
+    connect(&test, call_id, &[manager, ceo]).await;
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "end").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        notified(&test.pool, call_id, "video_call_missed").await,
+        vec![concierge]
+    );
+}
+
+#[tokio::test]
+async fn a_closed_cabinet_mid_conference_removes_only_staff_not_kept() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "conf-cabinet").await;
+    let (interpreter, _) = assigned(&test, &case, "conf-cabinet", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, interpreter]).await;
+    connect(&test, call_id, &[case.manager, case.portal, interpreter]).await;
+    close_cabinet_keeping(&test.pool, case.patient, test.admin_id, &[case.manager]).await;
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.participants_removed, 1, "{outcome:?}");
+    assert_eq!(removed_identities(&test.livekit), users(&[interpreter]));
+    assert!(!is_present(&test.pool, call_id, interpreter).await);
+    assert!(is_present(&test.pool, call_id, case.manager).await);
+    assert!(is_present(&test.pool, call_id, case.portal).await);
+    let removals: Vec<Value> = sqlx::query_scalar(
+        "SELECT context FROM audit_log WHERE entity_type = 'video_call' AND entity_id = $1
+           AND action = 'video_call_participant_removed'",
+    )
+    .bind(call_id)
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        removals,
+        vec![json!({ "call_id": call_id, "user_id": interpreter, "reason": "access_lost" })]
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}
+
+#[tokio::test]
+async fn a_participant_who_lost_access_no_longer_reads_the_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "conf-lost").await;
+    let (interpreter, interpreter_bearer) =
+        assigned(&test, &case, "conf-lost", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, interpreter]).await;
+    let view = view_of(&test.app, &interpreter_bearer, call_id).await;
+    assert_eq!(view["id"], json!(call_id));
+
+    revoke_assignment(&test.pool, case.patient, interpreter).await;
+    let path = format!("/{call_id}");
+    let (status, hidden) = call_api(&test.app, "GET", &path, &interpreter_bearer, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    let (status, active) =
+        call_api(&test.app, "GET", "/active", &interpreter_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    assert_eq!(active["calls"], json!([]), "{active}");
+
+    let view = view_of(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(view["id"], json!(call_id));
+    let (status, active) = call_api(
+        &test.app,
+        "GET",
+        "/active",
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    assert_eq!(active["calls"].as_array().unwrap().len(), 1, "{active}");
+
+    // An ended call is history every participant reads.
+    assert_eq!(
+        post_action(&test.app, &case.manager_bearer, call_id, "end").await,
+        StatusCode::NO_CONTENT
+    );
+    let view = view_of(&test.app, &interpreter_bearer, call_id).await;
+    assert_eq!(view["state"], "ended");
+}
+
+#[tokio::test]
+async fn staff_left_closes_a_conference_where_only_the_patient_stayed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "conf-staff-left").await;
+    let (interpreter, _) = assigned(&test, &case, "conf-staff-left", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, interpreter]).await;
+    connect(&test, call_id, &[case.manager, case.portal, interpreter]).await;
+    let left_at = Utc::now();
+    for staff in [case.manager, interpreter] {
+        let session = session_of(staff);
+        lifecycle::record_leave(&test.state, call_id, staff, Some(&session), left_at)
+            .await
+            .unwrap();
+    }
+    let room = room_name(&test.pool, call_id).await;
+    let portal_session = session_of(case.portal);
+    test.livekit
+        .set_room(&room, &[(case.portal, portal_session.as_str())]);
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(59)).await;
+    assert_eq!(outcome.closed_staff_left, 0, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(60)).await;
+    assert_eq!(outcome.closed_staff_left, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("staff_left".to_string()))
+    );
+}
+
+// --- From the Task 1 review -------------------------------------------------
+
+#[tokio::test]
+async fn a_ring_skips_invitees_who_lost_access() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "ring-recheck").await;
+    let (interpreter, _) = assigned(&test, &case, "ring-recheck", "interpreter").await;
+    let (status, created) = create_with(
+        &test.app,
+        &case.manager_bearer,
+        &[case.portal, interpreter],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    // Between the create and the first staff join.
+    revoke_assignment(&test.pool, case.patient, interpreter).await;
+    let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
+
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), 1, "{events:?}");
+    assert_eq!(ringing[0].targets, users(&[case.portal]));
+    assert_eq!(
+        notified(&test.pool, call_id, "video_call_invite").await,
+        vec![case.portal]
+    );
+
+    // The ring of an added person checks again too: a participant row of a
+    // person who may not take part gets no ring.
+    let (outsider, _) = colleague(&test, "ring-recheck", "interpreter").await;
+    sqlx::query(
+        "INSERT INTO video_call_participants (call_id, user_id, invited_by) VALUES ($1, $2, $3)",
+    )
+    .bind(call_id)
+    .bind(outsider)
+    .bind(case.manager)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    notify::ring_added(&test.state, call_id, case.manager, outsider).await;
+    assert_eq!(
+        event_count(&test.pool, call_id, "video_call.ringing").await,
+        1
+    );
+    assert_eq!(
+        notified(&test.pool, call_id, "video_call_invite").await,
+        vec![case.portal]
+    );
+}
+
+#[tokio::test]
+async fn two_portal_logins_are_refused_as_such_only_when_the_caller_may_call_both() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let first = patient_case(&test, "one-patient-a").await;
+    let second = patient_case(&test, "one-patient-b").await;
+    let (_, stranger_bearer) = colleague(&test, "one-patient", "patient_manager").await;
+
+    // Neither login is the stranger's to call: nothing tells them what they are.
+    let (status, refused) = create_with(
+        &test.app,
+        &stranger_bearer,
+        &[first.portal, second.portal],
+        None,
+    )
+    .await;
+    assert_refused(status, &refused, &[first.portal, second.portal]);
+    // Only one of them is the first manager's.
+    let (status, refused) = create_with(
+        &test.app,
+        &first.manager_bearer,
+        &[first.portal, second.portal],
+        None,
+    )
+    .await;
+    assert_refused(status, &refused, &[second.portal]);
+
+    let (call_id, _) = connected_call(&test, &first).await;
+    let (status, refused) = add(
+        &test.app,
+        &first.manager_bearer,
+        call_id,
+        second.portal,
+        None,
+    )
+    .await;
+    assert_refused(status, &refused, &[second.portal]);
+
+    seed_patient_assignment(&test.pool, second.patient, first.manager, test.admin_id).await;
+    let (status, refused) = add(
+        &test.app,
+        &first.manager_bearer,
+        call_id,
+        second.portal,
+        None,
+    )
+    .await;
+    assert_invalid(status, &refused, "video_call_one_patient_only");
+    assert_eq!(call_count(&test.pool, second.portal).await, 0);
+}
+
+#[tokio::test]
+async fn the_ring_names_who_invited_each_person_and_never_rings_the_initiator() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "ring-inviter", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "ring-inviter", "ceo").await;
+    let (concierge, _) = colleague(&test, "ring-inviter", "concierge").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo, concierge], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+
+    // An invitee joins before the initiator: theirs is the first staff join.
+    let (status, joined) = join(&test.app, &ceo_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
+
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), 1, "{events:?}");
+    assert_eq!(ringing[0].targets, users(&[concierge]));
+    assert!(!ringing[0].targets.contains(&manager));
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, concierge);
+    assert_eq!(
+        notices[0].params,
+        json!({ "caller_name": name_of(&test.pool, manager).await })
+    );
+    let rung: BTreeSet<Uuid> = notices.iter().map(|notice| notice.user_id).collect();
+    assert!(!rung.contains(&manager));
 }

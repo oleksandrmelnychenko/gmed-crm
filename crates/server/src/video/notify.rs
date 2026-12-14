@@ -13,8 +13,10 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use sqlx::Row;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use super::access;
 use super::lifecycle::{CallRow, EndReason, load_call};
 use crate::mail::OutgoingEmail;
 use crate::mail::connection::current_mailer;
@@ -137,31 +139,63 @@ async fn cabinet_lists_notices(state: &AppState, patient_id: Option<Uuid>) -> bo
 }
 
 /// Rings the call after its first staff join (`joiner`): every other
-/// participant who is not in the call and has not declined gets
-/// `video_call.ringing` and a `video_call_invite` notice, and a portal login
-/// one invitation e-mail per call. A portal login's notice is listed under
-/// the call's patient, so a parent sees it under the child the call is about;
-/// a cabinet staff closed gets no notice, only the ring and the e-mail.
+/// participant who is not in the call, has not declined and may still take
+/// part gets `video_call.ringing` and a `video_call_invite` notice, and a
+/// portal login one invitation e-mail per call. The initiator is never rung
+/// (an invitee may join before them). Each notice and e-mail names the person
+/// who invited that participant (`invited_by`), not the joiner. A portal
+/// login's notice is listed under the call's patient, so a parent sees it
+/// under the child the call is about; a cabinet staff closed gets no notice,
+/// only the ring and the e-mail.
 pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
     let Some(call) = current_call(state, call_id).await.filter(CallRow::is_open) else {
         return;
     };
-    let caller_name: Option<String> =
-        sqlx::query_scalar("SELECT NULLIF(btrim(name), '') FROM users WHERE id = $1")
-            .bind(joiner)
-            .fetch_optional(&state.db)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(%call_id, %error, "load the caller of a video call");
-                None
-            })
-            .flatten();
-    let invitees = match sqlx::query(
-        r#"SELECT p.user_id, u.role, u.name, u.email, u.preferred_language
+    let Some(invitees) = ring_targets(state, &call, joiner, None).await else {
+        return;
+    };
+    deliver_ring(state, &call, &invitees).await;
+}
+
+/// Rings `invitee` alone after `adder` added them to the running call
+/// («Добавить участника»): one `video_call.ringing`, one `video_call_invite`
+/// notice naming the adder and, for a portal login, the call's one
+/// invitation e-mail; only while the call is open and only when the invitee
+/// may take part. Nobody else is rung again.
+pub async fn ring_added(state: &AppState, call_id: Uuid, adder: Uuid, invitee: Uuid) {
+    let Some(call) = current_call(state, call_id).await.filter(CallRow::is_open) else {
+        return;
+    };
+    let Some(invitees) = ring_targets(state, &call, adder, Some(invitee)).await else {
+        return;
+    };
+    deliver_ring(state, &call, &invitees).await;
+}
+
+/// The participants of `call` a ring may reach: not `except` (whose action
+/// rings), not the initiator, not declined, active, not in the call and
+/// still allowed to take part ([`access::person_may_take_part`] with their
+/// own inviter: a cabinet closed, an assignment revoked or a capability lost
+/// since the invitation means no ring, no notice and no e-mail). `only`
+/// narrows it to one person. Each row carries `inviter_name`, the name of
+/// whoever invited that person. `None` when nothing could be read (logged).
+async fn ring_targets(
+    state: &AppState,
+    call: &CallRow,
+    except: Uuid,
+    only: Option<Uuid>,
+) -> Option<Vec<PgRow>> {
+    let call_id = call.id;
+    let rows = sqlx::query(
+        r#"SELECT p.user_id, p.invited_by, u.role, u.name, u.email, u.preferred_language,
+                  NULLIF(btrim(i.name), '') AS inviter_name
            FROM video_call_participants p
            JOIN users u ON u.id = p.user_id
+           LEFT JOIN users i ON i.id = p.invited_by
            WHERE p.call_id = $1
              AND p.user_id <> $2
+             AND p.user_id IS DISTINCT FROM $3
+             AND ($4::uuid IS NULL OR p.user_id = $4)
              AND p.declined_at IS NULL
              AND u.is_active
              AND NOT EXISTS (
@@ -172,30 +206,55 @@ pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
            ORDER BY p.invited_at, p.user_id"#,
     )
     .bind(call_id)
-    .bind(joiner)
+    .bind(except)
+    .bind(call.created_by)
+    .bind(only)
     .fetch_all(&state.db)
     .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::warn!(%call_id, %error, "load the invitees of a video call");
-            return;
-        }
+    .inspect_err(|error| {
+        tracing::warn!(%call_id, %error, "load the invitees of a video call");
+    })
+    .ok()?;
+    if rows.is_empty() {
+        return Some(rows);
+    }
+    let Ok(parties) = access::load_parties(state, call).await else {
+        tracing::warn!(%call_id, "load the parties of a video call before its ring");
+        return None;
     };
+    let mut allowed = Vec::with_capacity(rows.len());
+    for row in rows {
+        let user_id: Uuid = row.get("user_id");
+        let Some(role) = Role::parse(row.get::<&str, _>("role")) else {
+            continue;
+        };
+        let inviter: Option<Uuid> = row.get("invited_by");
+        match access::person_may_take_part(state, &parties, user_id, role, inviter).await {
+            Ok(true) => allowed.push(row),
+            Ok(false) => {}
+            Err(_) => {
+                tracing::warn!(%call_id, %user_id, "check a video call invitee before the ring");
+            }
+        }
+    }
+    Some(allowed)
+}
+
+/// The ring itself for rows of [`ring_targets`]. The bell rows first, only
+/// while the call is still open, then the ring event; the transaction keeps
+/// its share lock on the call until the ring is out, so a close waits and
+/// then removes the rows. A call closed before leaves no invitation behind
+/// and does not ring. Then the portal logins' e-mails.
+async fn deliver_ring(state: &AppState, call: &CallRow, invitees: &[PgRow]) {
     if invitees.is_empty() {
         return;
     }
-
-    // The bell rows first, only while the call is still open, then the ring;
-    // the transaction keeps its share lock on the call until the ring is out,
-    // so a close waits and then removes the rows. A call closed before leaves
-    // no invitation behind and does not ring.
+    let call_id = call.id;
     let patient_notices = cabinet_lists_notices(state, call.patient_id).await;
-    let params = json!({ "caller_name": caller_name });
-    let written = match write_invitations(state, &call, &invitees, patient_notices, &params).await {
+    let written = match write_invitations(state, call, invitees, patient_notices).await {
         Ok(Some((tx, written))) => {
             let targets = invitees.iter().map(|row| row.get("user_id")).collect();
-            realtime::publish_event(state, call_event("video_call.ringing", &call, targets)).await;
+            realtime::publish_event(state, call_event("video_call.ringing", call, targets)).await;
             if let Err(error) = tx.commit().await {
                 tracing::warn!(%call_id, %error, "commit the video call invitation notices");
                 return;
@@ -210,10 +269,11 @@ pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
     };
     publish_notice_event(state, "notification.created", call_id, &written).await;
 
-    for row in &invitees {
+    for row in invitees {
         let user_id: Uuid = row.get("user_id");
         let is_patient = Role::parse(row.get::<&str, _>("role")) == Some(Role::Patient);
         if is_patient {
+            let inviter_name: Option<String> = row.get("inviter_name");
             send_invite_email(
                 state,
                 call_id,
@@ -223,11 +283,35 @@ pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
                     name: row.get("name"),
                     language: row.get("preferred_language"),
                 },
-                caller_name.as_deref(),
+                inviter_name.as_deref(),
             )
             .await;
         }
     }
+}
+
+/// Removes the invitation notice of `user_id` about the call (they declined
+/// a call that goes on) and tells their bell.
+pub async fn withdraw_invitation(state: &AppState, call_id: Uuid, user_id: Uuid) {
+    let removed: Vec<Uuid> = match sqlx::query_scalar(
+        r#"DELETE FROM user_notifications
+           WHERE entity_type = 'video_call' AND entity_id = $1 AND kind = $2 AND user_id = $3
+           RETURNING id"#,
+    )
+    .bind(call_id)
+    .bind(INVITE)
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(removed) => removed,
+        Err(error) => {
+            tracing::warn!(%call_id, %user_id, %error, "remove a video call invitation notice");
+            return;
+        }
+    };
+    let removed: Vec<(Uuid, Uuid)> = removed.into_iter().map(|id| (id, user_id)).collect();
+    publish_notice_event(state, "notification.deleted", call_id, &removed).await;
 }
 
 /// The open transaction holding the call's share lock and the written
@@ -239,14 +323,14 @@ type PendingInvitations = (
 
 /// Locks the open call (`FOR SHARE`) and writes the invitation notices in a
 /// transaction the caller commits after the ring. `None` when the call is
-/// closed already. A portal login gets no notice when its cabinet is closed
+/// closed already. Each notice's `caller_name` is the row's `inviter_name`.
+/// A portal login gets no notice when its cabinet is closed
 /// (`patient_notices` false).
 async fn write_invitations(
     state: &AppState,
     call: &CallRow,
-    invitees: &[sqlx::postgres::PgRow],
+    invitees: &[PgRow],
     patient_notices: bool,
-    params: &Value,
 ) -> Result<Option<PendingInvitations>, sqlx::Error> {
     let mut tx = state.db.begin().await?;
     let open: Option<Uuid> = sqlx::query_scalar(
@@ -266,8 +350,9 @@ async fn write_invitations(
             continue;
         }
         let patient_id = if is_patient { call.patient_id } else { None };
+        let params = json!({ "caller_name": row.get::<Option<String>, _>("inviter_name") });
         if let Some(id) =
-            insert_notice(&mut *tx, user_id, INVITE, call.id, patient_id, params).await?
+            insert_notice(&mut *tx, user_id, INVITE, call.id, patient_id, &params).await?
         {
             written.push((id, user_id));
         }

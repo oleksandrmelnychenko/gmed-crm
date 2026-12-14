@@ -99,10 +99,6 @@ impl CallRow {
     pub fn is_open(&self) -> bool {
         self.ended_at.is_none()
     }
-
-    pub fn is_direct(&self) -> bool {
-        self.kind == "direct"
-    }
 }
 
 pub(crate) const CALL_COLUMNS: &str = "id, room_name, kind, patient_id, created_by, created_at, \
@@ -408,9 +404,9 @@ pub enum LeaveOutcome {
 /// connection can arrive before the join of the new one.
 ///
 /// `None` (the person's own `POST /{id}/leave`) closes all of the person's
-/// connections. When nobody in a direct call is connected any more, the call
-/// is closed at once: as `missed` when no other participant was ever in it,
-/// otherwise as `completed`. A close writes `video_call_ended` with the
+/// connections. When nobody in the call (direct or conference) is connected
+/// any more, the call is closed at once: as `missed` when no other
+/// participant was ever in it, otherwise as `completed`. A close writes `video_call_ended` with the
 /// leaving person as the actor and runs [`after_close`] after the commit, so
 /// a caller must not run it again.
 pub async fn record_leave(
@@ -443,7 +439,7 @@ pub async fn record_leave(
     .execute(&mut *tx)
     .await?;
 
-    if session_id.is_some() || !call.is_direct() {
+    if session_id.is_some() {
         tx.commit().await?;
         return Ok(LeaveOutcome::StillOpen);
     }
