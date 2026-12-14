@@ -34,133 +34,13 @@ pub(super) fn payer_block_from_bindings(bindings: &DocumentBindingOverrides) -> 
     }
 }
 
-pub(super) fn parse_eur_amount(value: &str) -> Option<f64> {
-    normalized_eur_amount(value)?.parse::<f64>().ok()
-}
-
-pub(super) fn parse_eur_decimal(value: &str) -> Option<Decimal> {
-    normalized_eur_amount(value)?.parse::<Decimal>().ok()
-}
-
-pub(super) fn normalized_eur_amount(value: &str) -> Option<String> {
-    let mut cleaned = String::new();
-    for ch in value.chars() {
-        if ch.is_ascii_digit() || ch == ',' || ch == '.' {
-            cleaned.push(ch);
-        } else if !cleaned.is_empty() {
-            break;
-        }
-    }
-    let cleaned = cleaned.trim_matches(|c| c == ',' || c == '.');
-    if cleaned.is_empty() {
-        return None;
-    }
-    Some(if cleaned.contains(',') {
-        cleaned.replace('.', "").replace(',', ".")
-    } else {
-        cleaned.to_string()
-    })
-}
-
-pub(super) fn parse_single_eur_amount(value: &str) -> Option<f64> {
-    let trimmed = value.trim();
-    let mut numeric_end = 0;
-    for (index, ch) in trimmed.char_indices() {
-        if ch.is_ascii_digit() || ch == ',' || ch == '.' {
-            numeric_end = index + ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    if numeric_end == 0 {
-        return None;
-    }
-    let suffix = trimmed[numeric_end..].trim();
-    if !matches!(suffix, "" | "EUR" | "€") {
-        return None;
-    }
-    parse_eur_amount(&trimmed[..numeric_end])
-}
-
-pub(super) fn framework_contract_additional_costs_clause(cost_threshold: Option<&str>) -> String {
-    let threshold = cost_threshold
-        .map(str::trim)
-        .and_then(crate::money::parse_non_negative_amount)
-        .map(format_eur_decimal);
-    let condition = match threshold {
-        Some(threshold) => format!(
-            "Zusätzliche Kosten, die im Kostenvoranschlag nicht aufgeführt waren, und {threshold} der Gesamtsumme übersteigen,"
-        ),
-        None => "Zusätzliche Kosten, die im Kostenvoranschlag nicht aufgeführt waren,".to_string(),
-    };
-    format!(
-        "{condition} bedürfen der schriftlichen Zustimmung des Auftraggebers. Schriftliche Zustimmung bedeutet, schriftlich gem. §126 BGB und Textform gem. §126 b BGB, sofern in dieser Vereinbarung nichts Abweichendes geregelt ist."
-    )
-}
-
-pub(super) fn doc_salutation(gender: &str) -> Option<String> {
-    match gender {
-        "male" => Some("Herr".to_string()),
-        "female" => Some("Frau".to_string()),
-        _ => None,
-    }
-}
-
-pub(super) fn format_eur(value: f64) -> String {
-    format_eur_decimal(Decimal::from_f64(value).unwrap_or_default())
-}
-
-pub(super) fn format_eur_decimal(value: Decimal) -> String {
-    crate::order_document_texts::format_money_de(value, "EUR")
-}
-
-pub(super) fn fmt_money_de(raw: &str) -> String {
-    match parse_eur_decimal(raw) {
-        Some(amount) => format_eur_decimal(amount),
-        None => raw.trim().to_string(),
-    }
-}
-
-pub(super) fn compute_line_item_totals(
-    items: &[GeneratedContractLineItem],
-) -> Option<(String, String, String)> {
-    let mut net = Decimal::ZERO;
-    let mut vat = Decimal::ZERO;
-    for item in items {
-        let line_net = if let Some(amount) = parse_eur_decimal(&item.line_gross) {
-            money::round_cents(amount)
-        } else if let Some(unit_price) = parse_eur_decimal(&item.unit_price) {
-            let quantity = parse_eur_decimal(&item.quantity)
-                .filter(|value| *value > Decimal::ZERO)
-                .unwrap_or(Decimal::ONE);
-            money::round_cents(unit_price * quantity)
-        } else {
-            continue;
-        };
-        let vat_rate = contract_line_vat_rate(item);
-        net += line_net;
-        vat += money::vat_amount(line_net, vat_rate);
-    }
-    if net <= Decimal::ZERO {
-        return None;
-    }
-    Some((
-        format_eur_decimal(net),
-        format_eur_decimal(vat),
-        format_eur_decimal(net + vat),
-    ))
-}
-
-pub(super) fn quantity_text_de(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let plain = !trimmed.is_empty()
-        && trimmed.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
-        && trimmed.matches('.').count() <= 1;
-    match plain.then(|| trimmed.parse::<Decimal>().ok()).flatten() {
-        Some(value) => crate::order_document_texts::format_quantity_de(value),
-        None => trimmed.to_string(),
-    }
-}
+#[allow(unused_imports)]
+pub(super) use gmed_doc_pdfs::documents::formatting::{
+    compute_line_item_totals, doc_salutation, fmt_money_de, format_eur, format_eur_decimal,
+    framework_contract_additional_costs_clause, normalized_eur_amount, parse_eur_amount,
+    parse_eur_decimal, parse_single_eur_amount, quantity_text_de,
+};
+pub(super) use gmed_doc_pdfs::documents::types::CostEstimateQuoteTerms;
 
 pub(super) fn service_lines_to_items(lines: &[ServiceLineInput]) -> Vec<GeneratedContractLineItem> {
     lines
@@ -481,12 +361,6 @@ pub(super) struct OrderQuoteSummary {
     pub(super) total_gross: Option<String>,
     pub(super) line_items: Vec<GeneratedContractLineItem>,
     pub(super) terms: CostEstimateQuoteTerms,
-}
-
-#[derive(Clone, Default)]
-pub(super) struct CostEstimateQuoteTerms {
-    pub(super) valid_until: Option<NaiveDate>,
-    pub(super) client_note: Option<String>,
 }
 
 pub(super) fn berlin_business_date(

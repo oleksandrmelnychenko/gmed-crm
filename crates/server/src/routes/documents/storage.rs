@@ -524,21 +524,6 @@ pub(super) fn compact_storage_filename(name: &str, max_len: usize) -> String {
     }
 }
 
-pub(super) fn escape_html(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
-}
-
 pub(super) fn normalized_document_hint_source(parts: &[Option<&str>]) -> String {
     parts
         .iter()

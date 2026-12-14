@@ -10,8 +10,10 @@ members = [
     "crates/medication-intel",
     "crates/doc-engine",
     "crates/pdf-core",
+    "crates/doc-pdfs",
     "crates/ops-core",
     "crates/db",
+    "crates/server-core",
     "crates/server",
     "crates/scan-agent",
 ]

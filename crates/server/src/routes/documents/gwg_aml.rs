@@ -1,83 +1,34 @@
 use super::*;
 
-#[derive(Deserialize, Serialize, Default, Clone)]
-pub(super) struct DocumentBindingOverrides {
-    pub(super) party_address_supplement: Option<String>,
-    pub(super) party_street: Option<String>,
-    pub(super) party_zip: Option<String>,
-    pub(super) party_city: Option<String>,
-    pub(super) party_country: Option<String>,
-    pub(super) party_email: Option<String>,
-    pub(super) party_phone: Option<String>,
-    pub(super) payer_name: Option<String>,
-    pub(super) payer_salutation: Option<String>,
-    pub(super) payer_birth_date: Option<NaiveDate>,
-    pub(super) payer_address_supplement: Option<String>,
-    pub(super) payer_street: Option<String>,
-    pub(super) payer_zip: Option<String>,
-    pub(super) payer_city: Option<String>,
-    pub(super) payer_country: Option<String>,
-    pub(super) payer_email: Option<String>,
-    pub(super) bank_holder: Option<String>,
-    pub(super) bank_name: Option<String>,
-    pub(super) bank_swift: Option<String>,
-    pub(super) bank_iban: Option<String>,
-    pub(super) contract_date: Option<NaiveDate>,
-    pub(super) order_number: Option<String>,
-    pub(super) order_sequence: Option<i64>,
-    pub(super) order_date: Option<NaiveDate>,
-    pub(super) quote_number: Option<String>,
-    pub(super) doc_id: Option<String>,
-    pub(super) sign_place: Option<String>,
-    pub(super) sign_date: Option<NaiveDate>,
-    pub(super) party_sign_place: Option<String>,
-    pub(super) party_sign_date: Option<NaiveDate>,
-    pub(super) agency_sign_place: Option<String>,
-    pub(super) agency_sign_date: Option<NaiveDate>,
-    pub(super) payer_sign_place: Option<String>,
-    pub(super) payer_sign_date: Option<NaiveDate>,
-    pub(super) cost_threshold: Option<String>,
-    pub(super) order_components: Option<String>,
-    pub(super) examination_purpose: Option<String>,
-    pub(super) treatment_purpose: Option<String>,
-    pub(super) specialties: Option<String>,
-    pub(super) period_from: Option<NaiveDate>,
-    pub(super) period_to: Option<NaiveDate>,
-    pub(super) estimate_total: Option<String>,
-    #[serde(default)]
-    pub(super) service_lines: Vec<ServiceLineInput>,
-    pub(super) passport_number: Option<String>,
-    pub(super) passport_valid_until: Option<NaiveDate>,
-    #[serde(default)]
-    pub(super) clinics: Vec<ClinicInput>,
-    pub(super) examination_weeks: Option<String>,
-    pub(super) continuation_statement: Option<String>,
-    pub(super) recipient_block: Option<String>,
-    pub(super) contact_phones: Option<String>,
-    pub(super) kt1: Option<String>,
-    pub(super) kt2: Option<String>,
-    pub(super) cost_code: Option<String>,
-    pub(super) child_name: Option<String>,
-    pub(super) child_birth_date: Option<NaiveDate>,
-    pub(super) child_address: Option<String>,
-    pub(super) guardian_name: Option<String>,
-    pub(super) guardian_label: Option<String>,
-    pub(super) guardian_birth_date: Option<NaiveDate>,
-    pub(super) guardian_address: Option<String>,
-    pub(super) guardian2_name: Option<String>,
-    pub(super) guardian2_label: Option<String>,
-    pub(super) guardian2_birth_date: Option<NaiveDate>,
-    pub(super) extra_release_recipients: Option<String>,
-    #[serde(default)]
-    pub(super) aml_enhanced_due_diligence: Option<AmlEnhancedDueDiligenceBindings>,
-    #[serde(default)]
-    pub(super) gwg_identification: Option<GwgIdentificationBindings>,
+#[allow(unused_imports)]
+pub(super) use gmed_doc_pdfs::documents::formatting::{
+    gwg_address_line, gwg_identity_copy_valid, gwg_identity_document_line,
+    gwg_payer_paper_measures, parse_payer_identity_notes,
+};
+#[allow(unused_imports)]
+pub(super) use gmed_doc_pdfs::documents::types::{
+    DocumentBindingOverrides, GwgIdentificationBindings, GwgIdentificationSheet,
+    GwgIdentityDocument, GwgPaymentRoute, GwgSheetActingPerson, PaperIdentityNotes,
+};
+
+pub(super) trait GwgPaymentRouteFromDeclaration {
+    fn from_declaration(declaration: &crate::routes::lead_payer::Declaration) -> Self;
 }
 
-#[derive(Deserialize, Serialize, Default, Clone)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct GwgIdentificationBindings {
-    pub(super) subject: Option<String>,
+impl GwgPaymentRouteFromDeclaration for GwgPaymentRoute {
+    fn from_declaration(declaration: &crate::routes::lead_payer::Declaration) -> Self {
+        Self {
+            answered_by_payer: false,
+            method: declaration.payment_method.clone(),
+            details: declaration.payment_method_details.clone(),
+            account_country: declaration.account_country.clone(),
+            account_holder: declaration.account_holder.clone(),
+            bank_name: declaration.bank_name.clone(),
+            via_third_party: declaration.via_third_party,
+            via_third_party_details: declaration.via_third_party_details.clone(),
+            flags: declaration.payment_route_flags(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,19 +67,6 @@ impl GwgSheetSubject {
     }
 }
 
-#[derive(Default, Clone)]
-pub(super) struct GwgSheetActingPerson {
-    pub(super) role: &'static str,
-    pub(super) legal_guardian: bool,
-    pub(super) name: String,
-    pub(super) birth_date: Option<NaiveDate>,
-    pub(super) address: Option<String>,
-    pub(super) identity_document: Option<String>,
-    pub(super) identity_document_valid_until: Option<NaiveDate>,
-    pub(super) identity_document_on_file: bool,
-    pub(super) authority_on_file: bool,
-}
-
 pub(super) fn gwg_adult_acting_role(legal_guardian: bool) -> &'static str {
     if legal_guardian {
         "Rechtliche/r Betreuer/in"
@@ -161,183 +99,6 @@ pub(super) fn gwg_other_representatives(
             }
         })
         .collect()
-}
-
-#[derive(Debug, Default, Clone)]
-pub(super) struct GwgPaymentRoute {
-    pub(super) method: Option<String>,
-    pub(super) details: Option<String>,
-    pub(super) account_country: Option<String>,
-    pub(super) account_holder: Option<String>,
-    pub(super) bank_name: Option<String>,
-    pub(super) via_third_party: Option<bool>,
-    pub(super) via_third_party_details: Option<String>,
-    pub(super) flags: Vec<&'static str>,
-    pub(super) answered_by_payer: bool,
-}
-
-impl GwgPaymentRoute {
-    pub(super) fn label(&self) -> &'static str {
-        if self.answered_by_payer {
-            "Angaben zum Zahlungsweg (Angaben der zahlenden Person)"
-        } else {
-            "Angaben zum Zahlungsweg (Patientenformular, Abschnitt „Rechnung und Zahlung“)"
-        }
-    }
-
-    pub(super) fn from_declaration(declaration: &crate::routes::lead_payer::Declaration) -> Self {
-        Self {
-            answered_by_payer: false,
-            method: declaration.payment_method.clone(),
-            details: declaration.payment_method_details.clone(),
-            account_country: declaration.account_country.clone(),
-            account_holder: declaration.account_holder.clone(),
-            bank_name: declaration.bank_name.clone(),
-            via_third_party: declaration.via_third_party,
-            via_third_party_details: declaration.via_third_party_details.clone(),
-            flags: declaration.payment_route_flags(),
-        }
-    }
-
-    pub(super) fn line(&self) -> String {
-        let method = self.method.as_deref().map(|method| match method {
-            "bank_transfer" => "Überweisung".to_string(),
-            "card" => "Kartenzahlung".to_string(),
-            "cash" => "Barzahlung".to_string(),
-            "crypto" => "Kryptowährung".to_string(),
-            "other" => match self.details.as_deref().map(str::trim) {
-                Some(details) if !details.is_empty() => {
-                    format!("Sonstiger Zahlungsweg: {details}")
-                }
-                _ => "Sonstiger Zahlungsweg".to_string(),
-            },
-            other => other.to_string(),
-        });
-        let value = |label: &str, value: Option<&str>| {
-            value
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(|value| format!("{label}{value}"))
-        };
-        let parts = [
-            method,
-            self.account_country
-                .as_deref()
-                .map(|code| format!("Konto in {}", german_document_country(code))),
-            value("Kontoinhaber/in: ", self.account_holder.as_deref()),
-            value("Bank: ", self.bank_name.as_deref()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-        if parts.is_empty() {
-            "keine Angabe".to_string()
-        } else {
-            parts.join(" · ")
-        }
-    }
-
-    pub(super) fn third_party_line(&self) -> String {
-        match self.via_third_party {
-            Some(true) => match self.via_third_party_details.as_deref().map(str::trim) {
-                Some(details) if !details.is_empty() => format!("ja – {details}"),
-                _ => "ja".to_string(),
-            },
-            Some(false) => "nein".to_string(),
-            None => "keine Angabe".to_string(),
-        }
-    }
-
-    pub(super) fn hint(&self) -> Option<String> {
-        let labels = self
-            .flags
-            .iter()
-            .map(|flag| match *flag {
-                "cash_payment" => "Barzahlung",
-                "crypto_payment" => "Kryptowährung",
-                "other_method" => "sonstiger Zahlungsweg",
-                "third_party_payment" => "Zahlung über Dritte",
-                other => other,
-            })
-            .collect::<Vec<_>>();
-        (!labels.is_empty()).then(|| format!("{} – gesonderte Prüfung", labels.join(" / ")))
-    }
-}
-
-#[derive(Default, Clone)]
-pub(super) struct GwgIdentificationSheet {
-    pub(super) role: &'static str,
-    pub(super) first_name: String,
-    pub(super) last_name: String,
-    pub(super) birth_date: Option<NaiveDate>,
-    pub(super) birth_place: Option<String>,
-    pub(super) birth_country: Option<String>,
-    pub(super) citizenships: Vec<String>,
-    pub(super) address_supplement: Option<String>,
-    pub(super) street: Option<String>,
-    pub(super) zip: Option<String>,
-    pub(super) city: Option<String>,
-    pub(super) country: Option<String>,
-    pub(super) identity_document_type: Option<String>,
-    pub(super) identity_document_number: Option<String>,
-    pub(super) identity_document_authority: Option<String>,
-    pub(super) identity_document_country: Option<String>,
-    pub(super) identity_document_issued_on: Option<NaiveDate>,
-    pub(super) identity_document_valid_until: Option<NaiveDate>,
-    pub(super) identity_document_on_file: bool,
-    pub(super) qualified_signature: Option<(NaiveDate, bool)>,
-    pub(super) own_account_payment_confirmed_on: Option<NaiveDate>,
-    pub(super) payment_route: Option<GwgPaymentRoute>,
-    pub(super) acting_persons: Vec<GwgSheetActingPerson>,
-    pub(super) treated_person: Option<String>,
-    pub(super) acts_for_adult: bool,
-    pub(super) legal_guardian: bool,
-    pub(super) also_payer: bool,
-    pub(super) other_representatives: Vec<String>,
-    pub(super) authority_on_file: bool,
-    pub(super) acts_on_own_account: Option<bool>,
-    pub(super) beneficial_owner_name: Option<String>,
-    pub(super) beneficial_owner_note: Option<String>,
-    pub(super) beneficial_owner_measures: Option<String>,
-    pub(super) third_party_payer: Option<String>,
-    pub(super) funds_source: Option<String>,
-    pub(super) increased_risk: bool,
-    pub(super) politically_exposed: bool,
-    pub(super) high_risk_third_country: bool,
-    pub(super) unusual_transaction: bool,
-    pub(super) person_answers: crate::services::pep_review::PersonAnswers,
-    pub(super) pep_review: crate::services::pep_review::PepReview,
-    pub(super) risk_level: Option<i16>,
-    pub(super) review_open: bool,
-    pub(super) reviewer_name: String,
-    pub(super) review_date: NaiveDate,
-}
-
-impl GwgIdentificationSheet {
-    pub(super) fn gmed_review_line(&self) -> String {
-        if self.pep_review.reviewed() {
-            return self.pep_review.line();
-        }
-        let claims = self.person_answers.pep_self == Some(true)
-            || self.person_answers.pep_related == Some(true)
-            || self.person_answers.sanctions_links == Some(true);
-        match self.risk_level {
-            Some(level)
-                if !self.review_open
-                    && !claims
-                    && !self.increased_risk
-                    && !self.politically_exposed
-                    && !self.high_risk_third_country
-                    && !self.unusual_transaction =>
-            {
-                format!(
-                    "Risikostufe {level} – keine erhöhten Risiken (Risikobewertung, Stand {})",
-                    self.review_date.format("%d.%m.%Y")
-                )
-            }
-            _ => "noch nicht geprüft".to_string(),
-        }
-    }
 }
 
 pub(super) fn gwg_sheet_person_answers(
@@ -413,144 +174,6 @@ pub(super) async fn load_gwg_payer_statement_answers(
         sanctions_links: flag("sanctions_links"),
         sanctions_links_details: text("sanctions_links_details"),
     }))
-}
-
-pub(super) fn gwg_address_line(
-    address_supplement: Option<&str>,
-    street: Option<&str>,
-    zip: Option<&str>,
-    city: Option<&str>,
-    country: Option<&str>,
-) -> String {
-    [
-        address_supplement.map(str::to_string),
-        street.map(str::to_string),
-        Some(
-            [zip, city]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" "),
-        )
-        .filter(|value| !value.trim().is_empty()),
-        country.map(german_document_country),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|part| part.trim().to_string())
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(", ")
-}
-
-#[derive(Default, Clone, Copy)]
-pub(super) struct GwgIdentityDocument<'a> {
-    pub(super) kind: Option<&'a str>,
-    pub(super) number: Option<&'a str>,
-    pub(super) authority: Option<&'a str>,
-    pub(super) country: Option<&'a str>,
-    pub(super) issued_on: Option<NaiveDate>,
-    pub(super) valid_until: Option<NaiveDate>,
-}
-
-pub(super) fn gwg_identity_copy_valid(
-    on_file: bool,
-    valid_until: Option<NaiveDate>,
-    today: NaiveDate,
-) -> bool {
-    on_file && valid_until.is_some_and(|valid_until| valid_until >= today)
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct PaperIdentityNotes {
-    pub(super) kind: Option<String>,
-    pub(super) number: Option<String>,
-    pub(super) country: Option<String>,
-    pub(super) valid_until: Option<NaiveDate>,
-}
-
-pub(super) fn parse_payer_identity_notes(notes: &str) -> PaperIdentityNotes {
-    let mut parsed = PaperIdentityNotes::default();
-    for (index, part) in notes.split(", ").map(str::trim).enumerate() {
-        if let Some(country) = part.strip_prefix("Ausstellungsstaat ") {
-            let country = country.trim();
-            if country.len() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()) {
-                parsed.country = Some(country.to_ascii_uppercase());
-            }
-        } else if let Some(day) = part.strip_prefix("gültig bis ") {
-            parsed.valid_until = NaiveDate::parse_from_str(day.trim(), "%d.%m.%Y").ok();
-        } else if index == 0 {
-            let (kind, number) = match part.split_once(" Nr. ") {
-                Some((kind, number)) => (kind.trim(), Some(number.trim())),
-                None => (part, None),
-            };
-            let kind = match kind {
-                "Reisepass" => Some("passport"),
-                "Personalausweis" => Some("id_card"),
-                "Aufenthaltstitel" => Some("residence_permit"),
-                _ => None,
-            };
-            if kind.is_some() || part.starts_with("Ausweisdokument") {
-                parsed.kind = kind.map(str::to_string);
-                parsed.number = number
-                    .filter(|number| !number.is_empty())
-                    .map(str::to_string);
-            }
-        }
-    }
-    parsed
-}
-
-pub(super) fn gwg_payer_paper_measures(signed_on: Option<NaiveDate>) -> String {
-    match signed_on {
-        Some(day) => format!(
-            "Befragung der zahlenden Person: Selbstauskunft auf Papier, unterschrieben am {} (Angaben zur Herkunft der Mittel dort)",
-            day.format("%d.%m.%Y")
-        ),
-        None => "Befragung der zahlenden Person: Selbstauskunft steht aus".to_string(),
-    }
-}
-
-pub(super) fn gwg_identity_document_line(document: GwgIdentityDocument<'_>) -> String {
-    let date = |value: Option<NaiveDate>| value.map(|date| date.format("%d.%m.%Y").to_string());
-    let issued = {
-        let authority = document
-            .authority
-            .map(str::trim)
-            .filter(|authority| !authority.is_empty());
-        let country = document.country.map(german_document_country);
-        let by = match (authority, country) {
-            (Some(authority), Some(country)) => Some(format!("von {authority} ({country})")),
-            (Some(authority), None) => Some(format!("von {authority}")),
-            (None, Some(country)) => Some(format!("in {country}")),
-            (None, None) => None,
-        };
-        let on = date(document.issued_on).map(|day| format!("am {day}"));
-        let parts = [by, on].into_iter().flatten().collect::<Vec<_>>();
-        (!parts.is_empty()).then(|| format!("ausgestellt {}", parts.join(" ")))
-    };
-    [
-        document
-            .kind
-            .map(|kind| match kind {
-                "passport" => "Reisepass",
-                "id_card" => "Personalausweis",
-                "residence_permit" => "Aufenthaltstitel",
-                other => other,
-            })
-            .map(str::to_string),
-        document
-            .number
-            .map(str::trim)
-            .filter(|number| !number.is_empty())
-            .map(|number| format!("Nr. {number}")),
-        issued,
-        date(document.valid_until).map(|day| format!("gültig bis {day}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(", ")
 }
 
 pub(super) async fn load_gwg_identification_sheet(

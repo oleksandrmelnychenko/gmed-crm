@@ -1,11 +1,17 @@
 use chrono::{DateTime, NaiveDate, Utc};
-use rust_decimal::Decimal;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
-use super::{InvoicePdfLineItem, credit_notes, zugferd};
-use crate::money::CommercialRounding;
+#[allow(unused_imports)]
+pub(super) use gmed_doc_pdfs::invoices::types::{
+    DeductedAdvance, VatBreakdownRow, VatGroupKind, advance_vat_rows, deducted_advance_rows,
+    finish_vat_rows, vat_breakdown, zero_rate_exemption_note,
+};
+pub(crate) use gmed_doc_pdfs::invoices::types::{
+    InvoiceRecipient, ReceivedPayment, ServicesNotRendered, SetOffAdvanceRest, StatedServicePeriod,
+    missing_address_parts,
+};
 
 pub(super) const RECIPIENT_COLUMNS: &str = r#"
     COALESCE(i.recipient_snapshot, invoice_recipient_resolve(
@@ -19,157 +25,6 @@ pub(super) const RECIPIENT_COLUMNS: &str = r#"
     )) AS rcpt_recipient,
     i.recipient_snapshot IS NOT NULL AS rcpt_frozen
 "#;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct InvoiceRecipient {
-    pub name: String,
-    pub address_supplement: Option<String>,
-    pub street: Option<String>,
-    pub zip: Option<String>,
-    pub city: Option<String>,
-    pub country: Option<String>,
-    pub country_code: Option<String>,
-    pub email: Option<String>,
-    pub is_payer: bool,
-    pub kind: String,
-    pub frozen: bool,
-    pub service_recipient_name: Option<String>,
-    pub vat_id: Option<String>,
-    pub tax_number: Option<String>,
-    pub buyer_reference: Option<String>,
-    pub provider_id: Option<Uuid>,
-    pub provider_doctor_id: Option<Uuid>,
-    pub entity_type: Option<String>,
-    pub entity_id: Option<Uuid>,
-}
-
-fn clean(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-fn country_code(country: Option<&str>, residence_country: Option<&str>) -> Option<String> {
-    crate::routes::patients::patient_label_country_code(country, residence_country)
-}
-
-pub(crate) fn missing_address_parts(recipient: &InvoiceRecipient) -> Vec<&'static str> {
-    let mut missing = Vec::new();
-    if recipient.name.trim().is_empty() {
-        missing.push("name");
-    }
-    if recipient.street.is_none() {
-        missing.push("street");
-    }
-    if recipient.zip.is_none() {
-        missing.push("zip");
-    }
-    if recipient.city.is_none() {
-        missing.push("city");
-    }
-    if recipient.country_code.is_none() {
-        missing.push("country");
-    }
-    missing
-}
-
-impl InvoiceRecipient {
-    pub fn from_json(value: &Value, frozen: bool) -> Self {
-        let text = |key: &str| clean(value.get(key).and_then(Value::as_str));
-        let uuid = |key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_str)
-                .and_then(|raw| Uuid::parse_str(raw.trim()).ok())
-        };
-        let country = text("country");
-        Self {
-            name: text("name").unwrap_or_default(),
-            address_supplement: text("address_supplement"),
-            street: text("street"),
-            zip: text("zip"),
-            city: text("city"),
-            country_code: country_code(country.as_deref(), text("residence_country").as_deref()),
-            country,
-            email: text("email"),
-            is_payer: value
-                .get("is_payer")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            kind: text("kind").unwrap_or_else(|| "patient".to_string()),
-            frozen,
-            service_recipient_name: text("service_recipient_name"),
-            vat_id: text("vat_id"),
-            tax_number: text("tax_number"),
-            buyer_reference: text("buyer_reference"),
-            provider_id: uuid("provider_id"),
-            provider_doctor_id: uuid("provider_doctor_id"),
-            entity_type: text("entity_type"),
-            entity_id: uuid("entity_id"),
-        }
-    }
-
-    pub fn address_lines(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if let Some(supplement) = clean(self.address_supplement.as_deref()) {
-            lines.push(supplement);
-        }
-        if let Some(street) = &self.street {
-            lines.push(street.clone());
-        }
-        let locality = [self.zip.as_deref(), self.city.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if !locality.is_empty() {
-            lines.push(locality);
-        }
-        if let Some(country) = &self.country {
-            lines.push(crate::routes::documents::german_document_country(country));
-        }
-        lines
-    }
-
-    pub fn is_third_party_payer(&self) -> bool {
-        self.is_payer && self.service_recipient_name.is_some()
-    }
-
-    pub fn has_postal_address(&self) -> bool {
-        self.street.is_some() && (self.zip.is_some() || self.city.is_some())
-    }
-
-    pub fn has_complete_address(&self) -> bool {
-        missing_address_parts(self).is_empty()
-    }
-
-    pub fn to_json(&self) -> Value {
-        json!({
-            "name": self.name,
-            "address_supplement": self.address_supplement,
-            "street": self.street,
-            "zip": self.zip,
-            "city": self.city,
-            "country": self.country,
-            "email": self.email,
-            "is_payer": self.is_payer,
-            "kind": self.kind,
-            "frozen": self.frozen,
-            "service_recipient_name": self.service_recipient_name,
-            "vat_id": self.vat_id,
-            "tax_number": self.tax_number,
-            "buyer_reference": self.buyer_reference,
-            "provider_id": self.provider_id,
-            "provider_doctor_id": self.provider_doctor_id,
-            "entity_type": self.entity_type,
-            "entity_id": self.entity_id,
-            "has_postal_address": self.has_postal_address(),
-            "has_complete_address": self.has_complete_address(),
-            "missing_address_parts": missing_address_parts(self),
-        })
-    }
-}
 
 pub(super) fn recipient_from_row(row: &PgRow) -> InvoiceRecipient {
     let value = row
@@ -383,43 +238,6 @@ pub(crate) const ORDER_PLANNED_PERIOD_SQL: &str = r#"LATERAL (
     ) visits
 ) planned"#;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StatedServicePeriod {
-    pub from: Option<NaiveDate>,
-    pub to: NaiveDate,
-}
-
-impl StatedServicePeriod {
-    pub(crate) fn from_columns(from: Option<NaiveDate>, to: Option<NaiveDate>) -> Option<Self> {
-        to.map(|to| Self { from, to })
-    }
-
-    pub(crate) fn range(self) -> Option<(NaiveDate, NaiveDate)> {
-        self.from.map(|from| (from, self.to))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ReceivedPayment {
-    pub received_on: NaiveDate,
-    pub amount: Decimal,
-}
-
-impl ReceivedPayment {
-    pub(crate) fn from_columns(on: Option<NaiveDate>, amount: Option<Decimal>) -> Option<Self> {
-        on.zip(amount).map(|(received_on, amount)| Self {
-            received_on,
-            amount,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SetOffAdvanceRest {
-    pub invoice_number: String,
-    pub amount: Decimal,
-}
-
 pub(super) async fn load_set_off_advance_rests(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -539,20 +357,6 @@ pub(super) const SERVICE_NOT_RENDERED_SQL: &str = r#"(
      ))
 )"#;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ServicesNotRendered {
-    #[default]
-    None,
-    Some,
-    All,
-}
-
-impl ServicesNotRendered {
-    pub(crate) fn any(self) -> bool {
-        self != Self::None
-    }
-}
-
 async fn services_not_rendered(
     conn: &mut PgConnection,
     line_items: &Value,
@@ -665,153 +469,6 @@ pub(super) async fn load_invoice_service_timing(
     Ok((period, not_rendered))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum VatGroupKind {
-    Taxed,
-    ZeroRated,
-    Passthrough,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct VatBreakdownRow {
-    pub kind: VatGroupKind,
-    pub rate: Decimal,
-    pub net: Decimal,
-    pub vat: Decimal,
-    pub gross: Decimal,
-}
-
-fn vat_group_kind(vat_rate: Decimal, is_cost_passthrough: bool) -> VatGroupKind {
-    if vat_rate > Decimal::ZERO {
-        VatGroupKind::Taxed
-    } else if is_cost_passthrough {
-        VatGroupKind::Passthrough
-    } else {
-        VatGroupKind::ZeroRated
-    }
-}
-
-fn add_to_vat_rows(
-    rows: &mut Vec<VatBreakdownRow>,
-    kind: VatGroupKind,
-    rate: Decimal,
-    (net, vat, gross): (Decimal, Decimal, Decimal),
-) {
-    let rate = rate.normalize();
-    match rows
-        .iter_mut()
-        .find(|row| row.kind == kind && row.rate == rate)
-    {
-        Some(row) => {
-            row.net += net;
-            row.vat += vat;
-            row.gross += gross;
-        }
-        None => rows.push(VatBreakdownRow {
-            kind,
-            rate,
-            net,
-            vat,
-            gross,
-        }),
-    }
-}
-
-fn finish_vat_rows(mut rows: Vec<VatBreakdownRow>) -> Vec<VatBreakdownRow> {
-    for row in &mut rows {
-        row.net = row.net.round_cents();
-        row.vat = row.vat.round_cents();
-        row.gross = row.gross.round_cents();
-    }
-    rows.sort_by(|left, right| {
-        left.kind
-            .cmp(&right.kind)
-            .then_with(|| right.rate.cmp(&left.rate))
-    });
-    rows
-}
-
-pub(super) fn vat_breakdown(lines: &[InvoicePdfLineItem]) -> Vec<VatBreakdownRow> {
-    let mut rows: Vec<VatBreakdownRow> = Vec::new();
-    for line in lines {
-        add_to_vat_rows(
-            &mut rows,
-            vat_group_kind(line.vat_rate_value, line.is_cost_passthrough),
-            line.vat_rate_value,
-            (line.line_net, line.line_vat, line.line_gross_value),
-        );
-    }
-    finish_vat_rows(rows)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct DeductedAdvance {
-    pub invoice_number: String,
-    pub issue_date: NaiveDate,
-    pub rows: Vec<VatBreakdownRow>,
-}
-
-pub(super) fn advance_vat_rows(
-    line_items: &Value,
-    credits: &[credit_notes::ExistingCredit],
-) -> Vec<VatBreakdownRow> {
-    let mut rows: Vec<VatBreakdownRow> = Vec::new();
-    for line in credit_notes::creditable_lines(line_items, credits) {
-        add_to_vat_rows(
-            &mut rows,
-            vat_group_kind(line.vat_rate, line.is_cost_passthrough),
-            line.vat_rate,
-            (
-                line.net - line.credited_net,
-                line.vat - line.credited_vat,
-                line.gross - line.credited_gross,
-            ),
-        );
-    }
-    let mut rows = finish_vat_rows(rows);
-    rows.retain(|row| row.gross > Decimal::ZERO);
-    rows
-}
-
-pub(super) fn deducted_advance_rows(
-    advance_rows: &[VatBreakdownRow],
-    amount: Decimal,
-) -> Vec<VatBreakdownRow> {
-    let amount = amount.round_cents();
-    let total: Decimal = advance_rows.iter().map(|row| row.gross).sum();
-    if amount <= Decimal::ZERO || total <= Decimal::ZERO {
-        return Vec::new();
-    }
-    if amount >= total {
-        return advance_rows.to_vec();
-    }
-    let share = |part: Decimal| (amount * part / total).round_cents();
-    let mut rows = advance_rows
-        .iter()
-        .map(|row| {
-            let (gross, vat) = (share(row.gross), share(row.vat));
-            VatBreakdownRow {
-                kind: row.kind,
-                rate: row.rate,
-                net: gross - vat,
-                vat,
-                gross,
-            }
-        })
-        .collect::<Vec<_>>();
-    let rest = amount - rows.iter().map(|row| row.gross).sum::<Decimal>();
-    if !rest.is_zero() {
-        let index = rows
-            .iter()
-            .position(|row| row.kind != VatGroupKind::Passthrough)
-            .unwrap_or(0);
-        rows[index].gross += rest;
-        rows[index].net += rest;
-    }
-    rows.retain(|row| !row.gross.is_zero() || !row.vat.is_zero());
-    rows
-}
-
 pub(super) async fn load_deducted_advances(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -852,27 +509,12 @@ pub(super) async fn load_deducted_advances(
     Ok(advances)
 }
 
-pub(super) fn zero_rate_exemption_note(lines: &[InvoicePdfLineItem]) -> Option<String> {
-    let mut reasons: Vec<String> = Vec::new();
-    for line in lines
-        .iter()
-        .filter(|line| !line.is_cost_passthrough && line.vat_rate_value <= Decimal::ZERO)
-    {
-        let reason = line.exemption_reason.clone().or_else(|| {
-            zugferd::line_exemption_reason(line.vat_rate_value, false).map(str::to_string)
-        });
-        if let Some(reason) = reason
-            && !reasons.contains(&reason)
-        {
-            reasons.push(reason);
-        }
-    }
-    (!reasons.is_empty()).then(|| reasons.join("; "))
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::{InvoicePdfLineItem, credit_notes};
     use super::*;
+    use rust_decimal::Decimal;
+    use serde_json::json;
 
     #[test]
     fn recipient_reads_the_resolved_json_and_names_missing_address_parts() {

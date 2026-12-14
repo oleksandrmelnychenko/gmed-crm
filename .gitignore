@@ -45,3 +45,4 @@ age.key
 *.pgdump
 .env.*
 !.env.example
+!.env.*.example

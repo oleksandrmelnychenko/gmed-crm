@@ -91,8 +91,10 @@ gmed-billing-core = { path = "../billing-core" }
 gmed-medication-intel = { path = "../medication-intel" }
 gmed-doc-engine = { path = "../doc-engine" }
 gmed-pdf-core = { path = "../pdf-core" }
+gmed-doc-pdfs = { path = "../doc-pdfs" }
 gmed-ops-core = { path = "../ops-core" }
 gmed-db = { path = "../db" }
+gmed-server-core = { path = "../server-core" }
 hmac = "0.13"
 sha1 = "0.11"
 

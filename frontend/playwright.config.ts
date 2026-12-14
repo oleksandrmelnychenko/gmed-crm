@@ -1,9 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // The specs mock the API. The dev server they run against must never reach a
-// real backend: `.env.development` proxies to the shared DEV environment, so an
-// unmocked call would read or even write DEV data. The e2e server therefore
-// proxies to a closed port unless E2E_PROXY_TARGET names a disposable backend.
+// real backend (for example if a local `.env.development.local` proxies to
+// DEV). The e2e server therefore proxies to a closed port unless
+// E2E_PROXY_TARGET names a disposable backend.
 const port = Number(process.env.E2E_PORT ?? 5174);
 const baseURL = `http://127.0.0.1:${port}`;
 const proxyTarget = process.env.E2E_PROXY_TARGET ?? "http://127.0.0.1:9";

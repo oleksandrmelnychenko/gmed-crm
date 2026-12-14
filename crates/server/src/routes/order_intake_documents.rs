@@ -1,3 +1,5 @@
+use rust_decimal::prelude::FromPrimitive;
+
 use super::*;
 
 fn line_net(line: &Value) -> Decimal {

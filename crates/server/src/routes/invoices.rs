@@ -7,12 +7,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use printpdf::{
-    Color, Mm, Op, PaintMode, PdfDocument, PdfFontHandle, PdfPage, PdfWarnMsg, Point, Pt, Rect,
-    Rgb, WindingOrder,
-};
 use rust_decimal::Decimal;
-use rust_decimal::prelude::ToPrimitive;
 use serde::Deserialize;
 use serde_json::{Number as JsonNumber, Value, json};
 use sqlx::Row;
@@ -23,17 +18,7 @@ use uuid::Uuid;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::{self, CommercialRounding};
-use crate::pdf_text::{
-    add_onest_pdf_fonts, onest_cap_height_mm, onest_descender_mm, onest_text_width_mm,
-    pdf_text_save_options, unicode_cap_height_mm, unicode_descender_mm, unicode_show_text_op,
-    unicode_text_width_mm, wrap_onest_chars, wrap_onest_text, wrap_unicode_text,
-};
 use crate::routes::me::resolve_self_patient_id;
-use crate::services::patient_pdf_brand::{
-    PatientPdfBrand, append_company_chrome, append_company_chrome_onest,
-    append_company_chrome_with_side_column, append_company_chrome_with_side_column_onest,
-    append_din5008_fold_marks,
-};
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
@@ -70,8 +55,6 @@ mod stored_documents;
 mod storno;
 pub(crate) mod termination_settlements;
 mod zugferd;
-
-pub(crate) use zugferd::line_exemption_reason;
 
 /// A JSON body the handler reads only after its permission check (QA D-45):
 /// a role without the right gets 403 even for an empty or malformed body; an
@@ -121,6 +104,7 @@ use payments_recording::*;
 use payments_reversals::*;
 use pdf_delivery::*;
 use pdf_labels_and_format::*;
+#[cfg(test)]
 use pdf_layout::*;
 use pdf_render::*;
 use quote_advances_and_enrichment::*;

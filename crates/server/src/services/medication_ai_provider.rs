@@ -1,23 +1,15 @@
 use gmed_medication_intel::medication_ai_provider::{
-    AiDraftItem, AiEvidenceBenefitAssessment, AiEvidenceCitation, AiEvidenceFinding,
-    AiEvidenceMissingData, AiEvidenceSnapshot, AiEvidenceSource, AiEvidenceSummary,
-    AiMedicationDraft, MedicationAiProviderConfig, MedicationAiProviderCore,
+    AiEvidenceBenefitAssessment, AiEvidenceCitation, AiEvidenceFinding, AiEvidenceMissingData,
+    AiEvidenceSnapshot, AiEvidenceSource, AiEvidenceSummary,
 };
-use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
-use crate::config::MedicationAiConfig;
 use crate::services::medication_evidence_reviews::{DraftItem, EvidenceSnapshot};
 
-pub use gmed_medication_intel::medication_ai_provider::{
-    MEDICATION_AI_PROMPT_VERSION, MedicationAiCapability, MedicationAiProviderError,
+pub use gmed_server_core::medication_ai::{
+    MEDICATION_AI_PROMPT_VERSION, MedicationAiCapability, MedicationAiProvider,
+    MedicationAiProviderError,
 };
-
-#[derive(Clone)]
-pub struct MedicationAiProvider {
-    core: MedicationAiProviderCore,
-    api_key: Option<SecretString>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MedicationAiDraft {
@@ -33,53 +25,6 @@ pub struct MedicationAiGeneration {
     pub draft: MedicationAiDraft,
     pub response_id: String,
     pub model: String,
-}
-
-impl MedicationAiProvider {
-    pub fn new(config: MedicationAiConfig) -> Self {
-        let api_key = config.openai_api_key;
-        let core = MedicationAiProviderCore::new(MedicationAiProviderConfig {
-            enabled: config.enabled,
-            explicitly_configured: config.explicitly_configured,
-            patient_data_transfer_approved: config.patient_data_transfer_approved,
-            governance_review_id: config.governance_review_id,
-            api_key_present: api_key.is_some(),
-            openai_model: config.openai_model,
-        });
-        let api_key = if core.capability().external_calls_enabled {
-            api_key
-        } else {
-            None
-        };
-        Self { core, api_key }
-    }
-
-    pub fn capability(&self) -> MedicationAiCapability {
-        self.core.capability()
-    }
-
-    pub(crate) fn governance_review_id(&self) -> Option<&str> {
-        self.core.governance_review_id()
-    }
-
-    pub async fn generate(
-        &self,
-        snapshot: &EvidenceSnapshot,
-    ) -> Result<MedicationAiGeneration, MedicationAiProviderError> {
-        let Some(api_key) = &self.api_key else {
-            return Err(MedicationAiProviderError::Unavailable);
-        };
-        let ai_snapshot = to_ai_snapshot(snapshot);
-        let generation = self
-            .core
-            .generate_with_api_key(api_key.expose_secret(), &ai_snapshot)
-            .await?;
-        Ok(MedicationAiGeneration {
-            draft: from_ai_draft(generation.draft),
-            response_id: generation.response_id,
-            model: generation.model,
-        })
-    }
 }
 
 pub fn input_fingerprint(snapshot: &EvidenceSnapshot) -> Result<String, MedicationAiProviderError> {
@@ -171,24 +116,5 @@ fn to_ai_snapshot(snapshot: &EvidenceSnapshot) -> AiEvidenceSnapshot {
                 citation_ref: item.citation_ref.clone(),
             })
             .collect(),
-    }
-}
-
-fn from_ai_draft(draft: AiMedicationDraft) -> MedicationAiDraft {
-    let map_items = |items: Vec<AiDraftItem>| {
-        items
-            .into_iter()
-            .map(|item| DraftItem {
-                text_ru: item.text_ru,
-                text_de: item.text_de,
-                citation_refs: item.citation_refs,
-            })
-            .collect()
-    };
-    MedicationAiDraft {
-        evidence_summary: map_items(draft.evidence_summary),
-        verification_questions: map_items(draft.verification_questions),
-        limitations: map_items(draft.limitations),
-        citation_refs: draft.citation_refs,
     }
 }

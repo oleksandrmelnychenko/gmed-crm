@@ -4,14 +4,9 @@ use serde_json::Value;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use crate::tax_exemptions::{Exemption, ExemptionCatalog};
+use crate::tax_exemptions::ExemptionCatalog;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct InvoiceLineTerms {
-    pub unit: Option<String>,
-    pub exemption: Option<Exemption>,
-    pub german_description: Option<String>,
-}
+pub(crate) use gmed_doc_pdfs::invoices::types::InvoiceLineTerms;
 
 struct SourceLine {
     unit: Option<String>,

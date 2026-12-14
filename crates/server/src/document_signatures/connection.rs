@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State},
@@ -6,18 +8,17 @@ use axum::{
     routing::{get, post},
 };
 use gmed_domain::access::capabilities::Capability;
+use gmed_server_core::signature_provider::Provider;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
-use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-use super::{db_error, error, provider::Provider};
-use crate::{audit, auth::middleware::AuthUser, state::AppState};
+pub(super) use gmed_server_core::document_signature_connection::CONFIG_LOCK;
+pub use gmed_server_core::document_signature_connection::{Cache, current_provider};
 
-pub type Cache = Mutex<Option<(Uuid, Arc<Provider>)>>;
-pub(super) const CONFIG_LOCK: i64 = 5_481_913_420;
+use super::{db_error, error};
+use crate::{audit, auth::middleware::AuthUser, state::AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -28,63 +29,6 @@ pub fn router() -> Router<AppState> {
             post(disconnect),
         )
         .layer(DefaultBodyLimit::max(16 * 1024))
-}
-
-pub async fn current_provider(state: &AppState) -> Result<Option<Arc<Provider>>, &'static str> {
-    let row = sqlx::query("SELECT * FROM signature_provider_connection WHERE singleton=true")
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|_| "signature_connection_database_error")?;
-    let Some(row) = row else {
-        return Ok(state.document_signatures.clone());
-    };
-    if !row.get::<bool, _>("enabled") {
-        return Ok(None);
-    }
-    let revision: Uuid = row.get("revision");
-    let mut cached = state
-        .document_signature_cache
-        .lock()
-        .map_err(|_| "signature_connection_unavailable")?;
-    if let Some((cached_revision, provider)) = cached.as_ref()
-        && *cached_revision == revision
-    {
-        return Ok(Some(provider.clone()));
-    }
-    let plaintext = state
-        .message_keys
-        .decrypt_to_string_aad(
-            &row.get::<String, _>("key_id"),
-            crate::crypto::Domain::SignatureCredentials,
-            b"signature_provider_connection:singleton",
-            &row.get::<Vec<u8>, _>("ciphertext"),
-            &row.get::<Vec<u8>, _>("nonce"),
-        )
-        .map_err(|_| "signature_connection_decryption_failed")?;
-    let credentials: StoredCredentials =
-        serde_json::from_str(&plaintext).map_err(|_| "signature_connection_invalid")?;
-    if credentials.service != "document-signatures-DE-v1" {
-        return Err("signature_connection_invalid");
-    }
-    let provider = Arc::new(Provider::new(
-        credentials.username,
-        credentials.api_key.expose_secret().to_string(),
-        &credentials.mode,
-    )?);
-    if provider.account != row.get::<String, _>("provider_account") {
-        return Err("signature_connection_invalid");
-    }
-    *cached = Some((revision, provider.clone()));
-    Ok(Some(provider))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredCredentials {
-    service: String,
-    username: String,
-    api_key: SecretString,
-    mode: String,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +57,7 @@ async fn info(state: &AppState) -> Result<Value, Response> {
         "username":provider.as_ref().map(|p| p.username()),"source":if database_configured {"database"}else{"environment"}}),
     )
 }
+
 async fn status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -180,7 +125,7 @@ async fn persist_connection(
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    let conflicting: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM document_signature_requests WHERE status IN ('submitting','submission_unknown','pending') AND provider_account<>$1)")
+    let conflicting: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM document_signature_requests WHERE status IN ('submitting','submission_unknown','pending') AND provider_account<>$1)")
         .bind(&provider.account).fetch_one(&mut *tx).await.map_err(db_error)?;
     if conflicting {
         return Err(error(
@@ -231,7 +176,7 @@ async fn disconnect(
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM document_signature_requests WHERE status IN ('submitting','submission_unknown','pending'))")
+    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM document_signature_requests WHERE status IN ('submitting','submission_unknown','pending'))")
         .fetch_one(&mut *tx).await.map_err(db_error)?;
     if pending {
         return Err(error(

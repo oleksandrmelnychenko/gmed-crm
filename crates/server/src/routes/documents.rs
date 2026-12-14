@@ -23,14 +23,9 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use chrono::{Datelike, NaiveDate, NaiveTime, Weekday};
-use printpdf::{
-    Color, FontMetrics, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfFontHandle, PdfPage,
-    PdfWarnMsg, Point, Pt, Rect, Rgb, TextItem, WindingOrder,
-};
+use chrono::{Datelike, NaiveDate, NaiveTime};
 use rust_decimal::Decimal;
-use rust_decimal::prelude::FromPrimitive;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
@@ -43,7 +38,6 @@ use crate::{
     file_scan::{FileScanOutcome, scan_upload_bytes},
     file_sniff::validate_upload_magic_bytes,
     money,
-    pdf_text::{pdf_text_save_options, win_ansi_show_text_op},
     routes::{
         me::resolve_self_patient_id,
         patients::{

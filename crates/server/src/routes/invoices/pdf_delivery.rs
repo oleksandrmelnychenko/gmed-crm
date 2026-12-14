@@ -62,32 +62,6 @@ pub(super) async fn load_previous_interims(
         .collect())
 }
 
-/// «Bereits mit Zwischenrechnung abgerechnet: INV-1 (101,75 €), …».
-pub(super) fn previous_interims_text(
-    language: &str,
-    interims: &[(String, Decimal)],
-    currency: &str,
-) -> Option<String> {
-    if interims.is_empty() {
-        return None;
-    }
-    let list = interims
-        .iter()
-        .map(|(number, gross)| {
-            format!(
-                "{} ({})",
-                number.trim(),
-                format_invoice_pdf_money(&gross.to_string(), currency)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(format!(
-        "{}: {list}",
-        invoice_pdf_label(language, "previous_interims")
-    ))
-}
-
 /// Everything printed on the invoice, read through one connection so a
 /// release can render the document inside its own transaction.
 pub(super) async fn load_invoice_pdf_context_on(

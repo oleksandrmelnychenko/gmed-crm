@@ -13,25 +13,7 @@ use super::final_delivery::NOT_DELIVERED_CREDIT_SOURCE;
 pub(crate) const SERVICE_DATE_KEY: &str = "service_date";
 pub(crate) const SERVICE_DATE_TO_KEY: &str = "service_date_to";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ServiceDays {
-    pub day: NaiveDate,
-    pub until: Option<NaiveDate>,
-}
-
-impl ServiceDays {
-    fn single(day: NaiveDate) -> Self {
-        Self { day, until: None }
-    }
-
-    pub(crate) fn label_de(&self) -> String {
-        let day = self.day.format("%d.%m.%Y").to_string();
-        match self.until {
-            Some(until) => format!("{day}–{}", until.format("%d.%m.%Y")),
-            None => day,
-        }
-    }
-}
+pub(crate) use gmed_doc_pdfs::invoices::types::ServiceDays;
 
 const UNDATED_SOURCES: &[&str] = &["advance_prepayment", NOT_DELIVERED_CREDIT_SOURCE];
 

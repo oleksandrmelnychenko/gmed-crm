@@ -1595,6 +1595,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmed-doc-pdfs"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "gmed-billing-core",
+ "gmed-doc-engine",
+ "gmed-domain",
+ "gmed-ops-core",
+ "gmed-pdf-core",
+ "gmed-shared",
+ "pdf-extract",
+ "printpdf",
+ "qrcode",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "gmed-domain"
 version = "0.1.0"
 dependencies = [
@@ -1728,6 +1749,7 @@ dependencies = [
  "gmed-billing-core",
  "gmed-db",
  "gmed-doc-engine",
+ "gmed-doc-pdfs",
  "gmed-domain",
  "gmed-einvoice",
  "gmed-identity-ocr",
@@ -1735,6 +1757,7 @@ dependencies = [
  "gmed-ops-core",
  "gmed-pdf-core",
  "gmed-sanctions-core",
+ "gmed-server-core",
  "gmed-shared",
  "hex",
  "hmac",
@@ -1771,6 +1794,40 @@ dependencies = [
  "windows",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "gmed-server-core"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "gmed-billing-core",
+ "gmed-db",
+ "gmed-doc-engine",
+ "gmed-domain",
+ "gmed-medication-intel",
+ "gmed-ops-core",
+ "gmed-shared",
+ "hex",
+ "http",
+ "jsonwebtoken",
+ "metrics",
+ "rand 0.10.4",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "subtle",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

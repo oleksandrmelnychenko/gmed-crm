@@ -6,7 +6,7 @@ use axum::{
     extract::{Extension, Path, State},
     http::StatusCode,
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
 use sqlx::{PgConnection, Row};
@@ -32,52 +32,10 @@ mod tests;
 pub(super) use layout::label;
 pub(crate) use layout::{build_credit_note_pdf, format_money};
 
-/// `transaction_type` of a cancellation document (Stornorechnung).
-pub(crate) const STORNO_DOCUMENT: &str = "storno";
-
-pub(crate) struct CreditNotePdfContext {
-    /// Credit-note transaction, or cancellation document for a `storno`.
-    pub credit_note_id: Uuid,
-    pub invoice_id: Uuid,
-    pub patient_id: Option<Uuid>,
-    pub transaction_type: String,
-    pub document_number: String,
-    pub reversed_document_number: Option<String>,
-    pub reversed_issued_on: Option<NaiveDate>,
-    pub reason: String,
-    pub issued_on: NaiveDate,
-    pub currency: String,
-    pub amount_net: Decimal,
-    pub amount_vat: Decimal,
-    pub amount_gross: Decimal,
-    pub lines: Option<Vec<CreditNoteLine>>,
-    pub credit_portal_visible: bool,
-    pub invoice_number: String,
-    pub invoice_date: NaiveDate,
-    pub invoice_status: String,
-    pub invoice_portal_visible: bool,
-    pub hide_amounts_from_patient: bool,
-    pub pdf_visible_to_patient: bool,
-    pub order_number: Option<String>,
-    pub patient_pid: String,
-    pub patient_name: String,
-    pub language: String,
-    pub agency: PatientPdfBrand,
-    pub vat_id: Option<String>,
-    pub tax_number: Option<String>,
-    /// The corrected invoice's addressee (payer or patient). A correction is
-    /// sent to the same party as the invoice and names it like the invoice.
-    pub(super) recipient: Option<super::document::InvoiceRecipient>,
-    /// Cancellation document of a final invoice: the advances the final
-    /// deducted (released by the Storno), printed below the totals.
-    pub(super) deducted_advances: Vec<super::document::DeductedAdvance>,
-    /// GMED's country (ISO 3166-1 alpha-2) for the embedded e-invoice.
-    pub agency_country_code: Option<String>,
-    /// Unit and exemption reason of each line of the corrected invoice, by
-    /// `invoice_line_index` (QA3: the Storno XML wrote `C62` where the
-    /// invoice had `HUR`).
-    pub(crate) invoice_line_terms: Vec<super::line_terms::InvoiceLineTerms>,
-}
+pub(crate) use gmed_doc_pdfs::invoices::credit_note_pdf::{
+    credit_note_pdf_filename, storno_pdf_filename,
+};
+pub(crate) use gmed_doc_pdfs::invoices::types::{CreditNotePdfContext, STORNO_DOCUMENT};
 
 /// [`CreditNotePdfContext::invoice_line_terms`] of an invoice.
 async fn corrected_invoice_line_terms(
@@ -382,26 +340,6 @@ pub(crate) async fn load_storno_pdf_context(
         tax_number: setting(&row, "agency_tax_number"),
         agency_country_code: setting(&row, "agency_country_code").map(|code| code.to_uppercase()),
     }))
-}
-
-fn safe_file_part(document_number: &str) -> String {
-    document_number
-        .chars()
-        .map(|character| match character {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-            _ => character,
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-pub(crate) fn credit_note_pdf_filename(document_number: &str) -> String {
-    format!("RECHNUNGSKORREKTUR-{}.pdf", safe_file_part(document_number))
-}
-
-pub(crate) fn storno_pdf_filename(document_number: &str) -> String {
-    format!("STORNORECHNUNG-{}.pdf", safe_file_part(document_number))
 }
 
 fn context_file_name(context: &CreditNotePdfContext) -> String {
