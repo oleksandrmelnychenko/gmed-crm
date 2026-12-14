@@ -572,6 +572,13 @@ test("a cancelled start leaves nothing running; an ignored call does not ring ag
     await expectTiles(pm, "manager", 2, [TEAMLEAD.name]);
     // The card goes after its ring time, unanswered.
     await expect(ip.getByTestId("incoming-video-call")).toHaveCount(0, { timeout: 60_000 });
+    // A reload of the same tab right after the card went, still inside the
+    // 2-minute window: the tab remembers it rang this call, so no new card.
+    expect(Date.now() - staffJoinedAt, "still inside the ring window").toBeLessThan(100_000);
+    await ip.reload();
+    await expect(ip.getByRole("button", { name: RU_STAFF.join, exact: true })).toBeVisible({ timeout: 20_000 });
+    await ip.waitForTimeout(12_000);
+    await expect(ip.getByTestId("incoming-video-call"), "a same-tab reload does not ring again").toHaveCount(0);
     const wait = AFTER_RING_WINDOW_MS - (Date.now() - staffJoinedAt);
     if (wait > 0) await ip.waitForTimeout(wait);
     await shot(pm, "c4-manager-ignored-no-answer.png");
