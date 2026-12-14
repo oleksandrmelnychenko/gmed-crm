@@ -20,12 +20,45 @@
 # so `rate_limit.rs` keys off the original client IP rather than the
 # inter-container hop.
 
+# Log encoding shared by the access log (site block) and the default log,
+# which carries the error entries of failed requests with the same request
+# fields (a failed /livekit request would otherwise log its join token).
+(redacted_request_log) {
+	format filter {
+		wrap json
+		fields {
+			request>uri query {
+				replace code REDACTED
+				replace state REDACTED
+				replace token REDACTED
+				replace access_token REDACTED
+				# LiveKit's join request (/livekit/rtc/v1): the browser's
+				# session offer with its network addresses.
+				replace join_request REDACTED
+				# Patient names and e-mail addresses typed into searches.
+				replace search REDACTED
+				replace q REDACTED
+				replace email REDACTED
+			}
+			# Caddy already masks Authorization and Cookie; the payer
+			# link's credentials and the website intake secret travel in
+			# these headers.
+			request>headers>X-Payer-Link delete
+			request>headers>X-Payer-Session delete
+			request>headers>X-Intake-Token delete
+		}
+	}
+}
+
 {
 	email {$ACME_EMAIL}
 	# Production CA by default. To test against staging without burning
 	# rate-limit quota, set CADDY_ACME_CA="https://acme-staging-v02.api.letsencrypt.org/directory"
 	# and uncomment the line below.
 	# acme_ca {$CADDY_ACME_CA}
+	log default {
+		import redacted_request_log
+	}
 }
 
 {$CADDY_HOSTNAME} {
@@ -98,29 +131,6 @@
 	# log driver we plug in later, e.g. Loki) can ingest them as-is.
 	log {
 		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri query {
-					replace code REDACTED
-					replace state REDACTED
-					replace token REDACTED
-					replace access_token REDACTED
-					# LiveKit's join request (/livekit/rtc/v1): the browser's
-					# session offer with its network addresses.
-					replace join_request REDACTED
-					# Patient names and e-mail addresses typed into searches.
-					replace search REDACTED
-					replace q REDACTED
-					replace email REDACTED
-				}
-				# Caddy already masks Authorization and Cookie; the payer
-				# link's credentials and the website intake secret travel in
-				# these headers.
-				request>headers>X-Payer-Link delete
-				request>headers>X-Payer-Session delete
-				request>headers>X-Intake-Token delete
-			}
-		}
+		import redacted_request_log
 	}
 }

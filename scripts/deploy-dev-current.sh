@@ -523,7 +523,14 @@ if [[ "$healthy" -ne 1 ]]; then
   exit 1
 fi
 
+date -u +%Y-%m-%dT%H:%M:%SZ > "$DEPLOY_DIR/deploy-dev-current.last"
+compose "$REPO_DIR" ps
+
+echo "DEV deploy complete; rollback backup: $BACKUP_PATH"
+SWAPPED=0
+
 # Video calls are optional: an unreachable LiveKit is reported, never fatal.
+# Checked after the release is final, so even a hangup here rolls nothing back.
 livekit_ready=0
 for _attempt in $(seq 1 30); do
   if compose "$REPO_DIR" exec -T caddy wget -q -T 3 --spider http://livekit:7880/ >/dev/null 2>&1; then
@@ -537,9 +544,3 @@ if [[ "$livekit_ready" -eq 1 ]]; then
 else
   echo "WARNING: livekit did not answer within 60 s; video calls are unavailable (docker logs gmed-crm-livekit-1)."
 fi
-
-date -u +%Y-%m-%dT%H:%M:%SZ > "$DEPLOY_DIR/deploy-dev-current.last"
-compose "$REPO_DIR" ps
-
-echo "DEV deploy complete; rollback backup: $BACKUP_PATH"
-SWAPPED=0
