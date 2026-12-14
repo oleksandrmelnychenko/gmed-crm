@@ -25,6 +25,7 @@ import {
   type StaffNavSection,
 } from "@/lib/staff-route-access";
 import { cn } from "@/lib/utils";
+import { isNativeRuntime } from "@/lib/mobile/runtime";
 import { LeadPortalPlanDialog } from "@/components/lead-portal-plan-dialog";
 import { PortalSubscriptionLock } from "@/components/portal-subscription-lock";
 import {
@@ -165,6 +166,7 @@ export function NavPanel() {
       ? groupStaffNavItems(
           listStaffNavItems(user.role, user.capabilities, {
             hasPersonnelFile: user.has_personnel_file,
+            videoCallsEnabled: Boolean(user.video_calls_enabled) && !isNativeRuntime(),
           }),
           lang,
         )

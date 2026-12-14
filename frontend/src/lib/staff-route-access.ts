@@ -226,6 +226,8 @@ type RouteRule = {
  */
 export type StaffNavContext = {
   hasPersonnelFile?: boolean;
+  /** `video_calls_enabled` from `/me`, and not the native app. */
+  videoCallsEnabled?: boolean;
 };
 
 export type StaffNavSection =
@@ -528,6 +530,14 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
     roles: ROLES_CHAT,
     capability: "chat.use",
     nav: { section: "main", labelKey: "nav_chat" },
+  },
+  {
+    id: "video-calls",
+    match: "exact",
+    path: "/video-calls",
+    roles: ROLES_CHAT,
+    capability: "video_calls.use",
+    nav: { section: "main", labelKey: "nav_video_calls", after: "chat", requires: "videoCallsEnabled" },
   },
   {
     id: "notes",

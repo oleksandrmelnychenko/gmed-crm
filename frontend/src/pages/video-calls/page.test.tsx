@@ -1,0 +1,152 @@
+import type { ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { ME, makeCall, makeSnapshot } from "@/components/video-call/video-call-test-fixtures";
+import type { RecentVideoCall } from "@/lib/video-call/api";
+import { videoCallStaffTexts, videoCallTexts } from "@/lib/video-call/texts";
+
+import { VideoCallsPageView } from "./page";
+
+/** Synthetic people only. */
+function recent(overrides: Partial<RecentVideoCall>): RecentVideoCall {
+  return {
+    id: "recent-1",
+    kind: "group",
+    created_at: "2026-12-14T09:05:00Z",
+    ended_at: "2026-12-14T09:17:34Z",
+    outgoing: true,
+    outcome: "answered",
+    duration_seconds: 754,
+    people: [
+      { user_id: "u-2", name: "Kollegin Zwei", role: "billing", is_staff: true },
+      { user_id: "u-3", name: "Probe Patientin", role: "patient", is_staff: false },
+    ],
+    ...overrides,
+  };
+}
+
+const OTHER_CALL = makeCall({
+  id: "call-2",
+  participants: [
+    { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-9" },
+    { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: "u-9" },
+  ],
+});
+
+function render(overrides: Partial<ComponentProps<typeof VideoCallsPageView>> = {}) {
+  return renderToStaticMarkup(
+    <VideoCallsPageView
+      title="Видеозвонки"
+      snapshot={makeSnapshot({ phase: "idle", call: null, tiles: [], open: [] })}
+      recent={[]}
+      recentError={null}
+      texts={videoCallTexts("ru")}
+      staffTexts={videoCallStaffTexts("ru")}
+      lang="ru"
+      meId={ME}
+      onNewCall={vi.fn()}
+      onJoin={vi.fn()}
+      onExpand={vi.fn()}
+      onRetry={vi.fn()}
+      {...overrides}
+    />,
+  );
+}
+
+function buttonOf(html: string, label: string): string {
+  return new RegExp(`<button[^>]*>(?:(?!</button>).)*${label}(?:(?!</button>).)*</button>`, "s").exec(html)?.[0] ?? "";
+}
+
+describe("VideoCallsPageView", () => {
+  it("the_page_offers_new_call_and_lists_running_and_recent_calls", () => {
+    const empty = render();
+    expect(empty).toContain("Видеозвонки");
+    const newCall = buttonOf(empty, "Новый звонок");
+    expect(newCall).toContain('data-variant="default"');
+    expect(newCall).not.toMatch(/\sdisabled=""/);
+    // Nothing running: no «Сейчас идёт» section.
+    expect(empty).not.toContain("Сейчас идёт");
+    expect(empty).toContain("Последние звонки");
+    expect(empty).toContain("Звонков пока нет");
+
+    const html = render({
+      snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [OTHER_CALL] }),
+      recent: [recent({})],
+    });
+    expect(html).toContain("Сейчас идёт");
+    expect(html).toContain("Kollege Neun");
+    expect(buttonOf(html, "Присоединиться")).not.toMatch(/\sdisabled=""/);
+    expect(html).toContain("Kollegin Zwei, Probe Patientin");
+    expect(html).toContain("14.12.2026");
+    expect(html).toContain("10:05");
+    expect(html).toContain("Исходящий");
+    expect(html).not.toContain("Звонков пока нет");
+
+    // While a call is being set up in this tab, nothing new can start.
+    const busy = render({ snapshot: makeSnapshot({ phase: "prejoin", open: [OTHER_CALL] }) });
+    expect(buttonOf(busy, "Новый звонок")).toMatch(/\sdisabled=""/);
+    expect(buttonOf(busy, "Присоединиться")).toMatch(/\sdisabled=""/);
+  });
+
+  it("a_running_call_of_this_tab_offers_expand_not_join", () => {
+    const mine = makeCall({ id: "call-1" });
+    const html = render({ snapshot: makeSnapshot({ phase: "connected", call: mine, open: [mine] }) });
+    expect(html).toContain("Вы в звонке");
+    expect(buttonOf(html, "Развернуть")).not.toBe("");
+    expect(buttonOf(html, "Присоединиться")).toBe("");
+  });
+
+  it("a_call_i_am_in_elsewhere_says_so_and_still_offers_join", () => {
+    const elsewhere = makeCall({
+      id: "call-3",
+      participants: [
+        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
+        { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: ME },
+      ],
+    });
+    const html = render({ snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [elsewhere] }) });
+    expect(html).toContain("Вы в звонке");
+    expect(buttonOf(html, "Присоединиться")).not.toBe("");
+    const de = render({
+      staffTexts: videoCallStaffTexts("de"),
+      texts: videoCallTexts("de"),
+      lang: "de",
+      snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [elsewhere] }),
+    });
+    expect(de).toContain("Sie sind im Anruf");
+    // Only rung, not in it: no such words.
+    expect(render({ snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [OTHER_CALL] }) })).not.toContain("Вы в звонке");
+  });
+
+  it("recent_rows_show_length_or_outcome_in_words", () => {
+    const html = render({
+      recent: [
+        recent({ id: "r-1" }),
+        recent({ id: "r-2", outgoing: false, outcome: "missed", duration_seconds: null }),
+        recent({ id: "r-3", outcome: "declined", duration_seconds: null }),
+        recent({ id: "r-4", outcome: "unanswered", duration_seconds: null }),
+      ],
+    });
+    expect(html).toMatch(/<span[^>]*font-mono[^>]*>12:34<\/span>/);
+    expect(html).toContain("Входящий");
+    expect(html).toContain("Пропущен");
+    expect(html).toContain("Отклонён");
+    expect(html).toContain("Без ответа");
+
+    const de = render({
+      staffTexts: videoCallStaffTexts("de"),
+      texts: videoCallTexts("de"),
+      lang: "de",
+      recent: [recent({ outcome: "answered", duration_seconds: null })],
+    });
+    expect(de).toContain("Stattgefunden");
+  });
+
+  it("a_failed_recent_list_offers_a_retry", () => {
+    const html = render({ recent: null, recentError: "Произошла ошибка" });
+    expect(html).toContain("Произошла ошибка");
+    expect(buttonOf(html, "Повторить")).not.toBe("");
+    expect(html).not.toContain("Звонков пока нет");
+  });
+});

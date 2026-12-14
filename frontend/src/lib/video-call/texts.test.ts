@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fillVideoCallText, videoCallTexts, type VideoCallLang } from "./texts";
+import { fillVideoCallText, videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "./texts";
 
 const LANGS: VideoCallLang[] = ["de", "ru", "en", "es"];
 
@@ -8,8 +8,42 @@ const KEYS = [
   "call", "call_with_gmed", "answer", "decline", "mic", "camera", "screen", "mic_off", "camera_off",
   "devices", "enable_audio", "expand", "collapse", "leave", "end_for_all", "sharing", "stop_sharing",
   "calling", "waiting_staff", "enter", "retry", "you", "return", "declined", "ended", "staff_left",
-  "reconnecting", "device_denied", "camera_missing", "connect_failed", "call_full", "notif_invite", "notif_missed",
+  "reconnecting", "device_denied", "camera_missing", "connect_failed", "call_full", "notif_invite",
+  "notif_missed", "participant_declined", "participant_no_answer",
 ];
+
+const STAFF_KEYS = [
+  "new_call", "call_people", "search", "patient", "not_allowed", "one_patient_only", "running_now",
+  "in_call", "join", "recent", "no_calls", "outgoing", "incoming", "outcome_open", "outcome_missed",
+  "outcome_unanswered", "outcome_declined", "outcome_answered", "add_participant", "add",
+  "too_many_people", "already_invited", "not_present", "cannot_add",
+];
+
+describe("videoCallStaffTexts", () => {
+  it("staff_texts_exist_in_ru_and_de_and_none_is_empty", () => {
+    for (const lang of ["ru", "de"] as const) {
+      const texts = videoCallStaffTexts(lang) as unknown as Record<string, unknown>;
+      expect(Object.keys(texts).sort()).toEqual([...STAFF_KEYS].sort());
+      for (const key of STAFF_KEYS) {
+        const value = texts[key];
+        expect(typeof value, `${lang}.${key}`).toBe("string");
+        expect((value as string).trim(), `${lang}.${key}`).not.toBe("");
+      }
+      expect(Object.values(texts).join(" ")).not.toMatch(/[іїєґІЇЄҐ]/);
+    }
+    expect(videoCallStaffTexts("ru").add_participant).toBe("Добавить участника");
+    expect(videoCallStaffTexts("de").add_participant).toBe("Teilnehmer hinzufügen");
+    expect(videoCallStaffTexts("ru").one_patient_only).toBe("В звонке может быть только один пациент");
+    expect(videoCallStaffTexts("de").outcome_unanswered).toBe("Nicht angenommen");
+  });
+
+  it("the declined participant word follows the copy table", () => {
+    expect(videoCallTexts("ru").participant_declined).toBe("Отклонено");
+    expect(videoCallTexts("de").participant_declined).toBe("Abgelehnt");
+    expect(videoCallTexts("en").participant_declined).toBe("Declined");
+    expect(videoCallTexts("es").participant_declined).toBe("Rechazado");
+  });
+});
 
 describe("videoCallTexts", () => {
   it("every_language_has_every_key_and_none_is_empty", () => {

@@ -109,24 +109,24 @@ async fn me_reports_video_calls_on_with_livekit() {
 // ---------------------------------------------------------------------------
 
 /// Room name → `(identity, sid)` of each connection.
-type FakeRooms = BTreeMap<String, Vec<(Uuid, String)>>;
+pub(crate) type FakeRooms = BTreeMap<String, Vec<(Uuid, String)>>;
 
 /// A stand-in LiveKit room service: records the method and body of every
 /// Twirp call; keeps the rooms (and who is connected to each) the test set;
 /// answers `{}` to anything else. While `down`, every call gets a 503.
 #[derive(Clone, Default)]
-struct FakeLiveKit {
-    seen: Arc<Mutex<Vec<(String, Value)>>>,
-    rooms: Arc<Mutex<FakeRooms>>,
-    down: Arc<AtomicBool>,
+pub(crate) struct FakeLiveKit {
+    pub(crate) seen: Arc<Mutex<Vec<(String, Value)>>>,
+    pub(crate) rooms: Arc<Mutex<FakeRooms>>,
+    pub(crate) down: Arc<AtomicBool>,
     /// Rooms whose `ListParticipants` fails.
-    broken: Arc<Mutex<BTreeSet<String>>>,
+    pub(crate) broken: Arc<Mutex<BTreeSet<String>>>,
     /// Identities whose `RemoveParticipant` fails.
-    unremovable: Arc<Mutex<BTreeSet<String>>>,
+    pub(crate) unremovable: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl FakeLiveKit {
-    fn calls(&self, method: &str) -> Vec<Value> {
+    pub(crate) fn calls(&self, method: &str) -> Vec<Value> {
         self.seen
             .lock()
             .unwrap()
@@ -137,7 +137,7 @@ impl FakeLiveKit {
     }
 
     /// The room `room` exists with these `(identity, sid)` connections.
-    fn set_room(&self, room: &str, people: &[(Uuid, &str)]) {
+    pub(crate) fn set_room(&self, room: &str, people: &[(Uuid, &str)]) {
         self.rooms.lock().unwrap().insert(
             room.to_string(),
             people
@@ -147,27 +147,27 @@ impl FakeLiveKit {
         );
     }
 
-    fn remove_room(&self, room: &str) {
+    pub(crate) fn remove_room(&self, room: &str) {
         self.rooms.lock().unwrap().remove(room);
     }
 
-    fn break_room(&self, room: &str) {
+    pub(crate) fn break_room(&self, room: &str) {
         self.broken.lock().unwrap().insert(room.to_string());
     }
 
-    fn mend_room(&self, room: &str) {
+    pub(crate) fn mend_room(&self, room: &str) {
         self.broken.lock().unwrap().remove(room);
     }
 
-    fn refuse_removal_of(&self, user: Uuid) {
+    pub(crate) fn refuse_removal_of(&self, user: Uuid) {
         self.unremovable.lock().unwrap().insert(user.to_string());
     }
 
-    fn rooms(&self) -> Vec<String> {
+    pub(crate) fn rooms(&self) -> Vec<String> {
         self.rooms.lock().unwrap().keys().cloned().collect()
     }
 
-    fn set_down(&self, down: bool) {
+    pub(crate) fn set_down(&self, down: bool) {
         self.down.store(down, Ordering::SeqCst);
     }
 }
@@ -242,23 +242,23 @@ async fn fake_livekit(
     (StatusCode::OK, axum::Json(answer)).into_response()
 }
 
-struct VideoTest {
-    app: Router,
-    state: AppState,
-    pool: PgPool,
-    admin_id: Uuid,
-    livekit: FakeLiveKit,
-    _suite: support::TestSuiteContext,
+pub(crate) struct VideoTest {
+    pub(crate) app: Router,
+    pub(crate) state: AppState,
+    pub(crate) pool: PgPool,
+    pub(crate) admin_id: Uuid,
+    pub(crate) livekit: FakeLiveKit,
+    pub(crate) _suite: support::TestSuiteContext,
 }
 
-async fn video_test() -> Option<VideoTest> {
+pub(crate) async fn video_test() -> Option<VideoTest> {
     video_test_with_mail(None).await
 }
 
 const CONSOLE_URL: &str = "https://console.gmed-health.test";
 
 /// [`video_test`] with e-mail sent to the stand-in mail API at `mail_api_url`.
-async fn video_test_with_mail(mail_api_url: Option<String>) -> Option<VideoTest> {
+pub(crate) async fn video_test_with_mail(mail_api_url: Option<String>) -> Option<VideoTest> {
     let suite = support::suite_context(TEST_SECRET).await?;
     let livekit = FakeLiveKit::default();
     let router = Router::new()
@@ -295,11 +295,11 @@ async fn video_test_with_mail(mail_api_url: Option<String>) -> Option<VideoTest>
     })
 }
 
-fn unique_tag(prefix: &str) -> String {
+pub(crate) fn unique_tag(prefix: &str) -> String {
     format!("{prefix}-{}", Uuid::new_v4().simple())
 }
 
-async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
+pub(crate) async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO users (email, password_hash, name, role)
            VALUES ($1, $2, $3, $4)
@@ -314,7 +314,7 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
+pub(crate) async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     let patient_id = sqlx::query_scalar(
         r#"INSERT INTO patients (
                 patient_id, first_name, last_name, birth_date, gender, created_by
@@ -333,7 +333,7 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     patient_id
 }
 
-async fn seed_patient_assignment(
+pub(crate) async fn seed_patient_assignment(
     pool: &PgPool,
     patient_id: Uuid,
     user_id: Uuid,
@@ -353,7 +353,7 @@ async fn seed_patient_assignment(
     .unwrap();
 }
 
-async fn revoke_assignment(pool: &PgPool, patient_id: Uuid, user_id: Uuid) {
+pub(crate) async fn revoke_assignment(pool: &PgPool, patient_id: Uuid, user_id: Uuid) {
     sqlx::query(
         "UPDATE patient_assignments SET revoked_at = now() WHERE patient_id = $1 AND user_id = $2",
     )
@@ -366,7 +366,7 @@ async fn revoke_assignment(pool: &PgPool, patient_id: Uuid, user_id: Uuid) {
 
 /// A bearer of a real, live session (an unrevoked family holding an unused,
 /// unexpired refresh token): the join rule needs one.
-async fn sign_in(pool: &PgPool, user_id: Uuid, role: &str) -> String {
+pub(crate) async fn sign_in(pool: &PgPool, user_id: Uuid, role: &str) -> String {
     let family: Uuid =
         sqlx::query_scalar("INSERT INTO token_families (user_id) VALUES ($1) RETURNING id")
             .bind(user_id)
@@ -386,7 +386,7 @@ async fn sign_in(pool: &PgPool, user_id: Uuid, role: &str) -> String {
     format!("Bearer {token}")
 }
 
-async fn call_api(
+pub(crate) async fn call_api(
     app: &Router,
     method: &str,
     path: &str,
@@ -434,11 +434,11 @@ async fn create(
     call_api(app, "POST", "", bearer, Some(body), None).await
 }
 
-fn call_id_of(body: &Value) -> Uuid {
+pub(crate) fn call_id_of(body: &Value) -> Uuid {
     Uuid::parse_str(body["id"].as_str().expect("call id")).unwrap()
 }
 
-async fn room_name(pool: &PgPool, call_id: Uuid) -> String {
+pub(crate) async fn room_name(pool: &PgPool, call_id: Uuid) -> String {
     sqlx::query_scalar("SELECT room_name FROM video_calls WHERE id = $1")
         .bind(call_id)
         .fetch_one(pool)
@@ -446,7 +446,7 @@ async fn room_name(pool: &PgPool, call_id: Uuid) -> String {
         .unwrap()
 }
 
-async fn end_state(pool: &PgPool, call_id: Uuid) -> (bool, Option<String>) {
+pub(crate) async fn end_state(pool: &PgPool, call_id: Uuid) -> (bool, Option<String>) {
     sqlx::query_as("SELECT ended_at IS NOT NULL, end_reason FROM video_calls WHERE id = $1")
         .bind(call_id)
         .fetch_one(pool)
@@ -454,7 +454,7 @@ async fn end_state(pool: &PgPool, call_id: Uuid) -> (bool, Option<String>) {
         .unwrap()
 }
 
-async fn call_count(pool: &PgPool, user_id: Uuid) -> i64 {
+pub(crate) async fn call_count(pool: &PgPool, user_id: Uuid) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM video_calls c
          JOIN video_call_participants p ON p.call_id = c.id
@@ -467,7 +467,7 @@ async fn call_count(pool: &PgPool, user_id: Uuid) -> i64 {
 }
 
 /// The claims of a join token, checked with the LiveKit secret.
-fn token_claims(token: &str) -> Value {
+pub(crate) fn token_claims(token: &str) -> Value {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_required_spec_claims(&["iss", "sub", "nbf", "exp"]);
     validation.set_issuer(&[LIVEKIT_KEY]);
@@ -480,7 +480,7 @@ fn token_claims(token: &str) -> Value {
     .claims
 }
 
-fn participant_state(view: &Value, user_id: Uuid) -> String {
+pub(crate) fn participant_state(view: &Value, user_id: Uuid) -> String {
     view["participants"]
         .as_array()
         .unwrap()
@@ -491,15 +491,15 @@ fn participant_state(view: &Value, user_id: Uuid) -> String {
 }
 
 /// A patient manager, a portal login and its patient record, all assigned.
-struct PatientCase {
-    manager: Uuid,
-    manager_bearer: String,
-    portal: Uuid,
-    portal_bearer: String,
-    patient: Uuid,
+pub(crate) struct PatientCase {
+    pub(crate) manager: Uuid,
+    pub(crate) manager_bearer: String,
+    pub(crate) portal: Uuid,
+    pub(crate) portal_bearer: String,
+    pub(crate) patient: Uuid,
 }
 
-async fn patient_case(test: &VideoTest, prefix: &str) -> PatientCase {
+pub(crate) async fn patient_case(test: &VideoTest, prefix: &str) -> PatientCase {
     let tag = unique_tag(prefix);
     let manager = seed_user(&test.pool, &tag, "patient_manager").await;
     let portal = seed_user(&test.pool, &tag, "patient").await;
@@ -728,7 +728,7 @@ async fn staff_without_a_shared_patient_cannot_call_the_patient() {
 }
 
 #[tokio::test]
-async fn it_admin_may_call_the_ceo_but_not_an_interpreter() {
+async fn it_admin_may_call_the_ceo_and_an_interpreter() {
     let Some(test) = video_test().await else {
         return;
     };
@@ -741,10 +741,13 @@ async fn it_admin_may_call_the_ceo_but_not_an_interpreter() {
     let (status, created) = create(&test.app, &it_bearer, ceo, None).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["patient_id"], Value::Null);
-    let (status, refused) = create(&test.app, &it_bearer, interpreter, None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
-    assert_eq!(call_count(&test.pool, interpreter).await, 0);
-    assert_eq!(call_count(&test.pool, it_admin).await, 1);
+    // Colleagues call any colleague; the chat's role pairs do not apply to
+    // calls (owner's decision of 14.12.2026).
+    let (status, created) = create(&test.app, &it_bearer, interpreter, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["kind"], "direct");
+    assert_eq!(call_count(&test.pool, interpreter).await, 1);
+    assert_eq!(call_count(&test.pool, it_admin).await, 2);
 }
 
 #[tokio::test]
@@ -1368,6 +1371,17 @@ async fn leaving_a_call_nobody_answered_closes_it_as_missed() {
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["state"], "active");
     assert_eq!(participant_state(&view, case.portal), "left");
+    // The manager reconnects (as LiveKit reports it) and then hangs up: an
+    // own leave closes the call only for a person who was in it.
+    lifecycle::record_join(
+        &test.state,
+        answered_id,
+        case.manager,
+        "PA_caller00003",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         lifecycle::record_leave(&test.state, answered_id, case.manager, None, Utc::now())
             .await
@@ -1569,7 +1583,13 @@ async fn each_state_change_writes_one_audit_row_and_none_holds_the_token_or_room
     );
     assert_eq!(rows[3].1, Some(case.manager));
     assert_eq!(rows[3].2["reason"], "ended_by_staff");
-    let allowed_keys = ["call_id", "peer_user_id", "patient_id", "reason"];
+    let allowed_keys = [
+        "call_id",
+        "peer_user_id",
+        "invitee_user_ids",
+        "patient_id",
+        "reason",
+    ];
     for (_, _, context) in &rows {
         for key in context.as_object().unwrap().keys() {
             assert!(allowed_keys.contains(&key.as_str()), "{key} in {context}");
@@ -1615,17 +1635,17 @@ async fn each_state_change_writes_one_audit_row_and_none_holds_the_token_or_room
 
 /// One stored `video_call.*` realtime event of a call.
 #[derive(Debug)]
-struct StoredEvent {
-    event_type: String,
-    targets: BTreeSet<Uuid>,
-    payload: Value,
-    patient_id: Option<Uuid>,
+pub(crate) struct StoredEvent {
+    pub(crate) event_type: String,
+    pub(crate) targets: BTreeSet<Uuid>,
+    pub(crate) payload: Value,
+    pub(crate) patient_id: Option<Uuid>,
 }
 
 /// `event_type, entity_type, target_user_ids, payload, patient_id`.
 type EventRow = (String, String, Vec<Uuid>, Value, Option<Uuid>);
 
-async fn call_events(pool: &PgPool, call_id: Uuid) -> Vec<StoredEvent> {
+pub(crate) async fn call_events(pool: &PgPool, call_id: Uuid) -> Vec<StoredEvent> {
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT event_type, entity_type, target_user_ids, payload, patient_id
          FROM realtime_events
@@ -1649,7 +1669,7 @@ async fn call_events(pool: &PgPool, call_id: Uuid) -> Vec<StoredEvent> {
         .collect()
 }
 
-fn events_of<'a>(events: &'a [StoredEvent], event_type: &str) -> Vec<&'a StoredEvent> {
+pub(crate) fn events_of<'a>(events: &'a [StoredEvent], event_type: &str) -> Vec<&'a StoredEvent> {
     events
         .iter()
         .filter(|event| event.event_type == event_type)
@@ -1669,27 +1689,27 @@ fn assert_call_payload(event: &StoredEvent, initiator: Uuid) {
 /// The notices of a join run detached from the request: wait until the call
 /// has `count` events of `event_type`. `video_call.updated` follows the ring
 /// in the same task, so waiting for it waits for the ring's rows too.
-async fn wait_for_events(pool: &PgPool, call_id: Uuid, event_type: &str, count: usize) {
+pub(crate) async fn wait_for_events(pool: &PgPool, call_id: Uuid, event_type: &str, count: usize) {
     support::wait_until(&format!("{count} × {event_type}"), || async move {
         events_of(&call_events(pool, call_id).await, event_type).len() >= count
     })
     .await;
 }
 
-fn users(ids: &[Uuid]) -> BTreeSet<Uuid> {
+pub(crate) fn users(ids: &[Uuid]) -> BTreeSet<Uuid> {
     ids.iter().copied().collect()
 }
 
 /// One `user_notifications` row of a call.
 #[derive(Debug)]
-struct StoredNotice {
-    user_id: Uuid,
-    kind: String,
-    patient_id: Option<Uuid>,
-    params: Value,
+pub(crate) struct StoredNotice {
+    pub(crate) user_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) patient_id: Option<Uuid>,
+    pub(crate) params: Value,
 }
 
-async fn call_notices(pool: &PgPool, call_id: Uuid) -> Vec<StoredNotice> {
+pub(crate) async fn call_notices(pool: &PgPool, call_id: Uuid) -> Vec<StoredNotice> {
     let rows: Vec<(Uuid, String, Option<Uuid>, Option<Value>)> = sqlx::query_as(
         "SELECT user_id, kind, patient_id, params FROM user_notifications
          WHERE entity_type = 'video_call' AND entity_id = $1
@@ -1729,7 +1749,7 @@ async fn invite_email_sent(pool: &PgPool, call_id: Uuid, user_id: Uuid) -> bool 
     .unwrap()
 }
 
-async fn join(app: &Router, bearer: &str, call_id: Uuid) -> (StatusCode, Value) {
+pub(crate) async fn join(app: &Router, bearer: &str, call_id: Uuid) -> (StatusCode, Value) {
     call_api(app, "POST", &format!("/{call_id}/join"), bearer, None, None).await
 }
 
@@ -1759,13 +1779,13 @@ async fn bell(app: &Router, bearer: &str, selected_patient: Option<Uuid>) -> Vec
 /// What the stand-in mail API received. With `hold`, every request waits for
 /// a notification and is then refused.
 #[derive(Clone, Default)]
-struct FakeMailApi {
-    received: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
-    hold: Option<Arc<tokio::sync::Notify>>,
+pub(crate) struct FakeMailApi {
+    pub(crate) received: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
+    pub(crate) hold: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl FakeMailApi {
-    fn received(&self) -> Vec<(HeaderMap, Value)> {
+    pub(crate) fn received(&self) -> Vec<(HeaderMap, Value)> {
         self.received.lock().unwrap().clone()
     }
 }
@@ -1795,7 +1815,7 @@ async fn fake_mail_send(
         .into_response()
 }
 
-async fn start_fake_mail_api(fake: FakeMailApi) -> String {
+pub(crate) async fn start_fake_mail_api(fake: FakeMailApi) -> String {
     let router = Router::new()
         .route("/emails", post(fake_mail_send))
         .with_state(fake);
@@ -2518,6 +2538,16 @@ async fn an_unanswered_call_leaves_one_missed_notification_and_no_invitation() {
     let (status, quiet) = create(&test.app, &case.manager_bearer, case.portal, None).await;
     assert_eq!(status, StatusCode::CREATED, "{quiet}");
     let quiet_id = call_id_of(&quiet);
+    // The manager was in the room (as LiveKit reports it) and hangs up.
+    lifecycle::record_join(
+        &test.state,
+        quiet_id,
+        case.manager,
+        "PA_quietcall01",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
     let (status, _) = call_api(
         &test.app,
         "POST",
@@ -2711,11 +2741,11 @@ async fn post_webhook(app: &Router, body: &[u8], authorization: Option<&str>) ->
 }
 
 /// `body` posted with a valid signature.
-async fn send_webhook(app: &Router, body: &[u8]) -> StatusCode {
+pub(crate) async fn send_webhook(app: &Router, body: &[u8]) -> StatusCode {
     post_webhook(app, body, Some(&sign_webhook(body))).await
 }
 
-fn participant_event(
+pub(crate) fn participant_event(
     event: &str,
     room: &str,
     identity: &str,
@@ -2766,7 +2796,7 @@ async fn open_sessions(pool: &PgPool, call_id: Uuid, user_id: Uuid) -> Vec<Strin
     .unwrap()
 }
 
-async fn audit_count(pool: &PgPool, call_id: Uuid, action: &str) -> i64 {
+pub(crate) async fn audit_count(pool: &PgPool, call_id: Uuid, action: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM audit_log
          WHERE entity_type = 'video_call' AND entity_id = $1 AND action = $2",
@@ -2801,7 +2831,7 @@ async fn created_at(pool: &PgPool, call_id: Uuid) -> DateTime<Utc> {
 }
 
 /// The identities LiveKit was asked to remove.
-fn removed_identities(livekit: &FakeLiveKit) -> BTreeSet<Uuid> {
+pub(crate) fn removed_identities(livekit: &FakeLiveKit) -> BTreeSet<Uuid> {
     livekit
         .calls("RemoveParticipant")
         .iter()
@@ -2809,7 +2839,7 @@ fn removed_identities(livekit: &FakeLiveKit) -> BTreeSet<Uuid> {
         .collect()
 }
 
-async fn view_of(app: &Router, bearer: &str, call_id: Uuid) -> Value {
+pub(crate) async fn view_of(app: &Router, bearer: &str, call_id: Uuid) -> Value {
     let (status, view) = call_api(app, "GET", &format!("/{call_id}"), bearer, None, None).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     view
@@ -2818,7 +2848,7 @@ async fn view_of(app: &Router, bearer: &str, call_id: Uuid) -> Value {
 /// A call the manager started (joined through the API) and rang, with
 /// both people connected to its room: presence rows and LiveKit's
 /// participant list agree.
-async fn connected_call(test: &VideoTest, case: &PatientCase) -> (Uuid, String) {
+pub(crate) async fn connected_call(test: &VideoTest, case: &PatientCase) -> (Uuid, String) {
     let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let call_id = call_id_of(&created);

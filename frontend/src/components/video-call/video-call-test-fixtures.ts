@@ -2,7 +2,7 @@ import { vi } from "vitest";
 
 import type { VideoCall } from "@/lib/video-call/api";
 import type { CallTile, VideoCallSnapshot, VideoCallStore } from "@/lib/video-call/call-store";
-import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
+import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
 import type { CallScreen } from "@/lib/video-call/view-model";
 
 /** Synthetic people only. */
@@ -21,8 +21,8 @@ export function makeCall(overrides: Partial<VideoCall> = {}): VideoCall {
     patient_id: "p-1",
     initiator_user_id: ME,
     participants: [
-      { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present" },
-      { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present" },
+      { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
+      { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present", invited_by: ME },
     ],
     can_end: false,
     ...overrides,
@@ -50,6 +50,7 @@ export function makeSnapshot(overrides: Partial<VideoCallSnapshot> = {}): VideoC
     call: makeCall(),
     waitingForStaff: false,
     incoming: [],
+    open: [],
     resumable: null,
     micOn: true,
     camOn: true,
@@ -61,6 +62,7 @@ export function makeSnapshot(overrides: Partial<VideoCallSnapshot> = {}): VideoC
     connectedAt: 1_000,
     error: null,
     notice: null,
+    finished: 0,
     ...overrides,
   };
 }
@@ -73,6 +75,7 @@ export function makeActions(): VideoCallStore {
     refresh: vi.fn(done),
     onRealtimeEvent: vi.fn(),
     startCall: vi.fn(done),
+    addParticipant: vi.fn(done),
     openPrejoin: vi.fn(done),
     enter: vi.fn(done),
     decline: vi.fn(done),
@@ -94,12 +97,14 @@ export function makeScreen(
   options: { lang?: VideoCallLang; portal?: boolean; isStaff?: boolean; meId?: string } = {},
 ): CallScreen {
   const lang = options.lang ?? "ru";
+  const portal = options.portal ?? false;
   return {
     snapshot: makeSnapshot(snapshot),
     actions: makeActions(),
     texts: videoCallTexts(lang),
+    staffTexts: portal ? null : videoCallStaffTexts(lang === "ru" ? "ru" : "de"),
     lang,
-    portal: options.portal ?? false,
+    portal,
     meId: options.meId ?? ME,
     isStaff: options.isStaff ?? true,
     attach: () => () => undefined,

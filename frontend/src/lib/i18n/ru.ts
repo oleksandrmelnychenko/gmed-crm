@@ -1823,6 +1823,7 @@ export const ru = {
   chat_hours_ago: "ч. назад",
   chat_yesterday: "Вчера",
   nav_chat: "Чат",
+  nav_video_calls: "Видеозвонки",
   ...accessSecurityRu,
   ...adminSystemRu,
   ...casesClinicalRu,

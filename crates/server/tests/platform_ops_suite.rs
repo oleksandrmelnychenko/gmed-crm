@@ -17,5 +17,6 @@ mod support;
 mod user_notifications_api;
 mod users_api;
 mod video_calls_api;
+mod video_conference_api;
 mod websocket_lifecycle_api;
 mod workspace_filters_api;

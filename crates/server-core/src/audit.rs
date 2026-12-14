@@ -31,6 +31,8 @@ const ROUTINE_READ_ROUTE_SUFFIXES: &[&str] = &[
     "/stats/leads/by-status",
     "/users/online",
     "/video-calls/active",
+    "/video-calls/recent",
+    "/video-calls/callable",
     "/video-calls/{call_id}",
 ];
 
@@ -776,5 +778,43 @@ mod tests {
         assert_eq!(event.old_value, Some(json!({ "status": "draft" })));
         assert_eq!(event.new_value, Some(json!({ "status": "signed" })));
         assert_eq!(event.action, "update_case");
+    }
+
+    #[test]
+    fn the_recent_calls_read_is_routine() {
+        assert!(is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/recent",
+            200
+        ));
+        assert!(!is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/recent",
+            403
+        ));
+        assert!(!is_routine_background_read(
+            &Method::POST,
+            "/api/v1/video-calls/recent",
+            200
+        ));
+    }
+
+    #[test]
+    fn the_callable_read_is_routine() {
+        assert!(is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/callable",
+            200
+        ));
+        assert!(!is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/callable",
+            403
+        ));
+        assert!(!is_routine_background_read(
+            &Method::POST,
+            "/api/v1/video-calls/callable",
+            200
+        ));
     }
 }

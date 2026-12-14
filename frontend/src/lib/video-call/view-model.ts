@@ -1,8 +1,8 @@
 import { formatRoleLabel } from "@/lib/role-labels";
 
-import type { VideoCall, VideoCallParticipant } from "./api";
-import type { VideoCallSnapshot, VideoCallStore } from "./call-store";
-import type { VideoCallLang, VideoCallTexts } from "./texts";
+import type { CallablePerson, VideoCall, VideoCallParticipant } from "./api";
+import { RING_START_LIMIT_MS, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
+import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
 /**
  * Everything a call view needs, handed down as props: the presentational
@@ -12,6 +12,8 @@ export interface CallScreen {
   snapshot: VideoCallSnapshot;
   actions: VideoCallStore;
   texts: VideoCallTexts;
+  /** The staff words (add participant); `null` in the portal. */
+  staffTexts: VideoCallStaffTexts | null;
   lang: VideoCallLang;
   /** The patient portal (roles of staff are shown as «GMED»). */
   portal: boolean;
@@ -43,9 +45,69 @@ export function otherPartyLabel(call: VideoCall, meId: string | null): string {
   return rest > 0 ? `${first.name} +${rest}` : first.name;
 }
 
-/** The person who started the call (the caller on an incoming card). */
-export function callerOf(call: VideoCall): VideoCallParticipant | undefined {
-  return call.participants.find((p) => p.user_id === call.initiator_user_id) ?? call.participants[0];
+/**
+ * The caller on an incoming card: the person who invited me (an added
+ * participant sees the adder), else the person who started the call.
+ */
+export function callerOf(call: VideoCall, meId: string | null): VideoCallParticipant | undefined {
+  const invitedBy = meId === null ? null : (participantOf(call, meId)?.invited_by ?? null);
+  const inviter = invitedBy !== null && invitedBy !== meId ? participantOf(call, invitedBy) : undefined;
+  return inviter ?? call.participants.find((p) => p.user_id === call.initiator_user_id) ?? call.participants[0];
+}
+
+/** The people of the call who are not in it: still rung or said no, in invitation order (never me). */
+export function absentParticipants(
+  call: VideoCall,
+  meId: string | null,
+): { userId: string; name: string; state: "invited" | "declined" }[] {
+  const absent: { userId: string; name: string; state: "invited" | "declined" }[] = [];
+  for (const p of call.participants) {
+    if (p.user_id === meId) continue;
+    if (p.state === "invited" || p.state === "declined") absent.push({ userId: p.user_id, name: p.name, state: p.state });
+  }
+  return absent;
+}
+
+/**
+ * Whether an invited person can still be ringing: two minutes from the first
+ * staff join, or from when this tab saw them added (`addedAt`). Afterwards the
+ * people line says «Без ответа».
+ */
+export function stillRinging(call: VideoCall, now: number, addedAt: number | null = null): boolean {
+  if (call.staff_joined_at === null) return true;
+  const start = Math.max(Date.parse(call.staff_joined_at), addedAt ?? Number.NEGATIVE_INFINITY);
+  return !(now - start > RING_START_LIMIT_MS);
+}
+
+/** At most this many people in one call (`access::MAX_PEOPLE_PER_CALL` on the server). */
+export const MAX_PEOPLE_PER_CALL = 6;
+
+/**
+ * «Добавить участника»: staff who are in the room, while fewer than six
+ * people have not declined. The server checks all of it again.
+ */
+export function canAddParticipant(snapshot: VideoCallSnapshot, meId: string | null, isStaff: boolean): boolean {
+  const call = snapshot.call;
+  if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
+  if (participantOf(call, meId)?.state !== "present") return false;
+  return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
+}
+
+/** A ticked person of the picker; `patientId` is the patient chosen for a portal login with several. */
+export type PickedPerson = { userId: string; isPortal: boolean; patientId: string | null };
+
+/** At most this many invitees in «Новый звонок» (six people with the caller). */
+export const MAX_INVITEES = 5;
+
+/**
+ * Whether `candidate` may be ticked: at most five people (`many`) or one
+ * (`one`), never a second portal login. A ticked person may always be
+ * unticked. The server checks all of it again.
+ */
+export function canPick(selected: PickedPerson[], candidate: CallablePerson, mode: "many" | "one"): boolean {
+  if (selected.some((person) => person.userId === candidate.id)) return true;
+  if (selected.length >= (mode === "one" ? 1 : MAX_INVITEES)) return false;
+  return candidate.is_staff || !selected.some((person) => person.isPortal);
 }
 
 export function participantOf(call: VideoCall | null, userId: string): VideoCallParticipant | undefined {

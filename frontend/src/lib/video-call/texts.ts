@@ -42,6 +42,10 @@ export interface VideoCallTexts {
   notif_invite: string;
   /** `{caller}` */
   notif_missed: string;
+  /** A participant who said no, next to their name. */
+  participant_declined: string;
+  /** A participant rung for more than two minutes without an answer. */
+  participant_no_answer: string;
 }
 
 const RU: VideoCallTexts = {
@@ -78,6 +82,8 @@ const RU: VideoCallTexts = {
   call_full: "В звонке уже 6 участников",
   notif_invite: "Приглашение на видеозвонок: {caller}",
   notif_missed: "Пропущенный видеозвонок от {caller}",
+  participant_declined: "Отклонено",
+  participant_no_answer: "Без ответа",
 };
 
 const DE: VideoCallTexts = {
@@ -114,6 +120,8 @@ const DE: VideoCallTexts = {
   call_full: "Im Anruf sind bereits 6 Teilnehmer",
   notif_invite: "Einladung zum Videoanruf: {caller}",
   notif_missed: "Verpasster Videoanruf von {caller}",
+  participant_declined: "Abgelehnt",
+  participant_no_answer: "Nicht angenommen",
 };
 
 const EN: VideoCallTexts = {
@@ -150,6 +158,8 @@ const EN: VideoCallTexts = {
   call_full: "The call already has 6 participants",
   notif_invite: "Video call invitation: {caller}",
   notif_missed: "Missed video call from {caller}",
+  participant_declined: "Declined",
+  participant_no_answer: "No answer",
 };
 
 const ES: VideoCallTexts = {
@@ -186,12 +196,102 @@ const ES: VideoCallTexts = {
   call_full: "La llamada ya tiene 6 participantes",
   notif_invite: "Invitación a videollamada: {caller}",
   notif_missed: "Videollamada perdida de {caller}",
+  participant_declined: "Rechazado",
+  participant_no_answer: "Sin respuesta",
 };
 
 const TEXTS: Record<VideoCallLang, VideoCallTexts> = { ru: RU, de: DE, en: EN, es: ES };
 
 export function videoCallTexts(lang: VideoCallLang): VideoCallTexts {
   return TEXTS[lang] ?? TEXTS.de;
+}
+
+/** The words of the «Видеозвонки» page and the add dialog: staff only, so ru and de. */
+export interface VideoCallStaffTexts {
+  new_call: string;
+  call_people: string;
+  search: string;
+  patient: string;
+  not_allowed: string;
+  one_patient_only: string;
+  running_now: string;
+  in_call: string;
+  join: string;
+  recent: string;
+  no_calls: string;
+  outgoing: string;
+  incoming: string;
+  outcome_open: string;
+  outcome_missed: string;
+  outcome_unanswered: string;
+  outcome_declined: string;
+  /** An answered call without a length. */
+  outcome_answered: string;
+  add_participant: string;
+  add: string;
+  too_many_people: string;
+  already_invited: string;
+  not_present: string;
+  /** `{names}`: people already in the call who block the add. */
+  cannot_add: string;
+}
+
+const STAFF_RU: VideoCallStaffTexts = {
+  new_call: "Новый звонок",
+  call_people: "Позвонить",
+  search: "Поиск",
+  patient: "Пациент",
+  not_allowed: "Нельзя позвонить",
+  one_patient_only: "В звонке может быть только один пациент",
+  running_now: "Сейчас идёт",
+  in_call: "Вы в звонке",
+  join: "Присоединиться",
+  recent: "Последние звонки",
+  no_calls: "Звонков пока нет",
+  outgoing: "Исходящий",
+  incoming: "Входящий",
+  outcome_open: "Идёт",
+  outcome_missed: "Пропущен",
+  outcome_unanswered: "Без ответа",
+  outcome_declined: "Отклонён",
+  outcome_answered: "Состоялся",
+  add_participant: "Добавить участника",
+  add: "Добавить",
+  too_many_people: "Не больше пяти человек",
+  already_invited: "Уже в звонке",
+  not_present: "Сначала войдите в звонок",
+  cannot_add: "Нельзя добавить: {names}",
+};
+
+const STAFF_DE: VideoCallStaffTexts = {
+  new_call: "Neuer Anruf",
+  call_people: "Anrufen",
+  search: "Suche",
+  patient: "Patient",
+  not_allowed: "Anruf nicht möglich",
+  one_patient_only: "Im Anruf kann nur ein Patient sein",
+  running_now: "Läuft gerade",
+  in_call: "Sie sind im Anruf",
+  join: "Beitreten",
+  recent: "Letzte Anrufe",
+  no_calls: "Noch keine Anrufe",
+  outgoing: "Ausgehend",
+  incoming: "Eingehend",
+  outcome_open: "Läuft",
+  outcome_missed: "Verpasst",
+  outcome_unanswered: "Nicht angenommen",
+  outcome_declined: "Abgelehnt",
+  outcome_answered: "Stattgefunden",
+  add_participant: "Teilnehmer hinzufügen",
+  add: "Hinzufügen",
+  too_many_people: "Höchstens fünf Personen",
+  already_invited: "Bereits im Anruf",
+  not_present: "Treten Sie zuerst dem Anruf bei",
+  cannot_add: "Hinzufügen nicht möglich: {names}",
+};
+
+export function videoCallStaffTexts(lang: "ru" | "de"): VideoCallStaffTexts {
+  return lang === "ru" ? STAFF_RU : STAFF_DE;
 }
 
 /** Fills `{name}` / `{caller}` placeholders. */

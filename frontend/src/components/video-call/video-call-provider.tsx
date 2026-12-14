@@ -30,7 +30,7 @@ import {
   type CallRoom,
 } from "@/lib/video-call/livekit-room";
 import { createTabClaim } from "@/lib/video-call/tab-claim";
-import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
+import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
 import { callResetNeeded, type CallScreen } from "@/lib/video-call/view-model";
 
 /**
@@ -62,6 +62,7 @@ const IDLE_SNAPSHOT: VideoCallSnapshot = {
   call: null,
   waitingForStaff: false,
   incoming: [],
+  open: [],
   resumable: null,
   micOn: false,
   camOn: false,
@@ -73,6 +74,7 @@ const IDLE_SNAPSHOT: VideoCallSnapshot = {
   connectedAt: null,
   error: null,
   notice: null,
+  finished: 0,
 };
 
 const done = () => Promise.resolve();
@@ -82,6 +84,7 @@ const NOOP_ACTIONS: VideoCallStore = {
   refresh: done,
   onRealtimeEvent: () => undefined,
   startCall: done,
+  addParticipant: done,
   openPrejoin: done,
   enter: done,
   decline: done,
@@ -250,6 +253,7 @@ export function useCallScreen(): CallScreen | null {
             snapshot: call.snapshot,
             actions: call.actions,
             texts: videoCallTexts(lang),
+            staffTexts: portal ? null : videoCallStaffTexts(lang === "ru" ? "ru" : "de"),
             lang,
             portal,
             meId: call.meId,

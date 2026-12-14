@@ -1,12 +1,12 @@
-//! `/api/v1/video-calls`: direct calls between two people who may chat with
-//! each other. Only staff start or end a call; every token is issued only
-//! after the chat rule was checked again ([`access::participant_may_stay`]).
+//! `/api/v1/video-calls`: direct calls and conferences of up to six people
+//! (`group`). Only staff start or end a call; every token is issued only
+//! after the access rule was checked again ([`access::participant_may_stay`]).
 //! A person who is not a participant gets the same 404 as for an unknown
 //! call. The room name never leaves the server except inside the token.
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -37,8 +38,11 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/video-calls", post(create_call))
         .route("/video-calls/active", get(active_calls))
+        .route("/video-calls/recent", get(recent_calls))
+        .route("/video-calls/callable", get(callable_people))
         .route("/video-calls/{call_id}", get(get_call))
         .route("/video-calls/{call_id}/join", post(join_call))
+        .route("/video-calls/{call_id}/participants", post(add_participant))
         .route("/video-calls/{call_id}/leave", post(leave_call))
         .route("/video-calls/{call_id}/decline", post(decline_call))
         .route("/video-calls/{call_id}/end", post(end_call))
@@ -54,6 +58,9 @@ pub struct ParticipantView {
     pub is_staff: bool,
     /// `invited` | `present` | `declined` | `left`.
     pub state: &'static str,
+    /// Who invited this person: the initiator, or whoever added them to the
+    /// running call (the initiator's own row names the initiator).
+    pub invited_by: Option<Uuid>,
 }
 
 /// A call as the browser reads it.
@@ -74,11 +81,43 @@ pub struct CallView {
     pub can_end: bool,
 }
 
+/// `POST /video-calls` body: `user_ids` (new) or `peer_user_id` (the chat
+/// button of plan 1, read as a list of one). Ids are read as text so an
+/// unreadable one gets `video_call_invalid_invitees`, not a bare rejection.
 #[derive(Debug, Deserialize)]
 struct CreateCall {
-    peer_user_id: Uuid,
+    #[serde(default)]
+    user_ids: Option<Vec<String>>,
+    #[serde(default)]
+    peer_user_id: Option<String>,
     #[serde(default)]
     patient_id: Option<Uuid>,
+}
+
+const INVALID_INVITEES: &str = "video_call_invalid_invitees";
+
+/// The people a create request invites, checked for shape only: not empty,
+/// not the caller, no one twice, at most [`access::MAX_INVITEES`]. The old
+/// body (`peer_user_id`) is a list of one; both bodies at once are refused.
+/// The error is the answer's code.
+pub fn invitees_of(
+    user_ids: &[Uuid],
+    peer_user_id: Option<Uuid>,
+    caller: Uuid,
+) -> Result<Vec<Uuid>, &'static str> {
+    let invitees = match (user_ids, peer_user_id) {
+        ([], Some(peer)) => vec![peer],
+        (list, None) => list.to_vec(),
+        (_, Some(_)) => return Err(INVALID_INVITEES),
+    };
+    let mut seen = HashSet::with_capacity(invitees.len());
+    if invitees.is_empty() || invitees.iter().any(|id| *id == caller || !seen.insert(*id)) {
+        return Err(INVALID_INVITEES);
+    }
+    if invitees.len() > access::MAX_INVITEES {
+        return Err("video_call_too_many_people");
+    }
+    Ok(invitees)
 }
 
 fn failed(error: sqlx::Error, step: &'static str) -> Response {
@@ -167,7 +206,8 @@ where
     E: sqlx::PgExecutor<'e>,
 {
     let rows = sqlx::query(
-        r#"SELECT p.user_id, u.name, u.role, p.declined_at IS NOT NULL AS declined,
+        r#"SELECT p.user_id, p.invited_by, u.name, u.role,
+                  p.declined_at IS NOT NULL AS declined,
                   EXISTS (SELECT 1 FROM video_call_presence pr
                           WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
                             AND pr.left_at IS NULL) AS present,
@@ -210,6 +250,7 @@ where
                 } else {
                     "invited"
                 },
+                invited_by: row.get("invited_by"),
             }
         })
         .collect();
@@ -243,53 +284,297 @@ async fn view_for(state: &AppState, call: &CallRow, auth: &AuthUser) -> Result<C
         .map_err(|error| failed(error, "load video call view"))
 }
 
-/// `POST /video-calls`: a staff member calls a chat partner. The open call of
-/// the same two people about the same patient is returned instead of a
-/// second one.
+fn invalid(code: &'static str) -> Response {
+    let message = match code {
+        "video_call_too_many_people" => "A call has at most six people",
+        "video_call_one_patient_only" => "A call has at most one patient login",
+        _ => "Choose up to five other people, each once",
+    };
+    coded(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+}
+
+/// 403 for a create request with people who may not take part: nothing was
+/// created, and `refused_user_ids` lists each of them in request order.
+fn invitees_not_allowed(refused: &[Uuid]) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "error": "Forbidden",
+            "code": "video_call_invitees_not_allowed",
+            "message": "You cannot call these people",
+            "refused_user_ids": refused,
+        })),
+    )
+        .into_response()
+}
+
+/// The invitee list and requested patient of a create body, or the answer
+/// refusing its shape.
+#[allow(clippy::result_large_err)]
+fn read_invitees(
+    body: Result<Json<CreateCall>, JsonRejection>,
+    caller: Uuid,
+) -> Result<(Vec<Uuid>, Option<Uuid>), Response> {
+    let Ok(Json(body)) = body else {
+        return Err(invalid(INVALID_INVITEES));
+    };
+    let parse = |raw: &str| Uuid::parse_str(raw).map_err(|_| invalid(INVALID_INVITEES));
+    let user_ids = body
+        .user_ids
+        .unwrap_or_default()
+        .iter()
+        .map(|raw| parse(raw.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let peer_user_id = body.peer_user_id.as_deref().map(parse).transpose()?;
+    let invitees = invitees_of(&user_ids, peer_user_id, caller).map_err(invalid)?;
+    Ok((invitees, body.patient_id))
+}
+
+/// What the chat rule of the caller (`auth`) says about calling the portal
+/// login `portal`.
+enum PortalCheck {
+    /// The caller may call this login about this patient.
+    Callable(Uuid),
+    /// The chat answered about the patient, not the person (422
+    /// `patient_context_required`, 423 restricted record): the login is one
+    /// the caller may know, and the answer passes through unchanged.
+    AboutThePatient(Response),
+    /// Not the caller's to call (the chat's 403 or 404, no patient, or the
+    /// closed cabinet keeps no chat with the caller): listed as refused,
+    /// exactly like an unknown id, so nothing tells the caller it is a portal
+    /// login.
+    Refused,
+}
+
+/// [`PortalCheck`] of `portal` for the caller; only a server failure is an
+/// error.
+async fn check_portal(
+    state: &AppState,
+    auth: &AuthUser,
+    portal: Uuid,
+    requested_patient: Option<Uuid>,
+) -> Result<PortalCheck, Response> {
+    match messages::ensure_message_peer_write_access(state, auth, portal, requested_patient).await {
+        Ok(Some(resolved)) => {
+            if access::cabinet_allows_direct_call(state, resolved, auth.user_id).await? {
+                Ok(PortalCheck::Callable(resolved))
+            } else {
+                Ok(PortalCheck::Refused)
+            }
+        }
+        Ok(None) => Ok(PortalCheck::Refused),
+        Err(response)
+            if matches!(
+                response.status(),
+                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+            ) =>
+        {
+            Ok(PortalCheck::Refused)
+        }
+        Err(response) if response.status().is_server_error() => Err(response),
+        Err(response) => Ok(PortalCheck::AboutThePatient(response)),
+    }
+}
+
+/// Checks every invitee of a create request against the access rule
+/// ([`access::person_may_take_part`]); on success the call's patient,
+/// resolved by the caller's chat rule towards the portal invitee. Each
+/// portal login is first checked by the caller's chat rule, and a login the
+/// caller may not call is refused like an unknown id; then, in the order of
+/// the spec addendum: two or more portal logins the caller may call (422),
+/// the chat's own 422 `patient_context_required` / 423 for the portal
+/// invitee, then one 403 listing every refused person (unknown or inactive
+/// ids included).
+async fn check_invitees(
+    state: &AppState,
+    auth: &AuthUser,
+    invitees: &[Uuid],
+    requested_patient: Option<Uuid>,
+) -> Result<Option<Uuid>, Response> {
+    let mut roles = Vec::with_capacity(invitees.len());
+    for id in invitees {
+        roles.push(
+            messages::load_active_peer(state, *id)
+                .await?
+                .map(|(_, role)| role),
+        );
+    }
+    let mut refused = Vec::new();
+    let mut callable_portals = Vec::new();
+    for (id, role) in invitees.iter().zip(&roles) {
+        if *role != Some(Role::Patient) {
+            continue;
+        }
+        match check_portal(state, auth, *id, requested_patient).await? {
+            PortalCheck::Refused => refused.push(*id),
+            check => callable_portals.push((*id, check)),
+        }
+    }
+    if callable_portals.len() > 1 {
+        return Err(invalid("video_call_one_patient_only"));
+    }
+
+    let mut portal = None;
+    let mut patient_id = None;
+    if let Some((id, check)) = callable_portals.pop() {
+        portal = Some(id);
+        match check {
+            PortalCheck::Callable(resolved) => patient_id = Some(resolved),
+            PortalCheck::AboutThePatient(response) => return Err(response),
+            PortalCheck::Refused => refused.push(id),
+        }
+    }
+
+    let mut staff = vec![auth.user_id];
+    staff.extend(
+        invitees
+            .iter()
+            .zip(&roles)
+            .filter(|(_, role)| role.is_some_and(counts_as_staff))
+            .map(|(id, _)| *id),
+    );
+    let parties = access::CallParties {
+        patient_id,
+        portal_user_id: portal,
+        initiator: Some(auth.user_id),
+        staff,
+    };
+    for (id, role) in invitees.iter().zip(&roles) {
+        if refused.contains(id) {
+            continue;
+        }
+        let allowed = match role {
+            Some(role) => {
+                access::person_may_take_part(state, &parties, *id, *role, Some(auth.user_id))
+                    .await?
+            }
+            // Unknown or inactive.
+            None => false,
+        };
+        if !allowed {
+            refused.push(*id);
+        }
+    }
+    if !refused.is_empty() {
+        refused.sort_by_key(|id| invitees.iter().position(|invitee| invitee == id));
+        return Err(invitees_not_allowed(&refused));
+    }
+    Ok(patient_id)
+}
+
+/// `POST /video-calls`: a staff member calls one to five people. One
+/// invitee makes a `direct` call, and the open direct call of the same two
+/// people about the same patient is returned (200) instead of a second one;
+/// several make a new `group` call every time. A request with one person
+/// who may not take part creates nothing.
 async fn create_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Json(body): Json<CreateCall>,
+    body: Result<Json<CreateCall>, JsonRejection>,
 ) -> Result<Response, Response> {
     configured(&state)?;
     auth.require_capability(Capability::VideoCallsUse)?;
-    // The chat's own rule, answers included (404 unknown peer, 403, 422
-    // `patient_context_required`, 423 restricted record).
-    let patient_id = messages::ensure_message_peer_write_access(
-        &state,
-        &auth,
-        body.peer_user_id,
-        body.patient_id,
-    )
-    .await?;
-    if let Some(patient_id) = patient_id
-        && !access::cabinet_allows_direct_call(&state, patient_id, auth.user_id).await?
-    {
-        return Err(not_allowed());
-    }
-
-    let (low, high) = if auth.user_id < body.peer_user_id {
-        (auth.user_id, body.peer_user_id)
-    } else {
-        (body.peer_user_id, auth.user_id)
+    let (invitees, requested_patient) = read_invitees(body, auth.user_id)?;
+    let patient_id = check_invitees(&state, &auth, &invitees, requested_patient).await?;
+    let peer = match invitees.as_slice() {
+        [peer] => Some(*peer),
+        _ => None,
     };
-    let lock_key = format!(
-        "video_call:{low}:{high}:{}",
-        patient_id.map(|id| id.to_string()).unwrap_or_default()
-    );
 
     let mut tx = state
         .db
         .begin()
         .await
         .map_err(|error| failed(error, "begin video call"))?;
+    if let Some(peer) = peer
+        && let Some(row) = open_direct_call(&mut tx, auth.user_id, peer, patient_id).await?
+    {
+        tx.commit()
+            .await
+            .map_err(|error| failed(error, "commit video call lookup"))?;
+        let call = call_from_row(&row);
+        let view = view_for(&state, &call, &auth).await?;
+        return Ok((StatusCode::OK, Json(view)).into_response());
+    }
+
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO video_calls (room_name, kind, patient_id, created_by)
+         VALUES ($1, $2, $3, $4)
+         RETURNING {CALL_COLUMNS}"
+    )))
+    .bind(lifecycle::new_room_name())
+    .bind(if peer.is_some() { "direct" } else { "group" })
+    .bind(patient_id)
+    .bind(auth.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "create video call"))?;
+    let call = call_from_row(&row);
+    let mut people = vec![auth.user_id];
+    people.extend(&invitees);
+    sqlx::query(
+        r#"INSERT INTO video_call_participants (call_id, user_id, invited_by)
+           SELECT $1, person, $2 FROM UNNEST($3::uuid[]) AS person"#,
+    )
+    .bind(call.id)
+    .bind(auth.user_id)
+    .bind(&people)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "invite video call participants"))?;
+    let mut context = json!({
+        "call_id": call.id,
+        "invitee_user_ids": invitees,
+        "patient_id": patient_id,
+    });
+    if let Some(peer) = peer {
+        // For readers of plan 1's audit rows.
+        context["peer_user_id"] = json!(peer);
+    }
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_created",
+            Some(auth.user_id),
+            "video_call",
+            Some(call.id),
+            context,
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call created"))?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit video call"))?;
+
+    let view = view_for(&state, &call, &auth).await?;
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+/// The open direct call of `caller` and `peer` about `patient_id`, under a
+/// transaction lock on the pair, so a double click still makes one call.
+async fn open_direct_call(
+    tx: &mut sqlx::PgConnection,
+    caller: Uuid,
+    peer: Uuid,
+    patient_id: Option<Uuid>,
+) -> Result<Option<sqlx::postgres::PgRow>, Response> {
+    let (low, high) = if caller < peer {
+        (caller, peer)
+    } else {
+        (peer, caller)
+    };
+    let lock_key = format!(
+        "video_call:{low}:{high}:{}",
+        patient_id.map(|id| id.to_string()).unwrap_or_default()
+    );
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(&lock_key)
         .execute(&mut *tx)
         .await
         .map_err(|error| failed(error, "lock video call pair"))?;
 
-    let open = sqlx::query(sqlx::AssertSqlSafe(format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CALL_COLUMNS} FROM video_calls c
          WHERE c.kind = 'direct'
            AND c.ended_at IS NULL
@@ -301,65 +586,12 @@ async fn create_call(
          ORDER BY c.created_at DESC
          LIMIT 1"
     )))
-    .bind(auth.user_id)
-    .bind(body.peer_user_id)
+    .bind(caller)
+    .bind(peer)
     .bind(patient_id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|error| failed(error, "find open video call"))?;
-    if let Some(row) = open {
-        tx.commit()
-            .await
-            .map_err(|error| failed(error, "commit video call lookup"))?;
-        let call = call_from_row(&row);
-        let view = view_for(&state, &call, &auth).await?;
-        return Ok((StatusCode::OK, Json(view)).into_response());
-    }
-
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO video_calls (room_name, kind, patient_id, created_by)
-         VALUES ($1, 'direct', $2, $3)
-         RETURNING {CALL_COLUMNS}"
-    )))
-    .bind(lifecycle::new_room_name())
-    .bind(patient_id)
-    .bind(auth.user_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|error| failed(error, "create video call"))?;
-    let call = call_from_row(&row);
-    sqlx::query(
-        r#"INSERT INTO video_call_participants (call_id, user_id, invited_by)
-           VALUES ($1, $2, $2), ($1, $3, $2)"#,
-    )
-    .bind(call.id)
-    .bind(auth.user_id)
-    .bind(body.peer_user_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|error| failed(error, "invite video call participants"))?;
-    audit::write_in_transaction(
-        &mut tx,
-        &audit::domain_event(
-            "video_call_created",
-            Some(auth.user_id),
-            "video_call",
-            Some(call.id),
-            json!({
-                "call_id": call.id,
-                "peer_user_id": body.peer_user_id,
-                "patient_id": patient_id,
-            }),
-        ),
-    )
-    .await
-    .map_err(|error| failed(error, "audit video call created"))?;
-    tx.commit()
-        .await
-        .map_err(|error| failed(error, "commit video call"))?;
-
-    let view = view_for(&state, &call, &auth).await?;
-    Ok((StatusCode::CREATED, Json(view)).into_response())
+    .map_err(|error| failed(error, "find open video call"))
 }
 
 /// `GET /video-calls/active`: the open calls I take part in. A portal login
@@ -385,9 +617,327 @@ async fn active_calls(
     .map_err(|error| failed(error, "load active video calls"))?;
     let mut calls = Vec::with_capacity(rows.len());
     for row in &rows {
-        calls.push(view_for(&state, &call_from_row(row), &auth).await?);
+        let call = call_from_row(row);
+        if reads_open_call(&state, &call, &auth).await? {
+            calls.push(view_for(&state, &call, &auth).await?);
+        }
     }
     Ok(Json(json!({ "calls": calls })).into_response())
+}
+
+/// The facts one row of my recent calls is worded from, for me.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecentFacts {
+    pub open: bool,
+    pub i_created: bool,
+    /// A staff member joined, so the invitees were rung.
+    pub rang: bool,
+    /// I had a presence row.
+    pub i_entered: bool,
+    pub i_declined: bool,
+    pub end_reason: Option<EndReason>,
+    /// Distinct people who were ever in the call.
+    pub people_ever: i64,
+}
+
+/// `outcome` of a recent call for me (spec addendum, «Мої останні
+/// дзвінки»), by the facts rather than the close reason; the first match
+/// wins.
+pub fn recent_outcome(facts: &RecentFacts) -> &'static str {
+    if facts.open {
+        "open"
+    } else if (facts.i_declined && !facts.i_entered)
+        || (facts.i_created && facts.end_reason == Some(EndReason::Declined))
+    {
+        "declined"
+    } else if !facts.i_created && facts.rang && !facts.i_entered && !facts.i_declined {
+        "missed"
+    } else if facts.i_created && facts.people_ever < 2 {
+        "unanswered"
+    } else {
+        "answered"
+    }
+}
+
+/// How many recent calls `GET /video-calls/recent` lists.
+const RECENT_CALLS: i64 = 30;
+
+/// One other participant of a recent call.
+#[derive(Debug, Clone, Serialize)]
+struct RecentPerson {
+    user_id: Uuid,
+    name: String,
+    role: String,
+    is_staff: bool,
+}
+
+/// One row of `GET /video-calls/recent`, worded for the reader.
+#[derive(Debug, Clone, Serialize)]
+struct RecentCall {
+    id: Uuid,
+    kind: String,
+    created_at: DateTime<Utc>,
+    ended_at: Option<DateTime<Utc>>,
+    outgoing: bool,
+    outcome: &'static str,
+    duration_seconds: Option<i64>,
+    people: Vec<RecentPerson>,
+}
+
+/// `GET /video-calls/recent`: my 30 most recent calls, newest first. Only
+/// calls I take part in, and of those only the ones I created, that rang or
+/// that I was in: a call closed before it rang is not an invitee's. An open
+/// call I no longer read ([`reads_open_call`]) is left out, as in `/active`.
+async fn recent_calls(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    auth.require_capability(Capability::VideoCallsUse)?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_COLUMNS},
+                me.declined_at IS NOT NULL AS i_declined,
+                EXISTS (SELECT 1 FROM video_call_presence pr
+                        WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
+                (SELECT count(DISTINCT pr.user_id) FROM video_call_presence pr
+                 WHERE pr.call_id = c.id) AS people_ever,
+                (SELECT floor(EXTRACT(EPOCH FROM (
+                            (SELECT max(pr.left_at) FROM video_call_presence pr
+                             WHERE pr.call_id = c.id)
+                          - (SELECT firsts.first_join FROM (
+                                 SELECT min(pr.joined_at) AS first_join
+                                 FROM video_call_presence pr
+                                 WHERE pr.call_id = c.id
+                                 GROUP BY pr.user_id
+                                 ORDER BY first_join
+                                 OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
+         FROM video_calls c
+         JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
+         WHERE c.created_by = $1
+            OR c.staff_joined_at IS NOT NULL
+            OR EXISTS (SELECT 1 FROM video_call_presence pr
+                       WHERE pr.call_id = c.id AND pr.user_id = $1)
+         ORDER BY c.created_at DESC, c.id
+         LIMIT $2"
+    )))
+    .bind(auth.user_id)
+    .bind(RECENT_CALLS)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load recent video calls"))?;
+
+    let mut listed = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let call = call_from_row(row);
+        if reads_open_call(&state, &call, &auth).await? {
+            listed.push((call, row));
+        }
+    }
+    let call_ids: Vec<Uuid> = listed.iter().map(|(call, _)| call.id).collect();
+    let people_rows = sqlx::query(
+        r#"SELECT p.call_id, p.user_id, u.name, u.role
+           FROM video_call_participants p
+           JOIN users u ON u.id = p.user_id
+           WHERE p.call_id = ANY($1) AND p.user_id <> $2
+           ORDER BY p.call_id, p.invited_at, p.user_id"#,
+    )
+    .bind(&call_ids)
+    .bind(auth.user_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load recent video call people"))?;
+    let mut people: HashMap<Uuid, Vec<RecentPerson>> = HashMap::new();
+    for row in &people_rows {
+        let role: String = row.get("role");
+        people
+            .entry(row.get("call_id"))
+            .or_default()
+            .push(RecentPerson {
+                user_id: row.get("user_id"),
+                name: row.get("name"),
+                is_staff: Role::parse(&role).is_some_and(counts_as_staff),
+                role,
+            });
+    }
+
+    let calls: Vec<RecentCall> = listed
+        .into_iter()
+        .map(|(call, row)| {
+            let facts = RecentFacts {
+                open: call.is_open(),
+                i_created: call.created_by == Some(auth.user_id),
+                rang: call.staff_joined_at.is_some(),
+                i_entered: row.get("i_entered"),
+                i_declined: row.get("i_declined"),
+                end_reason: call.end_reason,
+                people_ever: row.get("people_ever"),
+            };
+            let outcome = recent_outcome(&facts);
+            RecentCall {
+                id: call.id,
+                kind: call.kind,
+                created_at: call.created_at,
+                ended_at: call.ended_at,
+                outgoing: facts.i_created,
+                outcome,
+                duration_seconds: if outcome == "answered" {
+                    // NULL without a second person or a leave time.
+                    row.get::<Option<i64>, _>("talk_seconds")
+                        .map(|seconds| seconds.max(0))
+                } else {
+                    None
+                },
+                people: people.remove(&call.id).unwrap_or_default(),
+            }
+        })
+        .collect();
+    Ok(Json(json!({ "calls": calls })).into_response())
+}
+
+/// How many people `GET /video-calls/callable` returns at most.
+const CALLABLE_LIMIT: usize = 50;
+/// The longest search the picker sends, in characters.
+const CALLABLE_SEARCH_CHARS: usize = 100;
+
+#[derive(Debug, Deserialize)]
+struct CallableQuery {
+    #[serde(default)]
+    search: Option<String>,
+}
+
+/// One person of the call picker; no e-mail.
+#[derive(Debug, Clone, Serialize)]
+struct CallablePerson {
+    id: Uuid,
+    name: String,
+    role: String,
+    is_staff: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_patients: Option<Vec<serde_json::Value>>,
+}
+
+/// The search of the picker: trimmed, at most 100 characters.
+fn callable_search(raw: Option<&str>) -> String {
+    raw.unwrap_or_default()
+        .trim()
+        .chars()
+        .take(CALLABLE_SEARCH_CHARS)
+        .collect()
+}
+
+/// An ILIKE pattern matching `search` as plain text anywhere in the value.
+fn contains_pattern(search: &str) -> String {
+    let mut pattern = String::with_capacity(search.len() + 2);
+    pattern.push('%');
+    for character in search.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// `GET /video-calls/callable?search=` (spec addendum, «Список людей для
+/// вибору»): every active colleague whose role holds `video_calls.use`
+/// (colleagues call any colleague, owner 14.12.2026), and exactly the portal
+/// logins the chat gives me, with the patients we share. Search by name
+/// only; at most 50 rows by name. A closed cabinet or a restricted record is
+/// not known here: the create or add request refuses such a person.
+async fn callable_people(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Query(query): Query<CallableQuery>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    auth.require_capability(Capability::VideoCallsUse)?;
+    let search = callable_search(query.search.as_deref());
+
+    let video_roles: Vec<String> = gmed_domain::access::capabilities::STAFF_ROLES
+        .iter()
+        .copied()
+        .filter(|role| role.can(Capability::VideoCallsUse))
+        .filter_map(crate::access::role_db_name)
+        .map(str::to_string)
+        .collect();
+    let staff_rows = sqlx::query(
+        r#"SELECT id, name, role
+           FROM users
+           WHERE is_active
+             AND id <> $1
+             AND role <> 'patient'
+             AND role = ANY($2)
+             AND ($3 = '' OR name ILIKE $4)
+           ORDER BY name, id
+           LIMIT $5"#,
+    )
+    .bind(auth.user_id)
+    .bind(&video_roles)
+    .bind(&search)
+    .bind(contains_pattern(&search))
+    .bind(i64::try_from(CALLABLE_LIMIT).unwrap_or(i64::MAX))
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load callable staff"))?;
+    let mut people: Vec<CallablePerson> = staff_rows
+        .iter()
+        .map(|row| CallablePerson {
+            id: row.get("id"),
+            name: row.get("name"),
+            role: row.get("role"),
+            is_staff: true,
+            shared_patients: None,
+        })
+        .collect();
+
+    // The chat's own portal peers (its search also matches the e-mail, so
+    // all of them are read and filtered by name here).
+    let needle = search.to_lowercase();
+    for row in messages::load_callable_portal_rows(&state, &auth, "%%").await? {
+        let Ok(id) = row.try_get::<Uuid, _>("id") else {
+            continue;
+        };
+        let name = row.try_get::<String, _>("name").unwrap_or_default();
+        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        let shared = messages::shared_patients_of_portal(&state, &auth, id).await?;
+        // A login without a patient I may open is not mine to call.
+        if shared.is_empty() {
+            continue;
+        }
+        people.push(CallablePerson {
+            id,
+            name,
+            role: row.try_get::<String, _>("role").unwrap_or_default(),
+            is_staff: false,
+            shared_patients: Some(shared),
+        });
+    }
+    people.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    people.truncate(CALLABLE_LIMIT);
+    Ok(Json(json!({ "people": people })).into_response())
+}
+
+/// Whether `auth` still reads `call`: an ended call is history every
+/// participant reads; an open one only while the access rule holds
+/// ([`access::participant_may_stay`]), so a person who lost the right does
+/// not learn who was added after them.
+async fn reads_open_call(
+    state: &AppState,
+    call: &CallRow,
+    auth: &AuthUser,
+) -> Result<bool, Response> {
+    if !call.is_open() {
+        return Ok(true);
+    }
+    access::participant_may_stay(state, call, auth.user_id, auth.role).await
 }
 
 /// `GET /video-calls/{id}`.
@@ -399,6 +949,9 @@ async fn get_call(
     configured(&state)?;
     let call = participant_call(&state, &auth, call_id).await?;
     ensure_role_may_take_part(&auth)?;
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
+    }
     Ok(Json(view_for(&state, &call, &auth).await?).into_response())
 }
 
@@ -510,8 +1063,237 @@ async fn join_call(
     Ok(Json(json!({ "token": token, "call": view })).into_response())
 }
 
-/// `POST /video-calls/{id}/leave`: closes my connections; a direct call that
-/// nobody is in any more closes at once. Leaving an ended call is a no-op.
+/// `POST /video-calls/{id}/participants` body.
+#[derive(Debug, Deserialize)]
+struct AddParticipant {
+    user_id: Uuid,
+    #[serde(default)]
+    patient_id: Option<Uuid>,
+}
+
+/// The active staff participants of the call with their roles, in
+/// invitation order (a disabled account cannot come back: join checks it).
+async fn staff_participants(
+    state: &AppState,
+    call_id: Uuid,
+) -> Result<Vec<(Uuid, Role)>, Response> {
+    let rows = sqlx::query(
+        r#"SELECT p.user_id, u.role
+           FROM video_call_participants p
+           JOIN users u ON u.id = p.user_id
+           WHERE p.call_id = $1 AND u.is_active
+           ORDER BY p.invited_at, p.user_id"#,
+    )
+    .bind(call_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call staff"))?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let role = Role::parse(row.get::<&str, _>("role"))?;
+            counts_as_staff(role).then(|| (row.get("user_id"), role))
+        })
+        .collect())
+}
+
+/// Checks the person `user_id` that `auth` adds to the open `call`; on
+/// success the call's patient after the add. A colleague passes the access
+/// rule with the call's parties as they are. A portal login is first checked
+/// by the adder's chat rule (refused like an unknown id when it is not the
+/// adder's to call); a second one the adder may call is 422
+/// `video_call_one_patient_only`; otherwise the chat's 422/423 pass through,
+/// the resolved patient becomes the call's, and the new login plus every
+/// staff participant must pass the rule against it. One 403 lists the added
+/// person and the staff participants who fail.
+async fn check_added(
+    state: &AppState,
+    auth: &AuthUser,
+    call: &CallRow,
+    user_id: Uuid,
+    requested_patient: Option<Uuid>,
+) -> Result<Option<Uuid>, Response> {
+    let mut parties = access::load_parties(state, call).await?;
+    let Some((_, role)) = messages::load_active_peer(state, user_id).await? else {
+        return Err(invitees_not_allowed(&[user_id]));
+    };
+    if counts_as_staff(role) {
+        return if access::person_may_take_part(state, &parties, user_id, role, Some(auth.user_id))
+            .await?
+        {
+            Ok(call.patient_id)
+        } else {
+            Err(invitees_not_allowed(&[user_id]))
+        };
+    }
+
+    let has_portal = parties.portal_user_id.is_some();
+    let requested = if has_portal {
+        requested_patient
+    } else {
+        requested_patient.or(call.patient_id)
+    };
+    let resolved = match check_portal(state, auth, user_id, requested).await? {
+        PortalCheck::Refused => return Err(invitees_not_allowed(&[user_id])),
+        _ if has_portal => return Err(invalid("video_call_one_patient_only")),
+        PortalCheck::AboutThePatient(response) => return Err(response),
+        PortalCheck::Callable(resolved) => resolved,
+    };
+    if call.patient_id.is_some_and(|patient| patient != resolved) {
+        return Err(invitees_not_allowed(&[user_id]));
+    }
+    parties.patient_id = Some(resolved);
+    parties.portal_user_id = Some(user_id);
+
+    let mut refused = Vec::new();
+    if !access::person_may_take_part(state, &parties, user_id, role, Some(auth.user_id)).await? {
+        refused.push(user_id);
+    }
+    for (staff_id, staff_role) in staff_participants(state, call.id).await? {
+        if !access::person_may_take_part(state, &parties, staff_id, staff_role, None).await? {
+            refused.push(staff_id);
+        }
+    }
+    if !refused.is_empty() {
+        return Err(invitees_not_allowed(&refused));
+    }
+    Ok(Some(resolved))
+}
+
+/// `POST /video-calls/{id}/participants` («Добавить участника»): a staff
+/// member who is in the call right now adds one more person under the same
+/// access rule. Everything is decided under the call row's lock, so an add
+/// racing «Завершить для всех» either finds the call ended (409) or commits
+/// first and its invitation is taken back by the close. A direct call
+/// becomes a conference; a portal login added to a call without a patient
+/// sets the call's patient. The added person alone is rung after the commit.
+async fn add_participant(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+    body: Result<Json<AddParticipant>, JsonRejection>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    let call = participant_call(&state, &auth, call_id).await?;
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can add a participant",
+        ));
+    }
+    auth.require_capability(Capability::VideoCallsUse)?;
+    // Whoever lost the right to the call no longer reads it, nor adds to it.
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
+    }
+    let Ok(Json(body)) = body else {
+        return Err(invalid(INVALID_INVITEES));
+    };
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin video call add"))?;
+    let locked = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock video call"))?;
+    let Some(call) = locked.filter(CallRow::is_open) else {
+        return Err(call_ended());
+    };
+    let (present, already, taken): (bool, bool, i64) = sqlx::query_as(
+        r#"SELECT
+               EXISTS (SELECT 1 FROM video_call_presence
+                       WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL),
+               EXISTS (SELECT 1 FROM video_call_participants
+                       WHERE call_id = $1 AND user_id = $3),
+               (SELECT count(*) FROM video_call_participants
+                WHERE call_id = $1 AND declined_at IS NULL)"#,
+    )
+    .bind(call.id)
+    .bind(auth.user_id)
+    .bind(body.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "check video call add"))?;
+    if !present {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "video_call_not_present",
+            "Only a person in the call can add a participant",
+        ));
+    }
+    if already {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_already_invited",
+            "This person is already in the call",
+        ));
+    }
+    if usize::try_from(taken).unwrap_or(usize::MAX) >= access::MAX_PEOPLE_PER_CALL {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_full",
+            "The video call is full",
+        ));
+    }
+    // The checks read through the pool; none of them locks the call row.
+    let patient_id = check_added(&state, &auth, &call, body.user_id, body.patient_id).await?;
+
+    sqlx::query(
+        "INSERT INTO video_call_participants (call_id, user_id, invited_by) VALUES ($1, $2, $3)",
+    )
+    .bind(call.id)
+    .bind(body.user_id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "add video call participant"))?;
+    sqlx::query(
+        r#"UPDATE video_calls
+           SET kind = CASE WHEN kind = 'direct' THEN 'group' ELSE kind END,
+               patient_id = COALESCE(patient_id, $2)
+           WHERE id = $1"#,
+    )
+    .bind(call.id)
+    .bind(patient_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "update video call for the added participant"))?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_participant_added",
+            Some(auth.user_id),
+            "video_call",
+            Some(call.id),
+            json!({ "call_id": call.id, "user_id": body.user_id, "patient_id": patient_id }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call participant added"))?;
+    let call = lifecycle::load_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "reload video call"))?
+        .ok_or_else(not_found)?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit video call add"))?;
+    // Detached, like the first ring: a dropped request must not lose it.
+    let notices_state = state.clone();
+    let (adder, invitee) = (auth.user_id, body.user_id);
+    tokio::spawn(async move {
+        notify::ring_added(&notices_state, call_id, adder, invitee).await;
+        notify::changed(&notices_state, call_id).await;
+    });
+
+    let view = view_for(&state, &call, &auth).await?;
+    Ok(Json(view).into_response())
+}
+
+/// `POST /video-calls/{id}/leave`: closes my connections; a call (direct or
+/// conference) that nobody is in any more closes at once. Leaving an ended call is a no-op.
 async fn leave_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -533,8 +1315,10 @@ async fn leave_call(
 }
 
 /// `POST /video-calls/{id}/decline`: an invitee who was never in the call
-/// says no; in a direct call that closes it as `declined`. Declining an
-/// ended call is a no-op.
+/// says no. In a conference the others talk on and the decliner's invitation
+/// notice goes; the last «no» (everybody but the initiator declined, none of
+/// them ever entered) closes the call as `declined`, which in a direct call
+/// is the first one. Declining an ended call is a no-op.
 async fn decline_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -591,9 +1375,26 @@ async fn decline_call(
     .execute(&mut *tx)
     .await
     .map_err(|error| failed(error, "record video call decline"))?;
-    // One audit row per request: in a direct call the decline is the close
+    // The call ends as `declined` once everybody but the initiator declined
+    // and none of them was ever in it (in a direct call: this decline).
+    let everybody_declined: bool = sqlx::query_scalar(
+        r#"SELECT NOT EXISTS (
+               SELECT 1 FROM video_call_participants p
+               WHERE p.call_id = $1
+                 AND p.user_id IS DISTINCT FROM $2
+                 AND (p.declined_at IS NULL
+                      OR EXISTS (SELECT 1 FROM video_call_presence pr
+                                 WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id))
+           )"#,
+    )
+    .bind(call.id)
+    .bind(call.created_by)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "check video call declines"))?;
+    // One audit row per request: the last decline is the close
     // (`video_call_ended`, reason `declined`, the decliner as actor).
-    let closed = if call.is_direct() {
+    let closed = if everybody_declined {
         close_call_in_tx(&mut tx, call.id, EndReason::Declined, Some(auth.user_id))
             .await
             .map_err(|error| failed(error, "close declined video call"))?
@@ -616,8 +1417,12 @@ async fn decline_call(
         .await
         .map_err(|error| failed(error, "commit video call decline"))?;
     match closed {
+        // The close takes every invitation back (`settle_notices`).
         Some(closed) => lifecycle::after_close(&state, &closed).await,
-        None => spawn_changed(&state, call.id),
+        None => {
+            notify::withdraw_invitation(&state, call.id, auth.user_id).await;
+            spawn_changed(&state, call.id);
+        }
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -639,8 +1444,140 @@ async fn end_call(
         ));
     }
     ensure_role_may_take_part(&auth)?;
+    // Whoever lost the right to the call no longer reads it, nor ends it.
+    if !reads_open_call(&state, &call, &auth).await? {
+        return Err(not_found());
+    }
     lifecycle::close_call(&state, call.id, EndReason::EndedByStaff, Some(auth.user_id))
         .await
         .map_err(|error| failed(error, "end video call"))?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invitee_lists_are_validated() {
+        let caller = Uuid::new_v4();
+        let people: Vec<Uuid> = (0..6).map(|_| Uuid::new_v4()).collect();
+        let (a, b) = (people[0], people[1]);
+
+        // One or several invitees, in the order given.
+        assert_eq!(invitees_of(&[a], None, caller), Ok(vec![a]));
+        assert_eq!(invitees_of(&[b, a], None, caller), Ok(vec![b, a]));
+        assert_eq!(
+            invitees_of(&people[..access::MAX_INVITEES], None, caller),
+            Ok(people[..5].to_vec())
+        );
+        // The old body is a list of one.
+        assert_eq!(invitees_of(&[], Some(a), caller), Ok(vec![a]));
+
+        for (list, peer) in [
+            (vec![], None),
+            (vec![caller], None),
+            (vec![], Some(caller)),
+            (vec![a, a], None),
+            (vec![a, b, a], None),
+            (vec![a], Some(b)),
+            (vec![a], Some(a)),
+        ] {
+            assert_eq!(
+                invitees_of(&list, peer, caller),
+                Err("video_call_invalid_invitees"),
+                "{list:?} {peer:?}"
+            );
+        }
+        assert_eq!(
+            invitees_of(&people, None, caller),
+            Err("video_call_too_many_people")
+        );
+        // A broken list is refused as broken before it is counted.
+        let mut long_with_caller = people.clone();
+        long_with_caller.push(caller);
+        assert_eq!(
+            invitees_of(&long_with_caller, None, caller),
+            Err("video_call_invalid_invitees")
+        );
+    }
+
+    #[test]
+    fn recent_outcome_follows_the_facts() {
+        let ended = RecentFacts {
+            open: false,
+            i_created: false,
+            rang: true,
+            i_entered: true,
+            i_declined: false,
+            end_reason: Some(EndReason::Completed),
+            people_ever: 2,
+        };
+        let case = |change: fn(&mut RecentFacts)| {
+            let mut facts = ended;
+            change(&mut facts);
+            recent_outcome(&facts)
+        };
+
+        // 1. Open wins over everything.
+        assert_eq!(
+            case(|f| {
+                f.open = true;
+                f.end_reason = None;
+                f.i_declined = true;
+                f.i_entered = false;
+            }),
+            "open"
+        );
+        // 2. I declined and never entered.
+        assert_eq!(
+            case(|f| {
+                f.i_declined = true;
+                f.i_entered = false;
+                f.people_ever = 0;
+            }),
+            "declined"
+        );
+        // 2. Mine and it ended declined.
+        assert_eq!(
+            case(|f| {
+                f.i_created = true;
+                f.end_reason = Some(EndReason::Declined);
+                f.people_ever = 1;
+            }),
+            "declined"
+        );
+        // 3. Not mine, it rang, I never entered nor declined.
+        assert_eq!(
+            case(|f| {
+                f.i_entered = false;
+                f.end_reason = Some(EndReason::Missed);
+                f.people_ever = 1;
+            }),
+            "missed"
+        );
+        // ...even when two others talked.
+        assert_eq!(case(|f| f.i_entered = false), "missed");
+        // 4. Mine and never two people in it.
+        assert_eq!(
+            case(|f| {
+                f.i_created = true;
+                f.end_reason = Some(EndReason::Missed);
+                f.people_ever = 1;
+            }),
+            "unanswered"
+        );
+        assert_eq!(
+            case(|f| {
+                f.i_created = true;
+                f.rang = false;
+                f.i_entered = false;
+                f.people_ever = 0;
+            }),
+            "unanswered"
+        );
+        // 5. Otherwise answered, for the caller and for an invitee.
+        assert_eq!(case(|f| f.i_created = true), "answered");
+        assert_eq!(case(|_| {}), "answered");
+    }
 }

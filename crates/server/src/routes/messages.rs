@@ -62,7 +62,10 @@ pub use maintenance::{
 };
 #[allow(unused_imports)]
 pub(crate) use peer_access::staff_roles_may_chat;
-pub(crate) use peer_access::{ensure_message_peer_write_access, load_active_peer};
+pub(crate) use peer_access::{
+    ensure_message_peer_write_access, load_active_peer, load_callable_portal_rows,
+    shared_patients_of_portal,
+};
 
 pub fn public_router() -> Router<AppState> {
     Router::new().route("/messages/ws", get(messages_ws))

@@ -29,7 +29,7 @@ export function ChatVideoCallButton({
   const start = async () => {
     setStarting(true);
     try {
-      await actions.startCall({ peerUserId: peerId, patientId: patientId ?? null });
+      await actions.startCall({ userIds: [peerId], patientId: patientId ?? null });
     } catch (error) {
       if (errorCode(error) === "patient_context_required") onPatientRequired();
       else toast.error(texts.connect_failed);

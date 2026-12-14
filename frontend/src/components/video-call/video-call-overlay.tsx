@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   LoaderCircle,
   Mic,
@@ -8,6 +8,7 @@ import {
   MonitorUp,
   PhoneOff,
   Settings2,
+  UserPlus,
   Video,
   VideoOff,
   Volume2,
@@ -20,15 +21,19 @@ import { SelectField } from "@/components/ui/select-field";
 import { cn } from "@/lib/utils";
 import type { CallTile } from "@/lib/video-call/call-store";
 import {
+  absentParticipants,
+  canAddParticipant,
   formatCallDuration,
   isInCall,
   otherPartyLabel,
   participantOf,
   participantRoleLabel,
+  stillRinging,
   type CallScreen,
 } from "@/lib/video-call/view-model";
 
 import { TrackView } from "./track-view";
+import { VideoCallAddParticipant } from "./video-call-add-participant";
 import { useCallClock, useCallScreen } from "./video-call-provider";
 
 /**
@@ -39,11 +44,40 @@ import { useCallClock, useCallScreen } from "./video-call-provider";
 export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now: number }) {
   const { snapshot, actions, texts } = screen;
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const call = snapshot.call;
   const open = Boolean(call) && isInCall(snapshot) && snapshot.view === "expanded";
+  const staffTexts = screen.staffTexts;
+  const mayAdd = open && staffTexts !== null && canAddParticipant(snapshot, screen.meId, screen.isStaff);
+  // When this tab saw each person join the call's list: `null` for those there
+  // from the start (rung since the first staff join), a time for people added
+  // while this tab watched (rung since the add).
+  const [arrivals, setArrivals] = useState<{ callId: string | null; at: Record<string, number | null> }>({
+    callId: null,
+    at: {},
+  });
+  useEffect(() => {
+    if (!call) return;
+    setArrivals((previous) => {
+      const first = previous.callId !== call.id;
+      const at = first ? {} : { ...previous.at };
+      let changed = first;
+      for (const person of call.participants) {
+        if (person.user_id in at) continue;
+        at[person.user_id] = first ? null : Date.now();
+        changed = true;
+      }
+      return changed ? { callId: call.id, at } : previous;
+    });
+  }, [call]);
+  // Collapsed, ended, reconnecting or full: the add dialog closes for good, never to pop up again by itself.
+  useEffect(() => {
+    if (!mayAdd) setAddOpen(false);
+  }, [mayAdd]);
   if (!call) return null;
 
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
+  const absent = absentParticipants(call, screen.meId);
   const columns =
     snapshot.tiles.length <= 1 ? "grid-cols-1" : snapshot.tiles.length <= 4 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 lg:grid-cols-3";
 
@@ -84,6 +118,22 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           )}
           {snapshot.sharing ? <span className="text-sm text-muted-foreground">{texts.sharing}</span> : null}
         </div>
+
+        {absent.length > 0 ? (
+          <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {absent.map((person) => (
+              <li key={person.userId} className="min-w-0 truncate">
+                {`${person.name} · ${
+                  person.state === "declined"
+                    ? texts.participant_declined
+                    : stillRinging(call, now, arrivals.callId === call.id ? (arrivals.at[person.userId] ?? null) : null)
+                      ? texts.calling
+                      : texts.participant_no_answer
+                }`}
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
         <div className={cn("grid min-h-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
           {snapshot.tiles.map((tile) => (
@@ -137,6 +187,14 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               onClick={() => void actions.enableAudio()}
             />
           ) : null}
+          {mayAdd && staffTexts ? (
+            <ControlButton
+              label={staffTexts.add_participant}
+              icon={<UserPlus aria-hidden="true" />}
+              variant="default"
+              onClick={() => setAddOpen(true)}
+            />
+          ) : null}
           {call.can_end ? (
             <ControlButton
               label={texts.end_for_all}
@@ -158,6 +216,18 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             onClick={() => actions.setView("panel")}
           />
         </div>
+
+        {staffTexts ? (
+          <VideoCallAddParticipant
+            open={addOpen && mayAdd}
+            onClose={() => setAddOpen(false)}
+            call={call}
+            actions={actions}
+            texts={texts}
+            staffTexts={staffTexts}
+            lang={screen.lang === "ru" ? "ru" : "de"}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   );
@@ -239,7 +309,7 @@ function ControlButton({
   label: string;
   icon: ReactNode;
   onClick: () => void;
-  variant?: "secondary" | "outline" | "destructive";
+  variant?: "default" | "secondary" | "outline" | "destructive";
 }) {
   return (
     <Button

@@ -1833,6 +1833,7 @@ export const de = {
   chat_hours_ago: "Std. her",
   chat_yesterday: "Gestern",
   nav_chat: "Chat",
+  nav_video_calls: "Videoanrufe",
   ...accessSecurityDe,
   ...adminSystemDe,
   ...casesClinicalDe,

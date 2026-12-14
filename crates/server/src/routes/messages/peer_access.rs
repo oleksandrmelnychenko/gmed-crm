@@ -596,6 +596,16 @@ pub(super) async fn load_allowed_peer_rows(
         )
     })?;
 
+    rows.extend(load_callable_portal_rows(state, auth, search_pattern).await?);
+    Ok(rows)
+}
+
+pub(crate) async fn load_callable_portal_rows(
+    state: &AppState,
+    auth: &AuthUser,
+    search_pattern: &str,
+) -> Result<Vec<sqlx::postgres::PgRow>, axum::response::Response> {
+    let mut rows = Vec::new();
     if can_have_patient_chat(auth.role) {
         let today = crate::app_time::today();
         let view_scope = crate::routes::patients::load_patient_view_rule_scope(state, auth).await?;
@@ -653,8 +663,20 @@ pub(super) async fn load_allowed_peer_rows(
             }
         }
     }
-
     Ok(rows)
+}
+
+pub(crate) async fn shared_patients_of_portal(
+    state: &AppState,
+    staff_auth: &AuthUser,
+    portal_user_id: Uuid,
+) -> Result<Vec<Value>, axum::response::Response> {
+    let shared =
+        load_shared_active_patients_for_staff_and_portal(state, staff_auth, portal_user_id).await?;
+    Ok(match shared_patients_json(&shared) {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    })
 }
 
 pub(super) fn rows_to_peer_json(rows: Vec<sqlx::postgres::PgRow>) -> Vec<serde_json::Value> {

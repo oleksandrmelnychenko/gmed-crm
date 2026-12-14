@@ -1632,6 +1632,7 @@ export interface Translations
   chat_hours_ago: string;
   chat_yesterday: string;
   nav_chat: string;
+  nav_video_calls: string;
 
   services_failed_load: string;
   services_notice_created: string;

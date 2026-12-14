@@ -18,7 +18,7 @@ export function IncomingVideoCallView({ screen }: { screen: CallScreen }) {
   const call = snapshot.phase === "idle" ? snapshot.incoming[0] : undefined;
   if (!call) return null;
 
-  const caller = callerOf(call);
+  const caller = callerOf(call, screen.meId);
   const role = participantRoleLabel(caller, screen);
 
   return (

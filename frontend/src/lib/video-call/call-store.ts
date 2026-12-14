@@ -27,6 +27,17 @@ export const ACTIVITY_INTERVAL_MS = 60_000;
 export const POLL_INTERVAL_MS = 10_000;
 /** sessionStorage: the call this tab was connected to (survives a reload; never a token). */
 const CONNECTED_CALL_KEY = "gmed_video_call_connected";
+/** sessionStorage: the calls this tab already rang for (ids only), so a reload does not ring again. */
+const RUNG_CALLS_KEY = "gmed_video_call_rung";
+const RUNG_CALLS_KEPT = 50;
+/**
+ * A call seen for the first time when its first staff join is older than this
+ * does not ring (a reload or a new tab during a long conference): the bell and
+ * «Присоединиться» stay the way in. The server has no per-invitee invitation
+ * time yet, so a person added to an old call rings only when this tab was
+ * already running and the call newly appeared in `/active`.
+ */
+export const RING_START_LIMIT_MS = 120_000;
 
 export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
 export type VideoCallView = "panel" | "expanded";
@@ -50,6 +61,8 @@ export interface VideoCallSnapshot {
   call: VideoCall | null;
   waitingForStaff: boolean;
   incoming: VideoCall[];
+  /** Open calls of mine that a staff member already entered (the «Сейчас идёт» list). */
+  open: VideoCall[];
   resumable: VideoCall | null;
   micOn: boolean;
   camOn: boolean;
@@ -61,12 +74,15 @@ export interface VideoCallSnapshot {
   connectedAt: number | null;
   error: VideoCallError | null;
   notice: VideoCallNotice | null;
+  /** Bumped each time the server has been told that I left, ended or cancelled a call here (a cue to re-read lists). */
+  finished: number;
 }
 
 export interface VideoCallApi {
   fetchActiveVideoCalls(): Promise<VideoCall[]>;
   fetchVideoCall(id: string): Promise<VideoCall>;
-  createVideoCall(input: { peerUserId: string; patientId?: string | null }): Promise<VideoCall>;
+  createVideoCall(input: { userIds: string[]; patientId?: string | null }): Promise<VideoCall>;
+  addVideoCallParticipant(callId: string, input: { userId: string; patientId?: string | null }): Promise<VideoCall>;
   joinVideoCall(id: string): Promise<{ token: string; call: VideoCall }>;
   leaveVideoCall(id: string): Promise<void>;
   declineVideoCall(id: string): Promise<void>;
@@ -103,7 +119,9 @@ export interface VideoCallStore {
   refresh(): Promise<void>;
   onRealtimeEvent(callId: string): void;
   /** Creates (or reuses) the call and opens the pre-join; API errors are rethrown. */
-  startCall(input: { peerUserId: string; patientId?: string | null }): Promise<void>;
+  startCall(input: { userIds: string[]; patientId?: string | null }): Promise<void>;
+  /** Adds one person to the call I am in; API errors (e.g. the 403 with `refused_user_ids`) are rethrown. */
+  addParticipant(input: { userId: string; patientId?: string | null }): Promise<void>;
   openPrejoin(callId: string): Promise<void>;
   enter(choice: EnterChoice): Promise<void>;
   decline(callId: string): Promise<void>;
@@ -119,7 +137,7 @@ export interface VideoCallStore {
   reset(): void;
 }
 
-type BaseState = Omit<VideoCallSnapshot, "incoming" | "resumable" | "tiles">;
+type BaseState = Omit<VideoCallSnapshot, "incoming" | "open" | "resumable" | "tiles">;
 
 /** The server's code of a failed request: the video routes put it in `body.code`, the chat's own checks (e.g. 422 `patient_context_required`) only in `body.error`, which `ApiRequestError.code` carries. */
 export function errorCode(error: unknown): string | null {
@@ -200,6 +218,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     connectedAt: null,
     error: null,
     notice: null,
+    finished: 0,
   });
 
   /** Everything that ends the time in a call, back to idle. */
@@ -215,7 +234,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   };
 
   let base = initialBase();
-  let snapshot: VideoCallSnapshot = { ...base, incoming: [], resumable: null, tiles: [] };
+  let snapshot: VideoCallSnapshot = { ...base, incoming: [], open: [], resumable: null, tiles: [] };
   const listeners = new Set<() => void>();
 
   let active: VideoCall[] = [];
@@ -223,6 +242,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   const claimedElsewhere = new Set<string>();
   /** Answered or declined in this tab: never rings here again. */
   const handled = new Set<string>();
+  /** Seen too late to ring (see `RING_START_LIMIT_MS`) or rung before a reload: never rings in this run. */
+  const quiet = new Set<string>();
+  /** Whether `/active` was read once in this run: later new calls are news, not a reload. */
+  let loadedOnce = false;
   /** Left here, the server's leave still in flight: not offered again. */
   const leaving = new Set<string>();
   /** Taken over by another device or removed: not offered again until entered anew. */
@@ -266,23 +289,54 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       /* Storage unavailable. */
     }
   };
+  const rungBefore = (): string[] => {
+    try {
+      const parsed: unknown = JSON.parse(storage?.getItem(RUNG_CALLS_KEY) ?? "[]");
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  /** The calls an earlier page load of this tab rang for. */
+  const rungAtLoad = new Set(rungBefore());
+  const rememberRung = (callId: string) => {
+    try {
+      const ids = [...rungBefore().filter((id) => id !== callId), callId].slice(-RUNG_CALLS_KEPT);
+      storage?.setItem(RUNG_CALLS_KEY, JSON.stringify(ids));
+    } catch {
+      /* Storage unavailable: a reload may ring once more. */
+    }
+  };
 
   // --- derived state ---------------------------------------------------------
   const myState = (call: VideoCall, meId: string) => call.participants.find((p) => p.user_id === meId)?.state;
 
+  /**
+   * Whether the call can ring for me: my own state is `invited` (in a
+   * conference the call is already `active` once two others answered, and a
+   * person added later is rung in a running call) and a staff member is in.
+   */
+  const mayRingFor = (call: VideoCall, meId: string) =>
+    call.state !== "ended" &&
+    // The server rings only once a staff member is in.
+    call.staff_joined_at !== null &&
+    call.initiator_user_id !== meId &&
+    myState(call, meId) === "invited";
+
   const ringingForMe = (meId: string, now: number) =>
     active.filter(
       (call) =>
-        call.state === "ringing" &&
-        // The server rings only once a staff member is in.
-        call.staff_joined_at !== null &&
-        call.initiator_user_id !== meId &&
+        mayRingFor(call, meId) &&
         call.id !== base.call?.id &&
         !handled.has(call.id) &&
+        !quiet.has(call.id) &&
         !claimedElsewhere.has(call.id) &&
-        myState(call, meId) === "invited" &&
         (firstSeen.get(call.id) ?? now) + RING_WINDOW_MS > now,
     );
+
+  /** A call nobody of staff entered yet is left out: joining it would be the first staff join that rings everybody. */
+  const computeOpen = (): VideoCall[] =>
+    active.filter((call) => call.state !== "ended" && call.staff_joined_at !== null);
 
   const computeIncoming = (): VideoCall[] => {
     const me = deps.me();
@@ -353,6 +407,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const next: VideoCallSnapshot = {
       ...base,
       incoming: computeIncoming(),
+      open: computeOpen(),
       resumable: computeResumable(),
       tiles: computeTiles(),
     };
@@ -504,12 +559,25 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
 
   const apply = (calls: VideoCall[], details: Detail[]) => {
     const now = deps.now();
+    const before = new Set(active.map((call) => call.id));
+    const wasLoaded = loadedOnce;
     active = calls;
+    loadedOnce = true;
     for (const id of [...firstSeen.keys()]) if (!calls.some((call) => call.id === id)) firstSeen.delete(id);
-    // The window starts when the call can ring here: once a staff member is in.
+    for (const id of [...quiet]) if (!calls.some((call) => call.id === id)) quiet.delete(id);
+    // The window starts when the call can ring here: the first time it shows
+    // me `invited` after a staff member is in, unless it is old news.
+    const meId = deps.me()?.id ?? null;
     for (const call of calls) {
-      if (call.state === "ringing" && call.staff_joined_at !== null && !firstSeen.has(call.id)) {
+      if (meId === null || !mayRingFor(call, meId) || firstSeen.has(call.id) || quiet.has(call.id)) continue;
+      const age = now - Date.parse(call.staff_joined_at ?? "");
+      const fresh = !(age > RING_START_LIMIT_MS);
+      const newHere = wasLoaded && !before.has(call.id);
+      if (!rungAtLoad.has(call.id) && (fresh || newHere)) {
         firstSeen.set(call.id, now);
+        rememberRung(call.id);
+      } else {
+        quiet.add(call.id);
       }
     }
 
@@ -643,8 +711,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     if (how === "end" && !call.can_end) return;
     const wasJoined = joined;
     // Closing the pre-join of a call I was rung for and never entered says
-    // no, so the caller is not left ringing; my own call is closed by the
-    // server's 5-minute rule.
+    // no, so the caller is not left ringing. Cancelling my own call that never
+    // rang (no staff member entered) is a leave: the server closes it at once.
     const meId = deps.me()?.id ?? null;
     const declines =
       how === "leave" &&
@@ -653,6 +721,13 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       meId !== null &&
       call.initiator_user_id !== meId &&
       myState(call, meId) === "invited";
+    const cancelsOwn =
+      how === "leave" &&
+      base.phase === "prejoin" &&
+      !wasJoined &&
+      meId !== null &&
+      call.initiator_user_id === meId &&
+      call.staff_joined_at === null;
     epoch += 1;
     entering = false;
     joined = false;
@@ -667,7 +742,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     await disconnecting;
     try {
       if (how === "end") await deps.api.endVideoCall(call.id);
-      else if (wasJoined) await deps.api.leaveVideoCall(call.id);
+      else if (wasJoined || cancelsOwn) await deps.api.leaveVideoCall(call.id);
       else if (declines) await deps.api.declineVideoCall(call.id);
     } catch {
       /* The server closes a call nobody is in on its own (webhook, reconciler);
@@ -677,7 +752,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     // number; the epoch stays, so a call entered meanwhile is not cut off.
     await refresh();
     leaving.delete(call.id);
-    publish();
+    publish({ finished: base.finished + 1 });
   };
 
   deps.claim.onClaimed((callId) => {
@@ -711,6 +786,18 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       handled.add(call.id);
       noResume.delete(call.id);
       publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
+    },
+
+    async addParticipant(input) {
+      const call = base.call;
+      if (!call) return;
+      // Rethrown as is: the dialog shows the refusal; the snapshot stays.
+      const answer = await deps.api.addVideoCallParticipant(call.id, input);
+      // Left (or moved on) while the add ran: the answer is not ours any more.
+      if (base.call?.id !== call.id) return;
+      // A read begun before the add must not bring the old list back.
+      refreshSeq += 1;
+      publish({ call: answer });
     },
 
     async openPrejoin(callId) {
@@ -862,6 +949,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       forget();
       active = [];
       firstSeen.clear();
+      quiet.clear();
+      rungAtLoad.clear();
+      loadedOnce = false;
+      try {
+        storage?.removeItem(RUNG_CALLS_KEY);
+      } catch {
+        /* Storage unavailable. */
+      }
       claimedElsewhere.clear();
       handled.clear();
       leaving.clear();
