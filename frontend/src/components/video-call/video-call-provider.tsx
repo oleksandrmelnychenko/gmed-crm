@@ -30,7 +30,7 @@ import {
   type CallRoom,
 } from "@/lib/video-call/livekit-room";
 import { createTabClaim } from "@/lib/video-call/tab-claim";
-import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
+import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
 import { callResetNeeded, type CallScreen } from "@/lib/video-call/view-model";
 
 /**
@@ -252,6 +252,7 @@ export function useCallScreen(): CallScreen | null {
             snapshot: call.snapshot,
             actions: call.actions,
             texts: videoCallTexts(lang),
+            staffTexts: portal ? null : videoCallStaffTexts(lang === "ru" ? "ru" : "de"),
             lang,
             portal,
             meId: call.meId,

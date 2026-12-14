@@ -2,7 +2,7 @@ import { formatRoleLabel } from "@/lib/role-labels";
 
 import type { VideoCall, VideoCallParticipant } from "./api";
 import type { VideoCallSnapshot, VideoCallStore } from "./call-store";
-import type { VideoCallLang, VideoCallTexts } from "./texts";
+import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
 /**
  * Everything a call view needs, handed down as props: the presentational
@@ -12,6 +12,8 @@ export interface CallScreen {
   snapshot: VideoCallSnapshot;
   actions: VideoCallStore;
   texts: VideoCallTexts;
+  /** The staff words (add participant); `null` in the portal. */
+  staffTexts: VideoCallStaffTexts | null;
   lang: VideoCallLang;
   /** The patient portal (roles of staff are shown as «GMED»). */
   portal: boolean;

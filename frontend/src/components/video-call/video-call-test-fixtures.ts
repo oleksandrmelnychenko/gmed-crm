@@ -2,7 +2,7 @@ import { vi } from "vitest";
 
 import type { VideoCall } from "@/lib/video-call/api";
 import type { CallTile, VideoCallSnapshot, VideoCallStore } from "@/lib/video-call/call-store";
-import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
+import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
 import type { CallScreen } from "@/lib/video-call/view-model";
 
 /** Synthetic people only. */
@@ -96,12 +96,14 @@ export function makeScreen(
   options: { lang?: VideoCallLang; portal?: boolean; isStaff?: boolean; meId?: string } = {},
 ): CallScreen {
   const lang = options.lang ?? "ru";
+  const portal = options.portal ?? false;
   return {
     snapshot: makeSnapshot(snapshot),
     actions: makeActions(),
     texts: videoCallTexts(lang),
+    staffTexts: portal ? null : videoCallStaffTexts(lang === "ru" ? "ru" : "de"),
     lang,
-    portal: options.portal ?? false,
+    portal,
     meId: options.meId ?? ME,
     isStaff: options.isStaff ?? true,
     attach: () => () => undefined,

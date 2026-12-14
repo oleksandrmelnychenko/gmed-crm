@@ -2,10 +2,11 @@ import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import type { VideoCallParticipant, VideoCallParticipantState } from "@/lib/video-call/api";
 import type { VideoCallSnapshot } from "@/lib/video-call/call-store";
 
 import { VideoCallOverlayView } from "./video-call-overlay";
-import { ME, buttonNames, makeCall, makeScreen, makeTile } from "./video-call-test-fixtures";
+import { ME, PEER, buttonNames, makeCall, makeScreen, makeTile } from "./video-call-test-fixtures";
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) => (open ? <div data-dialog-open="true">{children}</div> : null),
@@ -64,4 +65,73 @@ describe("VideoCallOverlayView", () => {
   it("is closed while collapsed", () => {
     expect(overlay({ view: "panel" })).toBe("");
   });
+
+  it("the_overlay_offers_add_participant_to_present_staff_only", () => {
+    const staff = buttonNames(overlay({}));
+    expect(staff).toContain("Добавить участника");
+    expect(addButton(overlay({}))).toContain('data-variant="default"');
+
+    // The portal has no staff words and never adds anyone.
+    const portal = buttonNames(overlay({}, { portal: true, lang: "en" }));
+    expect(portal).not.toContain("Добавить участника");
+    expect(portal).not.toContain("Add participant");
+
+    // Still in the pre-join, or not yet present: nothing to add from.
+    expect(buttonNames(overlay({ phase: "prejoin" }))).not.toContain("Добавить участника");
+    const notPresent = makeCall({
+      participants: [
+        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "invited", invited_by: "u-x" },
+        { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present", invited_by: "u-x" },
+      ],
+    });
+    expect(buttonNames(overlay({ call: notPresent }))).not.toContain("Добавить участника");
+
+    expect(buttonNames(overlay({}, { lang: "de" }))).toContain("Teilnehmer hinzufügen");
+  });
+
+  it("add_participant_is_gone_at_six_people", () => {
+    const five = makeCall({ kind: "group", participants: people(5) });
+    expect(buttonNames(overlay({ call: five }))).toContain("Добавить участника");
+    const six = makeCall({ kind: "group", participants: people(6) });
+    expect(buttonNames(overlay({ call: six }))).not.toContain("Добавить участника");
+    // A declined person no longer takes a place.
+    const sixOneDeclined = makeCall({ kind: "group", participants: people(6, { 5: "declined" }) });
+    expect(buttonNames(overlay({ call: sixOneDeclined }))).toContain("Добавить участника");
+  });
+
+  it("the_overlay_names_invited_and_declined_people_in_words", () => {
+    const call = makeCall({ kind: "group", participants: people(4, { 2: "invited", 3: "declined" }) });
+    const html = overlay({ call });
+    expect(html).toContain("Kollegin 2 · Вызов…");
+    expect(html).toContain("Kollegin 3 · Отклонено");
+    expect(html).not.toContain("Kollegin 1 · ");
+
+    const de = overlay({ call }, { lang: "de" });
+    expect(de).toContain("Kollegin 3 · Abgelehnt");
+  });
+
+  it("six_people_fit_the_tile_grid", () => {
+    const tiles = [0, 1, 2, 3, 4, 5].map((n) =>
+      makeTile({ key: `u-${n}:camera`, userId: `u-${n}`, name: `Kollegin ${n}`, role: "billing", isLocal: n === 0 }),
+    );
+    const html = overlay({ call: makeCall({ kind: "group", participants: people(6) }), tiles });
+    expect(html.match(/<figure\b/g)?.length).toBe(6);
+    expect(html).toMatch(/class="grid [^"]*lg:grid-cols-3/);
+  });
 });
+
+/** Me (present) plus `count - 1` colleagues, present unless `states` says otherwise. */
+function people(count: number, states: Record<number, VideoCallParticipantState> = {}): VideoCallParticipant[] {
+  return Array.from({ length: count }, (_, n) => ({
+    user_id: n === 0 ? ME : `u-${n}`,
+    name: n === 0 ? "Testa Muster" : `Kollegin ${n}`,
+    role: n === 0 ? "patient_manager" : "billing",
+    is_staff: true,
+    state: states[n] ?? "present",
+    invited_by: ME,
+  }));
+}
+
+function addButton(html: string): string {
+  return /<button[^>]*aria-label="Добавить участника"[^>]*>/.exec(html)?.[0] ?? "";
+}
