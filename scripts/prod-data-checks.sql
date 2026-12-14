@@ -1230,6 +1230,18 @@ FROM orders o
 WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.invoice_type = 'final' AND i.status NOT IN ('draft','cancelled'))
 ORDER BY o.created_at;
 
+-- I21 (INFO): the rows behind G04, without names or file names.
+SELECT 'I21_medical_flag_vs_category_rows' AS check_id, d.id, d.is_medical, d.access_category, d.art, d.category,
+       d.visibility, d.status, d.generated_template_id, d.document_direction, d.compliance_kind,
+       d.version_number, d.replaces_document_id IS NOT NULL AS is_new_version,
+       d.patient_id IS NOT NULL AS has_patient, d.lead_id IS NOT NULL AS has_lead, d.order_id IS NOT NULL AS has_order,
+       d.file_deleted_at IS NOT NULL AS file_deleted, d.created_at, d.updated_at
+FROM documents d
+WHERE (d.is_medical AND d.access_category IS NOT NULL AND d.access_category <> 'medical')
+   OR (NOT d.is_medical AND d.access_category = 'medical')
+ORDER BY d.created_at
+LIMIT 20;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
