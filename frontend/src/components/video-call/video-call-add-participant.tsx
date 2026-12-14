@@ -5,9 +5,28 @@ import { toast } from "@/components/ui/toast";
 import { useLang } from "@/lib/i18n";
 import type { VideoCall } from "@/lib/video-call/api";
 import type { VideoCallStore } from "@/lib/video-call/call-store";
-import type { VideoCallStaffTexts, VideoCallTexts } from "@/lib/video-call/texts";
+import { fillVideoCallText, type VideoCallStaffTexts, type VideoCallTexts } from "@/lib/video-call/texts";
 
 import { VideoCallPeoplePicker, callRefusal, type PeoplePickerSelection } from "./video-call-people-picker";
+
+/**
+ * A 403 at add names the picked person and/or people already in the call who
+ * may not be in a call with them. The picker lists neither of the latter, so
+ * they are named in the notice, from the call the adder already sees; the
+ * picked person is marked either way.
+ */
+export function addRefusal(
+  refusedIds: string[],
+  pickedId: string,
+  call: VideoCall,
+  staffTexts: VideoCallStaffTexts,
+): { refused: string[]; notice: string | null } {
+  const refused = [pickedId, ...refusedIds.filter((id) => id !== pickedId)];
+  const names = call.participants
+    .filter((person) => person.user_id !== pickedId && refusedIds.includes(person.user_id))
+    .map((person) => person.name);
+  return { refused, notice: names.length > 0 ? fillVideoCallText(staffTexts.cannot_add, { names: names.join(", ") }) : null };
+}
 
 /**
  * «Добавить участника» from the expanded call: one more person, picked from
@@ -90,8 +109,11 @@ function AddParticipantForm({
       onDone();
     } catch (error) {
       const refusal = callRefusal(error, texts, staffTexts);
-      if (refusal.kind === "refused") setRefused(refusal.userIds);
-      else if (refusal.kind === "restricted") setRefused([userId]);
+      if (refusal.kind === "refused") {
+        const shown = addRefusal(refusal.userIds, userId, call, staffTexts);
+        setRefused(shown.refused);
+        setNotice(shown.notice);
+      } else if (refusal.kind === "restricted") setRefused([userId]);
       else if (refusal.kind === "patient_required" && selection.portalHasPatientChoice) setPatientRequired(true);
       else if (refusal.kind === "message") setNotice(refusal.text);
       else if (refusal.kind === "ended") onDone();

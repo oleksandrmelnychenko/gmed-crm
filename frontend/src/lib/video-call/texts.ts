@@ -226,6 +226,8 @@ export interface VideoCallStaffTexts {
   too_many_people: string;
   already_invited: string;
   not_present: string;
+  /** `{names}`: people already in the call who block the add. */
+  cannot_add: string;
 }
 
 const STAFF_RU: VideoCallStaffTexts = {
@@ -252,6 +254,7 @@ const STAFF_RU: VideoCallStaffTexts = {
   too_many_people: "Не больше пяти человек",
   already_invited: "Уже в звонке",
   not_present: "Сначала войдите в звонок",
+  cannot_add: "Нельзя добавить: {names}",
 };
 
 const STAFF_DE: VideoCallStaffTexts = {
@@ -278,6 +281,7 @@ const STAFF_DE: VideoCallStaffTexts = {
   too_many_people: "Höchstens fünf Personen",
   already_invited: "Bereits im Anruf",
   not_present: "Treten Sie zuerst dem Anruf bei",
+  cannot_add: "Hinzufügen nicht möglich: {names}",
 };
 
 export function videoCallStaffTexts(lang: "ru" | "de"): VideoCallStaffTexts {

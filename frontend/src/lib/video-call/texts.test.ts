@@ -16,7 +16,7 @@ const STAFF_KEYS = [
   "new_call", "call_people", "search", "patient", "not_allowed", "one_patient_only", "running_now",
   "in_call", "join", "recent", "no_calls", "outgoing", "incoming", "outcome_open", "outcome_missed",
   "outcome_unanswered", "outcome_declined", "outcome_answered", "add_participant", "add",
-  "too_many_people", "already_invited", "not_present",
+  "too_many_people", "already_invited", "not_present", "cannot_add",
 ];
 
 describe("videoCallStaffTexts", () => {
