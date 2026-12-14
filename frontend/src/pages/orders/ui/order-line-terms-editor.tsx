@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { parseDiscountPercent } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../model/async-task";
 import type { PositionTaxProfile } from "../model/order-model";
 import { taxProfileLabel, taxProfilesForLine } from "./order-catalog-services-table";
 
@@ -32,13 +33,22 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
     if (parsed === null) return;
     setBusy(true);
     setError(null);
-    try {
-      await onSave({ discount_percent: parsed, tax_profile_id: profileId || null });
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await onSave({ discount_percent: parsed, tax_profile_id: profileId || null });
+        } catch (saveError) {
+          setError(
+            saveError instanceof Error
+              ? saveError.message
+              : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

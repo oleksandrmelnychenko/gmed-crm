@@ -208,4 +208,8 @@ describe("DeliverLeistungDialog", () => {
     expect(state.setDate).toHaveBeenCalledWith("order-1", "line-delivered", "2026-01-15");
     expect(state.notifyBudget).not.toHaveBeenCalled();
   });
+
+  it("returns null without mounting Dialog when closed (leistung=null)", () => {
+    expect(renderDialog(null, "ru")).toBe("");
+  });
 });

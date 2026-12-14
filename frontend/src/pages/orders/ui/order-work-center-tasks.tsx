@@ -12,6 +12,8 @@ import type { Lang } from "@/lib/i18n";
 import { localizeTaskTitle } from "@/lib/task-labels";
 import { cn } from "@/lib/utils";
 
+import { runWithFinally } from "../model/async-task";
+
 type OrderWorkCenterTask = {
   id: string;
   title: string;
@@ -71,8 +73,11 @@ export function OrderWorkCenterTasks({
 }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
-  const [items, setItems] = useState<OrderWorkCenterTask[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [loadState, setLoadState] = useState<{
+    orderId: string;
+    items: OrderWorkCenterTask[];
+    failed: boolean;
+  } | null>(null);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
@@ -81,23 +86,26 @@ export function OrderWorkCenterTasks({
   const submitInFlightRef = useRef(false);
 
   useEffect(() => {
-    let cancelled = false;
-    setFailed(false);
+    const controller = new AbortController();
     apiFetch<OrderWorkCenterTask[]>(
       `/concierge-operational-items?order_id=${encodeURIComponent(orderId)}&archive=active`,
-      { forceFresh: reloadNonce > 0 || localNonce > 0 },
+      {
+        forceFresh: reloadNonce > 0 || localNonce > 0,
+        signal: controller.signal,
+      },
     )
       .then((rows) => {
-        if (!cancelled) setItems(Array.isArray(rows) ? rows : []);
+        if (!controller.signal.aborted) {
+          setLoadState({ orderId, items: Array.isArray(rows) ? rows : [], failed: false });
+        }
       })
       .catch(() => {
-        if (!cancelled) {
-          setItems([]);
-          setFailed(true);
+        if (!controller.signal.aborted) {
+          setLoadState({ orderId, items: [], failed: true });
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [orderId, reloadNonce, localNonce]);
 
@@ -108,36 +116,42 @@ export function OrderWorkCenterTasks({
     submitInFlightRef.current = true;
     setSaving(true);
     setSaveError(null);
-    try {
-      await apiFetch("/concierge-operational-items", {
-        method: "POST",
-        body: JSON.stringify({
-          request_id: crypto.randomUUID(),
-          kind: "task",
-          title: trimmed,
-          priority: "normal",
-          task_audience: "internal",
-          order_id: orderId,
-          ...(patientId ? { patient_id: patientId } : {}),
-        }),
-      });
-      clearApiCache("/concierge-operational-items");
-      setTitle("");
-      setAdding(false);
-      setLocalNonce((current) => current + 1);
-    } catch (error) {
-      setSaveError(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось создать задачу", "Aufgabe konnte nicht erstellt werden"),
-      );
-    } finally {
-      submitInFlightRef.current = false;
-      setSaving(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch("/concierge-operational-items", {
+            method: "POST",
+            body: JSON.stringify({
+              request_id: crypto.randomUUID(),
+              kind: "task",
+              title: trimmed,
+              priority: "normal",
+              task_audience: "internal",
+              order_id: orderId,
+              ...(patientId ? { patient_id: patientId } : {}),
+            }),
+          });
+          clearApiCache("/concierge-operational-items");
+          setTitle("");
+          setAdding(false);
+          setLocalNonce((current) => current + 1);
+        } catch (error) {
+          setSaveError(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось создать задачу", "Aufgabe konnte nicht erstellt werden"),
+          );
+        }
+      },
+      () => {
+        submitInFlightRef.current = false;
+        setSaving(false);
+      },
+    );
   }
 
-  if (items === null || failed) return null;
+  const items = loadState?.orderId === orderId && !loadState.failed ? loadState.items : null;
+  if (items === null) return null;
 
   const openCount = items.filter(
     (item) => item.status !== "completed" && item.status !== "cancelled",

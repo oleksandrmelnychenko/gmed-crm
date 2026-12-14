@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import {
   Columns2,
   LoaderCircle,
@@ -50,6 +50,12 @@ export {
   type BasketOutlayDraft,
 };
 
+const EMPTY_ITEMS: BasketItem[] = [];
+const VIEW_TABS = [
+  { key: "invoice", ru: "В счёт", de: "Abrechnen", Icon: Columns2 },
+  { key: "table", ru: "Таблица", de: "Tabelle", Icon: Table2 },
+] as const;
+
 export function OrderBasketPanel({
   orderId,
   patientId,
@@ -80,52 +86,55 @@ export function OrderBasketPanel({
   canRecordPayment?: boolean;
 }) {
   const de = lang === "de";
-  const tx: Tx = (ru, german) => (de ? german : ru);
-  const [basket, setBasket] = useState<OrderBasket | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const tx: Tx = useCallback((ru, german) => (de ? german : ru), [de]);
   const [revision, setRevision] = useState(0);
+  const fetchKey = `${orderId}:${revision}:${reloadNonce ?? 0}`;
+  const [basketState, setBasketState] = useState<{
+    key: string;
+    basket: OrderBasket | null;
+    errorCause: unknown;
+  }>({ key: "", basket: null, errorCause: null });
   const [dialog, setDialog] = useState<"service" | "outlay" | null>(null);
-  const [draft, setDraft] = useState<BasketOutlayDraft | null>(null);
+  const [dismissedDraftKey, setDismissedDraftKey] = useState<number | null>(null);
   const [editing, setEditing] = useState<BasketItem | null>(null);
   const [removing, setRemoving] = useState<BasketItem | null>(null);
   const [view, setView] = useState<"invoice" | "table">(billingView ? "invoice" : "table");
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     fetchOrderBasket(orderId)
       .then((value) => {
         if (!active) return;
-        setBasket(value);
-        setError(null);
+        setBasketState({ key: fetchKey, basket: value, errorCause: null });
       })
-      .catch((reason) => {
-        if (active) {
-          setError(
-            localizeBasketError(
-              reason,
-              lang,
-              lang === "de" ? "Leistungskorb nicht geladen" : "Корзина не загружена",
-              currency,
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setBasketState((prev) => ({
+          key: fetchKey,
+          basket: prev.basket && prev.basket.order_id === orderId ? prev.basket : null,
+          errorCause: reason,
+        }));
       });
     return () => {
       active = false;
     };
-  }, [orderId, revision, reloadNonce, lang, currency]);
+  }, [orderId, fetchKey]);
 
-  useEffect(() => {
-    if (!outlayDraft || !basket || !canEdit) return;
-    setDraft(outlayDraft);
-    setDialog("outlay");
-    onOutlayDraftUsed?.();
-  }, [outlayDraft, basket, canEdit, onOutlayDraftUsed]);
+  const basket = basketState.basket && basketState.basket.order_id === orderId ? basketState.basket : null;
+  const loading = basketState.key !== fetchKey;
+  const error =
+    basketState.errorCause !== null
+      ? localizeBasketError(
+          basketState.errorCause,
+          lang,
+          de ? "Leistungskorb nicht geladen" : "Корзина не загружена",
+          currency,
+        )
+      : null;
+
+  const activeOutlayDraft =
+    basket && canEdit && outlayDraft && dismissedDraftKey !== outlayDraft.key ? outlayDraft : null;
+  const activeDialog = dialog ?? (activeOutlayDraft ? "outlay" : null);
 
   const reload = useCallback(() => {
     clearApiCache(`/orders/${orderId}`);
@@ -134,8 +143,23 @@ export function OrderBasketPanel({
     else setRevision((value) => value + 1);
   }, [onChanged, orderId]);
 
-  const money = (value: unknown) => formatMoneyAmount(value, basket?.currency || currency);
-  const items = useMemo(() => basket?.items ?? [], [basket]);
+  const basketCurrency = basket?.currency || currency;
+  const money = useCallback(
+    (value: unknown) => formatMoneyAmount(value, basketCurrency),
+    [basketCurrency],
+  );
+  const items = basket?.items ?? EMPTY_ITEMS;
+
+  const handleCloseCreateDialog = useCallback(() => {
+    if (activeOutlayDraft) {
+      setDismissedDraftKey(activeOutlayDraft.key);
+      onOutlayDraftUsed?.();
+    }
+    setDialog(null);
+  }, [activeOutlayDraft, onOutlayDraftUsed]);
+
+  const handleCloseEditDialog = useCallback(() => setEditing(null), []);
+  const handleCloseRemoveDialog = useCallback(() => setRemoving(null), []);
 
   return (
     <section className="space-y-3" data-testid="order-basket-panel">
@@ -154,12 +178,7 @@ export function OrderBasketPanel({
                 aria-label={tx("Режим отображения корзины", "Ansicht des Leistungskorbs")}
                 className="inline-flex h-8 items-center rounded-lg border border-border bg-muted/80 p-0.5"
               >
-                {(
-                  [
-                    { key: "invoice", label: tx("В счёт", "Abrechnen"), Icon: Columns2 },
-                    { key: "table", label: tx("Таблица", "Tabelle"), Icon: Table2 },
-                  ] as const
-                ).map(({ key, label, Icon }) => {
+                {VIEW_TABS.map(({ key, ru, de: deLabel, Icon }) => {
                   const active = view === key;
                   return (
                     <button
@@ -173,10 +192,10 @@ export function OrderBasketPanel({
                           ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/70"
                           : "font-medium text-muted-foreground hover:text-foreground",
                       )}
-                      onClick={() => setView(key)}
+                      onClick={() => startTransition(() => setView(key))}
                     >
                       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span>{label}</span>
+                      <span>{tx(ru, deLabel)}</span>
                     </button>
                   );
                 })}
@@ -255,27 +274,26 @@ export function OrderBasketPanel({
       {basket ? <BasketSumsFooter basket={basket} tx={tx} money={money} /> : null}
       {basket ? <BasketConciergeRows basket={basket} tx={tx} de={de} /> : null}
 
-      {basket && dialog ? (
+      {basket && activeDialog ? (
         <BasketItemDialog
-          mode={dialog}
+          key={activeOutlayDraft ? `outlay-draft-${activeOutlayDraft.key}` : `create-${activeDialog}`}
+          mode={activeDialog}
           item={null}
-          draft={dialog === "outlay" ? draft : null}
-          canRecordPayment={canRecordPayment && dialog === "outlay"}
+          draft={activeDialog === "outlay" ? activeOutlayDraft : null}
+          canRecordPayment={canRecordPayment && activeDialog === "outlay"}
           basket={basket}
           orderId={orderId}
           patientId={patientId}
           currentUserId={currentUserId}
           tx={tx}
           de={de}
-          onClose={() => {
-            setDialog(null);
-            setDraft(null);
-          }}
+          onClose={handleCloseCreateDialog}
           onSaved={reload}
         />
       ) : null}
       {basket && editing ? (
         <BasketItemDialog
+          key={`edit-${editing.id}`}
           mode={editing.is_cost_passthrough ? "outlay" : "service"}
           item={editing}
           basket={basket}
@@ -284,18 +302,19 @@ export function OrderBasketPanel({
           currentUserId={currentUserId}
           tx={tx}
           de={de}
-          onClose={() => setEditing(null)}
+          onClose={handleCloseEditDialog}
           onSaved={reload}
         />
       ) : null}
       {removing ? (
         <RemoveBasketItemDialog
+          key={`remove-${removing.id}`}
           item={removing}
           orderId={orderId}
           lang={lang}
           tx={tx}
           money={money}
-          onClose={() => setRemoving(null)}
+          onClose={handleCloseRemoveDialog}
           onRemoved={reload}
         />
       ) : null}

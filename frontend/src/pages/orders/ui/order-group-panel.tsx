@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,7 @@ import {
   type OrderGroup,
   type PayerRelationChoice,
 } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import { formatCurrency } from "../model/order-model";
 import {
   EMPTY_ORDER_PAYER,
@@ -99,6 +100,14 @@ export function orderPayerRoleWithoutEntity(
   return Boolean(form.role) && !hasPayerEntity;
 }
 
+type GroupPanelError =
+  | { kind: "raw"; message: string }
+  | { kind: "load_failed" }
+  | { kind: "action_failed" }
+  | { kind: "payer_required" };
+
+const EMPTY_RELATION_CHOICES: PayerRelationChoice[] = [];
+
 export function OrderGroupPanel({
   orderId,
   canManage = true,
@@ -114,7 +123,7 @@ export function OrderGroupPanel({
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
 
   const [group, setGroup] = useState<OrderGroup | null>(null);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<GroupPanelError | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -123,7 +132,10 @@ export function OrderGroupPanel({
   const [searching, setSearching] = useState(false);
   const [payer, setPayer] = useState<OrderPayerForm>(EMPTY_ORDER_PAYER);
   const payerEmailNoMail = useEmailDomainStatus(payer.email) === "no_mail";
-  const [relationChoices, setRelationChoices] = useState<PayerRelationChoice[]>([]);
+  const [relationChoicesState, setRelationChoicesState] = useState<{
+    patientId: string;
+    choices: PayerRelationChoice[];
+  } | null>(null);
   const updatePayer = (patch: Partial<OrderPayerForm>) =>
     setPayer((current) => ({ ...current, ...patch }));
 
@@ -133,18 +145,19 @@ export function OrderGroupPanel({
   }
 
   const headPatientId = group?.head.patient_id ?? null;
+  const relationChoices =
+    headPatientId && relationChoicesState?.patientId === headPatientId
+      ? relationChoicesState.choices
+      : EMPTY_RELATION_CHOICES;
   useEffect(() => {
-    if (!headPatientId) {
-      setRelationChoices([]);
-      return;
-    }
+    if (!headPatientId) return;
     let active = true;
     fetchPayerRelationChoices(headPatientId)
       .then((choices) => {
-        if (active) setRelationChoices(choices);
+        if (active) setRelationChoicesState({ patientId: headPatientId, choices });
       })
       .catch(() => {
-        if (active) setRelationChoices([]);
+        if (active) setRelationChoicesState({ patientId: headPatientId, choices: [] });
       });
     return () => {
       active = false;
@@ -156,16 +169,16 @@ export function OrderGroupPanel({
     fetchOrderGroup(orderId)
       .then((value) => {
         if (active) {
-          setError("");
+          setErrorState(null);
           applyGroup(value);
         }
       })
       .catch((nextError: unknown) => {
         if (active) {
-          setError(
+          setErrorState(
             nextError instanceof Error
-              ? localizedOrderGroupError(nextError.message, tx)
-              : tx("Не удалось загрузить группу", "Gruppe konnte nicht geladen werden"),
+              ? { kind: "raw", message: nextError.message }
+              : { kind: "load_failed" },
           );
         }
       });
@@ -174,45 +187,69 @@ export function OrderGroupPanel({
     };
   }, [orderId, refreshKey]);
 
+  const error =
+    errorState === null
+      ? ""
+      : errorState.kind === "raw"
+        ? localizedOrderGroupError(errorState.message, tx)
+        : errorState.kind === "load_failed"
+          ? tx("Не удалось загрузить группу", "Gruppe konnte nicht geladen werden")
+          : errorState.kind === "action_failed"
+            ? tx("Действие не удалось", "Aktion fehlgeschlagen")
+            : tx(
+                "Сначала выберите родственника, пациента-плательщика или укажите имя плательщика.",
+                "Bitte zuerst einen Angehörigen, zahlenden Patienten oder Namen des Zahlers angeben.",
+              );
+
   async function run(
     action: () => Promise<unknown>,
     reloadOnly = false,
     onSuccess?: () => void,
   ) {
     setBusy(true);
-    setError("");
-    try {
-      const result = await action();
-      if (reloadOnly || !result || typeof result !== "object") {
-        applyGroup(await fetchOrderGroup(orderId));
-      } else {
-        applyGroup(result as OrderGroup);
-      }
-      onSuccess?.();
-    } catch (nextError) {
-      setError(
-        nextError instanceof Error
-          ? localizedOrderGroupError(nextError.message, tx)
-          : tx("Действие не удалось", "Aktion fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    setErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const result = await action();
+          if (reloadOnly || !result || typeof result !== "object") {
+            applyGroup(await fetchOrderGroup(orderId));
+          } else {
+            applyGroup(result as OrderGroup);
+          }
+          onSuccess?.();
+        } catch (nextError) {
+          setErrorState(
+            nextError instanceof Error
+              ? { kind: "raw", message: nextError.message }
+              : { kind: "action_failed" },
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function runSearch() {
     if (!group) return;
     setSearching(true);
-    setError("");
-    try {
-      const results = await searchOrders(searchQuery);
-      const subIds = group.subs.map((sub) => sub.id);
-      setCandidates(orderGroupCandidates(results, group.head.id, subIds));
-    } catch {
-      setCandidates([]);
-    } finally {
-      setSearching(false);
-    }
+    setErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const results = await searchOrders(searchQuery);
+          const subIds = group.subs.map((sub) => sub.id);
+          setCandidates(orderGroupCandidates(results, group.head.id, subIds));
+        } catch {
+          setCandidates([]);
+        }
+      },
+      () => {
+        setSearching(false);
+      },
+    );
   }
 
   function toggleSelected(id: string) {
@@ -220,6 +257,8 @@ export function OrderGroupPanel({
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     );
   }
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   if (!group) {
     return (
@@ -231,7 +270,6 @@ export function OrderGroupPanel({
 
   const viewingHead = group.head.id === orderId;
   const payerRoleWithoutEntity = orderPayerRoleWithoutEntity(payer);
-  const selectedIdSet = new Set(selectedIds);
 
   return (
     <div className="min-w-0">
@@ -559,12 +597,7 @@ export function OrderGroupPanel({
               disabled={busy || !isPlausiblePayerEmail(payer.email) || payerEmailNoMail || payerRoleWithoutEntity}
               onClick={() => {
                 if (payerRoleWithoutEntity) {
-                  setError(
-                    tx(
-                      "Сначала выберите родственника, пациента-плательщика или укажите имя плательщика.",
-                      "Bitte zuerst einen Angehörigen, zahlenden Patienten oder Namen des Zahlers angeben.",
-                    ),
-                  );
+                  setErrorState({ kind: "payer_required" });
                   return;
                 }
                 void run(

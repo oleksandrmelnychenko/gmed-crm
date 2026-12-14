@@ -59,6 +59,15 @@ import type {
 } from "../../model/types";
 import { EmptyState } from "../shared/orders-primitives";
 
+const LIST_MOBILE_DETAIL_COLS_SCOPED = ["patient", "phase", "status", "created_at"];
+const LIST_MOBILE_DETAIL_COLS_FULL = [
+  "patient",
+  "total_estimated",
+  "phase",
+  "status",
+  "created_at",
+];
+
 export type OrdersListSectionProps = {
   orders: OrderSummary[];
   loading: boolean;
@@ -122,7 +131,7 @@ export function OrdersListSection({
 
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
 
-  const orderPaginationResetKey = JSON.stringify(filters);
+  const orderPaginationResetKey = `${filters.search}\u0000${filters.phase}\u0000${filters.status}\u0000${filters.patientId}\u0000${filters.providerId}\u0000${filters.providerTaxonomyNodeId}\u0000${filters.doctorId}`;
   const anyQuickFilterActive =
     assignedToMe ||
     filters.search.trim() !== "" ||
@@ -381,8 +390,8 @@ export function OrdersListSection({
           mobilePrimaryColumnId="order_number"
           mobileDetailColumnIds={
             readsOnlyOrderPart
-              ? ["patient", "phase", "status", "created_at"]
-              : ["patient", "total_estimated", "phase", "status", "created_at"]
+              ? LIST_MOBILE_DETAIL_COLS_SCOPED
+              : LIST_MOBILE_DETAIL_COLS_FULL
           }
           toolbarClassName="items-end gap-2.5 bg-muted/[0.14] px-4 py-3 sm:flex-wrap sm:overflow-x-visible"
           toolbarStart={

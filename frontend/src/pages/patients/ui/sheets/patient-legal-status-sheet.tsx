@@ -24,6 +24,7 @@ import {
   type PatientLegalStatusEvidence,
   useLegalStatusLabels,
 } from "../../model/legal-status";
+import { runWithFinally } from "../../model/async-task";
 import { FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -43,15 +44,7 @@ function legalStatusFormReducer(
     : action;
 }
 
-export function PatientLegalStatusSheet({
-  patientId,
-  initial,
-  evidence,
-  complianceNote = null,
-  open,
-  onOpenChange,
-  onSaved,
-}: {
+export function PatientLegalStatusSheet(props: {
   patientId: string;
   initial: PatientLegalStatus;
   evidence?: PatientLegalStatusEvidence;
@@ -60,6 +53,8 @@ export function PatientLegalStatusSheet({
   onOpenChange: (v: boolean) => void;
   onSaved: () => void;
 }) {
+  const { patientId, initial, evidence, open, onOpenChange, onSaved } = props;
+  const complianceNote = props.complianceNote ?? null;
   return (
     <PatientLegalStatusSheetContent
       key={`${patientId}:${open ? "open" : "closed"}:${serializePatientLegalStatus(initial)}`}
@@ -114,21 +109,26 @@ function PatientLegalStatusSheetContent({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    try {
-      await apiFetch(`/patients/${patientId}/update`, {
-        method: "POST",
-        body: JSON.stringify({
-          legal_status: serializePatientLegalStatus(form),
-        }),
-      });
-      toast.success(t.patient_legal_sheet_saved);
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/patients/${patientId}/update`, {
+            method: "POST",
+            body: JSON.stringify({
+              legal_status: serializePatientLegalStatus(form),
+            }),
+          });
+          toast.success(t.patient_legal_sheet_saved);
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t.common_failed_update);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

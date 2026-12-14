@@ -214,10 +214,15 @@ export function ordersPageReducer(
   current: OrdersPageState,
   patch: OrdersPagePatch,
 ): OrdersPageState {
-  return {
-    ...current,
-    ...(typeof patch === "function" ? patch(current) : patch),
-  };
+  const nextPatch = typeof patch === "function" ? patch(current) : patch;
+  let changed = false;
+  for (const key of Object.keys(nextPatch) as Array<keyof OrdersPageState>) {
+    if (!Object.is(current[key], nextPatch[key])) {
+      changed = true;
+      break;
+    }
+  }
+  return changed ? { ...current, ...nextPatch } : current;
 }
 
 export function resolveOrdersPageStateAction<T>(
@@ -239,11 +244,61 @@ export function createOrdersPageFieldPatch<K extends keyof OrdersPageState>(
     }) as Partial<OrdersPageState>;
 }
 
+const PLURAL_RULES_CACHE = new Map<Lang, Intl.PluralRules>();
+
+function pluralRulesFor(lang: Lang): Intl.PluralRules {
+  let rules = PLURAL_RULES_CACHE.get(lang);
+  if (!rules) {
+    rules = new Intl.PluralRules(lang);
+    PLURAL_RULES_CACHE.set(lang, rules);
+  }
+  return rules;
+}
+
+const COMPLETION_BLOCKING_LABELS: Record<string, readonly [string, string]> = {
+  "Order must reach the follow-up phase before completion": [
+    "Der Auftrag muss vor dem Abschluss die Nachsorgephase erreichen.",
+    "Перед завершением заказ должен перейти в этап наблюдения.",
+  ],
+  "Follow-up state has not been prepared": [
+    "Die Nachsorge wurde noch nicht vorbereitet.",
+    "Этап наблюдения ещё не подготовлен.",
+  ],
+  "Doctor follow-up must be completed or marked not required": [
+    "Die ärztliche Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
+    "Врачебное наблюдение нужно завершить или отметить как необязательное.",
+  ],
+  "1-week follow-up must be completed or marked not required": [
+    "Die 1-Wochen-Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
+    "Наблюдение через неделю нужно завершить или отметить как необязательное.",
+  ],
+  "1-month follow-up must be completed or marked not required": [
+    "Die 1-Monats-Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
+    "Наблюдение через месяц нужно завершить или отметить как необязательное.",
+  ],
+  "6-month follow-up must be completed or marked not required": [
+    "Die 6-Monats-Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
+    "Наблюдение через шесть месяцев нужно завершить или отметить как необязательное.",
+  ],
+  "Package-end follow-up must be completed or marked not required": [
+    "Die Nachsorge zum Paketende muss abgeschlossen oder als nicht erforderlich markiert sein.",
+    "Наблюдение по окончании пакета нужно завершить или отметить как необязательное.",
+  ],
+  "Results handoff must be completed or marked not required": [
+    "Die Ergebnisübergabe muss abgeschlossen oder als nicht erforderlich markiert sein.",
+    "Передачу результатов нужно завершить или отметить как необязательную.",
+  ],
+};
+
+const OPEN_WORKFLOW_ITEMS_RE = /^(\d+) workflow checklist item\(s\) are still open$/;
+const UNSETTLED_SERVICES_RE = /^(\d+) service item\(s\) are not approved or invoiced$/;
+
 export function createOrderUiTextFormatter(lang: Lang, t: Translations) {
+  const pluralRules = pluralRulesFor(lang);
   return (key: string, values?: UiTextValues) => {
     const count = values?.count;
     if (typeof count === "number") {
-      const plural = t.uiText[`${key}_${new Intl.PluralRules(lang).select(count)}`];
+      const plural = t.uiText[`${key}_${pluralRules.select(count)}`];
       if (plural) return formatUiText(plural, values);
     }
     return formatUiText(t.uiText[key] ?? key, values);
@@ -459,53 +514,15 @@ export function createOrderPageLabels(lang: Lang, t: Translations) {
     return l(key);
   };
   const localizedBlockingReason = (reason: string) => {
-    const completionLabels: Record<string, [string, string]> = {
-      "Order must reach the follow-up phase before completion": [
-        "Der Auftrag muss vor dem Abschluss die Nachsorgephase erreichen.",
-        "Перед завершением заказ должен перейти в этап наблюдения.",
-      ],
-      "Follow-up state has not been prepared": [
-        "Die Nachsorge wurde noch nicht vorbereitet.",
-        "Этап наблюдения ещё не подготовлен.",
-      ],
-      "Doctor follow-up must be completed or marked not required": [
-        "Die ärztliche Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
-        "Врачебное наблюдение нужно завершить или отметить как необязательное.",
-      ],
-      "1-week follow-up must be completed or marked not required": [
-        "Die 1-Wochen-Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
-        "Наблюдение через неделю нужно завершить или отметить как необязательное.",
-      ],
-      "1-month follow-up must be completed or marked not required": [
-        "Die 1-Monats-Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
-        "Наблюдение через месяц нужно завершить или отметить как необязательное.",
-      ],
-      "6-month follow-up must be completed or marked not required": [
-        "Die 6-Monats-Nachsorge muss abgeschlossen oder als nicht erforderlich markiert sein.",
-        "Наблюдение через шесть месяцев нужно завершить или отметить как необязательное.",
-      ],
-      "Package-end follow-up must be completed or marked not required": [
-        "Die Nachsorge zum Paketende muss abgeschlossen oder als nicht erforderlich markiert sein.",
-        "Наблюдение по окончании пакета нужно завершить или отметить как необязательное.",
-      ],
-      "Results handoff must be completed or marked not required": [
-        "Die Ergebnisübergabe muss abgeschlossen oder als nicht erforderlich markiert sein.",
-        "Передачу результатов нужно завершить или отметить как необязательную.",
-      ],
-    };
-    const completionLabel = completionLabels[reason];
+    const completionLabel = COMPLETION_BLOCKING_LABELS[reason];
     if (completionLabel) return lang === "de" ? completionLabel[0] : completionLabel[1];
-    const openWorkflowItems = reason.match(
-      /^(\d+) workflow checklist item\(s\) are still open$/,
-    );
+    const openWorkflowItems = OPEN_WORKFLOW_ITEMS_RE.exec(reason);
     if (openWorkflowItems) {
       return lang === "de"
         ? `${openWorkflowItems[1]} Workflow-Punkt(e) sind noch offen.`
         : `В чеклисте ещё открыто пунктов: ${openWorkflowItems[1]}.`;
     }
-    const unsettledServices = reason.match(
-      /^(\d+) service item\(s\) are not approved or invoiced$/,
-    );
+    const unsettledServices = UNSETTLED_SERVICES_RE.exec(reason);
     if (unsettledServices) {
       return lang === "de"
         ? `Noch nicht freigegebene oder abgerechnete Leistungen: ${unsettledServices[1]}.`
@@ -652,46 +669,49 @@ export function createBlankLeistungFormForOrder(
 }
 
 export function summarizeServiceGroupMetrics(groups: OrderServiceGroup[]) {
+  let participants = 0;
+  let generated = 0;
+  for (const group of groups) {
+    participants += group.participants?.length ?? 0;
+    generated += group.generated_line_count ?? 0;
+  }
   return {
     total: groups.length,
-    participants: groups.reduce(
-      (sum, group) => sum + (group.participants?.length ?? 0),
-      0,
-    ),
-    generated: groups.reduce(
-      (sum, group) => sum + (group.generated_line_count ?? 0),
-      0,
-    ),
+    participants,
+    generated,
   };
 }
 
 export function summarizeExternalInvoiceMetrics(
   invoices: ExternalInvoice[] | undefined,
 ) {
-  const items = (invoices ?? []).filter((item) => item.status !== "cancelled");
+  let total = 0;
+  let overdue = 0;
+  let paid = 0;
+  let gross = 0;
+  let receivable = 0;
+  let allocated = 0;
+  let liability = 0;
+  if (invoices) {
+    for (const item of invoices) {
+      if (item.status === "cancelled") continue;
+      total += 1;
+      if (item.status === "overdue") overdue += 1;
+      else if (item.status === "paid") paid += 1;
+      gross += numberFromUnknown(item.amount_gross) ?? 0;
+      receivable += numberFromUnknown(item.remaining_receivable_gross) ?? 0;
+      allocated += numberFromUnknown(item.allocated_receivable_gross) ?? 0;
+      liability += numberFromUnknown(item.provider_liability_gross) ?? 0;
+    }
+  }
   return {
-    total: items.length,
-    overdue: items.filter((item) => item.status === "overdue").length,
-    paid: items.filter((item) => item.status === "paid").length,
-    gross: items.reduce(
-      (sum, item) => sum + (numberFromUnknown(item.amount_gross) ?? 0),
-      0,
-    ),
-    receivable: items.reduce(
-      (sum, item) =>
-        sum + (numberFromUnknown(item.remaining_receivable_gross) ?? 0),
-      0,
-    ),
-    allocated: items.reduce(
-      (sum, item) =>
-        sum + (numberFromUnknown(item.allocated_receivable_gross) ?? 0),
-      0,
-    ),
-    liability: items.reduce(
-      (sum, item) =>
-        sum + (numberFromUnknown(item.provider_liability_gross) ?? 0),
-      0,
-    ),
+    total,
+    overdue,
+    paid,
+    gross,
+    receivable,
+    allocated,
+    liability,
   };
 }
 

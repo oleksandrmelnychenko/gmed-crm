@@ -13,8 +13,10 @@ type DunningAction =
   | { type: "replace"; state: DunningState }
   | { type: "append"; event: DunningEvent };
 
+const EMPTY_DUNNING_EVENTS: DunningEvent[] = [];
+
 const EMPTY_DUNNING_STATE: DunningState = {
-  dunningEvents: [],
+  dunningEvents: EMPTY_DUNNING_EVENTS,
   settledKey: "",
 };
 
@@ -37,12 +39,7 @@ export function usePatientInvoiceDunningEvents(invoiceId: string) {
   );
 
   useEffect(() => {
-    if (!invoiceId) {
-      startTransition(() => {
-        dispatchDunningState({ type: "replace", state: EMPTY_DUNNING_STATE });
-      });
-      return;
-    }
+    if (!invoiceId) return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -62,7 +59,7 @@ export function usePatientInvoiceDunningEvents(invoiceId: string) {
         startTransition(() => {
           dispatchDunningState({
             type: "replace",
-            state: { dunningEvents: [], settledKey: invoiceId },
+            state: { dunningEvents: EMPTY_DUNNING_EVENTS, settledKey: invoiceId },
           });
         });
       });
@@ -76,11 +73,11 @@ export function usePatientInvoiceDunningEvents(invoiceId: string) {
     dispatchDunningState({ type: "append", event });
   }, []);
 
-  const ready = dunningState.settledKey === invoiceId;
+  const ready = Boolean(invoiceId) && dunningState.settledKey === invoiceId;
 
   return {
     appendDunningEvent,
-    dunningEvents: ready ? dunningState.dunningEvents : [],
+    dunningEvents: ready ? dunningState.dunningEvents : EMPTY_DUNNING_EVENTS,
     dunningEventsLoading: Boolean(invoiceId) && !ready,
   };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { CircleSlash, FileCheck, Flower2, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -18,6 +18,7 @@ import {
   isNoKnownAllergies,
   NO_KNOWN_ALLERGIES,
   NO_KNOWN_ALLERGIES_TEXT,
+  normalizeAllergyCategory,
   sortAllergiesCriticalFirst,
   splitAllergiesByPriority,
   withoutNoKnownAllergies,
@@ -29,15 +30,25 @@ import {
 import { allergySeverityLabel } from "@/pages/patients/model/allergy-severity";
 import type { ClinicalWarning } from "@/pages/patients/data/patient-clinical";
 
+import { runWithFinally } from "../../../model/async-task";
 import {
   trimDraftStrings,
   type Bilingual,
 } from "./clinical-entry-shared";
-import {
-  AllergyChecklistDialog,
-  AllergyEditDialog,
-  editedAllergyCategory,
-} from "./patient-allergy-dialogs";
+
+const LazyAllergyChecklistDialog = lazy(async () => {
+  const mod = await import("./patient-allergy-dialogs");
+  return { default: mod.AllergyChecklistDialog };
+});
+
+const LazyAllergyEditDialog = lazy(async () => {
+  const mod = await import("./patient-allergy-dialogs");
+  return { default: mod.AllergyEditDialog };
+});
+
+function editedAllergyCategory(warning: ClinicalWarning): ClinicalWarning["allergy_category"] {
+  return isNoKnownAllergies(warning) ? NO_KNOWN_ALLERGIES : normalizeAllergyCategory(warning.allergy_category);
+}
 
 function AllergyEntryMeta({ warning, tx }: { warning: ClinicalWarning; tx: Bilingual }) {
   const updated = warning.updated_at ?? warning.created_at ?? null;
@@ -76,14 +87,7 @@ function AllergyEntryMeta({ warning, tx }: { warning: ClinicalWarning; tx: Bilin
   );
 }
 
-export function PatientAllergySection({
-  items,
-  canManage,
-  lang,
-  onSave,
-  variant = "compact",
-  patientId,
-}: {
+export function PatientAllergySection(props: {
   items: ClinicalWarning[];
   canManage: boolean;
   lang: string;
@@ -91,19 +95,22 @@ export function PatientAllergySection({
   variant?: "compact" | "card";
   patientId?: string;
 }) {
+  const { items, canManage, lang, onSave, patientId } = props;
+  const variant = props.variant ?? "compact";
   const uiLang: AllergyLang = lang === "de" ? "de" : "ru";
   const tx: Bilingual = (ru, de) => (uiLang === "de" ? de : ru);
 
-  const [list, setList] = useState<ClinicalWarning[]>(items);
+  const [optimisticList, setOptimisticList] = useState<{
+    baseItems: ClinicalWarning[];
+    items: ClinicalWarning[];
+  } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [checklist, setChecklist] = useState<AllergyChecklistDraft>(createEmptyAllergyChecklistDraft);
   const [editing, setEditing] = useState<{ index: number; draft: ClinicalWarning } | null>(null);
   const [busy, setBusy] = useState(false);
   const [proofBusy, setProofBusy] = useState(false);
 
-  useEffect(() => {
-    if (!addOpen && !editing) setList(items);
-  }, [items, addOpen, editing]);
+  const list = optimisticList?.baseItems === items ? optimisticList.items : items;
 
   const indexed = list.map((item, index) => ({
     item,
@@ -119,37 +126,42 @@ export function PatientAllergySection({
   async function uploadProof(file: File) {
     if (!patientId) return;
     setProofBusy(true);
-    try {
-      const created = await uploadPatientDocument(
-        buildPatientDocumentUploadFormData(
-          {
-            ...blankDocumentUploadForm(),
-            autoName: "Allergienachweis",
-            art: "befund",
-            category: "medical",
-            isMedical: true,
-            status: "active",
-            visibility: "internal",
-          },
-          patientId,
-          file,
-        ),
-      );
-      setEditing((current) =>
-        current
-          ? {
-              ...current,
-              draft: { ...current.draft, proof_document_id: created.id, proof_document_name: file.name },
-            }
-          : current,
-      );
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"),
-      );
-    } finally {
-      setProofBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await uploadPatientDocument(
+            buildPatientDocumentUploadFormData(
+              {
+                ...blankDocumentUploadForm(),
+                autoName: "Allergienachweis",
+                art: "befund",
+                category: "medical",
+                isMedical: true,
+                status: "active",
+                visibility: "internal",
+              },
+              patientId,
+              file,
+            ),
+          );
+          setEditing((current) =>
+            current
+              ? {
+                  ...current,
+                  draft: { ...current.draft, proof_document_id: created.id, proof_document_name: file.name },
+                }
+              : current,
+          );
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"),
+          );
+        }
+      },
+      () => {
+        setProofBusy(false);
+      },
+    );
   }
 
   function updateChecklistCategory(
@@ -165,20 +177,30 @@ export function PatientAllergySection({
   async function persist(next: ClinicalWarning[]) {
     const sorted = sortAllergiesCriticalFirst(next);
     setBusy(true);
-    try {
-      const saved = await onSave(sorted);
-      setList(Array.isArray(saved) ? sortAllergiesCriticalFirst(saved as ClinicalWarning[]) : sorted);
-      setAddOpen(false);
-      setEditing(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        let saved: unknown;
+        try {
+          saved = await onSave(sorted);
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
+          );
+          return;
+        }
+        setOptimisticList({
+          baseItems: items,
+          items: Array.isArray(saved) ? sortAllergiesCriticalFirst(saved as ClinicalWarning[]) : sorted,
+        });
+        setAddOpen(false);
+        setEditing(null);
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   function submitChecklist() {
@@ -237,12 +259,14 @@ export function PatientAllergySection({
       </div>
     ) : null;
 
-  const renderRow = (warning: ClinicalWarning, index: number, isCritical: boolean) => {
+  const renderRow = (warning: ClinicalWarning, rowPosition: number, isCritical: boolean) => {
     const categoryText = allergyCategoryLabel(warning.allergy_category, uiLang);
     const severityText = warning.severity ? allergySeverityLabel(warning.severity, uiLang) : null;
+    const rowKey = warning.id
+      ?? `${warning.allergy_category ?? ""}|${warning.label}|${warning.reaction ?? ""}|${warning.severity ?? ""}|${warning.note ?? ""}|${warning.created_at ?? ""}`;
     return (
       <div
-        key={warning.id ?? `${warning.label}-${index}`}
+        key={rowKey}
         data-testid={isCritical ? "allergy-row-critical" : "allergy-row-other"}
         className={cn(
           "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border px-3 py-2",
@@ -301,7 +325,7 @@ export function PatientAllergySection({
           ) : null}
           <AllergyEntryMeta warning={warning} tx={tx} />
         </div>
-        {renderActions(warning, index)}
+        {renderActions(warning, rowPosition)}
       </div>
     );
   };
@@ -467,35 +491,43 @@ export function PatientAllergySection({
         )}
       </div>
 
-      <AllergyChecklistDialog
-        open={addOpen}
-        checklist={checklist}
-        checklistValid={checklistValid}
-        busy={busy}
-        uiLang={uiLang}
-        tx={tx}
-        onClose={() => setAddOpen(false)}
-        onUpdateCategory={updateChecklistCategory}
-        onSubmit={submitChecklist}
-      />
+      {addOpen ? (
+        <Suspense fallback={null}>
+          <LazyAllergyChecklistDialog
+            open
+            checklist={checklist}
+            checklistValid={checklistValid}
+            busy={busy}
+            uiLang={uiLang}
+            tx={tx}
+            onClose={() => setAddOpen(false)}
+            onUpdateCategory={updateChecklistCategory}
+            onSubmit={submitChecklist}
+          />
+        </Suspense>
+      ) : null}
 
-      <AllergyEditDialog
-        editing={editing}
-        editingNone={editingNone}
-        busy={busy}
-        proofBusy={proofBusy}
-        patientId={patientId}
-        uiLang={uiLang}
-        tx={tx}
-        onClose={() => setEditing(null)}
-        onChangeDraft={(updater) =>
-          setEditing((current) =>
-            current ? { ...current, draft: updater(current.draft) } : current,
-          )
-        }
-        onUploadProof={(file) => void uploadProof(file)}
-        onSubmit={submitEdit}
-      />
+      {editing ? (
+        <Suspense fallback={null}>
+          <LazyAllergyEditDialog
+            editing={editing}
+            editingNone={editingNone}
+            busy={busy}
+            proofBusy={proofBusy}
+            patientId={patientId}
+            uiLang={uiLang}
+            tx={tx}
+            onClose={() => setEditing(null)}
+            onChangeDraft={(updater) =>
+              setEditing((current) =>
+                current ? { ...current, draft: updater(current.draft) } : current,
+              )
+            }
+            onUploadProof={(file) => void uploadProof(file)}
+            onSubmit={submitEdit}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

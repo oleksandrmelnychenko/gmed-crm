@@ -1,8 +1,6 @@
 export {
   PatientsPage,
 } from "./list-page";
-export { MemoizedCreatePatientSheet } from "./ui/sheets/create-patient-sheet";
-export { MemoizedPatientDetailSheet } from "./ui/sheets/patient-list-detail-sheet";
 
 export type {
   PatientAssignment,

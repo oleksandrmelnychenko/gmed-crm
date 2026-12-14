@@ -50,9 +50,13 @@ export function PatientCasesTab({
 }: PatientCasesTabProps) {
   const { t: dict, lang } = useLang();
   const labelLang = lang === "de" ? "de" : "ru";
+  const paginationResetKey = useMemo(
+    () => cases.map((item) => item.id).join(":"),
+    [cases],
+  );
   const pagination = useDataTablePagination(
     cases,
-    cases.map((item) => item.id).join(":"),
+    paginationResetKey,
   );
   const columns = useMemo<ColumnDef<CaseItem>[]>(
     () => [

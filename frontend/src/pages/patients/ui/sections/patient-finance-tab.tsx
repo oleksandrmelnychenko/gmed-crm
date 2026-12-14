@@ -18,6 +18,8 @@ import { localizeFinancialDescription } from "../../model/account-statement-labe
 import type { PatientAccountMovement, PatientAccountStatement } from "../../model/detail-tab-types";
 import { buildPatientFinancePeriods, financeAmount, financeCents, isFinanceDate, patientFinanceDateRange, type FinancePeriodPreset, type PatientFinancePeriod } from "../../model/finance-periods";
 
+const ZERO_CENTS = BigInt(0);
+
 const copy = {
   ru: {
     title: "Финансы по периодам", from: "Период с", to: "По", currency: "Валюта",
@@ -45,8 +47,83 @@ const copy = {
   },
 } as const;
 
+const TABLE_LABELS = {
+  de: {
+    opening: "Anfangssaldo",
+    invoices: "Rechnungen",
+    payments: "Zahlungen",
+    refunds: "Erstattungen",
+    adjustments: "Sonstiges",
+    closing: "Endsaldo",
+  },
+  ru: {
+    opening: "На начало",
+    invoices: "Счета",
+    payments: "Оплаты",
+    refunds: "Возвраты",
+    adjustments: "Прочее",
+    closing: "На конец",
+  },
+} as const;
+
+const PERIOD_NUMERIC_FIELDS = [
+  "opening",
+  "invoices",
+  "payments",
+  "refunds",
+  "adjustments",
+  "closing",
+] as const;
+
+const MOVEMENT_NUMERIC_FIELDS = ["debit", "credit", "balance_after"] as const;
+
+const CAPITALIZE_FIRST_RE = /^\p{Ll}/u;
+
 function balanceTone(value: bigint) {
-  return value > 0n ? "text-rose-600 dark:text-rose-400" : value < 0n ? "text-sky-700 dark:text-sky-400" : "text-foreground";
+  return value > ZERO_CENTS ? "text-rose-600 dark:text-rose-400" : value < ZERO_CENTS ? "text-sky-700 dark:text-sky-400" : "text-foreground";
+}
+
+function isPositiveCents(value: bigint) {
+  return value > ZERO_CENTS;
+}
+
+function isNegativeCents(value: bigint) {
+  return value < ZERO_CENTS;
+}
+
+function absCents(value: bigint) {
+  return value < ZERO_CENTS ? -value : value;
+}
+
+function computeFinanceReport(
+  data: PatientAccountStatement | null,
+  range: { from: string; to: string },
+  patientId: string,
+  currency: string,
+): { periods: PatientFinancePeriod[]; invalid: boolean } {
+  if (!data) return { periods: [], invalid: false };
+  if (data.patient_id !== patientId || (currency && data.currency !== currency) || !data.amounts_complete) {
+    return { periods: [], invalid: true };
+  }
+  try {
+    return { periods: buildPatientFinancePeriods(data, range), invalid: false };
+  } catch {
+    return { periods: [], invalid: true };
+  }
+}
+
+function sumFinancePeriodTotals(periods: readonly PatientFinancePeriod[]) {
+  let invoices = ZERO_CENTS;
+  let payments = ZERO_CENTS;
+  let refunds = ZERO_CENTS;
+  let adjustments = ZERO_CENTS;
+  for (const period of periods) {
+    invoices += period.invoices;
+    payments += period.payments;
+    refunds += period.refunds;
+    adjustments += period.adjustments;
+  }
+  return { invoices, payments, refunds, adjustments };
 }
 
 export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: string; onOpenInvoices: () => void }) {
@@ -58,73 +135,151 @@ export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: st
   const [selectedMonth, setSelectedMonth] = useState("");
   const [revision, setRevision] = useState(0);
   const movementSection = useRef<HTMLDivElement>(null);
-  const [result, setResult] = useState<{ key: string; data: PatientAccountStatement | null; busy: boolean; error: boolean }>({ key: "", data: null, busy: true, error: false });
+  const [result, setResult] = useState<{
+    path: string;
+    settledKey: string;
+    data: PatientAccountStatement | null;
+    error: boolean;
+  }>({ path: "", settledKey: "", data: null, error: false });
   const validRange = (!range.from || isFinanceDate(range.from)) && isFinanceDate(range.to) && (!range.from || range.from <= range.to) && (preset !== "custom" || Boolean(range.from));
   const query = new URLSearchParams({ to: range.to });
   if (range.from) query.set("from", range.from);
   if (currency) query.set("currency", currency);
   const requestPath = `/patients/${patientId}/account-statement?${query.toString()}`;
-  const data = result.key === requestPath && validRange ? result.data : null;
-  const busy = validRange && (result.key !== requestPath || result.busy);
-  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const requestKey = `${requestPath}#${revision}`;
+  const data = result.path === requestPath && validRange ? result.data : null;
+  const busy = validRange && result.settledKey !== requestKey;
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useFinanceAutoRefresh(refresh, busy, validRange);
 
   useEffect(() => {
     if (!validRange) return;
     const controller = new AbortController();
-    setResult(current => ({ key: requestPath, data: current.key === requestPath ? current.data : null, busy: true, error: false }));
     void apiFetch<PatientAccountStatement>(requestPath, { signal: controller.signal, forceFresh: true })
-      .then(payload => {
-        if (!controller.signal.aborted) setResult({ key: requestPath, data: payload, busy: false, error: false });
+      .then((payload) => {
+        if (!controller.signal.aborted) {
+          setResult({ path: requestPath, settledKey: requestKey, data: payload, error: false });
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setResult(current => ({ ...current, busy: false, error: true }));
+        if (!controller.signal.aborted) {
+          setResult((current) => ({
+            path: requestPath,
+            settledKey: requestKey,
+            data: current.path === requestPath ? current.data : null,
+            error: true,
+          }));
+        }
       });
     return () => controller.abort();
-  }, [requestPath, revision, validRange]);
+  }, [requestKey, requestPath, validRange]);
 
-  const report = useMemo(() => {
-    if (!data) return { periods: [], invalid: false };
-    try {
-      if (data.patient_id !== patientId || (currency && data.currency !== currency) || !data.amounts_complete) throw new Error("Account statement scope mismatch");
-      return { periods: buildPatientFinancePeriods(data, range), invalid: false };
-    }
-    catch { return { periods: [], invalid: true }; }
-  }, [data, range, patientId, currency]);
+  const report = useMemo(
+    () => computeFinanceReport(data, range, patientId, currency),
+    [data, range, patientId, currency],
+  );
   const effectiveCurrency = data?.currency ?? currency ?? "EUR";
   const amount = useCallback((value: bigint) => formatMoneyAmount(financeAmount(value), effectiveCurrency || "EUR"), [effectiveCurrency]);
-  const monthLabel = useCallback((value: string) => appDateTimeFormat(lang === "de" ? "de-DE" : "ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}-01T12:00:00Z`)).replace(/^\p{Ll}/u, (letter) => letter.toLocaleUpperCase()), [lang]);
-  const balanceLabel = (value: bigint) => value > 0n ? l.debt : value < 0n ? l.credit : l.settled;
+  const monthFormatter = useMemo(
+    () => appDateTimeFormat(lang === "de" ? "de-DE" : "ru-RU", { month: "long", year: "numeric", timeZone: "UTC" }),
+    [lang],
+  );
+  const monthLabel = useCallback(
+    (value: string) =>
+      monthFormatter
+        .format(new Date(`${value}-01T12:00:00Z`))
+        .replace(CAPITALIZE_FIRST_RE, (letter) => letter.toLocaleUpperCase()),
+    [monthFormatter],
+  );
+  const balanceLabel = (value: bigint) => (isPositiveCents(value) ? l.debt : isNegativeCents(value) ? l.credit : l.settled);
   const periods = report.periods;
-  const totals = periods.reduce((sum, period) => ({ invoices: sum.invoices + period.invoices, payments: sum.payments + period.payments, refunds: sum.refunds + period.refunds, adjustments: sum.adjustments + period.adjustments }), { invoices: 0n, payments: 0n, refunds: 0n, adjustments: 0n });
-  const selectedPeriod = periods.find(period => period.month === selectedMonth);
-  const movements = data?.movements.filter(movement => !selectedPeriod || movement.entry_date.startsWith(selectedMonth)) ?? [];
+  const totals = useMemo(() => sumFinancePeriodTotals(periods), [periods]);
+  const selectedPeriod = useMemo(
+    () => periods.find((period) => period.month === selectedMonth),
+    [periods, selectedMonth],
+  );
+  const movements = useMemo(
+    () => data?.movements.filter((movement) => !selectedPeriod || movement.entry_date.startsWith(selectedMonth)) ?? [],
+    [data?.movements, selectedMonth, selectedPeriod],
+  );
+  const currencyOptions = useMemo(
+    () => [...new Set([...(data?.available_currencies ?? []), effectiveCurrency || "EUR"])].map((value) => ({ value, label: value })),
+    [data?.available_currencies, effectiveCurrency],
+  );
   const changePreset = (next: FinancePeriodPreset) => {
     setPreset(next);
     setSelectedMonth("");
     if (next !== "custom") setRange(patientFinanceDateRange(next));
   };
-  const tableLabels = lang === "de"
-    ? { opening: "Anfangssaldo", invoices: "Rechnungen", payments: "Zahlungen", refunds: "Erstattungen", adjustments: "Sonstiges", closing: "Endsaldo" }
-    : { opening: "На начало", invoices: "Счета", payments: "Оплаты", refunds: "Возвраты", adjustments: "Прочее", closing: "На конец" };
-  const periodColumns: ColumnDef<PatientFinancePeriod>[] = [
-    { id: "month", label: l.monthColumn, accessor: row => row.month, width: 165, minWidth: 150, sortable: true, render: row => <button type="button" className="text-left font-medium text-primary hover:underline" onClick={() => { setSelectedMonth(row.month); movementSection.current?.scrollIntoView({ block: "start" }); }}>{monthLabel(row.month)}</button> },
-    ...(["opening", "invoices", "payments", "refunds", "adjustments", "closing"] as const).map(id => ({
-      id, label: tableLabels[id], accessor: (row: PatientFinancePeriod) => Number(financeAmount(row[id])), width: 115, minWidth: 100, filterType: "number" as const, sortable: true,
-      render: (row: PatientFinancePeriod) => <span className={cn("block whitespace-nowrap text-right font-mono tabular-nums", (id === "closing" || id === "opening") && balanceTone(row[id]), id === "payments" && row[id] > 0n && "text-emerald-700", id === "refunds" && row[id] > 0n && "text-rose-600")}>{amount(row[id])}</span>,
-    })),
-  ];
-  const movementColumns: ColumnDef<PatientAccountMovement>[] = [
-    { id: "date", label: l.date, accessor: row => row.entry_date, filterType: "date", width: 130, sortable: true, render: row => <span className="whitespace-nowrap">{formatAppDate(row.entry_date)}</span> },
-    { id: "kind", label: l.kind, accessor: row => row.id.startsWith("payment-balance:") ? l.imported : (l[row.kind as keyof typeof l] ?? l.unknown), width: 235 },
-    { id: "document", label: l.document, accessor: row => row.document_number ?? "", width: 190, render: row => <span className="font-mono text-xs">{row.document_number || "—"}</span> },
-    { id: "description", label: l.description, accessor: row => localizeFinancialDescription(row.description ?? "", lang), width: 280, searchable: true, render: row => { const value = localizeFinancialDescription(row.description ?? "", lang); return <span className="block truncate text-xs" title={value || undefined}>{value || "—"}</span>; } },
-    { id: "order", label: l.order, accessor: row => row.order_number ?? "", width: 180, render: row => <span className="font-mono text-xs">{row.order_number || "—"}</span> },
-    ...(["debit", "credit", "balance_after"] as const).map(id => ({
-      id, label: id === "debit" ? l.debit : id === "credit" ? l.creditAmount : l.balance, accessor: (row: PatientAccountMovement) => Number(row[id]), width: 170, filterType: "number" as const,
-      render: (row: PatientAccountMovement) => <span className={cn("block whitespace-nowrap text-right font-mono tabular-nums", id === "balance_after" && balanceTone(financeCents(row[id])))}>{formatMoneyAmount(row[id], row.currency)}</span>,
-    })),
-  ];
+  const tableLabels = lang === "de" ? TABLE_LABELS.de : TABLE_LABELS.ru;
+  const periodColumns = useMemo<ColumnDef<PatientFinancePeriod>[]>(
+    () => [
+      {
+        id: "month",
+        label: l.monthColumn,
+        accessor: (row) => row.month,
+        width: 165,
+        minWidth: 150,
+        sortable: true,
+        render: (row) => (
+          <button
+            type="button"
+            className="text-left font-medium text-primary hover:underline"
+            onClick={() => {
+              setSelectedMonth(row.month);
+              movementSection.current?.scrollIntoView({ block: "start" });
+            }}
+          >
+            {monthLabel(row.month)}
+          </button>
+        ),
+      },
+      ...PERIOD_NUMERIC_FIELDS.map((id) => ({
+        id,
+        label: tableLabels[id],
+        accessor: (row: PatientFinancePeriod) => Number(financeAmount(row[id])),
+        width: 115,
+        minWidth: 100,
+        filterType: "number" as const,
+        sortable: true,
+        render: (row: PatientFinancePeriod) => (
+          <span
+            className={cn(
+              "block whitespace-nowrap text-right font-mono tabular-nums",
+              (id === "closing" || id === "opening") && balanceTone(row[id]),
+              id === "payments" && isPositiveCents(row[id]) && "text-emerald-700",
+              id === "refunds" && isPositiveCents(row[id]) && "text-rose-600",
+            )}
+          >
+            {amount(row[id])}
+          </span>
+        ),
+      })),
+    ],
+    [amount, l.monthColumn, monthLabel, tableLabels],
+  );
+  const movementColumns = useMemo<ColumnDef<PatientAccountMovement>[]>(
+    () => [
+      { id: "date", label: l.date, accessor: (row) => row.entry_date, filterType: "date", width: 130, sortable: true, render: (row) => <span className="whitespace-nowrap">{formatAppDate(row.entry_date)}</span> },
+      { id: "kind", label: l.kind, accessor: (row) => (row.id.startsWith("payment-balance:") ? l.imported : (l[row.kind as keyof typeof l] ?? l.unknown)), width: 235 },
+      { id: "document", label: l.document, accessor: (row) => row.document_number ?? "", width: 190, render: (row) => <span className="font-mono text-xs">{row.document_number || "—"}</span> },
+      { id: "description", label: l.description, accessor: (row) => localizeFinancialDescription(row.description ?? "", lang), width: 280, searchable: true, render: (row) => { const value = localizeFinancialDescription(row.description ?? "", lang); return <span className="block truncate text-xs" title={value || undefined}>{value || "—"}</span>; } },
+      { id: "order", label: l.order, accessor: (row) => row.order_number ?? "", width: 180, render: (row) => <span className="font-mono text-xs">{row.order_number || "—"}</span> },
+      ...MOVEMENT_NUMERIC_FIELDS.map((id) => ({
+        id,
+        label: id === "debit" ? l.debit : id === "credit" ? l.creditAmount : l.balance,
+        accessor: (row: PatientAccountMovement) => Number(row[id]),
+        width: 170,
+        filterType: "number" as const,
+        render: (row: PatientAccountMovement) => (
+          <span className={cn("block whitespace-nowrap text-right font-mono tabular-nums", id === "balance_after" && balanceTone(financeCents(row[id])))}>
+            {formatMoneyAmount(row[id], row.currency)}
+          </span>
+        ),
+      })),
+    ],
+    [l, lang],
+  );
 
   return (
     <div className="mt-3 min-w-0 space-y-3" data-testid="patient-finance">
@@ -136,18 +291,18 @@ export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: st
         <WritableScope>
         <div className="space-y-2 p-3">
           <div className="flex flex-wrap gap-1.5">
-            {(["month", "previous_month", "quarter", "year", "all", "custom"] as const).map(value => <Button key={value} type="button" size="sm" variant="ghost" data-workspace-tab aria-pressed={preset === value} onClick={() => changePreset(value)}>{l[value]}</Button>)}
+            {(["month", "previous_month", "quarter", "year", "all", "custom"] as const).map((value) => <Button key={value} type="button" size="sm" variant="ghost" data-workspace-tab aria-pressed={preset === value} onClick={() => changePreset(value)}>{l[value]}</Button>)}
           </div>
           <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_10rem] lg:max-w-3xl">
-            <Field label={l.from} htmlFor="patient-finance-from"><Input id="patient-finance-from" type="date" value={range.from} onChange={event => { setPreset("custom"); setSelectedMonth(""); setRange(current => ({ ...current, from: event.target.value })); }} /></Field>
-            <Field label={l.to} htmlFor="patient-finance-to"><Input id="patient-finance-to" type="date" value={range.to} onChange={event => { setPreset("custom"); setSelectedMonth(""); setRange(current => ({ ...current, to: event.target.value })); }} /></Field>
-            <Field label={l.currency}><SelectField aria-label={l.currency} value={effectiveCurrency || "EUR"} options={[...new Set([...(data?.available_currencies ?? []), effectiveCurrency || "EUR"])].map(value => ({ value, label: value }))} onValueChange={value => { setCurrency(value); setSelectedMonth(""); }} /></Field>
+            <Field label={l.from} htmlFor="patient-finance-from"><Input id="patient-finance-from" type="date" value={range.from} onChange={(event) => { setPreset("custom"); setSelectedMonth(""); setRange((current) => ({ ...current, from: event.target.value })); }} /></Field>
+            <Field label={l.to} htmlFor="patient-finance-to"><Input id="patient-finance-to" type="date" value={range.to} onChange={(event) => { setPreset("custom"); setSelectedMonth(""); setRange((current) => ({ ...current, to: event.target.value })); }} /></Field>
+            <Field label={l.currency}><SelectField aria-label={l.currency} value={effectiveCurrency || "EUR"} options={currencyOptions} onValueChange={(value) => { setCurrency(value); setSelectedMonth(""); }} /></Field>
           </div>
         </div>
         </WritableScope>
       </section>
       {!validRange ? <Banner tone="error">{l.datesError}</Banner> : null}
-      {(result.key === requestPath && result.error) || report.invalid ? <Banner tone="error"><div className="flex flex-wrap items-center justify-between gap-3"><span>{report.invalid ? l.dataError : l.failed}</span><Button type="button" size="sm" variant="outline" onClick={refresh} disabled={busy}>{l.retry}</Button></div></Banner> : null}
+      {(result.settledKey === requestKey && result.error) || report.invalid ? <Banner tone="error"><div className="flex flex-wrap items-center justify-between gap-3"><span>{report.invalid ? l.dataError : l.failed}</span><Button type="button" size="sm" variant="outline" onClick={refresh} disabled={busy}>{l.retry}</Button></div></Banner> : null}
       {data && !report.invalid && periods.length > 0 ? (
         <>
           {data.summary.reconciliation_required || data.summary.closing_balance == null ? <Banner tone="warning">{l.reconciliation}</Banner> : null}
@@ -159,15 +314,15 @@ export function PatientFinanceTab({ patientId, onOpenInvoices }: { patientId: st
               const provisional = key === "closing" && data.summary.closing_balance == null;
               return <div key={key} data-testid={`finance-${key}`} className="min-w-0">
                 <p className="text-xs text-muted-foreground">{l[key]}</p>
-                <p className={cn("mt-1 break-words font-mono text-base font-semibold tabular-nums", provisional ? "text-amber-700" : isBalance ? balanceTone(value) : key === "payments" && value > 0n ? "text-emerald-700" : "text-foreground")}>{amount(isBalance && value < 0n ? -value : value)}</p>
+                <p className={cn("mt-1 break-words font-mono text-base font-semibold tabular-nums", provisional ? "text-amber-700" : isBalance ? balanceTone(value) : key === "payments" && isPositiveCents(value) ? "text-emerald-700" : "text-foreground")}>{amount(isBalance ? absCents(value) : value)}</p>
                 {isBalance ? <p className="mt-1 text-xs text-muted-foreground">{provisional ? l.closingColumn : balanceLabel(value)}</p> : null}
               </div>;
             })}
           </div>
           {!data.movements.length ? <p className="px-3 py-2 text-sm text-muted-foreground">{l.empty}</p> : null}
-          <DataTableSurface rows={periods} columns={periodColumns} rowId={row => row.month} dictionary={t as unknown as Record<string, string>} defaultFrozenColumns={["month"]} mobilePrimaryColumnId="month" mobileDetailColumnIds={["opening", "invoices", "payments", "refunds", "adjustments", "closing"]} rowHeightOverrides={{ comfortable: 44, compact: 40, condensed: 36 }} pagination={{ pageSize: 12, resetKey: requestPath }} toolbarStart={<h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={CalendarDays}>{l.monthly}</SectionHeading></h3>} />
+          <DataTableSurface rows={periods} columns={periodColumns} rowId={(row) => row.month} dictionary={t as unknown as Record<string, string>} defaultFrozenColumns={["month"]} mobilePrimaryColumnId="month" mobileDetailColumnIds={["opening", "invoices", "payments", "refunds", "adjustments", "closing"]} rowHeightOverrides={{ comfortable: 44, compact: 40, condensed: 36 }} pagination={{ pageSize: 12, resetKey: requestPath }} toolbarStart={<h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={CalendarDays}>{l.monthly}</SectionHeading></h3>} />
           <div ref={movementSection} className="scroll-mt-4">
-          <DataTableSurface rows={movements} columns={movementColumns} rowId={row => row.id} dictionary={t as unknown as Record<string, string>} mobilePrimaryColumnId="kind" mobileDetailColumnIds={["date", "document", "debit", "credit", "balance_after"]} rowHeightOverrides={{ comfortable: 44, compact: 40, condensed: 36 }} pagination={{ pageSize: 20, resetKey: `${requestPath}:${selectedMonth}` }} emptyState={<p className="px-4 py-8 text-center text-sm text-muted-foreground">{l.noMovements}</p>} toolbarStart={<div className="flex flex-wrap items-center gap-3"><h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={ArrowLeftRight}>{selectedPeriod ? monthLabel(selectedMonth) : l.movements}</SectionHeading></h3>{selectedPeriod ? <Button type="button" size="sm" variant="outline" onClick={() => setSelectedMonth("")}><ArrowLeft />{l.back}</Button> : null}</div>} />
+          <DataTableSurface rows={movements} columns={movementColumns} rowId={(row) => row.id} dictionary={t as unknown as Record<string, string>} mobilePrimaryColumnId="kind" mobileDetailColumnIds={["date", "document", "debit", "credit", "balance_after"]} rowHeightOverrides={{ comfortable: 44, compact: 40, condensed: 36 }} pagination={{ pageSize: 20, resetKey: `${requestPath}:${selectedMonth}` }} emptyState={<p className="px-4 py-8 text-center text-sm text-muted-foreground">{l.noMovements}</p>} toolbarStart={<div className="flex flex-wrap items-center gap-3"><h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={ArrowLeftRight}>{selectedPeriod ? monthLabel(selectedMonth) : l.movements}</SectionHeading></h3>{selectedPeriod ? <Button type="button" size="sm" variant="outline" onClick={() => setSelectedMonth("")}><ArrowLeft />{l.back}</Button> : null}</div>} />
           </div>
         </>
       ) : null}

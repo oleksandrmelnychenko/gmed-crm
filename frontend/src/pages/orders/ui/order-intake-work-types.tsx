@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ListTree, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,27 +16,75 @@ export const intakeSpecializationName = (item: SpecializationItem, lang: Lang) =
   ? item.name_de || item.name_en || item.name_ru || item.code
   : item.name_ru || item.name_de || item.name_en || item.code;
 
+const EMPTY_SPECIALIZATIONS: SpecializationItem[] = [];
+const EMPTY_WORK_TYPES: SpecializationWorkType[] = [];
+const ADDITIONAL_LANGUAGES = [
+  ["ru", "Русский"],
+  ["en", "English"],
+  ["es", "Español"],
+] as const;
+
 export function useIntakeWorkTypes(ids: string[], lang: Lang) {
-  const [specializations, setSpecializations] = useState<SpecializationItem[]>([]);
-  const [workTypes, setWorkTypes] = useState<SpecializationWorkType[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const key = [...ids].sort().join(",");
+  const requestKey = `${key}:${retry}`;
+  const [result, setResult] = useState<{
+    requestKey: string;
+    specializations: SpecializationItem[];
+    workTypes: SpecializationWorkType[];
+    failed: boolean;
+  } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setLoading(true); setError("");
     const selectedIds = key ? key.split(",") : [];
-    void Promise.all([fetchSpecializations(), Promise.all(selectedIds.map(id => fetchSpecializationWorkTypes(id)))])
+    void Promise.all([
+      fetchSpecializations(),
+      Promise.all(selectedIds.map((id) => fetchSpecializationWorkTypes(id))),
+    ])
       .then(([specialties, groups]) => {
         if (cancelled) return;
-        setSpecializations(specialties);
-        setWorkTypes([...new Map(groups.flat().filter(item => item.is_active).map(item => [item.id, item])).values()]);
-      }).catch(() => { if (!cancelled) setError(lang === "de" ? "Leistungsarten konnten nicht geladen werden." : "Не удалось загрузить виды работ."); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [key, retry, lang]);
-  return { specializations, workTypes, loading, error, reload: () => setRetry(value => value + 1) };
+        setResult({
+          requestKey,
+          specializations: specialties,
+          workTypes: [
+            ...new Map(
+              groups
+                .flat()
+                .filter((item) => item.is_active)
+                .map((item) => [item.id, item]),
+            ).values(),
+          ],
+          failed: false,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setResult((current) => ({
+            requestKey,
+            specializations: current?.specializations ?? EMPTY_SPECIALIZATIONS,
+            workTypes: current?.workTypes ?? EMPTY_WORK_TYPES,
+            failed: true,
+          }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, requestKey]);
+  const loading = result?.requestKey !== requestKey;
+  const error =
+    result?.requestKey === requestKey && result.failed
+      ? lang === "de"
+        ? "Leistungsarten konnten nicht geladen werden."
+        : "Не удалось загрузить виды работ."
+      : "";
+  return {
+    specializations: result?.specializations ?? EMPTY_SPECIALIZATIONS,
+    workTypes: result?.workTypes ?? EMPTY_WORK_TYPES,
+    loading,
+    error,
+    reload: () => setRetry((value) => value + 1),
+  };
 }
 
 export function OrderIntakeWorkTypes({ data, specializations, workTypes, loading, error, reload, lang, disabled, onChange }: {
@@ -45,14 +93,37 @@ export function OrderIntakeWorkTypes({ data, specializations, workTypes, loading
   onChange: (patch: Partial<IntakeDraft>) => void;
 }) {
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
-  const ids = data.specialization_ids ?? [];
-  const idSet = new Set(ids);
-  const selected = data.selected_work_type_ids ?? [];
-  const labels = new Map([...(data.catalog_snapshot?.specializations ?? []), ...specializations].map(item => [item.id, intakeSpecializationName(item, lang)]));
-  const knownWorkTypes = new Map([...(data.catalog_snapshot?.work_types ?? []), ...workTypes].map(item => [item.id, item]));
-  const workTypeIdSet = new Set(workTypes.map(item => item.id));
-  const unavailable = selected.filter(id => !workTypeIdSet.has(id));
-  const unavailableSet = new Set(unavailable);
+  const ids = useMemo(() => data.specialization_ids ?? [], [data.specialization_ids]);
+  const idSet = useMemo(() => new Set(ids), [ids]);
+  const selected = useMemo(() => data.selected_work_type_ids ?? [], [data.selected_work_type_ids]);
+  const snapshotSpecializations = data.catalog_snapshot?.specializations;
+  const snapshotWorkTypes = data.catalog_snapshot?.work_types;
+  const labels = useMemo(
+    () =>
+      new Map(
+        [...(snapshotSpecializations ?? []), ...specializations].map((item) => [
+          item.id,
+          intakeSpecializationName(item, lang),
+        ]),
+      ),
+    [lang, snapshotSpecializations, specializations],
+  );
+  const snapshotSpecById = useMemo(
+    () => new Map((snapshotSpecializations ?? []).map((item) => [item.id, item])),
+    [snapshotSpecializations],
+  );
+  const knownWorkTypes = useMemo(
+    () =>
+      new Map(
+        [...(snapshotWorkTypes ?? []), ...workTypes].map((item) => [item.id, item]),
+      ),
+    [snapshotWorkTypes, workTypes],
+  );
+  const { unavailable, unavailableSet } = useMemo(() => {
+    const workTypeIdSet = new Set(workTypes.map((item) => item.id));
+    const missing = selected.filter((id) => !workTypeIdSet.has(id));
+    return { unavailable: missing, unavailableSet: new Set(missing) };
+  }, [selected, workTypes]);
   return <Section icon={ListTree} title={tx("Специализации и виды работ", "Fachrichtungen und Leistungsarten")} className="rounded-xl border border-border/70 bg-card p-4">
     <Field label={tx("Специализации", "Fachrichtungen")}>
       <NativeComboboxSelect aria-label={tx("Добавить специализацию", "Fachrichtung hinzufügen")} className="w-full sm:max-w-xl" disabled={disabled || loading} value="" onChange={event => {
@@ -63,7 +134,7 @@ export function OrderIntakeWorkTypes({ data, specializations, workTypes, loading
       </NativeComboboxSelect>
     </Field>
     {ids.length ? <div className="flex flex-wrap gap-1.5">{ids.map(id => <Badge key={id} variant="outline" className={`h-7 max-w-full gap-1.5 ${specializationChipClass(labels.get(id) ?? id)}`}>
-      <span className="truncate">{labels.get(id) ?? data.catalog_snapshot?.specializations.find(item => item.id === id)?.name_de ?? id}</span>
+      <span className="truncate">{labels.get(id) ?? snapshotSpecById.get(id)?.name_de ?? id}</span>
       <button type="button" disabled={disabled || loading} aria-label={`${tx("Удалить специализацию", "Fachrichtung entfernen")}: ${labels.get(id) ?? id}`} onClick={() => {
         const remaining = ids.filter(value => value !== id);
         const remainingSet = new Set(remaining);
@@ -76,7 +147,7 @@ export function OrderIntakeWorkTypes({ data, specializations, workTypes, loading
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-border/60 py-2.5">
       <span className="text-xs font-semibold">{tx("Языки документа", "Dokumentsprachen")}</span>
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" className={checkboxClass} checked disabled />Deutsch</label>
-      {([['ru', 'Русский'], ['en', 'English'], ['es', 'Español']] as const).map(([code, label]) => <label key={code} className="flex items-center gap-2 text-xs"><input type="checkbox" className={checkboxClass} disabled={disabled} checked={data.cost_estimate_additional_language === code} onChange={event => onChange({ cost_estimate_additional_language: event.target.checked ? code : "" })} />{label}</label>)}
+      {ADDITIONAL_LANGUAGES.map(([code, label]) => <label key={code} className="flex items-center gap-2 text-xs"><input type="checkbox" className={checkboxClass} disabled={disabled} checked={data.cost_estimate_additional_language === code} onChange={event => onChange({ cost_estimate_additional_language: event.target.checked ? code : "" })} />{label}</label>)}
     </div>
     {!loading && !error && unavailable.length ? <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
       <span>{tx("Некоторые выбранные виды работ больше недоступны. Удалите их и выберите актуальные.", "Einige gewählte Leistungsarten sind nicht mehr verfügbar. Entfernen Sie diese und wählen Sie aktuelle Leistungen.")}</span>

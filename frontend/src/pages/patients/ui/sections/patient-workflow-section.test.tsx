@@ -60,4 +60,9 @@ describe("PatientWorkflowTab", () => {
     expect(html).toContain("patients_no_patient_workflow_checklist_yet");
     expect(html).not.toContain("patients_add_item");
   });
+
+  it("does not mount the create checklist sheet markup while closed", () => {
+    const html = renderEmpty(true);
+    expect(html).not.toContain("patients_add_workflow_item_placeholder");
+  });
 });

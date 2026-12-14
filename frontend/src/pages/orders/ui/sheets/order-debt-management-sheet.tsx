@@ -13,6 +13,7 @@ import {
 import { hasFormChanges } from "@/lib/form-changes";
 import { useLang } from "@/lib/i18n";
 import { updateOrderDebtManagement } from "../../data/order-api";
+import { runWithFinally } from "../../model/async-task";
 import {
   inputDateTimeToApiValue,
   optString,
@@ -34,14 +35,36 @@ export type OrderDebtManagementSheetProps = {
   onSaved: () => void;
 };
 
-export function OrderDebtManagementSheet({
-  open,
+const DEBT_STATUSES = [
+  "review_required",
+  "payment_plan",
+  "awaiting_payment",
+  "escalated",
+  "cleared",
+  "not_required",
+] as const;
+
+export function OrderDebtManagementSheet(props: OrderDebtManagementSheetProps) {
+  if (!props.open) return null;
+  return (
+    <OrderDebtManagementSheetContent
+      key={props.orderId}
+      orderId={props.orderId}
+      processGates={props.processGates}
+      activeWorkflowAssignments={props.activeWorkflowAssignments}
+      onClose={props.onClose}
+      onSaved={props.onSaved}
+    />
+  );
+}
+
+function OrderDebtManagementSheetContent({
   orderId,
   processGates,
   activeWorkflowAssignments,
   onClose,
   onSaved,
-}: OrderDebtManagementSheetProps) {
+}: Omit<OrderDebtManagementSheetProps, "open">) {
   const { t, lang } = useLang();
   const labels = useMemo(() => createOrderPageLabels(lang, t), [lang, t]);
   const { l, debtStatusLabel, roleLabel, formatMoney, formatDateTimeLabel } = labels;
@@ -101,31 +124,36 @@ export function OrderDebtManagementSheet({
 
     setBusy(true);
     setError(null);
-    try {
-      await updateOrderDebtManagement(orderId, {
-        status: form.debtStatus,
-        note: optString(form.debtNote),
-        owner_user_id: form.debtOwnerUserId || null,
-        next_review_at: inputDateTimeToApiValue(form.debtNextReviewAt),
-        last_contact_at: inputDateTimeToApiValue(form.debtLastContactAt),
-        resolution_note: optString(form.debtResolutionNote),
-      });
-      onClose();
-      onSaved();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : l("orders_error_update_debt_workflow"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await updateOrderDebtManagement(orderId, {
+            status: form.debtStatus,
+            note: optString(form.debtNote),
+            owner_user_id: form.debtOwnerUserId || null,
+            next_review_at: inputDateTimeToApiValue(form.debtNextReviewAt),
+            last_contact_at: inputDateTimeToApiValue(form.debtLastContactAt),
+            resolution_note: optString(form.debtResolutionNote),
+          });
+          onClose();
+          onSaved();
+        } catch (err) {
+          setError(
+            err instanceof Error ? err.message : l("orders_error_update_debt_workflow"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
     <Sheet
       requireChanges
       dirty={debtDirty}
-      open={open}
+      open
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !busy) {
           onClose();
@@ -210,14 +238,7 @@ export function OrderDebtManagementSheet({
                     }
                     className={selectClassName}
                   >
-                    {[
-                      "review_required",
-                      "payment_plan",
-                      "awaiting_payment",
-                      "escalated",
-                      "cleared",
-                      "not_required",
-                    ].map((status) => (
+                    {DEBT_STATUSES.map((status) => (
                       <option key={status} value={status}>
                         {debtStatusLabel(status)}
                       </option>

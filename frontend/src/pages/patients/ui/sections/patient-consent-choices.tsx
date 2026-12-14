@@ -48,6 +48,7 @@ import {
   onlyWithdraws,
   type PatientConsentDraft,
 } from "../../model/patient-consent-choices";
+import { runWithFinally } from "../../model/async-task";
 import { ConsentCard, ConsentRecordFields, focusConsentRecordHow } from "./patient-consent-parts";
 
 type Lang = "ru" | "de" | "uk" | "en";
@@ -133,14 +134,7 @@ function shownChannels(state: PatientConsentState): (keyof ConsentFormChoices)[]
  * The three consents the service runs on, offered while the newest choice lacks one of them
  * (`coreConsentsMissing`, QA T6-02). Each is required; none is offered for unticking later.
  */
-export function CoreConsentFields({
-  choices,
-  options,
-  disabled = false,
-  showErrors,
-  testIdPrefix,
-  onToggle,
-}: {
+export function CoreConsentFields(props: {
   choices: ConsentFormChoices;
   options: Record<keyof ConsentFormChoices, string>;
   disabled?: boolean;
@@ -148,6 +142,8 @@ export function CoreConsentFields({
   testIdPrefix: string;
   onToggle: (key: keyof ConsentFormChoices) => void;
 }) {
+  const { choices, options, showErrors, testIdPrefix, onToggle } = props;
+  const disabled = props.disabled ?? false;
   return (
     <div className="space-y-1.5">
       {CONSENT_FORM_CORE.map((key) => {
@@ -187,6 +183,28 @@ export function PatientConsentChoicesDialog({
   onOpenChange: (open: boolean) => void;
   onSaved: (state: PatientConsentState) => void;
 }) {
+  if (!open) return null;
+  return (
+    <PatientConsentChoicesDialogBody
+      state={state}
+      patientId={patientId}
+      onOpenChange={onOpenChange}
+      onSaved={onSaved}
+    />
+  );
+}
+
+function PatientConsentChoicesDialogBody({
+  state,
+  patientId,
+  onOpenChange,
+  onSaved,
+}: {
+  state: PatientConsentState;
+  patientId: string | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (state: PatientConsentState) => void;
+}) {
   const { lang } = useLang();
   const text = consentText(lang);
   const formText = useMemo(() => consentFormText(lang, state.minor && patientId === null), [lang, state.minor, patientId]);
@@ -199,17 +217,6 @@ export function PatientConsentChoicesDialog({
   const [note, setNote] = useState("");
   const [howMissing, setHowMissing] = useState(false);
   const staff = patientId !== null;
-  useEffect(() => {
-    if (open) {
-      setDraft(consentDraftOf(state));
-      setError("");
-      setShowErrors(false);
-      setServerProblem(null);
-      setHow("");
-      setNote("");
-      setHowMissing(false);
-    }
-  }, [open, state]);
   const changed = draftChanged(draft, state);
   const coreMissing = coreConsentsMissing(state);
   const sent = changeToSend(draft, state, lang);
@@ -238,30 +245,35 @@ export function PatientConsentChoicesDialog({
     setBusy(true);
     setError("");
     setServerProblem(null);
-    try {
-      const saved = await savePatientConsentChange(patientId, changeToSend(draft, state, lang, recorded));
-      onSaved(saved);
-      onOpenChange(false);
-    } catch (cause) {
-      const { code, field, index } = errorCode(cause);
-      const at = draftIndexOfSent(draft.persons, index);
-      const problemField = recipientFieldOfServer(field);
-      if (at !== null && problemField) setServerProblem({ index: at, field: problemField });
-      setError(code === "nothing_changed" ? text.nothingChanged
-        : code === "consent_core_required" ? text.coreRequired
-        : code === "disclosure_consent_required" ? text.consentRequired
-        : code === "consent_choice_by_guardian" ? text.byGuardian
-        : code === "consent_version_outdated" ? text.outdated
-        : text.failed);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const saved = await savePatientConsentChange(patientId, changeToSend(draft, state, lang, recorded));
+          onSaved(saved);
+          onOpenChange(false);
+        } catch (cause) {
+          const { code, field, index } = errorCode(cause);
+          const at = draftIndexOfSent(draft.persons, index);
+          const problemField = recipientFieldOfServer(field);
+          if (at !== null && problemField) setServerProblem({ index: at, field: problemField });
+          setError(code === "nothing_changed" ? text.nothingChanged
+            : code === "consent_core_required" ? text.coreRequired
+            : code === "disclosure_consent_required" ? text.consentRequired
+            : code === "consent_choice_by_guardian" ? text.byGuardian
+            : code === "consent_version_outdated" ? text.outdated
+            : text.failed);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
 
   const toggle = (key: keyof ConsentFormChoices) => setDraft((current) => ({ ...current, choices: { ...current.choices, [key]: !current.choices[key] } }));
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }} dirty={changed}>
+    <Dialog open onOpenChange={(next) => { if (!busy) onOpenChange(next); }} dirty={changed}>
       <AdminDialogScaffold
         icon={ShieldCheck}
         title={text.change}
@@ -321,13 +333,7 @@ export function PatientConsentChoicesDialog({
 }
 
 /** The state block: channels and persons that apply, additions waiting for the signature, history. */
-export function PatientConsentChoicesView({
-  state,
-  onEdit,
-  renewing,
-  onRenew,
-  portal = false,
-}: {
+export function PatientConsentChoicesView(props: {
   state: PatientConsentState;
   onEdit?: () => void;
   renewing?: string | null;
@@ -335,6 +341,8 @@ export function PatientConsentChoicesView({
   /** The portal: lists the consent forms released to the login. */
   portal?: boolean;
 }) {
+  const { state, onEdit, renewing, onRenew } = props;
+  const portal = props.portal ?? false;
   const { lang } = useLang();
   const text = consentText(lang);
   const formText = consentFormText(lang);
@@ -423,18 +431,19 @@ export function usePatientConsentChoices(patientId: string | null, onChanged?: (
   const { lang } = useLang();
   const [state, setState] = useState<PatientConsentState | null>(null);
   const [failed, setFailed] = useState(false);
-  const [reloading, setReloading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [reload, setReload] = useState(0);
+  const requestKey = `${patientId ?? "portal"}|${lang}|${reload}`;
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const reloading = settledKey !== requestKey;
   useEffect(() => {
     let active = true;
-    setReloading(true);
     fetchPatientConsentState(patientId, lang)
       .then((loaded) => { if (active) { setState(loaded); setFailed(false); } })
       .catch(() => { if (active) setFailed(true); })
-      .finally(() => { if (active) setReloading(false); });
+      .finally(() => { if (active) setSettledKey(requestKey); });
     return () => { active = false; };
-  }, [patientId, lang, reload]);
+  }, [patientId, lang, requestKey]);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   const onRenewed = useCallback(() => { refresh(); onChanged?.(); }, [refresh, onChanged]);
   const renewal = useOutdatedDocumentRenewal({ onRenewed });

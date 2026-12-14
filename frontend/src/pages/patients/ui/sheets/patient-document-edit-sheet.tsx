@@ -1,6 +1,6 @@
 import { hasFormChanges } from "@/lib/form-changes";
 import { FileInput, FilePenLine, FileText, LoaderCircle, Tags, Wallet, Workflow } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -47,6 +47,7 @@ import type {
   ProviderOption,
 } from "@/pages/documents/model/types";
 
+import { runWithFinally } from "../../model/async-task";
 import { orderCategoryTree } from "../../model/document-category-tree";
 import {
   categoriesWithoutSpecialties,
@@ -330,16 +331,9 @@ function categoryLabel(
   return `${indent}${prefix}${label}`;
 }
 
-function CodedTextField({
-  id,
-  label,
-  value,
-  displayValue,
-  options = [],
-  placeholder,
-  required = false,
-  onChange,
-}: {
+const EMPTY_CODED_OPTIONS: Array<{ value: string; label: string }> = [];
+
+function CodedTextField(props: {
   id: string;
   label: string;
   value: string;
@@ -349,6 +343,9 @@ function CodedTextField({
   required?: boolean;
   onChange: (value: string) => void;
 }) {
+  const { id, label, value, displayValue, placeholder, onChange } = props;
+  const options = props.options ?? EMPTY_CODED_OPTIONS;
+  const required = props.required ?? false;
   const [initial] = useState(() => ({ value, shown: displayValue(value) }));
   const [text, setText] = useState(initial.shown);
   const listId = options.length > 0 ? `${id}-options` : undefined;
@@ -451,7 +448,16 @@ type PatientDocumentEditSheetProps = {
   onSaved: () => void;
 };
 
-export function PatientDocumentEditSheet({
+export function PatientDocumentEditSheet(props: PatientDocumentEditSheetProps) {
+  return (
+    <PatientDocumentEditSheetContent
+      key={`${props.open ? "open" : "closed"}:${props.documentId ?? ""}`}
+      {...props}
+    />
+  );
+}
+
+function PatientDocumentEditSheetContent({
   open,
   documentId,
   onOpenChange,
@@ -488,31 +494,30 @@ export function PatientDocumentEditSheet({
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [arts, setArts] = useState<string[]>([]);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [loading, setLoading] = useState(false);
+  const loadKey =
+    open && activeDocumentId
+      ? `${activeDocumentId}:${canViewProviders ? "1" : "0"}`
+      : "";
+  const [settledLoadKey, setSettledLoadKey] = useState("");
+  const loading = Boolean(loadKey) && settledLoadKey !== loadKey;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const loadFailedRef = useRef(copy.loadFailed);
+  useEffect(() => {
+    loadFailedRef.current = copy.loadFailed;
+  }, [copy.loadFailed]);
 
   useEffect(() => {
-    if (!open || !activeDocumentId) {
-      setForm(null);
-      setPortalMeta(null);
-      setReleaseToPortalNow(false);
-      setCategories([]);
-      setArts([]);
-      setProviders([]);
-      setError("");
-      return;
-    }
+    if (!loadKey || !activeDocumentId) return;
     let cancelled = false;
-    setLoading(true);
-    setError("");
-    setReleaseToPortalNow(false);
+    const controller = new AbortController();
     void Promise.all([
       fetchDocument(activeDocumentId),
       fetchDocumentCategories(),
       canViewProviders
         ? apiFetch<ProviderOption[]>("/providers?active_only=true", {
             cacheTtlMs: 60_000,
+            signal: controller.signal,
           }).catch(() => [])
         : Promise.resolve<ProviderOption[]>([]),
     ])
@@ -529,20 +534,23 @@ export function PatientDocumentEditSheet({
         setCategories(lookups.categories);
         setArts(lookups.arts);
         setProviders(nextProviders);
+        setReleaseToPortalNow(false);
+        setError("");
       })
       .catch((nextError) => {
         if (cancelled) return;
         setError(
-          nextError instanceof Error ? nextError.message : copy.loadFailed,
+          nextError instanceof Error ? nextError.message : loadFailedRef.current,
         );
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setSettledLoadKey(loadKey);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [canViewProviders, copy.loadFailed, activeDocumentId, open]);
+  }, [activeDocumentId, canViewProviders, loadKey]);
 
   const mergedCategories = useMemo(
     () => mergeCategories(categories, form?.category ?? "", lang),
@@ -569,16 +577,17 @@ export function PatientDocumentEditSheet({
   async function handleSignatureDone() {
     onSaved();
     if (!activeDocumentId || !documentId) return;
+    let versions: Awaited<ReturnType<typeof fetchDocumentVersions>>;
     try {
-      const versions = await fetchDocumentVersions(activeDocumentId);
-      const current =
-        versions.find((version) => version.is_latest_version) ??
-        [...versions].sort((left, right) => right.version_number - left.version_number)[0];
-      if (current && current.id !== activeDocumentId) {
-        setFollowed({ from: documentId, to: current.id });
-      }
+      versions = await fetchDocumentVersions(activeDocumentId);
     } catch {
-      void 0;
+      return;
+    }
+    const current =
+      versions.find((version) => version.is_latest_version) ??
+      [...versions].sort((left, right) => right.version_number - left.version_number)[0];
+    if (current && current.id !== activeDocumentId) {
+      setFollowed({ from: documentId, to: current.id });
     }
   }
 
@@ -589,63 +598,71 @@ export function PatientDocumentEditSheet({
       setError(copy.saveFailed);
       return;
     }
+    const updatePayload = {
+      auto_name: form.autoName.trim(),
+      art: form.art.trim(),
+      category: form.category || null,
+      medical_specialty: form.medicalSpecialty || null,
+      status: form.status,
+      visibility: form.visibility,
+      is_medical: form.isMedical,
+      klinik: form.klinik.trim() || null,
+      ursprung: form.ursprung.trim() || null,
+      notes: form.notes.trim() || null,
+      document_direction: form.documentDirection || null,
+      document_variant: form.documentVariant || null,
+      document_language: form.documentLanguage || null,
+      access_category: form.accessCategory || null,
+      document_date: form.documentDate || null,
+      source_person: form.sourcePerson.trim() || null,
+      source_provider_id: form.sourceProviderId.trim() || null,
+      source_institution: form.sourceInstitution.trim() || null,
+      addressee_person: form.addresseePerson.trim() || null,
+      addressee_institution: form.addresseeInstitution.trim() || null,
+      financial_status: form.financialStatus || null,
+      payment_due_date: form.paymentDueDate || null,
+      payment_date: form.paymentDate || null,
+      payment_method: form.paymentMethod || null,
+      valid_until: form.validUntil || null,
+    };
+    const shouldReleaseNow = releaseToPortalNow && canImmediateRelease;
+    const releasedToastMessage =
+      lang === "de"
+        ? "Dokument gespeichert und im Patientenportal freigegeben."
+        : "Документ сохранён и выпущен в портал пациента.";
     setBusy(true);
     setError("");
-    try {
-      if (dirty) {
-        await updateDocument(activeDocumentId, {
-          auto_name: form.autoName.trim(),
-          art: form.art.trim(),
-          category: form.category || null,
-          medical_specialty: form.medicalSpecialty || null,
-          status: form.status,
-          visibility: form.visibility,
-          is_medical: form.isMedical,
-          klinik: form.klinik.trim() || null,
-          ursprung: form.ursprung.trim() || null,
-          notes: form.notes.trim() || null,
-          document_direction: form.documentDirection || null,
-          document_variant: form.documentVariant || null,
-          document_language: form.documentLanguage || null,
-          access_category: form.accessCategory || null,
-          document_date: form.documentDate || null,
-          source_person: form.sourcePerson.trim() || null,
-          source_provider_id: form.sourceProviderId.trim() || null,
-          source_institution: form.sourceInstitution.trim() || null,
-          addressee_person: form.addresseePerson.trim() || null,
-          addressee_institution: form.addresseeInstitution.trim() || null,
-          financial_status: form.financialStatus || null,
-          payment_due_date: form.paymentDueDate || null,
-          payment_date: form.paymentDate || null,
-          payment_method: form.paymentMethod || null,
-          valid_until: form.validUntil || null,
-        });
-      }
-      if (releaseToPortalNow && canImmediateRelease) {
-        try {
-          await releaseDocumentToPortal(activeDocumentId);
-          clearApiCache("/documents");
-          clearApiCache("/patients");
-          toast.success(
-            lang === "de"
-              ? "Dokument gespeichert und im Patientenportal freigegeben."
-              : "Документ сохранён и выпущен в портал пациента.",
-          );
-        } catch (releaseError) {
-          toast.warning(formatPortalReleaseWarning(releaseError, lang), 6500);
+    await runWithFinally(
+      async () => {
+        if (dirty) {
+          try {
+            await updateDocument(activeDocumentId, updatePayload);
+          } catch (nextError) {
+            setError(
+              nextError instanceof Error ? nextError.message : copy.saveFailed,
+            );
+            return;
+          }
         }
-      } else {
-        toast.success(copy.saved);
-      }
-      onOpenChange(false);
-      onSaved();
-    } catch (nextError) {
-      setError(
-        nextError instanceof Error ? nextError.message : copy.saveFailed,
-      );
-    } finally {
-      setBusy(false);
-    }
+        if (shouldReleaseNow) {
+          try {
+            await releaseDocumentToPortal(activeDocumentId);
+            clearApiCache("/documents");
+            clearApiCache("/patients");
+            toast.success(releasedToastMessage);
+          } catch (releaseError) {
+            toast.warning(formatPortalReleaseWarning(releaseError, lang), 6500);
+          }
+        } else {
+          toast.success(copy.saved);
+        }
+        onOpenChange(false);
+        onSaved();
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   function update<K extends keyof EditForm>(key: K, value: EditForm[K]) {

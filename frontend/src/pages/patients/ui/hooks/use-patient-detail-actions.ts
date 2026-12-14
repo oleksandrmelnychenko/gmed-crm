@@ -24,6 +24,34 @@ import {
   assignPatient,
   togglePatientActivation,
 } from "../../data/patient-mutations";
+import { runWithFinally } from "../../model/async-task";
+
+async function deliverPatientLabelPdf(
+  patientId: string,
+  chosenFormat: PatientLabelFormatId,
+  tab: Window | null,
+  openedMessage: string,
+) {
+  const { blob, filename } = await fetchPatientLabelPdf(patientId, chosenFormat);
+  const pdf =
+    blob.type === "application/pdf"
+      ? blob
+      : new Blob([blob], { type: "application/pdf" });
+  if (tab && !tab.closed) {
+    const url = URL.createObjectURL(pdf);
+    try {
+      tab.location.replace(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast.info(openedMessage);
+    } catch {
+      URL.revokeObjectURL(url);
+      tab.close();
+      downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
+    }
+  } else {
+    downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
+  }
+}
 import {
   DEFAULT_PATIENT_LABEL_FORMAT_ID,
   type PatientLabelFormatId,
@@ -97,18 +125,23 @@ export function usePatientDetailActions({
     if (!id || !selectedAssignee) return;
     setAssignBusy(true);
     setActionErrorState({ patientId: id, message: "" });
-    try {
-      await assignPatient(id, selectedAssignee);
-      setSelectedAssignee("");
-      reload();
-    } catch (error) {
-      setActionErrorState({
-        patientId: id,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setAssignBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await assignPatient(id, selectedAssignee);
+          setSelectedAssignee("");
+          reload();
+        } catch (error) {
+          setActionErrorState({
+            patientId: id,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+      () => {
+        setAssignBusy(false);
+      },
+    );
   };
 
   async function handleAddWorkflowItem(event: FormEvent<HTMLFormElement>) {
@@ -122,40 +155,50 @@ export function usePatientDetailActions({
     workflowAddInFlightRef.current = true;
     setWorkflowBusy(true);
     setTabActionError("");
-    try {
-      await createPatientWorkflowChecklistItem(id, {
-        item_text: workflowForm.itemText.trim(),
-        owner_user_id: toOptional(workflowForm.ownerUserId),
-        priority: workflowForm.priority,
-        due_date: berlinLocalInputToIso(workflowForm.dueDate),
-      });
-      toast.success(t.common_active);
-      setWorkflowForm((current) => ({
-        ...blankWorkflowChecklistForm(),
-        ownerUserId: current.ownerUserId,
-      }));
-      reload();
-    } catch (error) {
-      setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      workflowAddInFlightRef.current = false;
-      setWorkflowBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await createPatientWorkflowChecklistItem(id, {
+            item_text: workflowForm.itemText.trim(),
+            owner_user_id: toOptional(workflowForm.ownerUserId),
+            priority: workflowForm.priority,
+            due_date: berlinLocalInputToIso(workflowForm.dueDate),
+          });
+          toast.success(t.common_active);
+          setWorkflowForm((current) => ({
+            ...blankWorkflowChecklistForm(),
+            ownerUserId: current.ownerUserId,
+          }));
+          reload();
+        } catch (error) {
+          setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
+        }
+      },
+      () => {
+        workflowAddInFlightRef.current = false;
+        setWorkflowBusy(false);
+      },
+    );
   }
 
   async function handleCompleteWorkflowItem(itemId: string) {
     if (!id) return;
     setWorkflowBusy(true);
     setTabActionError("");
-    try {
-      await completePatientWorkflowChecklistItem(id, itemId);
-      toast.success(t.common_active);
-      reload();
-    } catch (error) {
-      setTabActionError(error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setWorkflowBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await completePatientWorkflowChecklistItem(id, itemId);
+          toast.success(t.common_active);
+          reload();
+        } catch (error) {
+          setTabActionError(error instanceof Error ? error.message : t.common_failed_update);
+        }
+      },
+      () => {
+        setWorkflowBusy(false);
+      },
+    );
   }
 
   const handleProfileEditorOpenChange = useCallback(
@@ -211,10 +254,11 @@ export function usePatientDetailActions({
 
   async function handleDeleteRelation(relationId: string) {
     if (!id) return;
+    const deletedMessage = lang === "de" ? "Verbindung gelöscht" : "Связь удалена";
     setTabActionError("");
     try {
       await deletePatientRelation(id, relationId);
-      toast.success(lang === "de" ? "Verbindung gelöscht" : "Связь удалена");
+      toast.success(deletedMessage);
       reload();
     } catch (error) {
       setTabActionError(error instanceof Error ? error.message : t.common_failed_update);
@@ -248,25 +292,30 @@ export function usePatientDetailActions({
 
   async function handleExportPatientCompliance() {
     if (!id) return;
+    const archiveFilename = `${detail?.patient_id ?? "patient"}-dsgvo-export.zip`;
+    const exportedMessage = l("patients_dsgvo_export_downloaded");
     setComplianceExportBusy(true);
     setTabActionError("");
 
-    try {
-      await exportPatientComplianceArchive(
-        id,
-        `${detail?.patient_id ?? "patient"}-dsgvo-export.zip`,
-      );
-      toast.success(l("patients_dsgvo_export_downloaded"));
-    } catch (error) {
-      setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      setComplianceExportBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await exportPatientComplianceArchive(id, archiveFilename);
+          toast.success(exportedMessage);
+        } catch (error) {
+          setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
+        }
+      },
+      () => {
+        setComplianceExportBusy(false);
+      },
+    );
   }
 
   async function handlePrintPatientLabel(format?: PatientLabelFormatId) {
     if (!id) return;
     const chosenFormat = format ?? patientLabelFormatRef.current;
+    const openedMessage = l("patients_label_opened");
 
     const isStandalonePwa =
       (typeof window.matchMedia === "function" &&
@@ -278,32 +327,19 @@ export function usePatientDetailActions({
     setPatientLabelBusy(true);
     setTabActionError("");
 
-    try {
-      const { blob, filename } = await fetchPatientLabelPdf(id, chosenFormat);
-      const pdf =
-        blob.type === "application/pdf"
-          ? blob
-          : new Blob([blob], { type: "application/pdf" });
-      if (tab && !tab.closed) {
-        const url = URL.createObjectURL(pdf);
+    await runWithFinally(
+      async () => {
         try {
-          tab.location.replace(url);
-          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-          toast.info(l("patients_label_opened"));
-        } catch {
-          URL.revokeObjectURL(url);
-          tab.close();
-          downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
+          await deliverPatientLabelPdf(id, chosenFormat, tab, openedMessage);
+        } catch (error) {
+          tab?.close();
+          setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
         }
-      } else {
-        downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
-      }
-    } catch (error) {
-      tab?.close();
-      setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      setPatientLabelBusy(false);
-    }
+      },
+      () => {
+        setPatientLabelBusy(false);
+      },
+    );
   }
 
   function handlePatientLabelSelect(format: PatientLabelFormatId) {
@@ -313,11 +349,12 @@ export function usePatientDetailActions({
 
   async function handleTogglePatientActivation() {
     if (!detail) return;
+    const targetId = id ?? "";
     try {
-      await togglePatientActivation(id ?? "", detail.is_active);
+      await togglePatientActivation(targetId, detail.is_active);
     } catch (error) {
       setActionErrorState({
-        patientId: id ?? "",
+        patientId: targetId,
         message: error instanceof Error ? error.message : String(error),
       });
     }

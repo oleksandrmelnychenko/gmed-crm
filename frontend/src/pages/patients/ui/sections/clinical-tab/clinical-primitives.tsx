@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Pencil, Plus, Trash2, type LucideIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,7 @@ import { TabsContent } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
+import { runWithFinally } from "../../../model/async-task";
 import { PatientSheetScaffold } from "../../shared/patient-sheet-scaffold";
 import {
   clinicalSectionToneClasses,
@@ -18,29 +19,7 @@ import {
   type ClinicalSectionTone,
 } from "./helpers";
 
-export function ClinicalSection<T extends { id?: string | null }>({
-  icon,
-  title,
-  count,
-  items,
-  blank,
-  isValid,
-  rowView,
-  listView,
-  form,
-  onSave,
-  canManage,
-  tx,
-  groups,
-  groupOf,
-  tone = "neutral",
-  sectionClassName,
-  rowClassName,
-  headerAction,
-  editorClassName,
-  editorHasSections = false,
-  lead,
-}: {
+export function ClinicalSection<T extends { id?: string | null }>(props: {
   lead?: ReactNode;
   icon?: LucideIcon;
   title: string;
@@ -63,28 +42,62 @@ export function ClinicalSection<T extends { id?: string | null }>({
   editorClassName?: string;
   editorHasSections?: boolean;
 }) {
-  const [list, setList] = useState<T[]>(items);
+  const {
+    icon,
+    title,
+    count,
+    items,
+    blank,
+    isValid,
+    rowView,
+    listView,
+    form,
+    onSave,
+    canManage,
+    tx,
+    groups,
+    groupOf,
+    sectionClassName,
+    rowClassName,
+    headerAction,
+    editorClassName,
+    lead,
+  } = props;
+  const tone = props.tone ?? "neutral";
+  const editorHasSections = props.editorHasSections ?? false;
+  const [optimisticList, setOptimisticList] = useState<{
+    baseItems: T[];
+    items: T[];
+  } | null>(null);
   const [editing, setEditing] = useState<{ index: number | null; draft: T } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!editing) setList(items);
-  }, [items, editing]);
+  const list = optimisticList?.baseItems === items ? optimisticList.items : items;
 
   const set = (patch: Partial<T>) =>
     setEditing((current) => (current ? { ...current, draft: { ...current.draft, ...patch } } : current));
 
   async function persist(next: T[]) {
     setBusy(true);
-    try {
-      const saved = await onSave(next);
-      setList(Array.isArray(saved) ? (saved as T[]) : next);
-      setEditing(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        let saved: unknown;
+        try {
+          saved = await onSave(next);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
+          return;
+        }
+        setOptimisticList({
+          baseItems: items,
+          items: Array.isArray(saved) ? (saved as T[]) : next,
+        });
+        setEditing(null);
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   function submitDraft() {
@@ -127,21 +140,35 @@ export function ClinicalSection<T extends { id?: string | null }>({
 
   const toneClasses = clinicalSectionToneClasses(tone);
 
-  const renderRow = (item: T, index: number) => (
+  const renderRow = (item: T, position: number) => (
     <div
-      key={item.id ?? index}
+      key={item.id ?? `row-${position}`}
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border px-3 py-2",
+        "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border px-3 py-2 [content-visibility:auto] [contain-intrinsic-size:auto_60px]",
         toneClasses.row,
         rowClassName,
       )}
     >
       <div className="min-w-0">{rowView ? rowView(item) : null}</div>
-      {renderActions(item, index)}
+      {renderActions(item, position)}
     </div>
   );
 
-  const indexed = list.map((item, index) => ({ item, index }));
+  const indexed = useMemo(
+    () => list.map((item, index) => ({ item, index })),
+    [list],
+  );
+  const groupedRows = useMemo(() => {
+    if (!groups || !groupOf) return null;
+    const byGroup = new Map<string, typeof indexed>();
+    for (const entry of indexed) {
+      const key = groupOf(entry.item);
+      const bucket = byGroup.get(key);
+      if (bucket) bucket.push(entry);
+      else byGroup.set(key, [entry]);
+    }
+    return byGroup;
+  }, [groupOf, groups, indexed]);
 
   return (
     <section className={cn("rounded-xl border", toneClasses.section, sectionClassName)}>
@@ -178,9 +205,9 @@ export function ClinicalSection<T extends { id?: string | null }>({
         {list.length > 0 ? (
           listView
             ? listView({ indexed, groups, groupOf, renderActions })
-            : groups && groupOf
+            : groups && groupedRows
               ? groups.map((group) => {
-                  const rows = indexed.filter(({ item }) => groupOf(item) === group.key);
+                  const rows = groupedRows.get(group.key) ?? [];
                   if (rows.length === 0) return null;
                   return (
                     <div key={group.key} className="space-y-1.5">
@@ -194,64 +221,62 @@ export function ClinicalSection<T extends { id?: string | null }>({
               : indexed.map(({ item, index }) => renderRow(item, index))
         ) : null}
 
-        <PatientSheetScaffold
-          icon={icon}
-          presentation="dialog"
-          open={Boolean(editing)}
-          onOpenChange={(open) => {
-            if (!open) setEditing(null);
-          }}
-          width="form-heavy"
-          maxWidthClassName={editorClassName}
-          headerClassName={editorClassName ? "border-b border-border/70" : undefined}
-          title={
-            editing?.index === null
-              ? `${tx("Добавить", "Hinzufügen")}: ${title}`
-              : `${tx("Редактировать", "Bearbeiten")}: ${title}`
-          }
-          footer={
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8 rounded-lg"
-                onClick={() => setEditing(null)}
-              >
-                {tx("Отмена", "Abbrechen")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 rounded-lg"
-                disabled={busy || !editing || !isValid(editing.draft)}
-                onClick={submitDraft}
-              >
-                {tx("Сохранить", "Speichern")}
-              </Button>
-            </>
-          }
-        >
-          {editing ? (
-            editorHasSections
+        {editing ? (
+          <PatientSheetScaffold
+            icon={icon}
+            presentation="dialog"
+            open
+            onOpenChange={(open) => {
+              if (!open) setEditing(null);
+            }}
+            width="form-heavy"
+            maxWidthClassName={editorClassName}
+            headerClassName={editorClassName ? "border-b border-border/70" : undefined}
+            title={
+              editing.index === null
+                ? `${tx("Добавить", "Hinzufügen")}: ${title}`
+                : `${tx("Редактировать", "Bearbeiten")}: ${title}`
+            }
+            footer={
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-lg"
+                  onClick={() => setEditing(null)}
+                >
+                  {tx("Отмена", "Abbrechen")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 rounded-lg"
+                  disabled={busy || !isValid(editing.draft)}
+                  onClick={submitDraft}
+                >
+                  {tx("Сохранить", "Speichern")}
+                </Button>
+              </>
+            }
+          >
+            {editorHasSections
               ? form(editing.draft, set)
-              : <section className="min-w-0 space-y-3 rounded-xl border border-border/50 bg-card p-3.5">{form(editing.draft, set)}</section>
-          ) : null}
-        </PatientSheetScaffold>
+              : <section className="min-w-0 space-y-3 rounded-xl border border-border/50 bg-card p-3.5">{form(editing.draft, set)}</section>}
+          </PatientSheetScaffold>
+        ) : null}
       </div>
     </section>
   );
 }
 
-export function Field({
-  label,
-  children,
-  required = false,
-}: {
+export function Field(props: {
   label: ReactNode;
   children: ReactNode;
   required?: boolean;
 }) {
+  const { label, children } = props;
+  const required = props.required ?? false;
   return (
     <label className="block">
       <span className="mb-1 block text-[11px] font-medium text-muted-foreground">

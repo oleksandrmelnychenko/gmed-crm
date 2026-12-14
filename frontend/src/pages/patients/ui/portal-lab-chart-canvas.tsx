@@ -1,14 +1,4 @@
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ReferenceArea,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import type * as Recharts from "recharts";
 
 import {
   isAbnormalLabFlag,
@@ -24,7 +14,8 @@ export type PortalLabChartCanvasLabels = {
   value: string;
 };
 
-type PortalLabChartCanvasProps = {
+export type PortalLabChartCanvasProps = {
+  recharts: typeof Recharts;
   series: PortalLabAnalyteSeries;
   geometry: LabYAxisGeometry;
   pointByKey: ReadonlyMap<string, PortalLabChartPoint>;
@@ -60,7 +51,8 @@ function LabStatusDot(props: {
   );
 }
 
-export default function PortalLabChartCanvas({
+export function PortalLabChartCanvas({
+  recharts,
   series,
   geometry,
   pointByKey,
@@ -68,6 +60,17 @@ export default function PortalLabChartCanvas({
   formatValue,
   labels,
 }: PortalLabChartCanvasProps) {
+  const {
+    CartesianGrid,
+    Line,
+    LineChart,
+    ReferenceArea,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
+  } = recharts;
   return (
     <ResponsiveContainer width="100%" height="100%">
       <LineChart

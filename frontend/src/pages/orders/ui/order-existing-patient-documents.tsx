@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Eye, FolderArchive, LoaderCircle, CircleAlert } from "lucide-react";
 import { StatusChip } from "@/components/ui/status-chip";
 
@@ -97,9 +97,13 @@ export function OrderExistingPatientDocuments({ patientId, lang, selectedContrac
   const chosen = review.contracts.some(contract => contract.id === selectedContractId && isContractUsable(contract))
     ? selectedContractId
     : fallbackId;
+  const onSelectContractRef = useRef(onSelectContract);
   useEffect(() => {
-    if (chosen !== selectedContractId) onSelectContract(chosen);
-  }, [chosen, selectedContractId, onSelectContract]);
+    onSelectContractRef.current = onSelectContract;
+  }, [onSelectContract]);
+  useEffect(() => {
+    if (chosen !== selectedContractId) onSelectContractRef.current(chosen);
+  }, [chosen, selectedContractId]);
 
   if (!review.readiness) {
     return review.error

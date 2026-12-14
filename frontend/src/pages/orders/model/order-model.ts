@@ -620,15 +620,38 @@ function leistungApproved(item: Leistung) {
 }
 
 export function summarizeLeistungMetrics(items: Leistung[]) {
-  const active = items.filter((item) => item.status !== "cancelled");
+  let total = 0;
+  let cancelled = 0;
+  let delivered = 0;
+  let awaitingApproval = 0;
+  let approved = 0;
+  let net = 0;
+  let gross = 0;
+  for (const item of items) {
+    if (item.status === "cancelled") {
+      cancelled += 1;
+      continue;
+    }
+    total += 1;
+    const isDelivered = leistungDelivered(item);
+    const isApproved = leistungApproved(item);
+    if (isDelivered) {
+      delivered += 1;
+      if (!isApproved) awaitingApproval += 1;
+    }
+    if (isApproved) approved += 1;
+    const amounts = leistungLineAmounts(item);
+    net += amounts.net;
+    gross += amounts.gross;
+  }
   return {
-    total: active.length,
-    cancelled: items.length - active.length,
-    delivered: active.filter(leistungDelivered).length,
-    awaitingApproval: active.filter((item) => leistungDelivered(item) && !leistungApproved(item)).length,
-    approved: active.filter(leistungApproved).length,
-    net: roundCents(active.reduce((sum, item) => sum + leistungLineAmounts(item).net, 0)),
-    gross: sumLeistungGross(items),
+    total,
+    cancelled,
+    delivered,
+    awaitingApproval,
+    approved,
+    net: roundCents(net),
+    gross: roundCents(gross),
   };
 }
 

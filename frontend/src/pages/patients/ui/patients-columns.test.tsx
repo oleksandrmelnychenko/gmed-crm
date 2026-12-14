@@ -10,7 +10,13 @@ vi.mock("@/components/staff-link", () => ({
 
 import type { PatientSummary } from "../model/list-model";
 
-import { DEFAULT_PATIENT_HIDDEN_COLUMNS, buildPatientColumns } from "./patients-columns";
+import {
+  DEFAULT_PATIENT_HIDDEN_COLUMNS,
+  PatientRowExpandedIdsContext,
+  buildPatientColumns,
+  derivePatientDynamicOptions,
+  getPatientColumnAccessors,
+} from "./patients-columns";
 
 const translations = {
   common_active: "Активен",
@@ -155,5 +161,57 @@ describe("buildPatientColumns", () => {
   it("does not expose a balance column when the role cannot view financial data", () => {
     const columns = buildPatientColumns(translations, []);
     expect(columns.some((column) => column.id === "account_balance")).toBe(false);
+  });
+
+  it("reflects row expansion state via PatientRowExpandedIdsContext without rebuilding columns", () => {
+    const expansion = { isExpanded: () => false, toggle: () => {}, lang: "ru", role: "patient_manager" };
+    const columns = buildPatientColumns(translations, [], { expansion });
+    const patientColumn = columns.find((column) => column.id === "patient");
+    const row = patient({ id: "patient-ctx-1", portal_account: null });
+
+    const collapsedHtml = renderToStaticMarkup(
+      <PatientRowExpandedIdsContext.Provider value={new Set()}>
+        {patientColumn?.render?.(row)}
+      </PatientRowExpandedIdsContext.Provider>,
+    );
+    const expandedHtml = renderToStaticMarkup(
+      <PatientRowExpandedIdsContext.Provider value={new Set(["patient-ctx-1"])}>
+        {patientColumn?.render?.(row)}
+      </PatientRowExpandedIdsContext.Provider>,
+    );
+
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(expandedHtml).toContain('aria-expanded="true"');
+  });
+
+  it("derives sorted unique dynamic options and static column accessors decoupled from rows", () => {
+    const rows = [
+      patient({
+        id: "p1",
+        insurance_provider: "TK",
+        nationality: "DE",
+        residence_country: "AT",
+        languages: ["ru", "de"],
+        functional_labels: ["vip"],
+      }),
+      patient({
+        id: "p2",
+        insurance_provider: "AOK",
+        nationality: "DE",
+        languages: ["de"],
+        functional_labels: ["high_risk", "vip"],
+      }),
+    ];
+    const dyn = derivePatientDynamicOptions(rows, "de");
+    expect(dyn.insuranceProviders.map((opt) => opt.value)).toEqual(["AOK", "TK"]);
+    expect(dyn.nationalities.map((opt) => opt.value)).toEqual(["AT", "DE"]);
+    expect(dyn.languages.map((opt) => opt.value)).toEqual(["de", "ru"]);
+    expect(dyn.labels.map((opt) => opt.value)).toEqual(["high_risk", "vip"]);
+
+    const withoutBalance = getPatientColumnAccessors(false, "de");
+    const withBalance = getPatientColumnAccessors(true, "de");
+    expect(withoutBalance.accessors.account_balance).toBeUndefined();
+    expect(withBalance.accessors.account_balance).toBeTypeOf("function");
+    expect(withoutBalance.searchAccessors.length).toBeGreaterThan(0);
   });
 });

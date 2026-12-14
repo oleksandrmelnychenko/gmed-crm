@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, startTransition, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, CheckCircle2, Clock3, WalletCards } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -49,6 +49,11 @@ export type PatientPayerSummaryState =
   | { status: "loaded"; summary: PatientPayerSummary };
 
 const TEST_ID = "patient-payer-summary";
+const SKELETON_ROWS = [
+  { id: "row-1", labelWidth: "w-24", valueWidth: "w-1/2" },
+  { id: "row-2", labelWidth: "w-28", valueWidth: "w-1/2" },
+  { id: "row-3", labelWidth: "w-24", valueWidth: "w-2/3" },
+] as const;
 
 function SummaryCard({
   title,
@@ -281,9 +286,9 @@ function LoadedCard({
             <span className="flex min-w-0 flex-col gap-1">
               <span>{contractingPartyLabel(party, tx)}</span>
               {contractingPartyIsRepresentatives(party) || party.representatives.length > 0
-                ? party.representatives.map((representative, index) => (
+                ? party.representatives.map((representative) => (
                     <span
-                      key={representative.relation_id ?? `${representative.name}-${index}`}
+                      key={representative.relation_id ?? `${representative.name}|${representative.address ?? ""}|${representative.is_default_payer ? "1" : "0"}`}
                       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-normal"
                       data-testid={`${TEST_ID}-representative`}
                     >
@@ -370,7 +375,7 @@ function LoadedCard({
   );
 }
 
-export function PatientPayerSummaryCardView({
+export const PatientPayerSummaryCardView = memo(function PatientPayerSummaryCardView({
   state,
   lang,
   canOpenLead,
@@ -389,10 +394,10 @@ export function PatientPayerSummaryCardView({
     return (
       <SummaryCard title={tx("Плательщик", "Zahler")} state="loading">
         <div role="status" aria-busy="true" aria-label={tx("Загрузка", "Wird geladen")} className="space-y-3 px-3.5 py-3">
-          {[0, 1, 2].map((index) => (
-            <div key={index} className="grid gap-1.5 sm:grid-cols-[minmax(10rem,0.4fr)_minmax(0,1fr)] sm:gap-3">
-              <span className={cn("h-3 animate-pulse rounded bg-muted", index === 1 ? "w-28" : "w-24")} />
-              <span className={cn("h-3 animate-pulse rounded bg-muted", index === 2 ? "w-2/3" : "w-1/2")} />
+          {SKELETON_ROWS.map((row) => (
+            <div key={row.id} className="grid gap-1.5 sm:grid-cols-[minmax(10rem,0.4fr)_minmax(0,1fr)] sm:gap-3">
+              <span className={cn("h-3 animate-pulse rounded bg-muted", row.labelWidth)} />
+              <span className={cn("h-3 animate-pulse rounded bg-muted", row.valueWidth)} />
             </div>
           ))}
         </div>
@@ -416,9 +421,11 @@ export function PatientPayerSummaryCardView({
   return (
     <LoadedCard summary={state.summary} lang={lang} canOpenLead={canOpenLead} onOpenLead={onOpenLead} />
   );
-}
+});
 
-export function PatientPayerSummaryCard({
+const LOADING_PAYER_STATE: PatientPayerSummaryState = { status: "loading" };
+
+export const PatientPayerSummaryCard = memo(function PatientPayerSummaryCard({
   patientId,
   staffGo,
   reloadKey,
@@ -431,29 +438,39 @@ export function PatientPayerSummaryCard({
   const { user } = useAuth();
   const canOpenLead = hasCapability(user, "leads.view");
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<{ patientId: string; value: PatientPayerSummaryState }>({
-    patientId,
-    value: { status: "loading" },
-  });
+  const requestKey = `${patientId}|${attempt}|${String(reloadKey ?? "")}`;
+  const [state, setState] = useState<{ requestKey: string; value: PatientPayerSummaryState } | null>(null);
 
   useEffect(() => {
-    let active = true;
-    setState({ patientId, value: { status: "loading" } });
-    void fetchPatientPayerSummary(patientId, { forceFresh: true })
+    const controller = new AbortController();
+    void fetchPatientPayerSummary(patientId, { forceFresh: true, signal: controller.signal })
       .then((payload) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         const summary = normalizePatientPayerSummary(payload);
-        setState({ patientId, value: summary ? { status: "loaded", summary } : { status: "error" } });
+        startTransition(() => {
+          setState({
+            requestKey,
+            value: summary ? { status: "loaded", summary } : { status: "error" },
+          });
+        });
       })
       .catch((error: unknown) => {
-        if (active) setState({ patientId, value: { status: payerSummaryLoadFailure(error) } });
+        if (controller.signal.aborted) return;
+        startTransition(() => {
+          setState({ requestKey, value: { status: payerSummaryLoadFailure(error) } });
+        });
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [attempt, patientId, reloadKey]);
+  }, [patientId, requestKey]);
 
-  const value: PatientPayerSummaryState = state.patientId === patientId ? state.value : { status: "loading" };
+  const handleRetry = useCallback(() => {
+    setAttempt((current) => current + 1);
+  }, []);
+
+  const value: PatientPayerSummaryState =
+    state?.requestKey === requestKey ? state.value : LOADING_PAYER_STATE;
 
   return (
     <PatientPayerSummaryCardView
@@ -461,7 +478,7 @@ export function PatientPayerSummaryCard({
       lang={lang}
       canOpenLead={canOpenLead}
       onOpenLead={staffGo}
-      onRetry={() => setAttempt((current) => current + 1)}
+      onRetry={handleRetry}
     />
   );
-}
+});

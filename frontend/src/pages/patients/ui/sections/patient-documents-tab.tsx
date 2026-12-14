@@ -1,5 +1,5 @@
 import { Download, FilePlus2, FileSearch, FileWarning, LoaderCircle, PencilLine, ScanText } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -49,6 +49,7 @@ import {
   revokeDocumentPreviewObjectUrl,
 } from "@/pages/documents/data/document-api";
 
+import { runWithFinally } from "../../model/async-task";
 import { clinicalImportStartErrorMessage } from "../../data/clinical-document-import";
 import {
   documentPortalStatusBadge,
@@ -58,17 +59,10 @@ import type {
   DocumentAlerts,
   DocumentItem,
 } from "../../model/detail-tab-types";
-import { PatientDocumentGenerateDialog } from "../sheets/patient-document-generate-dialog";
-import { PatientDocumentEditSheet } from "../sheets/patient-document-edit-sheet";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
-import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
 import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 import { DocumentStatusBadges } from "@/pages/documents/ui/document-demo-signature-badge";
-import {
-  DocumentTranslationDialog,
-  type DocumentTranslationEditTarget,
-  documentTranslationActionLabel,
-} from "@/pages/documents/ui/document-translation-dialog";
+import type { DocumentTranslationEditTarget } from "@/pages/documents/ui/document-translation-dialog";
 import { fetchDocumentBlob } from "@/pages/documents/data/document-api";
 import { OutdatedSignatureDocuments } from "@/pages/documents/ui/signature-status";
 import { isOutdatedCurrentVersion, outdatedDocumentIds } from "@/pages/documents/model/outdated-document-version";
@@ -90,9 +84,31 @@ import {
 } from "@/pages/documents/model/document-validity";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { DocumentPortalReleaseAction } from "@/pages/documents/ui/document-portal-release-action";
-import { BulkClassifyBar, BulkClassifyDialog } from "@/pages/documents/ui/bulk-classify-dialog";
+import { BulkClassifyBar } from "@/pages/documents/ui/bulk-classify-dialog";
 import { documentUploadFormReplacing, type DocumentUploadFormState } from "../../model/sheet-forms";
 import { useAuth } from "@/lib/auth";
+
+const LazyDocumentPreviewSurface = lazy(async () => {
+  const mod = await import("@/pages/documents/ui/document-preview-surface");
+  return { default: mod.DocumentPreviewSurface };
+});
+
+async function fetchTranslatedDocumentInitialText(documentId: string): Promise<string> {
+  try {
+    const detail = await apiFetch<{ generated_manual_text?: string | null; mime_type?: string | null }>(
+      `/documents/${documentId}`,
+      { cache: "no-store" },
+    );
+    const manualText = detail.generated_manual_text ?? "";
+    if (!manualText.trim() && (detail.mime_type ?? "").startsWith("text/plain")) {
+      const { blob } = await fetchDocumentBlob(documentId, true);
+      return await blob.text();
+    }
+    return manualText;
+  } catch {
+    return "";
+  }
+}
 import {
   countNotSentForSignature,
   isPatientConsentFormRow,
@@ -112,6 +128,26 @@ import {
   PatientConsentChangeHost,
   PatientConsentChangeRowButton,
 } from "./patient-consent-choices";
+
+const LazyPatientDocumentGenerateDialog = lazy(async () => {
+  const mod = await import("../sheets/patient-document-generate-dialog");
+  return { default: mod.PatientDocumentGenerateDialog };
+});
+
+const LazyPatientDocumentEditSheet = lazy(async () => {
+  const mod = await import("../sheets/patient-document-edit-sheet");
+  return { default: mod.PatientDocumentEditSheet };
+});
+
+const LazyDocumentTranslationDialog = lazy(async () => {
+  const mod = await import("@/pages/documents/ui/document-translation-dialog");
+  return { default: mod.DocumentTranslationDialog };
+});
+
+const LazyBulkClassifyDialog = lazy(async () => {
+  const mod = await import("@/pages/documents/ui/bulk-classify-dialog");
+  return { default: mod.BulkClassifyDialog };
+});
 
 type LocalizeFn = (key: string) => string;
 type StatusLabelFn = (status: string) => string;
@@ -166,6 +202,32 @@ type PatientDocumentsTabProps = {
 };
 
 const EMPTY_ROW_IDS: string[] = [];
+const EMPTY_PORTAL_META: Record<string, PatientDocumentPortalMeta> = {};
+
+function buildDocumentPartyRows(
+  doc: DocumentItem,
+  lang: Lang,
+  t: ReturnType<typeof useLang>["t"],
+  commonNotSet: string,
+) {
+  return [
+    {
+      label: metaLabel("source", lang),
+      value:
+        compactParty(
+          partySourceLabel(doc, lang)
+            ?? (doc.source_person?.trim() ? formatDocumentSourceLabel(doc.source_person, t) : null),
+          doc.source_institution,
+        ) || commonNotSet,
+    },
+    {
+      label: metaLabel("addressee", lang),
+      value:
+        compactParty(doc.addressee_person, doc.addressee_institution) ||
+        commonNotSet,
+    },
+  ];
+}
 
 const DOCUMENT_META_LABELS = {
   number: { de: "Nummer", ru: "Номер" },
@@ -314,29 +376,34 @@ function usePatientDocumentPreviewLoader(
       setDocumentPreviewBusy(true);
       setDocumentPreviewError("");
 
-      try {
-        const preview = await createDocumentPreviewObjectUrl(doc.id);
-        if (documentPreviewRequestRef.current !== requestId) {
-          revokeDocumentPreviewObjectUrl(preview.url);
-          return;
-        }
-        documentPreviewUrlRef.current = preview.url;
-        setDocumentPreview({
-          id: doc.id,
-          title: documentDisplayName(doc, l),
-          contentType: preview.contentType,
-          url: preview.url,
-          pdfData: preview.pdfData,
-        });
-      } catch {
-        if (documentPreviewRequestRef.current === requestId) {
-          setDocumentPreviewError(failedPreviewMessage);
-        }
-      } finally {
-        if (documentPreviewRequestRef.current === requestId) {
-          setDocumentPreviewBusy(false);
-        }
-      }
+      await runWithFinally(
+        async () => {
+          try {
+            const preview = await createDocumentPreviewObjectUrl(doc.id);
+            if (documentPreviewRequestRef.current !== requestId) {
+              revokeDocumentPreviewObjectUrl(preview.url);
+              return;
+            }
+            documentPreviewUrlRef.current = preview.url;
+            setDocumentPreview({
+              id: doc.id,
+              title: documentDisplayName(doc, l),
+              contentType: preview.contentType,
+              url: preview.url,
+              pdfData: preview.pdfData,
+            });
+          } catch {
+            if (documentPreviewRequestRef.current === requestId) {
+              setDocumentPreviewError(failedPreviewMessage);
+            }
+          }
+        },
+        () => {
+          if (documentPreviewRequestRef.current === requestId) {
+            setDocumentPreviewBusy(false);
+          }
+        },
+      );
     },
     [failedPreviewMessage, l],
   );
@@ -425,15 +492,27 @@ export function PatientDocumentsTab({
   const notSentCount = useMemo(() => countNotSentForSignature(documents), [documents]);
   const [previewIsPreviousVersion, setPreviewIsPreviousVersion] = useState(false);
   const canRenewOutdated = useCanRenewOutdatedDocuments() && canManageDocuments;
-  const [portalMetaById, setPortalMetaById] = useState<
-    Record<string, PatientDocumentPortalMeta>
-  >({});
+  const [portalMetaState, setPortalMetaState] = useState<{
+    patientId: string;
+    byId: Record<string, PatientDocumentPortalMeta>;
+  }>({ patientId: "", byId: EMPTY_PORTAL_META });
+  const missingPortalMetaKey = useMemo(() => {
+    const missingIds: string[] = [];
+    for (const doc of documents) {
+      if (
+        doc.has_active_portal_release === undefined &&
+        doc.has_active_patient_portal_user === undefined
+      ) {
+        missingIds.push(doc.id);
+      }
+    }
+    return missingIds.join(",");
+  }, [documents]);
   useEffect(() => {
-    if (!patientId || documents.length === 0) {
-      setPortalMetaById({});
+    if (!patientId || !missingPortalMetaKey) {
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     void apiFetch<
       Array<{
         id: string;
@@ -444,9 +523,10 @@ export function PatientDocumentsTab({
       }>
     >(`/documents?patient_id=${encodeURIComponent(patientId)}&limit=300`, {
       forceFresh: true,
+      signal: controller.signal,
     })
       .then((rows) => {
-        if (cancelled || !Array.isArray(rows)) return;
+        if (controller.signal.aborted || !Array.isArray(rows)) return;
         const next: Record<string, PatientDocumentPortalMeta> = {};
         for (const row of rows) {
           next[row.id] = {
@@ -456,14 +536,18 @@ export function PatientDocumentsTab({
             has_active_patient_portal_user: Boolean(row.has_active_patient_portal_user),
           };
         }
-        setPortalMetaById(next);
+        setPortalMetaState({ patientId, byId: next });
       })
       .catch(() => {
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [documents, patientId]);
+  }, [missingPortalMetaKey, patientId]);
+  const portalMetaById =
+    patientId && documents.length > 0 && portalMetaState.patientId === patientId
+      ? portalMetaState.byId
+      : EMPTY_PORTAL_META;
   const portalMetaFor = useCallback(
     (doc: DocumentItem): PatientDocumentPortalMeta => {
       const fetched = portalMetaById[doc.id];
@@ -479,6 +563,7 @@ export function PatientDocumentsTab({
     [portalMetaById],
   );
   const outdatedIds = useMemo(() => outdatedDocumentIds(documents), [documents]);
+  const outdatedIdSet = useMemo(() => new Set(outdatedIds), [outdatedIds]);
   const renewal = useOutdatedDocumentRenewal({
     onRenewed: () => {
       closeDocumentPreview();
@@ -487,23 +572,10 @@ export function PatientDocumentsTab({
     onNeedsForm: (previousId) => staffGo(`/documents/${encodeURIComponent(previousId)}?new_version=1`),
   });
 
-  async function openTranslationEditor(doc: DocumentItem) {
+  const openTranslationEditor = useCallback(async (doc: DocumentItem) => {
     const sourceId = doc.translation_source_document_id;
     if (!sourceId) return;
-    let initialText: string;
-    try {
-      const detail = await apiFetch<{ generated_manual_text?: string | null; mime_type?: string | null }>(
-        `/documents/${doc.id}`,
-        { cache: "no-store" },
-      );
-      initialText = detail.generated_manual_text ?? "";
-      if (!initialText.trim() && (detail.mime_type ?? "").startsWith("text/plain")) {
-        const { blob } = await fetchDocumentBlob(doc.id, true);
-        initialText = await blob.text();
-      }
-    } catch {
-      initialText = "";
-    }
+    const initialText = await fetchTranslatedDocumentInitialText(doc.id);
     setTranslationEditing({
       translatedDocumentId: doc.id,
       initialText,
@@ -511,7 +583,7 @@ export function PatientDocumentsTab({
       sourceLanguage: null,
     });
     setTranslationDocument({ ...doc, id: sourceId });
-  }
+  }, []);
   const [validityFilter, setValidityFilter] = useState<DocumentValidityFilter>("");
   const previewDocument = documentPreview
     ? documents.find((doc) => doc.id === documentPreview.id) ?? null
@@ -577,44 +649,34 @@ export function PatientDocumentsTab({
     setGenerateOpen(true);
   }
 
-  async function openPatientDocumentPreview(doc: DocumentItem) {
-    setPreviewIsPreviousVersion(isPreviousVersionRow(doc));
-    if (canManageDocuments && doc.translation_source_document_id && !isPreviousVersionRow(doc)) {
-      await openTranslationEditor(doc);
-      return;
-    }
-    await loadDocumentPreview(doc);
-  }
+  const openPatientDocumentPreview = useCallback(
+    async (doc: DocumentItem) => {
+      setPreviewIsPreviousVersion(isPreviousVersionRow(doc));
+      if (canManageDocuments && doc.translation_source_document_id && !isPreviousVersionRow(doc)) {
+        await openTranslationEditor(doc);
+        return;
+      }
+      await loadDocumentPreview(doc);
+    },
+    [canManageDocuments, loadDocumentPreview, openTranslationEditor],
+  );
 
   async function recognizePatientDocument(doc: DocumentItem) {
     if (recognizingDocumentId || !onRecognizeDocument) return;
     setRecognizingDocumentId(doc.id);
-    try {
-      await onRecognizeDocument(doc.id);
-    } catch (error) {
-      toast.error(clinicalImportStartErrorMessage(error, lang === "de" ? "de" : "ru"));
-    } finally {
-      setRecognizingDocumentId(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await onRecognizeDocument(doc.id);
+        } catch (error) {
+          toast.error(clinicalImportStartErrorMessage(error, lang === "de" ? "de" : "ru"));
+        }
+      },
+      () => {
+        setRecognizingDocumentId(null);
+      },
+    );
   }
-
-  const documentPartyRows = (doc: DocumentItem) => [
-    {
-      label: metaLabel("source", lang),
-      value:
-        compactParty(
-          partySourceLabel(doc, lang)
-            ?? (doc.source_person?.trim() ? formatDocumentSourceLabel(doc.source_person, t) : null),
-          doc.source_institution,
-        ) || commonNotSet,
-    },
-    {
-      label: metaLabel("addressee", lang),
-      value:
-        compactParty(doc.addressee_person, doc.addressee_institution) ||
-        commonNotSet,
-    },
-  ];
 
   const documentColumns = useMemo<ColumnDef<DocumentItem>[]>(
     () => [
@@ -626,7 +688,7 @@ export function PatientDocumentsTab({
         onSigned: onDocumentGenerated,
         canSign: (doc) => doc.status !== "archived" && !isPreviousVersionRow(doc),
         canTranslate: (doc) => !isPreviousVersionRow(doc),
-        translateLabel: documentTranslationActionLabel(lang),
+        translateLabel: lang === "de" ? "Übersetzen" : "Перевести",
         onTranslate: canManageDocuments
           ? (doc) => {
               setTranslationEditing(null);
@@ -685,16 +747,18 @@ export function PatientDocumentsTab({
         filterType: "text",
         sortable: true,
         width: 185,
-        render: (doc) =>
-          formatVersionDocumentNumber(doc.document_number) ? (
+        render: (doc) => {
+          const formattedNumber = formatVersionDocumentNumber(doc.document_number);
+          return formattedNumber ? (
             <span className="inline-flex shrink-0 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700">
-              {formatVersionDocumentNumber(doc.document_number)}
+              {formattedNumber}
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">
               {commonNotSet}
             </span>
-          ),
+          );
+        },
       },
       {
         id: "document_date",
@@ -723,23 +787,28 @@ export function PatientDocumentsTab({
         })),
         sortable: true,
         width: 220,
-        render: (doc) =>
-          doc.category ? (
+        render: (doc) => {
+          if (!doc.category) {
+            return (
+              <span className="text-xs text-muted-foreground">
+                {commonNotSet}
+              </span>
+            );
+          }
+          const typeText = documentTypeText(doc, l);
+          return (
             <Badge
               variant="outline"
               className={cn(
                 "max-w-full truncate rounded-full",
                 documentCategoryChipTone(doc.category),
               )}
-              title={documentTypeText(doc, l)}
+              title={typeText}
             >
-              <span className="truncate">{documentTypeText(doc, l)}</span>
+              <span className="truncate">{typeText}</span>
             </Badge>
-          ) : (
-            <span className="text-xs text-muted-foreground">
-              {commonNotSet}
-            </span>
-          ),
+          );
+        },
       },
       {
         id: "medical_specialty",
@@ -761,16 +830,18 @@ export function PatientDocumentsTab({
         id: "parties",
         label: metaLabel("parties", lang),
         accessor: (doc) =>
-          documentPartyRows(doc)
+          buildDocumentPartyRows(doc, lang, t, commonNotSet)
             .map((row) => row.value)
             .join(" · "),
         filterType: "text",
         width: 240,
         render: (doc) => {
-          const value = documentPartyRows(doc)
-            .filter((row) => row.value && row.value !== commonNotSet)
-            .map((row) => row.value)
-            .join(" · ");
+          const rows = buildDocumentPartyRows(doc, lang, t, commonNotSet);
+          const parts: string[] = [];
+          for (const row of rows) {
+            if (row.value && row.value !== commonNotSet) parts.push(row.value);
+          }
+          const value = parts.join(" · ");
           return (
             <span className="truncate text-xs text-foreground" title={value}>
               {value || commonNotSet}
@@ -855,7 +926,6 @@ export function PatientDocumentsTab({
       commonNotSet,
       commonUnknown,
       documentCategoryOptions,
-      documentPartyRows,
       documentStatusOptions,
       documentsFilenameLabel,
       expandedVersions,
@@ -869,6 +939,7 @@ export function PatientDocumentsTab({
       portalMetaFor,
       statusColors,
       statusLabel,
+      t,
       usersCreatedLabel,
       usersStatusLabel,
     ],
@@ -986,7 +1057,7 @@ export function PatientDocumentsTab({
                   iconOnly
                 />
               ) : null}
-              {canRenewOutdated && !outdatedIds.includes(doc.id) && patientId ? (() => {
+              {canRenewOutdated && !outdatedIdSet.has(doc.id) && patientId ? (() => {
                 const portalMeta = portalMetaFor(doc);
                 const hasPortalMeta =
                   portalMeta.has_active_patient_portal_user !== undefined ||
@@ -1210,8 +1281,9 @@ export function PatientDocumentsTab({
           }
         />
       )}
+      {documentPreview ? (
       <Dialog
-        open={Boolean(documentPreview)}
+        open
         onOpenChange={(open) => {
           if (!open) closeDocumentPreview();
         }}
@@ -1221,17 +1293,16 @@ export function PatientDocumentsTab({
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-4 pr-10">
               <div className="min-w-0">
                 <DialogTitle className="truncate text-base">
-                  <SectionHeading icon={FileSearch}>{documentPreview?.title ?? t.documents_preview}</SectionHeading>
+                  <SectionHeading icon={FileSearch}>{documentPreview.title ?? t.documents_preview}</SectionHeading>
                 </DialogTitle>
                 <DialogDescription className="truncate">
                   {documentPreviewBusy
                     ? t.documents_loading_document
-                    : documentPreview?.contentType || t.documents_preview}
+                    : documentPreview.contentType || t.documents_preview}
                 </DialogDescription>
               </div>
-              {documentPreview ? (
-                <div className="flex flex-wrap items-center gap-2">
-                {canRenewOutdated && outdatedIds.includes(documentPreview.id) ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {canRenewOutdated && outdatedIdSet.has(documentPreview.id) ? (
                   <RenewOutdatedDocumentButton
                     documentId={documentPreview.id}
                     busyId={renewal.busyId}
@@ -1239,7 +1310,7 @@ export function PatientDocumentsTab({
                   />
                 ) : null}
                 {previewDocument ? <DocumentValidityChip document={previewDocument} className="shrink-0" /> : null}
-                {previewDocument && canManageDocuments && !outdatedIds.includes(previewDocument.id) ? (
+                {previewDocument && canManageDocuments && !outdatedIdSet.has(previewDocument.id) ? (
                   <DocumentValidityAction
                     document={previewDocument}
                     busyId={renewal.busyId}
@@ -1254,7 +1325,7 @@ export function PatientDocumentsTab({
                 {previewIsPreviousVersion ? null : (
                   <DocumentSignatureAction documentId={documentPreview.id} title={documentPreview.title} onDone={onDocumentGenerated} />
                 )}
-                {canRenewOutdated && !previewIsPreviousVersion && !outdatedIds.includes(documentPreview.id) ? (
+                {canRenewOutdated && !previewIsPreviousVersion && !outdatedIdSet.has(documentPreview.id) ? (
                   <DocumentPortalReleaseAction key={documentPreview.id} documentId={documentPreview.id} onReleased={onDocumentGenerated} />
                 ) : null}
                 <DetachDocumentButton
@@ -1278,8 +1349,7 @@ export function PatientDocumentsTab({
                   <Download className="size-3.5" />
                   {t.documents_download}
                 </Button>
-                </div>
-              ) : null}
+              </div>
             </div>
           </DialogHeader>
           <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
@@ -1292,14 +1362,23 @@ export function PatientDocumentsTab({
               <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-destructive/30 bg-card p-8 text-center text-sm text-destructive">
                 {documentPreviewError}
               </div>
-            ) : documentPreview?.url &&
+            ) : documentPreview.url &&
               supportsInlinePreview(documentPreview.contentType) ? (
               documentPreview.pdfData || documentPreview.contentType?.toLowerCase().startsWith("image/") ? (
-                <DocumentPreviewSurface
-                  preview={documentPreview}
-                  title={documentPreview.title || t.documents_preview}
-                  className="h-full min-h-0 w-full lg:min-h-[560px]"
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
+                      <LoaderCircle className="mr-2 size-4 animate-spin" />
+                      {t.documents_loading_document}
+                    </div>
+                  }
+                >
+                  <LazyDocumentPreviewSurface
+                    preview={documentPreview}
+                    title={documentPreview.title || t.documents_preview}
+                    className="h-full min-h-0 w-full lg:min-h-[560px]"
+                  />
+                </Suspense>
                 ) : (
                 <iframe
                   title={documentPreview.title || t.documents_preview}
@@ -1308,7 +1387,7 @@ export function PatientDocumentsTab({
                   className="h-full min-h-0 w-full rounded-lg border border-border bg-white lg:min-h-[560px]"
                 />
                 )
-            ) : documentPreview?.url ? (
+            ) : documentPreview.url ? (
               <div className="flex h-full min-h-80 flex-col items-center justify-center rounded-lg border border-border bg-card p-8 text-center">
                 <FileWarning className="mb-3 size-8 text-muted-foreground" />
                 <p className="max-w-md text-sm text-muted-foreground">
@@ -1321,25 +1400,28 @@ export function PatientDocumentsTab({
           </div>
         </DialogContent>
       </Dialog>
-      {canManageDocuments ? (
-        <DocumentTranslationDialog
-          documentId={translationDocument?.id ?? null}
-          title={translationDocument ? documentDisplayName(translationDocument, l) : "document"}
-          editing={translationEditing}
-          open={Boolean(translationDocument)}
-          onOpenChange={(open) => {
-            if (!open) {
-              setTranslationDocument(null);
-              setTranslationEditing(null);
-            }
-          }}
-          onSaved={onDocumentGenerated}
-        />
       ) : null}
-      {canManageDocuments ? (
-        <>
-          <PatientDocumentGenerateDialog
-            open={generateOpen}
+      {canManageDocuments && translationDocument ? (
+        <Suspense fallback={null}>
+          <LazyDocumentTranslationDialog
+            documentId={translationDocument.id}
+            title={documentDisplayName(translationDocument, l)}
+            editing={translationEditing}
+            open
+            onOpenChange={(open) => {
+              if (!open) {
+                setTranslationDocument(null);
+                setTranslationEditing(null);
+              }
+            }}
+            onSaved={onDocumentGenerated}
+          />
+        </Suspense>
+      ) : null}
+      {canManageDocuments && generateOpen ? (
+        <Suspense fallback={null}>
+          <LazyPatientDocumentGenerateDialog
+            open
             patientId={patientId}
             patient={generatePatient}
             initialTemplateId={generateTemplateId}
@@ -1352,16 +1434,24 @@ export function PatientDocumentsTab({
               if (canRenewOutdated) renewal.offer(created);
             }}
           />
-          <PatientDocumentEditSheet
-            open={Boolean(editDocumentId)}
+        </Suspense>
+      ) : null}
+      {canManageDocuments && editDocumentId ? (
+        <Suspense fallback={null}>
+          <LazyPatientDocumentEditSheet
+            open
             documentId={editDocumentId}
             onOpenChange={(open) => {
               if (!open) setEditDocumentId(null);
             }}
             onSaved={onDocumentGenerated}
           />
-          <BulkClassifyDialog
-            open={bulkClassifyOpen}
+        </Suspense>
+      ) : null}
+      {canManageDocuments && bulkClassifyOpen ? (
+        <Suspense fallback={null}>
+          <LazyBulkClassifyDialog
+            open
             documents={bulkClassifyDocuments}
             onOpenChange={setBulkClassifyOpen}
             onApplied={(failedIds) => {
@@ -1369,10 +1459,10 @@ export function PatientDocumentsTab({
               onDocumentGenerated();
             }}
           />
-        </>
+        </Suspense>
       ) : null}
       {canRenewOutdated ? renewal.dialog : null}
-      {canChangeConsents ? (
+      {canChangeConsents && consentChangePatientId ? (
         <PatientConsentChangeHost
           patientId={consentChangePatientId}
           onClose={() => setConsentChangePatientId(null)}

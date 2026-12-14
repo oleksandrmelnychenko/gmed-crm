@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FileText, LoaderCircle, Pencil, Plus, Syringe, Trash2, Upload, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +53,7 @@ import {
   vaccineSuggestions,
   type VaccinationInputProblem,
 } from "@/pages/patients/model/vaccinations";
+import { runWithFinally } from "../../model/async-task";
 import { ProviderDoctorFields } from "./provider-doctor-fields";
 
 type Tx = (ru: string, de: string) => string;
@@ -93,15 +94,10 @@ function problemText(problem: VaccinationInputProblem, tx: Tx) {
   }
 }
 
-export function PatientVaccinationsSection({
-  patientId,
-  canManage,
-  lang,
-  reloadKey = 0,
-  onOpenDocument,
-  providers = [],
-  allDoctors = [],
-}: {
+const EMPTY_PROVIDERS: ProviderSummary[] = [];
+const EMPTY_DOCTORS: AllDoctorOption[] = [];
+
+export function PatientVaccinationsSection(props: {
   patientId: string;
   canManage: boolean;
   providers?: ProviderSummary[];
@@ -110,6 +106,10 @@ export function PatientVaccinationsSection({
   reloadKey?: number;
   onOpenDocument?: (documentId: string) => void;
 }) {
+  const { patientId, canManage, lang, onOpenDocument } = props;
+  const reloadKey = props.reloadKey ?? 0;
+  const providers = props.providers ?? EMPTY_PROVIDERS;
+  const allDoctors = props.allDoctors ?? EMPTY_DOCTORS;
   const tx: Tx = (ru, de) => (lang === "de" ? de : ru);
   const [data, setData] = useState<PatientVaccinations>({ items: [], overview: [], updated_at: null });
   const [loaded, setLoaded] = useState(false);
@@ -120,6 +120,10 @@ export function PatientVaccinationsSection({
   const [discardOpen, setDiscardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PatientVaccination | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
 
   useEffect(() => {
     let active = true;
@@ -131,7 +135,8 @@ export function PatientVaccinationsSection({
       })
       .catch((cause: unknown) => {
         if (!active) return;
-        setLoadError(cause instanceof Error && cause.message ? cause.message : tx("Не удалось загрузить", "Laden fehlgeschlagen"));
+        const loadFailedLabel = langRef.current === "de" ? "Laden fehlgeschlagen" : "Не удалось загрузить";
+        setLoadError(cause instanceof Error && cause.message ? cause.message : loadFailedLabel);
       })
       .finally(() => {
         if (active) setLoaded(true);
@@ -139,7 +144,7 @@ export function PatientVaccinationsSection({
     return () => {
       active = false;
     };
-  }, [patientId, reloadKey, localVersion]);
+  }, [localVersion, patientId, reloadKey]);
 
   const reload = useCallback(() => setLocalVersion((value) => value + 1), []);
 
@@ -155,37 +160,57 @@ export function PatientVaccinationsSection({
     if (!editor) return;
     const payload = cleanVaccinationInput(editor.draft);
     setSaving(true);
-    try {
-      if (editor.id) await updatePatientVaccination(patientId, editor.id, payload);
-      else await createPatientVaccination(patientId, payload);
-      setEditor(null);
-      reload();
-    } catch (cause: unknown) {
-      toast.error(cause instanceof Error && cause.message ? cause.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
-    } finally {
-      setSaving(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          if (editor.id) await updatePatientVaccination(patientId, editor.id, payload);
+          else await createPatientVaccination(patientId, payload);
+          setEditor(null);
+          reload();
+        } catch (cause: unknown) {
+          toast.error(cause instanceof Error && cause.message ? cause.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
+        }
+      },
+      () => {
+        setSaving(false);
+      },
+    );
   }
 
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
-    try {
-      await deletePatientVaccination(patientId, deleteTarget.id);
-      setDeleteTarget(null);
-      reload();
-    } catch (cause: unknown) {
-      toast.error(cause instanceof Error && cause.message ? cause.message : tx("Не удалось удалить", "Löschen fehlgeschlagen"));
-    } finally {
-      setDeleting(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await deletePatientVaccination(patientId, deleteTarget.id);
+          setDeleteTarget(null);
+          reload();
+        } catch (cause: unknown) {
+          toast.error(cause instanceof Error && cause.message ? cause.message : tx("Не удалось удалить", "Löschen fehlgeschlagen"));
+        }
+      },
+      () => {
+        setDeleting(false);
+      },
+    );
   }
 
   const items = data.items;
+  const entriesByDiseaseKey = useMemo(() => {
+    const grouped = new Map<string, PatientVaccination[]>();
+    for (const item of items) {
+      const key = `${item.disease}:${(item.disease_other ?? "").trim().toLowerCase()}`;
+      const list = grouped.get(key);
+      if (list) list.push(item);
+      else grouped.set(key, [item]);
+    }
+    return grouped;
+  }, [items]);
   const entriesOf = (row: VaccinationOverviewRow) =>
-    items.filter((item) =>
-      item.disease === row.disease &&
-      (item.disease_other ?? "").trim().toLowerCase() === (row.disease_other ?? "").trim().toLowerCase());
+    entriesByDiseaseKey.get(
+      `${row.disease}:${(row.disease_other ?? "").trim().toLowerCase()}`,
+    ) ?? [];
 
   return (
     <section data-testid="patient-vaccinations" className="overflow-hidden rounded-xl border border-border/70 bg-card">
@@ -327,50 +352,57 @@ export function PatientVaccinationsSection({
         )}
       </div>
 
-      <VaccinationDialog
-        patientId={patientId}
-        providers={providers}
-        allDoctors={allDoctors}
-        editor={editor}
-        saving={saving}
-        lang={lang}
-        tx={tx}
-        onChange={(patch, proofName) => setEditor((current) => current ? {
-          ...current,
-          draft: { ...current.draft, ...patch },
-          proofName: proofName === undefined ? current.proofName : proofName,
-        } : current)}
-        onRequestClose={requestClose}
-        onSubmit={() => void save()}
-      />
+      {editor ? (
+        <VaccinationDialog
+          key={editor.id ?? "new"}
+          patientId={patientId}
+          providers={providers}
+          allDoctors={allDoctors}
+          editor={editor}
+          saving={saving}
+          lang={lang}
+          tx={tx}
+          onChange={(patch, proofName) => setEditor((current) => current ? {
+            ...current,
+            draft: { ...current.draft, ...patch },
+            proofName: proofName === undefined ? current.proofName : proofName,
+          } : current)}
+          onRequestClose={requestClose}
+          onSubmit={() => void save()}
+        />
+      ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={discardOpen}
-        title={tx("Отменить изменения?", "Änderungen verwerfen?")}
-        message={tx("Введённые данные прививки не будут сохранены.", "Die eingegebenen Impfdaten werden nicht gespeichert.")}
-        cancelLabel={tx("Продолжить редактирование", "Weiter bearbeiten")}
-        confirmLabel={tx("Отменить изменения", "Verwerfen")}
-        destructive
-        onCancel={() => setDiscardOpen(false)}
-        onConfirm={() => {
-          setDiscardOpen(false);
-          setEditor(null);
-        }}
-      />
+      {discardOpen ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Отменить изменения?", "Änderungen verwerfen?")}
+          message={tx("Введённые данные прививки не будут сохранены.", "Die eingegebenen Impfdaten werden nicht gespeichert.")}
+          cancelLabel={tx("Продолжить редактирование", "Weiter bearbeiten")}
+          confirmLabel={tx("Отменить изменения", "Verwerfen")}
+          destructive
+          onCancel={() => setDiscardOpen(false)}
+          onConfirm={() => {
+            setDiscardOpen(false);
+            setEditor(null);
+          }}
+        />
+      ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={Boolean(deleteTarget)}
-        title={tx("Удалить прививку?", "Impfung löschen?")}
-        message={deleteTarget ? `${vaccinationDiseaseLabel(deleteTarget.disease, deleteTarget.disease_other, lang)} · ${formatAppDate(deleteTarget.vaccinated_on)}` : ""}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={deleting ? tx("Удаление…", "Löschen…") : tx("Удалить", "Löschen")}
-        confirmDisabled={deleting}
-        destructive
-        onCancel={() => {
-          if (!deleting) setDeleteTarget(null);
-        }}
-        onConfirm={() => void confirmDelete()}
-      />
+      {deleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Удалить прививку?", "Impfung löschen?")}
+          message={`${vaccinationDiseaseLabel(deleteTarget.disease, deleteTarget.disease_other, lang)} · ${formatAppDate(deleteTarget.vaccinated_on)}`}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={deleting ? tx("Удаление…", "Löschen…") : tx("Удалить", "Löschen")}
+          confirmDisabled={deleting}
+          destructive
+          onCancel={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          onConfirm={() => void confirmDelete()}
+        />
+      ) : null}
     </section>
   );
 }
@@ -408,11 +440,6 @@ function VaccinationDialog({
   const problems = useMemo(() => (draft ? vaccinationInputProblems(draft, today) : []), [draft, today]);
   const suggestions = draft ? vaccineSuggestions(draft.disease) : [];
 
-  useEffect(() => {
-    setTouched(false);
-    setUploadError("");
-  }, [editor?.id, editor === null]);
-
   async function upload(file: File | undefined) {
     if (!file) return;
     setUploadError("");
@@ -421,14 +448,19 @@ function VaccinationDialog({
       return;
     }
     setUploading(true);
-    try {
-      const uploaded = await uploadVaccinationProof(patientId, file);
-      onChange({ proof_document_id: uploaded.id }, file.name);
-    } catch (cause: unknown) {
-      setUploadError(cause instanceof Error && cause.message ? cause.message : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"));
-    } finally {
-      setUploading(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const uploaded = await uploadVaccinationProof(patientId, file);
+          onChange({ proof_document_id: uploaded.id }, file.name);
+        } catch (cause: unknown) {
+          setUploadError(cause instanceof Error && cause.message ? cause.message : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"));
+        }
+      },
+      () => {
+        setUploading(false);
+      },
+    );
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {

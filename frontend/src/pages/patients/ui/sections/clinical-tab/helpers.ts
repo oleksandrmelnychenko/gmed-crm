@@ -39,13 +39,12 @@ export const PATIENT_RISK_SCORE_TYPE_LABELS: Record<string, { ru: string; de: st
   other: { ru: "Другое", de: "Sonstiges" },
 };
 
-const PATIENT_VITAL_NUMBER_FORMATTERS: Record<string, Intl.NumberFormat> = {
-  '{"maximumFractionDigits":0}': new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }),
-  '{"maximumFractionDigits":1}': new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }),
-};
+const VITAL_INTEGER_FORMATTER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const VITAL_DECIMAL_FORMATTER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function importedDate(value: unknown): string | null {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? value.trim() : null;
+  return typeof value === "string" && ISO_DATE_RE.test(value.trim()) ? value.trim() : null;
 }
 
 export function formatVitalNumber(
@@ -54,8 +53,9 @@ export function formatVitalNumber(
 ) {
   if (value == null || Number.isNaN(value)) return null;
   try {
-    const formatterKey = JSON.stringify(options);
-    return PATIENT_VITAL_NUMBER_FORMATTERS[formatterKey]?.format(value) ?? `${value}`;
+    const formatter =
+      options.maximumFractionDigits === 0 ? VITAL_INTEGER_FORMATTER : VITAL_DECIMAL_FORMATTER;
+    return formatter.format(value);
   } catch {
     return `${value}`;
   }
@@ -75,7 +75,7 @@ export function patientVitalDateTime(
   if (!value) return fallback;
   if (precision === "date") {
     const datePart = value.slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? formatAppDate(datePart) || fallback : fallback;
+    return ISO_DATE_RE.test(datePart) ? formatAppDate(datePart) || fallback : fallback;
   }
   return formatAppDateTime(value) || value;
 }
@@ -87,26 +87,28 @@ export function patientVitalIsImported(
 }
 
 export function groupPatientLabResults(rows: PatientLabResult[]) {
-  const groups = new Map<string, { name: string; rows: PatientLabResult[] }>();
+  const groups = new Map<string, { name: string; entries: { row: PatientLabResult; measuredAtMs: number }[] }>();
   for (const row of rows) {
-    const key = row.analyte_name.trim().toLocaleLowerCase();
-    const group = groups.get(key) ?? { name: row.analyte_name.trim(), rows: [] };
-    group.rows.push(row);
-    groups.set(key, group);
+    const trimmedName = row.analyte_name.trim();
+    const key = trimmedName.toLocaleLowerCase();
+    let group = groups.get(key);
+    if (!group) {
+      group = { name: trimmedName, entries: [] };
+      groups.set(key, group);
+    }
+    group.entries.push({ row, measuredAtMs: Date.parse(row.measured_at) });
   }
-  return [...groups.values()]
-    .map((group) => ({
-      ...group,
-      rows: [...group.rows].sort(
-        (left, right) => Date.parse(right.measured_at) - Date.parse(left.measured_at),
-      ),
-    }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+  return Array.from(groups.values(), (group) => ({
+    name: group.name,
+    rows: group.entries
+      .sort((left, right) => right.measuredAtMs - left.measuredAtMs)
+      .map((entry) => entry.row),
+  })).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 function patientLabMeasuredDate(row: Pick<PatientLabResult, "measured_at">): string | null {
   const value = appDateKeyOf(row.measured_at);
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  return ISO_DATE_RE.test(value) ? value : null;
 }
 
 export function patientLabLatestDate(rows: PatientLabResult[]): string {
@@ -219,7 +221,7 @@ export function medicationHasEnded(
   today = appDateKey(),
 ): boolean {
   const endDate = dateOnly(medication.einnahme_bis);
-  return Boolean(endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && endDate < today);
+  return Boolean(endDate && ISO_DATE_RE.test(endDate) && endDate < today);
 }
 
 export function medicationDateRangeValid(medication: ClinicalMedication): boolean {
@@ -431,8 +433,13 @@ export function recommendationDoctorLabel(
   rec: PatientRecommendation,
   doctorOptions: AllDoctorOption[],
   lang: "de" | "ru",
+  doctorById?: ReadonlyMap<string, AllDoctorOption>,
 ): string | null {
-  const option = doctorOptions.find((doctor) => doctor.id === rec.source_doctor_id);
+  const option = rec.source_doctor_id
+    ? doctorById
+      ? doctorById.get(rec.source_doctor_id)
+      : doctorOptions.find((doctor) => doctor.id === rec.source_doctor_id)
+    : undefined;
   const doctor = doctorNameWithTitle(
     rec.source_doctor_title ?? option?.title ?? null,
     rec.source_doctor_name ?? option?.name ?? null,
@@ -458,19 +465,30 @@ export function groupedClinicalItems<T>(
 ) {
   if (!groups || !groupOf) return [{ key: "all", label: null as string | null, rows: indexed }];
 
-  const groupedIndexes = new Set<number>();
-  const sections = groups.flatMap((group) => {
-    const rows = indexed.filter(({ item, index }) => {
-      const matches = groupOf(item) === group.key;
-      if (matches) groupedIndexes.add(index);
-      return matches;
-    });
-    return rows.length > 0 ? [{ key: group.key, label: group.label, rows }] : [];
-  });
-  const remaining = indexed.filter(({ index }) => !groupedIndexes.has(index));
-  return remaining.length > 0
-    ? [...sections, { key: "other", label: fallbackLabel, rows: remaining }]
-    : sections;
+  const buckets = new Map<string, IndexedClinicalItem<T>[]>();
+  for (const group of groups) {
+    buckets.set(group.key, []);
+  }
+  const remaining: IndexedClinicalItem<T>[] = [];
+  for (const entry of indexed) {
+    const bucket = buckets.get(groupOf(entry.item));
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      remaining.push(entry);
+    }
+  }
+  const sections: { key: string; label: string | null; rows: IndexedClinicalItem<T>[] }[] = [];
+  for (const group of groups) {
+    const rows = buckets.get(group.key);
+    if (rows && rows.length > 0) {
+      sections.push({ key: group.key, label: group.label, rows });
+    }
+  }
+  if (remaining.length > 0) {
+    sections.push({ key: "other", label: fallbackLabel, rows: remaining });
+  }
+  return sections;
 }
 
 export function clinicalSectionToneClasses(tone: ClinicalSectionTone) {

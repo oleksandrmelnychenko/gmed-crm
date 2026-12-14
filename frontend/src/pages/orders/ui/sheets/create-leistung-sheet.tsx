@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import {
   CirclePlus,
   Coins,
@@ -42,6 +42,7 @@ import { doctorSpecialtyLabel } from "@/pages/providers/model/specialization-lab
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
 import { ProviderSelectWithTaxonomyFilter } from "@/pages/providers/ui/provider-select-with-taxonomy-filter";
 import { createOrderLeistung } from "../../data/order-api";
+import { runWithFinally } from "../../model/async-task";
 import {
   withSignedTermsChoice,
   type SignedTermsChoice,
@@ -101,8 +102,395 @@ export type CreateLeistungSheetProps = {
   onCreated: () => void;
 };
 
-export function CreateLeistungSheet({
-  open,
+type LeistungCatalogOption = {
+  id: string;
+  label: string;
+  disabled: boolean;
+};
+
+function LeistungBasisSection({
+  t,
+  lang,
+  labels,
+  orderDetail,
+  leistungForm,
+  catalogOptions,
+  selectedService,
+  recommendedPriceVersion,
+  priceVersions,
+  serviceDescriptionFocused,
+  onSelectAgencyService,
+  onDescriptionFocusChange,
+  onFormChange,
+}: {
+  t: ReturnType<typeof useLang>["t"];
+  lang: ReturnType<typeof useLang>["lang"];
+  labels: ReturnType<typeof createOrderPageLabels>;
+  orderDetail: OrderDetail | null;
+  leistungForm: LeistungFormState;
+  catalogOptions: readonly LeistungCatalogOption[];
+  selectedService: AgencyServiceItem | null;
+  recommendedPriceVersion: ReturnType<typeof resolveAgencyServicePrice> | null;
+  priceVersions: ReturnType<typeof listAgencyServicePriceChoices>;
+  serviceDescriptionFocused: boolean;
+  onSelectAgencyService: (agencyServiceId: string) => void;
+  onDescriptionFocusChange: (focused: boolean) => void;
+  onFormChange: Dispatch<SetStateAction<LeistungFormState>>;
+}) {
+  const { l, formatMoney, formatDateOnlyLabel } = labels;
+  const catalogStoredName = selectedService
+    ? agencyServiceStoredName(selectedService.service_key, selectedService.service_name, t)
+    : "";
+  const showsCatalogName =
+    Boolean(selectedService) && leistungForm.description.trim() === catalogStoredName;
+  const displayValue =
+    showsCatalogName && selectedService
+      ? agencyCatalogItemName(selectedService, t, lang)
+      : leistungForm.description;
+  const fieldValue = serviceDescriptionFocused ? leistungForm.description : displayValue;
+
+  return (
+    <OrderSheetSection icon={FileText} title={l("orders_basis")}>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+        <Field
+          htmlFor="order-service-agencyServiceId"
+          label={t.revenue_agency_service_catalog_items}
+          className="md:col-span-4"
+        >
+          <NativeComboboxSelect
+            id="order-service-agencyServiceId"
+            value={leistungForm.agencyServiceId}
+            onChange={(event) => onSelectAgencyService(event.target.value)}
+            className={selectClassName}
+          >
+            <option value="">
+              {lang === "de"
+                ? "Individuelle Leistung ohne Katalogbezug"
+                : "Индивидуальная услуга без позиции каталога"}
+            </option>
+            {catalogOptions.map((option) => (
+              <option key={option.id} value={option.id} disabled={option.disabled}>
+                {option.label}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+          {leistungForm.agencyServiceId ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {selectedService?.description
+                ? agencyCatalogItemDescription(selectedService, t, lang)
+                : t.common_not_set}
+            </p>
+          ) : null}
+        </Field>
+        {selectedService ? (
+          <Field
+            htmlFor="order-service-agencyServicePriceVersionId"
+            label={lang === "de" ? "Katalogpreis" : "Цена каталога"}
+            className="md:col-span-4"
+          >
+            <NativeComboboxSelect
+              id="order-service-agencyServicePriceVersionId"
+              value={leistungForm.agencyServicePriceVersionId}
+              onChange={(event) => {
+                const agencyServicePriceVersionId = event.target.value;
+                const priceVersion = priceVersions.find(
+                  (version) => version.id === agencyServicePriceVersionId,
+                );
+                if (!priceVersion) return;
+                onFormChange((current) => ({
+                  ...current,
+                  agencyServicePriceVersionId,
+                  unitPrice: String(priceVersion.unit_price ?? ""),
+                  currency: priceVersion.currency || current.currency,
+                  vatRate: String(priceVersion.vat_rate ?? "0"),
+                }));
+              }}
+              className={selectClassName}
+            >
+              {priceVersions.map((priceVersion) => {
+                const isRecommended = priceVersion.id === recommendedPriceVersion?.id;
+                const period = `${formatDateOnlyLabel(priceVersion.valid_from)} — ${
+                  priceVersion.valid_to
+                    ? formatDateOnlyLabel(priceVersion.valid_to)
+                    : t.finance_catalog_open_ended
+                }`;
+                const versionName = priceVersionDisplayName(priceVersion);
+                return (
+                  <option
+                    key={priceVersion.id || "catalog-fallback"}
+                    value={priceVersion.id}
+                    disabled={Boolean(
+                      orderDetail?.currency &&
+                        priceVersion.currency.toUpperCase() !==
+                          orderDetail.currency.toUpperCase(),
+                    )}
+                  >
+                    {formatMoney(priceVersion.unit_price, priceVersion.currency)}
+                    {versionName ? ` · ${versionName}` : ""}
+                    {` · ${period}`}
+                    {isRecommended
+                      ? ` · ${
+                          lang === "de"
+                            ? "Empfohlen zum Auftragsdatum"
+                            : "Рекомендуется на дату заказа"
+                        }`
+                      : ""}
+                  </option>
+                );
+              })}
+            </NativeComboboxSelect>
+          </Field>
+        ) : null}
+        <Field
+          htmlFor="order-service-description"
+          label={t.orders_service_description}
+          className="md:col-span-2"
+        >
+          <Input
+            required
+            id="order-service-description"
+            value={fieldValue}
+            onFocus={() => onDescriptionFocusChange(true)}
+            onBlur={() => onDescriptionFocusChange(false)}
+            onChange={(event) => {
+              const typed = event.target.value;
+              onFormChange((current) => ({
+                ...current,
+                description:
+                  !serviceDescriptionFocused &&
+                  showsCatalogName &&
+                  typed === displayValue
+                    ? current.description
+                    : typed,
+              }));
+            }}
+            className={inputClassName}
+          />
+          {showsCatalogName && displayValue !== catalogStoredName ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {lang === "de" ? "In Dokumenten: " : "В документах: "}
+              {catalogStoredName}
+            </p>
+          ) : null}
+        </Field>
+        <Field
+          htmlFor="order-service-notes"
+          label={t.orders_service_notes}
+          className="md:col-span-2"
+        >
+          <Input
+            id="order-service-notes"
+            value={leistungForm.notes}
+            onChange={(event) =>
+              onFormChange((current) => ({
+                ...current,
+                notes: event.target.value,
+              }))
+            }
+            className={inputClassName}
+          />
+        </Field>
+      </div>
+    </OrderSheetSection>
+  );
+}
+
+function LeistungCostSection({
+  t,
+  lang,
+  title,
+  leistungForm,
+  positionTaxProfiles,
+  filteredTaxProfiles,
+  canManagePartnerCosts,
+  onFormChange,
+  onEditPartnerCost,
+}: {
+  t: ReturnType<typeof useLang>["t"];
+  lang: ReturnType<typeof useLang>["lang"];
+  title: string;
+  leistungForm: LeistungFormState;
+  positionTaxProfiles: readonly PositionTaxProfile[];
+  filteredTaxProfiles: readonly PositionTaxProfile[];
+  canManagePartnerCosts: boolean;
+  onFormChange: Dispatch<SetStateAction<LeistungFormState>>;
+  onEditPartnerCost: (field: "net" | "vat" | "gross", value: string) => void;
+}) {
+  const vatLocked = Boolean(
+    leistungForm.agencyServiceId ||
+      leistungForm.taxProfileId ||
+      leistungForm.isCostPassthrough,
+  );
+
+  return (
+    <OrderSheetSection icon={Coins} title={title}>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <Field htmlFor="order-service-quantity" label={t.orders_service_quantity}>
+          <Input
+            id="order-service-quantity"
+            value={leistungForm.quantity}
+            onChange={(event) =>
+              onFormChange((current) => ({ ...current, quantity: event.target.value }))
+            }
+            className={inputClassName}
+          />
+        </Field>
+        <Field
+          htmlFor="order-service-unitPrice"
+          label={`${t.orders_service_unit_price} (${leistungForm.currency})`}
+        >
+          <Input
+            id="order-service-unitPrice"
+            value={leistungForm.unitPrice}
+            readOnly={Boolean(leistungForm.agencyServiceId)}
+            disabled={Boolean(leistungForm.agencyServiceId)}
+            onChange={(event) =>
+              onFormChange((current) => ({ ...current, unitPrice: event.target.value }))
+            }
+            className={inputClassName}
+          />
+        </Field>
+        <Field
+          htmlFor="order-service-discount"
+          label={lang === "de" ? "Rabatt, %" : "Скидка, %"}
+        >
+          <Input
+            id="order-service-discount"
+            inputMode="decimal"
+            placeholder="0"
+            value={leistungForm.isCostPassthrough ? "" : leistungForm.discountPercent}
+            disabled={leistungForm.isCostPassthrough}
+            onChange={(event) =>
+              onFormChange((current) => ({
+                ...current,
+                discountPercent: event.target.value,
+              }))
+            }
+            className={inputClassName}
+          />
+        </Field>
+        <Field
+          htmlFor="order-service-taxProfile"
+          label={lang === "de" ? "Steuerprofil" : "Налоговый профиль"}
+        >
+          <NativeComboboxSelect
+            id="order-service-taxProfile"
+            data-testid="order-service-tax-profile"
+            value={leistungForm.taxProfileId}
+            disabled={leistungForm.isCostPassthrough}
+            onChange={(event) =>
+              onFormChange((current) =>
+                withTaxProfile(current, event.target.value, positionTaxProfiles),
+              )
+            }
+            className={selectClassName}
+          >
+            <option value="">
+              {lang === "de" ? "Standard des Katalogs" : "По каталогу"}
+            </option>
+            {filteredTaxProfiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {taxProfileOptionLabel(profile, lang)}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+        </Field>
+        <Field htmlFor="order-service-vatRate" label={t.orders_service_vat_percent}>
+          <Input
+            id="order-service-vatRate"
+            value={leistungForm.vatRate}
+            readOnly={vatLocked}
+            disabled={vatLocked}
+            onChange={(event) =>
+              onFormChange((current) => ({ ...current, vatRate: event.target.value }))
+            }
+            className={inputClassName}
+          />
+        </Field>
+        {canManagePartnerCosts ? (
+          <>
+            <Field
+              htmlFor="order-service-plannedPartnerCostNet"
+              label={
+                lang === "de"
+                  ? "Geplante Partnerkosten ohne Mehrwertsteuer"
+                  : "Плановые затраты на партнёра без налога"
+              }
+            >
+              <Input
+                id="order-service-plannedPartnerCostNet"
+                inputMode="decimal"
+                value={leistungForm.plannedPartnerCost.net}
+                onChange={(event) => onEditPartnerCost("net", event.target.value)}
+                className={inputClassName}
+              />
+            </Field>
+            <Field
+              htmlFor="order-service-plannedPartnerCostVat"
+              label={
+                lang === "de"
+                  ? "Mehrwertsteuer auf geplante Partnerkosten"
+                  : "Налог на плановые затраты партнёра"
+              }
+            >
+              <Input
+                id="order-service-plannedPartnerCostVat"
+                inputMode="decimal"
+                value={leistungForm.plannedPartnerCost.vat}
+                onChange={(event) => onEditPartnerCost("vat", event.target.value)}
+                className={inputClassName}
+              />
+            </Field>
+            <Field
+              htmlFor="order-service-plannedPartnerCostGross"
+              label={
+                lang === "de"
+                  ? "Geplante Partnerkosten mit Mehrwertsteuer"
+                  : "Плановые затраты на партнёра с налогом"
+              }
+            >
+              <Input
+                id="order-service-plannedPartnerCostGross"
+                inputMode="decimal"
+                value={leistungForm.plannedPartnerCost.gross}
+                onChange={(event) => onEditPartnerCost("gross", event.target.value)}
+                className={inputClassName}
+              />
+            </Field>
+          </>
+        ) : null}
+      </div>
+    </OrderSheetSection>
+  );
+}
+
+export function CreateLeistungSheet(props: CreateLeistungSheetProps) {
+  if (!props.open) return null;
+  return (
+    <CreateLeistungSheetContent
+      key={props.appointmentId ?? "new"}
+      orderId={props.orderId}
+      orderDetail={props.orderDetail}
+      estimateLeistungen={props.estimateLeistungen}
+      initialForm={props.initialForm}
+      appointmentId={props.appointmentId}
+      providers={props.providers}
+      taxonomyNodes={props.taxonomyNodes}
+      providerDoctors={props.providerDoctors}
+      agencyServices={props.agencyServices}
+      supportingDocumentOptions={props.supportingDocumentOptions}
+      canManagePartnerCosts={props.canManagePartnerCosts}
+      readsOnlyOrderPart={props.readsOnlyOrderPart}
+      canViewInvoices={props.canViewInvoices}
+      askSignedTermsServiceChoice={props.askSignedTermsServiceChoice}
+      onEnsureProviderDoctors={props.onEnsureProviderDoctors}
+      onClose={props.onClose}
+      onCreated={props.onCreated}
+    />
+  );
+}
+
+function CreateLeistungSheetContent({
   orderId,
   orderDetail,
   estimateLeistungen,
@@ -120,10 +508,10 @@ export function CreateLeistungSheet({
   onEnsureProviderDoctors,
   onClose,
   onCreated,
-}: CreateLeistungSheetProps) {
+}: Omit<CreateLeistungSheetProps, "open">) {
   const { t, lang } = useLang();
   const labels = useMemo(() => createOrderPageLabels(lang, t), [lang, t]);
-  const { l, formatMoney, formatDateOnlyLabel } = labels;
+  const { l, formatMoney } = labels;
 
   const [leistungForm, setLeistungForm] = useState<LeistungFormState>(() => initialForm);
   const [leistungSaving, setLeistungSaving] = useState(false);
@@ -132,7 +520,6 @@ export function CreateLeistungSheet({
   const [positionTaxProfiles, setPositionTaxProfiles] = useState<PositionTaxProfile[]>([]);
 
   useEffect(() => {
-    if (!open || positionTaxProfiles.length) return;
     let cancelled = false;
     apiFetch<PositionTaxProfile[] | { items?: PositionTaxProfile[] }>("/tax-profiles")
       .then((payload) => {
@@ -144,12 +531,14 @@ export function CreateLeistungSheet({
     return () => {
       cancelled = true;
     };
-  }, [open, positionTaxProfiles.length]);
+  }, []);
 
+  const initialProviderId = initialForm.providerId;
   useEffect(() => {
-    if (!leistungForm.providerId) return;
-    onEnsureProviderDoctors(leistungForm.providerId);
-  }, [leistungForm.providerId, onEnsureProviderDoctors]);
+    if (initialProviderId) {
+      onEnsureProviderDoctors(initialProviderId);
+    }
+  }, [initialProviderId, onEnsureProviderDoctors]);
 
   const leistungDoctorOptions = useMemo(
     () =>
@@ -159,14 +548,37 @@ export function CreateLeistungSheet({
     [leistungForm.providerId, providerDoctors],
   );
 
-  const selectedLeistungAgencyService = useMemo(
-    () =>
-      leistungForm.agencyServiceId
-        ? (agencyServices.find((item) => item.id === leistungForm.agencyServiceId) ??
-          null)
-        : null,
-    [agencyServices, leistungForm.agencyServiceId],
+  const agencyServiceById = useMemo(
+    () => new Map(agencyServices.map((item) => [item.id, item])),
+    [agencyServices],
   );
+
+  const selectedLeistungAgencyService = leistungForm.agencyServiceId
+    ? (agencyServiceById.get(leistungForm.agencyServiceId) ?? null)
+    : null;
+
+  const catalogOptions = useMemo<LeistungCatalogOption[]>(() => {
+    const effectiveDate = orderDetail?.date_from || undefined;
+    const orderCurrencyUpper = orderDetail?.currency?.toUpperCase() ?? null;
+    return agencyServices.map((service) => {
+      const compatiblePrices = listAgencyServicePriceChoices(service, effectiveDate).filter(
+        (price) =>
+          (price.id || price.is_effective) &&
+          (!orderCurrencyUpper || price.currency.toUpperCase() === orderCurrencyUpper),
+      );
+      const previewPrice =
+        compatiblePrices.find((price) => price.is_effective) ?? compatiblePrices[0];
+      return {
+        id: service.id,
+        disabled: !previewPrice,
+        label: `${agencyCatalogItemName(service, t, lang)}${
+          previewPrice
+            ? ` · ${formatMoney(previewPrice.unit_price, previewPrice.currency)} · ${agencyServiceUnitLabel(service.unit_label, t)}`
+            : " · —"
+        }`,
+      };
+    });
+  }, [agencyServices, formatMoney, lang, orderDetail?.currency, orderDetail?.date_from, t]);
 
   const recommendedLeistungPriceVersion = useMemo(
     () =>
@@ -187,10 +599,19 @@ export function CreateLeistungSheet({
     ).filter((price) => price.id || price.is_effective);
   }, [orderDetail?.date_from, selectedLeistungAgencyService]);
 
+  const filteredTaxProfiles = useMemo(
+    () =>
+      positionTaxProfiles.filter(
+        (profile) =>
+          leistungForm.isCostPassthrough === (profile.vat_category === "pass_through"),
+      ),
+    [leistungForm.isCostPassthrough, positionTaxProfiles],
+  );
+
   const transitRebilledReceipts = useOrderRebilledReceipts({
     patientId: orderDetail?.patient_id,
     orderId,
-    enabled: open && leistungForm.isCostPassthrough && canViewInvoices,
+    enabled: leistungForm.isCostPassthrough && canViewInvoices,
   });
 
   const transitRebilledWarning = leistungForm.isCostPassthrough
@@ -269,50 +690,55 @@ export function CreateLeistungSheet({
 
     setLeistungSaving(true);
     setLeistungError(null);
-    try {
-      await withSignedTermsChoice(
-        (mode) =>
-          createOrderLeistung(orderId, {
-            confirm_signature_reset: mode === "reset_signature",
-            keep_signature: mode === "keep_signature",
-            agency_service_id: optString(leistungForm.agencyServiceId),
-            agency_service_price_version_id: optString(
-              leistungForm.agencyServicePriceVersionId,
-            ),
-            description: leistungForm.description.trim(),
-            quantity,
-            unit_price: unitPrice,
-            vat_rate: vatRate,
-            discount_percent: leistungForm.isCostPassthrough ? 0 : discountPercent,
-            planned_partner_cost_net: plannedCost.net,
-            planned_partner_cost_vat: plannedCost.vat,
-            planned_partner_cost_gross: plannedCost.gross,
-            is_cost_passthrough: leistungForm.isCostPassthrough,
-            tax_profile_id: optString(leistungForm.taxProfileId),
-            provider_id: optString(leistungForm.providerId),
-            doctor_id: optString(leistungForm.doctorId),
-            external_document_id: optString(leistungForm.externalDocumentId),
-            notes: optString(leistungForm.notes),
-            source_medical_appointment_id: appointmentId ?? undefined,
-          }),
-        askSignedTermsServiceChoice,
-      );
-      onClose();
-      onCreated();
-    } catch (err) {
-      setLeistungError(
-        err instanceof Error
-          ? localizeLeistungServerError(err.message, lang)
-          : l("orders_error_add_leistung"),
-      );
-    } finally {
-      setLeistungSaving(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await withSignedTermsChoice(
+            (mode) =>
+              createOrderLeistung(orderId, {
+                confirm_signature_reset: mode === "reset_signature",
+                keep_signature: mode === "keep_signature",
+                agency_service_id: optString(leistungForm.agencyServiceId),
+                agency_service_price_version_id: optString(
+                  leistungForm.agencyServicePriceVersionId,
+                ),
+                description: leistungForm.description.trim(),
+                quantity,
+                unit_price: unitPrice,
+                vat_rate: vatRate,
+                discount_percent: leistungForm.isCostPassthrough ? 0 : discountPercent,
+                planned_partner_cost_net: plannedCost.net,
+                planned_partner_cost_vat: plannedCost.vat,
+                planned_partner_cost_gross: plannedCost.gross,
+                is_cost_passthrough: leistungForm.isCostPassthrough,
+                tax_profile_id: optString(leistungForm.taxProfileId),
+                provider_id: optString(leistungForm.providerId),
+                doctor_id: optString(leistungForm.doctorId),
+                external_document_id: optString(leistungForm.externalDocumentId),
+                notes: optString(leistungForm.notes),
+                source_medical_appointment_id: appointmentId ?? undefined,
+              }),
+            askSignedTermsServiceChoice,
+          );
+          onClose();
+          onCreated();
+        } catch (err) {
+          setLeistungError(
+            err instanceof Error
+              ? localizeLeistungServerError(err.message, lang)
+              : l("orders_error_add_leistung"),
+          );
+        }
+      },
+      () => {
+        setLeistungSaving(false);
+      },
+    );
   }
 
   return (
     <Sheet
-      open={open}
+      open
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose();
       }}
@@ -354,380 +780,33 @@ export function CreateLeistungSheet({
               </Banner>
             ) : null}
 
-            <OrderSheetSection icon={FileText} title={l("orders_basis")}>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                <Field
-                  htmlFor="order-service-agencyServiceId"
-                  label={t.revenue_agency_service_catalog_items}
-                  className="md:col-span-4"
-                >
-                  <NativeComboboxSelect
-                    id="order-service-agencyServiceId"
-                    value={leistungForm.agencyServiceId}
-                    onChange={(event) =>
-                      applyCatalogServiceToLeistungForm(event.target.value)
-                    }
-                    className={selectClassName}
-                  >
-                    <option value="">
-                      {lang === "de"
-                        ? "Individuelle Leistung ohne Katalogbezug"
-                        : "Индивидуальная услуга без позиции каталога"}
-                    </option>
-                    {agencyServices.map((service) => {
-                      const compatiblePrices = listAgencyServicePriceChoices(
-                        service,
-                        orderDetail?.date_from || undefined,
-                      ).filter(
-                        (price) =>
-                          (price.id || price.is_effective) &&
-                          (!orderDetail?.currency ||
-                            price.currency.toUpperCase() ===
-                              orderDetail.currency.toUpperCase()),
-                      );
-                      const previewPrice =
-                        compatiblePrices.find((price) => price.is_effective) ??
-                        compatiblePrices[0];
-                      return (
-                        <option
-                          key={service.id}
-                          value={service.id}
-                          disabled={!previewPrice}
-                        >
-                          {agencyCatalogItemName(service, t, lang)}
-                          {previewPrice
-                            ? ` · ${formatMoney(previewPrice.unit_price, previewPrice.currency)} · ${agencyServiceUnitLabel(service.unit_label, t)}`
-                            : " · —"}
-                        </option>
-                      );
-                    })}
-                  </NativeComboboxSelect>
-                  {leistungForm.agencyServiceId ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {(() => {
-                        const service = agencyServices.find(
-                          (item) => item.id === leistungForm.agencyServiceId,
-                        );
-                        return service?.description
-                          ? agencyCatalogItemDescription(service, t, lang)
-                          : t.common_not_set;
-                      })()}
-                    </p>
-                  ) : null}
-                </Field>
-                {selectedLeistungAgencyService ? (
-                  <Field
-                    htmlFor="order-service-agencyServicePriceVersionId"
-                    label={lang === "de" ? "Katalogpreis" : "Цена каталога"}
-                    className="md:col-span-4"
-                  >
-                    <NativeComboboxSelect
-                      id="order-service-agencyServicePriceVersionId"
-                      value={leistungForm.agencyServicePriceVersionId}
-                      onChange={(event) => {
-                        const agencyServicePriceVersionId = event.target.value;
-                        const priceVersion = leistungPriceVersions.find(
-                          (version) => version.id === agencyServicePriceVersionId,
-                        );
-                        if (!priceVersion) return;
-                        setLeistungForm((current) => ({
-                          ...current,
-                          agencyServicePriceVersionId,
-                          unitPrice: String(priceVersion.unit_price ?? ""),
-                          currency: priceVersion.currency || current.currency,
-                          vatRate: String(priceVersion.vat_rate ?? "0"),
-                        }));
-                      }}
-                      className={selectClassName}
-                    >
-                      {leistungPriceVersions.map((priceVersion) => {
-                        const isRecommended =
-                          priceVersion.id === recommendedLeistungPriceVersion?.id;
-                        const period = `${formatDateOnlyLabel(priceVersion.valid_from)} — ${
-                          priceVersion.valid_to
-                            ? formatDateOnlyLabel(priceVersion.valid_to)
-                            : t.finance_catalog_open_ended
-                        }`;
-                        const versionName = priceVersionDisplayName(priceVersion);
-                        return (
-                          <option
-                            key={priceVersion.id || "catalog-fallback"}
-                            value={priceVersion.id}
-                            disabled={Boolean(
-                              orderDetail?.currency &&
-                                priceVersion.currency.toUpperCase() !==
-                                  orderDetail.currency.toUpperCase(),
-                            )}
-                          >
-                            {formatMoney(
-                              priceVersion.unit_price,
-                              priceVersion.currency,
-                            )}
-                            {versionName ? ` · ${versionName}` : ""}
-                            {` · ${period}`}
-                            {isRecommended
-                              ? ` · ${
-                                  lang === "de"
-                                    ? "Empfohlen zum Auftragsdatum"
-                                    : "Рекомендуется на дату заказа"
-                                }`
-                              : ""}
-                          </option>
-                        );
-                      })}
-                    </NativeComboboxSelect>
-                  </Field>
-                ) : null}
-                {(() => {
-                  const catalogStoredName = selectedLeistungAgencyService
-                    ? agencyServiceStoredName(
-                        selectedLeistungAgencyService.service_key,
-                        selectedLeistungAgencyService.service_name,
-                        t,
-                      )
-                    : "";
-                  const showsCatalogName =
-                    Boolean(selectedLeistungAgencyService) &&
-                    leistungForm.description.trim() === catalogStoredName;
-                  const displayValue =
-                    showsCatalogName && selectedLeistungAgencyService
-                      ? agencyCatalogItemName(selectedLeistungAgencyService, t, lang)
-                      : leistungForm.description;
-                  const fieldValue = serviceDescriptionFocused
-                    ? leistungForm.description
-                    : displayValue;
-                  return (
-                    <Field
-                      htmlFor="order-service-description"
-                      label={t.orders_service_description}
-                      className="md:col-span-2"
-                    >
-                      <Input
-                        required
-                        id="order-service-description"
-                        value={fieldValue}
-                        onFocus={() => setServiceDescriptionFocused(true)}
-                        onBlur={() => setServiceDescriptionFocused(false)}
-                        onChange={(event) => {
-                          const typed = event.target.value;
-                          setLeistungForm((current) => ({
-                            ...current,
-                            description:
-                              !serviceDescriptionFocused &&
-                              showsCatalogName &&
-                              typed === displayValue
-                                ? current.description
-                                : typed,
-                          }));
-                        }}
-                        className={inputClassName}
-                      />
-                      {showsCatalogName && displayValue !== catalogStoredName ? (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {lang === "de" ? "In Dokumenten: " : "В документах: "}
-                          {catalogStoredName}
-                        </p>
-                      ) : null}
-                    </Field>
-                  );
-                })()}
-                <Field
-                  htmlFor="order-service-notes"
-                  label={t.orders_service_notes}
-                  className="md:col-span-2"
-                >
-                  <Input
-                    id="order-service-notes"
-                    value={leistungForm.notes}
-                    onChange={(event) =>
-                      setLeistungForm((current) => ({
-                        ...current,
-                        notes: event.target.value,
-                      }))
-                    }
-                    className={inputClassName}
-                  />
-                </Field>
-              </div>
-            </OrderSheetSection>
+            <LeistungBasisSection
+              t={t}
+              lang={lang}
+              labels={labels}
+              orderDetail={orderDetail}
+              leistungForm={leistungForm}
+              catalogOptions={catalogOptions}
+              selectedService={selectedLeistungAgencyService}
+              recommendedPriceVersion={recommendedLeistungPriceVersion}
+              priceVersions={leistungPriceVersions}
+              serviceDescriptionFocused={serviceDescriptionFocused}
+              onSelectAgencyService={applyCatalogServiceToLeistungForm}
+              onDescriptionFocusChange={setServiceDescriptionFocused}
+              onFormChange={setLeistungForm}
+            />
 
-            <OrderSheetSection icon={Coins} title={l("orders_kosten")}>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <Field
-                  htmlFor="order-service-quantity"
-                  label={t.orders_service_quantity}
-                >
-                  <Input
-                    id="order-service-quantity"
-                    value={leistungForm.quantity}
-                    onChange={(event) =>
-                      setLeistungForm((current) => ({
-                        ...current,
-                        quantity: event.target.value,
-                      }))
-                    }
-                    className={inputClassName}
-                  />
-                </Field>
-                <Field
-                  htmlFor="order-service-unitPrice"
-                  label={`${t.orders_service_unit_price} (${leistungForm.currency})`}
-                >
-                  <Input
-                    id="order-service-unitPrice"
-                    value={leistungForm.unitPrice}
-                    readOnly={Boolean(leistungForm.agencyServiceId)}
-                    disabled={Boolean(leistungForm.agencyServiceId)}
-                    onChange={(event) =>
-                      setLeistungForm((current) => ({
-                        ...current,
-                        unitPrice: event.target.value,
-                      }))
-                    }
-                    className={inputClassName}
-                  />
-                </Field>
-                <Field
-                  htmlFor="order-service-discount"
-                  label={lang === "de" ? "Rabatt, %" : "Скидка, %"}
-                >
-                  <Input
-                    id="order-service-discount"
-                    inputMode="decimal"
-                    placeholder="0"
-                    value={
-                      leistungForm.isCostPassthrough
-                        ? ""
-                        : leistungForm.discountPercent
-                    }
-                    disabled={leistungForm.isCostPassthrough}
-                    onChange={(event) =>
-                      setLeistungForm((current) => ({
-                        ...current,
-                        discountPercent: event.target.value,
-                      }))
-                    }
-                    className={inputClassName}
-                  />
-                </Field>
-                <Field
-                  htmlFor="order-service-taxProfile"
-                  label={lang === "de" ? "Steuerprofil" : "Налоговый профиль"}
-                >
-                  <NativeComboboxSelect
-                    id="order-service-taxProfile"
-                    data-testid="order-service-tax-profile"
-                    value={leistungForm.taxProfileId}
-                    disabled={leistungForm.isCostPassthrough}
-                    onChange={(event) =>
-                      setLeistungForm((current) =>
-                        withTaxProfile(current, event.target.value, positionTaxProfiles),
-                      )
-                    }
-                    className={selectClassName}
-                  >
-                    <option value="">
-                      {lang === "de" ? "Standard des Katalogs" : "По каталогу"}
-                    </option>
-                    {positionTaxProfiles
-                      .filter(
-                        (profile) =>
-                          leistungForm.isCostPassthrough ===
-                          (profile.vat_category === "pass_through"),
-                      )
-                      .map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {taxProfileOptionLabel(profile, lang)}
-                        </option>
-                      ))}
-                  </NativeComboboxSelect>
-                </Field>
-                <Field
-                  htmlFor="order-service-vatRate"
-                  label={t.orders_service_vat_percent}
-                >
-                  <Input
-                    id="order-service-vatRate"
-                    value={leistungForm.vatRate}
-                    readOnly={Boolean(
-                      leistungForm.agencyServiceId ||
-                        leistungForm.taxProfileId ||
-                        leistungForm.isCostPassthrough,
-                    )}
-                    disabled={Boolean(
-                      leistungForm.agencyServiceId ||
-                        leistungForm.taxProfileId ||
-                        leistungForm.isCostPassthrough,
-                    )}
-                    onChange={(event) =>
-                      setLeistungForm((current) => ({
-                        ...current,
-                        vatRate: event.target.value,
-                      }))
-                    }
-                    className={inputClassName}
-                  />
-                </Field>
-                {canManagePartnerCosts ? (
-                  <>
-                    <Field
-                      htmlFor="order-service-plannedPartnerCostNet"
-                      label={
-                        lang === "de"
-                          ? "Geplante Partnerkosten ohne Mehrwertsteuer"
-                          : "Плановые затраты на партнёра без налога"
-                      }
-                    >
-                      <Input
-                        id="order-service-plannedPartnerCostNet"
-                        inputMode="decimal"
-                        value={leistungForm.plannedPartnerCost.net}
-                        onChange={(event) =>
-                          editLeistungPartnerCost("net", event.target.value)
-                        }
-                        className={inputClassName}
-                      />
-                    </Field>
-                    <Field
-                      htmlFor="order-service-plannedPartnerCostVat"
-                      label={
-                        lang === "de"
-                          ? "Mehrwertsteuer auf geplante Partnerkosten"
-                          : "Налог на плановые затраты партнёра"
-                      }
-                    >
-                      <Input
-                        id="order-service-plannedPartnerCostVat"
-                        inputMode="decimal"
-                        value={leistungForm.plannedPartnerCost.vat}
-                        onChange={(event) =>
-                          editLeistungPartnerCost("vat", event.target.value)
-                        }
-                        className={inputClassName}
-                      />
-                    </Field>
-                    <Field
-                      htmlFor="order-service-plannedPartnerCostGross"
-                      label={
-                        lang === "de"
-                          ? "Geplante Partnerkosten mit Mehrwertsteuer"
-                          : "Плановые затраты на партнёра с налогом"
-                      }
-                    >
-                      <Input
-                        id="order-service-plannedPartnerCostGross"
-                        inputMode="decimal"
-                        value={leistungForm.plannedPartnerCost.gross}
-                        onChange={(event) =>
-                          editLeistungPartnerCost("gross", event.target.value)
-                        }
-                        className={inputClassName}
-                      />
-                    </Field>
-                  </>
-                ) : null}
-              </div>
-            </OrderSheetSection>
+            <LeistungCostSection
+              t={t}
+              lang={lang}
+              title={l("orders_kosten")}
+              leistungForm={leistungForm}
+              positionTaxProfiles={positionTaxProfiles}
+              filteredTaxProfiles={filteredTaxProfiles}
+              canManagePartnerCosts={canManagePartnerCosts}
+              onFormChange={setLeistungForm}
+              onEditPartnerCost={editLeistungPartnerCost}
+            />
 
             <OrderSheetSection
               icon={Stethoscope}
@@ -751,6 +830,7 @@ export function CreateLeistungSheet({
                         : provider.name
                     }
                     onChange={(providerId) => {
+                      if (providerId) onEnsureProviderDoctors(providerId);
                       setLeistungForm((current) => ({
                         ...current,
                         providerId,

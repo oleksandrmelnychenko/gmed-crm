@@ -7,13 +7,16 @@ import { apiFetch, ApiRequestError, downloadApiFile } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../../model/async-task";
 
-export function LabResultsPdfAction({ patientId, disabled = false, hasResults, className }: {
+export function LabResultsPdfAction(props: {
   patientId: string;
   disabled?: boolean;
   hasResults?: boolean;
   className?: string;
 }) {
+  const { patientId, hasResults, className } = props;
+  const disabled = props.disabled ?? false;
   const { lang } = useLang();
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
@@ -43,13 +46,16 @@ export function LabResultsPdfAction({ patientId, disabled = false, hasResults, c
   useEffect(() => {
     if (!patientId || hasResults !== undefined) return;
     let active = true;
-    let latestRequest = 0;
+    let controller: AbortController | null = null;
     const refresh = () => {
-      const request = ++latestRequest;
+      controller?.abort();
+      const nextController = new AbortController();
+      controller = nextController;
       void apiFetch<{ items: unknown[] }>(`/patients/${encodeURIComponent(patientId)}/lab-results`, {
         forceFresh: true,
+        signal: nextController.signal,
       }).then((response) => {
-        if (!active || request !== latestRequest) return;
+        if (!active || nextController.signal.aborted) return;
         setAvailability({
           patientId,
           version,
@@ -58,7 +64,7 @@ export function LabResultsPdfAction({ patientId, disabled = false, hasResults, c
             : "unknown",
         });
       }).catch(() => {
-        if (active && request === latestRequest) {
+        if (active && !nextController.signal.aborted) {
           setAvailability({ patientId, version, status: "unknown" });
         }
       });
@@ -67,6 +73,7 @@ export function LabResultsPdfAction({ patientId, disabled = false, hasResults, c
     window.addEventListener("focus", refresh);
     return () => {
       active = false;
+      controller?.abort();
       window.removeEventListener("focus", refresh);
     };
   }, [hasResults, patientId, version]);
@@ -75,26 +82,31 @@ export function LabResultsPdfAction({ patientId, disabled = false, hasResults, c
     if (!patientId || disabled || status === "loading" || status === "empty" || pending.current) return;
     pending.current = true;
     setBusy(true);
-    try {
-      await downloadApiFile(
-        `/patients/${encodeURIComponent(patientId)}/lab-results.pdf?lang=${lang}`,
-        "laborergebnisse.pdf",
-        { cache: "no-store" },
-      );
-    } catch (error) {
-      const empty = error instanceof ApiRequestError
-        && (error.code === "lab_results_empty"
-          || (error.status === 422 && error.message === "lab_results_empty"));
-      if (empty) {
-        setAvailability({ patientId, version, status: "empty" });
-        toast.info(emptyMessage);
-      } else {
-        toast.error(tx("Не удалось сформировать лабораторный отчёт. Повторите попытку.", "Der Laborbericht konnte nicht erstellt werden. Bitte erneut versuchen."));
-      }
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await downloadApiFile(
+            `/patients/${encodeURIComponent(patientId)}/lab-results.pdf?lang=${lang}`,
+            "laborergebnisse.pdf",
+            { cache: "no-store" },
+          );
+        } catch (error) {
+          const empty = error instanceof ApiRequestError
+            && (error.code === "lab_results_empty"
+              || (error.status === 422 && error.message === "lab_results_empty"));
+          if (empty) {
+            setAvailability({ patientId, version, status: "empty" });
+            toast.info(emptyMessage);
+          } else {
+            toast.error(tx("Не удалось сформировать лабораторный отчёт. Повторите попытку.", "Der Laborbericht konnte nicht erstellt werden. Bitte erneut versuchen."));
+          }
+        }
+      },
+      () => {
+        pending.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   return <Button

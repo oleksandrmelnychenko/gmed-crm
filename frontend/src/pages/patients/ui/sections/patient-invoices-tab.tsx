@@ -21,6 +21,7 @@ import { moneyInputPayload, parseMoneyInput } from "@/lib/money";
 import { hasCapability } from "@/lib/permissions";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
+import { runWithFinally } from "../../model/async-task";
 import type {
   OrderItem,
   PatientAccountStatement,
@@ -282,69 +283,129 @@ function usePatientInvoicesTabContent({
     if (financeFilters.packageId) params.set("package_id", financeFilters.packageId);
     return params;
   }, [financeFilters]);
+  const financeQueryString = financeQuery.toString();
+  const loadFiltersErrorRef = useRef(t.patient_invoices_error_load_filters);
+  useEffect(() => {
+    loadFiltersErrorRef.current = t.patient_invoices_error_load_filters;
+  }, [t.patient_invoices_error_load_filters]);
 
   useEffect(() => {
     if (!patientId) return;
     let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void apiFetch<OrderItem[]>(`/patients/${patientId}/orders`, { signal })
+      .catch(() => [])
+      .then((orders) => {
+        if (cancelled || signal.aborted) return;
+        dispatchFinanceState({ patientOrders: orders });
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [patientId]);
+
+  useEffect(() => {
+    if (!assignOpen || !canManagePackages || packageCatalog.length > 0) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void apiFetch<PackageCatalogItem[]>("/service-packages", {
+      cacheTtlMs: 60_000,
+      signal,
+    })
+      .catch(() => [])
+      .then((catalog) => {
+        if (cancelled || signal.aborted) return;
+        dispatchFinanceState({ packageCatalog: catalog });
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [assignOpen, canManagePackages, packageCatalog.length]);
+
+  useEffect(() => {
+    if (!patientId) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function loadFinanceContext() {
       dispatchFinanceState({
         financeBusy: true,
         financeError: "",
       });
+      const suffix = financeQueryString;
+      const hasFilters = suffix.length > 0;
+      const queryPart = hasFilters ? `?${suffix}` : "";
+      const summaryPromise = hasFilters
+        ? apiFetch<PatientFinancialSummary>(
+            `/patients/${patientId}/financial-summary?${suffix}`,
+            { signal },
+          )
+        : Promise.resolve<PatientFinancialSummary | null>(null);
+      const ledgerPromise = hasFilters
+        ? apiFetch<PatientFinancialLedger>(
+            `/patients/${patientId}/financial-ledger?${suffix}`,
+            { signal },
+          )
+        : Promise.resolve<PatientFinancialLedger | null>(null);
+      const statementUrl = `/patients/${patientId}/account-statement${queryPart}`;
+      const adjustmentsUrl = `/patients/${patientId}/balance-adjustments${queryPart}`;
+
+      let result: [
+        PatientFinancialSummary | null,
+        PatientFinancialLedger | null,
+        PatientAccountStatement,
+        PatientBalanceAdjustmentResponse,
+      ];
       try {
-        const suffix = financeQuery.toString();
-        const [summary, ledger, statement, packages, catalog, orders, adjustments] = await Promise.all([
-          apiFetch<PatientFinancialSummary>(
-            `/patients/${patientId}/financial-summary${suffix ? `?${suffix}` : ""}`,
-          ),
-          apiFetch<PatientFinancialLedger>(
-            `/patients/${patientId}/financial-ledger${suffix ? `?${suffix}` : ""}`,
-          ),
-          apiFetch<PatientAccountStatement>(
-            `/patients/${patientId}/account-statement${suffix ? `?${suffix}` : ""}`,
-          ),
-          apiFetch<PatientServicePackageItem[]>(`/patients/${patientId}/service-packages`),
-          apiFetch<PackageCatalogItem[]>("/service-packages").catch(() => []),
-          apiFetch<OrderItem[]>(`/patients/${patientId}/orders`).catch(() => []),
-          apiFetch<PatientBalanceAdjustmentResponse>(
-            `/patients/${patientId}/balance-adjustments${suffix ? `?${suffix}` : ""}`,
-          ),
+        result = await Promise.all([
+          summaryPromise,
+          ledgerPromise,
+          apiFetch<PatientAccountStatement>(statementUrl, { signal }),
+          apiFetch<PatientBalanceAdjustmentResponse>(adjustmentsUrl, { signal }),
         ]);
-        if (cancelled) return;
-        setBalanceAdjustments(adjustments.items);
-        setBalanceAdjustmentForm((current) =>
-          current.amount || current.reason
-            ? current
-            : { ...current, currency: statement.currency },
-        );
-        dispatchFinanceState({
-          refreshedFinancialSummary: summary,
-          refreshedFinancialLedger: ledger,
-          refreshedAccountStatement: statement,
-          refreshedServicePackages: packages,
-          packageCatalog: catalog,
-          patientOrders: orders,
-          financeBusy: false,
-        });
       } catch (error) {
-        if (!cancelled) {
+        if (!cancelled && !signal.aborted) {
           dispatchFinanceState({
             financeError:
               error instanceof Error
                 ? error.message
-                : t.patient_invoices_error_load_filters,
+                : loadFiltersErrorRef.current,
             financeBusy: false,
           });
         }
+        return;
       }
+      if (cancelled || signal.aborted) return;
+      const [summary, ledger, statement, adjustments] = result;
+      setBalanceAdjustments(adjustments.items);
+      setBalanceAdjustmentForm((current) =>
+        current.amount || current.reason
+          ? current
+          : { ...current, currency: statement.currency },
+      );
+      dispatchFinanceState({
+        refreshedFinancialSummary: summary,
+        refreshedFinancialLedger: ledger,
+        refreshedAccountStatement: statement,
+        financeBusy: false,
+      });
     }
 
     void loadFinanceContext();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [financeQuery, patientId, t.patient_invoices_error_load_filters]);
+  }, [financeQueryString, patientId]);
 
   async function refreshPackages() {
     if (!patientId) return;
@@ -380,45 +441,50 @@ function usePatientInvoicesTabContent({
     ) {
       return;
     }
+    const adjustmentBody = JSON.stringify({
+      request_id: balanceAdjustmentForm.requestId,
+      direction: balanceAdjustmentForm.direction,
+      category: balanceAdjustmentForm.category,
+      amount: moneyInputPayload(balanceAdjustmentForm.amount),
+      currency: balanceAdjustmentForm.currency,
+      effective_on: balanceAdjustmentForm.effectiveOn,
+      order_id: balanceAdjustmentForm.orderId || null,
+      reason: balanceAdjustmentForm.reason.trim(),
+      note: balanceAdjustmentForm.note.trim() || null,
+      portal_visible: balanceAdjustmentForm.portalVisible,
+    });
+    const resetCurrency =
+      accountStatement?.currency ?? balanceAdjustmentForm.currency;
     balanceAdjustmentBusyRef.current = true;
     setBalanceAdjustmentBusy(true);
     setBalanceAdjustmentError("");
-    try {
-      await apiFetch(`/patients/${patientId}/balance-adjustments`, {
-        method: "POST",
-        body: JSON.stringify({
-          request_id: balanceAdjustmentForm.requestId,
-          direction: balanceAdjustmentForm.direction,
-          category: balanceAdjustmentForm.category,
-          amount: moneyInputPayload(balanceAdjustmentForm.amount),
-          currency: balanceAdjustmentForm.currency,
-          effective_on: balanceAdjustmentForm.effectiveOn,
-          order_id: balanceAdjustmentForm.orderId || null,
-          reason: balanceAdjustmentForm.reason.trim(),
-          note: balanceAdjustmentForm.note.trim() || null,
-          portal_visible: balanceAdjustmentForm.portalVisible,
-        }),
-      });
-      await refreshBalanceWorkspace();
-      onBalanceChanged?.();
-      setBalanceAdjustmentForm(
-        createBlankBalanceAdjustmentForm(
-          accountStatement?.currency ?? balanceAdjustmentForm.currency,
-        ),
-      );
-      setBalanceAdjustmentOpen(false);
-    } catch (error) {
-      setBalanceAdjustmentError(
-        error instanceof Error
-          ? error.message
-          : lang === "de"
-            ? "Kontokorrektur konnte nicht gespeichert werden"
-            : "Не удалось сохранить корректировку",
-      );
-    } finally {
-      balanceAdjustmentBusyRef.current = false;
-      setBalanceAdjustmentBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/patients/${patientId}/balance-adjustments`, {
+            method: "POST",
+            body: adjustmentBody,
+          });
+          await refreshBalanceWorkspace();
+        } catch (error) {
+          setBalanceAdjustmentError(
+            error instanceof Error
+              ? error.message
+              : lang === "de"
+                ? "Kontokorrektur konnte nicht gespeichert werden"
+                : "Не удалось сохранить корректировку",
+          );
+          return;
+        }
+        onBalanceChanged?.();
+        setBalanceAdjustmentForm(createBlankBalanceAdjustmentForm(resetCurrency));
+        setBalanceAdjustmentOpen(false);
+      },
+      () => {
+        balanceAdjustmentBusyRef.current = false;
+        setBalanceAdjustmentBusy(false);
+      },
+    );
   }
 
   async function handleReverseBalanceAdjustment(adjustmentId: string) {
@@ -430,68 +496,82 @@ function usePatientInvoicesTabContent({
     ) {
       return;
     }
+    const reversalBody = JSON.stringify({
+      request_id: balanceAdjustmentReversalRequestId,
+      reason: balanceAdjustmentReversalReason.trim(),
+    });
     balanceAdjustmentBusyRef.current = true;
     setBalanceAdjustmentBusy(true);
     setBalanceAdjustmentError("");
-    try {
-      await apiFetch(
-        `/patients/${patientId}/balance-adjustments/${adjustmentId}/reversal`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            request_id: balanceAdjustmentReversalRequestId,
-            reason: balanceAdjustmentReversalReason.trim(),
-          }),
-        },
-      );
-      await refreshBalanceWorkspace();
-      onBalanceChanged?.();
-      setReversingBalanceAdjustmentId("");
-      setBalanceAdjustmentReversalReason("");
-      setBalanceAdjustmentReversalRequestId("");
-    } catch (error) {
-      setBalanceAdjustmentError(
-        error instanceof Error
-          ? error.message
-          : lang === "de"
-            ? "Kontokorrektur konnte nicht storniert werden"
-            : "Не удалось сторнировать корректировку",
-      );
-    } finally {
-      balanceAdjustmentBusyRef.current = false;
-      setBalanceAdjustmentBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(
+            `/patients/${patientId}/balance-adjustments/${adjustmentId}/reversal`,
+            {
+              method: "POST",
+              body: reversalBody,
+            },
+          );
+          await refreshBalanceWorkspace();
+        } catch (error) {
+          setBalanceAdjustmentError(
+            error instanceof Error
+              ? error.message
+              : lang === "de"
+                ? "Kontokorrektur konnte nicht storniert werden"
+                : "Не удалось сторнировать корректировку",
+          );
+          return;
+        }
+        onBalanceChanged?.();
+        setReversingBalanceAdjustmentId("");
+        setBalanceAdjustmentReversalReason("");
+        setBalanceAdjustmentReversalRequestId("");
+      },
+      () => {
+        balanceAdjustmentBusyRef.current = false;
+        setBalanceAdjustmentBusy(false);
+      },
+    );
   }
 
   async function handleAssignPackage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (assignBusyRef.current || assignBusy || !patientId || !assignForm.packageId) return;
+    const assignBody = JSON.stringify({
+      package_id: assignForm.packageId,
+      order_id: assignForm.orderId || null,
+      starts_on: assignForm.startsOn || null,
+      ends_on: assignForm.endsOn || null,
+      payer_contact_name: assignForm.payerName.trim() || null,
+      payer_contact_relationship: assignForm.payerRelationship.trim() || null,
+      notes: assignForm.notes.trim() || null,
+    });
     assignBusyRef.current = true;
     setAssignBusy(true);
     setAssignError("");
-    try {
-      await apiFetch(`/patients/${patientId}/service-packages`, {
-        method: "POST",
-        body: JSON.stringify({
-          package_id: assignForm.packageId,
-          order_id: assignForm.orderId || null,
-          starts_on: assignForm.startsOn || null,
-          ends_on: assignForm.endsOn || null,
-          payer_contact_name: assignForm.payerName.trim() || null,
-          payer_contact_relationship: assignForm.payerRelationship.trim() || null,
-          notes: assignForm.notes.trim() || null,
-        }),
-      });
-      setAssignForm(BLANK_ASSIGN_PACKAGE_FORM);
-      setAssignOpen(false);
-      await refreshPackages();
-      onReload?.();
-    } catch (error) {
-      setAssignError(packageErrorMessage(error, lang, t.patient_invoices_error_assign_package));
-    } finally {
-      assignBusyRef.current = false;
-      setAssignBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/patients/${patientId}/service-packages`, {
+            method: "POST",
+            body: assignBody,
+          });
+          setAssignForm(BLANK_ASSIGN_PACKAGE_FORM);
+          setAssignOpen(false);
+          await refreshPackages();
+        } catch (error) {
+          setAssignError(packageErrorMessage(error, lang, t.patient_invoices_error_assign_package));
+          return;
+        }
+        onReload?.();
+      },
+      () => {
+        assignBusyRef.current = false;
+        setAssignBusy(false);
+      },
+    );
   }
 
   function openPortalAccountActivation() {
@@ -536,32 +616,40 @@ function usePatientInvoicesTabContent({
       return;
     }
 
+    const activationBody = JSON.stringify({
+      email: portalAccountForm.email.trim(),
+      password: portalAccountForm.password || undefined,
+    });
     setPortalAccountBusy(true);
     setPortalAccountError("");
-    try {
-      const response = await apiFetch<PortalAccountActivationResponse>(
-        `/patients/${patientId}/portal-account/activate`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            email: portalAccountForm.email.trim(),
-            password: portalAccountForm.password || undefined,
-          }),
-        },
-      );
-      setActivatedPortalAccount(response);
-      onReload?.();
-    } catch (error) {
-      setPortalAccountError(
-        error instanceof Error
-          ? error.message
-          : lang === "de"
-            ? "Das Patientenkonto konnte nicht aktiviert werden."
-            : "Не удалось активировать аккаунт пациента.",
-      );
-    } finally {
-      setPortalAccountBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        let response: PortalAccountActivationResponse;
+        try {
+          response = await apiFetch<PortalAccountActivationResponse>(
+            `/patients/${patientId}/portal-account/activate`,
+            {
+              method: "POST",
+              body: activationBody,
+            },
+          );
+        } catch (error) {
+          setPortalAccountError(
+            error instanceof Error
+              ? error.message
+              : lang === "de"
+                ? "Das Patientenkonto konnte nicht aktiviert werden."
+                : "Не удалось активировать аккаунт пациента.",
+          );
+          return;
+        }
+        setActivatedPortalAccount(response);
+        onReload?.();
+      },
+      () => {
+        setPortalAccountBusy(false);
+      },
+    );
   }
 
   async function copyPortalCredentials() {
@@ -583,31 +671,37 @@ function usePatientInvoicesTabContent({
       setConsumeError(t.patient_invoices_error_quantity_positive);
       return;
     }
+    const consumeBody = JSON.stringify({
+      package_item_id: consumeForm.packageItemId || null,
+      order_id: consumeForm.orderId || null,
+      quantity,
+      notes: consumeForm.notes.trim() || null,
+    });
     consumeBusyRef.current = true;
     setConsumeBusy(true);
     setConsumeError("");
-    try {
-      await apiFetch(
-        `/patients/${patientId}/service-packages/${consumeTargetId}/consume`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            package_item_id: consumeForm.packageItemId || null,
-            order_id: consumeForm.orderId || null,
-            quantity,
-            notes: consumeForm.notes.trim() || null,
-          }),
-        },
-      );
-      setConsumeForm(BLANK_CONSUMPTION_FORM);
-      setConsumeTargetId("");
-      await refreshPackages();
-    } catch (error) {
-      setConsumeError(packageErrorMessage(error, lang, t.patient_invoices_error_record_consumption));
-    } finally {
-      consumeBusyRef.current = false;
-      setConsumeBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(
+            `/patients/${patientId}/service-packages/${consumeTargetId}/consume`,
+            {
+              method: "POST",
+              body: consumeBody,
+            },
+          );
+          setConsumeForm(BLANK_CONSUMPTION_FORM);
+          setConsumeTargetId("");
+          await refreshPackages();
+        } catch (error) {
+          setConsumeError(packageErrorMessage(error, lang, t.patient_invoices_error_record_consumption));
+        }
+      },
+      () => {
+        consumeBusyRef.current = false;
+        setConsumeBusy(false);
+      },
+    );
   }
 
   async function handleOverageDecision(
@@ -617,55 +711,67 @@ function usePatientInvoicesTabContent({
   ) {
     if (!patientId) return;
     const busyKey = `${patientServicePackageId}:${packageItemId ?? "summary"}:${approvalStatus}`;
+    const approvalBody = JSON.stringify({
+      package_item_id: packageItemId ?? null,
+      approval_status: approvalStatus,
+    });
     setApprovalBusyKey(busyKey);
     setOverageDecisionError("");
-    try {
-      await apiFetch(
-        `/patients/${patientId}/service-packages/${patientServicePackageId}/overage-approval`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            package_item_id: packageItemId ?? null,
-            approval_status: approvalStatus,
-          }),
-        },
-      );
-      await refreshPackages();
-    } catch (error) {
-      setOverageDecisionError(packageErrorMessage(error, lang, t.common_error));
-      await refreshPackages();
-    } finally {
-      setApprovalBusyKey("");
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(
+            `/patients/${patientId}/service-packages/${patientServicePackageId}/overage-approval`,
+            {
+              method: "POST",
+              body: approvalBody,
+            },
+          );
+          await refreshPackages();
+        } catch (error) {
+          setOverageDecisionError(packageErrorMessage(error, lang, t.common_error));
+          await refreshPackages();
+        }
+      },
+      () => {
+        setApprovalBusyKey("");
+      },
+    );
   }
 
   async function handleWithdrawApprovedOverage() {
     if (withdrawBusyRef.current || withdrawBusy || !patientId || !withdrawTarget) return;
+    const withdrawBody = JSON.stringify({
+      package_item_id: withdrawTarget.package_item_id ?? null,
+      approval_status: "declined",
+      withdraw_approved: true,
+      notes: withdrawReason.trim(),
+    });
     withdrawBusyRef.current = true;
     setWithdrawBusy(true);
     setWithdrawError("");
-    try {
-      await apiFetch(
-        `/patients/${patientId}/service-packages/${withdrawTarget.patient_service_package_id}/overage-approval`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            package_item_id: withdrawTarget.package_item_id ?? null,
-            approval_status: "declined",
-            withdraw_approved: true,
-            notes: withdrawReason.trim(),
-          }),
-        },
-      );
-      setWithdrawTarget(null);
-      setWithdrawReason("");
-      await refreshPackages();
-    } catch (error) {
-      setWithdrawError(packageErrorMessage(error, lang, t.common_error));
-    } finally {
-      withdrawBusyRef.current = false;
-      setWithdrawBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(
+            `/patients/${patientId}/service-packages/${withdrawTarget.patient_service_package_id}/overage-approval`,
+            {
+              method: "POST",
+              body: withdrawBody,
+            },
+          );
+          setWithdrawTarget(null);
+          setWithdrawReason("");
+          await refreshPackages();
+        } catch (error) {
+          setWithdrawError(packageErrorMessage(error, lang, t.common_error));
+        }
+      },
+      () => {
+        withdrawBusyRef.current = false;
+        setWithdrawBusy(false);
+      },
+    );
   }
 
   const effectiveServicePackages = refreshedServicePackages ?? servicePackages;
@@ -698,15 +804,22 @@ function usePatientInvoicesTabContent({
       }),
     [effectiveServicePackages, financeFilters],
   );
-  const packageGroupItems = buildPackageGroups(effectiveServicePackages);
-  const consumeTargetGroup =
-    packageGroupItems.find(([id]) => id === consumeTargetId)?.[1] ?? null;
-  const assignedPackageIds = new Set(
-    effectiveServicePackages.map((item) => item.package_id),
+  const packageGroupItems = useMemo(
+    () => buildPackageGroups(effectiveServicePackages),
+    [effectiveServicePackages],
   );
-  const assignablePackages = packageCatalog.filter(
-    (item) => item.is_active && !assignedPackageIds.has(item.id),
+  const consumeTargetGroup = useMemo(
+    () => packageGroupItems.find(([id]) => id === consumeTargetId)?.[1] ?? null,
+    [consumeTargetId, packageGroupItems],
   );
+  const assignablePackages = useMemo(() => {
+    const assignedPackageIds = new Set(
+      effectiveServicePackages.map((item) => item.package_id),
+    );
+    return packageCatalog.filter(
+      (item) => item.is_active && !assignedPackageIds.has(item.id),
+    );
+  }, [effectiveServicePackages, packageCatalog]);
   const filterPackageOptions = useMemo(() => {
     const packagesById = new Map<string, string>();
     for (const item of effectiveServicePackages) {

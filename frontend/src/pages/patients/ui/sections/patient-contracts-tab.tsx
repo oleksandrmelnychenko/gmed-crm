@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Ban, Eye, FileSignature, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -36,12 +36,18 @@ import {
   deleteContractErrorMessage,
   isContractClosed,
 } from "@/pages/contracts/model/contracts-model";
-import {
-  ContractTerminationNote,
-  TerminateContractDialog,
-} from "@/pages/contracts/ui/terminate-contract-dialog";
-
+import { runWithFinally } from "../../model/async-task";
 import type { ContractItem } from "../../model/detail-tab-types";
+
+const LazyContractTerminationNote = lazy(async () => {
+  const mod = await import("@/pages/contracts/ui/terminate-contract-dialog");
+  return { default: mod.ContractTerminationNote };
+});
+
+const LazyTerminateContractDialog = lazy(async () => {
+  const mod = await import("@/pages/contracts/ui/terminate-contract-dialog");
+  return { default: mod.TerminateContractDialog };
+});
 
 type LocalizeFn = (key: string) => string;
 type StatusLabelFn = (status: string) => string;
@@ -102,30 +108,40 @@ export function PatientContractsTab({
   async function handleConfirmDelete() {
     if (!deleteTarget || deleteBusy) return;
     const target = deleteTarget;
+    const selectedContractId = selectedContract?.id ?? null;
     setDeleteBusy(true);
     setDeleteError(null);
-    try {
-      await deleteContract(target.id);
-      clearApiCache("/framework-contracts");
-      clearApiCache(`/framework-contracts/${target.id}`);
-      clearApiCache("/patients");
-      setDeleteTarget(null);
-      if (selectedContract?.id === target.id) {
-        setSelectedContract(null);
-      }
-      onContractTerminated();
-    } catch (error) {
-      setDeleteError(
-        deleteContractErrorMessage(error, lang === "de" ? "de" : "ru", t.common_error),
-      );
-      setDeleteTarget(null);
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await deleteContract(target.id);
+          clearApiCache("/framework-contracts");
+          clearApiCache(`/framework-contracts/${target.id}`);
+          clearApiCache("/patients");
+          setDeleteTarget(null);
+          if (selectedContractId === target.id) {
+            setSelectedContract(null);
+          }
+          onContractTerminated();
+        } catch (error) {
+          setDeleteError(
+            deleteContractErrorMessage(error, lang === "de" ? "de" : "ru", t.common_error),
+          );
+          setDeleteTarget(null);
+        }
+      },
+      () => {
+        setDeleteBusy(false);
+      },
+    );
   }
+  const paginationResetKey = useMemo(
+    () => contracts.map((contract) => contract.id).join(":"),
+    [contracts],
+  );
   const pagination = useDataTablePagination(
     contracts,
-    contracts.map((contract) => contract.id).join(":"),
+    paginationResetKey,
   );
   const columns = useMemo<ColumnDef<ContractItem>[]>(
     () => [
@@ -321,30 +337,30 @@ export function PatientContractsTab({
         )}
       </TabsContent>
 
-      <Dialog
-        open={Boolean(selectedContract)}
-        onOpenChange={(open) => {
-          if (!open) setSelectedContract(null);
-        }}
-      >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex shrink-0 items-center justify-center text-foreground">
-                <FileSignature aria-hidden="true" className="size-5" />
-              </span>
-              <div className="min-w-0">
-                <DialogTitle className="break-words font-mono text-base tracking-[0.08em]">
-                  <SectionHeading icon={FileSignature}>{selectedContract?.contract_number}</SectionHeading>
-                </DialogTitle>
-                <DialogDescription className="mt-1">
-                  {l("patients_contract")}
-                </DialogDescription>
+      {selectedContract ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setSelectedContract(null);
+          }}
+        >
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="mt-0.5 flex shrink-0 items-center justify-center text-foreground">
+                  <FileSignature aria-hidden="true" className="size-5" />
+                </span>
+                <div className="min-w-0">
+                  <DialogTitle className="break-words font-mono text-base tracking-[0.08em]">
+                    <SectionHeading icon={FileSignature}>{selectedContract.contract_number}</SectionHeading>
+                  </DialogTitle>
+                  <DialogDescription className="mt-1">
+                    {l("patients_contract")}
+                  </DialogDescription>
+                </div>
               </div>
-            </div>
-          </DialogHeader>
+            </DialogHeader>
 
-          {selectedContract ? (
             <div className="overflow-hidden rounded-xl border border-border/70">
               {[
                 [
@@ -375,80 +391,86 @@ export function PatientContractsTab({
                 </div>
               ))}
             </div>
-          ) : null}
-          {selectedContract ? (
-            <ContractTerminationNote contract={selectedContract} lang={lang} />
-          ) : null}
+            <Suspense fallback={null}>
+              <LazyContractTerminationNote contract={selectedContract} lang={lang} />
+            </Suspense>
 
-          <DialogFooter>
-            {selectedContract && canDelete(selectedContract) ? (
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={deleteBusy}
-                onClick={() => {
-                  const contract = selectedContract;
-                  setSelectedContract(null);
-                  setDeleteError(null);
-                  setDeleteTarget(contract);
-                }}
-              >
-                <Trash2 aria-hidden="true" className="size-3.5" />
-                {deleteLabel}
+            <DialogFooter>
+              {canDelete(selectedContract) ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={deleteBusy}
+                  onClick={() => {
+                    const contract = selectedContract;
+                    setSelectedContract(null);
+                    setDeleteError(null);
+                    setDeleteTarget(contract);
+                  }}
+                >
+                  <Trash2 aria-hidden="true" className="size-3.5" />
+                  {deleteLabel}
+                </Button>
+              ) : null}
+              {canTerminate(selectedContract) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="text-destructive hover:text-destructive"
+                  onClick={() => {
+                    const contract = selectedContract;
+                    setSelectedContract(null);
+                    setTerminateTarget(contract);
+                  }}
+                >
+                  <Ban aria-hidden="true" className="size-3.5" />
+                  {terminateLabel}
+                </Button>
+              ) : null}
+              {canManageContracts && !isContractClosed(selectedContract.status) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const contract = selectedContract;
+                    setSelectedContract(null);
+                    onEditContractStatus(contract);
+                  }}
+                >
+                  <Pencil aria-hidden="true" className="size-3.5" />
+                  {l("patients_update_status")}
+                </Button>
+              ) : null}
+              <Button type="button" onClick={() => setSelectedContract(null)}>
+                {t.common_close}
               </Button>
-            ) : null}
-            {selectedContract && canTerminate(selectedContract) ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="text-destructive hover:text-destructive"
-                onClick={() => {
-                  const contract = selectedContract;
-                  setSelectedContract(null);
-                  setTerminateTarget(contract);
-                }}
-              >
-                <Ban aria-hidden="true" className="size-3.5" />
-                {terminateLabel}
-              </Button>
-            ) : null}
-            {selectedContract && canManageContracts && !isContractClosed(selectedContract.status) ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  const contract = selectedContract;
-                  setSelectedContract(null);
-                  onEditContractStatus(contract);
-                }}
-              >
-                <Pencil aria-hidden="true" className="size-3.5" />
-                {l("patients_update_status")}
-              </Button>
-            ) : null}
-            <Button type="button" onClick={() => setSelectedContract(null)}>
-              {t.common_close}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <DirtyDismissConfirmDialog
-        open={Boolean(deleteTarget)}
-        title={deleteConfirmTitle}
-        message={deleteConfirmMessage}
-        cancelLabel={t.common_cancel}
-        confirmLabel={t.common_delete}
-        confirmDisabled={deleteBusy}
-        destructive
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => void handleConfirmDelete()}
-      />
-      <TerminateContractDialog
-        contract={terminateTarget}
-        lang={lang}
-        onClose={() => setTerminateTarget(null)}
-        onTerminated={() => onContractTerminated()}
-      />
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+      {deleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={deleteConfirmTitle}
+          message={deleteConfirmMessage}
+          cancelLabel={t.common_cancel}
+          confirmLabel={t.common_delete}
+          confirmDisabled={deleteBusy}
+          destructive
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => void handleConfirmDelete()}
+        />
+      ) : null}
+      {terminateTarget ? (
+        <Suspense fallback={null}>
+          <LazyTerminateContractDialog
+            contract={terminateTarget}
+            lang={lang}
+            onClose={() => setTerminateTarget(null)}
+            onTerminated={() => onContractTerminated()}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

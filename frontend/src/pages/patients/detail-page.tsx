@@ -3,8 +3,10 @@ import {
   Suspense,
   useCallback,
   useDeferredValue,
+  useEffect,
+  useMemo,
 } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 
 import { ReadOnlyScope } from "@/components/read-only-scope";
@@ -52,6 +54,7 @@ import { usePatientDetailFinancialActions } from "./ui/hooks/use-patient-detail-
 import { usePatientDetailPageState } from "./ui/hooks/use-patient-detail-page-state";
 import { ProcessingRestrictionBanner } from "./ui/shared/processing-restriction-banner";
 import { PatientDetailWorkspaceContent } from "./ui/workspace/patient-detail-workspace-content";
+import { preloadPatientWorkspaceTab } from "./ui/workspace/patient-workspace-tab-loaders";
 
 const loadPatientDetailOverlayLayers = () => import("./ui/workspace/patient-detail-overlay-layers");
 
@@ -66,7 +69,7 @@ function preloadPatientDetailOverlayLayers() {
 
 const spaciousTextareaClassName = cn(formTextareaClassName, "min-h-[104px]");
 
-function usePatientDetailPageContent() {
+export function PatientDetailPage() {
   const {
     appointmentCarePathKindLabel,
     appointmentTypeLabel,
@@ -78,7 +81,6 @@ function usePatientDetailPageContent() {
     relationTypeLabel,
   } = usePatientDetailLanguageHelpers();
   const { id } = useParams<{ id: string }>();
-  const [searchParams, setSearchParams] = useSearchParams();
   const { staffGo, canStaffPath } = useStaffNavigate();
   const { user } = useAuth();
   const { t, lang } = useLang();
@@ -156,8 +158,6 @@ function usePatientDetailPageContent() {
     handleResetTimelineFilters,
   } = usePatientDetailPageState({
     id,
-    searchParams,
-    setSearchParams,
     capabilities,
   });
 
@@ -200,8 +200,15 @@ function usePatientDetailPageContent() {
     timelineOffset,
   } = pageState;
 
+  // Download the active tab's lazy JS chunk in parallel with GET /patients/:id
+  // so opening a patient card does not serialize data fetch -> chunk download -> tab fetch.
+  useEffect(() => {
+    preloadPatientWorkspaceTab(activeTab);
+  }, [activeTab]);
+
   const timelineLimit = 50;
   const deferredTimelineSearch = useDeferredValue(timelineSearch);
+  const readOnlyActive = isPatientDetailTabReadOnly(user, activeTab);
 
   const {
     assignments,
@@ -212,6 +219,7 @@ function usePatientDetailPageContent() {
   } = usePatientDetailCoreData({
     canLoadAssignableStaff,
     canViewAssignments,
+    loadAssignableStaff: canLoadAssignableStaff && activeTab === "curators",
     id,
     version,
   });
@@ -257,11 +265,15 @@ function usePatientDetailPageContent() {
   const { appendDunningEvent, dunningEvents } = usePatientInvoiceDunningEvents(invoiceManageId);
   const error =
     (actionErrorState.patientId === (id ?? "") ? actionErrorState.message : "") || coreError;
-  const workspaceTabs = patientWorkspaceNavigation(user, lang, t);
+  const workspaceTabs = useMemo(
+    () => patientWorkspaceNavigation(user, lang, t),
+    [lang, t, user],
+  );
 
   const {
     assignableStaff,
     activeWorkflowAssignees,
+    defaultWorkflowOwnerUserId,
     timelineCategoryOptions,
     timelineSourceOptions,
     filteredTimeline,
@@ -289,7 +301,6 @@ function usePatientDetailPageContent() {
     lang,
     l,
     canManage,
-    version,
     reload,
     activeTab,
     detail,
@@ -311,9 +322,15 @@ function usePatientDetailPageContent() {
     timelineRangeFilter,
     deferredTimelineSearch,
     timelineOffset,
-    workflowOwnerUserId: workflowForm.ownerUserId,
-    setWorkflowForm,
   });
+
+  const effectiveWorkflowForm = useMemo(
+    () =>
+      workflowForm.ownerUserId || !defaultWorkflowOwnerUserId
+        ? workflowForm
+        : { ...workflowForm, ownerUserId: defaultWorkflowOwnerUserId },
+    [defaultWorkflowOwnerUserId, workflowForm],
+  );
 
   const {
     documentUploadInitialForm,
@@ -342,7 +359,7 @@ function usePatientDetailPageContent() {
     l,
     selectedAssignee,
     workflowBusy,
-    workflowForm,
+    workflowForm: effectiveWorkflowForm,
     preloadOverlayLayers: preloadPatientDetailOverlayLayers,
     reload,
     setActionErrorState,
@@ -416,6 +433,61 @@ function usePatientDetailPageContent() {
     setDunningNote,
   });
 
+  const handleOpenAppointment = useCallback(
+    (appointmentId: string) => {
+      staffGo(`/appointments?appointment=${appointmentId}`);
+    },
+    [staffGo],
+  );
+  const handleOpenInvoice = useCallback((invoiceId: string) => {
+    window.open(`/invoices?invoice=${invoiceId}`, "_blank", "noopener,noreferrer");
+  }, []);
+  const handleOpenOrder = useCallback(
+    (orderId: string) => {
+      staffGo(`/orders/${orderId}?patient=${id}`);
+    },
+    [id, staffGo],
+  );
+  const handleNewRequestForPerson = useMemo(
+    () =>
+      canCreateLeadForRelation && id
+        ? (relation: { id: string }) => {
+            staffGo(newRequestForPersonHref({ patient_id: id, relation_id: relation.id }));
+          }
+        : undefined,
+    [canCreateLeadForRelation, id, staffGo],
+  );
+  const handleOpenPatient = useCallback(
+    (patientId: string) => {
+      staffGo(`/patients/${patientId}`);
+    },
+    [staffGo],
+  );
+  const handleWorkflowDueDateChange = useCallback(
+    (value: string) => {
+      setWorkflowForm((current) => ({ ...current, dueDate: value }));
+    },
+    [setWorkflowForm],
+  );
+  const handleWorkflowItemTextChange = useCallback(
+    (value: string) => {
+      setWorkflowForm((current) => ({ ...current, itemText: value }));
+    },
+    [setWorkflowForm],
+  );
+  const handleWorkflowOwnerChange = useCallback(
+    (value: string) => {
+      setWorkflowForm((current) => ({ ...current, ownerUserId: value }));
+    },
+    [setWorkflowForm],
+  );
+  const handleWorkflowPriorityChange = useCallback(
+    (value: string) => {
+      setWorkflowForm((current) => ({ ...current, priority: value }));
+    },
+    [setWorkflowForm],
+  );
+
   const hasActiveOverlayLayer =
     profileEditorOpen ||
     relationEditorOpen ||
@@ -426,27 +498,31 @@ function usePatientDetailPageContent() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
-      </div>
+      <ReadOnlyScope active={readOnlyActive}>
+        <div className="flex items-center justify-center py-20">
+          <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
+        </div>
+      </ReadOnlyScope>
     );
   }
 
   if (error || !detail) {
     return (
-      <div className="space-y-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-9 gap-1.5 rounded-lg"
-          onClick={() => staffGo("/patients")}
-        >
-          <ArrowLeft className="size-4" /> {t.patients_title}
-        </Button>
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {error || t.common_failed_load}
+      <ReadOnlyScope active={readOnlyActive}>
+        <div className="space-y-3">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 gap-1.5 rounded-lg"
+            onClick={() => staffGo("/patients")}
+          >
+            <ArrowLeft className="size-4" /> {t.patients_title}
+          </Button>
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            {error || t.common_failed_load}
+          </div>
         </div>
-      </div>
+      </ReadOnlyScope>
     );
   }
 
@@ -466,7 +542,7 @@ function usePatientDetailPageContent() {
   const canRevokeAssignments = user?.role === "ceo" || user?.role === "patient_manager";
 
   return (
-    <>
+    <ReadOnlyScope active={readOnlyActive}>
       <ProcessingRestrictionBanner
         patientId={id ?? ""}
         legalStatus={detail?.legal_status}
@@ -566,83 +642,43 @@ function usePatientDetailPageContent() {
         onAssign={handleAssign}
         onCreateContract={openCreateContract}
         onCreateRelation={openCreateRelation}
-        onDeleteRelation={(relationId) => {
-          void handleDeleteRelation(relationId);
-        }}
+        onDeleteRelation={handleDeleteRelation}
         onDocumentGenerated={reload}
         onDocumentCategoryFilterChange={setDocumentCategoryFilter}
         onDocumentStatusFilterChange={setDocumentStatusFilter}
         onEditContractStatus={openContractStatusEditor}
         onEditRelation={openEditRelation}
-        onLinkRelation={(relation) => {
-          void handleLinkRelation(relation);
-        }}
+        onLinkRelation={handleLinkRelation}
         onLegalStatusSheetOpenChange={setLegalStatusSheetOpen}
         onManageInvoice={openInvoiceManager}
         onNotesSheetOpenChange={setNotesSheetOpen}
-        onOpenAppointment={(appointmentId) => {
-          staffGo(`/appointments?appointment=${appointmentId}`);
-        }}
-        onOpenInvoice={(invoiceId) => {
-          window.open(`/invoices?invoice=${invoiceId}`, "_blank", "noopener,noreferrer");
-        }}
-        onOpenOrder={(orderId) => {
-          staffGo(`/orders/${orderId}?patient=${id}`);
-        }}
-        onNewRequestForPerson={
-          canCreateLeadForRelation && id
-            ? (relation) => {
-                staffGo(newRequestForPersonHref({ patient_id: id, relation_id: relation.id }));
-              }
-            : undefined
-        }
-        onOpenPatient={(patientId) => {
-          staffGo(`/patients/${patientId}`);
-        }}
+        onOpenAppointment={handleOpenAppointment}
+        onOpenInvoice={handleOpenInvoice}
+        onOpenOrder={handleOpenOrder}
+        onNewRequestForPerson={handleNewRequestForPerson}
+        onOpenPatient={handleOpenPatient}
         onOpenProfileEditor={openProfileEditor}
         onOpenUpload={openDocumentUpload}
+        onPreloadOverlayLayers={preloadPatientDetailOverlayLayers}
         onPrintPatientLabel={handlePatientLabelSelect}
         onResetDocumentFilters={handleResetDocumentFilters}
         onResetTimelineFilters={handleResetTimelineFilters}
         onRevokeAssignment={handleRevokeAssignment}
         onSelectedAssigneeChange={setSelectedAssignee}
-        onTimelineCategoryFilterChange={(value) => {
-          setTimelineCategoryFilter(value);
-          setTimelineOffset(0);
-        }}
-        onTimelineEntityFilterChange={(value) => {
-          setTimelineEntityFilter(value);
-          setTimelineOffset(0);
-        }}
+        onTimelineCategoryFilterChange={setTimelineCategoryFilter}
+        onTimelineEntityFilterChange={setTimelineEntityFilter}
         onTimelineOffsetChange={setTimelineOffset}
-        onTimelineRangeFilterChange={(value) => {
-          setTimelineRangeFilter(value);
-          setTimelineOffset(0);
-        }}
-        onTimelineSearchChange={(value) => {
-          setTimelineSearch(value);
-          setTimelineOffset(0);
-        }}
-        onTimelineSourceFilterChange={(value) => {
-          setTimelineSourceFilter(value);
-          setTimelineOffset(0);
-        }}
+        onTimelineRangeFilterChange={setTimelineRangeFilter}
+        onTimelineSearchChange={setTimelineSearch}
+        onTimelineSourceFilterChange={setTimelineSourceFilter}
         onTogglePatientActivation={
           canTogglePatientActivation ? handleTogglePatientActivation : undefined
         }
         onWorkflowCompleteItem={handleCompleteWorkflowItem}
-        onWorkflowDueDateChange={(value) => {
-          setWorkflowForm((current) => ({ ...current, dueDate: value }));
-        }}
-        onWorkflowItemTextChange={(value) => {
-          setWorkflowForm((current) => ({ ...current, itemText: value }));
-        }}
-        onWorkflowOwnerChange={(value) => {
-          setWorkflowForm((current) => ({ ...current, ownerUserId: value }));
-        }}
-        onWorkflowPriorityChange={(value) => {
-          setWorkflowForm((current) => ({ ...current, priority: value }));
-        }}
+        onWorkflowDueDateChange={handleWorkflowDueDateChange}
+        onWorkflowItemTextChange={handleWorkflowItemTextChange}
+        onWorkflowOwnerChange={handleWorkflowOwnerChange}
+        onWorkflowPriorityChange={handleWorkflowPriorityChange}
         onWorkflowSubmit={handleAddWorkflowItem}
         orderPhaseLabel={orderPhaseLabel}
         orders={orders}
@@ -684,7 +720,7 @@ function usePatientDetailPageContent() {
         workflowBusy={workflowBusy}
         workflowChecklist={workflowChecklist}
         workflowChecklistGroups={workflowChecklistGroups}
-        workflowForm={workflowForm}
+        workflowForm={effectiveWorkflowForm}
         workflowItemCount={workflowItemCount}
         workspaceTabs={workspaceTabs}
       />
@@ -796,17 +832,6 @@ function usePatientDetailPageContent() {
           />
         </Suspense>
       ) : null}
-    </>
-  );
-}
-
-export function PatientDetailPage(...args: Parameters<typeof usePatientDetailPageContent>) {
-  const { user } = useAuth();
-  const [searchParams] = useSearchParams();
-  const content = usePatientDetailPageContent(...args);
-  return (
-    <ReadOnlyScope active={isPatientDetailTabReadOnly(user, searchParams.get("tab"))}>
-      {content}
     </ReadOnlyScope>
   );
 }

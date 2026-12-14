@@ -1,37 +1,28 @@
 import { formatPortalTimeWindow } from "@/lib/portal-datetime";
 import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalSummary } from "./ui/portal-page-layout";
 import {
+  Suspense,
+  lazy,
   startTransition,
   useEffect,
   useMemo,
   useReducer,
-  useRef,
   useState,
   type Dispatch,
-  type FormEvent,
   type SetStateAction,
 } from "react";
-import { Building2, ConciergeBell, LoaderCircle, LockKeyhole, Plus, RefreshCw, Send } from "lucide-react";
+import { Building2, ConciergeBell, LoaderCircle, LockKeyhole, Plus, RefreshCw } from "lucide-react";
 
-import { Dialog } from "@/components/ui/dialog";
-import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
-import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { Input } from "@/components/ui/input";
-import { MoneyInput } from "@/components/ui/money-input";
 import {
   Banner,
   CountBadge,
   EmptyCell,
-  Field,
-  inputClass,
   PageHeader,
-  selectClass,
   StatusBadge,
   SuccessBanner,
   TabLoader,
-  textareaClass,
   tokens,
   type StatusTone,
 } from "@/components/ui-shell";
@@ -40,13 +31,12 @@ import { useAuth } from "@/lib/auth";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import { canRequestPortalService, isPortalSubscriptionPaused } from "@/lib/portal-subscription";
 import { PortalSubscriptionLock } from "@/components/portal-subscription-lock";
-import { appDateKey, berlinLocalInputToIso } from "@/lib/app-time-zone";
 import { uiText, useLang, type Lang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import {
   cancelPortalService,
-  createPortalServiceRequest,
   fetchPortalServices,
+  runWithFinally,
 } from "@/pages/patients/data/portal-api";
 import {
   isOpenOwnServiceRequest,
@@ -56,51 +46,17 @@ import {
 import type { PortalConciergeServiceItem } from "@/pages/patients/model/portal-shared";
 import { fetchProviderTaxonomy } from "@/pages/providers/data/provider-api";
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
-import { ProviderTaxonomyCascadeSelect } from "@/pages/providers/ui/provider-taxonomy-cascade-select";
 import { cn } from "@/lib/utils";
-import { formatMoneyLabel, parseMoneyInput } from "@/lib/money";
+import { formatMoneyLabel } from "@/lib/money";
 import { portalServiceContext } from "./model/portal-service-context";
 import { portalServiceNotes } from "./model/portal-service-notes";
-import { serviceRequestPlaceholders } from "./model/portal-service-request-placeholders";
-import {
-  blankServiceDetailsForm,
-  serviceDetailsError,
-  serviceDetailsKind,
-  serviceDetailsPayload,
-  serviceDetailsRows,
-  serviceDetailsTitle,
-  taxonomyCodeOf,
-  type ServiceDetailsForm,
-} from "@/pages/concierge/service-details";
-import { ServiceDetailsFields } from "@/pages/concierge/service-details-fields";
+import { serviceDetailsRows } from "@/pages/concierge/service-details";
 
-type ServiceRequestFormState = {
-  serviceKind: string;
-  taxonomyNodeId: string;
-  title: string;
-  vendorName: string;
-  vendorContact: string;
-  startsAt: string;
-  endsAt: string;
-  costEstimate: string;
-  serviceNotes: string;
-  details: ServiceDetailsForm;
-};
-
-function blankServiceRequestForm(): ServiceRequestFormState {
-  return {
-    details: blankServiceDetailsForm(),
-    serviceKind: "hotel",
-    taxonomyNodeId: "",
-    title: "",
-    vendorName: "",
-    vendorContact: "",
-    startsAt: "",
-    endsAt: "",
-    costEstimate: "",
-    serviceNotes: "",
-  };
-}
+const LazyPortalServiceRequestDialog = lazy(() =>
+  import("./ui/sections/portal-service-request-dialog").then((module) => ({
+    default: module.PortalServiceRequestDialog,
+  })),
+);
 
 type PatientServicesState = {
   services: PortalConciergeServiceItem[];
@@ -109,10 +65,7 @@ type PatientServicesState = {
   refreshing: boolean;
   error: string;
   notice: string;
-  requestBusy: boolean;
-  requestError: string;
   cancelBusyId: string;
-  form: ServiceRequestFormState;
   version: number;
 };
 
@@ -138,16 +91,9 @@ function createPatientServicesState(): PatientServicesState {
     refreshing: false,
     error: "",
     notice: "",
-    requestBusy: false,
-    requestError: "",
     cancelBusyId: "",
-    form: blankServiceRequestForm(),
     version: 0,
   };
-}
-
-function toIsoDateTime(value: string) {
-  return berlinLocalInputToIso(value) ?? undefined;
 }
 
 function serviceStatusBadgeTone(status: string): StatusTone {
@@ -173,201 +119,6 @@ const PORTAL_SERVICE_REALTIME_EVENTS = [
   "concierge_service.billing_ready",
 ] as const;
 
-type PatientServicesRequestSectionProps = {
-  form: ServiceRequestFormState;
-  taxonomyLeaves: ProviderTaxonomyNode[];
-  requestBusy: boolean;
-  requestError: string;
-  t: Record<string, string>;
-  lang: Lang;
-  onFormChange: Dispatch<SetStateAction<ServiceRequestFormState>>;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
-};
-
-function requestDetailsKind(form: ServiceRequestFormState, taxonomyLeaves: ProviderTaxonomyNode[]) {
-  return serviceDetailsKind(form.serviceKind, taxonomyCodeOf(form.taxonomyNodeId, taxonomyLeaves));
-}
-
-function PatientServicesRequestSection({
-  form,
-  taxonomyLeaves,
-  requestBusy,
-  requestError,
-  t,
-  lang,
-  onFormChange,
-  onSubmit,
-}: PatientServicesRequestSectionProps) {
-  const detailsKind = requestDetailsKind(form, taxonomyLeaves);
-  const placeholders = serviceRequestPlaceholders(form.serviceKind, detailsKind, lang);
-  const mobileInputClass = cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base");
-  const mobileSelectClass = cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base");
-  const mobileDateTimeClass = cn(mobileInputClass, "w-full min-w-0 max-w-full");
-  return (
-    <AdminDialogScaffold
-      title={t.services_request_title}
-      bodyClassName="bg-card [&_label]:font-mono [&_label]:text-xs"
-      onSubmit={(event) => void onSubmit(event)}
-      footer={
-        <div className="flex px-4 py-3 sm:justify-end">
-          <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto pointer-coarse:min-h-11" disabled={requestBusy}>
-            {requestBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
-            {t.services_submit}
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t.services_form_service_type}>
-            <NativeComboboxSelect
-              value={form.serviceKind}
-              onChange={(event) =>
-                onFormChange((current) => ({
-                  ...current,
-                  serviceKind: event.target.value ?? "hotel",
-                }))
-              }
-              className={mobileSelectClass}
-            >
-              <option value="hotel">{t.services_type_hotel}</option>
-              <option value="transfer">{t.services_type_transfer}</option>
-              <option value="vip_terminal">{t.services_type_vip_terminal}</option>
-              <option value="flight">{t.services_type_flight}</option>
-              <option value="chauffeur">{t.services_type_chauffeur}</option>
-              <option value="translation_support">{t.services_type_translation_support}</option>
-              <option value="other">{t.services_type_other}</option>
-            </NativeComboboxSelect>
-          </Field>
-
-          <Field label={t.services_form_title} htmlFor="portal-service-title">
-            <Input
-              id="portal-service-title"
-              value={form.title}
-              onChange={(event) => onFormChange((current) => ({ ...current, title: event.target.value }))}
-              placeholder={placeholders.title}
-              className={mobileInputClass}
-              required
-            />
-          </Field>
-        </div>
-
-        <Field label={t.services_category}>
-          <ProviderTaxonomyCascadeSelect
-            value={form.taxonomyNodeId}
-            nodes={taxonomyLeaves}
-            providerType="non_medical"
-            mode="leaf"
-            placeholder={t.common_not_set}
-            containerClassName="grid gap-2 sm:grid-cols-2"
-            selectClassName={mobileSelectClass}
-            onChange={(taxonomyNodeId) =>
-              onFormChange((current) => ({
-                ...current,
-                taxonomyNodeId,
-              }))
-            }
-          />
-        </Field>
-
-        {detailsKind ? (
-          <fieldset className="space-y-2" data-testid="portal-service-details">
-            <legend className="text-sm font-semibold text-foreground">
-              {serviceDetailsTitle(detailsKind, lang)}
-            </legend>
-            <ServiceDetailsFields
-              kind={detailsKind}
-              value={form.details}
-              lang={lang}
-              idPrefix="portal-service-details"
-              inputClassName={mobileInputClass}
-              textareaClassName={cn(textareaClass, "text-base md:text-sm pointer-coarse:text-base")}
-              labelClassName="text-xs font-medium text-foreground"
-              onChange={(key, value) =>
-                onFormChange((current) => ({
-                  ...current,
-                  details: { ...current.details, [key]: value },
-                }))
-              }
-            />
-          </fieldset>
-        ) : null}
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field
-            label={t.services_form_preferred_vendor}
-            htmlFor="portal-service-vendor"
-          >
-            <Input
-              id="portal-service-vendor"
-              value={form.vendorName}
-              onChange={(event) => onFormChange((current) => ({ ...current, vendorName: event.target.value }))}
-              placeholder={placeholders.vendor}
-              className={mobileInputClass}
-            />
-          </Field>
-          <Field
-            label={t.services_form_vendor_contact}
-            htmlFor="portal-service-vendor-contact"
-          >
-            <Input
-              id="portal-service-vendor-contact"
-              value={form.vendorContact}
-              onChange={(event) => onFormChange((current) => ({ ...current, vendorContact: event.target.value }))}
-              placeholder={t.services_form_vendor_contact_placeholder}
-              className={mobileInputClass}
-            />
-          </Field>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t.services_preferred_start}>
-            <Input
-              type="datetime-local"
-              value={form.startsAt}
-              onChange={(event) => onFormChange((current) => ({ ...current, startsAt: event.target.value }))}
-              className={mobileDateTimeClass}
-            />
-          </Field>
-          <Field label={t.services_preferred_end}>
-            <Input
-              type="datetime-local"
-              value={form.endsAt}
-              onChange={(event) => onFormChange((current) => ({ ...current, endsAt: event.target.value }))}
-              className={mobileDateTimeClass}
-            />
-          </Field>
-        </div>
-
-        <Field label={t.services_form_budget} htmlFor="portal-service-budget" className="sm:max-w-xs">
-          <MoneyInput
-            id="portal-service-budget"
-            allowZero
-            value={form.costEstimate}
-            onChange={(event) => onFormChange((current) => ({ ...current, costEstimate: event.target.value }))}
-            placeholder="250,00"
-            className={mobileInputClass}
-          />
-        </Field>
-
-        <Field label={t.services_form_notes} htmlFor="portal-service-notes">
-          <textarea
-            id="portal-service-notes"
-            maxLength={4000}
-            value={form.serviceNotes}
-            onChange={(event) => onFormChange((current) => ({ ...current, serviceNotes: event.target.value }))}
-            placeholder={placeholders.notes}
-            className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
-          />
-        </Field>
-
-        {requestError ? <Banner tone="error">{requestError}</Banner> : null}
-
-      </div>
-    </AdminDialogScaffold>
-  );
-}
-
 function CancelServiceButton({
   busy,
   onConfirm,
@@ -388,11 +139,9 @@ function CancelServiceButton({
   }, [busy, confirming]);
 
   async function confirmCancel() {
-    try {
-      await onConfirm();
-    } finally {
+    await runWithFinally(onConfirm, () => {
       setConfirming(false);
-    }
+    });
   }
 
   return (
@@ -454,10 +203,7 @@ export function PatientServicesPage() {
     refreshing,
     error,
     notice,
-    requestBusy,
-    requestError,
     cancelBusyId,
-    form,
     version,
   } = pageState;
   const setVersion: Dispatch<SetStateAction<number>> = (nextValue) => {
@@ -465,14 +211,6 @@ export function PatientServicesPage() {
       version:
         typeof nextValue === "function"
           ? nextValue(current.version)
-          : nextValue,
-    }));
-  };
-  const setForm: Dispatch<SetStateAction<ServiceRequestFormState>> = (nextValue) => {
-    dispatchPageState((current) => ({
-      form:
-        typeof nextValue === "function"
-          ? nextValue(current.form)
           : nextValue,
     }));
   };
@@ -484,21 +222,28 @@ export function PatientServicesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const initialLoad = loading;
 
     async function load() {
-      dispatchPageState({ refreshing: !initialLoad });
+      dispatchPageState((current) => ({ refreshing: !current.loading }));
+
+      const taxonomyPromise = newRequestsClosed
+        ? Promise.resolve(null)
+        : fetchProviderTaxonomy("non_medical");
 
       try {
         const [rows, taxonomy] = await Promise.all([
           fetchPortalServices(),
-          newRequestsClosed ? Promise.resolve(null) : fetchProviderTaxonomy("non_medical"),
+          taxonomyPromise,
         ]);
         if (cancelled) return;
+        let nextTaxonomyLeaves: ProviderTaxonomyNode[] = [];
+        if (taxonomy) {
+          nextTaxonomyLeaves = taxonomy.nodes.filter((node) => node.is_active);
+        }
         startTransition(() => {
           dispatchPageState({
             services: rows,
-            taxonomyLeaves: taxonomy ? taxonomy.nodes.filter((node) => node.is_active) : [],
+            taxonomyLeaves: nextTaxonomyLeaves,
             error: "",
             loading: false,
             refreshing: false,
@@ -532,63 +277,6 @@ export function PatientServicesPage() {
     () => services.filter((item) => item.status === "completed"),
     [services],
   );
-  const submitInFlightRef = useRef(false);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (requestBusy || submitInFlightRef.current) return;
-    // same with a code (global QA 2026-11-10: "ends_at must be later …").
-    if (form.startsAt && form.startsAt.slice(0, 10) < appDateKey()) {
-      dispatchPageState({ requestError: uiText("api_portal_service_start_in_past", lang), notice: "" });
-      return;
-    }
-    if (form.startsAt && form.endsAt && form.endsAt <= form.startsAt) {
-      dispatchPageState({ requestError: uiText("api_portal_service_period_inverted", lang), notice: "" });
-      return;
-    }
-    const detailsKind = requestDetailsKind(form, taxonomyLeaves);
-    const detailsError = serviceDetailsError(detailsKind, form.details, lang);
-    if (detailsError) {
-      dispatchPageState({ requestError: detailsError, notice: "" });
-      return;
-    }
-    submitInFlightRef.current = true;
-    dispatchPageState({
-      requestBusy: true,
-      requestError: "",
-      notice: "",
-    });
-
-    try {
-      await createPortalServiceRequest({
-        service_kind: form.serviceKind,
-        taxonomy_node_id: form.taxonomyNodeId || undefined,
-        title: form.title,
-        vendor_name: form.vendorName || undefined,
-        vendor_contact: form.vendorContact || undefined,
-        starts_at: toIsoDateTime(form.startsAt),
-        ends_at: toIsoDateTime(form.endsAt),
-        patient_budget: form.costEstimate.trim() ? parseMoneyInput(form.costEstimate) : undefined,
-        patient_note: form.serviceNotes || undefined,
-        details: serviceDetailsPayload(detailsKind, form.details),
-      });
-      clearApiCache("/me/concierge-services");
-      setRequestOpen(false);
-      dispatchPageState((current) => ({
-        notice: t.services_notice_created,
-        form: blankServiceRequestForm(),
-        version: current.version + 1,
-        requestBusy: false,
-      }));
-    } catch (err) {
-      dispatchPageState({
-        requestError: err instanceof Error ? err.message : t.services_error_create,
-        requestBusy: false,
-      });
-    } finally {
-      submitInFlightRef.current = false;
-    }
-  }
 
   async function handleCancel(serviceId: string) {
     dispatchPageState({
@@ -754,22 +442,24 @@ export function PatientServicesPage() {
           </Section>
         </section>
 
-        <Dialog open={requestOpen && !newRequestsClosed} onOpenChange={(open) => {
-          if (requestBusy) return;
-          setRequestOpen(open);
-          if (!open) dispatchPageState({ form: blankServiceRequestForm(), requestError: "" });
-        }}>
-        <PatientServicesRequestSection
-          form={form}
-          taxonomyLeaves={taxonomyLeaves}
-          requestBusy={requestBusy}
-          requestError={requestError}
-          t={t as unknown as Record<string, string>}
-          lang={lang}
-          onFormChange={setForm}
-          onSubmit={handleSubmit}
-        />
-        </Dialog>
+        {requestOpen && !newRequestsClosed ? (
+          <Suspense fallback={null}>
+            <LazyPortalServiceRequestDialog
+              open
+              taxonomyLeaves={taxonomyLeaves}
+              t={t as unknown as Record<string, string>}
+              lang={lang}
+              onOpenChange={setRequestOpen}
+              onSubmitted={() => {
+                setRequestOpen(false);
+                dispatchPageState((current) => ({
+                  notice: t.services_notice_created,
+                  version: current.version + 1,
+                }));
+              }}
+            />
+          </Suspense>
+        ) : null}
       </section>
     </div>
   );

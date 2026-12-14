@@ -7,10 +7,14 @@ export type RepeatIntakeSummary = {
   concern?: string | null;
 };
 
-export function fetchRepeatIntakes(patientId: string) {
-  return apiFetch<RepeatIntakeSummary[]>(`/patients/${patientId}/repeat-intakes`, {
-    forceFresh: true,
-  });
+export function fetchRepeatIntakes(
+  patientId: string,
+  options?: { signal?: AbortSignal },
+) {
+  return apiFetch<RepeatIntakeSummary[]>(
+    `/patients/${patientId}/repeat-intakes`,
+    options?.signal ? { forceFresh: true, signal: options.signal } : { forceFresh: true },
+  );
 }
 
 export function discardRepeatIntake(leadId: string) {

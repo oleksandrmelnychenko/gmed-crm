@@ -28,6 +28,7 @@ import {
   PATIENT_RELATIONS_UPDATED_EVENT,
   upsertPatientRelation,
 } from "../../data/patient-detail-mutations";
+import { runWithFinally } from "../../model/async-task";
 import { normalizePatientLegalStatus, useLegalStatusLabels } from "../../model/legal-status";
 import {
   getPatientDisplayName,
@@ -63,6 +64,111 @@ import {
 } from "../shared/patient-form-primitives";
 import { PatientFormFields } from "../shared/patient-form-fields";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
+
+async function submitPatientListDetailForm({
+  detailId,
+  form,
+  initialTrustedContactIds,
+  dictionary,
+  lang,
+  onTrustedContactsPersisted,
+}: {
+  detailId: string;
+  form: PatientFormState;
+  initialTrustedContactIds: readonly string[];
+  dictionary: PatientsDictionary;
+  lang: string;
+  onTrustedContactsPersisted?: (contacts: PatientTrustedContactFormState[]) => void;
+}): Promise<PatientTrustedContactFormState[]> {
+  const contactPayload = patientContactFormsToPayload(form.contacts);
+  const trustedContacts = patientTrustedContactsToPayload(form.trustedContacts);
+  if (trustedContacts.some((contact) => !contact.name)) {
+    throw new Error("Укажите имя контакта или представителя");
+  }
+  const typedEmails = [
+    ...form.contacts.filter((contact) => contact.contactKind === "email").map((contact) => contact.value),
+    ...trustedContacts.map((contact) => contact.email ?? ""),
+  ].filter((value) => value.trim());
+  if (typedEmails.some((value) => !isValidEmailAddress(value))) {
+    throw new Error(dictionary.patient_profile_editor_invalid_email || dictionary.login_error_email_invalid);
+  }
+  const noMailEmail = typedEmails.find((value) => isKnownNoMailEmail(value));
+  if (noMailEmail) throw new Error(emailDomainWarningText(noMailEmail, lang));
+  const primaryTrustedContact = trustedContacts[0];
+  await updatePatient(detailId, {
+    title: toOptional(form.title),
+    first_name: toOptional(form.firstName),
+    last_name: toOptional(form.lastName),
+    phone_primary: toOptional(contactPayload.phonePrimary),
+    phone_secondary: toOptional(contactPayload.phoneSecondary),
+    email: toOptional(contactPayload.email),
+    contacts: contactPayload.contacts,
+    nationality: form.citizenships[0] ?? toOptional(form.nationality),
+    citizenships: normalizeCitizenships(form.citizenships),
+    residence_country: toOptional(form.residenceCountry),
+    languages: parseLanguages(form.languages),
+    functional_labels: parseFunctionalLabels(form.functionalLabels),
+    address_supplement: toOptional(form.addressSupplement),
+    address_street: toOptional(form.addressStreet),
+    address_city: toOptional(form.addressCity),
+    address_zip: toOptional(form.addressZip),
+    address_country: toOptional(form.addressCountry),
+    insurance_provider: toOptional(form.insuranceProvider),
+    insurance_number: toOptional(form.insuranceNumber),
+    insurance_type: toOptional(form.insuranceType),
+    emergency_contact_name: toOptional(primaryTrustedContact?.name ?? ""),
+    emergency_contact_phone: toOptional(primaryTrustedContact?.phone ?? ""),
+    emergency_contact_relation: toOptional(primaryTrustedContact?.relation ?? ""),
+    notes: toOptional(form.notes),
+  });
+  const upsertOutcomes = await Promise.allSettled(
+    trustedContacts.map(async (contact): Promise<PatientTrustedContactFormState> => {
+      const persisted = await upsertPatientRelation(
+        detailId,
+        {
+          ...(contact.persistedId ? {} : { related_patient_id: contact.relatedPatientId }),
+          email: contact.email,
+          related_name: contact.name,
+          relation_type: contact.relation,
+          is_emergency_contact: true,
+          phone: toOptional(contact.phone),
+          notes: toOptional(contact.notes),
+          ...patientTrustedContactIdentityPayload(contact),
+        },
+        contact.persistedId,
+      );
+      return {
+        ...contact,
+        id: persisted.id,
+        persistedId: persisted.id,
+      };
+    }),
+  );
+  let firstError: unknown = null;
+  let anySucceeded = false;
+  const persistedTrustedContacts = upsertOutcomes.map((outcome, index) => {
+    if (outcome.status === "fulfilled") {
+      anySucceeded = true;
+      return outcome.value;
+    }
+    if (firstError === null) firstError = outcome.reason;
+    return trustedContacts[index];
+  });
+  if (anySucceeded) {
+    onTrustedContactsPersisted?.(persistedTrustedContacts);
+  }
+  if (firstError !== null) {
+    throw firstError;
+  }
+  const retainedIds = new Set(
+    persistedTrustedContacts.flatMap((contact) => (contact.persistedId ? [contact.persistedId] : [])),
+  );
+  const idsToDelete = initialTrustedContactIds.filter((relationId) => !retainedIds.has(relationId));
+  if (idsToDelete.length > 0) {
+    await Promise.all(idsToDelete.map((relationId) => deletePatientRelation(detailId, relationId)));
+  }
+  return persistedTrustedContacts;
+}
 
 export type PatientDetailSheetProps = {
   open: boolean;
@@ -101,14 +207,15 @@ type PatientOverviewSectionProps = {
   hideActions?: boolean;
 };
 
-function PatientOverviewSection({
-  detail,
-  onOpenOrders,
-  onOpenAppointments,
-  onOpenContracts,
-  onOpenDocuments,
-  hideActions = false,
-}: PatientOverviewSectionProps) {
+function PatientOverviewSection(props: PatientOverviewSectionProps) {
+  const {
+    detail,
+    onOpenOrders,
+    onOpenAppointments,
+    onOpenContracts,
+    onOpenDocuments,
+  } = props;
+  const hideActions = Boolean(props.hideActions);
   const { formatPatientDate, getPatientFieldValue } = usePatientListFormatters();
   const { t } = useLang();
   const tr = t as unknown as Record<string, string>;
@@ -365,9 +472,9 @@ function PatientDetailSheet({
     canCreateEdit,
     canViewAssignments,
     canManageAssignments,
-    hideFooterActions = false,
-    hideWorkspaceActions = false,
   } = detailControls;
+  const hideFooterActions = Boolean(detailControls.hideFooterActions);
+  const hideWorkspaceActions = Boolean(detailControls.hideWorkspaceActions);
   type PatientDetailSheetState = {
     form: PatientFormState;
     initialForm: PatientFormState | null;
@@ -464,112 +571,52 @@ function PatientDetailSheet({
       error: "",
     });
 
-    try {
-      const contactPayload = patientContactFormsToPayload(form.contacts);
-      const trustedContacts = patientTrustedContactsToPayload(form.trustedContacts);
-      if (trustedContacts.some((contact) => !contact.name)) {
-        throw new Error("Укажите имя контакта или представителя");
-      }
-      const typedEmails = [
-        ...form.contacts.filter((contact) => contact.contactKind === "email").map((contact) => contact.value),
-        ...trustedContacts.map((contact) => contact.email ?? ""),
-      ].filter((value) => value.trim());
-      if (typedEmails.some((value) => !isValidEmailAddress(value))) {
-        throw new Error(dictionary.patient_profile_editor_invalid_email || dictionary.login_error_email_invalid);
-      }
-      const noMailEmail = typedEmails.find((value) => isKnownNoMailEmail(value));
-      if (noMailEmail) throw new Error(emailDomainWarningText(noMailEmail, lang));
-      const primaryTrustedContact = trustedContacts[0];
-      await updatePatient(detail.id, {
-        title: toOptional(form.title),
-        first_name: toOptional(form.firstName),
-        last_name: toOptional(form.lastName),
-        phone_primary: toOptional(contactPayload.phonePrimary),
-        phone_secondary: toOptional(contactPayload.phoneSecondary),
-        email: toOptional(contactPayload.email),
-        contacts: contactPayload.contacts,
-        nationality: form.citizenships[0] ?? toOptional(form.nationality),
-        citizenships: normalizeCitizenships(form.citizenships),
-        residence_country: toOptional(form.residenceCountry),
-        languages: parseLanguages(form.languages),
-        functional_labels: parseFunctionalLabels(form.functionalLabels),
-        address_supplement: toOptional(form.addressSupplement),
-        address_street: toOptional(form.addressStreet),
-        address_city: toOptional(form.addressCity),
-        address_zip: toOptional(form.addressZip),
-        address_country: toOptional(form.addressCountry),
-        insurance_provider: toOptional(form.insuranceProvider),
-        insurance_number: toOptional(form.insuranceNumber),
-        insurance_type: toOptional(form.insuranceType),
-        emergency_contact_name: toOptional(primaryTrustedContact?.name ?? ""),
-        emergency_contact_phone: toOptional(primaryTrustedContact?.phone ?? ""),
-        emergency_contact_relation: toOptional(primaryTrustedContact?.relation ?? ""),
-        notes: toOptional(form.notes),
-      });
-      const persistedTrustedContacts: PatientTrustedContactFormState[] = [];
-      for (const contact of trustedContacts) {
-        const persisted = await upsertPatientRelation(
-          detail.id,
-          {
-            ...(contact.persistedId ? {} : { related_patient_id: contact.relatedPatientId }),
-            email: contact.email,
-            related_name: contact.name,
-            relation_type: contact.relation,
-            is_emergency_contact: true,
-            phone: toOptional(contact.phone),
-            notes: toOptional(contact.notes),
-            ...patientTrustedContactIdentityPayload(contact),
-          },
-          contact.persistedId,
-        );
-        const persistedContact = {
-          ...contact,
-          id: persisted.id,
-          persistedId: persisted.id,
-        };
-        persistedTrustedContacts.push(persistedContact);
-        dispatchDetailSheetState((current) => ({
-          form: {
-            ...current.form,
-            trustedContacts: current.form.trustedContacts.map((currentContact) => (
-              currentContact.id === contact.id ? persistedContact : currentContact
+    await runWithFinally(
+      async () => {
+        try {
+          const persistedTrustedContacts = await submitPatientListDetailForm({
+            detailId: detail.id,
+            form,
+            initialTrustedContactIds,
+            dictionary,
+            lang,
+            onTrustedContactsPersisted: (partialContacts) => {
+              dispatchDetailSheetState((current) => {
+                const mergedInitialIds = new Set(current.initialTrustedContactIds);
+                for (const contact of partialContacts) {
+                  if (contact.persistedId) mergedInitialIds.add(contact.persistedId);
+                }
+                return {
+                  form: { ...current.form, trustedContacts: partialContacts },
+                  initialTrustedContactIds: Array.from(mergedInitialIds),
+                };
+              });
+            },
+          });
+          dispatchDetailSheetState((current) => ({
+            form: { ...current.form, trustedContacts: persistedTrustedContacts },
+            initialForm: { ...form, trustedContacts: persistedTrustedContacts },
+            initialTrustedContactIds: persistedTrustedContacts.flatMap((contact) => (
+              contact.persistedId ? [contact.persistedId] : []
             )),
-          },
-          initialTrustedContactIds: Array.from(new Set([
-            ...current.initialTrustedContactIds,
-            persisted.id,
-          ])),
-        }));
-      }
-      const retainedIds = new Set(persistedTrustedContacts.flatMap((contact) => (
-        contact.persistedId ? [contact.persistedId] : []
-      )));
-      for (const relationId of initialTrustedContactIds) {
-        if (!retainedIds.has(relationId)) {
-          await deletePatientRelation(detail.id, relationId);
+          }));
+          window.dispatchEvent(new CustomEvent(PATIENT_RELATIONS_UPDATED_EVENT, {
+            detail: { patientId: detail.id },
+          }));
+          onRefresh();
+        } catch (submitError) {
+          dispatchDetailSheetState({
+            error:
+              submitError instanceof Error
+                ? submitError.message
+                : dictionary.common_failed_update,
+          });
         }
-      }
-      dispatchDetailSheetState((current) => ({
-        form: { ...current.form, trustedContacts: persistedTrustedContacts },
-        initialForm: { ...form, trustedContacts: persistedTrustedContacts },
-        initialTrustedContactIds: persistedTrustedContacts.flatMap((contact) => (
-          contact.persistedId ? [contact.persistedId] : []
-        )),
-      }));
-      window.dispatchEvent(new CustomEvent(PATIENT_RELATIONS_UPDATED_EVENT, {
-        detail: { patientId: detail.id },
-      }));
-      onRefresh();
-    } catch (submitError) {
-      dispatchDetailSheetState({
-        error:
-          submitError instanceof Error
-            ? submitError.message
-            : dictionary.common_failed_update,
-      });
-    } finally {
-      dispatchDetailSheetState({ busy: false });
-    }
+      },
+      () => {
+        dispatchDetailSheetState({ busy: false });
+      },
+    );
   }
 
   return (

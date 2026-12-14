@@ -15,6 +15,7 @@ import { toast } from "@/components/ui/toast";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import type { RecognitionScan } from "@/pages/leads/ui/lead-identity-recognition";
 
+import { runWithFinally } from "../../model/async-task";
 import type { DocumentItem } from "../../model/detail-tab-types";
 import { isPatientIdentityDocument } from "../../model/patient-identity-documents";
 import { updatePatient } from "../../data/patient-mutations";
@@ -116,56 +117,236 @@ function PatientProfileEditorSheet(props: PatientProfileEditorSheetProps) {
   );
 }
 
+const EMPTY_RECOGNITION_SCANS: RecognitionScan[] = [];
+
+async function uploadPatientIdentityScanBatch(
+  patientId: string,
+  files: readonly File[],
+  lang: string,
+): Promise<{ uploadedCount: number; errors: string[] }> {
+  const errors: string[] = [];
+  const validFiles: File[] = [];
+  for (const file of files) {
+    if (file.size > 25 * 1024 * 1024) {
+      errors.push(
+        `${file.name}: ${lang === "de" ? "die Datei darf höchstens 25 MB groß sein" : "размер файла не должен превышать 25 МБ"}`,
+      );
+    } else {
+      validFiles.push(file);
+    }
+  }
+  const outcomes = await Promise.all(
+    validFiles.map(async (file) => {
+      try {
+        const formData = buildPatientIdentityDocumentUploadFormData(patientId, file);
+        await uploadPatientDocument(formData);
+        return { ok: true as const };
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : lang === "de"
+              ? "Scan konnte nicht hochgeladen werden"
+              : "Не удалось загрузить скан";
+        return { ok: false as const, error: `${file.name}: ${message}` };
+      }
+    }),
+  );
+  let uploadedCount = 0;
+  for (const outcome of outcomes) {
+    if (outcome.ok) uploadedCount += 1;
+    else errors.push(outcome.error);
+  }
+  return { uploadedCount, errors };
+}
+
+async function submitPatientProfileEditorForm({
+  patientId,
+  form,
+  trustedContacts,
+  initialTrustedContactIds,
+  lang,
+  onTrustedContactsPersisted,
+}: {
+  patientId: string;
+  form: PatientEditFormState;
+  trustedContacts: readonly PatientTrustedContactFormState[];
+  initialTrustedContactIds: ReadonlySet<string> | null;
+  lang: string;
+  onTrustedContactsPersisted?: (contacts: PatientTrustedContactFormState[]) => void;
+}): Promise<PatientTrustedContactFormState[]> {
+  const normalizedTrustedContacts = trustedContacts.flatMap((contact) => {
+    const name = contact.name.trim();
+    const phone = contact.phone.trim();
+    const email = contact.email.trim();
+    const relation = contact.relation.trim() || "other";
+    const notes = contact.notes.trim();
+    if (!name && !phone && !email && !notes) return [];
+    if (!name) {
+      throw new Error(
+        lang === "de"
+          ? "Namen des Kontakts bzw. der Vertretung angeben"
+          : "Укажите имя контакта или представителя",
+      );
+    }
+    return [{ ...contact, name, phone, email, relation, notes }];
+  });
+  const patientAge = computeAge(form.birthDate);
+  const isMinor = patientAge !== null && patientAge < 18;
+  if (isMinor && normalizedTrustedContacts.length === 0) {
+    throw new Error(
+      lang === "de"
+        ? "Für Minderjährige ist ein Elternteil oder Vormund erforderlich"
+        : "Для несовершеннолетнего укажите родителя или опекуна",
+    );
+  }
+  const primaryTrustedContact = normalizedTrustedContacts[0];
+  const contactPayload = patientContactFormsToPayload(patientEditFormContacts(form));
+  await updatePatient(patientId, {
+    title: form.title,
+    first_name: form.firstName,
+    last_name: form.lastName,
+    birth_date: form.birthDate,
+    gender: form.gender,
+    phone_primary: contactPayload.phonePrimary,
+    phone_secondary: contactPayload.phoneSecondary,
+    email: contactPayload.email,
+    contacts: contactPayload.contacts,
+    nationality: form.citizenships[0] ?? form.nationality,
+    citizenships: form.citizenships,
+    residence_country: form.residenceCountry,
+    languages: parseLanguages(form.languages),
+    functional_labels: parseFunctionalLabels(form.functionalLabels),
+    address_supplement: form.addressSupplement,
+    address_street: form.addressStreet,
+    address_city: form.addressCity,
+    address_zip: form.addressZip,
+    address_country: form.addressCountry,
+    insurance_provider: form.insuranceProvider,
+    insurance_number: form.insuranceNumber,
+    insurance_type: form.insuranceType,
+    emergency_contact_name: primaryTrustedContact?.name ?? "",
+    emergency_contact_phone: primaryTrustedContact?.phone ?? "",
+    emergency_contact_relation: primaryTrustedContact?.relation ?? "",
+    passport_number: form.passportNumber,
+    passport_expiry: form.passportExpiry,
+    id_document_type: form.idDocumentType,
+    id_issuing_authority: form.idIssuingAuthority,
+    id_issuing_country: form.idIssuingCountry,
+    id_issued_on: form.idIssuedOn,
+    legal_status: serializePatientLegalStatus(form.legalStatus),
+    clinical_warnings: form.clinicalWarnings,
+    notes: form.notes,
+  });
+  const upsertOutcomes = await Promise.allSettled(
+    normalizedTrustedContacts.map(async (contact): Promise<PatientTrustedContactFormState> => {
+      const persisted = await upsertPatientRelation(
+        patientId,
+        {
+          ...(contact.persistedId ? {} : { related_patient_id: contact.relatedPatientId }),
+          related_name: contact.name,
+          relation_type: contact.relation,
+          is_emergency_contact: true,
+          phone: contact.phone || null,
+          email: contact.email,
+          notes: contact.notes || null,
+          ...patientTrustedContactIdentityPayload(contact),
+        },
+        contact.persistedId,
+      );
+      return {
+        ...contact,
+        id: persisted.id,
+        persistedId: persisted.id,
+      };
+    }),
+  );
+  let firstError: unknown = null;
+  let anySucceeded = false;
+  const persistedTrustedContacts = upsertOutcomes.map((outcome, index) => {
+    if (outcome.status === "fulfilled") {
+      anySucceeded = true;
+      return outcome.value;
+    }
+    if (firstError === null) firstError = outcome.reason;
+    return normalizedTrustedContacts[index];
+  });
+  if (anySucceeded) {
+    onTrustedContactsPersisted?.(persistedTrustedContacts);
+  }
+  if (firstError !== null) {
+    throw firstError;
+  }
+  const retainedIds = new Set(
+    persistedTrustedContacts.flatMap((contact) => (contact.persistedId ? [contact.persistedId] : [])),
+  );
+  const idsToDelete = Array.from(initialTrustedContactIds ?? []).filter(
+    (relationId) => !retainedIds.has(relationId),
+  );
+  if (idsToDelete.length > 0) {
+    await Promise.all(idsToDelete.map((relationId) => deletePatientRelation(patientId, relationId)));
+  }
+  return persistedTrustedContacts;
+}
+
 export function usePatientIdentityScans(
   open: boolean,
   patientId: string | undefined,
-  revision = 0,
+  revision?: number,
 ): RecognitionScan[] {
-  const [scans, setScans] = useState<RecognitionScan[]>([]);
+  const effectiveRevision = revision ?? 0;
+  const fetchKey = open && patientId ? `${patientId}:${effectiveRevision}` : "";
+  const [scansState, setScansState] = useState<{
+    key: string;
+    items: RecognitionScan[];
+  }>({ key: "", items: EMPTY_RECOGNITION_SCANS });
   useEffect(() => {
-    if (!open || !patientId) {
-      setScans([]);
-      return;
-    }
-    let active = true;
-    apiFetch<DocumentItem[]>(`/patients/${encodeURIComponent(patientId)}/documents`)
+    if (!fetchKey || !patientId) return;
+    const controller = new AbortController();
+    void apiFetch<DocumentItem[]>(`/patients/${encodeURIComponent(patientId)}/documents`, {
+      signal: controller.signal,
+    })
       .then((documents) => {
-        if (!active) return;
-        setScans(
-          (Array.isArray(documents) ? documents : [])
+        if (controller.signal.aborted) return;
+        setScansState({
+          key: fetchKey,
+          items: (Array.isArray(documents) ? documents : [])
             .filter(isPatientIdentityDocument)
             .map((document) => ({ id: document.id, name: document.filename || document.auto_name || "" })),
-        );
+        });
       })
       .catch(() => {
-        if (active) setScans([]);
+        if (!controller.signal.aborted) {
+          setScansState({ key: fetchKey, items: EMPTY_RECOGNITION_SCANS });
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [open, patientId, revision]);
-  return scans;
+  }, [fetchKey, patientId]);
+  return fetchKey && scansState.key === fetchKey ? scansState.items : EMPTY_RECOGNITION_SCANS;
 }
 
-function PatientProfileEditorFormSections({
-  dictionary,
-  lang,
-  idDocumentType,
-  identityScans = [],
-  onUploadIdentityScans,
-  uploadingIdentityScan = false,
-  identityScanUploadError = "",
-  form,
-  fieldErrors,
-  trustedContacts,
-  trustedContactsLoading,
-  statusLabel,
-  updateField,
-  updateContacts,
-  updateTrustedContacts,
-  updateLegalStatusField,
-  complianceNote,
-}: PatientProfileEditorFormSectionsProps) {
+function PatientProfileEditorFormSections(props: PatientProfileEditorFormSectionsProps) {
+  const {
+    dictionary,
+    lang,
+    idDocumentType,
+    onUploadIdentityScans,
+    form,
+    fieldErrors,
+    trustedContacts,
+    trustedContactsLoading,
+    statusLabel,
+    updateField,
+    updateContacts,
+    updateTrustedContacts,
+    updateLegalStatusField,
+    complianceNote,
+  } = props;
+  const identityScans = props.identityScans ?? EMPTY_RECOGNITION_SCANS;
+  const uploadingIdentityScan = Boolean(props.uploadingIdentityScan);
+  const identityScanUploadError = props.identityScanUploadError ?? "";
   const age = computeAge(form.birthDate);
   const isMinor = age !== null && age < 18;
 
@@ -234,18 +415,19 @@ function PatientProfileEditorFormSections({
   );
 }
 
-function PatientProfileEditorSheetContent({
-  open,
-  patientId,
-  detail,
-  dictionary,
-  lang,
-  statusLabel,
-  onOpenChange,
-  onSaved,
-  onError,
-  initialFocus = null,
-}: PatientProfileEditorSheetProps) {
+function PatientProfileEditorSheetContent(props: PatientProfileEditorSheetProps) {
+  const {
+    open,
+    patientId,
+    detail,
+    dictionary,
+    lang,
+    statusLabel,
+    onOpenChange,
+    onSaved,
+    onError,
+  } = props;
+  const initialFocus = props.initialFocus ?? null;
   useEffect(() => {
     if (!open || !initialFocus) return;
     let frames = 0;
@@ -262,7 +444,8 @@ function PatientProfileEditorSheetContent({
       if (userActed) return;
       const target = document.querySelector<HTMLElement>(`[data-profile-focus="${initialFocus}"]`);
       if (!target?.contains(document.activeElement)) revealProfileEditorFocus(initialFocus);
-      if (++frames < 45) frame = window.requestAnimationFrame(reveal);
+      frames = frames + 1;
+      if (frames < 45) frame = window.requestAnimationFrame(reveal);
     };
     frame = window.requestAnimationFrame(reveal);
     return () => {
@@ -288,7 +471,10 @@ function PatientProfileEditorSheetContent({
   const [initialTrustedContacts, setInitialTrustedContacts] = useState(trustedContacts);
   const dirty = hasFormChanges(form, initialForm) || hasFormChanges(trustedContacts, initialTrustedContacts);
   const initialTrustedContactIdsRef = useRef<Set<string> | null>(null);
-  const [trustedContactsLoading, setTrustedContactsLoading] = useState(Boolean(open && patientId));
+  const trustedContactsKey = open && patientId ? patientId : "";
+  const [trustedContactsSettledKey, setTrustedContactsSettledKey] = useState("");
+  const trustedContactsLoading =
+    Boolean(trustedContactsKey) && trustedContactsSettledKey !== trustedContactsKey;
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [scansRevision, setScansRevision] = useState(0);
@@ -307,57 +493,38 @@ function PatientProfileEditorSheetContent({
       if (list.length === 0) return;
       setUploadingIdentityScan(true);
       setIdentityScanUploadError("");
-      let uploadedCount = 0;
-      const errors: string[] = [];
-      try {
-        for (const file of list) {
-          if (file.size > 25 * 1024 * 1024) {
-            errors.push(
-              `${file.name}: ${lang === "de" ? "die Datei darf höchstens 25 MB groß sein" : "размер файла не должен превышать 25 МБ"}`,
-            );
-            continue;
-          }
-          try {
-            const formData = buildPatientIdentityDocumentUploadFormData(patientId, file);
-            await uploadPatientDocument(formData);
-            uploadedCount += 1;
-          } catch (error) {
-            const message =
-              error instanceof Error
-                ? error.message
-                : lang === "de"
-                  ? "Scan konnte nicht hochgeladen werden"
-                  : "Не удалось загрузить скан";
-            errors.push(`${file.name}: ${message}`);
-          }
-        }
-        if (uploadedCount > 0) {
-          clearApiCache("/documents");
-          clearApiCache(`/patients/${patientId}/documents`);
-          setScansRevision((current) => current + 1);
-          toast.success(
-            lang === "de" ? "Ausweisscan hochgeladen" : "Скан документа загружен",
+      await runWithFinally(
+        async () => {
+          const { uploadedCount, errors } = await uploadPatientIdentityScanBatch(
+            patientId,
+            list,
+            lang,
           );
-          onSaved();
-        }
-        if (errors.length > 0) {
-          setIdentityScanUploadError(errors.join("; "));
-        }
-      } finally {
-        setUploadingIdentityScan(false);
-      }
+          if (uploadedCount > 0) {
+            clearApiCache("/documents");
+            clearApiCache(`/patients/${patientId}/documents`);
+            setScansRevision((current) => current + 1);
+            toast.success(
+              lang === "de" ? "Ausweisscan hochgeladen" : "Скан документа загружен",
+            );
+            onSaved();
+          }
+          if (errors.length > 0) {
+            setIdentityScanUploadError(errors.join("; "));
+          }
+        },
+        () => {
+          setUploadingIdentityScan(false);
+        },
+      );
     },
     [lang, onSaved, patientId, uploadingIdentityScan],
   );
 
   useEffect(() => {
-    if (!open || !patientId) {
-      setTrustedContactsLoading(false);
-      return;
-    }
+    if (!trustedContactsKey || !patientId) return;
     let active = true;
-    setTrustedContactsLoading(true);
-    fetchPatientRelations(patientId)
+    void fetchPatientRelations(patientId)
       .then((relations) => {
         if (!active) return;
         const loadedContacts = patientTrustedContactsFromRelations(relations);
@@ -373,12 +540,12 @@ function PatientProfileEditorSheetContent({
       })
       .catch(() => undefined)
       .finally(() => {
-        if (active) setTrustedContactsLoading(false);
+        if (active) setTrustedContactsSettledKey(trustedContactsKey);
       });
     return () => {
       active = false;
     };
-  }, [open, patientId]);
+  }, [patientId, trustedContactsKey]);
 
   function updateField<K extends keyof PatientEditFormState>(
     field: K,
@@ -421,123 +588,44 @@ function PatientProfileEditorSheetContent({
       setBusy(true);
       setSaveError("");
       onError("");
-      try {
-        const normalizedTrustedContacts = trustedContacts.flatMap((contact) => {
-          const name = contact.name.trim();
-          const phone = contact.phone.trim();
-          const email = contact.email.trim();
-          const relation = contact.relation.trim() || "other";
-          const notes = contact.notes.trim();
-          if (!name && !phone && !email && !notes) return [];
-          if (!name) {
-            throw new Error(
-              lang === "de"
-                ? "Namen des Kontakts bzw. der Vertretung angeben"
-                : "Укажите имя контакта или представителя",
+      await runWithFinally(
+        async () => {
+          try {
+            const persistedTrustedContacts = await submitPatientProfileEditorForm({
+              patientId,
+              form,
+              trustedContacts,
+              initialTrustedContactIds: initialTrustedContactIdsRef.current,
+              lang,
+              onTrustedContactsPersisted: (partialContacts) => {
+                setTrustedContacts(partialContacts);
+                const mergedIds = new Set(initialTrustedContactIdsRef.current ?? []);
+                for (const contact of partialContacts) {
+                  if (contact.persistedId) mergedIds.add(contact.persistedId);
+                }
+                initialTrustedContactIdsRef.current = mergedIds;
+              },
+            });
+            setTrustedContacts(persistedTrustedContacts);
+            initialTrustedContactIdsRef.current = new Set(
+              persistedTrustedContacts.flatMap((contact) => (contact.persistedId ? [contact.persistedId] : [])),
             );
+            window.dispatchEvent(new CustomEvent(PATIENT_RELATIONS_UPDATED_EVENT, {
+              detail: { patientId },
+            }));
+            toast.success(dictionary.common_active);
+            onOpenChange(false);
+            onSaved();
+          } catch (error) {
+            const message = error instanceof Error ? error.message : dictionary.common_failed_update;
+            setSaveError(message);
+            onError(message);
           }
-          return [{ ...contact, name, phone, email, relation, notes }];
-        });
-        const patientAge = computeAge(form.birthDate);
-        const isMinor = patientAge !== null && patientAge < 18;
-        if (isMinor && normalizedTrustedContacts.length === 0) {
-          throw new Error(
-            lang === "de"
-              ? "Für Minderjährige ist ein Elternteil oder Vormund erforderlich"
-              : "Для несовершеннолетнего укажите родителя или опекуна",
-          );
-        }
-        const primaryTrustedContact = normalizedTrustedContacts[0];
-        const contactPayload = patientContactFormsToPayload(
-          patientEditFormContacts(form),
-        );
-        await updatePatient(patientId, {
-          title: form.title,
-          first_name: form.firstName,
-          last_name: form.lastName,
-          birth_date: form.birthDate,
-          gender: form.gender,
-          phone_primary: contactPayload.phonePrimary,
-          phone_secondary: contactPayload.phoneSecondary,
-          email: contactPayload.email,
-          contacts: contactPayload.contacts,
-          nationality: form.citizenships[0] ?? form.nationality,
-          citizenships: form.citizenships,
-          residence_country: form.residenceCountry,
-          languages: parseLanguages(form.languages),
-          functional_labels: parseFunctionalLabels(form.functionalLabels),
-          address_supplement: form.addressSupplement,
-          address_street: form.addressStreet,
-          address_city: form.addressCity,
-          address_zip: form.addressZip,
-          address_country: form.addressCountry,
-          insurance_provider: form.insuranceProvider,
-          insurance_number: form.insuranceNumber,
-          insurance_type: form.insuranceType,
-          emergency_contact_name: primaryTrustedContact?.name ?? "",
-          emergency_contact_phone: primaryTrustedContact?.phone ?? "",
-          emergency_contact_relation: primaryTrustedContact?.relation ?? "",
-          passport_number: form.passportNumber,
-          passport_expiry: form.passportExpiry,
-          id_document_type: form.idDocumentType,
-          id_issuing_authority: form.idIssuingAuthority,
-          id_issuing_country: form.idIssuingCountry,
-          id_issued_on: form.idIssuedOn,
-          legal_status: serializePatientLegalStatus(form.legalStatus),
-          clinical_warnings: form.clinicalWarnings,
-          notes: form.notes,
-        });
-        const persistedTrustedContacts: PatientTrustedContactFormState[] = [];
-        for (const contact of normalizedTrustedContacts) {
-          const persisted = await upsertPatientRelation(
-            patientId,
-            {
-              ...(contact.persistedId ? {} : { related_patient_id: contact.relatedPatientId }),
-              related_name: contact.name,
-              relation_type: contact.relation,
-              is_emergency_contact: true,
-              phone: contact.phone || null,
-              email: contact.email,
-              notes: contact.notes || null,
-              ...patientTrustedContactIdentityPayload(contact),
-            },
-            contact.persistedId,
-          );
-          const persistedContact = {
-            ...contact,
-            id: persisted.id,
-            persistedId: persisted.id,
-          };
-          persistedTrustedContacts.push(persistedContact);
-          setTrustedContacts((current) => current.map((currentContact) => (
-            currentContact.id === contact.id ? persistedContact : currentContact
-          )));
-          if (!initialTrustedContactIdsRef.current) {
-            initialTrustedContactIdsRef.current = new Set();
-          }
-          initialTrustedContactIdsRef.current.add(persisted.id);
-        }
-        const retainedIds = new Set(persistedTrustedContacts.flatMap((contact) => (
-          contact.persistedId ? [contact.persistedId] : []
-        )));
-        for (const relationId of initialTrustedContactIdsRef.current ?? []) {
-          if (!retainedIds.has(relationId)) {
-            await deletePatientRelation(patientId, relationId);
-          }
-        }
-        window.dispatchEvent(new CustomEvent(PATIENT_RELATIONS_UPDATED_EVENT, {
-          detail: { patientId },
-        }));
-        toast.success(dictionary.common_active);
-        onOpenChange(false);
-        onSaved();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : dictionary.common_failed_update;
-        setSaveError(message);
-        onError(message);
-      } finally {
-        setBusy(false);
-      }
+        },
+        () => {
+          setBusy(false);
+        },
+      );
     },
     [
       busy,

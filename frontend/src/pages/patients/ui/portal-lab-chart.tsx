@@ -9,7 +9,18 @@ import {
   type PortalLabAnalyteSeries,
 } from "../model/portal-lab-results-model";
 
-const LazyPortalLabChartCanvas = lazy(() => import("./portal-lab-chart-canvas"));
+import type { PortalLabChartCanvasProps } from "./portal-lab-chart-canvas";
+
+const LazyPortalLabChartCanvas = lazy(async () => {
+  const [{ PortalLabChartCanvas }, recharts] = await Promise.all([
+    import("./portal-lab-chart-canvas"),
+    import("recharts"),
+  ]);
+  function BoundPortalLabChartCanvas(props: Omit<PortalLabChartCanvasProps, "recharts">) {
+    return <PortalLabChartCanvas {...props} recharts={recharts} />;
+  }
+  return { default: BoundPortalLabChartCanvas };
+});
 
 const LAB_NUMBER_FORMAT_OPTIONS: Intl.NumberFormatOptions = { maximumFractionDigits: 2 };
 
@@ -19,7 +30,9 @@ type PortalLabChartProps = {
   compact?: boolean;
 };
 
-export function PortalLabChart({ series, lang, compact = false }: PortalLabChartProps) {
+export function PortalLabChart(props: PortalLabChartProps) {
+  const { series, lang } = props;
+  const compact = props.compact ?? false;
   const geometry = computeLabYAxisGeometry(series);
   const numberFormatter = cachedNumberFormat(portalLocale(lang), LAB_NUMBER_FORMAT_OPTIONS);
   const formatValue = (value: number) => numberFormatter.format(value);

@@ -11,12 +11,14 @@ import type { PatientTimelineItem } from "./detail-model";
 
 type L = (key: string) => string;
 
+const MEDICATION_FORM_CODE_RE = /^[A-Z]{2,6}$/;
+
 function localizeMedicationTitle(title: string, l: L, lang: "ru" | "de"): string {
   const parts = title.split(" · ");
   if (parts[0] === "Medication") parts[0] = localizeTimelineTitle("Medication", l);
   if (parts.length >= 2) {
     const last = parts[parts.length - 1];
-    if (/^[A-Z]{2,6}$/.test(last.trim())) {
+    if (MEDICATION_FORM_CODE_RE.test(last.trim())) {
       parts[parts.length - 1] = darreichungsformLabel(last, lang);
     }
   }

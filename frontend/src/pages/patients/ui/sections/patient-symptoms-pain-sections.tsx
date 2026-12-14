@@ -1,5 +1,5 @@
 import { Gauge, MapPin, ScanLine, Stethoscope, TrendingUp, Zap } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import type { ColumnDef } from "@/components/data-table/types";
@@ -15,6 +15,7 @@ import {
 } from "@/pages/patients/data/patient-symptoms-pain";
 import { CaseItemList } from "@/pages/case-workspace/case-item-list";
 import { Field, inputBaseClassName } from "@/pages/case-workspace/primitives";
+import { runWithFinally } from "../../model/async-task";
 import { PatientFormSection as Panel } from "../shared/patient-form-primitives";
 
 function tri(lang: string, key: string) {
@@ -56,26 +57,29 @@ const BLANK_PAIN: PatientPainItem = {
   auftreten: "",
 };
 
-export function PatientSymptomsPainSections({
-  patientId,
-  canManage,
-  refreshKey = 0,
-}: {
+export function PatientSymptomsPainSections(props: {
   patientId: string;
   canManage: boolean;
   refreshKey?: number;
 }) {
+  const { patientId, canManage } = props;
+  const refreshKey = props.refreshKey ?? 0;
   const { lang, t } = useLang();
   const [symptoms, setSymptoms] = useState<PatientSymptomItem[]>([]);
   const [pain, setPain] = useState<PatientPainItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const requestKey = `${patientId}|${refreshKey}`;
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const loading = settledKey !== requestKey;
   const [busy, setBusy] = useState<"symptoms" | "pain" | null>(null);
   const [symptomError, setSymptomError] = useState("");
   const [painError, setPainError] = useState("");
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     Promise.allSettled([fetchPatientSymptoms(patientId), fetchPatientPain(patientId)])
       .then(([symptomResult, painResult]) => {
         if (!active) return;
@@ -83,76 +87,86 @@ export function PatientSymptomsPainSections({
           setSymptoms(symptomResult.value);
           setSymptomError("");
         } else {
-          setSymptomError(sectionLoadErrorText(symptomResult.reason, lang));
+          setSymptomError(sectionLoadErrorText(symptomResult.reason, langRef.current));
         }
         if (painResult.status === "fulfilled") {
           setPain(painResult.value);
           setPainError("");
         } else {
-          setPainError(sectionLoadErrorText(painResult.reason, lang));
+          setPainError(sectionLoadErrorText(painResult.reason, langRef.current));
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setSettledKey(requestKey);
       });
     return () => {
       active = false;
     };
-  }, [lang, patientId, refreshKey]);
+  }, [patientId, requestKey]);
 
   const saveSymptoms = useCallback(async (next: PatientSymptomItem[]) => {
     setBusy("symptoms");
     setSymptomError("");
-    try {
-      const sanitized = next.flatMap((item) => {
-        const beschreibung = item.beschreibung.trim();
-        return beschreibung
-          ? [{ beschreibung, fachrichtung: optionalText(item.fachrichtung) }]
-          : [];
-      });
-      await savePatientSymptoms(patientId, sanitized);
-      setSymptoms(await fetchPatientSymptoms(patientId));
-      return true;
-    } catch (error) {
-      setSymptomError(error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      setBusy(null);
-    }
+    return runWithFinally(
+      async () => {
+        try {
+          const sanitized = next.flatMap((item) => {
+            const beschreibung = item.beschreibung.trim();
+            return beschreibung
+              ? [{ beschreibung, fachrichtung: optionalText(item.fachrichtung) }]
+              : [];
+          });
+          await savePatientSymptoms(patientId, sanitized);
+          setSymptoms(await fetchPatientSymptoms(patientId));
+          return true;
+        } catch (error) {
+          setSymptomError(error instanceof Error ? error.message : String(error));
+          return false;
+        }
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }, [patientId]);
 
   const savePain = useCallback(async (next: PatientPainItem[]) => {
     setBusy("pain");
     setPainError("");
-    try {
-      const sanitized = next.flatMap((item) => {
-        const lokalisierung = item.lokalisierung.trim();
-        return lokalisierung
-          ? [{
-              lokalisierung,
-              seit_wann: optionalText(item.seit_wann),
-              ursache: optionalText(item.ursache),
-              qualitaet: optionalText(item.qualitaet),
-              kontinuitaet: optionalText(item.kontinuitaet),
-              entwicklung: optionalText(item.entwicklung),
-              nrs_aktuell: normalizePatientPainNumber(item.nrs_aktuell),
-              nrs_anfang: normalizePatientPainNumber(item.nrs_anfang),
-              dauer_anfang: optionalText(item.dauer_anfang),
-              dauer_aktuell: optionalText(item.dauer_aktuell),
-              ausstrahlung: optionalText(item.ausstrahlung),
-              auftreten: optionalText(item.auftreten),
-            }]
-          : [];
-      });
-      await savePatientPain(patientId, sanitized);
-      setPain(await fetchPatientPain(patientId));
-      return true;
-    } catch (error) {
-      setPainError(error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      setBusy(null);
-    }
+    return runWithFinally(
+      async () => {
+        try {
+          const sanitized = next.flatMap((item) => {
+            const lokalisierung = item.lokalisierung.trim();
+            return lokalisierung
+              ? [{
+                  lokalisierung,
+                  seit_wann: optionalText(item.seit_wann),
+                  ursache: optionalText(item.ursache),
+                  qualitaet: optionalText(item.qualitaet),
+                  kontinuitaet: optionalText(item.kontinuitaet),
+                  entwicklung: optionalText(item.entwicklung),
+                  nrs_aktuell: normalizePatientPainNumber(item.nrs_aktuell),
+                  nrs_anfang: normalizePatientPainNumber(item.nrs_anfang),
+                  dauer_anfang: optionalText(item.dauer_anfang),
+                  dauer_aktuell: optionalText(item.dauer_aktuell),
+                  ausstrahlung: optionalText(item.ausstrahlung),
+                  auftreten: optionalText(item.auftreten),
+                }]
+              : [];
+          });
+          await savePatientPain(patientId, sanitized);
+          setPain(await fetchPatientPain(patientId));
+          return true;
+        } catch (error) {
+          setPainError(error instanceof Error ? error.message : String(error));
+          return false;
+        }
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }, [patientId]);
 
   const symptomColumns = useMemo<ColumnDef<PatientSymptomItem>[]>(() => [

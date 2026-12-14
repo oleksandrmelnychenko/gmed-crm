@@ -42,6 +42,7 @@ import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
 import {
   downloadPatientPortalExport,
   fetchPatientPortalWorkspace,
+  runWithFinally,
 } from "@/pages/patients/data/portal-api";
 import {
   conciergeServiceStatusTone,
@@ -556,15 +557,20 @@ function usePatientDashboardPageContent() {
 
   async function handleExportData() {
     dispatchDashboardState({ exportBusy: true });
-    try {
-      await downloadPatientPortalExport();
-    } catch (err) {
-      dispatchDashboardState({
-        error: err instanceof Error ? err.message : t.portal_dashboard_failed_to_export_patient_data,
-      });
-    } finally {
-      dispatchDashboardState({ exportBusy: false });
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await downloadPatientPortalExport();
+        } catch (err) {
+          dispatchDashboardState({
+            error: err instanceof Error ? err.message : t.portal_dashboard_failed_to_export_patient_data,
+          });
+        }
+      },
+      () => {
+        dispatchDashboardState({ exportBusy: false });
+      },
+    );
   }
 
   const translation = useScreenTranslation(
@@ -675,8 +681,8 @@ function usePatientDashboardPageContent() {
             {recentRecommendations.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_recommendations_released_yet}</EmptyCell>
             ) : (
-              recentRecommendations.map((item, index) => (
-                <ListItem key={`${item.recommendation_id || item.id}-${index}`}>
+              recentRecommendations.map((item) => (
+                <ListItem key={item.recommendation_id || item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
@@ -724,8 +730,8 @@ function usePatientDashboardPageContent() {
                 })}
               </EmptyCell>
             ) : (
-              upcomingEvents.map((item, index) => (
-                <ListItem key={`${item.key}-${index}`}>
+              upcomingEvents.map((item) => (
+                <ListItem key={item.key}>
                   <StaffLink to={item.href} className="block space-y-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <div className="min-w-0 flex-1">
@@ -774,8 +780,8 @@ function usePatientDashboardPageContent() {
             {recentInvoices.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_invoices_released_to_the_portal_yet}</EmptyCell>
             ) : (
-              recentInvoices.map((item, index) => (
-                <ListItem key={`${item.id}-${index}`}>
+              recentInvoices.map((item) => (
+                <ListItem key={item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{item.invoice_number}</p>
@@ -811,7 +817,7 @@ function usePatientDashboardPageContent() {
         ) : null}
       </section>
 
-        <PortalVitalsTrends points={vitals} />
+        {vitals.length > 0 ? <PortalVitalsTrends points={vitals} /> : null}
 
         <Section
           className="portal-next-actions"
@@ -848,7 +854,7 @@ function usePatientDashboardPageContent() {
                   </>
                 );
                 return (
-                <ListItem key={`${item.id}-${item.kind}-${item.entity_id}-${index}`} className={cn("portal-action-row flex flex-col gap-3 sm:flex-row sm:items-center", index === 0 && "portal-action-featured")}>
+                <ListItem key={`${item.id}:${item.kind}:${item.entity_id}`} className={cn("portal-action-row flex flex-col gap-3 sm:flex-row sm:items-center", index === 0 && "portal-action-featured")}>
                   <div className="portal-action-content min-w-0 flex-1">
                     <div className="portal-action-badges flex flex-wrap items-center gap-2">
                       {item.kind !== "upcoming_appointment" || nextActionKindSummary.length > 1 ? <StatusBadge className={nextActionTone(item.kind, item.priority)}>
@@ -904,8 +910,8 @@ function usePatientDashboardPageContent() {
                 {l("portal_documents_consent_sent_by_gmed")}
               </p>
               <div className="flex flex-wrap gap-2">
-                {requiredDocuments.consentsMissing.map((item, index) => (
-                  <StatusBadge key={`${item.key}-${index}`} tone="neutral">
+                {requiredDocuments.consentsMissing.map((item) => (
+                  <StatusBadge key={item.key} tone="neutral">
                     {localizeRequiredDocumentLabel(item.key, item.label, l)}
                   </StatusBadge>
                 ))}
@@ -936,8 +942,8 @@ function usePatientDashboardPageContent() {
                   {t.portal_dashboard_upload_the_missing_items_in_the_portal_so_your_care_team_can_con}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {requiredDocuments.ownMissing.map((item, index) => (
-                    <StatusBadge key={`${item.key}-${index}`} tone="warning">
+                  {requiredDocuments.ownMissing.map((item) => (
+                    <StatusBadge key={item.key} tone="warning">
                       {localizeRequiredDocumentLabel(item.key, item.label, l)}
                     </StatusBadge>
                   ))}
@@ -948,8 +954,8 @@ function usePatientDashboardPageContent() {
                       {l("portal_documents_consent_sent_by_gmed")}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {requiredDocuments.consentsMissing.map((item, index) => (
-                        <StatusBadge key={`${item.key}-${index}`} tone="neutral">
+                      {requiredDocuments.consentsMissing.map((item) => (
+                        <StatusBadge key={item.key} tone="neutral">
                           {localizeRequiredDocumentLabel(item.key, item.label, l)}
                         </StatusBadge>
                       ))}
@@ -990,8 +996,8 @@ function usePatientDashboardPageContent() {
             {recentServices.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_services_yet}</EmptyCell>
             ) : (
-              recentServices.map((item, index) => (
-                <ListItem key={`${item.id}-${index}`}>
+              recentServices.map((item) => (
+                <ListItem key={item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
@@ -1028,8 +1034,8 @@ function usePatientDashboardPageContent() {
             {recentRequests.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_privacy_requests_submitted_yet}</EmptyCell>
             ) : (
-              recentRequests.map((item, index) => (
-                <ListItem key={`${item.id}-${index}`}>
+              recentRequests.map((item) => (
+                <ListItem key={item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">
@@ -1069,8 +1075,8 @@ function usePatientDashboardPageContent() {
             {recentFeedback.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_feedback_submitted_yet}</EmptyCell>
             ) : (
-              recentFeedback.map((item, index) => (
-                <ListItem key={`${item.id}-${index}`}>
+              recentFeedback.map((item) => (
+                <ListItem key={item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">

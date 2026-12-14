@@ -146,18 +146,9 @@ export interface PatientDocumentsState {
   notice: string;
   busyId: string | null;
   uploadOpen: boolean;
-  uploadBusy: boolean;
-  uploadError: string;
-  uploadKind: string;
-  uploadName: string;
-  uploadNotes: string;
-  uploadFile: File | null;
+  uploadInitialKind: string;
   activeCategory: PortalDocumentCategoryKey;
   translationDocument: PortalDocumentItem | null;
-  translationLanguage: string;
-  translationNote: string;
-  translationBusy: boolean;
-  translationError: string;
   version: number;
 }
 
@@ -176,18 +167,9 @@ export const INITIAL_PATIENT_DOCUMENTS_STATE: PatientDocumentsState = {
   notice: "",
   busyId: null,
   uploadOpen: false,
-  uploadBusy: false,
-  uploadError: "",
-  uploadKind: "general",
-  uploadName: "",
-  uploadNotes: "",
-  uploadFile: null,
+  uploadInitialKind: "general",
   activeCategory: "all",
   translationDocument: null,
-  translationLanguage: "de",
-  translationNote: "",
-  translationBusy: false,
-  translationError: "",
   version: 0,
 };
 

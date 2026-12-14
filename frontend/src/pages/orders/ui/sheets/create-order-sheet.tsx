@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 import { recheckBadgeClass } from "../../appearance/status-appearance";
 import { createOrder, fetchPatientOrderRecheck } from "../../data/order-api";
+import { runWithFinally } from "../../model/async-task";
 import {
   isCreateOrderPatientChange,
   resolveCreateOrderSubmitBlock,
@@ -69,21 +70,57 @@ export type CreateOrderSheetProps = {
   onCreated: (orderId: string, patientId: string, agencyServiceId: string) => void;
 };
 
-export function CreateOrderSheet({
-  open,
-  initialPatientId,
-  requestedAgencyServiceId,
-  patients,
-  agencyServices,
-  agencyServicesLoaded,
-  onClose,
-  onCreated,
-}: CreateOrderSheetProps) {
-  const { recheckMissingFieldLabel } = useOrderLabels();
-  const { t, lang } = useLang();
-  const tx = t as unknown as Record<string, string>;
-  const { staffGo } = useStaffNavigate();
-  const labels = useMemo(() => createOrderPageLabels(lang, t), [lang, t]);
+function recheckCheckLabel(
+  check: PatientOrderRecheck["checks"][number],
+  lang: string,
+  l: ReturnType<typeof createOrderPageLabels>["l"],
+  debtLabel: string,
+): string {
+  switch (check.key) {
+    case "base_data":
+      return l("orders_stammdaten_vollstandig");
+    case "compliance":
+      return l("orders_compliance_dokumente_gultig");
+    case "confidentiality_release":
+      return lang === "de"
+        ? "Schweigepflichtsentbindung unterschrieben"
+        : "Освобождение от врачебной тайны подписано";
+    case "identity":
+      return l("orders_identitat_verifiziert");
+    case "document_pack":
+      return l("orders_erforderliche_patientendokumente_vollstandig");
+    case "contract":
+      return l("orders_vertragsunterlagen_gultig");
+    case "debt_clear":
+      return debtLabel;
+    case "passport_valid":
+      return l("orders_recheck_passport_valid");
+    default:
+      return check.label;
+  }
+}
+
+function CreateOrderRecheckSection({
+  patientId,
+  lang,
+  t,
+  labels,
+  recheckMissingFieldLabel,
+  createRecheck,
+  createRecheckLoading,
+  createRecheckError,
+  onOpenPatient,
+}: {
+  patientId: string;
+  lang: string;
+  t: ReturnType<typeof useLang>["t"];
+  labels: ReturnType<typeof createOrderPageLabels>;
+  recheckMissingFieldLabel: ReturnType<typeof useOrderLabels>["recheckMissingFieldLabel"];
+  createRecheck: PatientOrderRecheck | null;
+  createRecheckLoading: boolean;
+  createRecheckError: string | null;
+  onOpenPatient: (patientId: string) => void;
+}) {
   const {
     l,
     formatMoney,
@@ -91,6 +128,271 @@ export function CreateOrderSheet({
     frameworkContractStatusLabel,
     localizedBlockingReason,
   } = labels;
+  const createDebtCopy = debtRecheckCopy(
+    createRecheck?.overdue_invoice_count ?? 0,
+    createRecheck?.debt_management?.overdue_invoices,
+    lang,
+  );
+
+  return (
+    <OrderSheetSection
+      icon={UserRoundCheck}
+      title={l("orders_re_check_fur_bestandskunden")}
+    >
+      <div className="space-y-4">
+        {createRecheck ? (
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <Badge
+              variant="outline"
+              className={cn(
+                "rounded-full",
+                !createRecheck.requires_recheck || createRecheck.can_create_order
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-amber-200 bg-amber-50 text-amber-700",
+              )}
+            >
+              {!createRecheck.requires_recheck
+                ? l("orders_nicht_erforderlich")
+                : createRecheck.can_create_order
+                  ? l("orders_bereit_fur_auftrag")
+                  : l("orders_blockiert_2")}
+            </Badge>
+          </div>
+        ) : null}
+
+        {createRecheckLoading ? (
+          <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" />
+            {l("orders_patienten_re_check_wird_geladen")}
+          </div>
+        ) : null}
+
+        {createRecheckError ? (
+          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+            {createRecheckError}
+          </div>
+        ) : null}
+
+        {createRecheck ? (
+          <div className="mt-4 space-y-4">
+            {createRecheck.requires_recheck ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {createRecheck.checks.map((check) => (
+                  <div
+                    key={check.key}
+                    className="rounded-lg border border-border/70 bg-card px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm text-foreground">
+                        {recheckCheckLabel(check, lang, l, createDebtCopy.label)}
+                      </span>
+                      {check.key === "passport_valid" && check.status === "unknown" ? (
+                        <Badge
+                          variant="outline"
+                          className="rounded-full border-slate-200 bg-slate-50 text-slate-600"
+                        >
+                          {t.common_not_set}
+                        </Badge>
+                      ) : check.key === "passport_valid" &&
+                        (check.status === "expired" || check.status === "expiring") ? (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "rounded-full",
+                            check.status === "expired"
+                              ? "border-rose-200 bg-rose-50 text-rose-700"
+                              : "border-amber-200 bg-amber-50 text-amber-700",
+                          )}
+                        >
+                          {check.status === "expired"
+                            ? l("orders_recheck_passport_expired")
+                            : l("orders_recheck_passport_expiring")}
+                        </Badge>
+                      ) : check.key === "debt_clear" && createDebtCopy.overdue ? (
+                        <Badge
+                          variant="outline"
+                          className="rounded-full border-amber-200 bg-amber-50 text-amber-700"
+                        >
+                          {createDebtCopy.badge}
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className={cn("rounded-full", recheckBadgeClass(check.passed))}
+                        >
+                          {check.passed
+                            ? t.common_yes
+                            : l("orders_aktualisierung_notig")}
+                        </Badge>
+                      )}
+                    </div>
+                    {check.key === "debt_clear" && createDebtCopy.invoices.length ? (
+                      <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                        {createDebtCopy.invoices.map((line) => (
+                          <li key={line}>{line}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {check.key === "passport_valid" &&
+                    check.expiry &&
+                    (check.status === "expired" || check.status === "expiring") ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {l("orders_recheck_passport_expires_on")} {check.expiry}
+                        {check.status === "expiring" &&
+                        typeof check.days_until_expiry === "number"
+                          ? ` · ${check.days_until_expiry} ${l("orders_recheck_days")}`
+                          : ""}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+                {createRecheck.reason
+                  ? localizedBlockingReason(createRecheck.reason)
+                  : l("orders_vor_dem_ersten_operativen_auftrag_ist_kein_bestandskunde")}
+              </div>
+            )}
+
+            {createRecheck.requires_recheck &&
+            createRecheck.base_data_missing_fields.length ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {l("orders_fehlende_stammdaten")}:{" "}
+                {createRecheck.base_data_missing_fields
+                  .map((field) =>
+                    recheckMissingFieldLabel(
+                      field,
+                      {
+                        primary_contact: l("orders_hauptkontakt"),
+                        country: l("orders_land"),
+                        language: l("orders_bevorzugte_sprache"),
+                      },
+                      t,
+                    ),
+                  )
+                  .join(", ")}
+              </div>
+            ) : null}
+
+            {createRecheck.requires_recheck && createRecheck.blocking_reasons.length ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                <div className="font-medium">{l("orders_blockierende_grunde")}</div>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {createRecheck.blocking_reasons.map((reason) => (
+                    <li key={reason}>{localizedBlockingReason(reason)}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : createRecheck.requires_recheck ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+                {l("orders_der_bestandskunden_re_check_ist_vollstandig_der_patient")}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+              <div className="space-y-1">
+                <div>
+                  {createRecheck.requires_recheck &&
+                  !createRecheck.document_pack_ready &&
+                  createRecheck.document_alerts.missing_count > 0
+                    ? l("orders_recheck_missing_required_documents_count", {
+                        count: createRecheck.document_alerts.missing_count,
+                      })
+                    : createRecheck.requires_recheck
+                      ? l("orders_erforderliches_dokumentenpaket_ist_vollstandig")
+                      : l("orders_fur_bestandskundendokumente_ist_noch_kein_check_erforder")}
+                </div>
+                <div>
+                  {createRecheck.requires_recheck && createRecheck.debt_hold
+                    ? l("orders_recheck_overdue_invoice_debt_hold_count", {
+                        count: createRecheck.overdue_invoice_count,
+                      })
+                    : createRecheck.requires_recheck
+                      ? createDebtCopy.summary
+                      : l("orders_debt_hold_wird_gepruft_sobald_eine_fruhere_kundenhistori")}
+                </div>
+                {createRecheck.requires_recheck && createRecheck.outstanding_balance ? (
+                  <div>
+                    {l("orders_offener_saldo")}:{" "}
+                    <span className="money">
+                      {formatMoney(createRecheck.outstanding_balance)}
+                    </span>
+                  </div>
+                ) : null}
+                {createRecheck.requires_recheck &&
+                createRecheck.debt_management?.latest_workflow ? (
+                  <div>
+                    {l("orders_letzter_debt_workflow")}:{" "}
+                    {createRecheck.debt_management.latest_workflow.order_number} /{" "}
+                    {debtStatusLabel(
+                      createRecheck.debt_management.latest_workflow.effective_status,
+                    )}
+                    {createRecheck.debt_management.latest_workflow.owner_name
+                      ? ` / ${createRecheck.debt_management.latest_workflow.owner_name}`
+                      : ""}
+                  </div>
+                ) : null}
+                {createRecheck.latest_framework_contract ? (
+                  <div>
+                    {l("orders_letzter_rahmenvertrag")}:{" "}
+                    {createRecheck.latest_framework_contract.contract_number} (
+                    {frameworkContractStatusLabel(
+                      createRecheck.latest_framework_contract.status,
+                    )}
+                    )
+                  </div>
+                ) : (
+                  <div>{l("orders_noch_kein_rahmenvertrag_hinterlegt")}</div>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 rounded-lg px-3.5"
+                onClick={() => onOpenPatient(patientId)}
+              >
+                {l("orders_patientenprofil_offnen")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </OrderSheetSection>
+  );
+}
+
+export function CreateOrderSheet(props: CreateOrderSheetProps) {
+  if (!props.open) return null;
+  return (
+    <CreateOrderSheetContent
+      key={props.initialPatientId}
+      initialPatientId={props.initialPatientId}
+      requestedAgencyServiceId={props.requestedAgencyServiceId}
+      patients={props.patients}
+      agencyServices={props.agencyServices}
+      agencyServicesLoaded={props.agencyServicesLoaded}
+      onClose={props.onClose}
+      onCreated={props.onCreated}
+    />
+  );
+}
+
+function CreateOrderSheetContent({
+  initialPatientId,
+  requestedAgencyServiceId,
+  patients,
+  agencyServices,
+  agencyServicesLoaded,
+  onClose,
+  onCreated,
+}: Omit<CreateOrderSheetProps, "open">) {
+  const { recheckMissingFieldLabel } = useOrderLabels();
+  const { t, lang } = useLang();
+  const tx = t as unknown as Record<string, string>;
+  const { staffGo } = useStaffNavigate();
+  const labels = useMemo(() => createOrderPageLabels(lang, t), [lang, t]);
+  const { l, formatMoney, localizedBlockingReason } = labels;
 
   const [createForm, setCreateForm] = useState<CreateOrderFormState>(() => ({
     ...blankCreateOrderForm(),
@@ -99,49 +401,54 @@ export function CreateOrderSheet({
   const [createContractId, setCreateContractId] = useState<string | null>(null);
   const [createSaving, setCreateSaving] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [createRecheck, setCreateRecheck] = useState<PatientOrderRecheck | null>(null);
-  const [createRecheckLoading, setCreateRecheckLoading] = useState(false);
-  const [createRecheckError, setCreateRecheckError] = useState<string | null>(null);
+  const [recheckState, setRecheckState] = useState<{
+    patientId: string;
+    data: PatientOrderRecheck | null;
+    error: string | null;
+  } | null>(null);
 
+  const selectedPatientId = createForm.patientId;
   useEffect(() => {
-    if (!open || !createForm.patientId) {
-      setCreateRecheck(null);
-      setCreateRecheckError(null);
-      setCreateRecheckLoading(false);
-      return;
-    }
-
+    if (!selectedPatientId) return;
     let cancelled = false;
-    setCreateRecheckLoading(true);
-    setCreateRecheckError(null);
 
-    async function loadCreateRecheck() {
-      try {
-        const response = await fetchPatientOrderRecheck(createForm.patientId);
-        if (cancelled) return;
-        setCreateRecheck(response);
-      } catch (err) {
-        if (cancelled) return;
-        setCreateRecheck(null);
-        setCreateRecheckError(
-          err instanceof Error ? err.message : l("orders_error_load_patient_recheck"),
-        );
-      } finally {
+    void fetchPatientOrderRecheck(selectedPatientId)
+      .then((response) => {
         if (!cancelled) {
-          setCreateRecheckLoading(false);
+          setRecheckState({ patientId: selectedPatientId, data: response, error: null });
         }
-      }
-    }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setRecheckState({
+            patientId: selectedPatientId,
+            data: null,
+            error:
+              err instanceof Error ? err.message : l("orders_error_load_patient_recheck"),
+          });
+        }
+      });
 
-    void loadCreateRecheck();
     return () => {
       cancelled = true;
     };
-  }, [createForm.patientId, l, open]);
+  }, [selectedPatientId, l]);
 
-  const pendingCreateAgencyService = requestedAgencyServiceId
-    ? (agencyServices.find((item) => item.id === requestedAgencyServiceId) ?? null)
-    : null;
+  const currentRecheck =
+    selectedPatientId && recheckState?.patientId === selectedPatientId
+      ? recheckState
+      : null;
+  const createRecheck = currentRecheck?.data ?? null;
+  const createRecheckError = currentRecheck?.error ?? null;
+  const createRecheckLoading = Boolean(selectedPatientId) && currentRecheck === null;
+
+  const pendingCreateAgencyService = useMemo(
+    () =>
+      requestedAgencyServiceId
+        ? (agencyServices.find((item) => item.id === requestedAgencyServiceId) ?? null)
+        : null,
+    [agencyServices, requestedAgencyServiceId],
+  );
 
   const createSubmitBlock = resolveCreateOrderSubmitBlock({
     patientId: createForm.patientId,
@@ -176,12 +483,8 @@ export function CreateOrderSheet({
     }
   })();
 
-  const createPeriodWarning = orderPeriodPastWarning(createForm, appDateKey(), lang);
-  const createDebtCopy = debtRecheckCopy(
-    createRecheck?.overdue_invoice_count ?? 0,
-    createRecheck?.debt_management?.overdue_invoices,
-    lang,
-  );
+  const [today] = useState(() => appDateKey());
+  const createPeriodWarning = orderPeriodPastWarning(createForm, today, lang);
 
   async function handleCreateOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -207,31 +510,36 @@ export function CreateOrderSheet({
 
     setCreateSaving(true);
     setCreateError(null);
-    try {
-      const created = await createOrder({
-        patient_id: createForm.patientId,
-        contract_id: createContractId,
-        needs_description: optString(createForm.needsDescription),
-        ...(periodGiven
-          ? { date_from: createForm.date_from, date_to: createForm.date_to }
-          : {}),
-        ...orderPrepaymentPayload(createForm.prepayment),
-      });
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await createOrder({
+            patient_id: createForm.patientId,
+            contract_id: createContractId,
+            needs_description: optString(createForm.needsDescription),
+            ...(periodGiven
+              ? { date_from: createForm.date_from, date_to: createForm.date_to }
+              : {}),
+            ...orderPrepaymentPayload(createForm.prepayment),
+          });
 
-      onClose(false);
-      onCreated(created.id, createForm.patientId, requestedAgencyServiceId);
-    } catch (err) {
-      setCreateError(
-        err instanceof Error ? err.message : l("orders_error_create_order"),
-      );
-    } finally {
-      setCreateSaving(false);
-    }
+          onClose(false);
+          onCreated(created.id, createForm.patientId, requestedAgencyServiceId);
+        } catch (err) {
+          setCreateError(
+            err instanceof Error ? err.message : l("orders_error_create_order"),
+          );
+        }
+      },
+      () => {
+        setCreateSaving(false);
+      },
+    );
   }
 
   return (
     <Sheet
-      open={open}
+      open
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose(true);
       }}
@@ -324,7 +632,7 @@ export function CreateOrderSheet({
                         return;
                       }
                       setCreateError(null);
-                      setCreateRecheck(null);
+                      setRecheckState(null);
                       setCreateForm((current) => ({
                         ...current,
                         patientId,
@@ -343,294 +651,17 @@ export function CreateOrderSheet({
               </OrderSheetSection>
 
               {createForm.patientId ? (
-                <OrderSheetSection
-                  icon={UserRoundCheck}
-                  title={l("orders_re_check_fur_bestandskunden")}
-                >
-                  <div className="space-y-4">
-                    {createRecheck ? (
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "rounded-full",
-                            !createRecheck.requires_recheck ||
-                              createRecheck.can_create_order
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                              : "border-amber-200 bg-amber-50 text-amber-700",
-                          )}
-                        >
-                          {!createRecheck.requires_recheck
-                            ? l("orders_nicht_erforderlich")
-                            : createRecheck.can_create_order
-                              ? l("orders_bereit_fur_auftrag")
-                              : l("orders_blockiert_2")}
-                        </Badge>
-                      </div>
-                    ) : null}
-
-                    {createRecheckLoading ? (
-                      <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
-                        <LoaderCircle className="size-4 animate-spin" />
-                        {l("orders_patienten_re_check_wird_geladen")}
-                      </div>
-                    ) : null}
-
-                    {createRecheckError ? (
-                      <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                        {createRecheckError}
-                      </div>
-                    ) : null}
-
-                    {createRecheck ? (
-                      <div className="mt-4 space-y-4">
-                        {createRecheck.requires_recheck ? (
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {createRecheck.checks.map((check) => (
-                              <div
-                                key={check.key}
-                                className="rounded-lg border border-border/70 bg-card px-3 py-2"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-sm text-foreground">
-                                    {check.key === "base_data"
-                                      ? l("orders_stammdaten_vollstandig")
-                                      : check.key === "compliance"
-                                        ? l("orders_compliance_dokumente_gultig")
-                                        : check.key === "confidentiality_release"
-                                          ? lang === "de"
-                                            ? "Schweigepflichtsentbindung unterschrieben"
-                                            : "Освобождение от врачебной тайны подписано"
-                                          : check.key === "identity"
-                                            ? l("orders_identitat_verifiziert")
-                                            : check.key === "document_pack"
-                                              ? l(
-                                                  "orders_erforderliche_patientendokumente_vollstandig",
-                                                )
-                                              : check.key === "contract"
-                                                ? l(
-                                                    "orders_vertragsunterlagen_gultig",
-                                                  )
-                                                : check.key === "debt_clear"
-                                                  ? createDebtCopy.label
-                                                  : check.key === "passport_valid"
-                                                    ? l(
-                                                        "orders_recheck_passport_valid",
-                                                      )
-                                                    : check.label}
-                                  </span>
-                                  {check.key === "passport_valid" &&
-                                  check.status === "unknown" ? (
-                                    <Badge
-                                      variant="outline"
-                                      className="rounded-full border-slate-200 bg-slate-50 text-slate-600"
-                                    >
-                                      {t.common_not_set}
-                                    </Badge>
-                                  ) : check.key === "passport_valid" &&
-                                    (check.status === "expired" ||
-                                      check.status === "expiring") ? (
-                                    <Badge
-                                      variant="outline"
-                                      className={cn(
-                                        "rounded-full",
-                                        check.status === "expired"
-                                          ? "border-rose-200 bg-rose-50 text-rose-700"
-                                          : "border-amber-200 bg-amber-50 text-amber-700",
-                                      )}
-                                    >
-                                      {check.status === "expired"
-                                        ? l("orders_recheck_passport_expired")
-                                        : l("orders_recheck_passport_expiring")}
-                                    </Badge>
-                                  ) : check.key === "debt_clear" &&
-                                    createDebtCopy.overdue ? (
-                                    <Badge
-                                      variant="outline"
-                                      className="rounded-full border-amber-200 bg-amber-50 text-amber-700"
-                                    >
-                                      {createDebtCopy.badge}
-                                    </Badge>
-                                  ) : (
-                                    <Badge
-                                      variant="outline"
-                                      className={cn(
-                                        "rounded-full",
-                                        recheckBadgeClass(check.passed),
-                                      )}
-                                    >
-                                      {check.passed
-                                        ? t.common_yes
-                                        : l("orders_aktualisierung_notig")}
-                                    </Badge>
-                                  )}
-                                </div>
-                                {check.key === "debt_clear" &&
-                                createDebtCopy.invoices.length ? (
-                                  <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                                    {createDebtCopy.invoices.map((line) => (
-                                      <li key={line}>{line}</li>
-                                    ))}
-                                  </ul>
-                                ) : null}
-                                {check.key === "passport_valid" &&
-                                check.expiry &&
-                                (check.status === "expired" ||
-                                  check.status === "expiring") ? (
-                                  <p className="mt-1 text-xs text-muted-foreground">
-                                    {l("orders_recheck_passport_expires_on")}{" "}
-                                    {check.expiry}
-                                    {check.status === "expiring" &&
-                                    typeof check.days_until_expiry === "number"
-                                      ? ` · ${check.days_until_expiry} ${l("orders_recheck_days")}`
-                                      : ""}
-                                  </p>
-                                ) : null}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-                            {createRecheck.reason
-                              ? localizedBlockingReason(createRecheck.reason)
-                              : l(
-                                  "orders_vor_dem_ersten_operativen_auftrag_ist_kein_bestandskunde",
-                                )}
-                          </div>
-                        )}
-
-                        {createRecheck.requires_recheck &&
-                        createRecheck.base_data_missing_fields.length ? (
-                          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                            {l("orders_fehlende_stammdaten")}:{" "}
-                            {createRecheck.base_data_missing_fields
-                              .map((field) =>
-                                recheckMissingFieldLabel(
-                                  field,
-                                  {
-                                    primary_contact: l("orders_hauptkontakt"),
-                                    country: l("orders_land"),
-                                    language: l("orders_bevorzugte_sprache"),
-                                  },
-                                  t,
-                                ),
-                              )
-                              .join(", ")}
-                          </div>
-                        ) : null}
-
-                        {createRecheck.requires_recheck &&
-                        createRecheck.blocking_reasons.length ? (
-                          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                            <div className="font-medium">
-                              {l("orders_blockierende_grunde")}
-                            </div>
-                            <ul className="mt-2 list-disc space-y-1 pl-5">
-                              {createRecheck.blocking_reasons.map((reason) => (
-                                <li key={reason}>{localizedBlockingReason(reason)}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : createRecheck.requires_recheck ? (
-                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-                            {l(
-                              "orders_der_bestandskunden_re_check_ist_vollstandig_der_patient",
-                            )}
-                          </div>
-                        ) : null}
-
-                        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-                          <div className="space-y-1">
-                            <div>
-                              {createRecheck.requires_recheck &&
-                              !createRecheck.document_pack_ready &&
-                              createRecheck.document_alerts.missing_count > 0
-                                ? l("orders_recheck_missing_required_documents_count", {
-                                    count:
-                                      createRecheck.document_alerts.missing_count,
-                                  })
-                                : createRecheck.requires_recheck
-                                  ? l(
-                                      "orders_erforderliches_dokumentenpaket_ist_vollstandig",
-                                    )
-                                  : l(
-                                      "orders_fur_bestandskundendokumente_ist_noch_kein_check_erforder",
-                                    )}
-                            </div>
-                            <div>
-                              {createRecheck.requires_recheck &&
-                              createRecheck.debt_hold
-                                ? l("orders_recheck_overdue_invoice_debt_hold_count", {
-                                    count: createRecheck.overdue_invoice_count,
-                                  })
-                                : createRecheck.requires_recheck
-                                  ? createDebtCopy.summary
-                                  : l(
-                                      "orders_debt_hold_wird_gepruft_sobald_eine_fruhere_kundenhistori",
-                                    )}
-                            </div>
-                            {createRecheck.requires_recheck &&
-                            createRecheck.outstanding_balance ? (
-                              <div>
-                                {l("orders_offener_saldo")}:{" "}
-                                <span className="money">
-                                  {formatMoney(createRecheck.outstanding_balance)}
-                                </span>
-                              </div>
-                            ) : null}
-                            {createRecheck.requires_recheck &&
-                            createRecheck.debt_management?.latest_workflow ? (
-                              <div>
-                                {l("orders_letzter_debt_workflow")}:{" "}
-                                {
-                                  createRecheck.debt_management.latest_workflow
-                                    .order_number
-                                }{" "}
-                                /{" "}
-                                {debtStatusLabel(
-                                  createRecheck.debt_management.latest_workflow
-                                    .effective_status,
-                                )}
-                                {createRecheck.debt_management.latest_workflow
-                                  .owner_name
-                                  ? ` / ${createRecheck.debt_management.latest_workflow.owner_name}`
-                                  : ""}
-                              </div>
-                            ) : null}
-                            {createRecheck.latest_framework_contract ? (
-                              <div>
-                                {l("orders_letzter_rahmenvertrag")}:{" "}
-                                {
-                                  createRecheck.latest_framework_contract
-                                    .contract_number
-                                }{" "}
-                                (
-                                {frameworkContractStatusLabel(
-                                  createRecheck.latest_framework_contract.status,
-                                )}
-                                )
-                              </div>
-                            ) : (
-                              <div>
-                                {l("orders_noch_kein_rahmenvertrag_hinterlegt")}
-                              </div>
-                            )}
-                          </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="h-9 rounded-lg px-3.5"
-                            onClick={() =>
-                              staffGo(`/patients?patient=${createForm.patientId}`)
-                            }
-                          >
-                            {l("orders_patientenprofil_offnen")}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                </OrderSheetSection>
+                <CreateOrderRecheckSection
+                  patientId={createForm.patientId}
+                  lang={lang}
+                  t={t}
+                  labels={labels}
+                  recheckMissingFieldLabel={recheckMissingFieldLabel}
+                  createRecheck={createRecheck}
+                  createRecheckLoading={createRecheckLoading}
+                  createRecheckError={createRecheckError}
+                  onOpenPatient={(id) => staffGo(`/patients?patient=${id}`)}
+                />
               ) : null}
 
               {createForm.patientId ? (

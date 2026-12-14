@@ -74,20 +74,24 @@ export function portalClosureItemKey(item: { kind: string; id: string }): string
   return `${item.kind}:${item.id.toLowerCase()}`;
 }
 
+const PORTAL_CLOSURE_KIND_ORDER = new Map<string, number>(
+  PORTAL_CLOSURE_KINDS.map((kind, index) => [kind, index]),
+);
+
 export function groupPortalClosureItems(
   items: PortalClosureItem[],
 ): { kind: string; items: PortalClosureItem[] }[] {
-  const order = new Map<string, number>(PORTAL_CLOSURE_KINDS.map((kind, index) => [kind, index]));
   const groups = new Map<string, PortalClosureItem[]>();
   for (const item of items) {
-    const list = groups.get(item.kind) ?? [];
-    list.push(item);
-    groups.set(item.kind, list);
+    const list = groups.get(item.kind);
+    if (list) list.push(item);
+    else groups.set(item.kind, [item]);
   }
   return [...groups.entries()]
     .sort(
       ([a], [b]) =>
-        (order.get(a) ?? PORTAL_CLOSURE_KINDS.length) - (order.get(b) ?? PORTAL_CLOSURE_KINDS.length),
+        (PORTAL_CLOSURE_KIND_ORDER.get(a) ?? PORTAL_CLOSURE_KINDS.length) -
+        (PORTAL_CLOSURE_KIND_ORDER.get(b) ?? PORTAL_CLOSURE_KINDS.length),
     )
     .map(([kind, list]) => ({ kind, items: list }));
 }

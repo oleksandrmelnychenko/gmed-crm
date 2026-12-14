@@ -1,6 +1,6 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { diagnosisKindRank } from "@/pages/patients/model/diagnosis-order";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import type {
 import { specializationLabelForItem } from "@/pages/providers/model/specialization-labels";
 import type { ProviderSummary, SpecializationItem } from "@/pages/providers/model/types";
 
+import { runWithFinally } from "../../model/async-task";
 import { ClinicalRecordSource, clinicalNoteWithoutImportLine } from "./clinical-record-source";
 import { doctorsForProviderBranch } from "./provider-doctor-selection";
 
@@ -209,9 +210,9 @@ function blankNode(kind: DiagnosisKind, parentCid: string | null): WorkingNode {
 }
 
 function nodesFromItems(items: ClinicalDiagnosis[]): WorkingNode[] {
-  return items.map((item) => ({
+  return items.map((item, index) => ({
     ...item,
-    cid: item.id ?? item.cid ?? nextCid(),
+    cid: item.id ?? item.cid ?? `item-${index}`,
     parent_cid: item.parent_id ?? item.parent_cid ?? null,
     id: item.id ?? null,
     parent_id: item.parent_id ?? null,
@@ -257,15 +258,13 @@ function descendantCids(nodes: WorkingNode[], rootCid: string): Set<string> {
   return collected;
 }
 
-function Field({
-  label,
-  children,
-  required = false,
-}: {
+function Field(props: {
   label: ReactNode;
   children: ReactNode;
   required?: boolean;
 }) {
+  const { label, children } = props;
+  const required = props.required ?? false;
   return (
     <label className="block">
       <span className="mb-1.5 block text-[11.5px] font-medium leading-snug text-muted-foreground">
@@ -363,6 +362,8 @@ function attributionLine(node: WorkingNode, lang: string): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+const EMPTY_SPECIALIZATIONS: SpecializationItem[] = [];
+
 type EditingState = { mode: "add" | "edit"; draft: WorkingNode };
 
 function DiagnosisSpecializationsField({
@@ -381,7 +382,7 @@ function DiagnosisSpecializationsField({
   const labelLang = lang === "de" ? "de" : "ru";
   const selectedIds = draft.specialization_ids ?? [];
   const selectedIdSet = new Set(selectedIds);
-  const selectedItems = draft.specializations ?? [];
+  const selectedItems = draft.specializations ?? EMPTY_SPECIALIZATIONS;
   const availableById = useMemo(() => {
     const byId = new Map<string, SpecializationItem>();
     for (const item of [...options, ...selectedItems]) byId.set(item.id, item);
@@ -1015,16 +1016,7 @@ function DiagnosisForm({
   );
 }
 
-export function DiagnosisTreeSection({
-  items,
-  providers,
-  allDoctors,
-  specializations = [],
-  canManage,
-  lang,
-  onSave,
-  className,
-}: {
+export function DiagnosisTreeSection(props: {
   items: ClinicalDiagnosis[];
   providers: ProviderSummary[];
   allDoctors: AllDoctorOption[];
@@ -1034,15 +1026,27 @@ export function DiagnosisTreeSection({
   onSave: (next: ClinicalDiagnosis[]) => Promise<unknown>;
   className?: string;
 }) {
+  const {
+    items,
+    providers,
+    allDoctors,
+    canManage,
+    lang,
+    onSave,
+    className,
+  } = props;
+  const specializations = props.specializations ?? EMPTY_SPECIALIZATIONS;
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
 
-  const [nodes, setNodes] = useState<WorkingNode[]>(() => nodesFromItems(items));
+  const baseNodes = useMemo(() => nodesFromItems(items), [items]);
+  const [optimisticNodes, setOptimisticNodes] = useState<{
+    baseItems: ClinicalDiagnosis[];
+    nodes: WorkingNode[];
+  } | null>(null);
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!editing) setNodes(nodesFromItems(items));
-  }, [items, editing]);
+  const nodes = optimisticNodes?.baseItems === items ? optimisticNodes.nodes : baseNodes;
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, WorkingNode[]>();
@@ -1078,18 +1082,23 @@ export function DiagnosisTreeSection({
 
   async function persist(next: WorkingNode[]) {
     setBusy(true);
-    try {
-      const flat = flattenDepthFirst(next);
-      await onSave(flat);
-      setNodes(next);
-      setEditing(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const flat = flattenDepthFirst(next);
+          await onSave(flat);
+          setOptimisticNodes({ baseItems: items, nodes: next });
+          setEditing(null);
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   function deleteNode(node: WorkingNode) {
@@ -1174,24 +1183,24 @@ export function DiagnosisTreeSection({
           ))
         )}
 
-        <Dialog
-          open={Boolean(editing)}
-          onOpenChange={(open) => {
-            if (!open) setEditing(null);
-          }}
-        >
-          <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[680px] sm:pb-0" data-testid="diagnosis-editor-dialog">
-            <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
-              <DialogTitle className="text-[15px] font-semibold">
-                <SectionHeading icon={GitFork}>{editing?.mode === "add"
-                  ? editingParentLabel
-                    ? `${tx("Добавить вложенный", "Untergeordnet hinzufügen")}: ${editing ? kindLabel(editing.draft.kind, tx) : ""}`
-                    : `${tx("Добавить", "Hinzufügen")}: ${editing ? kindLabel(editing.draft.kind, tx) : ""}`
-                  : `${tx("Редактировать", "Bearbeiten")}: ${editing ? kindLabel(editing.draft.kind, tx) : ""}`}</SectionHeading>
-              </DialogTitle>
-            </DialogHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
-              {editing ? (
+        {editing ? (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setEditing(null);
+            }}
+          >
+            <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[680px] sm:pb-0" data-testid="diagnosis-editor-dialog">
+              <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
+                <DialogTitle className="text-[15px] font-semibold">
+                  <SectionHeading icon={GitFork}>{editing.mode === "add"
+                    ? editingParentLabel
+                      ? `${tx("Добавить вложенный", "Untergeordnet hinzufügen")}: ${kindLabel(editing.draft.kind, tx)}`
+                      : `${tx("Добавить", "Hinzufügen")}: ${kindLabel(editing.draft.kind, tx)}`
+                    : `${tx("Редактировать", "Bearbeiten")}: ${kindLabel(editing.draft.kind, tx)}`}</SectionHeading>
+                </DialogTitle>
+              </DialogHeader>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
                 <DiagnosisForm
                   draft={editing.draft}
                   nodes={nodes}
@@ -1203,31 +1212,31 @@ export function DiagnosisTreeSection({
                   parentLabel={editingParentLabel}
                   set={set}
                 />
-              ) : null}
-            </div>
-            <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/50 bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-9 rounded-lg text-xs"
-                onClick={() => setEditing(null)}
-              >
-                {tx("Отмена", "Abbrechen")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-9 rounded-lg text-xs"
-                disabled={busy || !canSave}
-                onClick={submitDraft}
-              >
-                {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
-                {busy ? tx("Сохранение…", "Wird gespeichert…") : tx("Сохранить", "Speichern")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+              </div>
+              <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/50 bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-9 rounded-lg text-xs"
+                  onClick={() => setEditing(null)}
+                >
+                  {tx("Отмена", "Abbrechen")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 rounded-lg text-xs"
+                  disabled={busy || !canSave}
+                  onClick={submitDraft}
+                >
+                  {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+                  {busy ? tx("Сохранение…", "Wird gespeichert…") : tx("Сохранить", "Speichern")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
       </div>
     </section>
   );

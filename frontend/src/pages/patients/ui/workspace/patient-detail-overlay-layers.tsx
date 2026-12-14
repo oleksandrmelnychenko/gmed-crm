@@ -1,4 +1,4 @@
-import { lazy, Suspense, type FormEvent } from "react";
+import { lazy, memo, Suspense, type FormEvent } from "react";
 
 import type { AppointmentItem, OrderItem, RelationItem } from "../../model/detail-tab-types";
 import type { PatientsDictionary, PatientDetail } from "../../model/list-model";
@@ -121,7 +121,7 @@ type PatientDetailOverlayLayersProps = {
   textareaClassName: string;
 };
 
-export function PatientDetailOverlayLayers({
+export const PatientDetailOverlayLayers = memo(function PatientDetailOverlayLayers({
   appointments,
   canManageInvoices,
   canManageRelations,
@@ -188,7 +188,7 @@ export function PatientDetailOverlayLayers({
   patientId,
   patientDetailStatusLabel,
   profileEditorOpen,
-  profileEditorFocus = null,
+  profileEditorFocus,
   relationEditorOpen,
   textareaClassName,
 }: PatientDetailOverlayLayersProps) {
@@ -209,7 +209,7 @@ export function PatientDetailOverlayLayers({
             onOpenChange={onProfileEditorOpenChange}
             onSaved={onSaved}
             onError={onError}
-            initialFocus={profileEditorFocus}
+            initialFocus={profileEditorFocus ?? null}
           />
         </Suspense>
       ) : null}
@@ -311,4 +311,4 @@ export function PatientDetailOverlayLayers({
       ) : null}
     </>
   );
-}
+});

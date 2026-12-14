@@ -4,6 +4,8 @@ import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { liftPatientProcessingRestriction } from "@/pages/admin/data/admin-api";
 
+import { runWithFinally } from "../../model/async-task";
+
 type Props = {
   patientId: string;
   legalStatus: unknown;
@@ -42,16 +44,21 @@ export function ProcessingRestrictionBanner({
   const submit = async () => {
     setBusy(true);
     setFailed(false);
-    try {
-      await liftPatientProcessingRestriction(patientId, reason.trim());
-      setLifting(false);
-      setReason("");
-      onLifted();
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await liftPatientProcessingRestriction(patientId, reason.trim());
+          setLifting(false);
+          setReason("");
+          onLifted();
+        } catch {
+          setFailed(true);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   };
 
   return (

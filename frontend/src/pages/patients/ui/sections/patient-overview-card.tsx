@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { NO_KNOWN_ALLERGIES_TEXT, withoutNoKnownAllergies } from "@/pages/patients/model/allergy-categories";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, startTransition, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { DataTable } from "@/components/data-table/data-table";
 import type { ColumnDef } from "@/components/data-table/types";
@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 const AGE_YEARS: PluralWords = { ru: ["год", "года", "лет"], de: ["Jahr", "Jahre"] };
 import { specializationLabelForValue } from "@/pages/providers/model/specialization-labels";
 
+import { PATIENT_DETAIL_TAB_CACHE_TTL_MS } from "../../data/use-patient-detail-tab-data";
 import { darreichungsformLabel } from "../../data/medication-options";
 import {
   caveNoteLines,
@@ -95,12 +96,49 @@ export function medicationHasEndedForProfile(
   return Boolean(endDate && endDate < today);
 }
 
+const LINE_BREAK_RE = /\r?\n/;
+const OVERVIEW_MEDICATION_ROW_HEIGHT = { compact: 64 } as const;
+const MEDICATION_COUNT_PLURALS: PluralWords = {
+  ru: ["препарат", "препарата", "препаратов"],
+  de: ["Medikament", "Medikamente"],
+};
+const EMPTY_WARNINGS: ClinicalWarning[] = [];
+const EMPTY_DIAGNOSES: ClinicalDiagnosis[] = [];
+const EMPTY_MEDICATIONS: ClinicalMedication[] = [];
+const EMPTY_EXAMINATIONS: ClinicalExamination[] = [];
+const EMPTY_PROCEDURES: ClinicalProcedure[] = [];
+const EMPTY_RECOMMENDATIONS: PatientRecommendation[] = [];
+
+type OverviewClinicalState = {
+  patientId: string;
+  allergien: ClinicalWarning[];
+  cave: ClinicalWarning[];
+  diagnoses: ClinicalDiagnosis[];
+  medications: ClinicalMedication[];
+  examinations: ClinicalExamination[];
+  procedures: ClinicalProcedure[];
+  recommendations: PatientRecommendation[];
+};
+
+const EMPTY_OVERVIEW_CLINICAL_STATE: OverviewClinicalState = {
+  patientId: "",
+  allergien: EMPTY_WARNINGS,
+  cave: EMPTY_WARNINGS,
+  diagnoses: EMPTY_DIAGNOSES,
+  medications: EMPTY_MEDICATIONS,
+  examinations: EMPTY_EXAMINATIONS,
+  procedures: EMPTY_PROCEDURES,
+  recommendations: EMPTY_RECOMMENDATIONS,
+};
+
 function splitLines(value: string | null): string[] {
   if (!value) return [];
-  return value
-    .split(/\r?\n/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const result: string[] = [];
+  for (const part of value.split(LINE_BREAK_RE)) {
+    const trimmed = part.trim();
+    if (trimmed) result.push(trimmed);
+  }
+  return result;
 }
 
 const internalClinicalImportLinePattern = /^(?:Import:\s*.+|\[clinical-import:[^\]]+\])$/i;
@@ -216,23 +254,27 @@ export function mergePatientDoctors(
 ): OverviewDoctor[] {
   const seen = new Map<string, OverviewDoctor>();
 
-  for (const doctor of [...treatingDoctors, ...clinicalHistoryDoctors]) {
-    const key = doctor.name.trim().toLocaleLowerCase();
-    const existing = seen.get(key);
-    if (existing) {
-      if (!existing.title && doctor.title) existing.title = doctor.title;
-      if (!existing.fachbereich && doctor.fachbereich) existing.fachbereich = doctor.fachbereich;
-      if (!existing.provider && doctor.provider) existing.provider = doctor.provider;
-      existing.isTreating ||= doctor.isTreating;
-      existing.isInClinicalHistory ||= doctor.isInClinicalHistory;
-      continue;
-    }
+  const addDoctors = (list: OverviewDoctor[]) => {
+    for (const doctor of list) {
+      const key = doctor.name.trim().toLocaleLowerCase();
+      const existing = seen.get(key);
+      if (existing) {
+        if (!existing.title && doctor.title) existing.title = doctor.title;
+        if (!existing.fachbereich && doctor.fachbereich) existing.fachbereich = doctor.fachbereich;
+        if (!existing.provider && doctor.provider) existing.provider = doctor.provider;
+        existing.isTreating ||= doctor.isTreating;
+        existing.isInClinicalHistory ||= doctor.isInClinicalHistory;
+        continue;
+      }
 
-    seen.set(key, {
-      ...doctor,
-      key: `doctor:${key}`,
-    });
-  }
+      seen.set(key, {
+        ...doctor,
+        key: `doctor:${key}`,
+      });
+    }
+  };
+  addDoctors(treatingDoctors);
+  addDoctors(clinicalHistoryDoctors);
 
   return [...seen.values()].sort((a, b) => {
     const specialtyOrder = (a.fachbereich ?? "￿").localeCompare(b.fachbereich ?? "￿");
@@ -362,18 +404,25 @@ function DemoItem({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export function PatientOverviewCard({
-  patientId,
-  caveNote,
-  canViewClinical,
-  version = 0,
-  birthDate,
-  gender,
-  phone,
-  email,
-  embedded = false,
-  footer,
-}: {
+function diagnosisNodeKey(d: ClinicalDiagnosis): string | null {
+  return d.cid ?? d.id ?? null;
+}
+
+function diagnosisParentKey(d: ClinicalDiagnosis): string | null {
+  return d.parent_cid ?? d.parent_id ?? null;
+}
+
+function medicationDose(value: string | null) {
+  return value?.trim() ?? "";
+}
+
+type MedicationOverviewRow = {
+  id: string;
+  item: ClinicalMedication;
+  specialTime: boolean;
+};
+
+export const PatientOverviewCard = memo(function PatientOverviewCard(props: {
   patientId: string;
   caveNote: string | null;
   canViewClinical: boolean;
@@ -385,70 +434,257 @@ export function PatientOverviewCard({
   embedded?: boolean;
   footer?: ReactNode;
 }) {
+  const {
+    patientId,
+    caveNote,
+    canViewClinical,
+    birthDate,
+    gender,
+    phone,
+    email,
+    footer,
+  } = props;
+  const version = props.version ?? 0;
+  const embedded = props.embedded ?? false;
   const { lang } = useLang();
-  const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
+  const tx: Bilingual = useCallback(
+    (ru: string, de: string) => (lang === "de" ? de : ru),
+    [lang],
+  );
 
-  const [allergien, setAllergien] = useState<ClinicalWarning[]>([]);
-  const [cave, setCave] = useState<ClinicalWarning[]>([]);
-  const [diagnoses, setDiagnoses] = useState<ClinicalDiagnosis[]>([]);
-  const [medications, setMedications] = useState<ClinicalMedication[]>([]);
-  const [examinations, setExaminations] = useState<ClinicalExamination[]>([]);
-  const [procedures, setProcedures] = useState<ClinicalProcedure[]>([]);
-  const [recommendations, setRecommendations] = useState<PatientRecommendation[]>([]);
+  const [overviewState, setOverviewState] = useState<OverviewClinicalState>(
+    EMPTY_OVERVIEW_CLINICAL_STATE,
+  );
 
   useEffect(() => {
     if (!patientId || !canViewClinical) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const readOptions = {
+      cacheTtlMs: PATIENT_DETAIL_TAB_CACHE_TTL_MS,
+      forceFresh: version > 0,
+      signal,
+    };
     void Promise.all([
-      fetchPatientClinical(patientId).catch(() => null),
-      fetchPatientRecommendations(patientId).catch(() => [] as PatientRecommendation[]),
+      fetchPatientClinical(patientId, readOptions).catch(() => null),
+      fetchPatientRecommendations(patientId, readOptions).catch(
+        () => EMPTY_RECOMMENDATIONS,
+      ),
     ]).then(([clinical, recs]) => {
-      if (!active) return;
-      setAllergien(clinical?.allergien ?? []);
-      setCave(clinical?.cave ?? []);
-      setDiagnoses(mainDiagnosesFirst(clinical?.diagnoses ?? []));
-      setMedications(clinical?.medications ?? []);
-      setExaminations(clinical?.examinations ?? []);
-      setProcedures(clinical?.procedures ?? []);
-      setRecommendations(recs ?? []);
+      if (signal.aborted) return;
+      startTransition(() => {
+        setOverviewState({
+          patientId,
+          allergien: clinical?.allergien ?? EMPTY_WARNINGS,
+          cave: clinical?.cave ?? EMPTY_WARNINGS,
+          diagnoses: mainDiagnosesFirst(clinical?.diagnoses ?? EMPTY_DIAGNOSES),
+          medications: clinical?.medications ?? EMPTY_MEDICATIONS,
+          examinations: clinical?.examinations ?? EMPTY_EXAMINATIONS,
+          procedures: clinical?.procedures ?? EMPTY_PROCEDURES,
+          recommendations: recs ?? EMPTY_RECOMMENDATIONS,
+        });
+      });
     });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [patientId, canViewClinical, version]);
 
+  const currentOverview =
+    overviewState.patientId === patientId ? overviewState : EMPTY_OVERVIEW_CLINICAL_STATE;
+  const {
+    allergien,
+    cave,
+    diagnoses,
+    medications,
+    examinations,
+    procedures,
+    recommendations,
+  } = currentOverview;
+
+  const visibleAllergies = useMemo(() => withoutNoKnownAllergies(allergien), [allergien]);
+  const caveNoteItems = useMemo(() => caveNoteLines(caveNote), [caveNote]);
+  const { childrenByParent, rootDiagnoses } = useMemo(() => {
+    const byParent = new Map<string, ClinicalDiagnosis[]>();
+    const known = new Set<string>();
+    for (const d of diagnoses) {
+      const nk = diagnosisNodeKey(d);
+      if (nk != null) known.add(nk);
+      const pk = diagnosisParentKey(d);
+      if (pk == null) continue;
+      const bucket = byParent.get(pk);
+      if (bucket) bucket.push(d);
+      else byParent.set(pk, [d]);
+    }
+    const roots = diagnoses.filter((d) => {
+      const pk = diagnosisParentKey(d);
+      return pk == null || !known.has(pk);
+    });
+    return { childrenByParent: byParent, rootDiagnoses: roots };
+  }, [diagnoses]);
+
+  const doctors = useMemo(
+    () =>
+      mergePatientDoctors(
+        deriveTreatingDoctors(diagnoses),
+        deriveDoctors([...diagnoses, ...medications, ...examinations, ...procedures]),
+      ),
+    [diagnoses, examinations, medications, procedures],
+  );
+  const profileMedications = useMemo(
+    () => medications.filter((item) => !medicationHasEndedForProfile(item)),
+    [medications],
+  );
+  const activeRecommendations = useMemo(
+    () => recommendations.filter((rec) => rec.lifecycle_status !== "erfolg"),
+    [recommendations],
+  );
+  const medicationRows = useMemo<MedicationOverviewRow[]>(
+    () =>
+      profileMedications.map((item, index) => ({
+        id: item.id ?? `${item.category}-${index}`,
+        item,
+        specialTime: item.category === "besondere",
+      })),
+    [profileMedications],
+  );
+
+  const medicationColumns = useMemo<ColumnDef<MedicationOverviewRow>[]>(
+    () => [
+      {
+        id: "substance",
+        label: tx("ACT-значение", "ACT-Bedeutung"),
+        accessor: (row) => row.item.wirkstoff,
+        width: 180,
+        cellClassName: "whitespace-normal",
+        render: (row) => (
+          <div className="min-w-0">
+            <span className="block truncate font-medium" title={row.item.wirkstoff ?? undefined}>
+              {row.item.wirkstoff || "—"}
+            </span>
+            {row.specialTime ? (
+              <span className="mt-1 inline-flex rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+                {tx("В особое время", "Zu besonderen Zeiten")}
+              </span>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        id: "trade_name",
+        label: tx("Торговое название", "Handelsname"),
+        accessor: (row) => row.item.handelsname,
+        width: 170,
+        cellClassName: "whitespace-normal",
+        render: (row) => (
+          <div className="min-w-0">
+            <span className="block truncate font-medium" title={row.item.handelsname ?? undefined}>
+              {row.item.handelsname || tx("Без названия", "Ohne Namen")}
+            </span>
+            {row.item.einnahme_bis ? (
+              <span className="mt-0.5 block truncate text-[10px] font-semibold text-emerald-700">
+                {tx("Приём до", "Einnahme bis")} {formatAppDate(row.item.einnahme_bis) || row.item.einnahme_bis.slice(0, 10)}
+              </span>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        id: "strength",
+        label: tx("Дозировка", "Stärke"),
+        accessor: (row) => row.item.staerke,
+        width: 110,
+        render: (row) => <span className="font-mono tabular-nums">{row.item.staerke || "—"}</span>,
+      },
+      {
+        id: "form",
+        label: tx("Форма", "Form"),
+        accessor: (row) => darreichungsformLabel(row.item.form, lang === "de" ? "de" : "ru"),
+        width: 210,
+        cellClassName: "whitespace-normal",
+        render: (row) => {
+          const label = darreichungsformLabel(row.item.form, lang === "de" ? "de" : "ru");
+          return <span className="line-clamp-2" title={label}>{label || "—"}</span>;
+        },
+      },
+      ...([
+        ["morning", tx("Утро", "Morgens"), "dose_morgens"],
+        ["noon", tx("День", "Mittags"), "dose_mittags"],
+        ["evening", tx("Вечер", "Abends"), "dose_abends"],
+        ["night", tx("Ночь", "Zur Nacht"), "dose_nachts"],
+      ] as const).map(([id, label, field]) => ({
+        id,
+        label,
+        accessor: (row: MedicationOverviewRow) => medicationDose(row.item[field]),
+        align: "right" as const,
+        width: 72,
+        render: (row: MedicationOverviewRow) => (
+          <span className="font-mono tabular-nums">{medicationDose(row.item[field]) || "—"}</span>
+        ),
+      })),
+      {
+        id: "unit",
+        label: tx("Ед.", "Einheit"),
+        accessor: (row) => row.item.einheit,
+        width: 90,
+        render: (row) => row.item.einheit || "—",
+      },
+      {
+        id: "instructions",
+        label: tx("Указания", "Hinweise"),
+        accessor: (row) => [row.item.hold_note, row.item.hinweis].filter(Boolean).join(" "),
+        width: 300,
+        cellClassName: "whitespace-normal",
+        render: (row) => {
+          const holdPeriod = [
+            row.item.hold_from ? `${tx("с", "seit")} ${formatAppDate(row.item.hold_from) || row.item.hold_from.slice(0, 10)}` : "",
+            row.item.hold_until ? `${tx("до", "bis")} ${formatAppDate(row.item.hold_until) || row.item.hold_until.slice(0, 10)}` : "",
+          ].filter(Boolean).join(" ");
+          const details = [row.item.hold_note, row.item.hinweis].filter(Boolean).join(" · ");
+          return (
+            <div className="min-w-0" title={[holdPeriod, details].filter(Boolean).join(" · ") || undefined}>
+              {row.item.on_hold ? (
+                <span className="mb-0.5 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                  {tx("На холд", "Auf Hold")}{holdPeriod ? ` ${holdPeriod}` : ""}
+                </span>
+              ) : null}
+              <span className="block line-clamp-2 text-muted-foreground">{details || "—"}</span>
+            </div>
+          );
+        },
+      },
+      {
+        id: "indication",
+        label: tx("Показание", "Grund"),
+        accessor: (row) => row.item.grund,
+        width: 220,
+        cellClassName: "whitespace-normal",
+        render: (row) => (
+          <span className="line-clamp-2" title={row.item.grund ?? undefined}>{row.item.grund || "—"}</span>
+        ),
+      },
+    ],
+    [lang, tx],
+  );
+  const medicationRowId = useCallback((row: MedicationOverviewRow) => row.id, []);
+  const medicationRowBackground = useCallback(
+    (row: MedicationOverviewRow) =>
+      row.item.on_hold
+        ? "color-mix(in oklch, var(--color-amber-500) 9%, var(--card))"
+        : null,
+    [],
+  );
+
   if (!canViewClinical) return null;
 
-  const caveNoteItems = caveNoteLines(caveNote);
   const caveCount = cave.length + caveNoteItems.length;
-  const nodeKey = (d: ClinicalDiagnosis): string | null => d.cid ?? d.id ?? null;
-  const parentKey = (d: ClinicalDiagnosis): string | null => d.parent_cid ?? d.parent_id ?? null;
-  const childrenByParent = new Map<string, ClinicalDiagnosis[]>();
-  for (const d of diagnoses) {
-    const pk = parentKey(d);
-    if (pk == null) continue;
-    const bucket = childrenByParent.get(pk);
-    if (bucket) bucket.push(d);
-    else childrenByParent.set(pk, [d]);
-  }
   const childrenOf = (d: ClinicalDiagnosis): ClinicalDiagnosis[] => {
-    const k = nodeKey(d);
-    return k == null ? [] : (childrenByParent.get(k) ?? []);
+    const k = diagnosisNodeKey(d);
+    return k == null ? EMPTY_DIAGNOSES : (childrenByParent.get(k) ?? EMPTY_DIAGNOSES);
   };
-  const known = new Set(diagnoses.map(nodeKey).filter((k): k is string => k != null));
-  const rootDiagnoses = diagnoses.filter((d) => {
-    const pk = parentKey(d);
-    return pk == null || !known.has(pk);
-  });
-  const doctors = mergePatientDoctors(
-    deriveTreatingDoctors(diagnoses),
-    deriveDoctors([...diagnoses, ...medications, ...examinations, ...procedures]),
-  );
   const doctorSpecializationLabel = (value: string) => specializationLabelForValue(value, [], lang);
   const age = computeAge(birthDate);
   const showDemographics = Boolean(birthDate || gender || phone || email);
-  const profileMedications = medications.filter((item) => !medicationHasEndedForProfile(item));
-  const activeRecommendations = recommendations.filter((rec) => rec.lifecycle_status !== "erfolg");
 
   const renderDiagnosis = (item: ClinicalDiagnosis, depth = 0) => {
     const isProzedur = item.kind === "prozedur";
@@ -467,7 +703,7 @@ export function PatientOverviewCard({
     const children = childrenOf(item);
     const prefix = certaintyPrefix(item.certainty);
     return (
-      <li key={nodeKey(item) ?? item.label} className="relative leading-snug">
+      <li key={diagnosisNodeKey(item) ?? item.label} className="relative leading-snug">
         {depth >= 0 ? (
           <span
             aria-hidden="true"
@@ -508,146 +744,19 @@ export function PatientOverviewCard({
     );
   };
 
-  const medicationDose = (value: string | null) => value?.trim() ?? "";
-  const medicationRows = profileMedications.map((item, index) => ({
-    id: item.id ?? `${item.category}-${index}`,
-    item,
-    specialTime: item.category === "besondere",
-  }));
-  type MedicationOverviewRow = (typeof medicationRows)[number];
-  const medicationColumns: ColumnDef<MedicationOverviewRow>[] = [
-    {
-      id: "substance",
-      label: tx("ACT-значение", "ACT-Bedeutung"),
-      accessor: (row) => row.item.wirkstoff,
-      width: 180,
-      cellClassName: "whitespace-normal",
-      render: (row) => (
-        <div className="min-w-0">
-          <span className="block truncate font-medium" title={row.item.wirkstoff ?? undefined}>
-            {row.item.wirkstoff || "—"}
-          </span>
-          {row.specialTime ? (
-            <span className="mt-1 inline-flex rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
-              {tx("В особое время", "Zu besonderen Zeiten")}
-            </span>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      id: "trade_name",
-      label: tx("Торговое название", "Handelsname"),
-      accessor: (row) => row.item.handelsname,
-      width: 170,
-      cellClassName: "whitespace-normal",
-      render: (row) => (
-        <div className="min-w-0">
-          <span className="block truncate font-medium" title={row.item.handelsname ?? undefined}>
-            {row.item.handelsname || tx("Без названия", "Ohne Namen")}
-          </span>
-          {row.item.einnahme_bis ? (
-            <span className="mt-0.5 block truncate text-[10px] font-semibold text-emerald-700">
-              {tx("Приём до", "Einnahme bis")} {formatAppDate(row.item.einnahme_bis) || row.item.einnahme_bis.slice(0, 10)}
-            </span>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      id: "strength",
-      label: tx("Дозировка", "Stärke"),
-      accessor: (row) => row.item.staerke,
-      width: 110,
-      render: (row) => <span className="font-mono tabular-nums">{row.item.staerke || "—"}</span>,
-    },
-    {
-      id: "form",
-      label: tx("Форма", "Form"),
-      accessor: (row) => darreichungsformLabel(row.item.form, lang === "de" ? "de" : "ru"),
-      width: 210,
-      cellClassName: "whitespace-normal",
-      render: (row) => {
-        const label = darreichungsformLabel(row.item.form, lang === "de" ? "de" : "ru");
-        return <span className="line-clamp-2" title={label}>{label || "—"}</span>;
-      },
-    },
-    ...([
-      ["morning", tx("Утро", "Morgens"), "dose_morgens"],
-      ["noon", tx("День", "Mittags"), "dose_mittags"],
-      ["evening", tx("Вечер", "Abends"), "dose_abends"],
-      ["night", tx("Ночь", "Zur Nacht"), "dose_nachts"],
-    ] as const).map(([id, label, field]) => ({
-      id,
-      label,
-      accessor: (row: MedicationOverviewRow) => medicationDose(row.item[field]),
-      align: "right" as const,
-      width: 72,
-      render: (row: MedicationOverviewRow) => (
-        <span className="font-mono tabular-nums">{medicationDose(row.item[field]) || "—"}</span>
-      ),
-    })),
-    {
-      id: "unit",
-      label: tx("Ед.", "Einheit"),
-      accessor: (row) => row.item.einheit,
-      width: 90,
-      render: (row) => row.item.einheit || "—",
-    },
-    {
-      id: "instructions",
-      label: tx("Указания", "Hinweise"),
-      accessor: (row) => [row.item.hold_note, row.item.hinweis].filter(Boolean).join(" "),
-      width: 300,
-      cellClassName: "whitespace-normal",
-      render: (row) => {
-        const holdPeriod = [
-          row.item.hold_from ? `${tx("с", "seit")} ${formatAppDate(row.item.hold_from) || row.item.hold_from.slice(0, 10)}` : "",
-          row.item.hold_until ? `${tx("до", "bis")} ${formatAppDate(row.item.hold_until) || row.item.hold_until.slice(0, 10)}` : "",
-        ].filter(Boolean).join(" ");
-        const details = [row.item.hold_note, row.item.hinweis].filter(Boolean).join(" · ");
-        return (
-          <div className="min-w-0" title={[holdPeriod, details].filter(Boolean).join(" · ") || undefined}>
-            {row.item.on_hold ? (
-              <span className="mb-0.5 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                {tx("На холд", "Auf Hold")}{holdPeriod ? ` ${holdPeriod}` : ""}
-              </span>
-            ) : null}
-            <span className="block line-clamp-2 text-muted-foreground">{details || "—"}</span>
-          </div>
-        );
-      },
-    },
-    {
-      id: "indication",
-      label: tx("Показание", "Grund"),
-      accessor: (row) => row.item.grund,
-      width: 220,
-      cellClassName: "whitespace-normal",
-      render: (row) => (
-        <span className="line-clamp-2" title={row.item.grund ?? undefined}>{row.item.grund || "—"}</span>
-      ),
-    },
-  ];
-
   const renderMedicationTable = () => (
     <DataTable
       rows={medicationRows}
       columns={medicationColumns}
-      rowId={(row) => row.id}
+      rowId={medicationRowId}
       density="compact"
-      rowHeightOverrides={{ compact: 64 }}
+      rowHeightOverrides={OVERVIEW_MEDICATION_ROW_HEIGHT}
       disableRowHover
-      rowBackground={(row) => row.item.on_hold
-        ? "color-mix(in oklch, var(--color-amber-500) 9%, var(--card))"
-        : null}
+      rowBackground={medicationRowBackground}
       storageKey="patient-overview-medications"
       footer={(
         <span className="tabular-nums text-muted-foreground">
-          {formatCount(tx("ru", "de") as Lang, profileMedications.length, {
-            ru: ["препарат", "препарата", "препаратов"],
-            de: ["Medikament", "Medikamente"],
-          })}
+          {formatCount(lang as Lang, profileMedications.length, MEDICATION_COUNT_PLURALS)}
         </span>
       )}
       className="w-full min-w-0 shadow-none"
@@ -672,15 +781,15 @@ export function PatientOverviewCard({
         <div className="min-w-0 space-y-4">
           <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-[0.8fr_1.3fr_1.3fr]">
             <div className="min-w-0">
-              <ColumnTitle icon={Flower2} count={withoutNoKnownAllergies(allergien).length || undefined}>{tx("Аллергии", "Allergien")}</ColumnTitle>
-              {allergien.length > 0 && withoutNoKnownAllergies(allergien).length === 0 ? (
+              <ColumnTitle icon={Flower2} count={visibleAllergies.length || undefined}>{tx("Аллергии", "Allergien")}</ColumnTitle>
+              {allergien.length > 0 && visibleAllergies.length === 0 ? (
                 <p data-testid="overview-no-known-allergies" className="text-[13px] leading-snug text-muted-foreground">
                   {tx(NO_KNOWN_ALLERGIES_TEXT.ru, NO_KNOWN_ALLERGIES_TEXT.de)}
                 </p>
               ) : allergien.length > 0 ? (
                 <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-orange-700">
-                  {withoutNoKnownAllergies(allergien).map((item, index) => (
-                    <li key={item.id ?? index}>
+                  {visibleAllergies.map((item) => (
+                    <li key={item.id ?? `${item.label}:${item.reaction ?? ""}`}>
                       <span>{item.label}</span>
                       {item.reaction ? (
                         <span className="font-normal text-muted-foreground"> · {item.reaction}</span>
@@ -696,13 +805,13 @@ export function PatientOverviewCard({
                 <div className="mt-2.5">
                   <ColumnTitle icon={TriangleAlert} count={caveCount}>CAVE</ColumnTitle>
                   <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-rose-700">
-                    {caveNoteItems.map((item, index) => (
-                      <li key={`note-${index}`} data-testid="overview-cave-note">
+                    {caveNoteItems.map((item) => (
+                      <li key={`note-${item}`} data-testid="overview-cave-note">
                         <span className="whitespace-pre-line">{item}</span>
                       </li>
                     ))}
-                    {cave.map((item, index) => (
-                      <li key={item.id ?? index}>
+                    {cave.map((item) => (
+                      <li key={item.id ?? `${item.label}:${item.note ?? ""}`}>
                         <span>{item.label}</span>
                         {item.note ? (
                           <span className="font-normal text-muted-foreground"> · {item.note}</span>
@@ -788,4 +897,4 @@ export function PatientOverviewCard({
       {footer}
     </section>
   );
-}
+});

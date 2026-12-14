@@ -128,9 +128,9 @@ function IssueChips({
   if (issues.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
-      {issues.map((issue, index) => (
+      {issues.map((issue) => (
         <span
-          key={`${issue.code}:${issue.path}:${index}`}
+          key={`${issue.code}:${issue.path}:${issue.message_de}:${issue.message_ru}`}
           className={cn(
             "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] leading-4",
             issue.blocking
@@ -513,21 +513,18 @@ export function medicationBmpOperationMessage(
   );
 }
 
-export function MedicationBmpImportAction({
-  patientId,
-  disabled = false,
-  onImported,
-}: {
+export function MedicationBmpImportSheet(props: {
   patientId: string;
-  disabled?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onImported?: (result: ConfirmMedicationBmpImportResult) => void;
 }) {
+  const { patientId, open, onOpenChange, onImported } = props;
   const { lang } = useLang();
   const language: Language = lang === "de" ? "de" : "ru";
   const tx: Bilingual = (ru, de) => (language === "de" ? de : ru);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idempotencyKeyRef = useRef<string | null>(null);
-  const [open, setOpen] = useState(false);
   const [carrierXml, setCarrierXml] = useState("");
   const [fileName, setFileName] = useState("");
   const [preview, setPreview] = useState<MedicationBmpImportPreview | null>(null);
@@ -553,7 +550,7 @@ export function MedicationBmpImportAction({
 
   function closeSheet() {
     if (busy) return;
-    setOpen(false);
+    onOpenChange(false);
     setCarrierXml("");
     setFileName("");
     setPreview(null);
@@ -659,7 +656,7 @@ export function MedicationBmpImportAction({
       });
       setResult(response);
       setOperation("idle");
-      onImported?.(response);
+      if (onImported) onImported(response);
     } catch (error) {
       const nextOperation = medicationBmpOperationForError(error);
       if (nextOperation !== "error") setAcknowledged(false);
@@ -667,27 +664,16 @@ export function MedicationBmpImportAction({
     }
   }
 
-  return (
-    <>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        className="h-8 rounded-lg"
-        disabled={disabled}
-        onClick={() => setOpen(true)}
-      >
-        <FileUp className="size-3.5" />
-        {tx("Импорт BMP-XML", "BMP-XML importieren")}
-      </Button>
+  if (!open) return null;
 
-      <PatientSheetScaffold
-        icon={PillBottle}
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (nextOpen) setOpen(true);
-          else closeSheet();
-        }}
+  return (
+    <PatientSheetScaffold
+      icon={PillBottle}
+      open
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) onOpenChange(true);
+        else closeSheet();
+      }}
         width="detail-wide"
         title={tx("Импорт плана медикаментов BMP", "BMP-Medikationsplan importieren")}
         description={tx(
@@ -849,7 +835,42 @@ export function MedicationBmpImportAction({
             ) : null}
           </>
         )}
-      </PatientSheetScaffold>
+        </PatientSheetScaffold>
+  );
+}
+
+export function MedicationBmpImportAction(props: {
+  patientId: string;
+  disabled?: boolean;
+  onImported?: (result: ConfirmMedicationBmpImportResult) => void;
+}) {
+  const { patientId, onImported } = props;
+  const disabled = props.disabled ?? false;
+  const { lang } = useLang();
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-8 rounded-lg"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        <FileUp className="size-3.5" />
+        {lang === "de" ? "BMP-XML importieren" : "Импорт BMP-XML"}
+      </Button>
+
+      {open ? (
+        <MedicationBmpImportSheet
+          patientId={patientId}
+          open={open}
+          onOpenChange={setOpen}
+          onImported={onImported}
+        />
+      ) : null}
     </>
   );
 }

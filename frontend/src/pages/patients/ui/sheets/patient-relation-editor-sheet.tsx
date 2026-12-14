@@ -30,6 +30,7 @@ import { useLang } from "@/lib/i18n";
 
 import { usePatientLookupOptions } from "../../data/use-patient-lookup-options";
 import { upsertPatientRelation } from "../../data/patient-detail-mutations";
+import { runWithFinally } from "../../model/async-task";
 import {
   formatRelatedPatientName,
   formatRelatedPatientOption,
@@ -238,29 +239,35 @@ function PatientRelationEditorSheet({
         return;
       }
 
+      const selectedPatientName = selectedRelatedPatient
+        ? formatRelatedPatientName(selectedRelatedPatient)
+        : null;
+      const payload = relationFormToPayload(form, selectedPatientName ?? form.relatedName);
+      const relationId = editingRelation?.id;
       submitInFlightRef.current = true;
       dispatchRelationState({ busy: true, error: "" });
       onError("");
-      try {
-        const selectedPatientName = selectedRelatedPatient
-          ? formatRelatedPatientName(selectedRelatedPatient)
-          : null;
-        const payload = relationFormToPayload(form, selectedPatientName ?? form.relatedName);
-        await upsertPatientRelation(patientId, payload, editingRelation?.id);
-        toast.success(dictionary.common_active);
-        onOpenChange(false);
-        onSaved();
-      } catch (submitError) {
-        dispatchRelationState({
-          error:
-            submitError instanceof Error
-              ? submitError.message
-              : dictionary.common_failed_update,
-        });
-      } finally {
-        submitInFlightRef.current = false;
-        dispatchRelationState({ busy: false });
-      }
+      await runWithFinally(
+        async () => {
+          try {
+            await upsertPatientRelation(patientId, payload, relationId);
+            toast.success(dictionary.common_active);
+            onOpenChange(false);
+            onSaved();
+          } catch (submitError) {
+            dispatchRelationState({
+              error:
+                submitError instanceof Error
+                  ? submitError.message
+                  : dictionary.common_failed_update,
+            });
+          }
+        },
+        () => {
+          submitInFlightRef.current = false;
+          dispatchRelationState({ busy: false });
+        },
+      );
     },
     [
       busy,

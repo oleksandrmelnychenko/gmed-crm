@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { memo, useCallback, useMemo, useState, type FormEvent } from "react";
 import { CalendarClock, CheckCircle2, ListChecks, ListPlus, Plus } from "lucide-react";
 
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -118,14 +118,12 @@ type WorkflowChecklistRenderProps = {
 };
 
 type WorkflowContentProps = WorkflowChecklistRenderProps & {
-  workflowChecklist: WorkflowChecklistResponse | null;
   workflowChecklistGroups: WorkflowGroup[];
-  workflowItemCount: number;
   canManageWorkflowChecklist: boolean;
-  overdueCount: number;
-  ownerCount: number;
   onCreateItemClick: () => void;
 };
+
+const WORKFLOW_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 
 function isWorkflowItemOverdue(item: WorkflowChecklistItem) {
   if (item.is_completed || !item.due_date) return false;
@@ -203,7 +201,7 @@ function WorkflowItemForm({
               className={cn("w-full", formInputClassName)}
               disabled={workflowBusy}
             >
-              {["low", "normal", "high", "urgent"].map((priority) => (
+              {WORKFLOW_PRIORITIES.map((priority) => (
                 <option key={priority} value={priority}>
                   {priorityLabel(priority)}
                 </option>
@@ -301,7 +299,6 @@ type WorkflowTaskRow = {
 function WorkflowContent({
   l,
   commonNotSet,
-  workflowChecklist,
   workflowChecklistGroups,
   canManageWorkflowChecklist,
   workflowBusy,
@@ -435,6 +432,32 @@ function WorkflowContent({
     [commonNotSet, formatDateTime, l, priorityBadgeClass, priorityLabel, roleLabel, statusColors, statusLabel, t],
   );
 
+  const workflowRowId = useCallback((row: WorkflowTaskRow) => row.item.id, []);
+  const emptyWorkflowLabel = l("patients_no_patient_workflow_checklist_yet");
+  const emptyWorkflowState = useMemo(
+    () => <EmptyCell>{emptyWorkflowLabel}</EmptyCell>,
+    [emptyWorkflowLabel],
+  );
+  const completeLabel = l("patients_complete");
+  const renderWorkflowRowActions = useCallback(
+    (row: WorkflowTaskRow) =>
+      !row.item.is_completed && (canCompleteWorkflowItem?.(row.item) ?? true) ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 rounded-full text-muted-foreground hover:bg-emerald-50 hover:text-emerald-700"
+          disabled={workflowBusy}
+          onClick={() => void onCompleteWorkflowItem(row.item.id)}
+          aria-label={completeLabel}
+          title={completeLabel}
+        >
+          <CheckCircle2 className="size-3.5" />
+        </Button>
+      ) : null,
+    [canCompleteWorkflowItem, completeLabel, onCompleteWorkflowItem, workflowBusy],
+  );
+
   const addItemButton = canManageWorkflowChecklist ? (
     <Button
       type="button"
@@ -447,24 +470,13 @@ function WorkflowContent({
     </Button>
   ) : null;
 
-  if (!workflowChecklist || workflowChecklist.items.length === 0) {
-    return (
-      <EmptyCell>
-        <div className="flex flex-col items-center gap-3">
-          <span>{l("patients_no_patient_workflow_checklist_yet")}</span>
-          {addItemButton}
-        </div>
-      </EmptyCell>
-    );
-  }
-
   return (
     <DataTableSurface
       rows={rows}
       columns={columns}
-      rowId={(row) => row.item.id}
+      rowId={workflowRowId}
       dictionary={t as unknown as Record<string, string>}
-      emptyState={<EmptyCell>{l("patients_no_patient_workflow_checklist_yet")}</EmptyCell>}
+      emptyState={emptyWorkflowState}
       toolbarStart={
         addItemButton ? (
           <>
@@ -473,34 +485,18 @@ function WorkflowContent({
           </>
         ) : undefined
       }
-      rowActions={(row) =>
-        !row.item.is_completed && (canCompleteWorkflowItem?.(row.item) ?? true) ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-7 rounded-full text-muted-foreground hover:bg-emerald-50 hover:text-emerald-700"
-            disabled={workflowBusy}
-            onClick={() => void onCompleteWorkflowItem(row.item.id)}
-            aria-label={l("patients_complete")}
-            title={l("patients_complete")}
-          >
-            <CheckCircle2 className="size-3.5" />
-          </Button>
-        ) : null
-      }
+      rowActions={renderWorkflowRowActions}
       rowActionsWidth={44}
     />
   );
 }
 
-export function PatientWorkflowTab({
+export const PatientWorkflowTab = memo(function PatientWorkflowTab({
   l,
   commonNotSet,
   tabLoading,
   workflowChecklist,
   workflowChecklistGroups,
-  workflowItemCount,
   workflowBusy,
   workflowForm,
   activeWorkflowAssignees,
@@ -520,25 +516,12 @@ export function PatientWorkflowTab({
   onWorkflowDueDateChange,
 }: PatientWorkflowTabProps) {
   const [createOpen, setCreateOpen] = useState(false);
-
-  const overdueCount = useMemo(
-    () => workflowChecklist?.items.filter(isWorkflowItemOverdue).length ?? 0,
-    [workflowChecklist],
-  );
-  const ownerCount = useMemo(() => {
-    const owners = new Set<string>();
-
-    for (const item of workflowChecklist?.items ?? []) {
-      if (item.is_completed) continue;
-      owners.add(item.owner_user_id ?? item.owner_role);
-    }
-
-    return owners.size;
-  }, [workflowChecklist]);
+  const openCreateSheet = useCallback(() => setCreateOpen(true), []);
+  const hasItems = Boolean(workflowChecklist && workflowChecklist.items.length > 0);
 
   return (
     <TabsContent value="workflow" className="mt-4 min-h-[400px] space-y-4">
-      {canManageWorkflowChecklist ? (
+      {canManageWorkflowChecklist && createOpen ? (
         <WorkflowCreateSheet
           l={l}
           workflowForm={workflowForm}
@@ -558,16 +541,29 @@ export function PatientWorkflowTab({
 
       {tabLoading ? (
         <TabLoader />
+      ) : !hasItems ? (
+        <EmptyCell>
+          <div className="flex flex-col items-center gap-3">
+            <span>{l("patients_no_patient_workflow_checklist_yet")}</span>
+            {canManageWorkflowChecklist ? (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 shrink-0 rounded-lg gap-1.5"
+                onClick={openCreateSheet}
+              >
+                <Plus className="size-3.5" />
+                {l("patients_add_item")}
+              </Button>
+            ) : null}
+          </div>
+        </EmptyCell>
       ) : (
         <WorkflowContent
           l={l}
           commonNotSet={commonNotSet}
-          workflowChecklist={workflowChecklist}
           workflowChecklistGroups={workflowChecklistGroups}
-          workflowItemCount={workflowItemCount}
           canManageWorkflowChecklist={canManageWorkflowChecklist}
-          overdueCount={overdueCount}
-          ownerCount={ownerCount}
           workflowBusy={workflowBusy}
           statusColors={statusColors}
           statusLabel={statusLabel}
@@ -577,9 +573,9 @@ export function PatientWorkflowTab({
           priorityBadgeClass={priorityBadgeClass}
           onCompleteWorkflowItem={onCompleteWorkflowItem}
           canCompleteWorkflowItem={canCompleteWorkflowItem}
-          onCreateItemClick={() => setCreateOpen(true)}
+          onCreateItemClick={openCreateSheet}
         />
       )}
     </TabsContent>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ClipboardPlus, LoaderCircle, Trash2 } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
   fetchRepeatIntakes,
   type RepeatIntakeSummary,
 } from "../../data/repeat-intakes-api";
+import { runWithFinally } from "../../model/async-task";
 
 function repeatCreationKey(patientId: string) {
   const storageKey = `gmed:repeat-intake:pending:${patientId}`;
@@ -32,42 +33,70 @@ function repeatCreationKey(patientId: string) {
 export function RepeatIntakePicker({ patientId, lang, onPick, onClose }: {
   patientId: string; lang: string; onPick: (leadId: string | null, creationKey?: string) => void; onClose: () => void;
 }) {
-  const [drafts, setDrafts] = useState<RepeatIntakeSummary[] | null>(null);
-  const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const requestKey = `${patientId}|${attempt}`;
+  const [loadState, setLoadState] = useState<{
+    key: string;
+    drafts: RepeatIntakeSummary[] | null;
+    error: string;
+  } | null>(null);
+  const drafts = loadState?.key === requestKey ? loadState.drafts : null;
+  const error = loadState?.key === requestKey ? loadState.error : "";
   const [deleteTarget, setDeleteTarget] = useState<RepeatIntakeSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
 
+  const onPickRef = useRef(onPick);
   useEffect(() => {
-    let active = true;
-    setError(""); setDrafts(null);
-    void fetchRepeatIntakes(patientId).then(items => {
-      if (!active) return;
-      if (!items.length) onPick(null, repeatCreationKey(patientId));
+    onPickRef.current = onPick;
+  }, [onPick]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchRepeatIntakes(patientId, { signal: controller.signal }).then(items => {
+      if (controller.signal.aborted) return;
+      if (!items.length) onPickRef.current(null, repeatCreationKey(patientId));
       else {
         try { localStorage.removeItem(`gmed:repeat-intake:pending:${patientId}`); } catch { void 0; }
-        if (items.length === 1) onPick(items[0].id);
-        else setDrafts(items);
+        if (items.length === 1) onPickRef.current(items[0].id);
+        else setLoadState({ key: requestKey, drafts: items, error: "" });
       }
-    }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
-    return () => { active = false; };
-  }, [attempt, onPick, patientId]);
+    }).catch(cause => {
+      if (!controller.signal.aborted) {
+        setLoadState({
+          key: requestKey,
+          drafts: null,
+          error: cause instanceof Error ? cause.message : String(cause),
+        });
+      }
+    });
+    return () => { controller.abort(); };
+  }, [patientId, requestKey]);
 
   async function deleteDraft() {
     if (!deleteTarget) return;
+    const targetId = deleteTarget.id;
     setDeleteBusy(true);
     setDeleteError("");
-    try {
-      await discardRepeatIntake(deleteTarget.id);
-      setDrafts(current => current?.filter(item => item.id !== deleteTarget.id) ?? current);
-      setDeleteTarget(null);
-    } catch (cause) {
-      setDeleteError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await discardRepeatIntake(targetId);
+          setLoadState(current =>
+            current && current.key === requestKey && current.drafts
+              ? { ...current, drafts: current.drafts.filter(item => item.id !== targetId) }
+              : current,
+          );
+          setDeleteTarget(null);
+        } catch (cause) {
+          setDeleteError(cause instanceof Error ? cause.message : String(cause));
+        }
+      },
+      () => {
+        setDeleteBusy(false);
+      },
+    );
   }
 
   return <>
@@ -142,36 +171,38 @@ export function RepeatIntakePicker({ patientId, lang, onPick, onClose }: {
       </DialogContent>
     </Dialog>
 
-    <Dialog
-      open={Boolean(deleteTarget)}
-      onOpenChange={open => {
-        if (!open && !deleteBusy) {
-          setDeleteTarget(null);
-          setDeleteError("");
-        }
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle><SectionHeading icon={Trash2}>{tx("Удалить черновик?", "Entwurf löschen?")}</SectionHeading></DialogTitle>
-          <DialogDescription>
-            {tx(
-              "Это действие нельзя отменить.",
-              "Diese Aktion kann nicht rückgängig gemacht werden.",
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        {deleteError ? <p role="alert" className="text-sm text-destructive">{deleteError}</p> : null}
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
-            {tx("Отмена", "Abbrechen")}
-          </Button>
-          <Button type="button" variant="destructive" disabled={deleteBusy} onClick={() => void deleteDraft()}>
-            {deleteBusy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Trash2 aria-hidden="true" />}
-            {tx("Удалить черновик", "Entwurf löschen")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    {deleteTarget ? (
+      <Dialog
+        open
+        onOpenChange={open => {
+          if (!open && !deleteBusy) {
+            setDeleteTarget(null);
+            setDeleteError("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle><SectionHeading icon={Trash2}>{tx("Удалить черновик?", "Entwurf löschen?")}</SectionHeading></DialogTitle>
+            <DialogDescription>
+              {tx(
+                "Это действие нельзя отменить.",
+                "Diese Aktion kann nicht rückgängig gemacht werden.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {deleteError ? <p role="alert" className="text-sm text-destructive">{deleteError}</p> : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
+              {tx("Отмена", "Abbrechen")}
+            </Button>
+            <Button type="button" variant="destructive" disabled={deleteBusy} onClick={() => void deleteDraft()}>
+              {deleteBusy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Trash2 aria-hidden="true" />}
+              {tx("Удалить черновик", "Entwurf löschen")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    ) : null}
   </>;
 }

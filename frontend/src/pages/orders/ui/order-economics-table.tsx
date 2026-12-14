@@ -7,6 +7,19 @@ import { useLang, type Lang } from "@/lib/i18n";
 import { economicsServiceName } from "../model/order-economics-names";
 import type { OrderEconomics, OrderServiceEconomics } from "../model/types";
 
+const ECONOMICS_ROW_HEIGHT_OVERRIDES = { compact: 44 } as const;
+const ECONOMICS_MOBILE_COLS_WITH_MARGIN = [
+  "planned_revenue_net",
+  "actual_revenue_net",
+  "planned_partner_cost_net",
+  "actual_partner_cost_net",
+  "margin_net",
+];
+const ECONOMICS_MOBILE_COLS_BASIC = [
+  "planned_revenue_net",
+  "actual_revenue_net",
+];
+
 export function OrderEconomicsTable({ economics, lang, formatMoney }: {
   economics: OrderEconomics;
   lang: Lang;
@@ -35,11 +48,35 @@ export function OrderEconomicsTable({ economics, lang, formatMoney }: {
       : moneyMarginColumn.render?.(service),
   };
   const columns: ColumnDef<OrderServiceEconomics>[] = [
-    { id: "name", label: de ? "Leistung" : "Услуга", accessor: service => serviceName(service), required: true, minWidth: 280,
-      render: service => <span className="flex min-w-0 items-center gap-2">
-        <span className={`min-w-0 truncate font-medium ${service.cancelled ? "text-muted-foreground line-through" : ""}`} title={serviceName(service)}>{serviceName(service)}</span>
-        {service.cancelled ? <Badge variant="outline" data-testid="order-economics-cancelled" className="shrink-0 rounded-full border-rose-200 bg-rose-50 text-rose-700">{de ? "Storniert" : "Отменена"}</Badge> : null}
-      </span> },
+    {
+      id: "name",
+      label: de ? "Leistung" : "Услуга",
+      accessor: (service) => serviceName(service),
+      required: true,
+      minWidth: 280,
+      render: (service) => {
+        const name = serviceName(service);
+        return (
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className={`min-w-0 truncate font-medium ${service.cancelled ? "text-muted-foreground line-through" : ""}`}
+              title={name}
+            >
+              {name}
+            </span>
+            {service.cancelled ? (
+              <Badge
+                variant="outline"
+                data-testid="order-economics-cancelled"
+                className="shrink-0 rounded-full border-rose-200 bg-rose-50 text-rose-700"
+              >
+                {de ? "Storniert" : "Отменена"}
+              </Badge>
+            ) : null}
+          </span>
+        );
+      },
+    },
     moneyColumn("planned_revenue_net", de ? "Geplanter Erlös" : "Плановый доход", 165),
     moneyColumn("actual_revenue_net", de ? "Abgerechneter Erlös" : "Выставленный доход", 180),
     ...(economics.margin_visible ? [
@@ -49,17 +86,11 @@ export function OrderEconomicsTable({ economics, lang, formatMoney }: {
     ] : []),
   ];
   const mobileDetailColumnIds = economics.margin_visible
-    ? [
-        "planned_revenue_net",
-        "actual_revenue_net",
-        "planned_partner_cost_net",
-        "actual_partner_cost_net",
-        "margin_net",
-      ]
-    : ["planned_revenue_net", "actual_revenue_net"];
+    ? ECONOMICS_MOBILE_COLS_WITH_MARGIN
+    : ECONOMICS_MOBILE_COLS_BASIC;
   return <section data-testid="order-economics-table" className="min-w-0">
     <DataTableSurface key={`${economics.order_id}:${economics.margin_visible}`} rows={economics.services} columns={columns} rowId={service => service.order_leistung_id}
-      storageKey="orders:service-economics" defaultDensity="compact" rowHeightOverrides={{ compact: 44 }}
+      storageKey="orders:service-economics" defaultDensity="compact" rowHeightOverrides={ECONOMICS_ROW_HEIGHT_OVERRIDES}
       pagination={{ pageSize: 10, resetKey: economics.order_id }} mobilePrimaryColumnId="name"
       mobileDetailColumnIds={mobileDetailColumnIds}
       rowBackground={service => (service.cancelled ? "bg-muted/35 text-muted-foreground" : null)}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -34,14 +34,23 @@ type PlanningDoctorPickerProps = {
 
 type PickerProvider = Pick<ProviderSummary, "id" | "name" | "address_city">;
 
+const EMPTY_DOCTOR_OPTIONS: DoctorOption[] = [];
+
 export function orderSpecializations(
   items: readonly SpecializationItem[],
   preferredCodes: readonly string[],
   lang = "ru",
 ): SpecializationItem[] {
+  const rankByCode = new Map<string, number>();
+  for (let i = 0; i < preferredCodes.length; i += 1) {
+    const code = preferredCodes[i];
+    if (!rankByCode.has(code)) rankByCode.set(code, i);
+  }
   const rank = (item: SpecializationItem) => {
-    const index = preferredCodes.findIndex((code) => code === item.code || code === item.name_en);
-    return index < 0 ? preferredCodes.length : index;
+    const byCode = rankByCode.get(item.code);
+    const byName = rankByCode.get(item.name_en);
+    if (byCode !== undefined && byName !== undefined) return Math.min(byCode, byName);
+    return byCode ?? byName ?? preferredCodes.length;
   };
   return items
     .filter((item) => item.is_active)
@@ -73,7 +82,7 @@ export function PlanningDoctorPicker({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [open, setOpen] = useState(inline);
   const [providers, setProviders] = useState<ProviderSummary[] | null>(null);
-  const [specializations, setSpecializations] = useState<SpecializationItem[] | null>(null);
+  const [rawSpecializations, setRawSpecializations] = useState<SpecializationItem[] | null>(null);
   const [specializationId, setSpecializationId] = useState("");
   const [specializationProviders, setSpecializationProviders] = useState<{
     specializationId: string;
@@ -81,59 +90,73 @@ export function PlanningDoctorPicker({
   } | null>(null);
   const preferredKey = preferredSpecialtyCodes.join(",");
   const [providerId, setProviderId] = useState("");
-  const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+  const [doctorsState, setDoctorsState] = useState<{
+    providerId: string;
+    items: DoctorOption[];
+  } | null>(null);
   const [doctorId, setDoctorId] = useState("");
   const [error, setError] = useState("");
-  const onChangeRef = useRef(onChange);
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  }, [onChange]);
 
   useEffect(() => {
     if (!open || providers) return;
-    let cancelled = false;
-    apiFetch<(ProviderSummary & { is_active?: boolean })[]>(VISIT_PROVIDERS_PATH, { cacheTtlMs: PROVIDERS_CACHE_TTL_MS })
+    const controller = new AbortController();
+    apiFetch<(ProviderSummary & { is_active?: boolean })[]>(VISIT_PROVIDERS_PATH, {
+      cacheTtlMs: PROVIDERS_CACHE_TTL_MS,
+      signal: controller.signal,
+    })
       .then((rows) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setProviders(
             rows.filter((provider) => provider.provider_type !== "non_medical" && provider.is_active !== false),
           );
         }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [open, providers]);
 
   useEffect(() => {
-    if (!open || specializations) return;
+    if (!open || rawSpecializations) return;
     let cancelled = false;
     fetchSpecializations()
       .then((items) => {
         if (cancelled) return;
+        setRawSpecializations(items);
         const preferred = preferredKey ? preferredKey.split(",") : [];
-        const preferredSet = new Set(preferred);
-        const ordered = orderSpecializations(items, preferred, lang);
-        setSpecializations(ordered);
-        const first = ordered.find(
-          (item) => preferredSet.has(item.code) || preferredSet.has(item.name_en),
-        );
-        if (first) setSpecializationId(first.id);
+        if (preferred.length > 0) {
+          const ordered = orderSpecializations(items, preferred, "ru");
+          const preferredSet = new Set(preferred);
+          const first = ordered.find(
+            (item) => preferredSet.has(item.code) || preferredSet.has(item.name_en),
+          );
+          if (first) setSpecializationId((current) => current || first.id);
+        }
       })
       .catch(() => {
-        if (!cancelled) setSpecializations([]);
+        if (!cancelled) setRawSpecializations([]);
       });
     return () => {
       cancelled = true;
     };
-  }, [open, specializations, preferredKey]);
+  }, [open, rawSpecializations, preferredKey]);
+
+  const specializations = useMemo(
+    () =>
+      rawSpecializations
+        ? orderSpecializations(
+            rawSpecializations,
+            preferredKey ? preferredKey.split(",") : [],
+            lang,
+          )
+        : null,
+    [lang, preferredKey, rawSpecializations],
+  );
 
   useEffect(() => {
-    setProviderId("");
-    if (inline) onChangeRef.current?.(null);
     if (!specializationId) return;
     let cancelled = false;
     fetchProvidersBySpecializations([specializationId], { excludeTaxonomyCode: VISIT_PROVIDER_EXCLUDED_TAXONOMY })
@@ -155,23 +178,40 @@ export function PlanningDoctorPicker({
   }, [specializationId]);
 
   useEffect(() => {
-    setDoctorId("");
-    setDoctors([]);
-    if (!providerId) {
-      return;
-    }
+    if (!providerId) return;
     let cancelled = false;
     getProviderDoctors(providerId)
       .then((rows) => {
-        if (!cancelled) setDoctors(rows);
+        if (!cancelled) setDoctorsState({ providerId, items: rows });
       })
       .catch(() => {
-        if (!cancelled) setDoctors([]);
+        if (!cancelled) setDoctorsState({ providerId, items: [] });
       });
     return () => {
       cancelled = true;
     };
   }, [providerId]);
+
+  const doctors =
+    providerId && doctorsState?.providerId === providerId
+      ? doctorsState.items
+      : EMPTY_DOCTOR_OPTIONS;
+
+  const excludedDoctorIdSet = useMemo(
+    () => (excludeDoctorIds.length ? new Set(excludeDoctorIds) : null),
+    [excludeDoctorIds],
+  );
+  const availableDoctors = useMemo(
+    () =>
+      excludedDoctorIdSet
+        ? doctors.filter((item) => !excludedDoctorIdSet.has(item.id))
+        : doctors,
+    [doctors, excludedDoctorIdSet],
+  );
+  const preferredSpecialtySet = useMemo(
+    () => new Set(preferredSpecialtyCodes),
+    [preferredSpecialtyCodes],
+  );
 
   if (!open && !inline) {
     return (
@@ -195,11 +235,6 @@ export function PlanningDoctorPicker({
     : providers;
   const provider = shownProviders?.find((item) => item.id === providerId) ?? null;
   const specializationLabel = tx("Специализация", "Fachrichtung");
-  const excludedDoctorIdSet = excludeDoctorIds.length ? new Set(excludeDoctorIds) : null;
-  const availableDoctors = excludedDoctorIdSet
-    ? doctors.filter((item) => !excludedDoctorIdSet.has(item.id))
-    : doctors;
-  const preferredSpecialtySet = new Set(preferredSpecialtyCodes);
   const doctor = availableDoctors.find((item) => item.id === doctorId) ?? null;
   const providerLabel = tx("Клиника / провайдер", "Klinik / Anbieter");
   const doctorFieldLabel = tx("Врач", "Arzt");
@@ -238,7 +273,12 @@ export function PlanningDoctorPicker({
         <NativeComboboxSelect
           aria-label={specializationLabel}
           value={specializationId}
-          onChange={(event) => setSpecializationId(event.target.value)}
+          onChange={(event) => {
+            setSpecializationId(event.target.value);
+            setProviderId("");
+            setDoctorId("");
+            if (inline) onChange?.(null);
+          }}
           missingValueLabel={specializations ? undefined : tx("Загрузка…", "Wird geladen…")}
           className={appointmentSelectControlClassName}
         >
@@ -255,8 +295,10 @@ export function PlanningDoctorPicker({
           aria-label={providerLabel}
           value={providerId}
           onChange={(event) => {
-            setProviderId(event.target.value);
-            report(event.target.value, "");
+            const nextProviderId = event.target.value;
+            setProviderId(nextProviderId);
+            setDoctorId("");
+            report(nextProviderId, "");
           }}
           missingValueLabel={shownProviders ? undefined : tx("Загрузка…", "Wird geladen…")}
           className={appointmentSelectControlClassName}

@@ -16,6 +16,7 @@ import type {
   PatientRiskScore,
   PatientVitalMeasurement,
 } from "../../../model/detail-resource-types";
+import { runWithFinally } from "../../../model/async-task";
 import { ClinicalRecordSource } from "../clinical-record-source";
 
 import {
@@ -359,22 +360,27 @@ export function PatientVitalsHistorySection({
       return;
     }
     setDeleteBusy(true);
-    try {
-      await apiFetch(
-        `/patients/${patientId}/vitals/${vitalDeleteTarget.id}/delete`,
-        { method: "POST" },
-      );
-      setVitalDeleteTarget(null);
-      onReload();
-    } catch (err) {
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : tx("Не удалось удалить показатель", "Vitalwert konnte nicht gelöscht werden"),
-      );
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(
+            `/patients/${patientId}/vitals/${vitalDeleteTarget.id}/delete`,
+            { method: "POST" },
+          );
+          setVitalDeleteTarget(null);
+          onReload();
+        } catch (err) {
+          toast.error(
+            err instanceof Error
+              ? err.message
+              : tx("Не удалось удалить показатель", "Vitalwert konnte nicht gelöscht werden"),
+          );
+        }
+      },
+      () => {
+        setDeleteBusy(false);
+      },
+    );
   }
 
   if (!canManage && vitalsHistory.length === 0) return null;
@@ -444,26 +450,28 @@ export function PatientVitalsHistorySection({
         </Suspense>
       ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={Boolean(vitalDeleteTarget)}
-        title={tx("Удалить показатель?", "Vitalwert löschen?")}
-        message={tx(
-          "Запись будет удалена из истории показателей пациента.",
-          "Der Eintrag wird aus dem Vitalwerte-Verlauf des Patienten gelöscht.",
-        )}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={
-          deleteBusy
-            ? tx("Удаление…", "Löschen…")
-            : tx("Удалить", "Löschen")
-        }
-        onCancel={() => {
-          if (!deleteBusy) setVitalDeleteTarget(null);
-        }}
-        onConfirm={() => {
-          if (!deleteBusy) void deleteVitalMeasurement();
-        }}
-      />
+      {vitalDeleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Удалить показатель?", "Vitalwert löschen?")}
+          message={tx(
+            "Запись будет удалена из истории показателей пациента.",
+            "Der Eintrag wird aus dem Vitalwerte-Verlauf des Patienten gelöscht.",
+          )}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={
+            deleteBusy
+              ? tx("Удаление…", "Löschen…")
+              : tx("Удалить", "Löschen")
+          }
+          onCancel={() => {
+            if (!deleteBusy) setVitalDeleteTarget(null);
+          }}
+          onConfirm={() => {
+            if (!deleteBusy) void deleteVitalMeasurement();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -489,22 +497,27 @@ export function PatientRiskScoresSection({
   async function deleteRiskScore() {
     if (!riskScoreDeleteTarget) return;
     setDeleteBusy(true);
-    try {
-      await apiFetch(
-        `/patients/${patientId}/risk-scores/${riskScoreDeleteTarget.id}/delete`,
-        { method: "POST" },
-      );
-      setRiskScoreDeleteTarget(null);
-      onReload();
-    } catch (err) {
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : tx("Не удалось удалить риск-скор", "Risikoscore konnte nicht gelöscht werden"),
-      );
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(
+            `/patients/${patientId}/risk-scores/${riskScoreDeleteTarget.id}/delete`,
+            { method: "POST" },
+          );
+          setRiskScoreDeleteTarget(null);
+          onReload();
+        } catch (err) {
+          toast.error(
+            err instanceof Error
+              ? err.message
+              : tx("Не удалось удалить риск-скор", "Risikoscore konnte nicht gelöscht werden"),
+          );
+        }
+      },
+      () => {
+        setDeleteBusy(false);
+      },
+    );
   }
 
   if (!canManage && riskScores.length === 0) return null;
@@ -572,26 +585,28 @@ export function PatientRiskScoresSection({
         </Suspense>
       ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={Boolean(riskScoreDeleteTarget)}
-        title={tx("Удалить риск-скор?", "Risikoscore löschen?")}
-        message={tx(
-          "Оценка риска и её входные данные будут удалены.",
-          "Der Risikoscore und seine Eingabedaten werden gelöscht.",
-        )}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={
-          deleteBusy
-            ? tx("Удаление…", "Löschen…")
-            : tx("Удалить", "Löschen")
-        }
-        onCancel={() => {
-          if (!deleteBusy) setRiskScoreDeleteTarget(null);
-        }}
-        onConfirm={() => {
-          if (!deleteBusy) void deleteRiskScore();
-        }}
-      />
+      {riskScoreDeleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Удалить риск-скор?", "Risikoscore löschen?")}
+          message={tx(
+            "Оценка риска и её входные данные будут удалены.",
+            "Der Risikoscore und seine Eingabedaten werden gelöscht.",
+          )}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={
+            deleteBusy
+              ? tx("Удаление…", "Löschen…")
+              : tx("Удалить", "Löschen")
+          }
+          onCancel={() => {
+            if (!deleteBusy) setRiskScoreDeleteTarget(null);
+          }}
+          onConfirm={() => {
+            if (!deleteBusy) void deleteRiskScore();
+          }}
+        />
+      ) : null}
     </>
   );
 }

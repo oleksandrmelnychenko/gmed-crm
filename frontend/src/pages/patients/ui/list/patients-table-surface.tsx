@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, memo, Suspense, useMemo, type ReactNode } from "react";
 
 import { DataTable } from "@/components/data-table/data-table";
 import { SplitView } from "@/components/data-table/split-view";
@@ -10,8 +10,12 @@ import type {
 } from "@/components/data-table/types";
 import { formatPluralCount, type Lang } from "@/lib/i18n";
 
-import type { PatientSummary } from "../../model/list-model";
-import type { PatientDetailSheetProps } from "../sheets/patient-list-detail-sheet";
+import { usePatientDetailSheetData } from "../../data/use-patient-detail-sheet-data";
+import {
+  canAssignTarget,
+  type PatientSummary,
+} from "../../model/list-model";
+import { usePatientDetailSheetSession } from "../hooks/use-patient-detail-sheet-session";
 
 const loadPatientListDetailSheet = () => import("../sheets/patient-list-detail-sheet");
 
@@ -20,10 +24,116 @@ const LazyPatientDetailSheet = lazy(async () => {
   return { default: mod.MemoizedPatientDetailSheet };
 });
 
+export type PatientsDetailPaneConfig = {
+  canCreateEdit: boolean;
+  canManageAssignments: boolean;
+  canViewAssignments: boolean;
+  commonFailedLoad: string;
+  detailVersion: number;
+  dictionary: Record<string, string>;
+  failedAssignMessage: string;
+  onDetailOpenChange: (open: boolean) => void;
+  onDetailSaved: () => void;
+  onRefreshDetail: () => void;
+  selectedId: string;
+  staffGo: (to: string) => void;
+  userRole: string | undefined;
+  viewMode: ViewMode;
+};
+
+/**
+ * Colocates patient detail sheet fetching and assignment session state so
+ * opening/loading/editing the split detail pane never re-renders the patients
+ * list page, toolbar, or data table.
+ */
+function PatientsDetailSheetPane({
+  canCreateEdit,
+  canManageAssignments,
+  canViewAssignments,
+  commonFailedLoad,
+  detailVersion,
+  dictionary,
+  failedAssignMessage,
+  onDetailOpenChange,
+  onDetailSaved,
+  onRefreshDetail,
+  selectedId,
+  staffGo,
+  userRole,
+  viewMode,
+}: PatientsDetailPaneConfig) {
+  const { assignments, detail, detailBusy, detailError, staff } =
+    usePatientDetailSheetData({
+      commonFailedLoad,
+      detailOpen: true,
+      detailVersion,
+      permissions: {
+        canManageAssignments,
+        canViewAssignments,
+      },
+      selectedId,
+    });
+  const assignableStaff = useMemo(
+    () => staff.filter((member) => canAssignTarget(userRole, member.role)),
+    [staff, userRole],
+  );
+  const {
+    assignmentBusy,
+    assignmentError,
+    handleAssignPatient,
+    selectedAssignee,
+    setSelectedAssignee,
+  } = usePatientDetailSheetSession({
+    detailId: detail?.id,
+    detailOpen: true,
+    failedAssignMessage,
+    refreshDetail: onRefreshDetail,
+  });
+
+  return (
+    <div className="flex h-full flex-col">
+      <Suspense
+        fallback={
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            {dictionary.common_loading}
+          </div>
+        }
+      >
+        <LazyPatientDetailSheet
+          open
+          detail={detail}
+          detailBusy={detailBusy}
+          detailError={detailError}
+          dictionary={dictionary}
+          detailControls={{
+            canCreateEdit,
+            canViewAssignments,
+            canManageAssignments,
+            hideWorkspaceActions: viewMode === "split",
+          }}
+          assignments={assignments}
+          assignableStaff={assignableStaff}
+          selectedAssignee={selectedAssignee}
+          assignmentBusy={assignmentBusy}
+          assignmentError={assignmentError}
+          onAssigneeChange={setSelectedAssignee}
+          onAssign={handleAssignPatient}
+          onOpenChange={onDetailOpenChange}
+          onRefresh={onDetailSaved}
+          onOpenOrders={() => (detail ? staffGo(`/orders?patient=${detail.id}`) : undefined)}
+          onOpenAppointments={() => (detail ? staffGo(`/appointments?patient=${detail.id}`) : undefined)}
+          onOpenContracts={() => (detail ? staffGo(`/contracts?patient=${detail.id}`) : undefined)}
+          onOpenDocuments={() => (detail ? staffGo(`/documents?patient=${detail.id}`) : undefined)}
+        />
+      </Suspense>
+    </div>
+  );
+}
+
 type PatientsTableSurfaceProps = {
   columns: ColumnDef<PatientSummary>[];
   density: DensityLevel;
-  detailPaneProps: PatientDetailSheetProps;
+  detailPaneConfig: PatientsDetailPaneConfig;
   detailOpen: boolean;
   filteredCount: number;
   emptyLabel: string;
@@ -46,10 +156,10 @@ type PatientsTableSurfaceProps = {
   viewMode: ViewMode;
 };
 
-export function PatientsTableSurface({
+export const PatientsTableSurface = memo(function PatientsTableSurface({
   columns,
   density,
-  detailPaneProps,
+  detailPaneConfig,
   detailOpen,
   filteredCount,
   emptyLabel,
@@ -85,19 +195,7 @@ export function PatientsTableSurface({
       active={detailOpen}
       viewMode={viewMode}
       onClose={onCloseDetail}
-      pane={
-        <div className="flex h-full flex-col">
-          <Suspense
-            fallback={
-              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                {detailPaneProps.dictionary.common_loading}
-              </div>
-            }
-          >
-            <LazyPatientDetailSheet {...detailPaneProps} />
-          </Suspense>
-        </div>
-      }
+      pane={detailOpen ? <PatientsDetailSheetPane {...detailPaneConfig} /> : null}
     >
       <DataTable
         rows={rows}
@@ -146,4 +244,4 @@ export function PatientsTableSurface({
       />
     </SplitView>
   );
-}
+});

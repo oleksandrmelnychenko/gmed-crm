@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, ClipboardList, FileSpreadsheet, LoaderCircle, ReceiptText, Trash2 } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -27,11 +27,31 @@ import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 import { discardOrderDraft } from "../../data/repeat-intakes-api";
+import { runWithFinally } from "../../model/async-task";
 import type { OrderItem } from "../../model/detail-tab-types";
 
 const ORDER_TAB_LABELS = {
   period: { de: "Zeitraum", ru: "Период" },
 } as const;
+
+const ORDER_METADATA_LINE_RE = /^[^:]{1,40}:/;
+const ORDER_PHASE_STEPS = ["discovery", "intake", "execution", "closure", "followup"] as const;
+const ORDER_PHASE_INDEX = new Map<string, number>(
+  ORDER_PHASE_STEPS.map((step, index) => [step, index]),
+);
+
+function extractOrderConcern(needsDescription: string | null | undefined): string {
+  if (!needsDescription) return "";
+  const lines = needsDescription.split("\n");
+  let firstLine = "";
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (!firstLine) firstLine = trimmed;
+    if (!ORDER_METADATA_LINE_RE.test(trimmed)) return trimmed;
+  }
+  return firstLine;
+}
 
 function orderAmount(item: OrderItem) {
   const raw = item.total_actual ?? item.total_estimated;
@@ -60,9 +80,7 @@ type PatientOrdersTabProps = {
   tabLoading: boolean;
 };
 
-const ORDER_PHASE_STEPS = ["discovery", "intake", "execution", "closure", "followup"] as const;
-
-export function PatientOrdersTab({
+export const PatientOrdersTab = memo(function PatientOrdersTab({
   canCreateOrders,
   emptyLabel,
   formatDate,
@@ -88,15 +106,20 @@ export function PatientOrdersTab({
     if (!canDeleteDraft || !deleteTarget) return;
     setDeleteBusy(true);
     setDeleteError("");
-    try {
-      await discardOrderDraft(deleteTarget.id, deleteTarget.repeat_lead_id);
-      setDeleteTarget(null);
-      onDraftDeleted();
-    } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await discardOrderDraft(deleteTarget.id, deleteTarget.repeat_lead_id);
+          setDeleteTarget(null);
+          onDraftDeleted();
+        } catch (error) {
+          setDeleteError(error instanceof Error ? error.message : String(error));
+        }
+      },
+      () => {
+        setDeleteBusy(false);
+      },
+    );
   }
   const allColumns = useMemo<ColumnDef<OrderItem>[]>(
     () => [
@@ -121,17 +144,13 @@ export function PatientOrdersTab({
         searchable: true,
         width: 520,
         render: (item) => {
-          const concern = (item.needs_description ?? "")
-            .split("\n")
-            .map((line) => line.trim())
-            .find((line) => line.length > 0 && !/^[^:]{1,40}:/.test(line));
-          const firstLine = (item.needs_description ?? "").split("\n")[0]?.trim();
+          const concern = extractOrderConcern(item.needs_description);
           return (
             <span
               className="block truncate text-xs text-foreground"
               title={item.needs_description ?? undefined}
             >
-              {concern || firstLine || dict.common_not_set}
+              {concern || dict.common_not_set}
             </span>
           );
         },
@@ -240,7 +259,28 @@ export function PatientOrdersTab({
     ],
     [dict, formatDate, labelLang, orderNumberLabel, orderPhaseLabel, statusColors, statusLabel],
   );
-  const readsOrderPart = orders.some((item) => Boolean(item.read_scope));
+  const { readsOrderPart, activeOrders, ordersPagination } = useMemo(() => {
+    let hasReadScope = false;
+    const active: OrderItem[] = [];
+    const ids: string[] = [];
+    for (const item of orders) {
+      ids.push(item.id);
+      if (item.read_scope) hasReadScope = true;
+      if (
+        item.status === "active" ||
+        item.status === "paused" ||
+        (item.intake_state === "draft" && item.status !== "cancelled")
+      ) {
+        active.push(item);
+      }
+    }
+    return {
+      readsOrderPart: hasReadScope,
+      activeOrders: active,
+      ordersPagination: { pageSize: 50, resetKey: ids.join(":") },
+    };
+  }, [orders]);
+
   const visibleColumns = useMemo(
     () =>
       readsOrderPart
@@ -248,15 +288,37 @@ export function PatientOrdersTab({
         : allColumns,
     [allColumns, readsOrderPart],
   );
-  const activeOrders = useMemo(
+
+  const orderRowId = useCallback((item: OrderItem) => item.id, []);
+  const handleOrderRowClick = useCallback(
+    (item: OrderItem) => onOpenOrder(item.id),
+    [onOpenOrder],
+  );
+  const emptyOrdersState = useMemo(() => <EmptyCell>{emptyLabel}</EmptyCell>, [emptyLabel]);
+  const draftDeleteLabel = labelLang === "de" ? "Entwurf löschen" : "Удалить черновик";
+  const renderOrderRowActions = useMemo(
     () =>
-      orders.filter(
-        (item) =>
-          item.status === "active" ||
-          item.status === "paused" ||
-          (item.intake_state === "draft" && item.status !== "cancelled"),
-      ),
-    [orders],
+      canDeleteDraft
+        ? (item: OrderItem) =>
+            item.intake_state === "draft" && item.status !== "cancelled" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                aria-label={draftDeleteLabel}
+                title={draftDeleteLabel}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setDeleteError("");
+                  setDeleteTarget(item);
+                }}
+              >
+                <Trash2 aria-hidden="true" className="size-3.5" />
+              </Button>
+            ) : null
+        : undefined,
+    [canDeleteDraft, draftDeleteLabel],
   );
 
   return (
@@ -281,9 +343,7 @@ export function PatientOrdersTab({
                 </div>
                 <div className="grid gap-3 md:grid-cols-2">
                   {activeOrders.map((order) => {
-                    const phaseIdx = ORDER_PHASE_STEPS.indexOf(
-                      order.phase as (typeof ORDER_PHASE_STEPS)[number],
-                    );
+                    const phaseIdx = ORDER_PHASE_INDEX.get(order.phase) ?? -1;
                     const amount = orderAmount(order);
                     const isDraft =
                       order.intake_state === "draft" && order.status !== "cancelled";
@@ -294,17 +354,13 @@ export function PatientOrdersTab({
                       .filter(Boolean)
                       .join(" – ");
                     const concern = !readsOrderPart
-                      ? (order.needs_description ?? "")
-                          .split("\n")
-                          .map((line) => line.trim())
-                          .find((line) => line.length > 0 && !/^[^:]{1,40}:/.test(line)) ??
-                        (order.needs_description ?? "").split("\n")[0]?.trim()
+                      ? extractOrderConcern(order.needs_description)
                       : "";
 
                     return (
                       <article
                         key={order.id}
-                        className="flex flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                        className="flex flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] [content-visibility:auto] [contain-intrinsic-size:auto_160px]"
                       >
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -418,72 +474,53 @@ export function PatientOrdersTab({
 
             <DataTableSurface
               rows={orders}
-              pagination={{pageSize: 50, resetKey: orders.map((item) => item.id).join(":")}}
+              pagination={ordersPagination}
               columns={visibleColumns}
-              rowId={(item) => item.id}
+              rowId={orderRowId}
               dictionary={dict as unknown as Record<string, string>}
-              emptyState={<EmptyCell>{emptyLabel}</EmptyCell>}
-              onRowClick={(item) => onOpenOrder(item.id)}
-              rowActions={
-                canDeleteDraft
-                  ? (item) =>
-                      item.intake_state === "draft" && item.status !== "cancelled" ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          aria-label={labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
-                          title={labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setDeleteError("");
-                            setDeleteTarget(item);
-                          }}
-                        >
-                          <Trash2 aria-hidden="true" className="size-3.5" />
-                        </Button>
-                      ) : null
-                  : undefined
-              }
+              emptyState={emptyOrdersState}
+              onRowClick={handleOrderRowClick}
+              rowActions={renderOrderRowActions}
               rowActionsWidth={52}
             />
           </>
         )}
       </TabsContent>
 
-      <Dialog
-        open={canDeleteDraft && Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open && !deleteBusy) {
-            setDeleteTarget(null);
-            setDeleteError("");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              <SectionHeading icon={Trash2}>{labelLang === "de" ? "Entwurf löschen?" : "Удалить черновик?"}</SectionHeading>
-            </DialogTitle>
-            <DialogDescription>
-              {labelLang === "de"
-                ? "Der Entwurf wird aus der aktiven Liste entfernt."
-                : "Черновик будет удалён из активного списка."}
-            </DialogDescription>
-          </DialogHeader>
-          {deleteError ? <p role="alert" className="text-sm text-destructive">{deleteError}</p> : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
-              {labelLang === "de" ? "Abbrechen" : "Отмена"}
-            </Button>
-            <Button type="button" variant="destructive" data-action="write" disabled={deleteBusy} onClick={() => void deleteDraft()}>
-              {deleteBusy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Trash2 aria-hidden="true" className="size-3.5" />}
-              {labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {canDeleteDraft && deleteTarget ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !deleteBusy) {
+              setDeleteTarget(null);
+              setDeleteError("");
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                <SectionHeading icon={Trash2}>{labelLang === "de" ? "Entwurf löschen?" : "Удалить черновик?"}</SectionHeading>
+              </DialogTitle>
+              <DialogDescription>
+                {labelLang === "de"
+                  ? "Der Entwurf wird aus der aktiven Liste entfernt."
+                  : "Черновик будет удалён из активного списка."}
+              </DialogDescription>
+            </DialogHeader>
+            {deleteError ? <p role="alert" className="text-sm text-destructive">{deleteError}</p> : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
+                {labelLang === "de" ? "Abbrechen" : "Отмена"}
+              </Button>
+              <Button type="button" variant="destructive" data-action="write" disabled={deleteBusy} onClick={() => void deleteDraft()}>
+                {deleteBusy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Trash2 aria-hidden="true" className="size-3.5" />}
+                {labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
-}
+});

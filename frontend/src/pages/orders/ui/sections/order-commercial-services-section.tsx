@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import {
   Ban,
   BriefcaseMedical,
@@ -64,11 +64,19 @@ import type { CancelLeistungTarget } from "../cancel-leistung-dialog";
 import type { DeliverLeistungTarget } from "../deliver-leistung-dialog";
 import { OrderAmendmentsSection } from "../order-amendments-panel";
 import { OrderQuotesEmbeddedPanel } from "../order-commercial-panels";
-import { OrderGroupPanel } from "../order-group-panel";
 import { OrderLineTermsEditor } from "../order-line-terms-editor";
-import { OrderServiceGroupPanel } from "../order-service-group-panel";
-import { EmptyState, LineFact } from "../shared/orders-primitives";
+import { OrderServiceGroupPanel } from "../order-service-group-card";
+import {
+  EmptyState,
+  LineFact,
+  OrderSectionLoadingFallback,
+} from "../shared/orders-primitives";
 import type { PlannedCostEditorTarget } from "../sheets/order-planned-cost-sheet";
+
+const LazyOrderGroupPanel = lazy(async () => {
+  const mod = await import("../order-group-panel");
+  return { default: mod.OrderGroupPanel };
+});
 
 export type OrderCommercialServicesSectionProps = {
   orderDetail: OrderDetail;
@@ -170,7 +178,16 @@ export function OrderCommercialServicesSection({
   const [expandedLeistungIds, setExpandedLeistungIds] = useState<
     Record<string, boolean>
   >({});
-  const workspaceTaxProfiles = usePositionTaxProfiles(canAddLeistung);
+  const [groupSectionOpen, setGroupSectionOpen] = useState(false);
+  const hasExpandedLeistung = Object.values(expandedLeistungIds).some(Boolean);
+  const workspaceTaxProfiles = usePositionTaxProfiles(
+    canAddLeistung && hasExpandedLeistung,
+  );
+
+  const agencyServiceById = useMemo(
+    () => new Map(agencyServices.map((service) => [service.id, service])),
+    [agencyServices],
+  );
 
   const serviceGroupMetrics = useMemo(
     () => summarizeServiceGroupMetrics(orderServiceGroups),
@@ -380,9 +397,9 @@ export function OrderCommercialServicesSection({
               );
               const leistungTitle = agencyServiceLineDisplayName(
                 normalizeLeistungDescription(leistung.description),
-                agencyServices.find(
-                  (service) => service.id === leistung.agency_service_id,
-                ),
+                leistung.agency_service_id
+                  ? agencyServiceById.get(leistung.agency_service_id)
+                  : undefined,
                 t,
                 lang,
               );
@@ -419,7 +436,7 @@ export function OrderCommercialServicesSection({
               return (
                 <article
                   key={leistung.id}
-                  className="overflow-hidden rounded-xl border border-border/80 bg-card"
+                  className="overflow-hidden rounded-xl border border-border/80 bg-card [content-visibility:auto] [contain-intrinsic-size:auto_140px]"
                 >
                   <div className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
@@ -997,22 +1014,30 @@ export function OrderCommercialServicesSection({
         </div>
       </details>
 
-      <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
+      <details
+        open={groupSectionOpen}
+        onToggle={(event) => setGroupSectionOpen(event.currentTarget.open)}
+        className="group overflow-hidden rounded-xl border border-border/70 bg-card"
+      >
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
           <SectionHeading icon={UsersRound}>
             {lang === "de" ? "Auftragsgruppe" : "Групповой заказ"}
           </SectionHeading>
           <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
         </summary>
-        <div className="border-t border-border/60 p-4">
-          <OrderGroupPanel
-            key={orderDetail.id}
-            orderId={orderDetail.id}
-            refreshKey={`${String(orderDetail.total_estimated ?? "")}|${orderDetail.leistungen?.length ?? 0}`}
-            canManage={canManageOrderGroupAndAmendments}
-            onPayerSaved={onBumpReloadNonce}
-          />
-        </div>
+        {groupSectionOpen ? (
+          <div className="border-t border-border/60 p-4">
+            <Suspense fallback={<OrderSectionLoadingFallback label={t.common_loading} />}>
+              <LazyOrderGroupPanel
+                key={orderDetail.id}
+                orderId={orderDetail.id}
+                refreshKey={`${String(orderDetail.total_estimated ?? "")}|${orderDetail.leistungen?.length ?? 0}`}
+                canManage={canManageOrderGroupAndAmendments}
+                onPayerSaved={onBumpReloadNonce}
+              />
+            </Suspense>
+          </div>
+        ) : null}
       </details>
     </>
   );

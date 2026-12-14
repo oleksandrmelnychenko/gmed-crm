@@ -12,6 +12,7 @@ import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { updateOrderFollowupFlow } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import { FOLLOWUP_MILESTONES_ANCHOR_ID } from "../model/blocking-reasons";
 import {
   FOLLOWUP_MILESTONES,
@@ -31,6 +32,8 @@ import type { FollowupStatus, OrderFollowupFlow, OrderFollowupFormState } from "
 type Bilingual = (ru: string, de: string) => string;
 
 export const ORDER_FOLLOWUP_MILESTONES_ANCHOR = FOLLOWUP_MILESTONES_ANCHOR_ID;
+
+const FOLLOWUP_STATUS_OPTIONS = ["pending", "scheduled", "completed", "not_required"] as const;
 
 type Notice = { milestone: FollowupMilestone; text: string; tone: "success" | "error" };
 
@@ -66,102 +69,120 @@ export function OrderFollowupMilestones({
     const keys = followupMilestoneKeys(milestone);
     setBusy(`${milestone}:cancel`);
     setNotice(null);
-    try {
-      await updateOrderFollowupFlow(orderId, {
-        [keys.apiStatus]: "not_required",
-        cancel_open_visits_for: [milestone],
-      });
-      onFormChange((current) => ({ ...current, [keys.statusField]: "not_required" }));
-      const text = tx("Визит отменён.", "Termin abgesagt.");
-      setNotice({ milestone, text, tone: "success" });
-      toast.success(text);
-      onCreated();
-    } catch (error) {
-      const text =
-        error instanceof Error && error.message
-          ? error.message
-          : tx("Не удалось отменить визит.", "Der Termin konnte nicht abgesagt werden.");
-      setNotice({ milestone, text, tone: "error" });
-    } finally {
-      setConfirmCancel(null);
-      setBusy(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await updateOrderFollowupFlow(orderId, {
+            [keys.apiStatus]: "not_required",
+            cancel_open_visits_for: [milestone],
+          });
+          onFormChange((current) => ({ ...current, [keys.statusField]: "not_required" }));
+          const text = tx("Визит отменён.", "Termin abgesagt.");
+          setNotice({ milestone, text, tone: "success" });
+          toast.success(text);
+          onCreated();
+        } catch (error) {
+          const text =
+            error instanceof Error && error.message
+              ? error.message
+              : tx("Не удалось отменить визит.", "Der Termin konnte nicht abgesagt werden.");
+          setNotice({ milestone, text, tone: "error" });
+        }
+      },
+      () => {
+        setConfirmCancel(null);
+        setBusy(null);
+      },
+    );
   }
 
   async function create(milestone: FollowupMilestone, kind: "reminder" | "visit") {
     const keys = followupMilestoneKeys(milestone);
     const date = form[keys.dateField] || recommendedFollowupDate(flow, milestone);
     const title = followupMilestoneTitle(milestone, tx);
+    const anchor = flow.reminder_anchor_appointment_id;
+    const remindAt = kind === "reminder" ? followupReminderAt(date) : null;
+    if (kind === "reminder" && (!anchor || !currentUserId || !remindAt)) {
+      setNotice({
+        milestone,
+        text: tx(
+          "У заказа нет приёма, к которому можно привязать напоминание. Запланируйте визит.",
+          "Der Auftrag hat keinen Termin für die Erinnerung. Planen Sie einen Nachsorgetermin.",
+        ),
+        tone: "error",
+      });
+      return;
+    }
+    if (kind === "visit" && !patientId) {
+      setNotice({
+        milestone,
+        text: tx("Заказ не привязан к пациенту.", "Der Auftrag hat keinen Patienten."),
+        tone: "error",
+      });
+      return;
+    }
     setBusy(`${milestone}:${kind}`);
     setNotice(null);
-    try {
-      if (kind === "reminder") {
-        const anchor = flow.reminder_anchor_appointment_id;
-        const remindAt = followupReminderAt(date);
-        if (!anchor || !currentUserId || !remindAt) {
-          throw new Error(
-            tx(
-              "У заказа нет приёма, к которому можно привязать напоминание. Запланируйте визит.",
-              "Der Auftrag hat keinen Termin für die Erinnerung. Planen Sie einen Nachsorgetermin.",
-            ),
-          );
+    await runWithFinally(
+      async () => {
+        try {
+          if (kind === "reminder") {
+            await apiFetch(`/appointments/${anchor}/reminders`, {
+              method: "POST",
+              body: JSON.stringify({
+                user_id: currentUserId,
+                remind_at: remindAt,
+                title,
+                description: tx("Запланировано из заказа.", "Aus dem Auftrag geplant."),
+              }),
+            });
+          } else {
+            await apiFetch("/appointments", {
+              method: "POST",
+              body: JSON.stringify({
+                patient_id: patientId,
+                order_id: orderId,
+                owner_user_id: currentUserId,
+                appointment_type: "medical",
+                care_path_kind: "followup",
+                followup_milestone: milestone,
+                skip_medical_provider_binding: true,
+                title,
+                date,
+                time_start: null,
+                time_end: null,
+              }),
+            });
+          }
+          await updateOrderFollowupFlow(orderId, {
+            [keys.apiStatus]: "scheduled",
+            [keys.apiDate]: date,
+          });
+          onFormChange((current) => ({
+            ...current,
+            [keys.statusField]: "scheduled",
+            [keys.dateField]: date,
+          }));
+          const dateLabel = formatDateOnly(date, "de-DE", date);
+          const text =
+            kind === "reminder"
+              ? tx(`Напоминание на ${dateLabel} создано.`, `Erinnerung für ${dateLabel} erstellt.`)
+              : tx(`Визит на ${dateLabel} запланирован.`, `Termin am ${dateLabel} geplant.`);
+          setNotice({ milestone, text, tone: "success" });
+          toast.success(text);
+          onCreated();
+        } catch (error) {
+          const text =
+            error instanceof Error && error.message
+              ? error.message
+              : tx("Не удалось создать.", "Konnte nicht erstellt werden.");
+          setNotice({ milestone, text, tone: "error" });
         }
-        await apiFetch(`/appointments/${anchor}/reminders`, {
-          method: "POST",
-          body: JSON.stringify({
-            user_id: currentUserId,
-            remind_at: remindAt,
-            title,
-            description: tx("Запланировано из заказа.", "Aus dem Auftrag geplant."),
-          }),
-        });
-      } else {
-        if (!patientId) {
-          throw new Error(tx("Заказ не привязан к пациенту.", "Der Auftrag hat keinen Patienten."));
-        }
-        await apiFetch("/appointments", {
-          method: "POST",
-          body: JSON.stringify({
-            patient_id: patientId,
-            order_id: orderId,
-            owner_user_id: currentUserId,
-            appointment_type: "medical",
-            care_path_kind: "followup",
-            followup_milestone: milestone,
-            skip_medical_provider_binding: true,
-            title,
-            date,
-            time_start: null,
-            time_end: null,
-          }),
-        });
-      }
-      await updateOrderFollowupFlow(orderId, {
-        [keys.apiStatus]: "scheduled",
-        [keys.apiDate]: date,
-      });
-      onFormChange((current) => ({
-        ...current,
-        [keys.statusField]: "scheduled",
-        [keys.dateField]: date,
-      }));
-      const dateLabel = formatDateOnly(date, "de-DE", date);
-      const text =
-        kind === "reminder"
-          ? tx(`Напоминание на ${dateLabel} создано.`, `Erinnerung für ${dateLabel} erstellt.`)
-          : tx(`Визит на ${dateLabel} запланирован.`, `Termin am ${dateLabel} geplant.`);
-      setNotice({ milestone, text, tone: "success" });
-      toast.success(text);
-      onCreated();
-    } catch (error) {
-      const text =
-        error instanceof Error && error.message
-          ? error.message
-          : tx("Не удалось создать.", "Konnte nicht erstellt werden.");
-      setNotice({ milestone, text, tone: "error" });
-    } finally {
-      setBusy(null);
-    }
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   return (
@@ -247,7 +268,7 @@ export function OrderFollowupMilestones({
                     }
                     className="h-8 w-full rounded-md bg-background text-xs"
                   >
-                    {(["pending", "scheduled", "completed", "not_required"] as const).map((option) => (
+                    {FOLLOWUP_STATUS_OPTIONS.map((option) => (
                       <option
                         key={option}
                         value={option}

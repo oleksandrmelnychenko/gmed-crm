@@ -15,6 +15,7 @@ import { toast } from "@/components/ui/toast";
 import { downloadApiFile } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../../model/async-task";
 
 const CLINICAL_REPORT_SECTIONS = [
   { key: "warnings", ru: "Аллергии и CAVE", de: "Allergien und CAVE" },
@@ -67,23 +68,28 @@ export function ClinicalReportPdfAction({ patientId, className }: { patientId: s
     if (!patientId || selected.length === 0 || pending.current) return;
     pending.current = true;
     setBusy(true);
-    try {
-      const params = new URLSearchParams({ lang, sections: selected.join(",") });
-      await downloadApiFile(
-        `/patients/${encodeURIComponent(patientId)}/clinical.pdf?${params.toString()}`,
-        "medizinische-zusammenfassung.pdf",
-        { cache: "no-store" },
-      );
-      setOpen(false);
-    } catch {
-      toast.error(tx(
-        "Не удалось сформировать медицинскую сводку. Повторите попытку.",
-        "Die medizinische Zusammenfassung konnte nicht erstellt werden. Bitte erneut versuchen.",
-      ));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const params = new URLSearchParams({ lang, sections: selected.join(",") });
+          await downloadApiFile(
+            `/patients/${encodeURIComponent(patientId)}/clinical.pdf?${params.toString()}`,
+            "medizinische-zusammenfassung.pdf",
+            { cache: "no-store" },
+          );
+          setOpen(false);
+        } catch {
+          toast.error(tx(
+            "Не удалось сформировать медицинскую сводку. Повторите попытку.",
+            "Die medizinische Zusammenfassung konnte nicht erstellt werden. Bitte erneut versuchen.",
+          ));
+        }
+      },
+      () => {
+        pending.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   return <>
@@ -103,8 +109,9 @@ export function ClinicalReportPdfAction({ patientId, className }: { patientId: s
       {tx("Медицинская сводка (PDF)", "Medizinische Zusammenfassung (PDF)")}
     </Button>
 
-    <Dialog open={open} onOpenChange={setDialogOpen} allowImplicitDismissal>
-      <DialogContent className="flex max-h-[calc(100dvh-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-h-[92dvh] sm:max-w-2xl sm:pb-0">
+    {open ? (
+      <Dialog open onOpenChange={setDialogOpen} allowImplicitDismissal>
+        <DialogContent className="flex max-h-[calc(100dvh-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-h-[92dvh] sm:max-w-2xl sm:pb-0">
         <DialogHeader className="shrink-0 gap-1.5 border-b border-border/70 bg-muted/20 px-4 py-3.5 pr-12 sm:px-5 sm:pr-14">
           <DialogTitle className="flex min-w-0 items-start gap-2 pr-0 text-base leading-snug sm:leading-snug">
             <SectionHeading icon={FileHeart}>{tx("Состав медицинской сводки", "Inhalt der medizinischen Zusammenfassung")}</SectionHeading>
@@ -176,5 +183,6 @@ export function ClinicalReportPdfAction({ patientId, className }: { patientId: s
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    ) : null}
   </>;
 }

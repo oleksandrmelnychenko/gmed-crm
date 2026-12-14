@@ -61,7 +61,128 @@ import {
   signedContractScanContentMatches,
   signedContractScanRefusalText,
 } from "../../model/signed-contract-scan";
+import { runWithFinally } from "../../model/async-task";
 import { patientInvoiceStatusReasonTooShort } from "../sheets/patient-financial-dialogs";
+
+const EMPTY_INVOICE_STATUS_OPTIONS: InvoiceStatus[] = [];
+
+async function saveInvoiceStatusWithConfirmations({
+  invoiceManageId,
+  invoiceStatusForm,
+  managedInvoiceReleased,
+  lang,
+  failedUpdateLabel,
+}: {
+  invoiceManageId: string;
+  invoiceStatusForm: InvoiceStatusFormState;
+  managedInvoiceReleased: boolean;
+  lang: Lang;
+  failedUpdateLabel: string;
+}) {
+  const confirmed: Record<string, boolean> = {};
+  while (true) {
+    try {
+      await updateInvoiceStatus(invoiceManageId, {
+        status: invoiceStatusForm.status,
+        due_date: toOptional(invoiceStatusForm.dueDate),
+        ...(managedInvoiceReleased
+          ? { reason: toOptional(invoiceStatusForm.notes) }
+          : { notes: toOptional(invoiceStatusForm.notes) }),
+        ...confirmed,
+      });
+      return;
+    } catch (error) {
+      const field = invoiceConfirmationField(error);
+      if (
+        !field ||
+        confirmed[field] ||
+        !window.confirm(localizeInvoiceError(error, lang, failedUpdateLabel))
+      ) {
+        throw error;
+      }
+      confirmed[field] = true;
+    }
+  }
+}
+
+async function persistFrameworkContractCreate({
+  patientId,
+  contractCreateForm,
+  contractSignedScanFile,
+  clientReference,
+  draftIdRef,
+  saveSignedContractScan,
+}: {
+  patientId: string;
+  contractCreateForm: ContractFormState;
+  contractSignedScanFile: File | null;
+  clientReference: string;
+  draftIdRef: { current: string | null };
+  saveSignedContractScan: (patientId: string, file: File, signedAtIso: string | null) => Promise<unknown>;
+}): Promise<"invalid_scan" | "ok"> {
+  if (contractSignedScanFile) {
+    if (!(await signedContractScanContentMatches(contractSignedScanFile))) {
+      return "invalid_scan";
+    }
+    const signedAtIso =
+      berlinLocalInputToIso(contractCreateForm.signedAt) ??
+      notLaterThanNow(berlinLocalInputToIso(`${contractCreateForm.validFrom}T12:00`));
+    const contractId =
+      draftIdRef.current ??
+      (
+        await createFrameworkContract({
+          patient_id: patientId,
+          status: "draft",
+          valid_from: contractCreateForm.validFrom,
+          client_reference: clientReference,
+        })
+      ).id;
+    draftIdRef.current = contractId;
+    await saveSignedContractScan(patientId, contractSignedScanFile, signedAtIso);
+    await updateFrameworkContractStatus(contractId, {
+      status: "signed",
+      signed_at: signedAtIso,
+    });
+    clearApiCache("/documents");
+    clearApiCache(`/patients/${patientId}/documents`);
+    clearApiCache(`/patients/${patientId}/framework-contracts`);
+    return "ok";
+  }
+  await createFrameworkContract({
+    patient_id: patientId,
+    status: contractCreateForm.status,
+    valid_from: contractCreateForm.validFrom,
+    signed_at: berlinLocalInputToIso(contractCreateForm.signedAt),
+    client_reference: clientReference,
+  });
+  return "ok";
+}
+
+async function persistFrameworkContractStatusUpdate({
+  patientId,
+  contractStatusId,
+  contractStatusForm,
+  contractStatusScanFile,
+  saveSignedContractScan,
+}: {
+  patientId: string | undefined;
+  contractStatusId: string;
+  contractStatusForm: ContractFormState;
+  contractStatusScanFile: File | null;
+  saveSignedContractScan: (patientId: string, file: File, signedAtIso: string | null) => Promise<unknown>;
+}) {
+  const signedAtIso = berlinLocalInputToIso(contractStatusForm.signedAt);
+  if (patientId && contractStatusForm.status === "signed" && contractStatusScanFile) {
+    await saveSignedContractScan(patientId, contractStatusScanFile, signedAtIso);
+    clearApiCache("/documents");
+    clearApiCache(`/patients/${patientId}/documents`);
+  }
+  await updateFrameworkContractStatus(contractStatusId, {
+    status: contractStatusForm.status,
+    signed_at: signedAtIso,
+  });
+  if (patientId) clearApiCache(`/patients/${patientId}/framework-contracts`);
+}
 
 type UsePatientDetailFinancialActionsParams = {
   id: string | undefined;
@@ -203,56 +324,37 @@ export function usePatientDetailFinancialActions({
     setContractBusy(true);
     setContractError("");
     setTabActionError("");
-    try {
-      if (contractSignedScanFile) {
-        if (!(await signedContractScanContentMatches(contractSignedScanFile))) {
-          setContractError(l("patient_contract_scan_type"));
-          return;
+    await runWithFinally(
+      async () => {
+        try {
+          const outcome = await persistFrameworkContractCreate({
+            patientId: id,
+            contractCreateForm,
+            contractSignedScanFile,
+            clientReference,
+            draftIdRef: contractCreateDraftIdRef,
+            saveSignedContractScan,
+          });
+          if (outcome === "invalid_scan") {
+            setContractError(l("patient_contract_scan_type"));
+            return;
+          }
+          toast.success(t.common_active);
+          contractCreateClientRef.current = null;
+          contractCreateDraftIdRef.current = null;
+          setContractSignedScanFile(null);
+          setContractCreateOpen(false);
+          setContractCreateForm(blankContractForm());
+          reload();
+        } catch (error) {
+          setContractError(contractScanAwareErrorMessage(error, t.common_failed_create));
         }
-        const signedAtIso =
-          berlinLocalInputToIso(contractCreateForm.signedAt) ??
-          notLaterThanNow(berlinLocalInputToIso(`${contractCreateForm.validFrom}T12:00`));
-        const contractId =
-          contractCreateDraftIdRef.current ??
-          (
-            await createFrameworkContract({
-              patient_id: id,
-              status: "draft",
-              valid_from: contractCreateForm.validFrom,
-              client_reference: clientReference,
-            })
-          ).id;
-        contractCreateDraftIdRef.current = contractId;
-        await saveSignedContractScan(id, contractSignedScanFile, signedAtIso);
-        await updateFrameworkContractStatus(contractId, {
-          status: "signed",
-          signed_at: signedAtIso,
-        });
-        clearApiCache("/documents");
-        clearApiCache(`/patients/${id}/documents`);
-        clearApiCache(`/patients/${id}/framework-contracts`);
-      } else {
-        await createFrameworkContract({
-          patient_id: id,
-          status: contractCreateForm.status,
-          valid_from: contractCreateForm.validFrom,
-          signed_at: berlinLocalInputToIso(contractCreateForm.signedAt),
-          client_reference: clientReference,
-        });
-      }
-      toast.success(t.common_active);
-      contractCreateClientRef.current = null;
-      contractCreateDraftIdRef.current = null;
-      setContractSignedScanFile(null);
-      setContractCreateOpen(false);
-      setContractCreateForm(blankContractForm());
-      reload();
-    } catch (error) {
-      setContractError(contractScanAwareErrorMessage(error, t.common_failed_create));
-    } finally {
-      contractCreateInFlightRef.current = false;
-      setContractBusy(false);
-    }
+      },
+      () => {
+        contractCreateInFlightRef.current = false;
+        setContractBusy(false);
+      },
+    );
   }
 
   function openContractStatusEditor(contract: ContractItem) {
@@ -331,28 +433,29 @@ export function usePatientDetailFinancialActions({
     setContractBusy(true);
     setContractError("");
     setTabActionError("");
-    try {
-      const signedAtIso = berlinLocalInputToIso(contractStatusForm.signedAt);
-      if (id && contractStatusForm.status === "signed" && contractStatusScanFile) {
-        await saveSignedContractScan(id, contractStatusScanFile, signedAtIso);
-        clearApiCache("/documents");
-        clearApiCache(`/patients/${id}/documents`);
-      }
-      await updateFrameworkContractStatus(contractStatusId, {
-        status: contractStatusForm.status,
-        signed_at: signedAtIso,
-      });
-      if (id) clearApiCache(`/patients/${id}/framework-contracts`);
-      toast.success(t.common_active);
-      setContractStatusScanFile(null);
-      setContractStatusId("");
-      setContractStatusForm(blankContractForm());
-      reload();
-    } catch (error) {
-      setContractError(contractScanAwareErrorMessage(error, t.common_failed_update));
-    } finally {
-      setContractBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await persistFrameworkContractStatusUpdate({
+            patientId: id,
+            contractStatusId,
+            contractStatusForm,
+            contractStatusScanFile,
+            saveSignedContractScan,
+          });
+          toast.success(t.common_active);
+          setContractStatusScanFile(null);
+          setContractStatusId("");
+          setContractStatusForm(blankContractForm());
+          reload();
+        } catch (error) {
+          setContractError(contractScanAwareErrorMessage(error, t.common_failed_update));
+        }
+      },
+      () => {
+        setContractBusy(false);
+      },
+    );
   }
 
   function openInvoiceManager(invoice: InvoiceItem) {
@@ -370,14 +473,22 @@ export function usePatientDetailFinancialActions({
     setInvoiceManageId("");
   }
 
-  const managedInvoice = invoices.find((invoice) => invoice.id === invoiceManageId);
+  const managedInvoice = invoiceManageId
+    ? invoices.find((invoice) => invoice.id === invoiceManageId)
+    : undefined;
   const managedInvoiceReleased = Boolean(managedInvoice && isInvoiceReleased(managedInvoice));
   const invoiceStatusNeedsReason = Boolean(
     managedInvoice && statusChangeReasonKind(managedInvoice, invoiceStatusForm.status),
   );
   const managedInvoiceStatus = managedInvoice?.status ?? "";
-  const availableInvoiceStatusOptions = INVOICE_STATUS_OPTIONS.filter((status) =>
-    canPickInvoiceStatus(managedInvoiceStatus, status),
+  const availableInvoiceStatusOptions = useMemo(
+    () =>
+      invoiceManageId
+        ? INVOICE_STATUS_OPTIONS.filter((status) =>
+            canPickInvoiceStatus(managedInvoiceStatus, status),
+          )
+        : EMPTY_INVOICE_STATUS_OPTIONS,
+    [invoiceManageId, managedInvoiceStatus],
   );
 
   function handleInvoiceStatusValueChange(value: string) {
@@ -408,42 +519,30 @@ export function usePatientDetailFinancialActions({
     setInvoiceBusy(true);
     setInvoiceStatusError("");
     setTabActionError("");
-    try {
-      const confirmed: Record<string, boolean> = {};
-      for (;;) {
+    await runWithFinally(
+      async () => {
         try {
-          await updateInvoiceStatus(invoiceManageId, {
-            status: invoiceStatusForm.status,
-            due_date: toOptional(invoiceStatusForm.dueDate),
-            ...(managedInvoiceReleased
-              ? { reason: toOptional(invoiceStatusForm.notes) }
-              : { notes: toOptional(invoiceStatusForm.notes) }),
-            ...confirmed,
+          await saveInvoiceStatusWithConfirmations({
+            invoiceManageId,
+            invoiceStatusForm,
+            managedInvoiceReleased,
+            lang,
+            failedUpdateLabel: t.common_failed_update,
           });
-          break;
+          toast.success(t.common_active);
+          setInvoiceStatusError("");
+          setDunningError("");
+          setInvoiceManageId("");
+          reload();
         } catch (error) {
-          const field = invoiceConfirmationField(error);
-          if (
-            !field ||
-            confirmed[field] ||
-            !window.confirm(localizeInvoiceError(error, lang, t.common_failed_update))
-          ) {
-            throw error;
-          }
-          confirmed[field] = true;
+          setInvoiceStatusError(localizeInvoiceError(error, lang, t.common_failed_update));
         }
-      }
-      toast.success(t.common_active);
-      setInvoiceStatusError("");
-      setDunningError("");
-      setInvoiceManageId("");
-      reload();
-    } catch (error) {
-      setInvoiceStatusError(localizeInvoiceError(error, lang, t.common_failed_update));
-    } finally {
-      invoiceStatusInFlightRef.current = false;
-      setInvoiceBusy(false);
-    }
+      },
+      () => {
+        invoiceStatusInFlightRef.current = false;
+        setInvoiceBusy(false);
+      },
+    );
   }
 
   async function handleCreateDunning() {
@@ -454,21 +553,26 @@ export function usePatientDetailFinancialActions({
     setDunningBusy(true);
     setDunningError("");
     setTabActionError("");
-    try {
-      const created = await createInvoiceDunningEvent<DunningEvent>(invoiceManageId, {
-        level: nextLevel,
-        note: toOptional(dunningNote),
-      });
-      appendDunningEvent(created);
-      setDunningNote("");
-      toast.success(t.common_active);
-      reload();
-    } catch (error) {
-      setDunningError(localizeInvoiceError(error, lang, t.common_failed_create));
-    } finally {
-      dunningCreateInFlightRef.current = false;
-      setDunningBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await createInvoiceDunningEvent<DunningEvent>(invoiceManageId, {
+            level: nextLevel,
+            note: toOptional(dunningNote),
+          });
+          appendDunningEvent(created);
+          setDunningNote("");
+          toast.success(t.common_active);
+          reload();
+        } catch (error) {
+          setDunningError(localizeInvoiceError(error, lang, t.common_failed_create));
+        }
+      },
+      () => {
+        dunningCreateInFlightRef.current = false;
+        setDunningBusy(false);
+      },
+    );
   }
 
   return {

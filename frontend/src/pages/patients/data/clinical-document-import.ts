@@ -438,10 +438,13 @@ export function clinicalImportStoredDocumentMessage(error: unknown, lang: Clinic
     : `Файл сохранён в документах пациента как медицинский документ (источник «Импорт медицинского документа»), но распознавание не запущено. ${reason}`;
 }
 
-export function fetchClinicalDocumentImports(patientId: string) {
+export function fetchClinicalDocumentImports(
+  patientId: string,
+  options?: { signal?: AbortSignal },
+) {
   return apiFetch<{ items: ClinicalDocumentImportSummary[] }>(
     `/patients/${patientId}/clinical-document-imports`,
-    { cache: "no-store" },
+    options?.signal ? { cache: "no-store", signal: options.signal } : { cache: "no-store" },
   );
 }
 

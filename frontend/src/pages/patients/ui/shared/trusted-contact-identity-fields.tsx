@@ -8,19 +8,15 @@ import { cn } from "@/lib/utils";
 
 import type { PatientTrustedContactFormState } from "../../model/list-model";
 
-export function TrustedContactIdentityFields({
-  contact,
-  lang,
-  disabled = false,
-  inputClassName,
-  onChange,
-}: {
+export function TrustedContactIdentityFields(props: {
   contact: PatientTrustedContactFormState;
   lang: string;
   disabled?: boolean;
   inputClassName?: string;
   onChange: (patch: Partial<PatientTrustedContactFormState>) => void;
 }) {
+  const { contact, lang, inputClassName, onChange } = props;
+  const disabled = props.disabled ?? false;
   const id = useId().replace(/[^a-zA-Z0-9-]/g, "");
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   return (

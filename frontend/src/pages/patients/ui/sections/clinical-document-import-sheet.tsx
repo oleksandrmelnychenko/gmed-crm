@@ -44,6 +44,7 @@ import {
   type PatientIdentityReference,
 } from "@/pages/patients/data/clinical-document-subject";
 import {
+  medicationCandidateReviewBlockReason,
   medicationReviewDecisionSummary,
   partitionMedicationReviewSelection,
   setMedicationCandidateReviewDecision,
@@ -56,13 +57,15 @@ import {
   prefillConstructorFields,
   type ConstructorFields,
 } from "../../data/clinical-import-constructor";
+import { runWithFinally } from "../../model/async-task";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 import { ClinicalImportConstructorForm } from "./clinical-import-constructor-form";
 import {
-  getMatchingBatchMedicationCount,
   getMedicationDisposition,
-  getMedicationSeriesOptions,
-  isCandidateSelectionBlocked,
+  indexMedicationSeriesByIdentity,
+  indexSelectedBatchMedicationCounts,
+  lookupMatchingBatchMedicationCount,
+  lookupMedicationSeriesOptions,
   runClinicalDocumentImportApply,
 } from "./clinical-document-import/apply-flow";
 import { ClinicalImportCandidateCard } from "./clinical-document-import/candidate-card";
@@ -96,17 +99,17 @@ import { ImportUploadHistoryView } from "./clinical-document-import/import-uploa
 export type { ExistingClinicalImportItem, ExistingClinicalImportItems };
 export { buildOpenedImportState };
 
-export function ClinicalDocumentImportSheet({
-  open,
-  onOpenChange,
-  initialImport = null,
-  onInitialImportConsumed,
-  patientId,
-  patientIdentity,
-  lang,
-  existingItems,
-  onApply,
-}: {
+function isForbiddenImportError(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 403;
+}
+
+function formatImportHistoryError(error: unknown, lang: string): string {
+  const isDe = lang === "de";
+  const prefix = isDe ? "Verlauf nicht verfügbar: " : "История недоступна: ";
+  return `${prefix}${clinicalImportErrorReason(error, isDe ? "de" : "ru")}`;
+}
+
+export function ClinicalDocumentImportSheet(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialImport?: ClinicalDocumentImport | null;
@@ -122,11 +125,25 @@ export function ClinicalDocumentImportSheet({
     candidatePayloads: ClinicalDocumentCandidatePayloads,
   ) => Promise<ApplyResult>;
 }) {
+  const {
+    open,
+    onOpenChange,
+    onInitialImportConsumed,
+    patientId,
+    patientIdentity,
+    lang,
+    existingItems,
+    onApply,
+  } = props;
+  const initialImport = props.initialImport ?? null;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const importLang = lang === "de" ? "de" : "ru";
-  const isForbiddenError = (error: unknown) => error instanceof ApiRequestError && error.status === 403;
-  const historyErrorMessage = (error: unknown) =>
-    `${tx("История недоступна: ", "Verlauf nicht verfügbar: ")}${clinicalImportErrorReason(error, importLang)}`;
+  const isForbiddenError = isForbiddenImportError;
+  const historyErrorMessage = (error: unknown) => formatImportHistoryError(error, lang);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
   const fileRef = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewRequestSeqRef = useRef(0);
@@ -201,8 +218,8 @@ export function ClinicalDocumentImportSheet({
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setImportRefused(isForbiddenError(error));
-          setHistoryError(historyErrorMessage(error));
+          setImportRefused(isForbiddenImportError(error));
+          setHistoryError(formatImportHistoryError(error, langRef.current));
         }
       })
       .finally(() => {
@@ -211,7 +228,7 @@ export function ClinicalDocumentImportSheet({
     return () => {
       cancelled = true;
     };
-  }, [open, patientId, lang]);
+  }, [open, patientId]);
 
   useEffect(() => {
     if (!open || !hasActiveHistoryJobs) return;
@@ -270,29 +287,29 @@ export function ClinicalDocumentImportSheet({
   async function refreshHistory(silent = false) {
     if (!silent) setHistoryLoading(true);
     setHistoryError("");
-    try {
-      const response = await fetchClinicalDocumentImports(patientId);
-      setImports(response.items);
-      setImportRefused(false);
-    } catch (error) {
-      setImportRefused(isForbiddenError(error));
-      setHistoryError(historyErrorMessage(error));
-    } finally {
-      if (!silent) setHistoryLoading(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const response = await fetchClinicalDocumentImports(patientId);
+          setImports(response.items);
+          setImportRefused(false);
+        } catch (error) {
+          setImportRefused(isForbiddenError(error));
+          setHistoryError(historyErrorMessage(error));
+        }
+      },
+      () => {
+        if (!silent) setHistoryLoading(false);
+      },
+    );
   }
 
   async function loadPreview(documentId: string) {
     clearPreview();
     const requestSeq = previewRequestSeqRef.current;
+    let nextPreview: Awaited<ReturnType<typeof createDocumentPreviewObjectUrl>>;
     try {
-      const nextPreview = await createDocumentPreviewObjectUrl(documentId);
-      if (!mountedRef.current || previewRequestSeqRef.current !== requestSeq) {
-        revokeDocumentPreviewObjectUrl(nextPreview.url);
-        return;
-      }
-      previewUrlRef.current = nextPreview.url;
-      setPreview(nextPreview);
+      nextPreview = await createDocumentPreviewObjectUrl(documentId);
     } catch (error) {
       if (!mountedRef.current || previewRequestSeqRef.current !== requestSeq) return;
       setPreviewError(
@@ -300,58 +317,101 @@ export function ClinicalDocumentImportSheet({
           ? error.message
           : tx("Предпросмотр недоступен", "Vorschau nicht verfügbar"),
       );
+      return;
+    }
+    if (!mountedRef.current || previewRequestSeqRef.current !== requestSeq) {
+      revokeDocumentPreviewObjectUrl(nextPreview.url);
+      return;
+    }
+    previewUrlRef.current = nextPreview.url;
+    setPreview(nextPreview);
+  }
+
+  function syncSourcePageForCandidate(
+    candidate: ClinicalDocumentImportCandidate | null | undefined,
+  ) {
+    if (candidate?.source.page && candidate.source.page > 0) {
+      setSourcePageNumber(clinicalDocumentPreviewPage(candidate.source.page, null));
     }
   }
 
   function applyOpenedImport(detail: ClinicalDocumentImport) {
     const nextState = buildOpenedImportState(detail);
+    const initialCandidate = nextState.candidates.find(
+      (item) => item.id === nextState.activeCandidateId,
+    );
     setDocumentImport(detail);
     setCandidates(nextState.candidates);
     setActiveCandidateId(nextState.activeCandidateId);
-    setSourcePageNumber(1);
+    setSourcePageNumber(
+      initialCandidate?.source.page && initialCandidate.source.page > 0
+        ? clinicalDocumentPreviewPage(initialCandidate.source.page, null)
+        : 1,
+    );
     setActiveTab("all");
     setSourceCountry(nextState.sourceCountry);
     setPatientIdentityConfirmed(nextState.patientIdentityConfirmed);
   }
 
+  const effectHandlersRef = useRef({
+    applyOpenedImport,
+    loadPreview,
+    onInitialImportConsumed,
+    refreshHistory,
+    syncSourcePageForCandidate,
+  });
+  useEffect(() => {
+    effectHandlersRef.current = {
+      applyOpenedImport,
+      loadPreview,
+      onInitialImportConsumed,
+      refreshHistory,
+      syncSourcePageForCandidate,
+    };
+  });
+
   useEffect(() => {
     if (!open || !initialImport || consumedInitialImportRef.current === initialImport) return;
     consumedInitialImportRef.current = initialImport;
-    applyOpenedImport(initialImport);
-    void loadPreview(initialImport.document_id);
+    effectHandlersRef.current.applyOpenedImport(initialImport);
+    void effectHandlersRef.current.loadPreview(initialImport.document_id);
+    const isDe = langRef.current === "de";
     if (["queued", "processing"].includes(initialImport.status)) {
       toast.success(
-        tx(
-          "Документ поставлен в очередь на распознавание",
-          "Dokument wurde zur Erkennung eingereiht",
-        ),
+        isDe
+          ? "Dokument wurde zur Erkennung eingereiht"
+          : "Документ поставлен в очередь на распознавание",
       );
     } else if (initialImport.status === "review_required") {
       toast.info(
-        tx(
-          "Открыт существующий черновик распознавания — при необходимости нажмите «Пересканировать документ»",
-          "Vorhandener Erkennungsentwurf geöffnet — bei Bedarf «Dokument neu scannen» klicken",
-        ),
+        isDe
+          ? "Vorhandener Erkennungsentwurf geöffnet — bei Bedarf «Dokument neu scannen» klicken"
+          : "Открыт существующий черновик распознавания — при необходимости нажмите «Пересканировать документ»",
       );
     }
-    onInitialImportConsumed?.();
+    effectHandlersRef.current.onInitialImportConsumed?.();
   }, [open, initialImport]);
 
   async function openImportSnapshot(item: ClinicalDocumentImportSummary) {
     setHistoryBusyId(item.id);
-    try {
-      const detail = await fetchClinicalDocumentImport(patientId, item.id);
-      applyOpenedImport(detail);
-      await loadPreview(detail.document_id);
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось открыть снимок", "Snapshot konnte nicht geöffnet werden"),
-      );
-    } finally {
-      setHistoryBusyId(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const detail = await fetchClinicalDocumentImport(patientId, item.id);
+          applyOpenedImport(detail);
+          await loadPreview(detail.document_id);
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось открыть снимок", "Snapshot konnte nicht geöffnet werden"),
+          );
+        }
+      },
+      () => {
+        setHistoryBusyId(null);
+      },
+    );
   }
 
   async function deleteHistoryImport() {
@@ -368,31 +428,38 @@ export function ClinicalDocumentImportSheet({
       return;
     }
 
+    const currentImportId = documentImport?.id ?? null;
     setDeleteBusy(true);
     setHistoryBusyId(target.id);
-    try {
-      await deleteClinicalDocumentImport(patientId, target.id);
-      setImports((current) => current.filter((item) => item.id !== target.id));
-      if (documentImport?.id === target.id) {
-        clearPreview();
-        setDocumentImport(null);
-        setCandidates([]);
-        setActiveCandidateId(null);
-        setSourcePageNumber(1);
-        setActiveTab("all");
-      }
-      setDeleteTarget(null);
-      toast.success(tx("Обработка удалена из истории", "Verarbeitung wurde aus dem Verlauf entfernt"));
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось удалить обработку", "Verarbeitung konnte nicht gelöscht werden"),
-      );
-    } finally {
-      setDeleteBusy(false);
-      setHistoryBusyId(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await deleteClinicalDocumentImport(patientId, target.id);
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось удалить обработку", "Verarbeitung konnte nicht gelöscht werden"),
+          );
+          return;
+        }
+        setImports((current) => current.filter((item) => item.id !== target.id));
+        if (currentImportId === target.id) {
+          clearPreview();
+          setDocumentImport(null);
+          setCandidates([]);
+          setActiveCandidateId(null);
+          setSourcePageNumber(1);
+          setActiveTab("all");
+        }
+        setDeleteTarget(null);
+        toast.success(tx("Обработка удалена из истории", "Verarbeitung wurde aus dem Verlauf entfernt"));
+      },
+      () => {
+        setDeleteBusy(false);
+        setHistoryBusyId(null);
+      },
+    );
   }
 
   async function abandonHistoryImport(item: ClinicalDocumentImportSummary) {
@@ -410,19 +477,26 @@ export function ClinicalDocumentImportSheet({
       return;
     }
     setHistoryBusyId(item.id);
-    try {
-      const updated = await abandonClinicalDocumentImport(patientId, item.id, trimmed);
-      setImports((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: updated.status, abandon_reason: updated.abandon_reason ?? trimmed } : entry)));
-      toast.success(tx("Применение прервано", "Übernahme abgebrochen"));
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось прервать применение", "Übernahme konnte nicht abgebrochen werden"),
-      );
-    } finally {
-      setHistoryBusyId(null);
-    }
+    await runWithFinally(
+      async () => {
+        let updated: Awaited<ReturnType<typeof abandonClinicalDocumentImport>>;
+        try {
+          updated = await abandonClinicalDocumentImport(patientId, item.id, trimmed);
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось прервать применение", "Übernahme konnte nicht abgebrochen werden"),
+          );
+          return;
+        }
+        setImports((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: updated.status, abandon_reason: updated.abandon_reason ?? trimmed } : entry)));
+        toast.success(tx("Применение прервано", "Übernahme abgebrochen"));
+      },
+      () => {
+        setHistoryBusyId(null);
+      },
+    );
   }
 
   function returnToHistory() {
@@ -459,29 +533,9 @@ export function ClinicalDocumentImportSheet({
     }
 
     async function poll() {
+      let next: ClinicalDocumentImport;
       try {
-        const next = await fetchClinicalDocumentImport(patientId, importId);
-        if (cancelled) return;
-        consecutiveFailures = 0;
-        errorReported = false;
-        setDocumentImport(next);
-        if (!["queued", "processing"].includes(next.status)) {
-          void refreshHistory(true);
-        }
-        if (next.status === "review_required") {
-          setCandidates((current) => mergeReviewCandidates(next.draft.candidates, current));
-          setSourceCountry(deriveClinicalImportSourceCountry(next.draft.candidates));
-          setPatientIdentityConfirmed(false);
-          setActiveCandidateId((activeId) =>
-            activeId && next.draft.candidates.some((item) => item.id === activeId)
-              ? activeId
-              : (next.draft.candidates[0]?.id ?? null),
-          );
-          return;
-        }
-        if (["queued", "processing"].includes(next.status)) {
-          schedule(IMPORT_POLL_BASE_DELAY_MS);
-        }
+        next = await fetchClinicalDocumentImport(patientId, importId);
       } catch (error) {
         if (cancelled) return;
         consecutiveFailures += 1;
@@ -490,7 +544,9 @@ export function ClinicalDocumentImportSheet({
           toast.error(
             error instanceof Error
               ? error.message
-              : tx("Ошибка обработки", "Verarbeitungsfehler"),
+              : langRef.current === "de"
+                ? "Verarbeitungsfehler"
+                : "Ошибка обработки",
           );
         }
         const retryDelay = Math.min(
@@ -498,6 +554,30 @@ export function ClinicalDocumentImportSheet({
           IMPORT_POLL_MAX_DELAY_MS,
         );
         schedule(retryDelay);
+        return;
+      }
+      if (cancelled) return;
+      consecutiveFailures = 0;
+      errorReported = false;
+      setDocumentImport(next);
+      if (!["queued", "processing"].includes(next.status)) {
+        void effectHandlersRef.current.refreshHistory(true);
+      }
+      if (next.status === "review_required") {
+        setCandidates((current) => mergeReviewCandidates(next.draft.candidates, current));
+        setSourceCountry(deriveClinicalImportSourceCountry(next.draft.candidates));
+        setPatientIdentityConfirmed(false);
+        const firstCandidate = next.draft.candidates[0] ?? null;
+        setActiveCandidateId((activeId) =>
+          activeId && next.draft.candidates.some((item) => item.id === activeId)
+            ? activeId
+            : (firstCandidate?.id ?? null),
+        );
+        effectHandlersRef.current.syncSourcePageForCandidate(firstCandidate);
+        return;
+      }
+      if (["queued", "processing"].includes(next.status)) {
+        schedule(IMPORT_POLL_BASE_DELAY_MS);
       }
     }
 
@@ -506,25 +586,52 @@ export function ClinicalDocumentImportSheet({
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [pollingImportId, shouldPoll, patientId, lang]);
+  }, [pollingImportId, shouldPoll, patientId]);
 
+  const medicationSeriesIndex = useMemo(
+    () => indexMedicationSeriesByIdentity(existingItems),
+    [existingItems],
+  );
+  const selectedBatchMedicationCounts = useMemo(
+    () => indexSelectedBatchMedicationCounts(candidates),
+    [candidates],
+  );
   const medicationDispositionFor = (candidate: ClinicalDocumentImportCandidate) =>
     getMedicationDisposition(candidate);
   const medicationSeriesOptionsFor = (candidate: ClinicalDocumentImportCandidate) =>
-    getMedicationSeriesOptions(candidate, existingItems);
+    lookupMedicationSeriesOptions(candidate, medicationSeriesIndex);
   const matchingBatchMedicationCountFor = (candidate: ClinicalDocumentImportCandidate) =>
-    getMatchingBatchMedicationCount(candidate, candidates);
-  const candidateSelectionBlocked = (candidate: ClinicalDocumentImportCandidate) =>
-    isCandidateSelectionBlocked(candidate, candidates, existingItems);
-  const { selected, blockedSelected } = partitionMedicationReviewSelection(
-    candidates,
-    (candidate) => medicationSeriesOptionsFor(candidate).length,
-    matchingBatchMedicationCountFor,
+    lookupMatchingBatchMedicationCount(candidate, selectedBatchMedicationCounts);
+  const { selected, blockedSelected } = useMemo(
+    () =>
+      partitionMedicationReviewSelection(
+        candidates,
+        (candidate) => lookupMedicationSeriesOptions(candidate, medicationSeriesIndex).length,
+        (candidate) => lookupMatchingBatchMedicationCount(candidate, selectedBatchMedicationCounts),
+      ),
+    [candidates, medicationSeriesIndex, selectedBatchMedicationCounts],
   );
-  const medicationReview = medicationReviewDecisionSummary(candidates);
-  const frozenMedicationSelectionCount = candidates.filter(
-    (candidate) => candidate.target === "medication" && candidate.selected,
-  ).length;
+  const medicationReview = useMemo(
+    () => medicationReviewDecisionSummary(candidates),
+    [candidates],
+  );
+  const { frozenMedicationSelectionCount, candidateCountByTarget, candidatesById } = useMemo(() => {
+    let frozenSelected = 0;
+    const counts = new Map<ClinicalDocumentImportTarget, number>();
+    const byId = new Map<string, ClinicalDocumentImportCandidate>();
+    for (const candidate of candidates) {
+      byId.set(candidate.id, candidate);
+      counts.set(candidate.target, (counts.get(candidate.target) ?? 0) + 1);
+      if (candidate.target === "medication" && candidate.selected) {
+        frozenSelected += 1;
+      }
+    }
+    return {
+      frozenMedicationSelectionCount: frozenSelected,
+      candidateCountByTarget: counts,
+      candidatesById: byId,
+    };
+  }, [candidates]);
   const medicationSelectedCount = documentImport?.status === "review_required"
     ? medicationReview.included
     : frozenMedicationSelectionCount;
@@ -532,13 +639,7 @@ export function ClinicalDocumentImportSheet({
     () => candidates.filter((item) => activeTab === "all" || item.target === activeTab),
     [activeTab, candidates],
   );
-  const activeCandidate = candidates.find((item) => item.id === activeCandidateId) ?? null;
-  useEffect(() => {
-    const candidatePage = activeCandidate?.source.page;
-    if (candidatePage && candidatePage > 0) {
-      setSourcePageNumber(clinicalDocumentPreviewPage(candidatePage, null));
-    }
-  }, [activeCandidate?.id, activeCandidate?.source.page]);
+  const activeCandidate = activeCandidateId ? candidatesById.get(activeCandidateId) ?? null : null;
   const sourcePages = useMemo(
     () => clinicalDocumentTextPages(documentImport?.draft),
     [documentImport?.draft],
@@ -547,12 +648,6 @@ export function ClinicalDocumentImportSheet({
     (page) => page.pageNumber === sourcePageNumber,
   ) ?? sourcePages[0] ?? null;
   const pageSelection = sourceSelection.page === selectedSourcePage?.pageNumber ? sourceSelection.text : "";
-  useEffect(() => {
-    if (sourcePages.length === 0) return;
-    if (!sourcePages.some((page) => page.pageNumber === sourcePageNumber)) {
-      setSourcePageNumber(sourcePages[0].pageNumber);
-    }
-  }, [sourcePageNumber, sourcePages]);
   const subjectCheck = useMemo(
     () => checkClinicalDocumentSubject(documentImport?.draft.subject, patientIdentity),
     [documentImport?.draft.subject, patientIdentity],
@@ -584,132 +679,153 @@ export function ClinicalDocumentImportSheet({
   );
   const hasCountryScopedCandidate = clinicalImportNeedsSourceCountry(selected);
   const newCount = (target: ClinicalDocumentImportTarget) =>
-    candidates.filter((item) => item.target === target).length;
+    candidateCountByTarget.get(target) ?? 0;
 
   async function startImport() {
     if (!file || importRefused) return;
     setBusy(true);
     let storedDocumentId: string | null = null;
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("patient_id", patientId);
-      form.append("auto_name", file.name);
-      form.append("art", "medical_report");
-      form.append("category", "medical_report");
-      form.append("status", "active");
-      form.append("visibility", "internal");
-      form.append("is_medical", "true");
-      form.append("ursprung", "clinical_document_import");
-      const uploaded = await uploadDocument(form);
-      storedDocumentId = uploaded.id;
-      clearApiCache("/documents");
-      clearApiCache(`/patients/${patientId}/documents`);
-      const created = await createClinicalDocumentImport(patientId, uploaded.id);
-      setDocumentImport(created);
-      setSourcePageNumber(1);
-      setPatientIdentityConfirmed(false);
-      await loadPreview(uploaded.id);
-      void refreshHistory(true);
-      toast.success(
-        tx(
-          "Документ загружен и поставлен в очередь",
-          "Dokument wurde zur Verarbeitung eingereiht",
-        ),
-      );
-    } catch (error) {
-      if (storedDocumentId) {
-        if (isForbiddenError(error)) setImportRefused(true);
-        setFile(null);
-        if (fileRef.current) fileRef.current.value = "";
-        toast.error(clinicalImportStoredDocumentMessage(error, importLang), 10_000);
-      } else {
-        toast.error(
-          error instanceof Error && error.message
-            ? `${tx("Не удалось загрузить документ", "Dokument konnte nicht hochgeladen werden")}: ${error.message}`
-            : tx("Не удалось загрузить документ", "Dokument konnte nicht hochgeladen werden"),
-        );
-      }
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          form.append("patient_id", patientId);
+          form.append("auto_name", file.name);
+          form.append("art", "medical_report");
+          form.append("category", "medical_report");
+          form.append("status", "active");
+          form.append("visibility", "internal");
+          form.append("is_medical", "true");
+          form.append("ursprung", "clinical_document_import");
+          const uploaded = await uploadDocument(form);
+          storedDocumentId = uploaded.id;
+          clearApiCache("/documents");
+          clearApiCache(`/patients/${patientId}/documents`);
+          const created = await createClinicalDocumentImport(patientId, uploaded.id);
+          setDocumentImport(created);
+          setSourcePageNumber(1);
+          setPatientIdentityConfirmed(false);
+          await loadPreview(uploaded.id);
+          void refreshHistory(true);
+          toast.success(
+            tx(
+              "Документ загружен и поставлен в очередь",
+              "Dokument wurde zur Verarbeitung eingereiht",
+            ),
+          );
+        } catch (error) {
+          if (storedDocumentId) {
+            if (isForbiddenError(error)) setImportRefused(true);
+            setFile(null);
+            if (fileRef.current) fileRef.current.value = "";
+            toast.error(clinicalImportStoredDocumentMessage(error, importLang), 10_000);
+          } else {
+            toast.error(
+              error instanceof Error && error.message
+                ? `${tx("Не удалось загрузить документ", "Dokument konnte nicht hochgeladen werden")}: ${error.message}`
+                : tx("Не удалось загрузить документ", "Dokument konnte nicht hochgeladen werden"),
+            );
+          }
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function retry() {
     if (!documentImport) return;
     setBusy(true);
-    try {
-      setDocumentImport(await retryClinicalDocumentImport(patientId, documentImport.id));
-      void refreshHistory(true);
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Повтор не удался", "Erneuter Versuch fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          setDocumentImport(await retryClinicalDocumentImport(patientId, documentImport.id));
+          void refreshHistory(true);
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Повтор не удался", "Erneuter Versuch fehlgeschlagen"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function rescan() {
     if (!documentImport) return;
     setBusy(true);
-    try {
-      const rescanned = await rescanClinicalDocumentImport(patientId, documentImport.id);
-      setDocumentImport(rescanned);
-      setCandidates([]);
-      setActiveCandidateId(null);
-      setSourcePageNumber(1);
-      setActiveTab("all");
-      setSourceCountry("");
-      setPatientIdentityConfirmed(false);
-      void refreshHistory(true);
-      toast.success(tx("Документ отправлен на повторное сканирование", "Dokument wird erneut gescannt"));
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось пересканировать документ", "Dokument konnte nicht erneut gescannt werden"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const rescanned = await rescanClinicalDocumentImport(patientId, documentImport.id);
+          setDocumentImport(rescanned);
+          setCandidates([]);
+          setActiveCandidateId(null);
+          setSourcePageNumber(1);
+          setActiveTab("all");
+          setSourceCountry("");
+          setPatientIdentityConfirmed(false);
+          void refreshHistory(true);
+          toast.success(tx("Документ отправлен на повторное сканирование", "Dokument wird erneut gescannt"));
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось пересканировать документ", "Dokument konnte nicht erneut gescannt werden"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function rescanHistoryItem(item: ClinicalDocumentImportSummary) {
     if (!["review_required", "failed", "applied"].includes(item.status)) return;
     setHistoryBusyId(item.id);
-    try {
-      const rescanned = await rescanClinicalDocumentImport(patientId, item.id);
-      setDocumentImport(rescanned);
-      setCandidates([]);
-      setActiveCandidateId(null);
-      setSourcePageNumber(1);
-      setActiveTab("all");
-      setSourceCountry("");
-      setPatientIdentityConfirmed(false);
-      await loadPreview(rescanned.document_id);
-      await refreshHistory(true);
-      toast.success(
-        tx(
-          "Документ отправлен на повторное сканирование",
-          "Dokument wird erneut gescannt",
-        ),
-      );
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : tx("Не удалось пересканировать документ", "Dokument konnte nicht erneut gescannt werden"),
-      );
-    } finally {
-      setHistoryBusyId(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const rescanned = await rescanClinicalDocumentImport(patientId, item.id);
+          setDocumentImport(rescanned);
+          setCandidates([]);
+          setActiveCandidateId(null);
+          setSourcePageNumber(1);
+          setActiveTab("all");
+          setSourceCountry("");
+          setPatientIdentityConfirmed(false);
+          await loadPreview(rescanned.document_id);
+          await refreshHistory(true);
+          toast.success(
+            tx(
+              "Документ отправлен на повторное сканирование",
+              "Dokument wird erneut gescannt",
+            ),
+          );
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : tx("Не удалось пересканировать документ", "Dokument konnte nicht erneut gescannt werden"),
+          );
+        }
+      },
+      () => {
+        setHistoryBusyId(null);
+      },
+    );
   }
 
   function focusCandidateCard(candidateId: string, tab: BuilderTab) {
     setActiveCandidateId(candidateId);
+    syncSourcePageForCandidate(candidates.find((item) => item.id === candidateId));
     setActiveTab(tab);
     window.requestAnimationFrame(() => {
       const card = Array.from(
@@ -809,6 +925,7 @@ export function ClinicalDocumentImportSheet({
     });
     setCandidates((current) => [...current, candidate]);
     setActiveCandidateId(id);
+    syncSourcePageForCandidate(candidate);
     setActiveTab((current) =>
       current === "source" || current === "all" || current === candidate.target ? current : candidate.target,
     );
@@ -887,6 +1004,9 @@ export function ClinicalDocumentImportSheet({
   function renderCandidateCard(candidate: ClinicalDocumentImportCandidate) {
     if (!documentImport) return null;
     const seriesOptions = medicationSeriesOptionsFor(candidate);
+    const matchingBatchCount = matchingBatchMedicationCountFor(candidate);
+    const selectionBlocked =
+      medicationCandidateReviewBlockReason(candidate, seriesOptions.length, matchingBatchCount) !== null;
     return (
       <ClinicalImportCandidateCard
         key={candidate.id}
@@ -901,12 +1021,13 @@ export function ClinicalDocumentImportSheet({
         tx={tx}
         sourceCountry={sourceCountry}
         medicationDisposition={medicationDispositionFor(candidate)}
-        selectionBlocked={candidateSelectionBlocked(candidate)}
+        selectionBlocked={selectionBlocked}
         seriesOptions={seriesOptions}
-        requiresExplicitSeries={
-          seriesOptions.length > 1 || matchingBatchMedicationCountFor(candidate) > 1
-        }
-        onActivate={() => setActiveCandidateId(candidate.id)}
+        requiresExplicitSeries={seriesOptions.length > 1 || matchingBatchCount > 1}
+        onActivate={() => {
+          setActiveCandidateId(candidate.id);
+          syncSourcePageForCandidate(candidate);
+        }}
         onPatch={(patch) => patchCandidate(candidate.id, patch)}
         onSetMedicationDecision={(decision) => setMedicationDecision(candidate.id, decision)}
         onSourceCountryChange={updateSourceCountry}
@@ -1143,22 +1264,24 @@ export function ClinicalDocumentImportSheet({
           />
         </div>
       </div>
-      <DirtyDismissConfirmDialog
-        open={Boolean(deleteTarget)}
-        title={tx("Удалить обработку?", "Verarbeitung löschen?")}
-        message={tx(
-          "Из истории этого пациента будет удалена только запись обработки. Исходный документ и уже добавленные медицинские данные сохранятся.",
-          "Nur der Verarbeitungseintrag wird aus dem Verlauf dieses Patienten entfernt. Das Quelldokument und bereits übernommene medizinische Daten bleiben erhalten.",
-        )}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={deleteBusy ? tx("Удаление…", "Löschen…") : tx("Удалить", "Löschen")}
-        confirmDisabled={deleteBusy}
-        destructive
-        onCancel={() => {
-          if (!deleteBusy) setDeleteTarget(null);
-        }}
-        onConfirm={() => void deleteHistoryImport()}
-      />
+      {deleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Удалить обработку?", "Verarbeitung löschen?")}
+          message={tx(
+            "Из истории этого пациента будет удалена только запись обработки. Исходный документ и уже добавленные медицинские данные сохранятся.",
+            "Nur der Verarbeitungseintrag wird aus dem Verlauf dieses Patienten entfernt. Das Quelldokument und bereits übernommene medizinische Daten bleiben erhalten.",
+          )}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={deleteBusy ? tx("Удаление…", "Löschen…") : tx("Удалить", "Löschen")}
+          confirmDisabled={deleteBusy}
+          destructive
+          onCancel={() => {
+            if (!deleteBusy) setDeleteTarget(null);
+          }}
+          onConfirm={() => void deleteHistoryImport()}
+        />
+      ) : null}
     </PatientSheetScaffold>
   );
 }

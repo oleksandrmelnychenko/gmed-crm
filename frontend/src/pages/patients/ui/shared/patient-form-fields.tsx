@@ -118,17 +118,18 @@ function contactAddLabel(
     : `${addLabel} телефон`;
 }
 
-export function PatientFormFields({
-  form,
-  onChange,
-  onContactsChange,
-  onTrustedContactsChange,
-  onCitizenshipsChange,
-  contactMode = "simple",
-  includeBirthAndGender = false,
-  readOnly = false,
-  fieldErrors: fieldErrorMessages = NO_FIELD_ERRORS,
-}: PatientFormFieldsProps) {
+export function PatientFormFields(props: PatientFormFieldsProps) {
+  const {
+    form,
+    onChange,
+    onContactsChange,
+    onTrustedContactsChange,
+    onCitizenshipsChange,
+  } = props;
+  const contactMode = props.contactMode ?? "simple";
+  const includeBirthAndGender = props.includeBirthAndGender ?? false;
+  const readOnly = props.readOnly ?? false;
+  const fieldErrorMessages = props.fieldErrors ?? NO_FIELD_ERRORS;
   const { t, lang } = useLang();
   const fieldIdPrefix = useId();
   const fieldErrors: PatientFieldErrors = {
@@ -506,6 +507,7 @@ export function PatientFormFields({
 
       <FormSection icon={NotebookPen} title={t.patients_notes}>
         <textarea
+          aria-label={t.patients_notes}
           value={form.notes}
           onChange={(event) => onChange("notes", event.target.value)}
           className={textareaClassName}

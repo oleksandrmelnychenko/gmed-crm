@@ -25,17 +25,9 @@ import {
 } from "../../shared/patient-form-primitives";
 import type { PatientProfileDictionary } from "./profile-editor-helpers";
 
-export function PatientProfileIdentitySection({
-  dictionary,
-  lang,
-  idDocumentType,
-  identityScans = [],
-  onUploadIdentityScans,
-  uploadingIdentityScan = false,
-  identityScanUploadError = "",
-  form,
-  updateField,
-}: {
+const EMPTY_IDENTITY_SCANS: readonly RecognitionScan[] = [];
+
+export function PatientProfileIdentitySection(props: {
   dictionary: PatientProfileDictionary;
   lang: string;
   idDocumentType?: string | null;
@@ -49,6 +41,17 @@ export function PatientProfileIdentitySection({
     value: PatientEditFormState[K],
   ) => void;
 }) {
+  const {
+    dictionary,
+    lang,
+    idDocumentType,
+    onUploadIdentityScans,
+    form,
+    updateField,
+  } = props;
+  const identityScans = props.identityScans ?? EMPTY_IDENTITY_SCANS;
+  const uploadingIdentityScan = props.uploadingIdentityScan ?? false;
+  const identityScanUploadError = props.identityScanUploadError ?? "";
   const identityUploadInputRef = useRef<HTMLInputElement | null>(null);
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const identityLabels = identityDocumentLabels(form.idDocumentType || idDocumentType, lang, {

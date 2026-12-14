@@ -218,16 +218,14 @@ export async function applyClinicalDocumentCandidates({
     counts.examinations = importedExaminations.length;
   }
 
-  const importedLabResults = candidates
-    .filter((item) => item.target === "lab_result")
-    .filter(
-      (item) =>
-        !labResults.some(
-          (existing) =>
-            existing.source_import_id === documentImport.id &&
-            existing.source_candidate_id === item.id,
-        ),
-    );
+  const existingLabCandidateIds = new Set(
+    labResults
+      .filter((existing) => existing.source_import_id === documentImport.id && existing.source_candidate_id)
+      .map((existing) => existing.source_candidate_id as string),
+  );
+  const importedLabResults = candidates.filter(
+    (item) => item.target === "lab_result" && !existingLabCandidateIds.has(item.id),
+  );
   const labResultPayloads = importedLabResults.map((item) => {
     const payload = candidatePayloads[item.id];
     if (
@@ -259,7 +257,7 @@ export async function applyClinicalDocumentCandidates({
   }
 
   const importedVitals = candidates.filter((item) => item.target === "vital");
-  for (const item of importedVitals) {
+  const vitalPayloads = importedVitals.map((item) => {
     const payload = candidatePayloads[item.id];
     if (
       !payload
@@ -274,24 +272,31 @@ export async function applyClinicalDocumentCandidates({
         ),
       );
     }
-    await persistClinicalDocumentVital(patientId, payload as ImportedVitalPayload);
-  }
-  if (importedVitals.length > 0) {
+    return payload as ImportedVitalPayload;
+  });
+  if (vitalPayloads.length > 0) {
+    await Promise.all(
+      vitalPayloads.map((payload) => persistClinicalDocumentVital(patientId, payload)),
+    );
     const refreshedVitals = await apiFetch<{ items: PatientVitalMeasurement[] }>(
       `/patients/${patientId}/vitals`,
       { cache: "no-store" },
     );
     onVitalsChange(Array.isArray(refreshedVitals.items) ? refreshedVitals.items : []);
-    counts.vitals = importedVitals.length;
+    counts.vitals = vitalPayloads.length;
   }
 
-  const importedAnamnesis = candidates
-    .filter((item) => item.target === "anamnesis" && item.value.trim())
-    .map((item) => item.value.trim())
-    .filter((value, index, values) => values.indexOf(value) === index);
+  const importedAnamnesis = Array.from(
+    new Set(
+      candidates
+        .filter((item) => item.target === "anamnesis" && item.value.trim())
+        .map((item) => item.value.trim()),
+    ),
+  );
   const currentAnamnesis = narrative?.anamnese_aktuelle ?? "";
-  const unseenAnamnesis = importedAnamnesis
-    .filter((value) => !currentAnamnesis.includes(value));
+  const unseenAnamnesis = importedAnamnesis.filter(
+    (value) => !currentAnamnesis.includes(value),
+  );
   const mergedAnamnesis = currentAnamnesis.trim()
     ? `${currentAnamnesis}\n\n${unseenAnamnesis.join("\n\n")}`
     : unseenAnamnesis.join("\n\n");
@@ -317,31 +322,34 @@ export async function applyClinicalDocumentCandidates({
     counts.anamnesis = 1;
   }
 
+  const existingRecommendationDescriptions = new Set(
+    recommendations
+      .filter((existing) => existing.source_document_id === documentImport.document_id)
+      .map((existing) => existing.description),
+  );
   const importedRecommendations = candidates
     .filter((item) => item.target === "recommendation" && item.value.trim())
-    .filter(
-      (item) =>
-        !recommendations.some(
-          (existing) =>
-            existing.source_document_id === documentImport.document_id &&
-            existing.description === item.value.trim(),
-        ),
-    );
-  for (const item of importedRecommendations) {
-    const saved = await createPatientRecommendation(patientId, {
-      title: typeof item.normalized.title === "string" && item.normalized.title.trim()
-        ? item.normalized.title.trim()
-        : lang === "de" ? "Empfehlung aus Dokument" : "Рекомендация из документа",
-      description: item.value.trim(),
-      recommendation_type: "follow_up",
-      priority: "normal",
-      lifecycle_status: "aktiv",
-      source_document_id: documentImport.document_id,
-    });
-    onRecommendationAppend(saved);
-  }
+    .filter((item) => !existingRecommendationDescriptions.has(item.value.trim()));
   if (importedRecommendations.length > 0) {
-    counts.recommendations = importedRecommendations.length;
+    const createdRecommendations = await Promise.all(
+      importedRecommendations.map((item) =>
+        createPatientRecommendation(patientId, {
+          title:
+            typeof item.normalized.title === "string" && item.normalized.title.trim()
+              ? item.normalized.title.trim()
+              : lang === "de" ? "Empfehlung aus Dokument" : "Рекомендация из документа",
+          description: item.value.trim(),
+          recommendation_type: "follow_up",
+          priority: "normal",
+          lifecycle_status: "aktiv",
+          source_document_id: documentImport.document_id,
+        }),
+      ),
+    );
+    for (const saved of createdRecommendations) {
+      onRecommendationAppend(saved);
+    }
+    counts.recommendations = createdRecommendations.length;
   }
 
   onVersionBump();

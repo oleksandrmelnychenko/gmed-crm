@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { LoaderCircle, Plus, ReceiptText, ShoppingBasket, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,7 @@ import {
   updateOrderBasketItem,
   uploadOutlayDocument,
 } from "../../data/order-basket-api";
+import { runWithFinally } from "../../model/async-task";
 import {
   DAY_BEFORE_ORDER_WARNING_DAYS,
   amountInputText,
@@ -69,6 +70,10 @@ import {
   type PaymentMethod,
   type Tx,
 } from "./basket-shared";
+
+const OUTLAY_PREFIX_RE = /^Kostenübernahme:\s*/;
+const OUTLAY_KINDS = ["patient_invoice", "subcontractor"] as const;
+const EMPTY_PROVIDER_OPTIONS: BasketProviderOption[] = [];
 
 export function RemoveBasketItemDialog({
   item,
@@ -99,23 +104,28 @@ export function RemoveBasketItemDialog({
     if (!valid || busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await removeOrderBasketItem(orderId, item.id, trimmedReason);
-      toast.success(tx("Позиция удалена из корзины", "Position aus dem Leistungskorb entfernt"));
-      onRemoved();
-      onClose();
-    } catch (reason_) {
-      setError(localizeBasketError(reason_, resolvedLang, tx("Не удалено", "Nicht entfernt")));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await removeOrderBasketItem(orderId, item.id, trimmedReason);
+          toast.success(tx("Позиция удалена из корзины", "Position aus dem Leistungskorb entfernt"));
+          onRemoved();
+          onClose();
+        } catch (reason_) {
+          setError(localizeBasketError(reason_, resolvedLang, tx("Не удалено", "Nicht entfernt")));
+        }
+      },
+      () => setBusy(false),
+    );
   }
 
   return (
     <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
       <DialogContent className="sm:max-w-md" data-testid="remove-basket-item-dialog">
         <DialogHeader>
-          <DialogTitle><SectionHeading icon={Trash2}>{tx("Удалить из корзины", "Aus dem Leistungskorb entfernen")}</SectionHeading></DialogTitle>
+          <DialogTitle>
+            <SectionHeading icon={Trash2}>{tx("Удалить из корзины", "Aus dem Leistungskorb entfernen")}</SectionHeading>
+          </DialogTitle>
         </DialogHeader>
         <div className="space-y-1 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
           <p className="break-words text-sm font-medium text-foreground">{item.description}</p>
@@ -194,6 +204,436 @@ export function basketItemFormProblems(input: {
   };
 }
 
+type OutlayFieldsProps = {
+  ids: {
+    provider: string;
+    description: string;
+    amount: string;
+    from: string;
+    account: string;
+    method: string;
+    file: string;
+  };
+  lang: Lang;
+  tx: Tx;
+  de: boolean;
+  today: string;
+  editing: boolean;
+  item: BasketItem | null;
+  factsEditable: boolean;
+  billable: boolean;
+  recordsPayment: boolean;
+  selectedProvider: BasketProviderOption | null;
+  providerOptions: readonly BasketProviderOption[];
+  providerLookup: { query: string; items: BasketProviderOption[]; error: boolean } | null;
+  providerQuery: string;
+  description: string;
+  outlayKind: OutlayKind | "";
+  amount: string;
+  from: string;
+  accountId: string;
+  method: PaymentMethod;
+  accounts: readonly CompanyFinancialAccount[];
+  file: File | null;
+  fileTooLarge: boolean;
+  filePickerKey: number;
+  paymentDayMissing: boolean;
+  showDescriptionError: boolean;
+  showKindError: boolean;
+  showAmountError: boolean;
+  showPaymentDayError: boolean;
+  onProviderSearchChange: (value: string) => void;
+  onSelectProvider: (providerId: string) => void;
+  onDescriptionChange: (value: string) => void;
+  onOutlayKindChange: (value: OutlayKind) => void;
+  onAmountChange: (value: string) => void;
+  onFromChange: (value: string) => void;
+  onDateRefusedChange: (refused: boolean) => void;
+  onAccountChange: (accountId: string) => void;
+  onMethodChange: (method: PaymentMethod) => void;
+  onChooseReceipt: (file: File | null) => void;
+  onRemoveReceipt: () => void;
+};
+
+function OutlayItemFields({
+  ids,
+  lang,
+  tx,
+  de,
+  today,
+  editing,
+  item,
+  factsEditable,
+  billable,
+  recordsPayment,
+  selectedProvider,
+  providerOptions,
+  providerLookup,
+  providerQuery,
+  description,
+  outlayKind,
+  amount,
+  from,
+  accountId,
+  method,
+  accounts,
+  file,
+  fileTooLarge,
+  filePickerKey,
+  paymentDayMissing,
+  showDescriptionError,
+  showKindError,
+  showAmountError,
+  showPaymentDayError,
+  onProviderSearchChange,
+  onSelectProvider,
+  onDescriptionChange,
+  onOutlayKindChange,
+  onAmountChange,
+  onFromChange,
+  onDateRefusedChange,
+  onAccountChange,
+  onMethodChange,
+  onChooseReceipt,
+  onRemoveReceipt,
+}: OutlayFieldsProps) {
+  return (
+    <>
+      <Field
+        htmlFor={ids.provider}
+        label={tx("Провайдер (необязательно)", "Anbieter (optional)")}
+        className="sm:col-span-2"
+      >
+        <NativeComboboxSelect
+          id={ids.provider}
+          data-testid="basket-outlay-provider"
+          value={selectedProvider?.id ?? ""}
+          disabled={!factsEditable}
+          onSearchChange={onProviderSearchChange}
+          emptyLabel={
+            providerLookup?.query !== providerQuery
+              ? tx("Поиск…", "Suche…")
+              : providerLookup?.error
+                ? tx("Список провайдеров недоступен — введите название ниже вручную.", "Anbieterliste nicht verfügbar — Namen unten manuell eingeben.")
+                : tx("Провайдер не найден — оставьте пустым и введите вручную ниже.", "Kein Anbieter gefunden — leer lassen und unten manuell eingeben.")
+          }
+          onChange={(event) => onSelectProvider(event.target.value)}
+        >
+          <option value="">{tx("Не выбран (ввести вручную ниже)", "Kein Anbieter (unten manuell)")}</option>
+          {providerOptions.map((candidate) => (
+            <option
+              key={candidate.id}
+              value={candidate.id}
+              data-search-text={[candidate.name, candidate.legal_name, candidate.address_city, candidate.address_street].filter(Boolean).join(" ")}
+            >
+              {[candidate.name, candidate.address_city, candidate.address_street].filter(Boolean).join(" · ")}
+            </option>
+          ))}
+        </NativeComboboxSelect>
+      </Field>
+      <Field
+        htmlFor={ids.description}
+        label={
+          <FieldLabelWithAudience audience={billable ? "patient" : "internal"} lang={lang}>
+            {tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")}
+          </FieldLabelWithAudience>
+        }
+        required
+        className="sm:col-span-2"
+      >
+        <Input
+          id={ids.description}
+          value={description}
+          maxLength={400}
+          disabled={!factsEditable}
+          aria-invalid={showDescriptionError || undefined}
+          className={cn(
+            fieldAudienceInputClass(billable ? "patient" : "internal"),
+            showDescriptionError && "border-destructive",
+          )}
+          onChange={(event) => onDescriptionChange(event.target.value)}
+        />
+        <FieldProblem show={showDescriptionError} testId="basket-item-problem-description">
+          {tx("Укажите, кем выставлен счёт.", "Bitte den Aussteller der Rechnung angeben.")}
+        </FieldProblem>
+      </Field>
+      <div className="sm:col-span-2">
+        <span className="mb-1.5 block text-xs font-medium">
+          {tx("Вид счёта", "Art der Rechnung")} <span className="text-destructive">*</span>
+        </span>
+        <div role="radiogroup" className="inline-flex flex-wrap rounded-lg border border-border/70 p-0.5">
+          {OUTLAY_KINDS.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              role="radio"
+              aria-checked={outlayKind === kind}
+              disabled={!factsEditable}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-xs font-medium",
+                outlayKind === kind ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
+              )}
+              onClick={() => onOutlayKindChange(kind)}
+            >
+              {outlayKindLabel(kind, de)}
+            </button>
+          ))}
+        </div>
+        <FieldProblem show={showKindError} testId="basket-item-problem-kind">
+          {tx("Выберите вид счёта.", "Bitte die Art der Rechnung wählen.")}
+        </FieldProblem>
+      </div>
+      <Field htmlFor={ids.amount} label={tx("Сумма (без НДС)", "Betrag (ohne USt.)")} required>
+        <MoneyInput
+          id={ids.amount}
+          value={amount}
+          disabled={!factsEditable}
+          className={NUMBER}
+          onChange={(event) => onAmountChange(event.target.value)}
+        />
+        <FieldProblem show={showAmountError} testId="basket-item-problem-amount">
+          {tx("Укажите сумму.", "Bitte den Betrag angeben.")}
+        </FieldProblem>
+      </Field>
+      <Field
+        htmlFor={ids.from}
+        label={recordsPayment && accountId ? tx("Дата оплаты", "Zahlungsdatum") : tx("Дата оплаты (необязательно)", "Zahlungsdatum (optional)")}
+        required={recordsPayment && Boolean(accountId)}
+      >
+        <GuardedDateInput
+          id={ids.from}
+          max={today}
+          value={from}
+          disabled={!factsEditable}
+          onChange={(event) => onFromChange(event.target.value)}
+          onRefusedChange={onDateRefusedChange}
+        />
+        <FieldProblem show={showPaymentDayError && paymentDayMissing} testId="basket-outlay-payment-day-missing">
+          {tx("Укажите дату оплаты.", "Bitte das Zahlungsdatum angeben.")}
+        </FieldProblem>
+      </Field>
+      {recordsPayment ? (
+        <>
+          <Field htmlFor={ids.account} label={tx("Оплачено GMED со счёта", "Von GMED bezahlt über Konto")}>
+            <NativeComboboxSelect
+              id={ids.account}
+              value={accountId}
+              onChange={(event) => onAccountChange(event.target.value)}
+            >
+              <option value="">—</option>
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>{account.name}</option>
+              ))}
+            </NativeComboboxSelect>
+          </Field>
+          <Field htmlFor={ids.method} label={tx("Способ оплаты", "Zahlungsart")}>
+            <NativeComboboxSelect
+              id={ids.method}
+              value={method}
+              disabled={!accountId}
+              onChange={(event) => onMethodChange(event.target.value as PaymentMethod)}
+            >
+              <option value="bank_transfer">{tx("Банковский перевод", "Überweisung")}</option>
+              <option value="cash">{tx("Наличные", "Bar")}</option>
+              <option value="card">{tx("Карта", "Karte")}</option>
+              <option value="other">{tx("Другое", "Sonstiges")}</option>
+            </NativeComboboxSelect>
+          </Field>
+        </>
+      ) : null}
+      {factsEditable ? (
+        <Field htmlFor={ids.file} label={tx("Счёт / чек (PDF, JPG, PNG)", "Rechnung / Beleg (PDF, JPG, PNG)")} className="sm:col-span-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FilePicker
+              key={filePickerKey}
+              id={ids.file}
+              accept={OUTLAY_RECEIPT_ACCEPT}
+              selected={file}
+              className="min-w-0 flex-1"
+              emptyLabel={editing && item?.document_id ? item.document_name || undefined : undefined}
+              onChange={(event) => onChooseReceipt(event.target.files?.[0] ?? null)}
+            />
+            {file || fileTooLarge ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0"
+                aria-label={tx("Убрать файл", "Datei entfernen")}
+                title={tx("Убрать файл", "Datei entfernen")}
+                data-testid="basket-outlay-receipt-remove"
+                onClick={onRemoveReceipt}
+              >
+                <X className="size-3.5" />
+              </Button>
+            ) : null}
+          </div>
+          {fileTooLarge ? (
+            <p role="alert" className="mt-1 text-xs text-destructive" data-testid="basket-outlay-receipt-too-large">
+              {tx("Файл больше 25 МБ.", "Die Datei ist größer als 25 MB.")}
+            </p>
+          ) : null}
+        </Field>
+      ) : null}
+    </>
+  );
+}
+
+type ServiceFieldsProps = {
+  ids: {
+    catalog: string;
+    quantity: string;
+    price: string;
+    from: string;
+    to: string;
+    discount: string;
+  };
+  tx: Tx;
+  de: boolean;
+  today: string;
+  editing: boolean;
+  item: BasketItem | null;
+  factsEditable: boolean;
+  catalog: readonly AgencyServiceItem[];
+  serviceId: string;
+  chosenService: AgencyServiceItem | undefined;
+  unitLabel: string | null;
+  wholeNumberOnly: boolean;
+  quantity: string;
+  quantityProblem: ReturnType<typeof basketQuantityProblem>;
+  unitPrice: string;
+  from: string;
+  to: string;
+  discount: string;
+  showServiceError: boolean;
+  showQuantityError: boolean;
+  onServiceIdChange: (value: string) => void;
+  onQuantityChange: (value: string) => void;
+  onUnitPriceChange: (value: string) => void;
+  onFromChange: (value: string) => void;
+  onToChange: (value: string) => void;
+  onDiscountChange: (value: string) => void;
+  onDateRefusedChange: (refused: boolean) => void;
+};
+
+function ServiceItemFields({
+  ids,
+  tx,
+  de,
+  today,
+  editing,
+  item,
+  factsEditable,
+  catalog,
+  serviceId,
+  chosenService,
+  unitLabel,
+  wholeNumberOnly,
+  quantity,
+  quantityProblem,
+  unitPrice,
+  from,
+  to,
+  discount,
+  showServiceError,
+  showQuantityError,
+  onServiceIdChange,
+  onQuantityChange,
+  onUnitPriceChange,
+  onFromChange,
+  onToChange,
+  onDiscountChange,
+  onDateRefusedChange,
+}: ServiceFieldsProps) {
+  const quantityErrorVisible = (factsEditable && quantityProblem === "whole_number_required") || showQuantityError;
+
+  return (
+    <>
+      {!editing ? (
+        <Field htmlFor={ids.catalog} label={tx("Услуга", "Leistung")} required className="sm:col-span-2">
+          <NativeComboboxSelect id={ids.catalog} value={serviceId} onChange={(event) => onServiceIdChange(event.target.value)}>
+            <option value="">{tx("Выберите услугу", "Leistung wählen")}</option>
+            {catalog.map((service) => (
+              <option key={service.id} value={service.id}>
+                {basketCatalogServiceLabel(service, de)}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+          <FieldProblem show={showServiceError} testId="basket-item-problem-service">
+            {tx("Выберите услугу.", "Bitte eine Leistung wählen.")}
+          </FieldProblem>
+        </Field>
+      ) : (
+        <p className="text-sm font-medium sm:col-span-2">{item?.description}</p>
+      )}
+      <Field
+        htmlFor={ids.quantity}
+        label={unitLabel ? `${tx("Кол-во", "Menge")} (${serviceBillingUnitLabel(unitLabel, tx)})` : tx("Кол-во", "Menge")}
+        required
+      >
+        <Input
+          id={ids.quantity}
+          data-testid="basket-item-quantity"
+          className={cn(NUMBER, quantityErrorVisible && "border-destructive")}
+          inputMode={wholeNumberOnly ? "numeric" : "decimal"}
+          step={wholeNumberOnly ? "1" : "any"}
+          min={wholeNumberOnly ? "1" : undefined}
+          aria-invalid={quantityErrorVisible || undefined}
+          value={quantity}
+          disabled={!factsEditable}
+          onChange={(event) => onQuantityChange(event.target.value)}
+        />
+        <FieldProblem show={quantityErrorVisible} testId="basket-item-problem-quantity">
+          {basketQuantityProblemMessage(quantityProblem ?? "invalid", de, unitLabel)}
+        </FieldProblem>
+      </Field>
+      <Field htmlFor={ids.price} label={tx("Цена за ед.", "Einzelpreis")}>
+        <MoneyInput
+          id={ids.price}
+          className={NUMBER}
+          value={unitPrice}
+          disabled={!factsEditable}
+          allowZero
+          placeholder={chosenService ? String(chosenService.unit_price ?? "").replace(".", ",") : undefined}
+          onChange={(event) => onUnitPriceChange(event.target.value)}
+        />
+      </Field>
+      <Field htmlFor={ids.from} label={tx("Дата", "Datum")} required>
+        <GuardedDateInput
+          id={ids.from}
+          max={today}
+          value={from}
+          disabled={!factsEditable}
+          onChange={(event) => onFromChange(event.target.value || today)}
+          onRefusedChange={onDateRefusedChange}
+        />
+      </Field>
+      <Field htmlFor={ids.to} label={tx("по (период)", "bis (Zeitraum)")}>
+        <Input
+          id={ids.to}
+          type="date"
+          min={from}
+          value={to}
+          disabled={!factsEditable}
+          onChange={(event) => onToChange(event.target.value)}
+        />
+      </Field>
+      {editing ? (
+        <Field htmlFor={ids.discount} label={tx("Скидка, %", "Rabatt, %")}>
+          <Input
+            id={ids.discount}
+            className={NUMBER}
+            inputMode="decimal"
+            value={discount}
+            disabled={item?.quoted}
+            onChange={(event) => onDiscountChange(event.target.value)}
+          />
+        </Field>
+      ) : null}
+    </>
+  );
+}
+
 export function BasketItemDialog({
   mode,
   item,
@@ -227,24 +667,28 @@ export function BasketItemDialog({
     discount: useId(), reason: useId(), account: useId(), method: useId(),
   };
   const lang: Lang = de ? "de" : "ru";
-  const today = appDateKey(new Date());
+  const [today] = useState(() => appDateKey(new Date()));
   const editing = item !== null;
   const outlay = mode === "outlay";
   const factsEditable = !editing || item.basket_item;
   const [catalog, setCatalog] = useState<AgencyServiceItem[]>([]);
   const [serviceId, setServiceId] = useState(item?.agency_service_id ?? "");
-  const [quantity, setQuantity] = useState(
+  const [quantity, setQuantity] = useState(() =>
     item ? formatBasketQuantityInput(item.quantity, item.unit_label) : "1",
   );
-  const [unitPrice, setUnitPrice] = useState(item && !outlay ? amountInputText(item.unit_price) : "");
-  const [discount, setDiscount] = useState(item && Number(item.discount_percent) > 0 ? item.discount_percent.replace(".", ",") : "");
-  const [from, setFrom] = useState(item?.service_date ?? (outlay ? "" : today));
+  const [unitPrice, setUnitPrice] = useState(() => (item && !outlay ? amountInputText(item.unit_price) : ""));
+  const [discount, setDiscount] = useState(() =>
+    item && Number(item.discount_percent) > 0 ? item.discount_percent.replace(".", ",") : "",
+  );
+  const [from, setFrom] = useState(() => item?.service_date ?? (outlay ? "" : today));
   const [to, setTo] = useState(item?.service_date_to ?? "");
   const [note, setNote] = useState(item?.invoice_note ?? "");
   const [performer, setPerformer] = useState(item ? item.performed_by ?? "" : currentUserId ?? "");
   const [billable, setBillable] = useState(item?.patient_billable ?? true);
   const [reason, setReason] = useState(item?.not_billable_reason ?? "");
-  const [description, setDescription] = useState(item ? item.description.replace(/^Kostenübernahme:\s*/, "") : draft?.description ?? "");
+  const [description, setDescription] = useState(() =>
+    item ? item.description.replace(OUTLAY_PREFIX_RE, "") : draft?.description ?? "",
+  );
   const [selectedProvider, setSelectedProvider] = useState<BasketProviderOption | null>(() => {
     if (item?.provider_id) {
       return { id: item.provider_id, name: item.provider_name || item.provider_id };
@@ -256,7 +700,7 @@ export function BasketItemDialog({
   });
   const [providerSearch, setProviderSearch] = useState("");
   const [providerLookup, setProviderLookup] = useState<{ query: string; items: BasketProviderOption[]; error: boolean } | null>(null);
-  const [amount, setAmount] = useState(item && outlay ? amountInputText(item.unit_price) : draft?.amount ?? "");
+  const [amount, setAmount] = useState(() => (item && outlay ? amountInputText(item.unit_price) : draft?.amount ?? ""));
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [fileTooLarge, setFileTooLarge] = useState(false);
@@ -271,6 +715,7 @@ export function BasketItemDialog({
   const [accounts, setAccounts] = useState<CompanyFinancialAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("bank_transfer");
+
   const formSnapshot = [
     serviceId, quantity, unitPrice, discount, from, to, note, performer, String(billable), reason, description,
     selectedProvider?.id ?? "", amount, outlayKind, file ? `${file.name}:${file.size}:${file.lastModified}` : "",
@@ -280,10 +725,18 @@ export function BasketItemDialog({
   const recordsPayment = outlay && !editing && canRecordPayment;
   const currency = basket.currency || "EUR";
   const providerQuery = providerSearch.trim();
-  const providerResults = providerLookup?.query === providerQuery ? providerLookup.items : [];
-  const providerOptions = selectedProvider && !providerResults.some((candidate) => candidate.id === selectedProvider.id)
-    ? [selectedProvider, ...providerResults]
-    : providerResults;
+  const providerOptions = useMemo(() => {
+    const results = providerLookup?.query === providerQuery ? providerLookup.items : EMPTY_PROVIDER_OPTIONS;
+    return selectedProvider && !results.some((candidate) => candidate.id === selectedProvider.id)
+      ? [selectedProvider, ...results]
+      : results;
+  }, [providerLookup, providerQuery, selectedProvider]);
+  const providerOptionById = useMemo(
+    () => new Map(providerOptions.map((candidate) => [candidate.id, candidate])),
+    [providerOptions],
+  );
+  const catalogById = useMemo(() => new Map(catalog.map((service) => [service.id, service])), [catalog]);
+  const accountById = useMemo(() => new Map(accounts.map((account) => [account.id, account])), [accounts]);
 
   useEffect(() => {
     if (!outlay || !factsEditable) return;
@@ -345,7 +798,7 @@ export function BasketItemDialog({
     };
   }, [outlay, editing]);
 
-  const chosenService = catalog.find((service) => service.id === serviceId);
+  const chosenService = catalogById.get(serviceId);
   const unitLabel = outlay ? null : editing ? item.unit_label : chosenService?.unit_label ?? null;
   const wholeNumberOnly = !outlay && basketUnitRequiresWholeNumber(unitLabel);
   const quantityValue = parseBasketQuantity(quantity);
@@ -388,6 +841,23 @@ export function BasketItemDialog({
     return uploadedFile.current.id;
   }
 
+  function handleSelectProvider(providerId: string) {
+    const next = providerOptionById.get(providerId) ?? null;
+    const previousName = selectedProvider?.name?.trim() ?? "";
+    const current = description.trim();
+    setSelectedProvider(next);
+    if (next && (!current || (previousName && current === previousName))) {
+      setDescription(next.name);
+    } else if (next && previousName && current.startsWith(previousName)) {
+      setDescription(`${next.name}${current.slice(previousName.length)}`);
+    }
+  }
+
+  function handleAccountChange(nextAccountId: string) {
+    setAccountId(nextAccountId);
+    setMethod(accountPaymentMethod(accountById.get(nextAccountId)));
+  }
+
   function chooseReceipt(chosen: File | null) {
     const tooLarge = chosen !== null && chosen.size > OUTLAY_RECEIPT_MAX_BYTES;
     setFileTooLarge(tooLarge);
@@ -409,100 +879,103 @@ export function BasketItemDialog({
     }
     setBusy(true);
     setFailure(null);
-    try {
-      const common = {
-        invoice_note: note.trim() || null,
-        patient_billable: billable,
-        not_billable_reason: billable ? null : reason.trim() || null,
-        performed_by: performer || null,
-      };
-      if (!editing) {
-        if (outlay) {
-          const handedOver = draft && description.trim() === draft.description.trim() ? draft : null;
-          const documentId = await uploadedReceiptId();
-          const created = await addOrderBasketItem(orderId, {
-            request_id: requestId,
-            kind: "kostenuebernahme",
-            description: description.trim(),
-            amount_gross: amountValue,
-            paid_on: from || null,
-            outlay_kind: outlayKind,
-            document_id: documentId,
-            ...(selectedProvider ? { provider_id: selectedProvider.id, supplier_name: selectedProvider.name } : {}),
-            ...(!selectedProvider && handedOver?.supplierName ? { supplier_name: handedOver.supplierName } : {}),
-            ...(handedOver?.invoiceNumber ? { external_invoice_number: handedOver.invoiceNumber } : {}),
-            ...(handedOver?.invoiceDate && handedOver.invoiceDate <= today ? { invoice_date: handedOver.invoiceDate } : {}),
-            ...common,
-          });
-          const externalInvoiceId = created.external_invoice_id;
-          if (recordsPayment && accountId && from && externalInvoiceId && amountValue !== null) {
-            try {
-              await approveProviderInvoice(externalInvoiceId).catch(() => undefined);
-              await createCompanyProviderPayment(externalInvoiceId, {
-                request_id: paymentRequestId,
-                financial_account_id: accountId,
-                amount_gross: amountValue.toFixed(2),
-                paid_on: from,
-                payment_method: method,
-                reference: null,
-                note: description.trim().slice(0, 1000),
-              });
-            } catch (paymentError) {
-              const detail = localizeBasketError(paymentError, lang, "", currency);
-              const prefix = tx("Расход добавлен, оплата GMED не записана", "Kostenübernahme erfasst, Zahlung von GMED nicht gebucht");
-              toast.error(detail ? `${prefix}: ${detail}` : `${prefix}.`, 8000);
-            }
-          }
-        } else {
-          await addOrderBasketItem(orderId, {
-            request_id: requestId,
-            kind: "service",
-            agency_service_id: serviceId,
-            quantity: quantityValue,
-            ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
-            service_date: from,
-            service_date_to: to || null,
-            ...common,
-          });
-        }
-      } else {
-        const receiptId = outlay && factsEditable ? await uploadedReceiptId() : null;
-        const facts = factsEditable
-          ? outlay
-            ? {
+    await runWithFinally(
+      async () => {
+        try {
+          const common = {
+            invoice_note: note.trim() || null,
+            patient_billable: billable,
+            not_billable_reason: billable ? null : reason.trim() || null,
+            performed_by: performer || null,
+          };
+          if (!editing) {
+            if (outlay) {
+              const handedOver = draft && description.trim() === draft.description.trim() ? draft : null;
+              const documentId = await uploadedReceiptId();
+              const created = await addOrderBasketItem(orderId, {
+                request_id: requestId,
+                kind: "kostenuebernahme",
                 description: description.trim(),
                 amount_gross: amountValue,
-                ...(receiptId ? { document_id: receiptId } : {}),
-                ...(from !== (item.service_date ?? "") ? { service_date: from } : {}),
-                outlay_kind: outlayKind || undefined,
-                ...((selectedProvider?.id ?? null) !== (item.provider_id ?? null)
-                  ? { provider_id: selectedProvider?.id ?? null }
-                  : {}),
+                paid_on: from || null,
+                outlay_kind: outlayKind,
+                document_id: documentId,
+                ...(selectedProvider ? { provider_id: selectedProvider.id, supplier_name: selectedProvider.name } : {}),
+                ...(!selectedProvider && handedOver?.supplierName ? { supplier_name: handedOver.supplierName } : {}),
+                ...(handedOver?.invoiceNumber ? { external_invoice_number: handedOver.invoiceNumber } : {}),
+                ...(handedOver?.invoiceDate && handedOver.invoiceDate <= today ? { invoice_date: handedOver.invoiceDate } : {}),
+                ...common,
+              });
+              const externalInvoiceId = created.external_invoice_id;
+              if (recordsPayment && accountId && from && externalInvoiceId && amountValue !== null) {
+                try {
+                  await approveProviderInvoice(externalInvoiceId).catch(() => undefined);
+                  await createCompanyProviderPayment(externalInvoiceId, {
+                    request_id: paymentRequestId,
+                    financial_account_id: accountId,
+                    amount_gross: amountValue.toFixed(2),
+                    paid_on: from,
+                    payment_method: method,
+                    reference: null,
+                    note: description.trim().slice(0, 1000),
+                  });
+                } catch (paymentError) {
+                  const detail = localizeBasketError(paymentError, lang, "", currency);
+                  const prefix = tx("Расход добавлен, оплата GMED не записана", "Kostenübernahme erfasst, Zahlung von GMED nicht gebucht");
+                  toast.error(detail ? `${prefix}: ${detail}` : `${prefix}.`, 8000);
+                }
               }
-            : {
+            } else {
+              await addOrderBasketItem(orderId, {
+                request_id: requestId,
+                kind: "service",
+                agency_service_id: serviceId,
                 quantity: quantityValue,
                 ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
                 service_date: from,
                 service_date_to: to || null,
-              }
-          : {};
-        await updateOrderBasketItem(orderId, item.id, {
-          ...facts,
-          ...(outlay ? {} : { discount_percent: discount.trim() || "0" }),
-          ...common,
-          not_billable_reason: billable ? null : reason.trim() || null,
-        });
-      }
-      onSaved();
-      onClose();
-    } catch (reason_) {
-      setFailure({
-        message: localizeBasketError(reason_, lang, tx("Не сохранено", "Nicht gespeichert"), currency),
-        snapshot: formSnapshot,
-      });
-    } finally {
-      setBusy(false);
-    }
+                ...common,
+              });
+            }
+          } else {
+            const receiptId = outlay && factsEditable ? await uploadedReceiptId() : null;
+            const facts = factsEditable
+              ? outlay
+                ? {
+                    description: description.trim(),
+                    amount_gross: amountValue,
+                    ...(receiptId ? { document_id: receiptId } : {}),
+                    ...(from !== (item.service_date ?? "") ? { service_date: from } : {}),
+                    outlay_kind: outlayKind || undefined,
+                    ...((selectedProvider?.id ?? null) !== (item.provider_id ?? null)
+                      ? { provider_id: selectedProvider?.id ?? null }
+                      : {}),
+                  }
+                : {
+                    quantity: quantityValue,
+                    ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
+                    service_date: from,
+                    service_date_to: to || null,
+                  }
+              : {};
+            await updateOrderBasketItem(orderId, item.id, {
+              ...facts,
+              ...(outlay ? {} : { discount_percent: discount.trim() || "0" }),
+              ...common,
+              not_billable_reason: billable ? null : reason.trim() || null,
+            });
+          }
+          onSaved();
+          onClose();
+        } catch (reason_) {
+          setFailure({
+            message: localizeBasketError(reason_, lang, tx("Не сохранено", "Nicht gespeichert"), currency),
+            snapshot: formSnapshot,
+          });
+        }
+      },
+      () => setBusy(false),
+    );
   }
 
   const title = editing
@@ -519,228 +992,78 @@ export function BasketItemDialog({
         </DialogHeader>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {outlay ? (
-            <>
-              <Field
-                htmlFor={ids.provider}
-                label={tx("Провайдер (необязательно)", "Anbieter (optional)")}
-                className="sm:col-span-2"
-              >
-                <NativeComboboxSelect
-                  id={ids.provider}
-                  data-testid="basket-outlay-provider"
-                  value={selectedProvider?.id ?? ""}
-                  disabled={!factsEditable}
-                  onSearchChange={setProviderSearch}
-                  emptyLabel={
-                    providerLookup?.query !== providerQuery
-                      ? tx("Поиск…", "Suche…")
-                      : providerLookup?.error
-                        ? tx("Список провайдеров недоступен — введите название ниже вручную.", "Anbieterliste nicht verfügbar — Namen unten manuell eingeben.")
-                        : tx("Провайдер не найден — оставьте пустым и введите вручную ниже.", "Kein Anbieter gefunden — leer lassen und unten manuell eingeben.")
-                  }
-                  onChange={(event) => {
-                    const next = providerOptions.find((candidate) => candidate.id === event.target.value) ?? null;
-                    const previousName = selectedProvider?.name?.trim() ?? "";
-                    const current = description.trim();
-                    setSelectedProvider(next);
-                    if (next && (!current || (previousName && current === previousName))) {
-                      setDescription(next.name);
-                    } else if (next && previousName && current.startsWith(previousName)) {
-                      setDescription(`${next.name}${current.slice(previousName.length)}`);
-                    }
-                  }}
-                >
-                  <option value="">{tx("Не выбран (ввести вручную ниже)", "Kein Anbieter (unten manuell)")}</option>
-                  {providerOptions.map((candidate) => (
-                    <option
-                      key={candidate.id}
-                      value={candidate.id}
-                      data-search-text={[candidate.name, candidate.legal_name, candidate.address_city, candidate.address_street].filter(Boolean).join(" ")}
-                    >
-                      {[candidate.name, candidate.address_city, candidate.address_street].filter(Boolean).join(" · ")}
-                    </option>
-                  ))}
-                </NativeComboboxSelect>
-              </Field>
-              <Field
-                htmlFor={ids.description}
-                label={
-                  <FieldLabelWithAudience audience={billable ? "patient" : "internal"} lang={lang}>
-                    {tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")}
-                  </FieldLabelWithAudience>
-                }
-                required
-                className="sm:col-span-2"
-              >
-                <Input id={ids.description} value={description} maxLength={400} disabled={!factsEditable}
-                  aria-invalid={shown(problems.description) || undefined}
-                  className={cn(
-                    fieldAudienceInputClass(billable ? "patient" : "internal"),
-                    shown(problems.description) && "border-destructive",
-                  )}
-                  onChange={(event) => setDescription(event.target.value)} />
-                <FieldProblem show={shown(problems.description)} testId="basket-item-problem-description">
-                  {tx("Укажите, кем выставлен счёт.", "Bitte den Aussteller der Rechnung angeben.")}
-                </FieldProblem>
-              </Field>
-              <div className="sm:col-span-2">
-                <span className="mb-1.5 block text-xs font-medium">{tx("Вид счёта", "Art der Rechnung")} <span className="text-destructive">*</span></span>
-                <div role="radiogroup" className="inline-flex flex-wrap rounded-lg border border-border/70 p-0.5">
-                  {(["patient_invoice", "subcontractor"] as const).map((kind) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      role="radio"
-                      aria-checked={outlayKind === kind}
-                      disabled={!factsEditable}
-                      className={cn(
-                        "rounded-md px-2.5 py-1 text-xs font-medium",
-                        outlayKind === kind ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
-                      )}
-                      onClick={() => setOutlayKind(kind)}
-                    >
-                      {outlayKindLabel(kind, de)}
-                    </button>
-                  ))}
-                </div>
-                <FieldProblem show={shown(problems.kind)} testId="basket-item-problem-kind">
-                  {tx("Выберите вид счёта.", "Bitte die Art der Rechnung wählen.")}
-                </FieldProblem>
-              </div>
-              <Field htmlFor={ids.amount} label={tx("Сумма (без НДС)", "Betrag (ohne USt.)")} required>
-                <MoneyInput id={ids.amount} value={amount} disabled={!factsEditable} className={NUMBER} onChange={(event) => setAmount(event.target.value)} />
-                <FieldProblem show={shown(outlay && amount.trim() === "")} testId="basket-item-problem-amount">
-                  {tx("Укажите сумму.", "Bitte den Betrag angeben.")}
-                </FieldProblem>
-              </Field>
-              <Field
-                htmlFor={ids.from}
-                label={recordsPayment && accountId ? tx("Дата оплаты", "Zahlungsdatum") : tx("Дата оплаты (необязательно)", "Zahlungsdatum (optional)")}
-                required={recordsPayment && Boolean(accountId)}
-              >
-                <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
-                  onChange={(event) => setFrom(event.target.value)} onRefusedChange={setDateRefused} />
-                <FieldProblem show={shown(paymentDayMissing)} testId="basket-outlay-payment-day-missing">
-                  {tx("Укажите дату оплаты.", "Bitte das Zahlungsdatum angeben.")}
-                </FieldProblem>
-              </Field>
-              {recordsPayment ? (
-                <>
-                  <Field htmlFor={ids.account} label={tx("Оплачено GMED со счёта", "Von GMED bezahlt über Konto")}>
-                    <NativeComboboxSelect id={ids.account} value={accountId}
-                      onChange={(event) => {
-                        setAccountId(event.target.value);
-                        setMethod(accountPaymentMethod(accounts.find((account) => account.id === event.target.value)));
-                      }}>
-                      <option value="">—</option>
-                      {accounts.map((account) => (
-                        <option key={account.id} value={account.id}>{account.name}</option>
-                      ))}
-                    </NativeComboboxSelect>
-                  </Field>
-                  <Field htmlFor={ids.method} label={tx("Способ оплаты", "Zahlungsart")}>
-                    <NativeComboboxSelect id={ids.method} value={method} disabled={!accountId}
-                      onChange={(event) => setMethod(event.target.value as PaymentMethod)}>
-                      <option value="bank_transfer">{tx("Банковский перевод", "Überweisung")}</option>
-                      <option value="cash">{tx("Наличные", "Bar")}</option>
-                      <option value="card">{tx("Карта", "Karte")}</option>
-                      <option value="other">{tx("Другое", "Sonstiges")}</option>
-                    </NativeComboboxSelect>
-                  </Field>
-                </>
-              ) : null}
-              {factsEditable ? (
-                <Field htmlFor={ids.file} label={tx("Счёт / чек (PDF, JPG, PNG)", "Rechnung / Beleg (PDF, JPG, PNG)")} className="sm:col-span-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <FilePicker key={filePickerKey} id={ids.file} accept={OUTLAY_RECEIPT_ACCEPT} selected={file}
-                      className="min-w-0 flex-1"
-                      emptyLabel={editing && item.document_id ? item.document_name || undefined : undefined}
-                      onChange={(event) => chooseReceipt(event.target.files?.[0] ?? null)} />
-                    {file || fileTooLarge ? (
-                      <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
-                        aria-label={tx("Убрать файл", "Datei entfernen")} title={tx("Убрать файл", "Datei entfernen")}
-                        data-testid="basket-outlay-receipt-remove" onClick={removeReceipt}>
-                        <X className="size-3.5" />
-                      </Button>
-                    ) : null}
-                  </div>
-                  {fileTooLarge ? (
-                    <p role="alert" className="mt-1 text-xs text-destructive" data-testid="basket-outlay-receipt-too-large">
-                      {tx("Файл больше 25 МБ.", "Die Datei ist größer als 25 MB.")}
-                    </p>
-                  ) : null}
-                </Field>
-              ) : null}
-            </>
+            <OutlayItemFields
+              ids={ids}
+              lang={lang}
+              tx={tx}
+              de={de}
+              today={today}
+              editing={editing}
+              item={item}
+              factsEditable={factsEditable}
+              billable={billable}
+              recordsPayment={recordsPayment}
+              selectedProvider={selectedProvider}
+              providerOptions={providerOptions}
+              providerLookup={providerLookup}
+              providerQuery={providerQuery}
+              description={description}
+              outlayKind={outlayKind}
+              amount={amount}
+              from={from}
+              accountId={accountId}
+              method={method}
+              accounts={accounts}
+              file={file}
+              fileTooLarge={fileTooLarge}
+              filePickerKey={filePickerKey}
+              paymentDayMissing={paymentDayMissing}
+              showDescriptionError={shown(problems.description)}
+              showKindError={shown(problems.kind)}
+              showAmountError={shown(outlay && amount.trim() === "")}
+              showPaymentDayError={shown(paymentDayMissing)}
+              onProviderSearchChange={setProviderSearch}
+              onSelectProvider={handleSelectProvider}
+              onDescriptionChange={setDescription}
+              onOutlayKindChange={setOutlayKind}
+              onAmountChange={setAmount}
+              onFromChange={setFrom}
+              onDateRefusedChange={setDateRefused}
+              onAccountChange={handleAccountChange}
+              onMethodChange={setMethod}
+              onChooseReceipt={chooseReceipt}
+              onRemoveReceipt={removeReceipt}
+            />
           ) : (
-            <>
-              {!editing ? (
-                <Field htmlFor={ids.catalog} label={tx("Услуга", "Leistung")} required className="sm:col-span-2">
-                  <NativeComboboxSelect id={ids.catalog} value={serviceId} onChange={(event) => setServiceId(event.target.value)}>
-                    <option value="">{tx("Выберите услугу", "Leistung wählen")}</option>
-                    {catalog.map((service) => (
-                      <option key={service.id} value={service.id}>
-                        {basketCatalogServiceLabel(service, de)}
-                      </option>
-                    ))}
-                  </NativeComboboxSelect>
-                  <FieldProblem show={shown(problems.service)} testId="basket-item-problem-service">
-                    {tx("Выберите услугу.", "Bitte eine Leistung wählen.")}
-                  </FieldProblem>
-                </Field>
-              ) : (
-                <p className="text-sm font-medium sm:col-span-2">{item.description}</p>
-              )}
-              <Field
-                htmlFor={ids.quantity}
-                label={unitLabel ? `${tx("Кол-во", "Menge")} (${serviceBillingUnitLabel(unitLabel, tx)})` : tx("Кол-во", "Menge")}
-                required
-              >
-                <Input
-                  id={ids.quantity}
-                  data-testid="basket-item-quantity"
-                  className={cn(
-                    NUMBER,
-                    ((factsEditable && quantityProblem === "whole_number_required") || shown(problems.quantity))
-                      && "border-destructive",
-                  )}
-                  inputMode={wholeNumberOnly ? "numeric" : "decimal"}
-                  step={wholeNumberOnly ? "1" : "any"}
-                  min={wholeNumberOnly ? "1" : undefined}
-                  aria-invalid={
-                    (factsEditable && quantityProblem === "whole_number_required")
-                    || shown(problems.quantity)
-                    || undefined
-                  }
-                  value={quantity}
-                  disabled={!factsEditable}
-                  onChange={(event) => setQuantity(event.target.value)}
-                />
-                <FieldProblem
-                  show={(factsEditable && quantityProblem === "whole_number_required") || shown(problems.quantity)}
-                  testId="basket-item-problem-quantity"
-                >
-                  {basketQuantityProblemMessage(quantityProblem ?? "invalid", de, unitLabel)}
-                </FieldProblem>
-              </Field>
-              <Field htmlFor={ids.price} label={tx("Цена за ед.", "Einzelpreis")}>
-                <MoneyInput id={ids.price} className={NUMBER} value={unitPrice} disabled={!factsEditable} allowZero
-                  placeholder={chosenService ? String(chosenService.unit_price ?? "").replace(".", ",") : undefined}
-                  onChange={(event) => setUnitPrice(event.target.value)} />
-              </Field>
-              <Field htmlFor={ids.from} label={tx("Дата", "Datum")} required>
-                <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
-                  onChange={(event) => setFrom(event.target.value || today)} onRefusedChange={setDateRefused} />
-              </Field>
-              <Field htmlFor={ids.to} label={tx("по (период)", "bis (Zeitraum)")}>
-                <Input id={ids.to} type="date" min={from} value={to} disabled={!factsEditable} onChange={(event) => setTo(event.target.value)} />
-              </Field>
-              {editing ? (
-                <Field htmlFor={ids.discount} label={tx("Скидка, %", "Rabatt, %")}>
-                  <Input id={ids.discount} className={NUMBER} inputMode="decimal" value={discount} disabled={item.quoted} onChange={(event) => setDiscount(event.target.value)} />
-                </Field>
-              ) : null}
-            </>
+            <ServiceItemFields
+              ids={ids}
+              tx={tx}
+              de={de}
+              today={today}
+              editing={editing}
+              item={item}
+              factsEditable={factsEditable}
+              catalog={catalog}
+              serviceId={serviceId}
+              chosenService={chosenService}
+              unitLabel={unitLabel}
+              wholeNumberOnly={wholeNumberOnly}
+              quantity={quantity}
+              quantityProblem={quantityProblem}
+              unitPrice={unitPrice}
+              from={from}
+              to={to}
+              discount={discount}
+              showServiceError={shown(problems.service)}
+              showQuantityError={shown(problems.quantity)}
+              onServiceIdChange={setServiceId}
+              onQuantityChange={setQuantity}
+              onUnitPriceChange={setUnitPrice}
+              onFromChange={setFrom}
+              onToChange={setTo}
+              onDiscountChange={setDiscount}
+              onDateRefusedChange={setDateRefused}
+            />
           )}
           <Field htmlFor={ids.performer} label={tx("Исполнитель", "Ausgeführt von")}>
             <NativeComboboxSelect id={ids.performer} value={performer} onChange={(event) => setPerformer(event.target.value)}>
@@ -782,12 +1105,17 @@ export function BasketItemDialog({
               required={reasonRequired}
               className="sm:col-span-2"
             >
-              <Input id={ids.reason} value={reason} maxLength={300} aria-invalid={shown(problems.reason) || undefined}
+              <Input
+                id={ids.reason}
+                value={reason}
+                maxLength={300}
+                aria-invalid={shown(problems.reason) || undefined}
                 className={cn(
                   fieldAudienceInputClass("internal"),
                   shown(problems.reason) && "border-destructive",
                 )}
-                onChange={(event) => setReason(event.target.value)} />
+                onChange={(event) => setReason(event.target.value)}
+              />
               <FieldProblem show={shown(problems.reason)} testId="basket-item-problem-reason">
                 {tx("Укажите причину.", "Bitte den Grund angeben.")}
               </FieldProblem>

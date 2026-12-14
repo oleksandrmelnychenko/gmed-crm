@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { memo, startTransition, useEffect, useState, type FormEvent } from "react";
 import {
   CheckCircle2,
   Copy,
@@ -17,6 +17,7 @@ import { isValidEmailAddress } from "@/lib/contact-validation";
 import type { Lang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
+import { runWithFinally } from "../../model/async-task";
 import type { PatientServicePackageItem } from "../../model/detail-tab-types";
 import type { PatientAssignment } from "../../model/list-model";
 import { FormSection } from "../shared/patient-form-primitives";
@@ -55,15 +56,10 @@ function createPortalAccountForm(email = ""): PortalAccountActivationForm {
   return { email, password, passwordConfirm: password };
 }
 
-export function PatientPortalHeaderActions({
-  patientId,
-  patientEmail,
-  assignments,
-  servicePackages,
-  lang,
-  reloadKey = 0,
-  onActivated,
-}: {
+const ELIGIBLE_PORTAL_PACKAGE_STATUSES = new Set(["draft", "active", "paused"]);
+const PORTAL_PACKAGES_CACHE_TTL_MS = 15_000;
+
+export const PatientPortalHeaderActions = memo(function PatientPortalHeaderActions(props: {
   patientId: string;
   patientEmail?: string | null;
   assignments: PatientAssignment[];
@@ -72,6 +68,15 @@ export function PatientPortalHeaderActions({
   reloadKey?: number;
   onActivated: () => void;
 }) {
+  const {
+    patientId,
+    patientEmail,
+    assignments,
+    servicePackages,
+    lang,
+    onActivated,
+  } = props;
+  const reloadKey = props.reloadKey ?? 0;
   const { user } = useAuth();
   const { staffGo } = useStaffNavigate();
   const de = lang === "de";
@@ -79,19 +84,35 @@ export function PatientPortalHeaderActions({
 
   const canManagePortalAccount =
     user?.role === "ceo" || user?.role === "patient_manager";
-  const linkedPortalAssignment = assignments.find(
-    (item) =>
-      item.user_role === "patient" &&
-      !item.revoked_at &&
-      item.source !== "lead_guardian",
-  );
+  const currentUserId = user?.id;
+  let linkedPortalAssignment: PatientAssignment | undefined;
+  let hasActivePatientAssignment = false;
+  let hasCurrentStaffAssignment = false;
+  for (const item of assignments) {
+    if (item.revoked_at) continue;
+    if (item.user_role === "patient") {
+      hasActivePatientAssignment = true;
+      if (!linkedPortalAssignment && item.source !== "lead_guardian") {
+        linkedPortalAssignment = item;
+      }
+    } else if (currentUserId && item.user_id === currentUserId) {
+      hasCurrentStaffAssignment = true;
+    }
+  }
 
-  const [activatedPortalAccount, setActivatedPortalAccount] =
-    useState<PortalAccountActivationResponse | null>(null);
+  const [activatedState, setActivatedState] = useState<{
+    patientId: string;
+    value: PortalAccountActivationResponse | null;
+  }>({ patientId, value: null });
+  const activatedPortalAccount =
+    activatedState.patientId === patientId ? activatedState.value : null;
   const [portalClosed, setPortalClosed] = useState(false);
-  const [loadedPackages, setLoadedPackages] = useState<
-    PatientServicePackageItem[] | null
-  >(null);
+  const [loadedPackagesState, setLoadedPackagesState] = useState<{
+    patientId: string;
+    items: PatientServicePackageItem[] | null;
+  }>({ patientId, items: null });
+  const loadedPackages =
+    loadedPackagesState.patientId === patientId ? loadedPackagesState.items : null;
   const [portalAccountOpen, setPortalAccountOpen] = useState(false);
   const [portalAccountBusy, setPortalAccountBusy] = useState(false);
   const [portalAccountError, setPortalAccountError] = useState("");
@@ -116,11 +137,6 @@ export function PatientPortalHeaderActions({
     activatedPortalAccount?.user_id ?? linkedPortalAssignment?.user_id ?? "";
 
   useEffect(() => {
-    setActivatedPortalAccount(null);
-    setLoadedPackages(null);
-  }, [patientId]);
-
-  useEffect(() => {
     if (
       !patientId ||
       !canManagePortalAccount ||
@@ -129,47 +145,53 @@ export function PatientPortalHeaderActions({
     ) {
       return;
     }
-    let cancelled = false;
-    apiFetch<PatientServicePackageItem[]>(
+    const controller = new AbortController();
+    void apiFetch<PatientServicePackageItem[]>(
       `/patients/${patientId}/service-packages`,
-      { forceFresh: reloadKey > 0 },
+      {
+        cacheTtlMs: PORTAL_PACKAGES_CACHE_TTL_MS,
+        forceFresh: reloadKey > 0,
+        signal: controller.signal,
+      },
     )
       .then((rows) => {
-        if (!cancelled) setLoadedPackages(Array.isArray(rows) ? rows : []);
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setLoadedPackagesState({ patientId, items: Array.isArray(rows) ? rows : [] });
+          });
+        }
       })
       .catch(() => {
-        if (!cancelled) setLoadedPackages([]);
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setLoadedPackagesState({ patientId, items: [] });
+          });
+        }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [canManagePortalAccount, patientId, portalAccountIsActive, reloadKey, servicePackages.length]);
 
   const effectivePackages =
     loadedPackages !== null ? loadedPackages : servicePackages;
   const hasEligiblePortalPackage = effectivePackages.some((item) =>
-    ["draft", "active", "paused"].includes(item.status),
+    ELIGIBLE_PORTAL_PACKAGE_STATUSES.has(item.status),
   );
 
   const canOpenPatientChat = Boolean(
     portalAccountIsActive &&
       portalAccountUserId &&
-      user?.id &&
+      currentUserId &&
+      user?.role &&
       PATIENT_CHAT_STAFF_ROLES.has(user.role) &&
-      assignments.some(
-        (item) =>
-          item.user_id === user.id &&
-          item.user_role !== "patient" &&
-          !item.revoked_at,
-      ),
+      hasCurrentStaffAssignment,
   );
 
   const showActiveChip = canManagePortalAccount && portalAccountIsActive;
   const showActivateButton =
     canManagePortalAccount && hasEligiblePortalPackage && !portalAccountIsActive;
-  const showClosureControl =
-    canManagePortalAccount &&
-    assignments.some((item) => item.user_role === "patient" && !item.revoked_at);
+  const showClosureControl = canManagePortalAccount && hasActivePatientAssignment;
 
   if (
     !showActiveChip &&
@@ -183,7 +205,7 @@ export function PatientPortalHeaderActions({
   function openPortalAccountActivation() {
     setPortalAccountError("");
     setPortalCredentialsCopied(false);
-    setActivatedPortalAccount(null);
+    setActivatedState({ patientId, value: null });
     setPortalAccountForm(
       createPortalAccountForm(
         linkedPortalAssignment?.user_email ?? patientEmail ?? "",
@@ -224,33 +246,39 @@ export function PatientPortalHeaderActions({
       return;
     }
 
+    const activationBody = JSON.stringify({
+      email: portalAccountForm.email.trim(),
+      password: portalAccountForm.password || undefined,
+    });
     setPortalAccountBusy(true);
     setPortalAccountError("");
-    try {
-      const response = await apiFetch<PortalAccountActivationResponse>(
-        `/patients/${patientId}/portal-account/activate`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            email: portalAccountForm.email.trim(),
-            password: portalAccountForm.password || undefined,
-          }),
-        },
-      );
-      setActivatedPortalAccount(response);
-      onActivated();
-    } catch (error) {
-      setPortalAccountError(
-        error instanceof Error
-          ? error.message
-          : tx(
-              "Не удалось активировать аккаунт пациента.",
-              "Das Patientenkonto konnte nicht aktiviert werden.",
-            ),
-      );
-    } finally {
-      setPortalAccountBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const response = await apiFetch<PortalAccountActivationResponse>(
+            `/patients/${patientId}/portal-account/activate`,
+            {
+              method: "POST",
+              body: activationBody,
+            },
+          );
+          setActivatedState({ patientId, value: response });
+          onActivated();
+        } catch (error) {
+          setPortalAccountError(
+            error instanceof Error
+              ? error.message
+              : tx(
+                  "Не удалось активировать аккаунт пациента.",
+                  "Das Patientenkonto konnte nicht aktiviert werden.",
+                ),
+          );
+        }
+      },
+      () => {
+        setPortalAccountBusy(false);
+      },
+    );
   }
 
   async function copyPortalCredentials() {
@@ -333,10 +361,11 @@ export function PatientPortalHeaderActions({
         </Button>
       ) : null}
 
+      {portalAccountOpen && canManagePortalAccount ? (
       <PatientSheetScaffold
         icon={KeyRound}
         presentation="dialog"
-        open={portalAccountOpen && canManagePortalAccount}
+        open={portalAccountOpen}
         onOpenChange={(open) => {
           if (!open) closePortalAccountActivation();
         }}
@@ -582,6 +611,7 @@ export function PatientPortalHeaderActions({
           </>
         )}
       </PatientSheetScaffold>
+      ) : null}
     </>
   );
-}
+});

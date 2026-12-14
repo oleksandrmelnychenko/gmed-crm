@@ -3,12 +3,13 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useReducer,
   useRef,
   useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
-import type { NavigateOptions, SetURLSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import {
   ORDER_LOADED_EVENT,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/api/clinical";
 import { useLang } from "@/lib/i18n";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { fetchAgencyServices } from "@/pages/contracts/data/contracts-api";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 
@@ -31,10 +33,14 @@ import {
   fetchOrderDebtQueue,
   fetchOrderDirectory,
   fetchOrderEconomics,
+  fetchOrderWorkflowChecklist,
   fetchOrderWorkspace,
   fetchOrders,
+  fetchPatientAssignments,
   fetchProviderDoctors,
 } from "../data/order-api";
+import type { OrderCommercialSubTab, OrderSectionKey } from "../sections";
+import { runWithFinally } from "./async-task";
 import { mergeOrderDraft } from "./order-draft";
 import {
   orderDraftTarget,
@@ -73,25 +79,62 @@ import type {
 
 type OrdersPermissions = ReturnType<typeof orderPermissions>;
 
-type UseOrdersPageDataParams = {
+const EMPTY_AGENCY_SERVICES: AgencyServiceItem[] = [];
+
+type DeepLinkSheetsState = {
+  createSheetState: { initialPatientId: string } | null;
+  leistungSheetState: {
+    form: LeistungFormState;
+    appointmentId: string | null;
+  } | null;
+};
+
+type DeepLinkSheetsAction =
+  | {
+      type: "setCreate";
+      value: SetStateAction<DeepLinkSheetsState["createSheetState"]>;
+    }
+  | {
+      type: "setLeistung";
+      value: SetStateAction<DeepLinkSheetsState["leistungSheetState"]>;
+    };
+
+function deepLinkSheetsReducer(
+  current: DeepLinkSheetsState,
+  action: DeepLinkSheetsAction,
+): DeepLinkSheetsState {
+  if (action.type === "setCreate") {
+    const next =
+      typeof action.value === "function"
+        ? action.value(current.createSheetState)
+        : action.value;
+    return Object.is(next, current.createSheetState)
+      ? current
+      : { ...current, createSheetState: next };
+  }
+  const next =
+    typeof action.value === "function"
+      ? action.value(current.leistungSheetState)
+      : action.value;
+  return Object.is(next, current.leistungSheetState)
+    ? current
+    : { ...current, leistungSheetState: next };
+}
+
+export type UseOrdersPageDataParams = {
   state: OrdersPageState;
   dispatch: Dispatch<OrdersPagePatch>;
   routeOrderId: string;
   isOrderRouteDetail: boolean;
-  searchParams: URLSearchParams;
-  setSearchParams: SetURLSearchParams;
-  staffGo: (to: string, options?: NavigateOptions) => void;
+  activeOrderSection: OrderSectionKey;
+  activeCommercialSubTab: OrderCommercialSubTab;
   permissions: OrdersPermissions;
   canViewDebt: boolean;
   labels: OrderPageLabels;
   estimateLeistungen: Leistung[];
-  isLeistungSheetOpen: boolean;
-  setLeistungSheetState: Dispatch<
-    SetStateAction<{ form: LeistungFormState; appointmentId: string | null } | null>
-  >;
-  setCreateSheetState: Dispatch<SetStateAction<{ initialPatientId: string } | null>>;
-  closeOrderBoundSheets: () => void;
-  resetOrderWorkspace: () => void;
+  hasProviderSheetOpen: boolean;
+  hasAssignmentSheetOpen: boolean;
+  closeExtraOrderSheets: () => void;
 };
 
 export function useOrdersPageData({
@@ -99,20 +142,19 @@ export function useOrdersPageData({
   dispatch,
   routeOrderId,
   isOrderRouteDetail,
-  searchParams,
-  setSearchParams,
-  staffGo,
+  activeOrderSection,
+  activeCommercialSubTab,
   permissions,
   canViewDebt,
   labels,
   estimateLeistungen,
-  isLeistungSheetOpen,
-  setLeistungSheetState,
-  setCreateSheetState,
-  closeOrderBoundSheets,
-  resetOrderWorkspace,
+  hasProviderSheetOpen,
+  hasAssignmentSheetOpen,
+  closeExtraOrderSheets,
 }: UseOrdersPageDataParams) {
   const { t, lang } = useLang();
+  const { staffGo } = useStaffNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const {
     filters,
@@ -122,6 +164,49 @@ export function useOrdersPageData({
     selectedOrderId,
   } = state;
 
+  const [sheets, dispatchSheets] = useReducer(deepLinkSheetsReducer, {
+    createSheetState: null,
+    leistungSheetState: null,
+  });
+  const { createSheetState, leistungSheetState } = sheets;
+
+  const setCreateSheetState = useCallback(
+    (value: SetStateAction<DeepLinkSheetsState["createSheetState"]>) => {
+      dispatchSheets({ type: "setCreate", value });
+    },
+    [],
+  );
+
+  const setLeistungSheetState = useCallback(
+    (value: SetStateAction<DeepLinkSheetsState["leistungSheetState"]>) => {
+      dispatchSheets({ type: "setLeistung", value });
+    },
+    [],
+  );
+
+  const closeOrderBoundSheets = useCallback(() => {
+    dispatchSheets({ type: "setLeistung", value: null });
+    closeExtraOrderSheets();
+  }, [closeExtraOrderSheets]);
+
+  const resetOrderWorkspace = useCallback(() => {
+    dispatch({
+      selectedOrderId: null,
+      orderDetail: null,
+      orderServiceGroups: [],
+      serviceGroupPreviews: {},
+      serviceGroupsError: null,
+      serviceGroupsLoading: false,
+      generatingServiceGroupId: null,
+      workflowChecklist: null,
+      workflowAssignments: [],
+      detailError: null,
+      processGateError: null,
+      processGateForm: blankOrderProcessGateForm(),
+    });
+    closeOrderBoundSheets();
+  }, [closeOrderBoundSheets, dispatch]);
+
   const deferredSearch = useDeferredValue(filters.search);
 
   const workspaceLoadedAtRef = useRef(0);
@@ -129,13 +214,63 @@ export function useOrdersPageData({
     workspaceLoadedAtRef.current = Date.now();
   }, []);
 
-  const [interpreterDaysEmpty, setInterpreterDaysEmpty] = useState(false);
-  const [detailDraftTarget, setDetailDraftTarget] = useState<OrderDraftTarget | null>(null);
-  const [orderEconomics, setOrderEconomics] = useState<OrderEconomics | null>(null);
-  const [orderEconomicsLoading, setOrderEconomicsLoading] = useState(false);
-  const [orderEconomicsError, setOrderEconomicsError] = useState<string | null>(null);
-  const [agencyServices, setAgencyServices] = useState<AgencyServiceItem[]>([]);
-  const [agencyServicesLoaded, setAgencyServicesLoaded] = useState(false);
+  const providerDoctorsRef = useRef(providerDoctors);
+  useEffect(() => {
+    providerDoctorsRef.current = providerDoctors;
+  }, [providerDoctors]);
+
+  const [interpreterDaysEmptyState, setInterpreterDaysEmptyState] = useState<{
+    orderId: string | null;
+    empty: boolean;
+  }>({ orderId: null, empty: false });
+  const interpreterDaysEmpty =
+    interpreterDaysEmptyState.orderId === selectedOrderId
+      ? interpreterDaysEmptyState.empty
+      : false;
+  const setInterpreterDaysEmpty = useCallback(
+    (next: SetStateAction<boolean>) => {
+      setInterpreterDaysEmptyState((current) => {
+        const currentEmpty =
+          current.orderId === selectedOrderId ? current.empty : false;
+        const resolved = typeof next === "function" ? next(currentEmpty) : next;
+        if (current.orderId === selectedOrderId && current.empty === resolved) {
+          return current;
+        }
+        return { orderId: selectedOrderId, empty: resolved };
+      });
+    },
+    [selectedOrderId],
+  );
+
+  const [detailDraftState, setDetailDraftState] = useState<{
+    orderId: string;
+    nonce: number;
+    target: OrderDraftTarget | null;
+  } | null>(null);
+  const detailDraftTarget =
+    detailDraftState &&
+    detailDraftState.orderId === selectedOrderId &&
+    detailDraftState.nonce === reloadNonce
+      ? detailDraftState.target
+      : null;
+
+  const [economicsState, setEconomicsState] = useState<{
+    orderId: string;
+    data: OrderEconomics | null;
+    error: string | null;
+  } | null>(null);
+
+  const [agencyServicesState, setAgencyServicesState] = useState<{
+    loaded: boolean;
+    items: AgencyServiceItem[];
+  }>({ loaded: false, items: [] });
+
+  const directoryLoadedRef = useRef(false);
+  const agencyServicesLoadedRef = useRef(false);
+  const loadedWorkflowKeyRef = useRef<string | null>(null);
+  const loadedAssignmentsKeyRef = useRef<string | null>(null);
+  const loadedEconomicsKeyRef = useRef<string | null>(null);
+  const loadedServiceGroupsKeyRef = useRef<string | null>(null);
 
   const triggerReload = useCallback(() => {
     workspaceLoadedAtRef.current = Date.now();
@@ -208,14 +343,13 @@ export function useOrdersPageData({
   );
 
   useEffect(() => {
-    setInterpreterDaysEmpty(false);
     if (selectedOrderId) workspaceLoadedAtRef.current = Date.now();
   }, [selectedOrderId]);
 
   const ensureProviderDoctors = useCallback(
     async (providerId: string) => {
       if (!providerId) return [] as DoctorOption[];
-      const cached = providerDoctors[providerId];
+      const cached = providerDoctorsRef.current[providerId];
       if (cached) return cached;
 
       const doctors = await fetchProviderDoctors(providerId);
@@ -227,7 +361,7 @@ export function useOrdersPageData({
       }));
       return doctors;
     },
-    [dispatch, providerDoctors],
+    [dispatch],
   );
 
   useEffect(() => {
@@ -277,6 +411,9 @@ export function useOrdersPageData({
     });
 
     if (routeOrderId && routeOrderId !== selectedOrderId) {
+      loadedWorkflowKeyRef.current = null;
+      loadedServiceGroupsKeyRef.current = null;
+      loadedEconomicsKeyRef.current = null;
       dispatch({
         selectedOrderId: routeOrderId,
         detailLoading: true,
@@ -286,17 +423,26 @@ export function useOrdersPageData({
         planningError: null,
         executionError: null,
         followupError: null,
+        workflowChecklist: null,
+        workflowAssignments: [],
         orderServiceGroups: [],
         serviceGroupPreviews: {},
         serviceGroupsError: null,
       });
       closeOrderBoundSheets();
     } else if (!routeOrderId && selectedOrderId) {
+      loadedWorkflowKeyRef.current = null;
+      loadedAssignmentsKeyRef.current = null;
+      loadedServiceGroupsKeyRef.current = null;
+      loadedEconomicsKeyRef.current = null;
       resetOrderWorkspace();
     }
 
     if (createParam && permissions.canCreate) {
-      setCreateSheetState({ initialPatientId: patientParam });
+      dispatchSheets({
+        type: "setCreate",
+        value: { initialPatientId: patientParam },
+      });
       const params = new URLSearchParams(searchParams);
       params.delete("create");
       setSearchParams(params, { replace: true });
@@ -309,66 +455,94 @@ export function useOrdersPageData({
     routeOrderId,
     searchParams,
     selectedOrderId,
-    setCreateSheetState,
     setSearchParams,
     staffGo,
   ]);
 
-  useEffect(() => {
-    if (!permissions.canViewPage) return;
+  const needsDirectory =
+    permissions.canViewPage &&
+    (!isOrderRouteDetail ||
+      hasProviderSheetOpen ||
+      createSheetState !== null ||
+      leistungSheetState !== null);
 
-    let cancelled = false;
-    void fetchOrderDirectory()
+  useEffect(() => {
+    if (!permissions.canViewPage) {
+      directoryLoadedRef.current = false;
+      return;
+    }
+    if (!needsDirectory || directoryLoadedRef.current) return;
+
+    const controller = new AbortController();
+    void fetchOrderDirectory(controller.signal)
       .then((directory) => {
-        if (!cancelled) {
-          dispatch({
-            patients: directory.patients,
-            providers: directory.providers,
-            taxonomyNodes: directory.taxonomyNodes,
-          });
-        }
+        if (controller.signal.aborted) return;
+        directoryLoadedRef.current = true;
+        dispatch({
+          patients: directory.patients,
+          providers: directory.providers,
+          taxonomyNodes: directory.taxonomyNodes,
+        });
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           dispatch({ patients: [], providers: [], taxonomyNodes: [] });
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [dispatch, permissions.canViewPage]);
+  }, [dispatch, needsDirectory, permissions.canViewPage]);
+
+  const addServiceParam = searchParams.get("add_service") ?? "";
+  const needsAgencyServices =
+    permissions.canAddLeistung &&
+    (Boolean(addServiceParam) ||
+      createSheetState !== null ||
+      leistungSheetState !== null ||
+      hasProviderSheetOpen ||
+      (!isOrderRouteDetail && Boolean(selectedOrderId)) ||
+      (isOrderRouteDetail &&
+        (activeOrderSection === "planning" ||
+          (activeOrderSection === "commercial" && activeCommercialSubTab === "services"))));
 
   useEffect(() => {
     if (!permissions.canAddLeistung) {
-      setAgencyServices([]);
-      setAgencyServicesLoaded(true);
+      agencyServicesLoadedRef.current = false;
       return;
     }
+    if (!needsAgencyServices || agencyServicesLoadedRef.current) return;
 
     let cancelled = false;
-    setAgencyServicesLoaded(false);
     void fetchAgencyServices("/agency-services?active_only=true", {
       forceFresh: true,
     })
       .then((items) => {
-        if (!cancelled) setAgencyServices(items);
+        if (cancelled) return;
+        agencyServicesLoadedRef.current = true;
+        setAgencyServicesState({ loaded: true, items });
       })
       .catch(() => {
-        if (!cancelled) setAgencyServices([]);
-      })
-      .finally(() => {
-        if (!cancelled) setAgencyServicesLoaded(true);
+        if (cancelled) return;
+        agencyServicesLoadedRef.current = true;
+        setAgencyServicesState({ loaded: true, items: [] });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [permissions.canAddLeistung]);
+  }, [needsAgencyServices, permissions.canAddLeistung]);
 
+  const agencyServices = permissions.canAddLeistung
+    ? agencyServicesState.items
+    : EMPTY_AGENCY_SERVICES;
+  const agencyServicesLoaded =
+    !permissions.canAddLeistung || agencyServicesState.loaded;
+
+  const isLeistungSheetOpen = leistungSheetState !== null;
   useEffect(() => {
-    const agencyServiceId = searchParams.get("add_service") ?? "";
     if (
-      !agencyServiceId ||
+      !addServiceParam ||
       !routeOrderId ||
       !orderDetail ||
       orderDetail.id !== routeOrderId ||
@@ -386,7 +560,7 @@ export function useOrdersPageData({
       return;
     }
 
-    const service = agencyServices.find((item) => item.id === agencyServiceId);
+    const service = agencyServices.find((item) => item.id === addServiceParam);
     const selectedPrice = resolveCompatibleAgencyServicePrice(
       service,
       orderDetail.date_from,
@@ -403,20 +577,24 @@ export function useOrdersPageData({
     }
 
     const tariff = orderServiceTariff(estimateLeistungen, service.id);
-    setLeistungSheetState({
-      form: {
-        ...blankLeistungForm(),
-        agencyServiceId: service.id,
-        agencyServicePriceVersionId: tariff?.priceVersionId ?? selectedPrice.id,
-        description: agencyServiceStoredName(service.service_key, service.service_name, t),
-        unitPrice: tariff?.unitPrice ?? String(selectedPrice.unit_price ?? ""),
-        currency: selectedPrice.currency || orderDetail.currency || "EUR",
-        vatRate: tariff?.vatRate ?? String(selectedPrice.vat_rate ?? "0"),
-        discountPercent: tariff?.discountPercent ?? "",
+    dispatchSheets({
+      type: "setLeistung",
+      value: {
+        form: {
+          ...blankLeistungForm(),
+          agencyServiceId: service.id,
+          agencyServicePriceVersionId: tariff?.priceVersionId ?? selectedPrice.id,
+          description: agencyServiceStoredName(service.service_key, service.service_name, t),
+          unitPrice: tariff?.unitPrice ?? String(selectedPrice.unit_price ?? ""),
+          currency: selectedPrice.currency || orderDetail.currency || "EUR",
+          vatRate: tariff?.vatRate ?? String(selectedPrice.vat_rate ?? "0"),
+          discountPercent: tariff?.discountPercent ?? "",
+        },
+        appointmentId: null,
       },
-      appointmentId: null,
     });
   }, [
+    addServiceParam,
     agencyServices,
     agencyServicesLoaded,
     dispatch,
@@ -426,7 +604,6 @@ export function useOrdersPageData({
     orderDetail,
     routeOrderId,
     searchParams,
-    setLeistungSheetState,
     setSearchParams,
     t,
   ]);
@@ -448,40 +625,48 @@ export function useOrdersPageData({
 
     const controller = new AbortController();
     async function loadOrders() {
-      try {
-        const params = new URLSearchParams();
-        if (deferredSearch.trim()) params.set("search", deferredSearch.trim());
-        if (filters.phase) params.set("phase", filters.phase);
-        if (filters.status) params.set("status", filters.status);
-        if (filters.patientId) params.set("patient_id", filters.patientId);
-        if (searchParams.get("assigned") === "me") {
-          params.set("assigned_to_me", "true");
-        }
-        if (!permissions.readsOnlyOrderPart) {
-          if (filters.providerId) params.set("provider_id", filters.providerId);
-          if (filters.providerTaxonomyNodeId) {
-            params.set("provider_taxonomy_node_id", filters.providerTaxonomyNodeId);
-          }
-          if (filters.doctorId) params.set("doctor_id", filters.doctorId);
-        }
+      await runWithFinally(
+        async () => {
+          try {
+            const params = new URLSearchParams();
+            if (deferredSearch.trim()) params.set("search", deferredSearch.trim());
+            if (filters.phase) params.set("phase", filters.phase);
+            if (filters.status) params.set("status", filters.status);
+            if (filters.patientId) params.set("patient_id", filters.patientId);
+            if (searchParams.get("assigned") === "me") {
+              params.set("assigned_to_me", "true");
+            }
+            if (!permissions.readsOnlyOrderPart) {
+              if (filters.providerId) params.set("provider_id", filters.providerId);
+              if (filters.providerTaxonomyNodeId) {
+                params.set("provider_taxonomy_node_id", filters.providerTaxonomyNodeId);
+              }
+              if (filters.doctorId) params.set("doctor_id", filters.doctorId);
+            }
 
-        const queryString = params.toString();
-        const response = await fetchOrders(`/orders${queryString ? `?${queryString}` : ""}`, {
-          signal: controller.signal,
-          forceFresh: true,
-        });
-        if (cancelled) return;
-        dispatch({ orders: response });
-      } catch (error) {
-        if (cancelled) return;
-        dispatch({
-          listError:
-            error instanceof Error ? error.message : labels.l("orders_error_load_orders"),
-          orders: [],
-        });
-      } finally {
-        if (!cancelled) dispatch({ loading: false });
-      }
+            const queryString = params.toString();
+            const response = await fetchOrders(
+              `/orders${queryString ? `?${queryString}` : ""}`,
+              {
+                signal: controller.signal,
+                forceFresh: true,
+              },
+            );
+            if (cancelled) return;
+            dispatch({ orders: response });
+          } catch (error) {
+            if (cancelled) return;
+            dispatch({
+              listError:
+                error instanceof Error ? error.message : labels.l("orders_error_load_orders"),
+              orders: [],
+            });
+          }
+        },
+        () => {
+          if (!cancelled) dispatch({ loading: false });
+        },
+      );
     }
 
     void loadOrders();
@@ -507,20 +692,20 @@ export function useOrdersPageData({
   ]);
 
   useEffect(() => {
-    if (!permissions.canViewPage || !canViewDebt) {
+    if (!permissions.canViewPage || !canViewDebt || isOrderRouteDetail) {
       dispatch({ debtQueue: [], debtQueueError: null, debtQueueLoading: false });
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     dispatch({ debtQueueLoading: true, debtQueueError: null });
 
-    void fetchOrderDebtQueue(filters.providerTaxonomyNodeId)
+    void fetchOrderDebtQueue(filters.providerTaxonomyNodeId, controller.signal)
       .then((response) => {
-        if (!cancelled) dispatch({ debtQueue: response });
+        if (!controller.signal.aborted) dispatch({ debtQueue: response });
       })
       .catch((error) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           dispatch({
             debtQueue: [],
             debtQueueError:
@@ -529,16 +714,17 @@ export function useOrdersPageData({
         }
       })
       .finally(() => {
-        if (!cancelled) dispatch({ debtQueueLoading: false });
+        if (!controller.signal.aborted) dispatch({ debtQueueLoading: false });
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     canViewDebt,
     dispatch,
     filters.providerTaxonomyNodeId,
+    isOrderRouteDetail,
     labels,
     permissions.canViewPage,
     reloadNonce,
@@ -558,6 +744,10 @@ export function useOrdersPageData({
 
   useEffect(() => {
     if (!selectedOrderId) {
+      loadedWorkflowKeyRef.current = null;
+      loadedAssignmentsKeyRef.current = null;
+      loadedEconomicsKeyRef.current = null;
+      loadedServiceGroupsKeyRef.current = null;
       dispatch({
         orderDetail: null,
         orderDocuments: [],
@@ -576,14 +766,12 @@ export function useOrdersPageData({
         followupForm: blankOrderFollowupForm(),
         followupError: null,
       });
-      setOrderEconomics(null);
-      setOrderEconomicsError(null);
       return;
     }
 
     const currentOrderId = selectedOrderId;
-    let cancelled = false;
-    setDetailDraftTarget(null);
+    const currentReloadNonce = reloadNonce;
+    const controller = new AbortController();
     dispatch((current) => ({
       detailLoading: current.orderDetail?.id !== current.selectedOrderId,
       detailError: null,
@@ -591,9 +779,12 @@ export function useOrdersPageData({
 
     void fetchOrderWorkspace(currentOrderId, {
       readsOnlyOrderPart: permissions.readsOnlyOrderPart,
+      includeWorkflow: false,
+      includeAssignments: false,
+      signal: controller.signal,
     })
       .then((workspace) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         dispatch((current) => {
           const previous = current.orderDetail;
           const sameOrder = previous?.id === workspace.detail.id;
@@ -602,8 +793,6 @@ export function useOrdersPageData({
           return {
             orderDetail: workspace.detail,
             orderDocuments: workspace.documents,
-            workflowChecklist: workspace.workflow,
-            workflowAssignments: workspace.assignments,
             processGateForm: merge(
               current.processGateForm,
               orderProcessGatesToForm(previous?.process_gates),
@@ -626,6 +815,8 @@ export function useOrdersPageData({
             ),
             ...(!sameOrder
               ? {
+                  workflowChecklist: null,
+                  workflowAssignments: [],
                   processGateError: null,
                   planningError: null,
                   executionError: null,
@@ -645,9 +836,13 @@ export function useOrdersPageData({
         );
       })
       .catch((error) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const translatedKey = orderLoadErrorKey(error);
-        setDetailDraftTarget(orderDraftTarget(error));
+        setDetailDraftState({
+          orderId: currentOrderId,
+          nonce: currentReloadNonce,
+          target: orderDraftTarget(error),
+        });
         dispatch((current) => ({
           orderDetail:
             current.orderDetail?.id === current.selectedOrderId ? current.orderDetail : null,
@@ -659,40 +854,154 @@ export function useOrdersPageData({
         }));
       })
       .finally(() => {
-        if (!cancelled) dispatch({ detailLoading: false });
+        if (!controller.signal.aborted) dispatch({ detailLoading: false });
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [dispatch, labels, permissions.readsOnlyOrderPart, reloadNonce, selectedOrderId]);
 
-  useEffect(() => {
-    if (!selectedOrderId || permissions.readsOnlyOrderPart) return;
-    const currentOrderId = selectedOrderId;
-    let cancelled = false;
-    setOrderEconomics((current) => (current?.order_id === currentOrderId ? current : null));
-    setOrderEconomicsLoading(true);
-    setOrderEconomicsError(null);
-    void fetchOrderEconomics(currentOrderId)
-      .then((value) => {
-        if (!cancelled) setOrderEconomics(value);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setOrderEconomics(null);
-        setOrderEconomicsError(error instanceof Error ? error.message : String(error));
-      })
-      .finally(() => {
-        if (!cancelled) setOrderEconomicsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [permissions.readsOnlyOrderPart, reloadNonce, selectedOrderId]);
+  const needsWorkflowChecklist = Boolean(
+    selectedOrderId &&
+      !permissions.readsOnlyOrderPart &&
+      (!isOrderRouteDetail || activeOrderSection === "followup"),
+  );
 
   useEffect(() => {
     if (!selectedOrderId || permissions.readsOnlyOrderPart) {
+      loadedWorkflowKeyRef.current = null;
+      return;
+    }
+    if (!needsWorkflowChecklist) return;
+    const requestKey = `${selectedOrderId}:${reloadNonce}`;
+    if (loadedWorkflowKeyRef.current === requestKey) return;
+
+    const currentOrderId = selectedOrderId;
+    const controller = new AbortController();
+    void fetchOrderWorkflowChecklist(currentOrderId, controller.signal)
+      .then((workflow) => {
+        if (controller.signal.aborted) return;
+        loadedWorkflowKeyRef.current = requestKey;
+        dispatch({ workflowChecklist: workflow });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        loadedWorkflowKeyRef.current = requestKey;
+        dispatch({ workflowChecklist: null });
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    dispatch,
+    needsWorkflowChecklist,
+    permissions.readsOnlyOrderPart,
+    reloadNonce,
+    selectedOrderId,
+  ]);
+
+  const detailPatientId = orderDetail?.patient_id || null;
+  const needsWorkflowAssignments = Boolean(
+    detailPatientId && !permissions.readsOnlyOrderPart && hasAssignmentSheetOpen,
+  );
+
+  useEffect(() => {
+    if (!detailPatientId || permissions.readsOnlyOrderPart) {
+      loadedAssignmentsKeyRef.current = null;
+      return;
+    }
+    if (!needsWorkflowAssignments) return;
+    const requestKey = `${detailPatientId}:${reloadNonce}`;
+    if (loadedAssignmentsKeyRef.current === requestKey) return;
+
+    const controller = new AbortController();
+    void fetchPatientAssignments(detailPatientId, controller.signal)
+      .then((assignments) => {
+        if (controller.signal.aborted) return;
+        loadedAssignmentsKeyRef.current = requestKey;
+        dispatch({ workflowAssignments: assignments });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        loadedAssignmentsKeyRef.current = requestKey;
+        dispatch({ workflowAssignments: [] });
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    detailPatientId,
+    dispatch,
+    needsWorkflowAssignments,
+    permissions.readsOnlyOrderPart,
+    reloadNonce,
+  ]);
+
+  const needsOrderEconomics = Boolean(
+    selectedOrderId &&
+      !permissions.readsOnlyOrderPart &&
+      (!isOrderRouteDetail ||
+        activeOrderSection === "overview" ||
+        (activeOrderSection === "commercial" && activeCommercialSubTab === "invoices")),
+  );
+
+  useEffect(() => {
+    if (!selectedOrderId || permissions.readsOnlyOrderPart) {
+      loadedEconomicsKeyRef.current = null;
+      return;
+    }
+    if (!needsOrderEconomics) return;
+    const requestKey = `${selectedOrderId}:${reloadNonce}`;
+    if (loadedEconomicsKeyRef.current === requestKey) return;
+
+    const currentOrderId = selectedOrderId;
+    const controller = new AbortController();
+    void fetchOrderEconomics(currentOrderId, controller.signal)
+      .then((value) => {
+        if (controller.signal.aborted) return;
+        loadedEconomicsKeyRef.current = requestKey;
+        setEconomicsState({ orderId: currentOrderId, data: value, error: null });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        loadedEconomicsKeyRef.current = requestKey;
+        setEconomicsState({
+          orderId: currentOrderId,
+          data: null,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [
+    needsOrderEconomics,
+    permissions.readsOnlyOrderPart,
+    reloadNonce,
+    selectedOrderId,
+  ]);
+
+  const economicsForSelected =
+    !permissions.readsOnlyOrderPart && economicsState?.orderId === selectedOrderId
+      ? economicsState
+      : null;
+  const orderEconomics = economicsForSelected?.data ?? null;
+  const orderEconomicsError = economicsForSelected?.error ?? null;
+  const orderEconomicsLoading = Boolean(needsOrderEconomics && !economicsForSelected);
+
+  const needsServiceGroups = Boolean(
+    selectedOrderId &&
+      !permissions.readsOnlyOrderPart &&
+      (!isOrderRouteDetail ||
+        (activeOrderSection === "commercial" && activeCommercialSubTab === "services")),
+  );
+
+  useEffect(() => {
+    if (!selectedOrderId || permissions.readsOnlyOrderPart) {
+      loadedServiceGroupsKeyRef.current = null;
       dispatch({
         orderServiceGroups: [],
         serviceGroupPreviews: {},
@@ -701,57 +1010,62 @@ export function useOrdersPageData({
       });
       return;
     }
+    if (!needsServiceGroups) return;
+    const requestKey = `${selectedOrderId}:${reloadNonce}`;
+    if (loadedServiceGroupsKeyRef.current === requestKey) return;
 
     const currentOrderId = selectedOrderId;
     let cancelled = false;
     dispatch({ serviceGroupsLoading: true, serviceGroupsError: null });
 
     async function loadServiceGroups() {
-      try {
-        const groups = await fetchOrderServiceGroups(currentOrderId);
-        const detailedGroups = await Promise.all(
-          groups.map(async (group) => {
-            try {
-              const detail = await fetchOrderServiceGroup(group.id);
-              return {
-                ...group,
-                ...detail,
-                generated_line_count:
-                  detail.generated_line_count ?? group.generated_line_count,
-              };
-            } catch {
-              return { ...group, participants: group.participants ?? [] };
+      await runWithFinally(
+        async () => {
+          try {
+            const groups = await fetchOrderServiceGroups(currentOrderId);
+            const entries = await Promise.all(
+              groups.map(async (group) => {
+                const [detailed, preview] = await Promise.all([
+                  fetchOrderServiceGroup(group.id)
+                    .then((detail) => ({
+                      ...group,
+                      ...detail,
+                      generated_line_count:
+                        detail.generated_line_count ?? group.generated_line_count,
+                    }))
+                    .catch(() => ({ ...group, participants: group.participants ?? [] })),
+                  fetchOrderServiceGroupLinePreview(group.id).catch(() => null),
+                ]);
+                return { detailed, preview };
+              }),
+            );
+            if (cancelled) return;
+            loadedServiceGroupsKeyRef.current = requestKey;
+            const detailedGroups = entries.map((entry) => entry.detailed);
+            const previewEntries: Array<readonly [string, OrderServiceGroupLinePreview]> = [];
+            for (const entry of entries) {
+              if (entry.preview) {
+                previewEntries.push([entry.detailed.id, entry.preview]);
+              }
             }
-          }),
-        );
-        if (cancelled) return;
-        dispatch({ orderServiceGroups: detailedGroups });
-        const previews = await Promise.all(
-          detailedGroups.map(async (group) => {
-            try {
-              return [group.id, await fetchOrderServiceGroupLinePreview(group.id)] as const;
-            } catch {
-              return null;
-            }
-          }),
-        );
-        if (cancelled) return;
-        dispatch({
-          serviceGroupPreviews: Object.fromEntries(
-            previews.filter(Boolean) as Array<readonly [string, OrderServiceGroupLinePreview]>,
-          ),
-        });
-      } catch (error) {
-        if (cancelled) return;
-        dispatch({
-          orderServiceGroups: [],
-          serviceGroupPreviews: {},
-          serviceGroupsError:
-            error instanceof Error ? error.message : t.orders_service_groups_failed_load,
-        });
-      } finally {
-        if (!cancelled) dispatch({ serviceGroupsLoading: false });
-      }
+            dispatch({
+              orderServiceGroups: detailedGroups,
+              serviceGroupPreviews: Object.fromEntries(previewEntries),
+            });
+          } catch (error) {
+            if (cancelled) return;
+            dispatch({
+              orderServiceGroups: [],
+              serviceGroupPreviews: {},
+              serviceGroupsError:
+                error instanceof Error ? error.message : t.orders_service_groups_failed_load,
+            });
+          }
+        },
+        () => {
+          if (!cancelled) dispatch({ serviceGroupsLoading: false });
+        },
+      );
     }
 
     void loadServiceGroups();
@@ -760,6 +1074,7 @@ export function useOrdersPageData({
     };
   }, [
     dispatch,
+    needsServiceGroups,
     permissions.readsOnlyOrderPart,
     reloadNonce,
     selectedOrderId,
@@ -767,6 +1082,12 @@ export function useOrdersPageData({
   ]);
 
   return {
+    createSheetState,
+    setCreateSheetState,
+    leistungSheetState,
+    setLeistungSheetState,
+    closeOrderBoundSheets,
+    resetOrderWorkspace,
     triggerReload,
     ensureProviderDoctors,
     interpreterDaysEmpty,

@@ -192,20 +192,26 @@ export function normalizePatientOrderRecheck(value: unknown): PatientOrderRechec
   };
 }
 
-export async function fetchProviderDoctors(providerId: string): Promise<DoctorOption[]> {
+export async function fetchProviderDoctors(
+  providerId: string,
+  signal?: AbortSignal,
+): Promise<DoctorOption[]> {
   const detail = await apiFetch<ProviderDetailResponse>(`/providers/${providerId}`, {
     cacheTtlMs: ORDER_LOOKUPS_CACHE_TTL_MS,
+    ...(signal ? { signal } : {}),
   });
   return detail.doctors ?? [];
 }
 
-export async function fetchOrderDirectory(): Promise<OrderDirectory> {
+export async function fetchOrderDirectory(signal?: AbortSignal): Promise<OrderDirectory> {
   const [patients, providers, taxonomy] = await Promise.all([
     apiFetch<PatientOption[]>("/patients", {
       cacheTtlMs: ORDER_LOOKUPS_CACHE_TTL_MS,
+      ...(signal ? { signal } : {}),
     }),
     apiFetch<ProviderOption[]>("/providers", {
       cacheTtlMs: ORDER_LOOKUPS_CACHE_TTL_MS,
+      ...(signal ? { signal } : {}),
     }),
     fetchProviderTaxonomy(),
   ]);
@@ -228,37 +234,79 @@ export function fetchOrder(orderId: string) {
   return apiFetch<OrderDetail>(`/orders/${orderId}`);
 }
 
-export function fetchOrderDebtQueue(providerTaxonomyNodeId = "") {
+export function fetchOrderDebtQueue(providerTaxonomyNodeId = "", signal?: AbortSignal) {
   const params = new URLSearchParams();
   const trimmedTaxonomyNodeId = providerTaxonomyNodeId.trim();
   if (trimmedTaxonomyNodeId) {
     params.set("provider_taxonomy_node_id", trimmedTaxonomyNodeId);
   }
   const query = params.toString();
-  return apiFetch<OrderDebtQueueItem[]>(
-    `/orders/debt-management${query ? `?${query}` : ""}`,
-  );
+  const path = `/orders/debt-management${query ? `?${query}` : ""}`;
+  return signal
+    ? apiFetch<OrderDebtQueueItem[]>(path, { signal })
+    : apiFetch<OrderDebtQueueItem[]>(path);
+}
+
+export function fetchOrderWorkflowChecklist(orderId: string, signal?: AbortSignal) {
+  const path = `/orders/${orderId}/workflow-checklist`;
+  return signal
+    ? apiFetch<WorkflowChecklistResponse>(path, { signal })
+    : apiFetch<WorkflowChecklistResponse>(path);
+}
+
+export function fetchPatientAssignments(patientId: string, signal?: AbortSignal) {
+  const path = `/patients/${patientId}/assignments`;
+  return signal
+    ? apiFetch<PatientAssignmentOption[]>(path, { signal })
+    : apiFetch<PatientAssignmentOption[]>(path);
 }
 
 export async function fetchOrderWorkspace(
   orderId: string,
-  options: { readsOnlyOrderPart?: boolean } = {},
+  options: {
+    readsOnlyOrderPart?: boolean;
+    includeWorkflow?: boolean;
+    includeAssignments?: boolean;
+    knownPatientId?: string | null;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<OrderWorkspacePayload> {
-  const withWorkflow = !options.readsOnlyOrderPart;
-  const [detail, documents, workflow] = await Promise.all([
-    apiFetch<OrderDetail>(`/orders/${orderId}`),
-    apiFetch<SupportingDocumentOption[]>(`/documents?order_id=${orderId}`).catch(() => []),
-    withWorkflow
-      ? apiFetch<WorkflowChecklistResponse>(`/orders/${orderId}/workflow-checklist`).catch(
-          () => null,
-        )
-      : Promise.resolve(null),
+  const withWorkflow = options.includeWorkflow ?? !options.readsOnlyOrderPart;
+  const withAssignments = options.includeAssignments ?? !options.readsOnlyOrderPart;
+  const knownPatientId = options.knownPatientId?.trim() || null;
+  const signal = options.signal;
+
+  const detailPromise = signal
+    ? apiFetch<OrderDetail>(`/orders/${orderId}`, { signal })
+    : apiFetch<OrderDetail>(`/orders/${orderId}`);
+  const documentsPromise = (
+    signal
+      ? apiFetch<SupportingDocumentOption[]>(`/documents?order_id=${orderId}`, { signal })
+      : apiFetch<SupportingDocumentOption[]>(`/documents?order_id=${orderId}`)
+  ).catch(() => []);
+  const workflowPromise = withWorkflow
+    ? fetchOrderWorkflowChecklist(orderId, signal).catch(() => null)
+    : Promise.resolve(null);
+  const speculativeAssignmentsPromise =
+    withAssignments && knownPatientId
+      ? fetchPatientAssignments(knownPatientId, signal).catch(() => [])
+      : null;
+
+  const [detail, documents, workflow, speculativeAssignments] = await Promise.all([
+    detailPromise,
+    documentsPromise,
+    workflowPromise,
+    speculativeAssignmentsPromise ?? Promise.resolve(null),
   ]);
-  const assignments = withWorkflow && detail.patient_id
-    ? await apiFetch<PatientAssignmentOption[]>(
-        `/patients/${detail.patient_id}/assignments`,
-      ).catch(() => [])
-    : [];
+
+  let assignments: PatientAssignmentOption[] = [];
+  if (withAssignments && detail.patient_id) {
+    if (knownPatientId && detail.patient_id === knownPatientId && speculativeAssignments) {
+      assignments = speculativeAssignments;
+    } else {
+      assignments = await fetchPatientAssignments(detail.patient_id, signal).catch(() => []);
+    }
+  }
 
   return { detail, documents, workflow, assignments };
 }
@@ -273,10 +321,14 @@ export function updateOrderPhase(orderId: string, phase: string) {
 
 const CLOSED_TASK_STATUSES = new Set(["completed", "cancelled"]);
 
-export async function fetchOrderOpenTaskTitles(orderId: string): Promise<string[]> {
-  const rows = await apiFetch<{ title?: string | null; status?: string | null }[]>(
-    `/tasks?order_id=${encodeURIComponent(orderId)}`,
-  );
+export async function fetchOrderOpenTaskTitles(
+  orderId: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const path = `/tasks?order_id=${encodeURIComponent(orderId)}`;
+  const rows = await (signal
+    ? apiFetch<{ title?: string | null; status?: string | null }[]>(path, { signal })
+    : apiFetch<{ title?: string | null; status?: string | null }[]>(path));
   return rows
     .filter((row) => !CLOSED_TASK_STATUSES.has(row.status ?? ""))
     .map((row) => row.title?.trim() ?? "")
@@ -285,10 +337,19 @@ export async function fetchOrderOpenTaskTitles(orderId: string): Promise<string[
 
 const CLOSED_SERVICE_STATUSES = new Set(["completed", "cancelled"]);
 
-export async function fetchOrderOpenConciergeServices(orderId: string): Promise<string[]> {
-  const rows = await apiFetch<{ title?: string | null; status?: string | null; starts_at?: string | null }[]>(
-    `/concierge-services?order_id=${encodeURIComponent(orderId)}`,
-  );
+export async function fetchOrderOpenConciergeServices(
+  orderId: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const path = `/concierge-services?order_id=${encodeURIComponent(orderId)}`;
+  const rows = await (signal
+    ? apiFetch<{ title?: string | null; status?: string | null; starts_at?: string | null }[]>(
+        path,
+        { signal },
+      )
+    : apiFetch<{ title?: string | null; status?: string | null; starts_at?: string | null }[]>(
+        path,
+      ));
   return rows
     .filter((row) => !CLOSED_SERVICE_STATUSES.has(row.status ?? ""))
     .map((row) => {
@@ -361,8 +422,11 @@ export function updateOrderLeistungPlannedCost(
   }>(`/orders/${orderId}/leistungen/${leistungId}/planned-cost`, payload);
 }
 
-export function fetchOrderEconomics(orderId: string) {
-  return apiFetch<OrderEconomics>(`/orders/${orderId}/economics`);
+export function fetchOrderEconomics(orderId: string, signal?: AbortSignal) {
+  const path = `/orders/${orderId}/economics`;
+  return signal
+    ? apiFetch<OrderEconomics>(path, { signal })
+    : apiFetch<OrderEconomics>(path);
 }
 
 export function syncLeadWizardOrderLeistungen(

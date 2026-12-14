@@ -26,6 +26,7 @@ import { leadErrorMessage } from "@/pages/leads/model/leads-model";
 import { isMinor } from "@/pages/leads/model/lead-wizard.model";
 import { AccessRequestFact, LoginEmailFact, PortalCredentialsDialog, PortalFact } from "@/pages/leads/ui/lead-portal-access";
 
+import { runWithFinally } from "../../model/async-task";
 import {
   issuePatientPortalAccess,
   type PatientPortalAccessIssued,
@@ -90,20 +91,28 @@ export function PatientPortalAccessDetail({
     issuingRef.current = true;
     setBusy(true);
     setError("");
-    try {
-      const requested = Boolean(account?.access_requested_at);
-      const result = await issuePatientPortalAccess(patient.id);
-      setConfirmOpen(false);
-      setIssuedOnRequest(requested);
-      setIssued(result);
-      if (result.reused) setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Passwort und Zugang zu den Kindern bleiben erhalten." : "Подключён существующий аккаунт родителя. Пароль и доступ к детям сохранены.");
-      onChanged?.();
-    } catch (nextError) {
-      setError(errorText(nextError));
-    } finally {
-      issuingRef.current = false;
-      setBusy(false);
-    }
+    const requested = Boolean(account?.access_requested_at);
+    const reusedNotice = de
+      ? "Bestehender Elternzugang verknüpft. Passwort und Zugang zu den Kindern bleiben erhalten."
+      : "Подключён существующий аккаунт родителя. Пароль и доступ к детям сохранены.";
+    await runWithFinally(
+      async () => {
+        try {
+          const result = await issuePatientPortalAccess(patient.id);
+          setConfirmOpen(false);
+          setIssuedOnRequest(requested);
+          setIssued(result);
+          if (result.reused) setEmailNotice(reusedNotice);
+          if (onChanged) onChanged();
+        } catch (nextError) {
+          setError(errorText(nextError));
+        }
+      },
+      () => {
+        issuingRef.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   const subscription = patient.subscription ?? null;
@@ -182,53 +191,53 @@ export function PatientPortalAccessDetail({
       ) : null}
       {error ? <p className="text-rose-700">{error}</p> : null}
 
-      <Dialog open={confirmOpen} onOpenChange={(open) => !busy && setConfirmOpen(open)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle><SectionHeading icon={KeyRound}>{de ? "Neues Passwort ausgeben?" : "Выдать новый пароль?"}</SectionHeading></DialogTitle>
-            <DialogDescription>
-              {de
-                ? "Das bisherige Passwort funktioniert danach nicht mehr."
-                : "Старый пароль перестанет работать."}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose
-              render={
-                <Button type="button" variant="outline" disabled={busy}>
-                  {de ? "Abbrechen" : "Отмена"}
-                </Button>
-              }
-            />
-            <Button type="button" disabled={busy} onClick={() => void issue()}>
-              {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : null}
-              {de ? "Passwort ausgeben" : "Выдать пароль"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {confirmOpen ? (
+        <Dialog open={confirmOpen} onOpenChange={(open) => !busy && setConfirmOpen(open)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle><SectionHeading icon={KeyRound}>{de ? "Neues Passwort ausgeben?" : "Выдать новый пароль?"}</SectionHeading></DialogTitle>
+              <DialogDescription>
+                {de
+                  ? "Das bisherige Passwort funktioniert danach nicht mehr."
+                  : "Старый пароль перестанет работать."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <DialogClose
+                render={
+                  <Button type="button" variant="outline" disabled={busy}>
+                    {de ? "Abbrechen" : "Отмена"}
+                  </Button>
+                }
+              />
+              <Button type="button" disabled={busy} onClick={() => void issue()}>
+                {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : null}
+                {de ? "Passwort ausgeben" : "Выдать пароль"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
 
-      <PortalCredentialsDialog
-        credentials={
-          issued?.one_time_password
-            ? {
-                email: issued.email ?? loginEmail ?? "",
-                password: issued.one_time_password,
-                firstName: patient.first_name ?? "",
-                patientId: patient.id,
-                userId: issued.user_id,
-                autoSend: issuedOnRequest,
-              }
-            : null
-        }
-        created={issued?.created ?? false}
-        lang={lang}
-        onClose={() => {
-          setIssued(null);
-          setIssuedOnRequest(false);
-          onChanged?.();
-        }}
-      />
+      {issued?.one_time_password ? (
+        <PortalCredentialsDialog
+          credentials={{
+            email: issued.email ?? loginEmail ?? "",
+            password: issued.one_time_password,
+            firstName: patient.first_name ?? "",
+            patientId: patient.id,
+            userId: issued.user_id,
+            autoSend: issuedOnRequest,
+          }}
+          created={issued.created ?? false}
+          lang={lang}
+          onClose={() => {
+            setIssued(null);
+            setIssuedOnRequest(false);
+            onChanged?.();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

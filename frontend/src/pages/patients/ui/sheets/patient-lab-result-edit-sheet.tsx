@@ -1,11 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
-  CheckCircle2,
   FlaskConical,
   Hash,
   LoaderCircle,
   MessageSquareText,
-  Pencil,
   Ruler,
   TestTubeDiagonal,
   Trash2,
@@ -16,7 +14,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { Field, inputClass, textareaClass } from "@/components/ui-shell";
 import { toast } from "@/components/ui/toast";
-import { berlinNowNaive, formatAppDateTime, parseBerlinLocalInput } from "@/lib/app-time-zone";
+import { berlinNowNaive, parseBerlinLocalInput } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
@@ -25,6 +23,7 @@ import {
   type PatientLabResultCorrectionPayload,
 } from "@/pages/patients/data/patient-lab-results";
 import type { PatientLabResult } from "@/pages/patients/model/detail-resource-types";
+import { runWithFinally } from "../../model/async-task";
 import { PatientFormSection as FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -456,85 +455,47 @@ function validationErrorLabel(error: PatientLabCorrectionValidationError, tx: Bi
   return labels[error];
 }
 
-function formatCorrectionTimestamp(value: string) {
-  return formatAppDateTime(value) || value;
+export {
+  isPatientLabMerge,
+  PatientLabCorrectionMetadata,
+  PatientLabResultDeleteAction,
+  PatientLabResultEditAction,
+} from "../sections/clinical-tab/lab-result-row-actions";
+
+function labResultEditKey(
+  patientId: string,
+  open: boolean,
+  item: PatientLabResult | null,
+): string {
+  if (!open || !item) return `${patientId}:closed`;
+  return [
+    patientId,
+    "open",
+    item.id,
+    item.measured_at,
+    item.analyte_name,
+    item.result_text,
+    item.unit ?? "",
+    item.abnormal_flag,
+  ].join("|");
 }
 
-export function isPatientLabMerge(item: Pick<PatientLabResult, "analyte_name" | "correction_note">) {
-  const note = item.correction_note?.trim() ?? "";
-  const name = item.analyte_name?.trim() ?? "";
-  return Boolean(name) && note.endsWith(` → ${name}`) && note.length > name.length + 3;
-}
-
-export function PatientLabCorrectionMetadata({
-  item,
-  tx,
-}: {
-  item: PatientLabResult;
-  tx: Bilingual;
+export function PatientLabResultEditSheet(props: {
+  patientId: string;
+  item: PatientLabResult | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (item: PatientLabResult) => void;
 }) {
-  if (!item.corrected_at) return null;
-  const when = formatCorrectionTimestamp(item.corrected_at);
-  const details = [when, item.corrected_by_name, item.correction_note].filter(Boolean).join(" · ");
   return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1 font-medium text-amber-700"
-      title={details}
-    >
-      <CheckCircle2 className="size-3" aria-hidden="true" />
-      {isPatientLabMerge(item)
-        ? tx("Объединено", "Zusammengeführt")
-        : tx("Исправлено", "Korrigiert")}{" "}
-      {when}
-    </span>
+    <PatientLabResultEditSheetContent
+      key={labResultEditKey(props.patientId, props.open, props.item)}
+      {...props}
+    />
   );
 }
 
-export function PatientLabResultEditAction({
-  label,
-  onEdit,
-}: {
-  label: string;
-  onEdit: () => void;
-}) {
-  return (
-    <Button
-      type="button"
-      size="icon-sm"
-      variant="ghost"
-      className="size-7 rounded-md p-0"
-      aria-label={label}
-      title={label}
-      onClick={onEdit}
-    >
-      <Pencil className="size-3.5" />
-    </Button>
-  );
-}
-
-export function PatientLabResultDeleteAction({
-  label,
-  onDelete,
-}: {
-  label: string;
-  onDelete: () => void;
-}) {
-  return (
-    <Button
-      type="button"
-      size="icon-sm"
-      variant="ghost"
-      className="size-7 rounded-md p-0 text-destructive hover:text-destructive"
-      aria-label={label}
-      title={label}
-      onClick={onDelete}
-    >
-      <Trash2 className="size-3.5" />
-    </Button>
-  );
-}
-
-export function PatientLabResultEditSheet({
+function PatientLabResultEditSheetContent({
   patientId,
   item,
   open,
@@ -549,14 +510,11 @@ export function PatientLabResultEditSheet({
 }) {
   const { lang } = useLang();
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
-  const [form, setForm] = useState<PatientLabResultCorrectionForm | null>(null);
+  const [form, setForm] = useState<PatientLabResultCorrectionForm | null>(() =>
+    open && item ? patientLabCorrectionFormFromResult(item) : null,
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setForm(open && item ? patientLabCorrectionFormFromResult(item) : null);
-    setError("");
-  }, [item, open]);
 
   function patchForm(patch: Partial<PatientLabResultCorrectionForm>) {
     setForm((current) => (current ? { ...current, ...patch } : current));
@@ -574,20 +532,25 @@ export function PatientLabResultEditSheet({
 
     setBusy(true);
     setError("");
-    try {
-      const updated = await updatePatientLabResult(patientId, item.id, built.payload);
-      onSaved(updated);
-      onOpenChange(false);
-      toast.success(tx("Результат анализа исправлен", "Laborwert wurde korrigiert"));
-    } catch (submitError) {
-      const message = submitError instanceof Error
-        ? submitError.message
-        : tx("Не удалось сохранить исправление", "Korrektur konnte nicht gespeichert werden");
-      setError(message);
-      toast.error(message);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const updated = await updatePatientLabResult(patientId, item.id, built.payload);
+          onSaved(updated);
+          onOpenChange(false);
+          toast.success(tx("Результат анализа исправлен", "Laborwert wurde korrigiert"));
+        } catch (submitError) {
+          const message = submitError instanceof Error
+            ? submitError.message
+            : tx("Не удалось сохранить исправление", "Korrektur konnte nicht gespeichert werden");
+          setError(message);
+          toast.error(message);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
@@ -821,7 +784,22 @@ export function PatientLabResultEditSheet({
   );
 }
 
-export function PatientLabResultDeleteSheet({
+export function PatientLabResultDeleteSheet(props: {
+  patientId: string;
+  item: PatientLabResult | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeleted: (labResultId: string) => void;
+}) {
+  return (
+    <PatientLabResultDeleteSheetContent
+      key={`${props.patientId}:${props.open ? "open" : "closed"}:${props.item?.id ?? "none"}`}
+      {...props}
+    />
+  );
+}
+
+function PatientLabResultDeleteSheetContent({
   patientId,
   item,
   open,
@@ -840,11 +818,6 @@ export function PatientLabResultDeleteSheet({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    setDeletionNote("");
-    setError("");
-  }, [item, open]);
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!item || busy) return;
@@ -859,20 +832,25 @@ export function PatientLabResultDeleteSheet({
 
     setBusy(true);
     setError("");
-    try {
-      await deletePatientLabResult(patientId, item.id, reason);
-      onDeleted(item.id);
-      onOpenChange(false);
-      toast.success(tx("Результат анализа удалён", "Laborwert wurde gelöscht"));
-    } catch (submitError) {
-      const message = submitError instanceof Error
-        ? submitError.message
-        : tx("Не удалось удалить результат", "Laborwert konnte nicht gelöscht werden");
-      setError(message);
-      toast.error(message);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await deletePatientLabResult(patientId, item.id, reason);
+          onDeleted(item.id);
+          onOpenChange(false);
+          toast.success(tx("Результат анализа удалён", "Laborwert wurde gelöscht"));
+        } catch (submitError) {
+          const message = submitError instanceof Error
+            ? submitError.message
+            : tx("Не удалось удалить результат", "Laborwert konnte nicht gelöscht werden");
+          setError(message);
+          toast.error(message);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

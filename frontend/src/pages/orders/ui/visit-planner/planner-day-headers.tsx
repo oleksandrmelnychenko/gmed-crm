@@ -1,51 +1,45 @@
+import { memo } from "react";
+
 import { StaffLink } from "@/components/staff-link";
 import { cn } from "@/lib/utils";
-import { appointmentCoversDay } from "@/pages/appointments/model/appointment-span";
 import { plannedDayLabel } from "../../model/order-planned-appointments";
-import {
-  draftDoctorsLabel,
-  draftSpan,
-  type BusySlot,
-  type DraftVisit,
-} from "../../model/order-visit-planner";
+import { draftDoctorsLabel } from "../../model/order-visit-planner";
 import {
   ALL_DAY_CHIP_CLASS,
+  type AllDayHeaderBucket,
   type ConflictDisplay,
-  type PlannerPopoverState,
 } from "./types";
 
 type PlannerDayHeadersProps = {
   days: readonly string[];
   lang: string;
-  allDayBusy: readonly BusySlot[];
-  allDayDrafts: readonly DraftVisit[];
-  popover: PlannerPopoverState;
-  popoverInHeader: boolean;
-  popoverDate: string | null;
+  allDayByDay: ReadonlyMap<string, AllDayHeaderBucket>;
+  activeDraftKey: string | null;
+  activeVisitId: string | null;
+  popoverHeaderDay: string | null;
   saving: boolean;
   openingVisitId: string | null;
   appointmentsHref?: string;
   editableVisitIds?: ReadonlySet<string>;
   bindPopoverAnchor: (element: HTMLElement | null) => void;
-  conflictText: (draft: DraftVisit) => ConflictDisplay | null;
+  conflictByDraftKey: ReadonlyMap<string, ConflictDisplay>;
   onSelectDraft: (key: string, day: string) => void;
   onOpenVisit: (id: string, day: string) => void;
 };
 
-export function PlannerDayHeaders({
+export const PlannerDayHeaders = memo(function PlannerDayHeaders({
   days,
   lang,
-  allDayBusy,
-  allDayDrafts,
-  popover,
-  popoverInHeader,
-  popoverDate,
+  allDayByDay,
+  activeDraftKey,
+  activeVisitId,
+  popoverHeaderDay,
   saving,
   openingVisitId,
   appointmentsHref,
   editableVisitIds,
   bindPopoverAnchor,
-  conflictText,
+  conflictByDraftKey,
   onSelectDraft,
   onOpenVisit,
 }: PlannerDayHeadersProps) {
@@ -56,14 +50,15 @@ export function PlannerDayHeaders({
     <>
       <div className="sticky left-0 top-0 z-30 border-b border-border/70 bg-card" />
       {days.map((day) => {
-        const stays = allDayBusy.filter((slot) => appointmentCoversDay(slot, day));
-        const dayAllDayDrafts = allDayDrafts.filter((draft) => appointmentCoversDay(draftSpan(draft), day));
+        const bucket = allDayByDay.get(day);
+        const stays = bucket?.stays ?? [];
+        const dayAllDayDrafts = bucket?.drafts ?? [];
         return (
           <div
             key={day}
             className="sticky top-0 z-20 border-b border-l border-border/70 bg-card px-1 py-1.5 text-center text-xs font-semibold"
           >
-            {popoverInHeader && popoverDate === day ? (
+            {popoverHeaderDay === day ? (
               <span ref={bindPopoverAnchor} aria-hidden="true" className="pointer-events-none absolute inset-0" />
             ) : null}
             {plannedDayLabel(day, lang)}
@@ -80,15 +75,15 @@ export function PlannerDayHeaders({
                   className={cn(
                     ALL_DAY_CHIP_CLASS,
                     "w-full cursor-pointer border-dashed hover:underline",
-                    conflictText(draft) && "ring-2 ring-rose-500",
-                    popover?.kind === "draft" && popover.key === draft.key && "ring-2 ring-orange-500",
+                    conflictByDraftKey.has(draft.key) && "ring-2 ring-rose-500",
+                    activeDraftKey === draft.key && "ring-2 ring-orange-500",
                   )}
                 >
                   {text}
                 </button>
               );
             })}
-            {stays.map((slot, index) => {
+            {stays.map(({ key, slot }) => {
               const text = `${tx("Весь день", "Ganztägig")}: ${slot.title ?? tx("Приём пациента", "Termin des Patienten")}`;
               const who = [slot.provider_name, slot.doctor_name].filter(Boolean).join(" · ");
               const href =
@@ -108,7 +103,7 @@ export function PlannerDayHeaders({
                     className={cn(
                       ALL_DAY_CHIP_CLASS,
                       "w-full cursor-pointer hover:underline",
-                      popover?.kind === "visit" && popover.id === editId && "ring-2 ring-orange-500",
+                      activeVisitId === editId && "ring-2 ring-orange-500",
                     )}
                   >
                     {text}
@@ -117,7 +112,7 @@ export function PlannerDayHeaders({
               }
               return href ? (
                 <StaffLink
-                  key={slot.id ?? index}
+                  key={key}
                   to={href}
                   data-testid="order-visit-planner-all-day"
                   title={[text, who].filter(Boolean).join(" · ")}
@@ -127,7 +122,7 @@ export function PlannerDayHeaders({
                 </StaffLink>
               ) : (
                 <span
-                  key={slot.id ?? index}
+                  key={key}
                   data-testid="order-visit-planner-all-day"
                   title={[text, who].filter(Boolean).join(" · ")}
                   className={ALL_DAY_CHIP_CLASS}
@@ -141,4 +136,4 @@ export function PlannerDayHeaders({
       })}
     </>
   );
-}
+});

@@ -1,5 +1,5 @@
 import { PortalInfoRow as InfoRow, PortalStatCard as StatCard, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, CalendarClock, CircleCheck, Layers, LoaderCircle, PackageCheck, Pause, ReceiptText, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -13,12 +13,13 @@ import {
   type StatusTone,
 } from "@/components/ui-shell";
 import { clearApiCache } from "@/lib/api";
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { uiText, useLang, type Lang } from "@/lib/i18n";
 import { pluralWord, type PluralWords } from "@/lib/i18n/plural";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
-import { fetchPortalSubscriptions } from "@/pages/patients/data/portal-api";
+import { fetchPortalSubscriptions, runWithFinally } from "@/pages/patients/data/portal-api";
 import {
   type PortalSubscriptionFinancial,
   type PortalSubscriptionItem,
@@ -71,10 +72,17 @@ function replaceCount(template: string, count: number) {
   return template.replace("{count}", String(count));
 }
 
+const QUANTITY_NUMBER_FORMAT_OPTIONS: Intl.NumberFormatOptions = {
+  maximumFractionDigits: 2,
+};
+
 function quantity(value: string, lang: Lang) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return value;
-  return new Intl.NumberFormat(lang === "de" ? "de-DE" : "ru-RU", { maximumFractionDigits: 2 }).format(parsed);
+  return cachedNumberFormat(
+    lang === "de" ? "de-DE" : "ru-RU",
+    QUANTITY_NUMBER_FORMAT_OPTIONS,
+  ).format(parsed);
 }
 
 export function PatientSubscriptionsPage() {
@@ -85,6 +93,7 @@ export function PatientSubscriptionsPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  const hasLoadedOnceRef = useRef(false);
 
   useRealtimeSubscription(SUBSCRIPTION_REALTIME_EVENTS, () => {
     clearApiCache("/me/subscriptions");
@@ -95,25 +104,31 @@ export function PatientSubscriptionsPage() {
     let cancelled = false;
 
     async function load() {
-      setRefreshing(!loading);
+      setRefreshing(hasLoadedOnceRef.current);
       setError("");
-      try {
-        const response = await fetchPortalSubscriptions();
-        if (cancelled) return;
-        setSubscriptions(response.items);
-      } catch (loadError) {
-        if (cancelled) return;
-        setError(
-          loadError instanceof Error
-            ? loadError.message
-            : t.portal_subscriptions_load_failed,
-        );
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
+      await runWithFinally(
+        async () => {
+          try {
+            const response = await fetchPortalSubscriptions();
+            if (cancelled) return;
+            setSubscriptions(response.items);
+          } catch (loadError) {
+            if (cancelled) return;
+            setError(
+              loadError instanceof Error
+                ? loadError.message
+                : t.portal_subscriptions_load_failed,
+            );
+          }
+        },
+        () => {
+          if (!cancelled) {
+            hasLoadedOnceRef.current = true;
+            setLoading(false);
+            setRefreshing(false);
+          }
+        },
+      );
     }
 
     void load();

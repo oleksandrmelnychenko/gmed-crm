@@ -9,6 +9,7 @@ import {
 import { useLang } from "@/lib/i18n";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
+import { runWithFinally } from "../../model/async-task";
 import { createOrderUiTextFormatter } from "../../model/orders-page-helpers";
 import type { DoctorOption, ProviderOption } from "../../model/types";
 import { OrderServiceGroupWizard } from "../order-service-group-panel";
@@ -27,8 +28,25 @@ export type OrderServiceGroupWizardSheetProps = {
   onCreated: () => void;
 };
 
-export function OrderServiceGroupWizardSheet({
-  open,
+export function OrderServiceGroupWizardSheet(props: OrderServiceGroupWizardSheetProps) {
+  if (!props.open) return null;
+  return (
+    <OrderServiceGroupWizardSheetContent
+      orderId={props.orderId}
+      orderDate={props.orderDate}
+      orderCurrency={props.orderCurrency}
+      providers={props.providers}
+      taxonomyNodes={props.taxonomyNodes}
+      providerDoctors={props.providerDoctors}
+      agencyServices={props.agencyServices}
+      onLoadProviderDoctors={props.onLoadProviderDoctors}
+      onClose={props.onClose}
+      onCreated={props.onCreated}
+    />
+  );
+}
+
+function OrderServiceGroupWizardSheetContent({
   orderId,
   orderDate,
   orderCurrency,
@@ -39,7 +57,7 @@ export function OrderServiceGroupWizardSheet({
   onLoadProviderDoctors,
   onClose,
   onCreated,
-}: OrderServiceGroupWizardSheetProps) {
+}: Omit<OrderServiceGroupWizardSheetProps, "open">) {
   const { t, lang } = useLang();
   const l = useMemo(() => createOrderUiTextFormatter(lang, t), [lang, t]);
   const [creating, setCreating] = useState(false);
@@ -52,22 +70,27 @@ export function OrderServiceGroupWizardSheet({
     }
     setCreating(true);
     setError(null);
-    try {
-      await createOrderServiceGroup(orderId, input);
-      onCreated();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t.orders_service_group_failed_create,
-      );
-      throw err;
-    } finally {
-      setCreating(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await createOrderServiceGroup(orderId, input);
+          onCreated();
+        } catch (err) {
+          setError(
+            err instanceof Error ? err.message : t.orders_service_group_failed_create,
+          );
+          throw err;
+        }
+      },
+      () => {
+        setCreating(false);
+      },
+    );
   }
 
   return (
     <Sheet
-      open={open}
+      open
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose();
       }}

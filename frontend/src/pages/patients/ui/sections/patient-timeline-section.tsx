@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { CalendarDays, ChevronRight, History, Search } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -52,6 +53,129 @@ type TimelineRangeOption = {
   label: string;
 };
 
+type PatientTimelineEventRowProps = {
+  item: PatientTimelineItem;
+  route: string | null;
+  labels: ReturnType<typeof patientTimelineItemLabels>;
+  entityLabel: string;
+  statusColorClass: string | undefined;
+  formattedDateTime: string;
+  onOpenRoute: (route: string) => void;
+};
+
+const PatientTimelineEventRow = memo(function PatientTimelineEventRow({
+  item,
+  route,
+  labels,
+  entityLabel,
+  statusColorClass,
+  formattedDateTime,
+  onOpenRoute,
+}: PatientTimelineEventRowProps) {
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (route) {
+          onOpenRoute(route);
+        }
+      }}
+      className={cn(
+        "flex w-full min-w-0 items-start gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_76px]",
+        route ? "cursor-pointer hover:border-primary/40 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" : "cursor-default",
+      )}
+    >
+      <span className="mt-0.5 hidden size-5 shrink-0 items-center justify-center text-foreground sm:flex">
+        <History className="size-5" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <p className="min-w-0 break-words text-sm font-semibold leading-5 text-foreground">
+            {labels.title}
+          </p>
+          <time dateTime={item.happened_at} className="shrink-0 font-mono text-[11px] leading-5 tabular-nums text-muted-foreground">
+            {formattedDateTime}
+          </time>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+          <StatusChip className="text-[11px] leading-4">
+            {entityLabel}
+          </StatusChip>
+          <StatusChip className={cn("text-[11px] leading-4", statusColorClass)}>
+            {labels.status}
+          </StatusChip>
+          {(labels.category || labels.source) ? (
+            <span className="min-w-0 break-words text-xs leading-5 text-muted-foreground">
+              {[labels.category, labels.source].filter(Boolean).join(" · ")}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      {route ? <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+    </button>
+  );
+});
+
+type PatientTimelineGroupsListProps = {
+  groupedTimeline: TimelineGroup[];
+  routeAccess: {
+    patientId?: string | null;
+    canOpenDocumentsWorkspace: boolean;
+    canViewContracts: boolean;
+    canViewInvoices: boolean;
+    canOpenComplianceWorkspace: boolean;
+  };
+  l: LocalizeFn;
+  lang: "de" | "ru";
+  statusColors: Record<string, string>;
+  statusLabel: StatusLabelFn;
+  formatDateTime: DateTimeFormatter;
+  onOpenRoute: (route: string) => void;
+};
+
+const PatientTimelineGroupsList = memo(function PatientTimelineGroupsList({
+  groupedTimeline,
+  routeAccess,
+  l,
+  lang,
+  statusColors,
+  statusLabel,
+  formatDateTime,
+  onOpenRoute,
+}: PatientTimelineGroupsListProps) {
+  return (
+    <div className="space-y-4 bg-card p-3">
+      {groupedTimeline.map((group) => (
+        <section key={group.key} className="space-y-2" aria-label={group.label}>
+          <div className="flex items-center gap-2 px-1">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              <SectionHeading icon={CalendarDays}>{group.label}</SectionHeading>
+            </h3>
+            <span className="h-px flex-1 bg-border" aria-hidden="true" />
+          </div>
+          {group.items.map((item, itemIndex) => {
+            const route = resolvePatientTimelineRoute(item, routeAccess);
+            const labels = patientTimelineItemLabels(item, l, statusLabel, lang);
+
+            return (
+              <PatientTimelineEventRow
+                key={`${item.entity_type}-${item.entity_id}-${item.happened_at}-${itemIndex}`}
+                item={item}
+                route={route}
+                labels={labels}
+                entityLabel={localizeTimelineEntityType(item.entity_type, l)}
+                statusColorClass={statusColors[item.status]}
+                formattedDateTime={formatDateTime(item.happened_at)}
+                onOpenRoute={onOpenRoute}
+              />
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+});
+
 type PatientTimelineTabProps = {
   l: LocalizeFn;
   commonSearch: string;
@@ -95,7 +219,7 @@ type PatientTimelineTabProps = {
   onOpenRoute: (route: string) => void;
 };
 
-export function PatientTimelineTab({
+export const PatientTimelineTab = memo(function PatientTimelineTab({
   l,
   commonSearch,
   tabLoading,
@@ -136,14 +260,33 @@ export function PatientTimelineTab({
     canViewInvoices,
     canOpenComplianceWorkspace,
   } = timelineAccess;
-  const timelineEntityTotal = timelineSummary.entityCounts.reduce(
-    (total, entry) => total + entry.count,
-    0,
+  const timelineEntityTotal = useMemo(
+    () => timelineSummary.entityCounts.reduce((total, entry) => total + entry.count, 0),
+    [timelineSummary.entityCounts],
   );
+  const routeAccess = useMemo(
+    () => ({
+      patientId,
+      canOpenDocumentsWorkspace,
+      canViewContracts,
+      canViewInvoices,
+      canOpenComplianceWorkspace,
+    }),
+    [
+      canOpenComplianceWorkspace,
+      canOpenDocumentsWorkspace,
+      canViewContracts,
+      canViewInvoices,
+      patientId,
+    ],
+  );
+  const timelineLang = lang === "de" ? "de" : "ru";
+  const showInitialEmptyLoader =
+    tabLoading && timelineTotal === 0 && timeline.length === 0 && !hasTimelineFilters;
 
   return (
     <TabsContent value="timeline" className="space-y-4 mt-4 min-h-[400px]">
-      {tabLoading ? (
+      {showInitialEmptyLoader ? (
         <TabLoader />
       ) : timelineTotal === 0 && timeline.length === 0 && !hasTimelineFilters ? (
         <EmptyCell>
@@ -237,85 +380,30 @@ export function PatientTimelineTab({
             onPageChange={(page) => onTimelineOffsetChange(page * timelineLimit)}
           />
 
-          {filteredTimeline.length === 0 ? (
+          {tabLoading ? (
+            <div className="px-4 py-6">
+              <TabLoader />
+            </div>
+          ) : filteredTimeline.length === 0 ? (
             <div className="px-4 py-6">
               <EmptyCell>
                 {l("patients_no_timeline_events_match_the_current_filters")}
               </EmptyCell>
             </div>
           ) : (
-            <div className="space-y-4 bg-card p-3">
-              {groupedTimeline.map((group) => (
-                <section key={group.key} className="space-y-2" aria-label={group.label}>
-                  <div className="flex items-center gap-2 px-1">
-                    <h3 className="text-xs font-medium text-muted-foreground"><SectionHeading icon={CalendarDays}>{group.label}</SectionHeading></h3>
-                    <span className="h-px flex-1 bg-border" aria-hidden="true" />
-                  </div>
-                  {group.items.map((item, itemIndex) => {
-                    const route = resolvePatientTimelineRoute(item, {
-                      patientId,
-                      canOpenDocumentsWorkspace,
-                      canViewContracts,
-                      canViewInvoices,
-                      canOpenComplianceWorkspace,
-                    });
-                    const labels = patientTimelineItemLabels(
-                      item,
-                      l,
-                      statusLabel,
-                      lang === "de" ? "de" : "ru",
-                    );
-
-                    return (
-                      <button
-                        key={`${item.entity_type}-${item.entity_id}-${item.happened_at}-${itemIndex}`}
-                        type="button"
-                        onClick={() => {
-                          if (route) {
-                            onOpenRoute(route);
-                          }
-                        }}
-                        className={cn(
-                          "flex w-full min-w-0 items-start gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left transition-colors",
-                          route ? "cursor-pointer hover:border-primary/40 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" : "cursor-default",
-                        )}
-                      >
-                        <span className="mt-0.5 hidden size-5 shrink-0 items-center justify-center text-foreground sm:flex">
-                          <History className="size-5" aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-2">
-                          <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-                            <p className="min-w-0 break-words text-sm font-semibold leading-5 text-foreground">
-                              {labels.title}
-                            </p>
-                            <time dateTime={item.happened_at} className="shrink-0 font-mono text-[11px] leading-5 tabular-nums text-muted-foreground">
-                              {formatDateTime(item.happened_at)}
-                            </time>
-                          </div>
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-                            <StatusChip className="text-[11px] leading-4">
-                              {localizeTimelineEntityType(item.entity_type, l)}
-                            </StatusChip>
-                            <StatusChip className={cn("text-[11px] leading-4", statusColors[item.status])}>
-                              {labels.status}
-                            </StatusChip>
-                            {(labels.category || labels.source) ? (
-                              <span className="min-w-0 break-words text-xs leading-5 text-muted-foreground">
-                                {[labels.category, labels.source].filter(Boolean).join(" · ")}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        {route ? <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
-                      </button>
-                    );
-                  })}
-                </section>
-              ))}
-            </div>
+            <PatientTimelineGroupsList
+              groupedTimeline={groupedTimeline}
+              routeAccess={routeAccess}
+              l={l}
+              lang={timelineLang}
+              statusColors={statusColors}
+              statusLabel={statusLabel}
+              formatDateTime={formatDateTime}
+              onOpenRoute={onOpenRoute}
+            />
           )}
         </div>
       )}
     </TabsContent>
   );
-}
+});

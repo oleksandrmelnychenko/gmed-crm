@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { LoaderCircle } from "lucide-react";
 
 import { plannedVisitsDeltaGross } from "@/components/order-budget/order-budget";
@@ -21,7 +22,43 @@ type PlannerFooterProps = {
   onCreateAll: () => void;
 };
 
-export function PlannerFooter({
+function PlannerConflictSummary({
+  conflictCount,
+  draftCount,
+  checking,
+  missingTitle,
+  tx,
+}: {
+  conflictCount: number;
+  draftCount: number;
+  checking: boolean;
+  missingTitle: boolean;
+  tx: (ru: string, german: string) => string;
+}) {
+  return (
+    <div className="min-w-0 flex-1 text-xs" data-testid="order-visit-planner-conflicts" aria-live="polite">
+      {conflictCount > 0 ? (
+        <span className="text-rose-700 dark:text-rose-400">
+          {tx(
+            `Накладки: ${conflictCount}. Перетащите блок или измените время.`,
+            `Überschneidungen: ${conflictCount}. Block verschieben oder Zeit ändern.`,
+          )}
+        </span>
+      ) : draftCount > 0 && !checking ? (
+        <span className="text-emerald-700 dark:text-emerald-400">
+          {tx("Накладок нет", "Keine Überschneidungen")}
+        </span>
+      ) : null}
+      {missingTitle ? (
+        <span className="ml-2 text-rose-700">
+          {tx("У приёма нет названия", "Ein Termin hat keine Bezeichnung")}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export const PlannerFooter = memo(function PlannerFooter({
   lang,
   draftMode,
   draftCount,
@@ -47,21 +84,13 @@ export function PlannerFooter({
         draftCount > 0 && "rounded-lg border border-orange-300 px-3 py-2",
       )}
     >
-      <div className="min-w-0 flex-1 text-xs" data-testid="order-visit-planner-conflicts" aria-live="polite">
-        {conflictCount > 0 ? (
-          <span className="text-rose-700 dark:text-rose-400">
-            {tx(
-              `Накладки: ${conflictCount}. Перетащите блок или измените время.`,
-              `Überschneidungen: ${conflictCount}. Block verschieben oder Zeit ändern.`,
-            )}
-          </span>
-        ) : draftCount > 0 && !checking ? (
-          <span className="text-emerald-700 dark:text-emerald-400">{tx("Накладок нет", "Keine Überschneidungen")}</span>
-        ) : null}
-        {missingTitle ? (
-          <span className="ml-2 text-rose-700">{tx("У приёма нет названия", "Ein Termin hat keine Bezeichnung")}</span>
-        ) : null}
-      </div>
+      <PlannerConflictSummary
+        conflictCount={conflictCount}
+        draftCount={draftCount}
+        checking={checking}
+        missingTitle={missingTitle}
+        tx={tx}
+      />
       {!draftMode && draftCount > 0 ? (
         <OrderBudgetLine
           budget={budget}
@@ -109,4 +138,4 @@ export function PlannerFooter({
       </div>
     </div>
   );
-}
+});

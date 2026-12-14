@@ -1,5 +1,5 @@
+import { createContext, useContext, type ReactNode } from "react";
 import { AlertTriangle, KeyRound, Mail } from "lucide-react";
-import type { ReactNode } from "react";
 
 import {
   functionalLabelChipClass,
@@ -97,14 +97,18 @@ function insuranceText(value: string | null | undefined, tr: PatientColumnTransl
   }
 }
 
-type DynamicOptions = {
+export type PatientDynamicOptions = {
   insuranceProviders: FilterOption[];
   nationalities: FilterOption[];
   languages: FilterOption[];
   labels: FilterOption[];
 };
 
-function deriveDynamicOptions(rows: readonly PatientSummary[]): DynamicOptions {
+export function derivePatientDynamicOptions(
+  rows: readonly PatientSummary[],
+  lang: string = getLang(),
+): PatientDynamicOptions {
+  const uiLang: "de" | "ru" = lang === "de" ? "de" : "ru";
   const providers = new Set<string>();
   const nationalities = new Set<string>();
   const languages = new Set<string>();
@@ -113,7 +117,7 @@ function deriveDynamicOptions(rows: readonly PatientSummary[]): DynamicOptions {
     if (row.insurance_provider) providers.add(row.insurance_provider);
     if (row.nationality) nationalities.add(row.nationality);
     if (row.residence_country) nationalities.add(row.residence_country);
-    for (const lang of row.languages ?? []) languages.add(lang);
+    for (const rowLang of row.languages ?? []) languages.add(rowLang);
     for (const label of row.functional_labels ?? []) labels.add(label);
   }
   const toOpts = (values: Iterable<string>) =>
@@ -124,7 +128,7 @@ function deriveDynamicOptions(rows: readonly PatientSummary[]): DynamicOptions {
     insuranceProviders: toOpts(providers),
     nationalities: toOpts(nationalities),
     languages: Array.from(languages)
-      .map((value) => ({ value, label: languageName(value, getLang()) }))
+      .map((value) => ({ value, label: languageName(value, uiLang) }))
       .sort((a, b) => a.label.localeCompare(b.label)),
     labels: Array.from(labels)
       .sort((a, b) => a.localeCompare(b))
@@ -169,11 +173,78 @@ export function patientColumnGroupLabels(
 }
 
 export type PatientRowExpansion = {
-  isExpanded: (patientId: string) => boolean;
+  isExpanded?: (patientId: string) => boolean;
   toggle: (patientId: string) => void;
   lang: string;
   role?: string;
 };
+
+/**
+ * Provides the currently expanded patient IDs to `PatientNameCell` without
+ * forcing `buildPatientColumns` (and the table's column/accessor/filter/sort
+ * pipeline) to rebuild on every row expand/collapse toggle.
+ */
+export const PatientRowExpandedIdsContext = createContext<ReadonlySet<string> | null>(null);
+
+const BASE_PATIENT_COLUMN_ACCESSORS: Record<string, ColumnDef<PatientSummary>["accessor"]> = {
+  no: (p) => p.patient_id,
+  status: (p) => (p.is_active ? "active" : "inactive"),
+  patient: (p) => patientDisplayName(p),
+  functional_labels: (p) => p.functional_labels,
+  age: (p) => computeAge(p.birth_date),
+  insurance: (p) => p.insurance_type,
+  insurance_provider: (p) => p.insurance_provider,
+  phone_primary: (p) => p.phone_primary,
+  email: (p) => p.email,
+  birth_date: (p) => p.birth_date,
+  gender: (p) => p.gender,
+  nationality: (p) => p.nationality,
+  residence_country: (p) => p.residence_country,
+  languages: (p) => p.languages,
+  created_at: (p) => p.created_at,
+};
+
+const BASE_PATIENT_SORT_ACCESSORS: Record<string, ColumnDef<PatientSummary>["accessor"]> = {
+  ...BASE_PATIENT_COLUMN_ACCESSORS,
+  patient: (p) => patientSortName(p),
+};
+
+const PATIENT_SEARCH_ACCESSORS: Array<ColumnDef<PatientSummary>["accessor"]> = [
+  BASE_PATIENT_COLUMN_ACCESSORS.no,
+  BASE_PATIENT_COLUMN_ACCESSORS.patient,
+  BASE_PATIENT_COLUMN_ACCESSORS.functional_labels,
+  BASE_PATIENT_COLUMN_ACCESSORS.insurance,
+  BASE_PATIENT_COLUMN_ACCESSORS.insurance_provider,
+  BASE_PATIENT_COLUMN_ACCESSORS.phone_primary,
+  BASE_PATIENT_COLUMN_ACCESSORS.email,
+  BASE_PATIENT_COLUMN_ACCESSORS.nationality,
+  BASE_PATIENT_COLUMN_ACCESSORS.residence_country,
+  BASE_PATIENT_COLUMN_ACCESSORS.languages,
+];
+
+function makeBalanceAccessor(lang: string): ColumnDef<PatientSummary>["accessor"] {
+  return (patient) => {
+    const shown = patientListBalance(patient.account_balance_summary, lang);
+    const value = shown ? shown.amount : Number(patient.account_balance);
+    return Number.isFinite(value) ? value : null;
+  };
+}
+
+export function getPatientColumnAccessors(showBalance: boolean, lang: string) {
+  if (!showBalance) {
+    return {
+      accessors: BASE_PATIENT_COLUMN_ACCESSORS,
+      sortAccessors: BASE_PATIENT_SORT_ACCESSORS,
+      searchAccessors: PATIENT_SEARCH_ACCESSORS,
+    };
+  }
+  const balanceAccessor = makeBalanceAccessor(lang);
+  return {
+    accessors: { ...BASE_PATIENT_COLUMN_ACCESSORS, account_balance: balanceAccessor },
+    sortAccessors: { ...BASE_PATIENT_SORT_ACCESSORS, account_balance: balanceAccessor },
+    searchAccessors: PATIENT_SEARCH_ACCESSORS,
+  };
+}
 
 const PORTAL_STATUS_DOT: Record<string, string> = {
   disabled: "bg-rose-500",
@@ -188,12 +259,56 @@ function portalDotState(patient: PatientSummary): string | null {
   return account.last_login_at ? "active" : "never_logged_in";
 }
 
+function PatientNameCell({
+  patient,
+  expansion,
+}: {
+  patient: PatientSummary;
+  expansion?: PatientRowExpansion;
+}) {
+  const expandedIds = useContext(PatientRowExpandedIdsContext);
+  const activeExpansion = patient.portal_account !== undefined ? expansion : undefined;
+  const expanded = activeExpansion
+    ? (expandedIds ? expandedIds.has(patient.id) : activeExpansion.isExpanded?.(patient.id) ?? false)
+    : false;
+  const de = activeExpansion?.lang === "de";
+  const dot = portalDotState(patient);
+  return (
+    <div className="flex h-full min-w-0 items-center justify-start gap-2 overflow-hidden">
+      {activeExpansion ? (
+        <RowExpandButton
+          expanded={expanded}
+          label={
+            de
+              ? expanded ? "Portalzugang ausblenden" : "Portalzugang anzeigen"
+              : expanded ? "Скрыть доступ пациента" : "Показать доступ пациента"
+          }
+          testId={`patient-expand-${patient.id}`}
+          onToggle={() => activeExpansion.toggle(patient.id)}
+        />
+      ) : null}
+      <div className="line-clamp-2 min-w-0 break-words text-left text-[13px] font-medium text-foreground">
+        {patientDisplayName(patient)}
+      </div>
+      {dot ? (
+        <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", PORTAL_STATUS_DOT[dot])} />
+      ) : null}
+    </div>
+  );
+}
+
 export function buildPatientColumns(
   tr: PatientColumnTranslations,
   rows: readonly PatientSummary[] = [],
-  options: { showBalance?: boolean; expansion?: PatientRowExpansion } = {},
+  options: {
+    showBalance?: boolean;
+    expansion?: PatientRowExpansion;
+    dynamicOptions?: PatientDynamicOptions;
+    lang?: string;
+  } = {},
 ): ColumnDef<PatientSummary>[] {
-  const dyn = deriveDynamicOptions(rows);
+  const activeLang = options.lang ?? options.expansion?.lang ?? getLang();
+  const dyn = options.dynamicOptions ?? derivePatientDynamicOptions(rows, activeLang);
 
   const cols: ColumnDef<PatientSummary>[] = [
     {
@@ -242,34 +357,9 @@ export function buildPatientColumns(
       align: "left",
       cellClassName: "min-w-0 whitespace-normal text-left",
       group: "identity",
-      render: (p: PatientSummary) => {
-        const expansion = p.portal_account !== undefined ? options.expansion : undefined;
-        const expanded = expansion?.isExpanded(p.id) ?? false;
-        const de = expansion?.lang === "de";
-        const dot = portalDotState(p);
-        return (
-          <div className="flex h-full min-w-0 items-center justify-start gap-2 overflow-hidden">
-            {expansion ? (
-              <RowExpandButton
-                expanded={expanded}
-                label={
-                  de
-                    ? expanded ? "Portalzugang ausblenden" : "Portalzugang anzeigen"
-                    : expanded ? "Скрыть доступ пациента" : "Показать доступ пациента"
-                }
-                testId={`patient-expand-${p.id}`}
-                onToggle={() => expansion.toggle(p.id)}
-              />
-            ) : null}
-            <div className="line-clamp-2 min-w-0 break-words text-left text-[13px] font-medium text-foreground">
-              {patientDisplayName(p)}
-            </div>
-            {dot ? (
-              <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", PORTAL_STATUS_DOT[dot])} />
-            ) : null}
-          </div>
-        );
-      },
+      render: (p: PatientSummary) => (
+        <PatientNameCell patient={p} expansion={options.expansion} />
+      ),
     },
     {
       id: "functional_labels",
@@ -291,7 +381,7 @@ export function buildPatientColumns(
           maxVisible={4}
           birthday={patientBirthdayChip(
             p.birth_date,
-            (options.expansion?.lang ?? getLang()) === "de" ? "de" : "ru",
+            activeLang === "de" ? "de" : "ru",
           )}
           leading={
             p.portal_account?.access_requested_at || p.open_portal_requests?.length ? (
@@ -300,12 +390,12 @@ export function buildPatientColumns(
                   requests={p.open_portal_requests}
                   subject={{ kind: "patient", id: p.id }}
                   role={options.expansion?.role}
-                  lang={(options.expansion?.lang ?? getLang()) === "de" ? "de" : "ru"}
+                  lang={activeLang === "de" ? "de" : "ru"}
                 />
                 {p.portal_account?.access_requested_at ? (
                   <AccessRequestPill
                     requestedAt={p.portal_account.access_requested_at}
-                    de={(options.expansion?.lang ?? getLang()) === "de"}
+                    de={activeLang === "de"}
                   />
                 ) : null}
               </>
@@ -455,7 +545,7 @@ export function buildPatientColumns(
       render: (p: PatientSummary) => (
         <PillCell
           renderId="nationality"
-          value={nationalityNameForDisplay(p.nationality, getLang())}
+          value={nationalityNameForDisplay(p.nationality, activeLang)}
           emptyLabel={tr.common_not_set}
         />
       ),
@@ -473,7 +563,7 @@ export function buildPatientColumns(
       render: (p: PatientSummary) => (
         <PillCell
           renderId="residence_country"
-          value={countryNameForDisplay(p.residence_country, getLang())}
+          value={countryNameForDisplay(p.residence_country, activeLang)}
           emptyLabel={tr.common_not_set}
         />
       ),
@@ -491,7 +581,7 @@ export function buildPatientColumns(
         <TagListCell
           renderId="languages"
           values={p.languages ?? []}
-          format={(code) => languageName(code, getLang())}
+          format={(code) => languageName(code, activeLang === "de" ? "de" : "ru")}
           emptyLabel={tr.common_not_set}
         />
       ),
@@ -516,18 +606,14 @@ export function buildPatientColumns(
     const balanceColumn: ColumnDef<PatientSummary> = {
       id: "account_balance",
       label: translatedOrUiText(tr, "invoices_workspace_balance"),
-      accessor: (patient) => {
-        const shown = patientListBalance(patient.account_balance_summary, getLang());
-        const value = shown ? shown.amount : Number(patient.account_balance);
-        return Number.isFinite(value) ? value : null;
-      },
+      accessor: makeBalanceAccessor(activeLang),
       filterType: "number",
       sortable: true,
       defaultVisible: true,
       width: 190,
       group: "financial",
       render: (patient) => {
-        const shown = patientListBalance(patient.account_balance_summary, getLang());
+        const shown = patientListBalance(patient.account_balance_summary, activeLang);
         const side = shown?.side ?? patient.account_balance_side;
         const rawValue = shown ? shown.amount : Number(patient.account_balance);
         if (!side || !Number.isFinite(rawValue)) {
@@ -584,7 +670,10 @@ type TextCellProps = {
   value?: ReactNode;
 };
 
-function TextCell({ emptyLabel = "—", icon, mono = false, renderId, value }: TextCellProps) {
+function TextCell(props: TextCellProps) {
+  const { icon, renderId, value } = props;
+  const emptyLabel = props.emptyLabel ?? "—";
+  const mono = Boolean(props.mono);
   const isEmpty =
     value == null ||
     value === "" ||
@@ -613,7 +702,9 @@ type PillCellProps = {
   value?: string | null;
 };
 
-function PillCell({ emptyLabel = "—", renderId, value }: PillCellProps) {
+function PillCell(props: PillCellProps) {
+  const { renderId, value } = props;
+  const emptyLabel = props.emptyLabel ?? "—";
   if (!value) {
     return <TextCell renderId={renderId} value={null} emptyLabel={emptyLabel} />;
   }
@@ -638,17 +729,13 @@ type TagListCellProps = {
   values: readonly string[];
 };
 
-function TagListCell({
-  birthday,
-  classNameForValue,
-  dataValueAttribute,
-  emptyLabel = "—",
-  format = (value) => value,
-  leading,
-  maxVisible = 3,
-  renderId,
-  values,
-}: TagListCellProps) {
+const IDENTITY_TAG_FORMAT = (value: string) => value;
+
+function TagListCell(props: TagListCellProps) {
+  const { birthday, classNameForValue, dataValueAttribute, leading, renderId, values } = props;
+  const emptyLabel = props.emptyLabel ?? "—";
+  const format = props.format ?? IDENTITY_TAG_FORMAT;
+  const maxVisible = props.maxVisible ?? 3;
   const normalized = values.filter(Boolean);
   if (normalized.length === 0 && !leading && !birthday) {
     return <TextCell renderId={renderId} value={null} emptyLabel={emptyLabel} />;

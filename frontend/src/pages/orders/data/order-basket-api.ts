@@ -42,6 +42,21 @@ export function splitOrderBasketItem(
   );
 }
 
+export async function splitOrderBasketItemsSequentially(
+  orderId: string,
+  splits: readonly { orderLeistungId: string; quantity: string; remainder: "open" | "not_billable" }[],
+  onSplitApplied?: () => void,
+) {
+  await splits.reduce<Promise<void>>(
+    (chain, split) =>
+      chain.then(async () => {
+        await splitOrderBasketItem(orderId, split.orderLeistungId, split.quantity, split.remainder);
+        onSplitApplied?.();
+      }),
+    Promise.resolve(),
+  );
+}
+
 export function uploadOutlayDocument(file: File, patientId: string, orderId: string, title: string, paidOn: string) {
   const body = new FormData();
   body.set("file", file);

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ChevronDown,
@@ -188,6 +188,180 @@ function labFlagArrow(flag: string): string {
   return "";
 }
 
+const LAB_HEAD_CELL_CLASS = "px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground";
+const LAB_BODY_CELL_CLASS = "px-2.5 py-1.5 align-middle text-xs leading-snug text-foreground";
+
+type PortalLabRowProps = {
+  item: PortalLabResult;
+  series: PortalLabAnalyteSeries | null;
+  chartOpen: boolean;
+  showCategoryTag: boolean;
+  portalLang: PortalLang;
+  analyteLabel: string;
+  panelLabel: string | null;
+  colReferenceLabel: string;
+  openChartLabel: string;
+  closeChartLabel: string;
+  onToggleRowChart: (row: PortalLabResult) => void;
+};
+
+const PortalLabMobileRow = memo(function PortalLabMobileRow({
+  item,
+  series,
+  chartOpen,
+  showCategoryTag,
+  portalLang,
+  analyteLabel,
+  panelLabel,
+  colReferenceLabel,
+  openChartLabel,
+  closeChartLabel,
+  onToggleRowChart,
+}: PortalLabRowProps) {
+  return (
+    <div className="px-3 py-2 [content-visibility:auto] [contain-intrinsic-size:auto_64px]">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
+            {analyteLabel}
+          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+            <span className="tabular-nums">{formatLabDate(item.measured_at)}</span>
+            {showCategoryTag && panelLabel ? (
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {panelLabel}
+              </span>
+            ) : null}
+            {item.reference_text ? (
+              <span className="font-mono tabular-nums">
+                {colReferenceLabel}: {item.reference_text}
+              </span>
+            ) : null}
+            {item.laboratory_name ? (
+              <span className="truncate">{item.laboratory_name}</span>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={cn(
+              "font-mono text-[13px] font-semibold tabular-nums",
+              labFlagClass(item.abnormal_flag),
+            )}
+          >
+            {item.result_text}
+            {item.unit ? ` ${item.unit}` : ""}
+            {labFlagArrow(item.abnormal_flag)}
+          </span>
+          {series ? (
+            <button
+              type="button"
+              onClick={() => onToggleRowChart(item)}
+              aria-label={chartOpen ? closeChartLabel : openChartLabel}
+              aria-expanded={chartOpen}
+              className={cn(
+                "inline-flex size-8 items-center justify-center rounded-md border transition-colors pointer-coarse:size-10",
+                chartOpen
+                  ? "border-primary/40 bg-primary/10 text-primary"
+                  : "border-border/60 bg-background text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <LineChartIcon aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {chartOpen && series ? (
+        <div className="mt-2">
+          <PortalLabChart series={series} lang={portalLang} compact />
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+const PortalLabDesktopRow = memo(function PortalLabDesktopRow({
+  item,
+  series,
+  chartOpen,
+  showCategoryTag,
+  portalLang,
+  analyteLabel,
+  panelLabel,
+  openChartLabel,
+  closeChartLabel,
+  onToggleRowChart,
+}: PortalLabRowProps) {
+  return (
+    <Fragment>
+      <tr
+        className={cn(
+          "transition-colors even:bg-muted/15 hover:bg-muted/35",
+          chartOpen && "bg-primary/[0.04] even:bg-primary/[0.04]",
+        )}
+      >
+        <td className={cn(LAB_BODY_CELL_CLASS, "font-medium [overflow-wrap:anywhere]")}>
+          <span>{analyteLabel}</span>
+          {showCategoryTag && panelLabel ? (
+            <span className="ml-1.5 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+              {panelLabel}
+            </span>
+          ) : null}
+        </td>
+        <td
+          className={cn(
+            LAB_BODY_CELL_CLASS,
+            "font-mono font-semibold tabular-nums [overflow-wrap:anywhere]",
+            labFlagClass(item.abnormal_flag),
+          )}
+        >
+          {item.result_text}
+          {item.unit ? ` ${item.unit}` : ""}
+          {labFlagArrow(item.abnormal_flag)}
+        </td>
+        <td className={cn(LAB_BODY_CELL_CLASS, "font-mono tabular-nums text-muted-foreground [overflow-wrap:anywhere]")}>
+          {item.reference_text?.trim() || "—"}
+        </td>
+        <td className={cn(LAB_BODY_CELL_CLASS, "whitespace-nowrap tabular-nums text-muted-foreground")}>
+          {formatLabDate(item.measured_at)}
+        </td>
+        <td
+          className={cn(LAB_BODY_CELL_CLASS, "truncate text-muted-foreground")}
+          title={item.laboratory_name ?? undefined}
+        >
+          {item.laboratory_name?.trim() || "—"}
+        </td>
+        <td className="px-1.5 py-1 text-right align-middle">
+          {series ? (
+            <button
+              type="button"
+              onClick={() => onToggleRowChart(item)}
+              title={chartOpen ? closeChartLabel : openChartLabel}
+              aria-label={`${chartOpen ? closeChartLabel : openChartLabel}: ${item.analyte_name}`}
+              aria-expanded={chartOpen}
+              className={cn(
+                "inline-flex size-6 items-center justify-center rounded-md transition-colors",
+                chartOpen
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <LineChartIcon aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
+        </td>
+      </tr>
+      {chartOpen && series ? (
+        <tr className="bg-muted/15">
+          <td colSpan={6} className="p-2.5">
+            <PortalLabChart series={series} lang={portalLang} compact />
+          </td>
+        </tr>
+      ) : null}
+    </Fragment>
+  );
+});
+
 export function PatientLabResultsPage() {
   const { portalLang } = usePortalLang();
   const copy = portalLabResultsText(portalLang);
@@ -213,12 +387,11 @@ export function PatientLabResultsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setRefreshing(version > 0);
-    setError("");
     apiFetch<ClinicalLabsPayload>("/me/clinical", { cache: "no-store" })
       .then((payload) => {
         if (!cancelled) {
           setLabs(payload.lab_results ?? []);
+          setError("");
         }
       })
       .catch((err: unknown) => {
@@ -252,7 +425,8 @@ export function PatientLabResultsPage() {
   );
   const { tr } = translation;
 
-  const trimmedQuery = search.trim().toLocaleLowerCase();
+  const deferredSearch = useDeferredValue(search);
+  const trimmedQuery = deferredSearch.trim().toLocaleLowerCase();
 
   const filteredLabs = useMemo(() => {
     const selectedGroup = selectedCategory === "all"
@@ -349,12 +523,15 @@ export function PatientLabResultsPage() {
     setExpandedOverrides(nextMap);
   };
 
-  const handleToggleRowChart = (row: PortalLabResult) => {
-    const key = analyteSeriesKey(row.analyte_name, row.unit);
-    if (!allSeriesByKey.has(key)) return;
-    setSelectedSeriesKey(key);
-    setInlineChartRowId((current) => (current === row.id ? null : row.id));
-  };
+  const handleToggleRowChart = useCallback(
+    (row: PortalLabResult) => {
+      const key = analyteSeriesKey(row.analyte_name, row.unit);
+      if (!allSeriesByKey.has(key)) return;
+      setSelectedSeriesKey(key);
+      setInlineChartRowId((current) => (current === row.id ? null : row.id));
+    },
+    [allSeriesByKey],
+  );
 
   if (labs === null && !error) {
     return (
@@ -364,9 +541,6 @@ export function PatientLabResultsPage() {
     );
   }
 
-  const headCell = "px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground";
-  const bodyCell = "px-2.5 py-1.5 align-middle text-xs leading-snug text-foreground";
-
   const renderCompactTable = (rowsToShow: PortalLabResult[], showCategoryTag: boolean) => (
     <div className="@container min-w-0">
       {/* Compact mobile cards below @2xl */}
@@ -374,66 +548,21 @@ export function PatientLabResultsPage() {
         {rowsToShow.map((item) => {
           const sKey = analyteSeriesKey(item.analyte_name, item.unit);
           const series = allSeriesByKey.get(sKey) ?? null;
-          const chartOpen = inlineChartRowId === item.id && series !== null;
           return (
-            <div key={item.id} className="px-3 py-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
-                    {tr(item.analyte_name)}
-                  </p>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                    <span className="tabular-nums">{formatLabDate(item.measured_at)}</span>
-                    {showCategoryTag && item.panel ? (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {tr(item.panel)}
-                      </span>
-                    ) : null}
-                    {item.reference_text ? (
-                      <span className="font-mono tabular-nums">
-                        {copy.colReference}: {item.reference_text}
-                      </span>
-                    ) : null}
-                    {item.laboratory_name ? (
-                      <span className="truncate">{item.laboratory_name}</span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span
-                    className={cn(
-                      "font-mono text-[13px] font-semibold tabular-nums",
-                      labFlagClass(item.abnormal_flag),
-                    )}
-                  >
-                    {item.result_text}
-                    {item.unit ? ` ${item.unit}` : ""}
-                    {labFlagArrow(item.abnormal_flag)}
-                  </span>
-                  {series ? (
-                    <button
-                      type="button"
-                      onClick={() => handleToggleRowChart(item)}
-                      aria-label={chartOpen ? copy.closeChart : copy.openChart}
-                      aria-expanded={chartOpen}
-                      className={cn(
-                        "inline-flex size-8 items-center justify-center rounded-md border transition-colors pointer-coarse:size-10",
-                        chartOpen
-                          ? "border-primary/40 bg-primary/10 text-primary"
-                          : "border-border/60 bg-background text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <LineChartIcon aria-hidden="true" className="size-3.5" />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              {chartOpen && series ? (
-                <div className="mt-2">
-                  <PortalLabChart series={series} lang={portalLang} compact />
-                </div>
-              ) : null}
-            </div>
+            <PortalLabMobileRow
+              key={item.id}
+              item={item}
+              series={series}
+              chartOpen={inlineChartRowId === item.id && series !== null}
+              showCategoryTag={showCategoryTag}
+              portalLang={portalLang}
+              analyteLabel={tr(item.analyte_name)}
+              panelLabel={item.panel ? tr(item.panel) : null}
+              colReferenceLabel={copy.colReference}
+              openChartLabel={copy.openChart}
+              closeChartLabel={copy.closeChart}
+              onToggleRowChart={handleToggleRowChart}
+            />
           );
         })}
       </div>
@@ -451,86 +580,33 @@ export function PatientLabResultsPage() {
           </colgroup>
           <thead className="border-b border-border/50 bg-muted/25">
             <tr>
-              <th scope="col" className={headCell}>{copy.colParameter}</th>
-              <th scope="col" className={headCell}>{copy.colResult}</th>
-              <th scope="col" className={headCell}>{copy.colReference}</th>
-              <th scope="col" className={headCell}>{copy.colDate}</th>
-              <th scope="col" className={headCell}>{copy.colLab}</th>
-              <th scope="col" className={cn(headCell, "text-right")} aria-label={copy.openChart} />
+              <th scope="col" className={LAB_HEAD_CELL_CLASS}>{copy.colParameter}</th>
+              <th scope="col" className={LAB_HEAD_CELL_CLASS}>{copy.colResult}</th>
+              <th scope="col" className={LAB_HEAD_CELL_CLASS}>{copy.colReference}</th>
+              <th scope="col" className={LAB_HEAD_CELL_CLASS}>{copy.colDate}</th>
+              <th scope="col" className={LAB_HEAD_CELL_CLASS}>{copy.colLab}</th>
+              <th scope="col" className={cn(LAB_HEAD_CELL_CLASS, "text-right")} aria-label={copy.openChart} />
             </tr>
           </thead>
           <tbody className="divide-y divide-border/30">
             {rowsToShow.map((item) => {
               const sKey = analyteSeriesKey(item.analyte_name, item.unit);
               const series = allSeriesByKey.get(sKey) ?? null;
-              const chartOpen = inlineChartRowId === item.id && series !== null;
               return (
-                <Fragment key={item.id}>
-                  <tr
-                    className={cn(
-                      "transition-colors even:bg-muted/15 hover:bg-muted/35",
-                      chartOpen && "bg-primary/[0.04] even:bg-primary/[0.04]",
-                    )}
-                  >
-                    <td className={cn(bodyCell, "font-medium [overflow-wrap:anywhere]")}>
-                      <span>{tr(item.analyte_name)}</span>
-                      {showCategoryTag && item.panel ? (
-                        <span className="ml-1.5 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                          {tr(item.panel)}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td
-                      className={cn(
-                        bodyCell,
-                        "font-mono font-semibold tabular-nums [overflow-wrap:anywhere]",
-                        labFlagClass(item.abnormal_flag),
-                      )}
-                    >
-                      {item.result_text}
-                      {item.unit ? ` ${item.unit}` : ""}
-                      {labFlagArrow(item.abnormal_flag)}
-                    </td>
-                    <td className={cn(bodyCell, "font-mono tabular-nums text-muted-foreground [overflow-wrap:anywhere]")}>
-                      {item.reference_text?.trim() || "—"}
-                    </td>
-                    <td className={cn(bodyCell, "whitespace-nowrap tabular-nums text-muted-foreground")}>
-                      {formatLabDate(item.measured_at)}
-                    </td>
-                    <td
-                      className={cn(bodyCell, "truncate text-muted-foreground")}
-                      title={item.laboratory_name ?? undefined}
-                    >
-                      {item.laboratory_name?.trim() || "—"}
-                    </td>
-                    <td className="px-1.5 py-1 text-right align-middle">
-                      {series ? (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRowChart(item)}
-                          title={chartOpen ? copy.closeChart : copy.openChart}
-                          aria-label={`${chartOpen ? copy.closeChart : copy.openChart}: ${item.analyte_name}`}
-                          aria-expanded={chartOpen}
-                          className={cn(
-                            "inline-flex size-6 items-center justify-center rounded-md transition-colors",
-                            chartOpen
-                              ? "bg-primary/15 text-primary"
-                              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                          )}
-                        >
-                          <LineChartIcon aria-hidden="true" className="size-3.5" />
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                  {chartOpen && series ? (
-                    <tr className="bg-muted/15">
-                      <td colSpan={6} className="p-2.5">
-                        <PortalLabChart series={series} lang={portalLang} compact />
-                      </td>
-                    </tr>
-                  ) : null}
-                </Fragment>
+                <PortalLabDesktopRow
+                  key={item.id}
+                  item={item}
+                  series={series}
+                  chartOpen={inlineChartRowId === item.id && series !== null}
+                  showCategoryTag={showCategoryTag}
+                  portalLang={portalLang}
+                  analyteLabel={tr(item.analyte_name)}
+                  panelLabel={item.panel ? tr(item.panel) : null}
+                  colReferenceLabel={copy.colReference}
+                  openChartLabel={copy.openChart}
+                  closeChartLabel={copy.closeChart}
+                  onToggleRowChart={handleToggleRowChart}
+                />
               );
             })}
           </tbody>
@@ -553,6 +629,8 @@ export function PatientLabResultsPage() {
               disabled={refreshing}
               onClick={() => {
                 clearApiCache("/me/clinical");
+                setRefreshing(true);
+                setError("");
                 setVersion((current) => current + 1);
               }}
             >

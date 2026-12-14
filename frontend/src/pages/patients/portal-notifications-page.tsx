@@ -1,5 +1,5 @@
 import { portalFilterClass } from "@/components/ui/portal-tab-style";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, CheckCheck, ExternalLink, Inbox, LoaderCircle, Mail, RefreshCw } from "lucide-react";
 
 import {
@@ -34,6 +34,7 @@ import { patientEventFamily } from "@/lib/patient-event-notifications";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "@/pages/patients/data/portal-api";
 
 const PORTAL_NOTIFICATION_EVENTS = [
   "notification.created",
@@ -214,6 +215,7 @@ export function PatientNotificationsPage() {
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  const hasLoadedOnceRef = useRef(false);
 
   useRealtimeSubscription(PORTAL_NOTIFICATION_EVENTS, () => {
     clearApiCache("/notifications");
@@ -226,24 +228,31 @@ export function PatientNotificationsPage() {
 
     async function load() {
       if (!isPatient) {
+        hasLoadedOnceRef.current = true;
         setNotifications([]);
         setLoading(false);
         setRefreshing(false);
         return;
       }
-      setRefreshing(!loading);
+      setRefreshing(hasLoadedOnceRef.current);
       setError("");
-      try {
-        const rows = await fetchUserNotifications({ forceFresh: true });
-        if (!cancelled) setNotifications(rows);
-      } catch {
-        if (!cancelled) setError(copy.loadError);
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
+      await runWithFinally(
+        async () => {
+          try {
+            const rows = await fetchUserNotifications({ forceFresh: true });
+            if (!cancelled) setNotifications(rows);
+          } catch {
+            if (!cancelled) setError(copy.loadError);
+          }
+        },
+        () => {
+          if (!cancelled) {
+            hasLoadedOnceRef.current = true;
+            setLoading(false);
+            setRefreshing(false);
+          }
+        },
+      );
     }
 
     void load();
@@ -267,20 +276,25 @@ export function PatientNotificationsPage() {
     if (item.is_read) return true;
     setBusyId(item.id);
     setError("");
-    try {
-      await markNotificationRead(item.id);
-      clearApiCache("/notifications");
-      clearApiCache("/notifications/unread-count");
-      setNotifications((current) => current.map((candidate) => (
-        candidate.id === item.id ? { ...candidate, is_read: true } : candidate
-      )));
-      return true;
-    } catch {
-      setError(copy.actionError);
-      return false;
-    } finally {
-      setBusyId("");
-    }
+    return runWithFinally(
+      async () => {
+        try {
+          await markNotificationRead(item.id);
+          clearApiCache("/notifications");
+          clearApiCache("/notifications/unread-count");
+          setNotifications((current) => current.map((candidate) => (
+            candidate.id === item.id ? { ...candidate, is_read: true } : candidate
+          )));
+          return true;
+        } catch {
+          setError(copy.actionError);
+          return false;
+        }
+      },
+      () => {
+        setBusyId("");
+      },
+    );
   }
 
   async function openNotification(item: Notification) {
@@ -293,16 +307,21 @@ export function PatientNotificationsPage() {
     if (unreadCount === 0) return;
     setBusyId("all");
     setError("");
-    try {
-      await markAllNotificationsRead();
-      clearApiCache("/notifications");
-      clearApiCache("/notifications/unread-count");
-      setNotifications((current) => current.map((item) => ({ ...item, is_read: true })));
-    } catch {
-      setError(copy.actionError);
-    } finally {
-      setBusyId("");
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await markAllNotificationsRead();
+          clearApiCache("/notifications");
+          clearApiCache("/notifications/unread-count");
+          setNotifications((current) => current.map((item) => ({ ...item, is_read: true })));
+        } catch {
+          setError(copy.actionError);
+        }
+      },
+      () => {
+        setBusyId("");
+      },
+    );
   }
 
   const localizedEntries = useMemo(

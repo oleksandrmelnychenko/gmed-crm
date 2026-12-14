@@ -131,9 +131,18 @@ export function patientDetailPageReducer(
   state: PatientDetailPageState,
   patch: PatientDetailPagePatch,
 ): PatientDetailPageState {
+  const resolved = typeof patch === "function" ? patch(state) : patch;
+  let changed = false;
+  for (const key of Object.keys(resolved) as Array<keyof PatientDetailPageState>) {
+    if (!Object.is(state[key], resolved[key])) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return state;
   return {
     ...state,
-    ...(typeof patch === "function" ? patch(state) : patch),
+    ...resolved,
   };
 }
 

@@ -1,4 +1,13 @@
-import { startTransition, useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { LoaderCircle, RefreshCw, Upload } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -16,15 +25,11 @@ import { useRealtimeSubscription } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
 import {
   fetchPortalAccountStatement,
-  fetchPortalInvoiceCreditNotes,
-  fetchPortalInvoiceDetail,
-  fetchPortalInvoiceDunningLetters,
-  fetchPortalInvoicePayments,
-  fetchPortalInvoiceRefunds,
+  fetchPortalInvoiceDetailBundle,
   fetchPortalInvoices,
   fetchPortalMolliePaymentStatus,
+  isPortalAbortError,
   startPortalMolliePayment,
-  uploadPortalPaymentProof,
 } from "@/pages/patients/data/portal-api";
 import {
   portalInvoiceIsThirdParty,
@@ -36,6 +41,7 @@ import {
   portalStatementAvailableCredit,
   portalStatementSplit,
   usePortalLabels,
+  type PortalInvoiceItem,
   type PortalMollieStatus,
 } from "@/pages/patients/model/portal-shared";
 
@@ -44,21 +50,34 @@ import {
   PORTAL_INVOICE_REALTIME_EVENTS,
   formatPortalCountLabel,
   invoiceAmountsVisible,
-  invoicePdfVisible,
   patientInvoicesReducer,
   portalAccountStateLabel,
   portalInvoiceCreditLine,
   portalInvoicesText,
   portalPaymentMethodLabel,
-  portalUploadProblemMessage,
   type MollieReturnBanner,
 } from "./model/portal-invoices-model";
-import { portalUploadProblem } from "./model/portal-upload-types";
 import { PortalStatCard as StatCard } from "./ui/portal-page-layout";
 import { PortalInvoiceAccountStatementSection } from "./ui/sections/portal-invoice-account-statement";
-import { PortalInvoiceDetailSheet } from "./ui/sections/portal-invoice-detail-sheet";
 import { PortalInvoiceListSection } from "./ui/sections/portal-invoice-list-section";
-import { PortalInvoicePaymentProofDialog } from "./ui/sections/portal-invoice-payment-proof-dialog";
+
+const LazyPortalInvoiceDetailSheet = lazy(() =>
+  import("./ui/sections/portal-invoice-detail-sheet").then((module) => ({
+    default: module.PortalInvoiceDetailSheet,
+  })),
+);
+
+const LazyPortalInvoicePaymentProofDialog = lazy(() =>
+  import("./ui/sections/portal-invoice-payment-proof-dialog").then((module) => ({
+    default: module.PortalInvoicePaymentProofDialog,
+  })),
+);
+
+type MollieReturnState = {
+  status: PortalMollieStatus | string;
+  bookingProblem: string | null;
+  retryable: boolean;
+};
 
 export {
   portalAccountStateLabel,
@@ -67,11 +86,40 @@ export {
   portalPaymentMethodLabel,
 };
 
+async function pollPortalMolliePaymentStatus(
+  invoiceId: string,
+  paymentId: string,
+  isCancelled: () => boolean,
+): Promise<{ status: PortalMollieStatus | string; bookingProblem: string | null }> {
+  let status: PortalMollieStatus | string = "unknown";
+  let bookingProblem: string | null = null;
+  let anySucceeded = false;
+  for (let attempt = 0; attempt < 4 && !isCancelled(); attempt += 1) {
+    try {
+      const result = await fetchPortalMolliePaymentStatus(invoiceId, paymentId);
+      anySucceeded = true;
+      status = result.status;
+      bookingProblem = result.booking_problem ?? null;
+    } catch {
+      status = anySucceeded ? "unknown" : "error";
+      bookingProblem = null;
+    }
+    if (!["open", "pending", "authorized", "unknown", "error"].includes(status)) break;
+    if (attempt < 3) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    }
+  }
+  return { status, bookingProblem };
+}
+
 export function PatientInvoicesPage() {
   const { portalLang, ptx } = usePortalLang();
   const copy = portalInvoicesText(portalLang);
   const { formatPortalCurrency } = usePortalLabels(portalLang);
-  const [accountStatementCurrency, setAccountStatementCurrency] = useState("");
+  const selectedCurrencyRef = useRef("");
+  const statementAbortRef = useRef<AbortController | null>(null);
+  const statementRequestIdRef = useRef(0);
+  const invoicesRef = useRef<PortalInvoiceItem[]>([]);
   const [invoicesState, dispatchInvoicesState] = useReducer(
     patientInvoicesReducer,
     INITIAL_PATIENT_INVOICES_STATE,
@@ -93,12 +141,20 @@ export function PatientInvoicesPage() {
     refreshing,
     selectedInvoiceId,
     uploadBusy,
-    uploadError,
-    uploadFile,
-    uploadNote,
     uploadOpen,
     version,
   } = invoicesState;
+
+  useEffect(() => {
+    invoicesRef.current = invoices;
+  }, [invoices]);
+
+  useEffect(() => {
+    return () => {
+      statementAbortRef.current?.abort();
+      statementAbortRef.current = null;
+    };
+  }, []);
 
   useRealtimeSubscription(PORTAL_INVOICE_REALTIME_EVENTS, (event) => {
     clearApiCache("/me/invoices");
@@ -120,6 +176,10 @@ export function PatientInvoicesPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    statementAbortRef.current?.abort();
+    statementAbortRef.current = null;
+    const statementRequestId = ++statementRequestIdRef.current;
 
     async function load() {
       dispatchInvoicesState((current) => ({
@@ -127,19 +187,23 @@ export function PatientInvoicesPage() {
         error: "",
       }));
 
+      const requestedCurrency = selectedCurrencyRef.current || undefined;
       try {
         const [rows, statement] = await Promise.all([
-          fetchPortalInvoices(),
-          fetchPortalAccountStatement(accountStatementCurrency || undefined).catch(() => null),
+          fetchPortalInvoices({ signal: controller.signal }),
+          fetchPortalAccountStatement(requestedCurrency, {
+            signal: controller.signal,
+          }).catch(() => null),
         ]);
         if (cancelled) return;
+        if (controller.signal.aborted) return;
         startTransition(() => {
-          if (statement && !accountStatementCurrency) {
-            setAccountStatementCurrency(statement.currency);
-          }
           dispatchInvoicesState((current) => ({
             invoices: rows,
-            accountStatement: statement,
+            accountStatement:
+              statementRequestId === statementRequestIdRef.current
+                ? statement
+                : current.accountStatement,
             error: "",
             selectedInvoiceId:
               current.selectedInvoiceId &&
@@ -152,6 +216,8 @@ export function PatientInvoicesPage() {
         });
       } catch (err) {
         if (cancelled) return;
+        if (controller.signal.aborted) return;
+        if (isPortalAbortError(err)) return;
         dispatchInvoicesState({
           error: err instanceof Error ? err.message : copy.failedToLoadInvoices,
           loading: false,
@@ -163,8 +229,35 @@ export function PatientInvoicesPage() {
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [accountStatementCurrency, copy.failedToLoadInvoices, version]);
+  }, [copy.failedToLoadInvoices, version]);
+
+  async function handleSelectCurrency(nextCurrency: string) {
+    if (!nextCurrency || nextCurrency === accountStatement?.currency) return;
+    selectedCurrencyRef.current = nextCurrency;
+    statementAbortRef.current?.abort();
+    const controller = new AbortController();
+    statementAbortRef.current = controller;
+    const requestId = ++statementRequestIdRef.current;
+
+    try {
+      const statement = await fetchPortalAccountStatement(nextCurrency, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (requestId !== statementRequestIdRef.current) return;
+      startTransition(() => {
+        dispatchInvoicesState({ accountStatement: statement });
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (isPortalAbortError(err)) return;
+      if (requestId === statementRequestIdRef.current) {
+        selectedCurrencyRef.current = accountStatement?.currency ?? "";
+      }
+    }
+  }
 
   useEffect(() => {
     if (!selectedInvoiceId) {
@@ -181,26 +274,21 @@ export function PatientInvoicesPage() {
     }
 
     let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function loadDetail() {
       dispatchInvoicesState({ detailBusy: true, detailActionError: "" });
+      const knownInvoice =
+        invoicesRef.current.find((item) => item.id === selectedInvoiceId) ?? null;
       try {
-        const invoice = await fetchPortalInvoiceDetail(selectedInvoiceId);
-        const [payments, creditNotes, refunds, dunningLetters] = await Promise.all([
-          invoiceAmountsVisible(invoice)
-            ? fetchPortalInvoicePayments(selectedInvoiceId).then((response) => response.items)
-            : Promise.resolve([]),
-          fetchPortalInvoiceCreditNotes(selectedInvoiceId).then((response) => response.items),
-          invoiceAmountsVisible(invoice)
-            ? fetchPortalInvoiceRefunds(selectedInvoiceId).then((response) => response.items)
-            : Promise.resolve([]),
-          invoicePdfVisible(invoice)
-            ? fetchPortalInvoiceDunningLetters(selectedInvoiceId)
-                .then((response) => (Array.isArray(response?.items) ? response.items : []))
-                .catch(() => [])
-            : Promise.resolve([]),
-        ]);
+        const { invoice, payments, creditNotes, refunds, dunningLetters } =
+          await fetchPortalInvoiceDetailBundle(selectedInvoiceId, {
+            knownInvoice,
+            signal,
+          });
         if (cancelled) return;
+        if (signal.aborted) return;
         dispatchInvoicesState({
           detail: invoice,
           detailPayments: payments,
@@ -213,6 +301,8 @@ export function PatientInvoicesPage() {
         });
       } catch (err) {
         if (cancelled) return;
+        if (signal.aborted) return;
+        if (isPortalAbortError(err)) return;
         dispatchInvoicesState({
           detailError: err instanceof Error ? err.message : copy.failedToLoadDetail,
           detailBusy: false,
@@ -223,6 +313,7 @@ export function PatientInvoicesPage() {
     void loadDetail();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [copy.failedToLoadDetail, selectedInvoiceId, version]);
 
@@ -271,13 +362,19 @@ export function PatientInvoicesPage() {
   );
 
   const [payBusyId, setPayBusyId] = useState("");
-  const [mollieReturnBanner, setMollieReturnBanner] = useState<MollieReturnBanner | null>(null);
+  const [mollieReturn, setMollieReturn] = useState<MollieReturnState | null>(null);
   const [molliePollNonce, setMolliePollNonce] = useState(0);
+  const mollieReturnBanner: MollieReturnBanner | null = mollieReturn
+    ? {
+        ...portalMollieReturnNotice(mollieReturn.status, portalLang, mollieReturn.bookingProblem),
+        retryable: mollieReturn.retryable,
+      }
+    : null;
 
   async function payOnline(invoiceId: string) {
     if (payBusyId) return;
     setPayBusyId(invoiceId);
-    setMollieReturnBanner(null);
+    setMollieReturn(null);
     dispatchInvoicesState({ error: "", notice: "" });
     try {
       const started = await startPortalMolliePayment(invoiceId);
@@ -315,24 +412,11 @@ export function PatientInvoicesPage() {
     let cancelled = false;
     dispatchInvoicesState({ selectedInvoiceId: invoiceId });
     void (async () => {
-      let status: PortalMollieStatus | string = "unknown";
-      let bookingProblem: string | null = null;
-      let anySucceeded = false;
-      for (let attempt = 0; attempt < 4 && !cancelled; attempt += 1) {
-        try {
-          const result = await fetchPortalMolliePaymentStatus(invoiceId, paymentId);
-          anySucceeded = true;
-          status = result.status;
-          bookingProblem = result.booking_problem ?? null;
-        } catch {
-          status = anySucceeded ? "unknown" : "error";
-          bookingProblem = null;
-        }
-        if (!["open", "pending", "authorized", "unknown", "error"].includes(status)) break;
-        if (attempt < 3) {
-          await new Promise((resolve) => window.setTimeout(resolve, 2000));
-        }
-      }
+      const { status, bookingProblem } = await pollPortalMolliePaymentStatus(
+        invoiceId,
+        paymentId,
+        () => cancelled,
+      );
       if (cancelled) return;
       if (status !== "error") {
         params.delete("mollie");
@@ -344,8 +428,9 @@ export function PatientInvoicesPage() {
           `${window.location.pathname}${rest ? `?${rest}` : ""}`,
         );
       }
-      setMollieReturnBanner({
-        ...portalMollieReturnNotice(status, portalLang, bookingProblem),
+      setMollieReturn({
+        status,
+        bookingProblem,
         retryable: status === "error",
       });
       clearApiCache("/me/invoices");
@@ -359,54 +444,6 @@ export function PatientInvoicesPage() {
       cancelled = true;
     };
   }, [molliePollNonce]);
-
-  async function handlePaymentProofUpload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!detail) return;
-    if (!uploadFile) {
-      dispatchInvoicesState({ uploadError: copy.chooseFileFirst });
-      return;
-    }
-    const problem = portalUploadProblem(uploadFile);
-    if (problem) {
-      dispatchInvoicesState({ uploadError: portalUploadProblemMessage(problem, portalLang) });
-      return;
-    }
-
-    dispatchInvoicesState({ uploadBusy: true, uploadError: "", notice: "" });
-
-    try {
-      const formData = new FormData();
-      formData.set("file", uploadFile);
-      if (detail.order_id) {
-        formData.set("order_id", detail.order_id);
-      }
-      formData.set("invoice_id", detail.id);
-      formData.set("upload_kind", "payment_proof");
-      formData.set("auto_name", `${copy.paymentProof} ${detail.invoice_number}`);
-      if (uploadNote.trim()) {
-        formData.set("notes", uploadNote.trim());
-      }
-
-      await uploadPortalPaymentProof(formData);
-      clearApiCache("/me/invoices");
-      clearApiCache("/me/account-statement");
-      clearApiCache(`/me/invoices/${detail.id}`);
-      dispatchInvoicesState((current) => ({
-        notice: copy.proofUploadedNotice,
-        uploadOpen: false,
-        uploadFile: null,
-        uploadNote: "",
-        uploadBusy: false,
-        version: current.version + 1,
-      }));
-    } catch (err) {
-      dispatchInvoicesState({
-        uploadError: err instanceof Error ? err.message : copy.failedToUploadProof,
-        uploadBusy: false,
-      });
-    }
-  }
 
   if (loading) {
     return (
@@ -462,7 +499,7 @@ export function PatientInvoicesPage() {
                 "min-h-11 sm:min-h-9 pointer-coarse:min-h-11",
               )}
               onClick={() => {
-                setMollieReturnBanner(null);
+                setMollieReturn(null);
                 clearApiCache("/me/invoices");
                 clearApiCache("/me/account-statement");
                 if (selectedInvoiceId) {
@@ -501,7 +538,7 @@ export function PatientInvoicesPage() {
                   className="min-h-11 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5 pointer-coarse:min-h-11"
                   data-testid="portal-mollie-poll-retry"
                   onClick={() => {
-                    setMollieReturnBanner(null);
+                    setMollieReturn(null);
                     clearApiCache("/me/invoices");
                     clearApiCache("/me/account-statement");
                     setMolliePollNonce((current) => current + 1);
@@ -543,7 +580,7 @@ export function PatientInvoicesPage() {
           accountStatement={accountStatement}
           statementSplit={statementSplit}
           copy={copy}
-          onSelectCurrency={setAccountStatementCurrency}
+          onSelectCurrency={(currency) => void handleSelectCurrency(currency)}
         />
       ) : null}
 
@@ -556,51 +593,57 @@ export function PatientInvoicesPage() {
         onPayOnline={(invoiceId) => void payOnline(invoiceId)}
       />
 
-      <PortalInvoiceDetailSheet
-        open={Boolean(selectedInvoiceId)}
-        detail={detail}
-        detailListItem={detailListItem}
-        detailIsThirdParty={detailIsThirdParty}
-        detailPaidByRepresentative={detailPaidByRepresentative}
-        detailPayments={detailPayments}
-        detailCreditNotes={detailCreditNotes}
-        detailRefunds={detailRefunds}
-        detailDunningLetters={detailDunningLetters}
-        detailBusy={detailBusy}
-        detailError={detailError}
-        detailActionError={detailActionError}
-        uploadBusy={uploadBusy}
-        payBusyId={payBusyId}
-        copy={copy}
-        onClose={() => dispatchInvoicesState({ selectedInvoiceId: "", detailActionError: "" })}
-        onClearActionError={() => dispatchInvoicesState({ detailActionError: "" })}
-        onSetActionError={(message) => dispatchInvoicesState({ detailActionError: message })}
-        onPayOnline={(invoiceId) => void payOnline(invoiceId)}
-        onOpenUploadProof={() => dispatchInvoicesState({ uploadError: "", uploadOpen: true })}
-      />
-
-      <PortalInvoicePaymentProofDialog
-        open={uploadOpen}
-        uploadBusy={uploadBusy}
-        uploadFile={uploadFile}
-        uploadNote={uploadNote}
-        uploadError={uploadError}
-        portalLang={portalLang}
-        copy={copy}
-        onOpenChange={(open) => {
-          if (uploadBusy) return;
-          dispatchInvoicesState(
+      {selectedInvoiceId ? (
+        <Suspense fallback={null}>
+          <LazyPortalInvoiceDetailSheet
             open
-              ? { uploadOpen: true }
-              : { uploadOpen: false, uploadFile: null, uploadNote: "", uploadError: "" },
-          );
-        }}
-        onFileSelect={(file, nextError) =>
-          dispatchInvoicesState({ uploadFile: file, uploadError: nextError })
-        }
-        onNoteChange={(nextNote) => dispatchInvoicesState({ uploadNote: nextNote })}
-        onSubmit={handlePaymentProofUpload}
-      />
+            detail={detail}
+            detailListItem={detailListItem}
+            detailIsThirdParty={detailIsThirdParty}
+            detailPaidByRepresentative={detailPaidByRepresentative}
+            detailPayments={detailPayments}
+            detailCreditNotes={detailCreditNotes}
+            detailRefunds={detailRefunds}
+            detailDunningLetters={detailDunningLetters}
+            detailBusy={detailBusy}
+            detailError={detailError}
+            detailActionError={detailActionError}
+            uploadBusy={uploadBusy}
+            payBusyId={payBusyId}
+            copy={copy}
+            onClose={() => dispatchInvoicesState({ selectedInvoiceId: "", detailActionError: "" })}
+            onClearActionError={() => dispatchInvoicesState({ detailActionError: "" })}
+            onSetActionError={(message) => dispatchInvoicesState({ detailActionError: message })}
+            onPayOnline={(invoiceId) => void payOnline(invoiceId)}
+            onOpenUploadProof={() => dispatchInvoicesState({ uploadOpen: true, notice: "" })}
+          />
+        </Suspense>
+      ) : null}
+
+      {uploadOpen ? (
+        <Suspense fallback={null}>
+          <LazyPortalInvoicePaymentProofDialog
+            open
+            invoice={detail}
+            uploadBusy={uploadBusy}
+            portalLang={portalLang}
+            copy={copy}
+            onOpenChange={(open) => {
+              if (uploadBusy) return;
+              dispatchInvoicesState({ uploadOpen: open });
+            }}
+            onUploadBusyChange={(busy) => dispatchInvoicesState({ uploadBusy: busy })}
+            onUploaded={() =>
+              dispatchInvoicesState((current) => ({
+                notice: copy.proofUploadedNotice,
+                uploadOpen: false,
+                uploadBusy: false,
+                version: current.version + 1,
+              }))
+            }
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

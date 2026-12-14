@@ -1,7 +1,13 @@
-import { useId } from "react";
 import { Keyboard } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 type PatientsShortcutsDialogProps = {
   open: boolean;
@@ -16,26 +22,16 @@ export function PatientsShortcutsDialog({
   t,
   onClose,
 }: PatientsShortcutsDialogProps) {
-  const titleId = useId();
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/30">
-      <button
-        type="button"
-        aria-label={closeLabel}
-        className="absolute inset-0 cursor-default"
-        onClick={onClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="w-full max-w-md rounded-lg border border-border bg-card p-4 shadow-xl"
-      >
-        <h2 id={titleId} className="mb-3 text-sm font-semibold">
-          <SectionHeading icon={Keyboard}>{t.patients_shortcuts_title}</SectionHeading>
-        </h2>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <DialogContent className="w-full max-w-md p-4">
+        <DialogHeader>
+          <DialogTitle className="text-sm font-semibold">
+            <SectionHeading icon={Keyboard}>{t.patients_shortcuts_title}</SectionHeading>
+          </DialogTitle>
+        </DialogHeader>
         <ul className="space-y-1.5 text-xs">
           <li>
             <kbd className="rounded border border-border px-1.5 py-0.5">/</kbd>{" "}
@@ -70,12 +66,12 @@ export function PatientsShortcutsDialog({
             {t.patients_shortcuts_close_pane}
           </li>
         </ul>
-        <div className="mt-3 flex justify-end">
+        <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             {closeLabel}
           </Button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

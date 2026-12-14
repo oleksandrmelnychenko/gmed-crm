@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { LoaderCircle, Pencil, Plus, Trash2, type LucideIcon } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import type { AllDoctorOption, ClinicalAttribution } from "@/pages/patients/data/patient-clinical";
 import type { ProviderSummary } from "@/pages/providers/model/types";
 
+import { runWithFinally } from "../../../model/async-task";
 import { doctorsForProviderBranch } from "../provider-doctor-selection";
 
 export type Bilingual = (ru: string, de: string) => string;
@@ -77,15 +78,13 @@ function fieldToneClasses(tone: SectionTone) {
   };
 }
 
-export function Field({
-  label,
-  children,
-  required = false,
-}: {
+export function Field(props: {
   label: ReactNode;
   children: ReactNode;
   required?: boolean;
 }) {
+  const { label, children } = props;
+  const required = props.required ?? false;
   return (
     <label className="block">
       <span className="mb-1 block text-[11.5px] font-medium leading-tight text-muted-foreground">
@@ -201,24 +200,7 @@ export type ListViewArgs<T extends { id?: string | null }> = {
   renderActions: (item: T, index: number) => ReactNode;
 };
 
-export function ClinicalListSection<T extends { id?: string | null }>({
-  icon,
-  title,
-  items,
-  blank,
-  isValid,
-  rowView,
-  listView,
-  form,
-  onSave,
-  canManage,
-  tx,
-  groups,
-  groupOf,
-  tone = "neutral",
-  headerAction,
-  editorClassName,
-}: {
+export function ClinicalListSection<T extends { id?: string | null }>(props: {
   icon?: LucideIcon;
   title: string;
   items: T[];
@@ -236,13 +218,32 @@ export function ClinicalListSection<T extends { id?: string | null }>({
   headerAction?: ReactNode;
   editorClassName?: string;
 }) {
-  const [list, setList] = useState(items);
+  const {
+    icon,
+    title,
+    items,
+    blank,
+    isValid,
+    rowView,
+    listView,
+    form,
+    onSave,
+    canManage,
+    tx,
+    groups,
+    groupOf,
+    headerAction,
+    editorClassName,
+  } = props;
+  const tone = props.tone ?? "neutral";
+  const [optimisticList, setOptimisticList] = useState<{
+    baseItems: T[];
+    items: T[];
+  } | null>(null);
   const [editing, setEditing] = useState<{ index: number | null; draft: T } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!editing) setList(items);
-  }, [items, editing]);
+  const list = optimisticList?.baseItems === items ? optimisticList.items : items;
 
   const set = (patch: Partial<T>) =>
     setEditing((current) =>
@@ -251,17 +252,27 @@ export function ClinicalListSection<T extends { id?: string | null }>({
 
   async function persist(next: T[]) {
     setBusy(true);
-    try {
-      const saved = await onSave(next);
-      setList(Array.isArray(saved) ? (saved as T[]) : next);
-      setEditing(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        let saved: unknown;
+        try {
+          saved = await onSave(next);
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
+          );
+          return;
+        }
+        setOptimisticList({
+          baseItems: items,
+          items: Array.isArray(saved) ? (saved as T[]) : next,
+        });
+        setEditing(null);
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   function submitDraft() {
@@ -340,9 +351,9 @@ export function ClinicalListSection<T extends { id?: string | null }>({
         ) : (
           indexed.map(({ item, index }) => (
             <div
-              key={item.id ?? index}
+              key={item.id ?? `entry-${index}`}
               className={cn(
-                "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border px-3 py-2",
+                "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border px-3 py-2 [content-visibility:auto] [contain-intrinsic-size:auto_60px]",
                 toneClasses.row,
               )}
             >
@@ -352,46 +363,48 @@ export function ClinicalListSection<T extends { id?: string | null }>({
           ))
         )}
 
-        <Dialog
-          open={Boolean(editing)}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) setEditing(null);
-          }}
-        >
-          <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className={cn("flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[680px] sm:pb-0", editorClassName)} data-testid="clinical-entry-editor-dialog">
-            <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
-              <DialogTitle className="text-[15px] font-semibold">
-                <SectionHeading icon={icon}>{editing?.index === null
-                  ? `${tx("Добавить", "Hinzufügen")}: ${title}`
-                  : `${tx("Редактировать", "Bearbeiten")}: ${title}`}</SectionHeading>
-              </DialogTitle>
-            </DialogHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
-              {editing ? form(editing.draft, set) : null}
-            </div>
-            <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/50 bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-9 rounded-lg text-xs"
-                onClick={() => setEditing(null)}
-              >
-                {tx("Отмена", "Abbrechen")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-9 rounded-lg text-xs"
-                disabled={busy || !editing || !isValid(editing.draft)}
-                onClick={submitDraft}
-              >
-                {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
-                {busy ? tx("Сохранение…", "Wird gespeichert…") : tx("Сохранить", "Speichern")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {editing ? (
+          <Dialog
+            open
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setEditing(null);
+            }}
+          >
+            <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className={cn("flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[680px] sm:pb-0", editorClassName)} data-testid="clinical-entry-editor-dialog">
+              <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
+                <DialogTitle className="text-[15px] font-semibold">
+                  <SectionHeading icon={icon}>{editing.index === null
+                    ? `${tx("Добавить", "Hinzufügen")}: ${title}`
+                    : `${tx("Редактировать", "Bearbeiten")}: ${title}`}</SectionHeading>
+                </DialogTitle>
+              </DialogHeader>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
+                {form(editing.draft, set)}
+              </div>
+              <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/50 bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-9 rounded-lg text-xs"
+                  onClick={() => setEditing(null)}
+                >
+                  {tx("Отмена", "Abbrechen")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 rounded-lg text-xs"
+                  disabled={busy || !isValid(editing.draft)}
+                  onClick={submitDraft}
+                >
+                  {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+                  {busy ? tx("Сохранение…", "Wird gespeichert…") : tx("Сохранить", "Speichern")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : null}
       </div>
     </section>
   );

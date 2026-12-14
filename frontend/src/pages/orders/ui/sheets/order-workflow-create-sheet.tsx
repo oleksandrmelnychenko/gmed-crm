@@ -16,6 +16,7 @@ import {
   createWorkflowChecklistItem,
   fetchBillingWorkflowOwners,
 } from "../../data/order-api";
+import { runWithFinally } from "../../model/async-task";
 import {
   blankWorkflowChecklistForm,
   optString,
@@ -36,14 +37,29 @@ export type OrderWorkflowCreateSheetProps = {
   onCreated: () => void;
 };
 
-export function OrderWorkflowCreateSheet({
-  open,
+const WORKFLOW_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
+
+export function OrderWorkflowCreateSheet(props: OrderWorkflowCreateSheetProps) {
+  if (!props.open) return null;
+  return (
+    <OrderWorkflowCreateSheetContent
+      key={props.orderId ?? "workflow"}
+      orderId={props.orderId}
+      activeWorkflowAssignments={props.activeWorkflowAssignments}
+      currentUserId={props.currentUserId}
+      onClose={props.onClose}
+      onCreated={props.onCreated}
+    />
+  );
+}
+
+function OrderWorkflowCreateSheetContent({
   orderId,
   activeWorkflowAssignments,
   currentUserId,
   onClose,
   onCreated,
-}: OrderWorkflowCreateSheetProps) {
+}: Omit<OrderWorkflowCreateSheetProps, "open">) {
   const { t, lang } = useLang();
   const labels = useMemo(() => createOrderPageLabels(lang, t), [lang, t]);
   const { l, priorityLabel, roleLabel } = labels;
@@ -58,10 +74,12 @@ export function OrderWorkflowCreateSheet({
     [activeWorkflowAssignments, currentUserId],
   );
 
-  const [form, setForm] = useState<WorkflowChecklistFormState>(() => ({
-    ...blankWorkflowChecklistForm(),
-    ownerUserId: preferredAssignee,
-  }));
+  const [form, setForm] = useState<Omit<WorkflowChecklistFormState, "ownerUserId">>(() => {
+    const blank = blankWorkflowChecklistForm();
+    return { itemText: blank.itemText, priority: blank.priority, dueDate: blank.dueDate };
+  });
+  const [selectedOwnerUserId, setSelectedOwnerUserId] = useState<string | null>(null);
+  const ownerUserId = selectedOwnerUserId ?? preferredAssignee;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [billingWorkflowOwners, setBillingWorkflowOwners] = useState<
@@ -69,7 +87,6 @@ export function OrderWorkflowCreateSheet({
   >(null);
 
   useEffect(() => {
-    if (!open || billingWorkflowOwners !== null) return;
     let active = true;
     fetchBillingWorkflowOwners()
       .then((owners) => {
@@ -81,23 +98,23 @@ export function OrderWorkflowCreateSheet({
     return () => {
       active = false;
     };
-  }, [billingWorkflowOwners, open]);
-
-  useEffect(() => {
-    if (form.ownerUserId || !preferredAssignee) return;
-    setForm((current) => ({ ...current, ownerUserId: preferredAssignee }));
-  }, [form.ownerUserId, preferredAssignee]);
+  }, []);
 
   const workflowOwnerOptions = useMemo(() => {
-    const staff = activeWorkflowAssignments
-      .filter((item) => item.user_role !== "patient")
-      .map((item) => ({
+    const staff: Array<{ user_id: string; user_name: string; user_role: string }> = [];
+    const seen = new Set<string>();
+    for (const item of activeWorkflowAssignments) {
+      if (item.user_role === "patient" || seen.has(item.user_id)) continue;
+      seen.add(item.user_id);
+      staff.push({
         user_id: item.user_id,
         user_name: item.user_name,
         user_role: item.user_role,
-      }));
+      });
+    }
     for (const owner of billingWorkflowOwners ?? []) {
-      if (!staff.some((item) => item.user_id === owner.id)) {
+      if (!seen.has(owner.id)) {
+        seen.add(owner.id);
         staff.push({
           user_id: owner.id,
           user_name: owner.name,
@@ -117,30 +134,35 @@ export function OrderWorkflowCreateSheet({
 
     setBusy(true);
     setError(null);
-    try {
-      await createWorkflowChecklistItem(orderId, {
-        item_text: form.itemText.trim(),
-        owner_user_id: optString(form.ownerUserId),
-        priority: form.priority,
-        due_date: form.dueDate ? berlinLocalInputToIso(form.dueDate) : null,
-      });
-      onClose();
-      onCreated();
-    } catch (err) {
-      setError(
-        workflowChecklistErrorText(err, {
-          fallback: l("orders_error_create_checklist_item"),
-          forbidden: l("orders_checklist_action_forbidden"),
-        }),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await createWorkflowChecklistItem(orderId, {
+            item_text: form.itemText.trim(),
+            owner_user_id: optString(ownerUserId),
+            priority: form.priority,
+            due_date: form.dueDate ? berlinLocalInputToIso(form.dueDate) : null,
+          });
+          onClose();
+          onCreated();
+        } catch (err) {
+          setError(
+            workflowChecklistErrorText(err, {
+              fallback: l("orders_error_create_checklist_item"),
+              forbidden: l("orders_checklist_action_forbidden"),
+            }),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
     <Sheet
-      open={open}
+      open
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onClose();
       }}
@@ -200,13 +222,8 @@ export function OrderWorkflowCreateSheet({
                   <NativeComboboxSelect
                     id="order-workflow-owner-sheet"
                     className={selectClassName}
-                    value={form.ownerUserId}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        ownerUserId: event.target.value,
-                      }))
-                    }
+                    value={ownerUserId}
+                    onChange={(event) => setSelectedOwnerUserId(event.target.value)}
                     disabled={busy}
                   >
                     <option value="">{l("orders_aktueller_benutzer")}</option>
@@ -234,7 +251,7 @@ export function OrderWorkflowCreateSheet({
                     }
                     disabled={busy}
                   >
-                    {["low", "normal", "high", "urgent"].map((priority) => (
+                    {WORKFLOW_PRIORITIES.map((priority) => (
                       <option key={priority} value={priority}>
                         {priorityLabel(priority)}
                       </option>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { CheckCircle2, LoaderCircle, Plus, Trash2 } from "lucide-react";
 
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 
 import { deliverOrderLeistung, setOrderLeistungServiceDate } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import {
   buildDeliverLeistungPayload,
   deliveryQuantityProblemMessage,
@@ -51,6 +52,9 @@ export type DeliverLeistungTarget = {
   allowSplit?: boolean;
 };
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
+const REMAINDER_CHOICES = [false, true] as const;
+
 function ruDateCountLabel(count: number): string {
   const mod100 = count % 100;
   const mod10 = count % 10;
@@ -60,58 +64,379 @@ function ruDateCountLabel(count: number): string {
   return `${count} дат`;
 }
 
-export function DeliverLeistungDialog({
+function deliverErrorMessage(reason: unknown, correcting: boolean, de: boolean): string {
+  if (reason instanceof ApiRequestError && reason.code === "leistung_split_not_allowed") {
+    return de
+      ? "Für diese Position ist keine Aufteilung oder Mengenänderung möglich."
+      : "Для этой позиции недоступны разбивка по датам и изменение количества.";
+  }
+  if (reason instanceof Error) return reason.message;
+  if (correcting) {
+    return de ? "Das Leistungsdatum wurde nicht gespeichert" : "Дата оказания не сохранена";
+  }
+  return de
+    ? "Die Leistung konnte nicht als erbracht markiert werden"
+    : "Не удалось отметить услугу как оказанную";
+}
+
+function DeliverLeistungSplitSection({
   orderId,
   leistung,
   lang,
-  unsignedOrder = false,
-  onClose,
-  onDelivered,
+  fieldId,
+  today,
+  plannedQuantity,
+  unitPrice,
+  rows,
+  splitEvaluation,
+  closeRemainder,
+  busy,
+  formatQty,
+  qtyWithUnit,
+  onUpdateRow,
+  onAddRow,
+  onRemoveRow,
+  onCloseRemainderChange,
 }: {
+  orderId: string | null;
+  leistung: DeliverLeistungTarget;
+  lang: Lang;
+  fieldId: string;
+  today: string;
+  plannedQuantity: number;
+  unitPrice: number | null;
+  rows: DeliveryRowDraft[];
+  splitEvaluation: ReturnType<typeof evaluateDeliveryPlan>;
+  closeRemainder: boolean;
+  busy: boolean;
+  formatQty: (value: number) => string;
+  qtyWithUnit: (value: number) => string;
+  onUpdateRow: (id: string, patch: Partial<DeliveryRowDraft>) => void;
+  onAddRow: () => void;
+  onRemoveRow: (id: string) => void;
+  onCloseRemainderChange: (close: boolean) => void;
+}) {
+  const de = lang === "de";
+
+  return (
+    <div className="space-y-2.5">
+      <div className="hidden grid-cols-[minmax(0,1fr)_8.5rem_2rem] items-center gap-2 text-xs font-medium text-muted-foreground sm:grid">
+        <span>{de ? "Leistungsdatum" : "Дата оказания"}</span>
+        <span>{de ? "Menge" : "Количество"}</span>
+        <span />
+      </div>
+
+      <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5" data-testid="deliver-leistung-rows">
+        {rows.map((row, index) => {
+          const rowEval = splitEvaluation.rows[index];
+          const rowDateId = `${fieldId}-date-${row.id}`;
+          const rowQtyId = `${fieldId}-qty-${row.id}`;
+          const rowNumber = index + 1;
+
+          return (
+            <div
+              key={row.id}
+              className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-background p-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_2rem] sm:items-start sm:border-0 sm:bg-transparent sm:p-0"
+              data-testid="deliver-leistung-row"
+            >
+              <div className="min-w-0 space-y-1">
+                <label
+                  htmlFor={rowDateId}
+                  className="block text-[11px] font-medium text-muted-foreground sm:sr-only"
+                >
+                  {de ? `Leistungsdatum ${rowNumber}` : `Дата оказания ${rowNumber}`}
+                </label>
+                <GuardedDateInput
+                  id={rowDateId}
+                  max={today}
+                  value={row.serviceDate}
+                  disabled={busy}
+                  aria-label={de ? `Leistungsdatum ${rowNumber}` : `Дата оказания ${rowNumber}`}
+                  aria-invalid={rowEval?.dateProblem ? true : undefined}
+                  onChange={(event) => onUpdateRow(row.id, { serviceDate: event.target.value })}
+                  onRefusedChange={(refused) => onUpdateRow(row.id, { dateRefused: refused })}
+                />
+                {rowEval?.dateProblem === "future" ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {de ? "Das Datum darf nicht in der Zukunft liegen." : "Дата не может быть в будущем."}
+                  </p>
+                ) : rowEval?.dateProblem === "empty" || rowEval?.dateProblem === "invalid" ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {de ? "Gültiges Datum eingeben." : "Укажите корректную дату."}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <label
+                  htmlFor={rowQtyId}
+                  className="block text-[11px] font-medium text-muted-foreground sm:sr-only"
+                >
+                  {de ? `Menge ${rowNumber}` : `Количество ${rowNumber}`}
+                </label>
+                <Input
+                  id={rowQtyId}
+                  className="font-mono tabular-nums"
+                  inputMode="decimal"
+                  value={row.quantity}
+                  disabled={busy}
+                  placeholder={de ? "Menge" : "Кол-во"}
+                  aria-label={de ? `Menge ${rowNumber}` : `Количество ${rowNumber}`}
+                  aria-invalid={rowEval?.quantityProblem ? true : undefined}
+                  onChange={(event) => onUpdateRow(row.id, { quantity: event.target.value })}
+                />
+                {rowEval?.quantityProblem ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {deliveryQuantityProblemMessage(rowEval.quantityProblem, lang)}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex items-start justify-end pt-0.5">
+                {rows.length > 1 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    disabled={busy}
+                    aria-label={de ? `Zeile ${rowNumber} entfernen` : `Удалить дату ${rowNumber}`}
+                    title={de ? "Zeile entfernen" : "Удалить дату"}
+                    data-testid="deliver-leistung-remove-row"
+                    onClick={() => onRemoveRow(row.id)}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                ) : (
+                  <span className="inline-block size-8" aria-hidden="true" />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy || rows.length >= MAX_DELIVERY_ROWS}
+          data-testid="deliver-leistung-add-row"
+          onClick={onAddRow}
+        >
+          <Plus className="size-3.5" />
+          {de ? "Datum hinzufügen" : "Добавить дату"}
+        </Button>
+        {rows.length >= MAX_DELIVERY_ROWS ? (
+          <span className="text-xs text-muted-foreground">
+            {de
+              ? `Maximal ${MAX_DELIVERY_ROWS} Daten`
+              : `Максимум ${MAX_DELIVERY_ROWS} дат`}
+          </span>
+        ) : null}
+      </div>
+
+      <div
+        className={cn(
+          "space-y-2 rounded-lg border px-3 py-2.5 text-xs",
+          splitEvaluation.kind === "exact" &&
+            "border-emerald-200/80 bg-emerald-50/60 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100",
+          splitEvaluation.kind === "partial" &&
+            "border-sky-200/80 bg-sky-50/60 text-sky-950 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-100",
+          splitEvaluation.kind === "excess" &&
+            "border-amber-200/90 bg-amber-50/70 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100",
+        )}
+        data-testid="deliver-leistung-summary"
+        data-delivery-kind={splitEvaluation.kind}
+      >
+        {splitEvaluation.kind === "exact" ? (
+          <div className="flex flex-wrap items-center justify-between gap-1 font-medium">
+            <span>
+              {de
+                ? `Planmäßig: ${qtyWithUnit(splitEvaluation.totalQuantity)} von ${formatQty(plannedQuantity)}`
+                : `По плану: ${qtyWithUnit(splitEvaluation.totalQuantity)} из ${formatQty(plannedQuantity)}`}
+            </span>
+            {rows.length > 1 ? (
+              <span className="font-mono tabular-nums opacity-85">
+                {de ? `Aufgeteilt auf ${rows.length} Daten` : `Разбивка на ${ruDateCountLabel(rows.length)}`}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {splitEvaluation.kind === "partial" ? (
+          <div className="space-y-2" data-testid="deliver-leistung-partial-summary">
+            <div className="flex flex-wrap items-center justify-between gap-1 font-medium">
+              <span>
+                {de
+                  ? `Teilerbringung: ${qtyWithUnit(splitEvaluation.totalQuantity)} von ${formatQty(plannedQuantity)}`
+                  : `Частичное выполнение: ${qtyWithUnit(splitEvaluation.totalQuantity)} из ${formatQty(plannedQuantity)}`}
+              </span>
+              <span className="font-mono font-semibold tabular-nums">
+                {de
+                  ? `Rest: ${qtyWithUnit(splitEvaluation.remainingQuantity)}`
+                  : `Остаток: ${qtyWithUnit(splitEvaluation.remainingQuantity)}`}
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <div
+                role="radiogroup"
+                aria-label={de ? "Umgang mit dem Rest" : "Что сделать с остатком"}
+                data-testid="deliver-leistung-remainder-choice"
+                className="inline-flex flex-wrap rounded-md border border-border/70 bg-background/85 p-0.5"
+              >
+                {REMAINDER_CHOICES.map((value) => {
+                  const active = closeRemainder === value;
+                  const label = value
+                    ? de ? "Rest abschließen" : "Закрыть остаток"
+                    : de ? "Im Plan belassen" : "Оставить в плане";
+                  return (
+                    <button
+                      key={String(value)}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={busy}
+                      data-testid={
+                        value
+                          ? "deliver-leistung-close-remainder"
+                          : "deliver-leistung-keep-remainder"
+                      }
+                      className={cn(
+                        "rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                        active
+                          ? "bg-primary text-primary-foreground shadow-xs"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      )}
+                      onClick={() => onCloseRemainderChange(value)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] leading-snug opacity-85">
+                {closeRemainder
+                  ? de
+                    ? `Der Rest (${qtyWithUnit(splitEvaluation.remainingQuantity)}) wird geschlossen; die Position schließt mit ${qtyWithUnit(splitEvaluation.totalQuantity)} ab.`
+                    : `Остаток (${qtyWithUnit(splitEvaluation.remainingQuantity)}) будет закрыт; позиция завершится с фактическим объёмом ${qtyWithUnit(splitEvaluation.totalQuantity)}.`
+                  : de
+                    ? `Der Rest (${qtyWithUnit(splitEvaluation.remainingQuantity)}) bleibt als «Geplant» für spätere Termine offen.`
+                    : `Остаток (${qtyWithUnit(splitEvaluation.remainingQuantity)}) останется со статусом «Запланировано» для последующего выполнения.`}
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {splitEvaluation.kind === "excess" ? (
+          <div className="space-y-1" data-testid="deliver-leistung-excess-summary">
+            <div className="flex flex-wrap items-center justify-between gap-1 font-medium">
+              <span>
+                {de
+                  ? `Über Plan: +${qtyWithUnit(splitEvaluation.excessQuantity)}`
+                  : `Сверх плана: +${qtyWithUnit(splitEvaluation.excessQuantity)}`}
+              </span>
+              <span className="font-mono font-semibold tabular-nums">
+                {de
+                  ? `${formatQty(splitEvaluation.totalQuantity)} statt ${formatQty(plannedQuantity)}`
+                  : `${formatQty(splitEvaluation.totalQuantity)} вместо ${formatQty(plannedQuantity)}`}
+              </span>
+            </div>
+            <p className="text-[11px] leading-snug opacity-85">
+              {de
+                ? "Alle angegebenen Daten und Ist-Mengen werden erfasst; die Kundenunterschrift bleibt erhalten."
+                : "Будут зафиксированы все указанные даты и фактический объём; подпись клиента сохранится."}
+            </p>
+            {orderId && leistung.isCostPassthrough === false ? (
+              <OrderBudgetIndicator
+                orderId={orderId}
+                lang={lang}
+                deltaGross={excessOwnServicesGross({
+                  excessQuantity: splitEvaluation.excessQuantity,
+                  unitPrice,
+                  vatRate: leistung.vatRate,
+                  discountPercent: leistung.discountPercent,
+                  isCostPassthrough: leistung.isCostPassthrough,
+                })}
+                testId="deliver-leistung-budget"
+              />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {splitEvaluation.totalExceedsMax ? (
+        <p role="alert" className="text-xs text-destructive">
+          {de
+            ? "Die Gesamtmenge überschreitet das zulässige Maximum."
+            : "Суммарное количество превышает допустимый максимум."}
+        </p>
+      ) : null}
+      {splitEvaluation.totalAmountExceedsMax ? (
+        <p role="alert" className="text-xs text-destructive">
+          {de
+            ? "Der Gesamtbetrag überschreitet das zulässige Maximum."
+            : "Итоговая сумма превышает допустимый максимум."}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+type DeliverLeistungDialogProps = {
   orderId: string | null;
   leistung: DeliverLeistungTarget | null;
   lang: Lang;
   unsignedOrder?: boolean;
   onClose: () => void;
   onDelivered: () => void;
-}) {
+};
+
+export function DeliverLeistungDialog(props: DeliverLeistungDialogProps) {
+  if (!props.leistung) return null;
+  return (
+    <DeliverLeistungDialogContent
+      key={`${props.leistung.id}:${props.leistung.correctDate ?? ""}:${String(props.leistung.plannedQuantity ?? "")}`}
+      orderId={props.orderId}
+      leistung={props.leistung}
+      lang={props.lang}
+      unsignedOrder={props.unsignedOrder}
+      onClose={props.onClose}
+      onDelivered={props.onDelivered}
+    />
+  );
+}
+
+function DeliverLeistungDialogContent({
+  orderId,
+  leistung,
+  lang,
+  unsignedOrder = false,
+  onClose,
+  onDelivered,
+}: Omit<DeliverLeistungDialogProps, "leistung"> & { leistung: DeliverLeistungTarget }) {
   const de = lang === "de";
   const fieldId = useId();
-  const today = appDateKey(new Date());
+  const [today] = useState(() => appDateKey(new Date()));
   const nextRowIdRef = useRef(2);
 
-  const correcting = leistung?.correctDate !== undefined;
-  const initialDate = leistung?.correctDate || "";
-  const plannedQuantity = parseStoredQuantity(leistung?.plannedQuantity);
-  const canSplit = !correcting && Boolean(leistung?.allowSplit) && plannedQuantity !== null;
-  const unitPrice = parseOptionalUnitPrice(leistung?.unitPrice);
-  const unitLabel = leistung?.unitLabel ?? null;
+  const correcting = leistung.correctDate !== undefined;
+  const initialDate = leistung.correctDate || "";
+  const plannedQuantity = parseStoredQuantity(leistung.plannedQuantity);
+  const canSplit = !correcting && Boolean(leistung.allowSplit) && plannedQuantity !== null;
+  const unitPrice = parseOptionalUnitPrice(leistung.unitPrice);
+  const unitLabel = leistung.unitLabel ?? null;
 
-  const [serviceDate, setServiceDate] = useState(initialDate || today);
+  const [serviceDate, setServiceDate] = useState(() => initialDate || today);
   const [rows, setRows] = useState<DeliveryRowDraft[]>(() =>
-    plannedQuantity !== null ? initialDeliveryRows(today, plannedQuantity) : [],
+    plannedQuantity !== null ? initialDeliveryRows(today, plannedQuantity, "delivery-row-1") : [],
   );
   const [closeRemainder, setCloseRemainder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dateRefused, setDateRefused] = useState(false);
-
-  const leistungId = leistung?.id ?? null;
-
-  useEffect(() => {
-    if (!leistungId) return;
-    const currentToday = appDateKey(new Date());
-    setServiceDate(initialDate || currentToday);
-    setDateRefused(false);
-    setCloseRemainder(false);
-    setError(null);
-    nextRowIdRef.current = 2;
-    if (plannedQuantity !== null) {
-      setRows(initialDeliveryRows(currentToday, plannedQuantity, "delivery-row-1"));
-    } else {
-      setRows([]);
-    }
-  }, [initialDate, leistungId, plannedQuantity]);
 
   const splitEvaluation = useMemo(
     () =>
@@ -121,8 +446,7 @@ export function DeliverLeistungDialog({
     [canSplit, plannedQuantity, rows, today, unitPrice],
   );
 
-  const singleValid =
-    /^\d{4}-\d{2}-\d{2}$/u.test(serviceDate) && serviceDate <= today && !dateRefused;
+  const singleValid = ISO_DATE_RE.test(serviceDate) && serviceDate <= today && !dateRefused;
   const valid = canSplit ? Boolean(splitEvaluation?.valid) : singleValid;
 
   function updateRow(id: string, patch: Partial<DeliveryRowDraft>) {
@@ -152,47 +476,34 @@ export function DeliverLeistungDialog({
   }
 
   async function submit() {
-    if (!orderId || !leistung || !valid || busy) return;
+    if (!orderId || !valid || busy) return;
     if (!canSplit && dateRefused) return;
     setBusy(true);
     setError(null);
-    try {
-      if (correcting) {
-        await setOrderLeistungServiceDate(orderId, leistung.id, serviceDate);
-      } else if (canSplit && splitEvaluation) {
-        const payload = buildDeliverLeistungPayload(rows, splitEvaluation, closeRemainder);
-        await deliverOrderLeistung(orderId, leistung.id, payload);
-        notifyOrderBudgetChanged(orderId);
-      } else {
-        await deliverOrderLeistung(orderId, leistung.id, serviceDate);
-        notifyOrderBudgetChanged(orderId);
-      }
-      clearApiCache(`/orders/${orderId}`);
-      onDelivered();
-      onClose();
-    } catch (reason) {
-      if (reason instanceof ApiRequestError && reason.code === "leistung_split_not_allowed") {
-        setError(
-          de
-            ? "Für diese Position ist keine Aufteilung oder Mengenänderung möglich."
-            : "Для этой позиции недоступны разбивка по датам и изменение количества.",
-        );
-      } else {
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : correcting
-              ? de
-                ? "Das Leistungsdatum wurde nicht gespeichert"
-                : "Дата оказания не сохранена"
-              : de
-                ? "Die Leistung konnte nicht als erbracht markiert werden"
-                : "Не удалось отметить услугу как оказанную",
-        );
-      }
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          if (correcting) {
+            await setOrderLeistungServiceDate(orderId, leistung.id, serviceDate);
+          } else if (canSplit && splitEvaluation) {
+            const payload = buildDeliverLeistungPayload(rows, splitEvaluation, closeRemainder);
+            await deliverOrderLeistung(orderId, leistung.id, payload);
+            notifyOrderBudgetChanged(orderId);
+          } else {
+            await deliverOrderLeistung(orderId, leistung.id, serviceDate);
+            notifyOrderBudgetChanged(orderId);
+          }
+          clearApiCache(`/orders/${orderId}`);
+          onDelivered();
+          onClose();
+        } catch (reason) {
+          setError(deliverErrorMessage(reason, correcting, de));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   const formatQty = (value: number) => formatDeliveryQuantityDisplay(value, lang);
@@ -200,7 +511,7 @@ export function DeliverLeistungDialog({
     unitLabel ? `${formatQty(value)} ${serviceBillingUnitCountLabel(unitLabel, value, lang)}` : formatQty(value);
 
   return (
-    <Dialog open={Boolean(leistung)} onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
+    <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
       <DialogContent
         className={canSplit ? "sm:max-w-xl" : "sm:max-w-md"}
         data-testid="deliver-leistung-dialog"
@@ -216,7 +527,7 @@ export function DeliverLeistungDialog({
         </DialogHeader>
 
         <div className="space-y-3">
-          <p className="break-words text-sm font-medium text-foreground">{leistung?.name}</p>
+          <p className="break-words text-sm font-medium text-foreground">{leistung.name}</p>
 
           {unsignedOrder && !correcting ? (
             <div data-testid="deliver-leistung-unsigned-order">
@@ -241,284 +552,32 @@ export function DeliverLeistungDialog({
               </span>
               {unitPrice !== null ? (
                 <span className="font-mono text-muted-foreground tabular-nums">
-                  × {formatMoneyLabel(unitPrice, leistung?.currency)}
+                  × {formatMoneyLabel(unitPrice, leistung.currency)}
                 </span>
               ) : null}
             </div>
           ) : null}
 
           {canSplit && splitEvaluation && plannedQuantity !== null ? (
-            <div className="space-y-2.5">
-              <div className="hidden grid-cols-[minmax(0,1fr)_8.5rem_2rem] items-center gap-2 text-xs font-medium text-muted-foreground sm:grid">
-                <span>{de ? "Leistungsdatum" : "Дата оказания"}</span>
-                <span>{de ? "Menge" : "Количество"}</span>
-                <span />
-              </div>
-
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5" data-testid="deliver-leistung-rows">
-                {rows.map((row, index) => {
-                  const rowEval = splitEvaluation.rows[index];
-                  const rowDateId = `${fieldId}-date-${row.id}`;
-                  const rowQtyId = `${fieldId}-qty-${row.id}`;
-                  const rowNumber = index + 1;
-
-                  return (
-                    <div
-                      key={row.id}
-                      className="grid grid-cols-1 gap-2 rounded-lg border border-border/60 bg-background p-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_2rem] sm:items-start sm:border-0 sm:bg-transparent sm:p-0"
-                      data-testid="deliver-leistung-row"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <label
-                          htmlFor={rowDateId}
-                          className="block text-[11px] font-medium text-muted-foreground sm:sr-only"
-                        >
-                          {de ? `Leistungsdatum ${rowNumber}` : `Дата оказания ${rowNumber}`}
-                        </label>
-                        <GuardedDateInput
-                          id={rowDateId}
-                          max={today}
-                          value={row.serviceDate}
-                          disabled={busy}
-                          aria-label={de ? `Leistungsdatum ${rowNumber}` : `Дата оказания ${rowNumber}`}
-                          aria-invalid={rowEval?.dateProblem ? true : undefined}
-                          onChange={(event) => updateRow(row.id, { serviceDate: event.target.value })}
-                          onRefusedChange={(refused) => updateRow(row.id, { dateRefused: refused })}
-                        />
-                        {rowEval?.dateProblem === "future" ? (
-                          <p role="alert" className="text-xs text-destructive">
-                            {de ? "Das Datum darf nicht in der Zukunft liegen." : "Дата не может быть в будущем."}
-                          </p>
-                        ) : rowEval?.dateProblem === "empty" || rowEval?.dateProblem === "invalid" ? (
-                          <p role="alert" className="text-xs text-destructive">
-                            {de ? "Gültiges Datum eingeben." : "Укажите корректную дату."}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <div className="min-w-0 space-y-1">
-                        <label
-                          htmlFor={rowQtyId}
-                          className="block text-[11px] font-medium text-muted-foreground sm:sr-only"
-                        >
-                          {de ? `Menge ${rowNumber}` : `Количество ${rowNumber}`}
-                        </label>
-                        <Input
-                          id={rowQtyId}
-                          className="font-mono tabular-nums"
-                          inputMode="decimal"
-                          value={row.quantity}
-                          disabled={busy}
-                          placeholder={de ? "Menge" : "Кол-во"}
-                          aria-label={de ? `Menge ${rowNumber}` : `Количество ${rowNumber}`}
-                          aria-invalid={rowEval?.quantityProblem ? true : undefined}
-                          onChange={(event) => updateRow(row.id, { quantity: event.target.value })}
-                        />
-                        {rowEval?.quantityProblem ? (
-                          <p role="alert" className="text-xs text-destructive">
-                            {deliveryQuantityProblemMessage(rowEval.quantityProblem, lang)}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-start justify-end pt-0.5">
-                        {rows.length > 1 ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            disabled={busy}
-                            aria-label={de ? `Zeile ${rowNumber} entfernen` : `Удалить дату ${rowNumber}`}
-                            title={de ? "Zeile entfernen" : "Удалить дату"}
-                            data-testid="deliver-leistung-remove-row"
-                            onClick={() => removeRow(row.id)}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        ) : (
-                          <span className="inline-block size-8" aria-hidden="true" />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy || rows.length >= MAX_DELIVERY_ROWS}
-                  data-testid="deliver-leistung-add-row"
-                  onClick={addRow}
-                >
-                  <Plus className="size-3.5" />
-                  {de ? "Datum hinzufügen" : "Добавить дату"}
-                </Button>
-                {rows.length >= MAX_DELIVERY_ROWS ? (
-                  <span className="text-xs text-muted-foreground">
-                    {de
-                      ? `Maximal ${MAX_DELIVERY_ROWS} Daten`
-                      : `Максимум ${MAX_DELIVERY_ROWS} дат`}
-                  </span>
-                ) : null}
-              </div>
-
-              <div
-                className={cn(
-                  "space-y-2 rounded-lg border px-3 py-2.5 text-xs",
-                  splitEvaluation.kind === "exact" &&
-                    "border-emerald-200/80 bg-emerald-50/60 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100",
-                  splitEvaluation.kind === "partial" &&
-                    "border-sky-200/80 bg-sky-50/60 text-sky-950 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-100",
-                  splitEvaluation.kind === "excess" &&
-                    "border-amber-200/90 bg-amber-50/70 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100",
-                )}
-                data-testid="deliver-leistung-summary"
-                data-delivery-kind={splitEvaluation.kind}
-              >
-                {splitEvaluation.kind === "exact" ? (
-                  <div className="flex flex-wrap items-center justify-between gap-1 font-medium">
-                    <span>
-                      {de
-                        ? `Planmäßig: ${qtyWithUnit(splitEvaluation.totalQuantity)} von ${formatQty(plannedQuantity)}`
-                        : `По плану: ${qtyWithUnit(splitEvaluation.totalQuantity)} из ${formatQty(plannedQuantity)}`}
-                    </span>
-                    {rows.length > 1 ? (
-                      <span className="font-mono tabular-nums opacity-85">
-                        {de ? `Aufgeteilt auf ${rows.length} Daten` : `Разбивка на ${ruDateCountLabel(rows.length)}`}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {splitEvaluation.kind === "partial" ? (
-                  <div className="space-y-2" data-testid="deliver-leistung-partial-summary">
-                    <div className="flex flex-wrap items-center justify-between gap-1 font-medium">
-                      <span>
-                        {de
-                          ? `Teilerbringung: ${qtyWithUnit(splitEvaluation.totalQuantity)} von ${formatQty(plannedQuantity)}`
-                          : `Частичное выполнение: ${qtyWithUnit(splitEvaluation.totalQuantity)} из ${formatQty(plannedQuantity)}`}
-                      </span>
-                      <span className="font-mono font-semibold tabular-nums">
-                        {de
-                          ? `Rest: ${qtyWithUnit(splitEvaluation.remainingQuantity)}`
-                          : `Остаток: ${qtyWithUnit(splitEvaluation.remainingQuantity)}`}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div
-                        role="radiogroup"
-                        aria-label={de ? "Umgang mit dem Rest" : "Что сделать с остатком"}
-                        data-testid="deliver-leistung-remainder-choice"
-                        className="inline-flex flex-wrap rounded-md border border-border/70 bg-background/85 p-0.5"
-                      >
-                        {(
-                          [
-                            {
-                              value: false,
-                              label: de ? "Im Plan belassen" : "Оставить в плане",
-                            },
-                            {
-                              value: true,
-                              label: de ? "Rest abschließen" : "Закрыть остаток",
-                            },
-                          ] as const
-                        ).map((option) => {
-                          const active = closeRemainder === option.value;
-                          return (
-                            <button
-                              key={String(option.value)}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              disabled={busy}
-                              data-testid={
-                                option.value
-                                  ? "deliver-leistung-close-remainder"
-                                  : "deliver-leistung-keep-remainder"
-                              }
-                              className={cn(
-                                "rounded px-2.5 py-1 text-xs font-medium transition-colors",
-                                active
-                                  ? "bg-primary text-primary-foreground shadow-xs"
-                                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                              )}
-                              onClick={() => setCloseRemainder(option.value)}
-                            >
-                              {option.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p className="text-[11px] leading-snug opacity-85">
-                        {closeRemainder
-                          ? de
-                            ? `Der Rest (${qtyWithUnit(splitEvaluation.remainingQuantity)}) wird geschlossen; die Position schließt mit ${qtyWithUnit(splitEvaluation.totalQuantity)} ab.`
-                            : `Остаток (${qtyWithUnit(splitEvaluation.remainingQuantity)}) будет закрыт; позиция завершится с фактическим объёмом ${qtyWithUnit(splitEvaluation.totalQuantity)}.`
-                          : de
-                            ? `Der Rest (${qtyWithUnit(splitEvaluation.remainingQuantity)}) bleibt als «Geplant» für spätere Termine offen.`
-                            : `Остаток (${qtyWithUnit(splitEvaluation.remainingQuantity)}) останется со статусом «Запланировано» для последующего выполнения.`}
-                      </p>
-                    </div>
-                  </div>
-                ) : null}
-
-                {splitEvaluation.kind === "excess" ? (
-                  <div className="space-y-1" data-testid="deliver-leistung-excess-summary">
-                    <div className="flex flex-wrap items-center justify-between gap-1 font-medium">
-                      <span>
-                        {de
-                          ? `Über Plan: +${qtyWithUnit(splitEvaluation.excessQuantity)}`
-                          : `Сверх плана: +${qtyWithUnit(splitEvaluation.excessQuantity)}`}
-                      </span>
-                      <span className="font-mono font-semibold tabular-nums">
-                        {de
-                          ? `${formatQty(splitEvaluation.totalQuantity)} statt ${formatQty(plannedQuantity)}`
-                          : `${formatQty(splitEvaluation.totalQuantity)} вместо ${formatQty(plannedQuantity)}`}
-                      </span>
-                    </div>
-                    <p className="text-[11px] leading-snug opacity-85">
-                      {de
-                        ? "Alle angegebenen Daten und Ist-Mengen werden erfasst; die Kundenunterschrift bleibt erhalten."
-                        : "Будут зафиксированы все указанные даты и фактический объём; подпись клиента сохранится."}
-                    </p>
-                    {orderId && leistung?.isCostPassthrough === false ? (
-                      <OrderBudgetIndicator
-                        orderId={orderId}
-                        lang={lang}
-                        deltaGross={excessOwnServicesGross({
-                          excessQuantity: splitEvaluation.excessQuantity,
-                          unitPrice,
-                          vatRate: leistung?.vatRate,
-                          discountPercent: leistung?.discountPercent,
-                          isCostPassthrough: leistung?.isCostPassthrough,
-                        })}
-                        testId="deliver-leistung-budget"
-                      />
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {splitEvaluation.totalExceedsMax ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {de
-                    ? "Die Gesamtmenge überschreitet das zulässige Maximum."
-                    : "Суммарное количество превышает допустимый максимум."}
-                </p>
-              ) : null}
-              {splitEvaluation.totalAmountExceedsMax ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {de
-                    ? "Der Gesamtbetrag überschreitet das zulässige Maximum."
-                    : "Итоговая сумма превышает допустимый максимум."}
-                </p>
-              ) : null}
-            </div>
+            <DeliverLeistungSplitSection
+              orderId={orderId}
+              leistung={leistung}
+              lang={lang}
+              fieldId={fieldId}
+              today={today}
+              plannedQuantity={plannedQuantity}
+              unitPrice={unitPrice}
+              rows={rows}
+              splitEvaluation={splitEvaluation}
+              closeRemainder={closeRemainder}
+              busy={busy}
+              formatQty={formatQty}
+              qtyWithUnit={qtyWithUnit}
+              onUpdateRow={updateRow}
+              onAddRow={addRow}
+              onRemoveRow={removeRow}
+              onCloseRemainderChange={setCloseRemainder}
+            />
           ) : (
             <>
               <Field htmlFor={fieldId} label={de ? "Leistungsdatum" : "Дата оказания"}>

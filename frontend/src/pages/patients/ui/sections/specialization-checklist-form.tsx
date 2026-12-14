@@ -14,19 +14,16 @@ type Bilingual = (ru: string, de: string) => string;
 const inputClass =
   "h-8 rounded-md border border-border bg-field px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40";
 
-export function SpecializationChecklistForm({
-  checklist,
-  tx,
-  disabled = false,
-  onChange,
-  compact = false,
-}: {
+export function SpecializationChecklistForm(props: {
   checklist: SpecializationChecklist;
   tx: Bilingual;
   disabled?: boolean;
   onChange: (next: SpecializationChecklist) => void;
   compact?: boolean;
 }) {
+  const { checklist, tx, onChange } = props;
+  const disabled = props.disabled ?? false;
+  const compact = props.compact ?? false;
   const items = parseChecklistTemplate(checklist.template);
 
   function patch(item: ChecklistItem, change: (answer: ChecklistAnswer) => ChecklistAnswer) {

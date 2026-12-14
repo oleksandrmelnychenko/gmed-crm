@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { BookOpen } from "lucide-react";
 
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -36,6 +36,7 @@ export function AccountingLedgerSection({
   formatDate: DateFormatter;
   formatMoney: MoneyFormatter;
 }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const {
     patientInvoiceLedgerCategoryLabel,
     patientInvoiceLedgerDirectionLabel,
@@ -49,6 +50,34 @@ export function AccountingLedgerSection({
     }),
     [lang],
   );
+
+  const { directionFilterOptions, categoryFilterOptions, resetKey } = useMemo(() => {
+    if (!detailsOpen) {
+      return {
+        directionFilterOptions: [] as { value: string; label: string }[],
+        categoryFilterOptions: [] as { value: string; label: string }[],
+        resetKey: "",
+      };
+    }
+    const directions = new Set<string>();
+    const categories = new Set<string>();
+    const ids: string[] = [];
+    for (const entry of ledgerEntries) {
+      directions.add(patientInvoiceLedgerDirectionLabel(entry.direction));
+      categories.add(patientInvoiceLedgerCategoryLabel(entry.category));
+      ids.push(entry.id);
+    }
+    return {
+      directionFilterOptions: Array.from(directions, (label) => ({ value: label, label })),
+      categoryFilterOptions: Array.from(categories, (label) => ({ value: label, label })),
+      resetKey: ids.join(":"),
+    };
+  }, [
+    detailsOpen,
+    ledgerEntries,
+    patientInvoiceLedgerCategoryLabel,
+    patientInvoiceLedgerDirectionLabel,
+  ]);
 
   const ledgerColumns = useMemo<ColumnDef<PatientFinancialLedgerEntry>[]>(
     () => [
@@ -72,11 +101,7 @@ export function AccountingLedgerSection({
         accessor: (entry) => patientInvoiceLedgerDirectionLabel(entry.direction),
         sortable: true,
         filterType: "enum",
-        filterOptions: [
-          ...new Set(
-            ledgerEntries.map((entry) => patientInvoiceLedgerDirectionLabel(entry.direction)),
-          ),
-        ].map((label) => ({ value: label, label })),
+        filterOptions: directionFilterOptions,
         width: 130,
         render: (entry) => (
           <Badge
@@ -98,11 +123,7 @@ export function AccountingLedgerSection({
         accessor: (entry) => patientInvoiceLedgerCategoryLabel(entry.category),
         sortable: true,
         filterType: "enum",
-        filterOptions: [
-          ...new Set(
-            ledgerEntries.map((entry) => patientInvoiceLedgerCategoryLabel(entry.category)),
-          ),
-        ].map((label) => ({ value: label, label })),
+        filterOptions: categoryFilterOptions,
         width: 160,
         render: (entry) => (
           <Badge
@@ -179,11 +200,12 @@ export function AccountingLedgerSection({
       },
     ],
     [
+      categoryFilterOptions,
       commonNotSet,
+      directionFilterOptions,
       formatDate,
       formatMoney,
       lang,
-      ledgerEntries,
       ledgerLabels,
       patientInvoiceLedgerCategoryLabel,
       patientInvoiceLedgerDirectionLabel,
@@ -196,22 +218,27 @@ export function AccountingLedgerSection({
   }
 
   return (
-    <details className="mt-3 overflow-hidden rounded-xl border border-border/70 bg-card">
+    <details
+      className="mt-3 overflow-hidden rounded-xl border border-border/70 bg-card"
+      onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+    >
       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
         <SectionHeading icon={BookOpen}>
           {t.patient_invoices_accounting_ledger} ({ledgerEntries.length})
         </SectionHeading>
       </summary>
-      <div className="border-t border-border/60 p-3">
-        <DataTableSurface
-          rows={ledgerEntries}
-          columns={ledgerColumns}
-          rowId={(entry) => entry.id}
-          dictionary={t as unknown as Record<string, string>}
-          emptyState={<EmptyCell>{t.patient_invoices_no_ledger_entries}</EmptyCell>}
-          pagination={{ resetKey: ledgerEntries.map((entry) => entry.id).join(":") }}
-        />
-      </div>
+      {detailsOpen ? (
+        <div className="border-t border-border/60 p-3">
+          <DataTableSurface
+            rows={ledgerEntries}
+            columns={ledgerColumns}
+            rowId={(entry) => entry.id}
+            dictionary={t as unknown as Record<string, string>}
+            emptyState={<EmptyCell>{t.patient_invoices_no_ledger_entries}</EmptyCell>}
+            pagination={{ resetKey }}
+          />
+        </div>
+      ) : null}
     </details>
   );
 }

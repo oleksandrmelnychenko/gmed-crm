@@ -1,5 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CalendarClock,
   CircleAlert,
@@ -146,27 +146,49 @@ export function OrderPipelinePanel({
 }: OrderPipelinePanelProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
-  const [pipeline, setPipeline] = useState<OrderPipeline | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const loadKey = `${orderId}:${reloadNonce}`;
+  const [loadState, setLoadState] = useState<{
+    key: string;
+    pipeline: OrderPipeline | null;
+    error: string | null;
+  } | null>(null);
   const sections = useRef<Partial<Record<OrderPipelineStageKey, HTMLElement>>>({});
 
   useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`)
+    const controller = new AbortController();
+    apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`, { signal: controller.signal })
       .then((payload) => {
-        if (!cancelled) setPipeline(localizePipelineAppointments(payload));
+        if (!controller.signal.aborted) {
+          setLoadState({
+            key: loadKey,
+            pipeline: localizePipelineAppointments(payload),
+            error: null,
+          });
+        }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (!controller.signal.aborted) {
+          setLoadState({
+            key: loadKey,
+            pipeline: null,
+            error: reason instanceof Error ? reason.message : String(reason),
+          });
+        }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [orderId, reloadNonce]);
+  }, [loadKey, orderId]);
+
+  const pipeline = loadState?.pipeline?.order_id === orderId ? loadState.pipeline : null;
+  const error = loadState?.key === loadKey ? loadState.error : null;
+  const stagesByKey = useMemo(
+    () => new Map((pipeline?.stages ?? []).map((stage) => [stage.key, stage])),
+    [pipeline],
+  );
 
   if (error) return <Banner tone="error">{error}</Banner>;
-  if (!pipeline || pipeline.order_id !== orderId) {
+  if (!pipeline) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-card px-4 py-6 text-sm text-muted-foreground">
         <LoaderCircle className="size-4 animate-spin" />
@@ -177,7 +199,7 @@ export function OrderPipelinePanel({
 
   const current = currentPipelineStage(pipeline.stages);
   const stageOf = (key: OrderPipelineStageKey) =>
-    pipeline.stages.find((stage) => stage.key === key) ?? { key, state: "pending" as const, missing: [] };
+    stagesByKey.get(key) ?? { key, state: "pending" as const, missing: [] };
   const openSection = (key: OrderPipelineStageKey, label: string) => (
     <Button type="button" size="sm" onClick={() => onOpenSection(pipelineStageSection(key))}>
       {label}

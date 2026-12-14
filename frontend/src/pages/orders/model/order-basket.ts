@@ -378,6 +378,8 @@ function requestQuantity(raw: string): string {
   return value === null ? raw.trim() : String(value);
 }
 
+const CLOSED_QUOTE_STATUSES = new Set(["rejected", "expired", "superseded", "cancelled"]);
+
 export function basketInvoiceSelection(
   lines: readonly InvoiceDraftLine[],
   quoteLines: readonly { source_order_leistung_id?: string | null; discount_percent?: string | number | null }[],
@@ -385,6 +387,13 @@ export function basketInvoiceSelection(
   const line_items: { line_index: number; quantity: string; comment?: string; discount_percent?: string }[] = [];
   const order_services: { order_leistung_id: string; quantity: string; comment: string }[] = [];
   const concierge_service_ids: string[] = [];
+  const quoteIndexByLeistungId = new Map<string, number>();
+  for (let i = 0; i < quoteLines.length; i += 1) {
+    const sourceId = quoteLines[i].source_order_leistung_id;
+    if (sourceId && !quoteIndexByLeistungId.has(sourceId)) {
+      quoteIndexByLeistungId.set(sourceId, i);
+    }
+  }
   for (const line of lines) {
     if (line.source === "concierge_service") {
       concierge_service_ids.push(line.id);
@@ -392,8 +401,8 @@ export function basketInvoiceSelection(
     }
     const quantity = requestQuantity(line.quantity);
     const comment = line.note.trim();
-    const index = quoteLines.findIndex((quoteLine) => quoteLine.source_order_leistung_id === line.id);
-    if (index >= 0) {
+    const index = quoteIndexByLeistungId.get(line.id);
+    if (index !== undefined) {
       const discount = parseBasketAmount(line.discount) ?? 0;
       const raised = Math.abs(discount - Number(quoteLines[index].discount_percent ?? 0)) > 1e-9;
       line_items.push({
@@ -412,8 +421,12 @@ export function basketInvoiceSelection(
 export function invoiceableQuoteId(
   quotes: readonly { id: string; status: string; created_at?: string | null }[],
 ): string | null {
-  const open = quotes
-    .filter((quote) => !["rejected", "expired", "superseded", "cancelled"].includes(quote.status))
-    .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-  return open[0]?.id ?? null;
+  let latest: { id: string; created_at?: string | null } | null = null;
+  for (const quote of quotes) {
+    if (CLOSED_QUOTE_STATUSES.has(quote.status)) continue;
+    if (!latest || String(quote.created_at ?? "").localeCompare(String(latest.created_at ?? "")) > 0) {
+      latest = quote;
+    }
+  }
+  return latest?.id ?? null;
 }
