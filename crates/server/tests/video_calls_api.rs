@@ -2078,6 +2078,133 @@ async fn a_closed_cabinet_with_the_kept_chat_still_gets_the_ring_event() {
     );
 }
 
+/// The events the login's realtime socket replays after `after_seq`
+/// (through the real delivery filter), of `entities` only, up to the first
+/// `until_type` event of `until_id`.
+async fn replay_until(
+    state: &AppState,
+    bearer: &str,
+    after_seq: i64,
+    entities: &[Uuid],
+    until_id: Uuid,
+    until_type: &str,
+) -> Vec<Value> {
+    let app = Router::new()
+        .merge(gmed_server::routes::realtime::public_router())
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (mut client, _) = connect_async(format!("ws://{address}/events/ws?last_seq={after_seq}"))
+        .await
+        .unwrap();
+    let token = bearer.trim_start_matches("Bearer ").to_string();
+    client
+        .send(Message::Text(
+            json!({ "type": "auth", "token": token }).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    let mut received = Vec::new();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), client.next())
+            .await
+            .expect("replayed realtime events")
+            .unwrap()
+            .unwrap();
+        let Message::Text(text) = frame else {
+            continue;
+        };
+        let event: Value = serde_json::from_str(text.as_str()).unwrap();
+        let Some(entity) = event["entity_id"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+        else {
+            continue;
+        };
+        // The socket's own frames (`realtime.connected`) name the login.
+        let own_frame = event["type"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("realtime."));
+        if own_frame || !entities.contains(&entity) {
+            continue;
+        }
+        let done = entity == until_id && event["type"] == until_type;
+        received.push(event);
+        if done {
+            break;
+        }
+    }
+    client.close(None).await.unwrap();
+    server.abort();
+    received
+}
+
+#[tokio::test]
+async fn the_ring_reaches_a_closed_cabinet_through_the_delivery_filter() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-filter-closed").await;
+    let call_id = Uuid::new_v4();
+    // A cursor a client could hold (`last_seq` > 0: a zero cursor replays
+    // nothing).
+    gmed_server::realtime::publish_user_profile_event(&test.state, None, case.manager, json!({}))
+        .await;
+    let after_seq: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM realtime_events")
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
+    // A non-video event addressed to the login, then a ring addressed to it.
+    gmed_server::realtime::publish_user_profile_event(&test.state, None, case.portal, json!({}))
+        .await;
+    gmed_server::realtime::publish_event(
+        &test.state,
+        gmed_server::realtime::RealtimeEvent::new("video_call.ringing", "video_call", call_id)
+            .target_users(vec![case.portal])
+            .payload(json!({ "kind": "direct", "initiator_user_id": case.manager })),
+    )
+    .await;
+    let types = |events: &[Value]| -> Vec<String> {
+        events
+            .iter()
+            .map(|event| event["type"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let entities = [case.portal, call_id];
+
+    // An open cabinet hears both.
+    let open = replay_until(
+        &test.state,
+        &case.portal_bearer,
+        after_seq,
+        &entities,
+        call_id,
+        "video_call.ringing",
+    )
+    .await;
+    assert_eq!(types(&open), ["user.updated", "video_call.ringing"]);
+
+    // A closed cabinet hears the ring only: the event before it in the
+    // replay is filtered out.
+    sqlx::query("INSERT INTO patient_portal_closures (patient_id, closed_by) VALUES ($1, $2)")
+        .bind(case.patient)
+        .bind(test.admin_id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    let closed = replay_until(
+        &test.state,
+        &case.portal_bearer,
+        after_seq,
+        &entities,
+        call_id,
+        "video_call.ringing",
+    )
+    .await;
+    assert_eq!(types(&closed), ["video_call.ringing"]);
+}
+
 #[tokio::test]
 async fn the_invitation_email_is_sent_once_per_call() {
     let fake = FakeMailApi::default();
