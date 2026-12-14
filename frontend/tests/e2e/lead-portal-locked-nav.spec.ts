@@ -141,7 +141,7 @@ test.describe("Lead portal locked menu and package interest", () => {
       for (const path of ["/", "/account", "/legal"]) await expect(nav.locator(`a[href="${path}"]`)).toBeVisible();
       const control = nav.getByTestId(LOCKED);
       await expect(control).toBeVisible();
-      await expect(control).toContainText(lang === "de" ? "Was nach der Anfrage kommt" : "Что будет после заявки");
+      await expect(control).toContainText(lang === "de" ? "Nach der Anfrage" : "После заявки");
       await expect(control).toHaveAttribute("aria-haspopup", "dialog");
       await expect(control).not.toHaveAttribute("href");
       for (const module of MODULES) await expect(nav.getByTestId(`lead-portal-locked-${module}`)).toHaveCount(0);
