@@ -44,7 +44,13 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   `bash scripts/ci-local.sh clippy`.
   `cargo fmt --all -- --check` runs natively in Git Bash.
 - **Frontend** from `frontend/` in Git Bash after `export PATH="/c/Users/oleks/AppData/Roaming/fnm/node-versions/v26.13.1/installation:$PATH"`: tests `node node_modules/vitest/vitest.mjs run <paths>`, typecheck `node node_modules/typescript7/bin/tsc -b`, lint `node node_modules/eslint/bin/eslint.js <files>`. No `npm install`; never the full vitest or e2e suite.
-- **New server test module** `crates/server/tests/video_conference_api.rs`, declared as `mod video_conference_api;` in `crates/server/tests/platform_ops_suite.rs` next to `mod video_calls_api;` (or it never runs). The helpers it needs from `video_calls_api.rs` (`VideoTest`, `video_test`, `video_test_with_mail`, `seed_user`, `seed_patient`, `seed_patient_assignment`, `revoke_assignment`, `sign_in`, `call_api`, `call_id_of`, `end_state`, `call_count`, `call_events`, `events_of`, `call_notices`, `join`, `view_of`, `audit_count`, `participant_state`, `start_fake_mail_api`, `FakeMailApi`) become `pub(crate)` there, with no behaviour change; use them as `crate::video_calls_api::…`.
+- **New server test module** `crates/server/tests/video_conference_api.rs`, declared as `mod video_conference_api;` in `crates/server/tests/platform_ops_suite.rs` next to `mod video_calls_api;` (or it never runs). The helpers it needs from `video_calls_api.rs` become `pub(crate)` there, with no behaviour change; use them as `crate::video_calls_api::…`:
+  - setup and seeding: `VideoTest` and its fields, `FakeLiveKit` and its fields, `video_test`, `video_test_with_mail`, `unique_tag`, `seed_user`, `seed_patient`, `seed_patient_assignment`, `revoke_assignment`, `sign_in`, `patient_case` / `PatientCase`;
+  - requests: `call_api`, `call_id_of`, `join`, `view_of`;
+  - getting people present: `connected_call`, `send_webhook`, `participant_event`, `room_name`;
+  - assertions: `end_state`, `call_count`, `call_events`, `events_of`, `call_notices`, `audit_count`, `participant_state`, `removed_identities`;
+  - mail: `start_fake_mail_api`, `FakeMailApi`.
+- The interpreter passes the chat rule towards a patient with one active `patient_assignments` row (`patients.view` plus `has_active_patient_assignment`); fixtures assign with `seed_patient_assignment`.
 
 ## Review Focus
 
@@ -74,14 +80,19 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   - One invitee: kind `direct`, today's path and reuse (201 new, 200 the open one).
   - 2–5 invitees: kind `group`, always 201 with a new call.
   - Response `CallView` unchanged (`kind` may now be `"group"`).
-- Errors, in this order:
+- Errors, in this order, the same for one and for several invitees:
   1. 403 missing `video_calls.use`.
   2. 422 `video_call_invalid_invitees` (empty, own id, duplicate).
   3. 422 `video_call_too_many_people` (more than 5).
   4. 422 `video_call_one_patient_only` (two portal logins).
-  5. The chat's own 422 `patient_context_required` / 423, unchanged.
-  6. 403 `video_call_not_allowed` (caller not kept by a closed cabinet, as today).
-  7. 403 `{ "code": "video_call_invitees_not_allowed", "message": "…", "refused_user_ids": ["uuid", …] }`. Nothing is created. An unknown or inactive id lands in this list, not in a 404.
+  5. The chat's own 422 `patient_context_required` and 423 (restricted record) for the portal invitee, unchanged.
+  6. 403 `{ "code": "video_call_invitees_not_allowed", "message": "…", "refused_user_ids": ["uuid", …] }`. Nothing is created. Each person whose check fails is listed:
+     - the chat's 403 or 404 towards them;
+     - an unknown or inactive id;
+     - a failed `person_may_take_part`;
+     - for the portal invitee, `cabinet_allows_direct_call` false for the caller.
+
+     Plan 1's create tests assert the 403 status only, so they stay valid. `video_call_not_allowed` stays the code of a refused join.
 - `calls::invitees_of(user_ids: &[Uuid], peer_user_id: Option<Uuid>, caller: Uuid) -> Result<Vec<Uuid>, &'static str>`: pure; returns the error code.
 - `access::MAX_INVITEES: usize = MAX_PEOPLE_PER_CALL - 1`.
 - `access::CallParties { patient_id: Option<Uuid>, portal_user_id: Option<Uuid>, initiator: Option<Uuid>, staff: Vec<Uuid> }` and `access::load_parties(state: &AppState, call: &CallRow) -> Result<CallParties, Response>`.
@@ -99,7 +110,8 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   - `the_whole_request_is_refused_when_one_invitee_is_not_allowed`: a colleague plus an unassigned patient give 403 with `refused_user_ids == [patient]`. `call_count` is unchanged for all three; no `realtime_events` row for any of them; the patient's `GET /video-calls/active` is empty.
   - `staff_who_may_not_talk_with_the_patient_refuse_the_request`: manager plus assigned patient plus Billing gives a refusal listing Billing only. Manager plus assigned patient plus an assigned interpreter gives 201.
   - `it_admin_cannot_put_an_interpreter_into_a_conference`: IT admin calls the CEO and an interpreter; refused `[interpreter]`.
-  - `a_closed_cabinet_refuses_staff_not_kept_in_the_chat`: closed cabinet keeping the manager only; manager plus patient plus an assigned interpreter; refused `[interpreter]`.
+  - `a_closed_cabinet_refuses_staff_not_kept_in_the_chat`: closed cabinet keeping the manager only; manager plus patient plus an assigned interpreter; refused `[interpreter]`. The interpreter calling the same patient alone is refused with `refused_user_ids == [portal login]`.
+  - `an_unknown_invitee_is_listed_not_404`: a random UUID next to a colleague gives 403 listing the random id only.
   - `six_people_is_the_limit_at_create`: 5 invitees give 201; 6 give 422 `video_call_too_many_people`.
   - `invalid_invitee_lists_are_refused`: empty, own id and a duplicate each give 422 `video_call_invalid_invitees`.
   - `two_portal_logins_are_refused`: 422 `video_call_one_patient_only`.
@@ -148,7 +160,8 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   - one `video_call.ringing` targeted at them;
   - one `video_call_invite` notice with `params.caller_name` = the adder's name, and for a portal login `patient_id` = the call's patient (a closed cabinet gets no notice);
   - for a portal login, the one invitation e-mail per call (`send_invite_email`).
-- Decline (`decline_call`): after marking, when every participant other than `created_by` has `declined_at` and none of them has ever had a presence row, the call closes as `EndReason::Declined` (actor = the decliner) in the same transaction. Otherwise audit `video_call_declined` and `video_call.updated` (the existing non-direct branch). `CallRow::is_direct()` is no longer used there.
+- Decline (`decline_call`): after marking, when every participant other than `created_by` has `declined_at` and none of them has ever had a presence row, the call closes as `EndReason::Declined` (actor = the decliner) in the same transaction. Otherwise audit `video_call_declined` and `video_call.updated` (the existing non-direct branch). Either way the decliner's own `video_call_invite` row is deleted after the commit (`notification.deleted` to them). `CallRow::is_direct()` is no longer used there.
+- `ParticipantView` gains `invited_by: Option<Uuid>` (the participant row's `invited_by`), so the browser names who invited me.
 - `lifecycle::record_leave(.., None, ..)`: the "nobody connected any more → close at once (`missed` if nobody else ever entered, else `completed`)" rule applies to every kind; `Some(session_id)` still never closes.
 - Visibility: `GET /video-calls/{id}` of an open call answers 404, and `GET /video-calls/active` omits a call, when `participant_may_stay` is false for the viewer. Ended calls are unaffected.
 
@@ -166,7 +179,8 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   - `an_existing_participant_cannot_be_added_again`: 409 `video_call_already_invited`.
   - `adding_to_an_ended_call_is_refused`: 409 `video_call_ended`.
   - `add_and_end_at_once_leave_no_invitation_for_an_ended_call`: add and end in `tokio::join!`. Afterwards the call is ended, no `video_call_invite` row exists for the added person, and the add answered 200 or 409.
-  - `one_decline_in_a_conference_keeps_the_call_open`: open; the decliner's state is `declined`; `audit_count(.., "video_call_declined") == 1`.
+  - `one_decline_in_a_conference_keeps_the_call_open`: open; the decliner's state is `declined`; `audit_count(.., "video_call_declined") == 1`; the decliner has no `video_call_invite` row left, the other invitee still has one.
+  - `the_view_names_who_invited_each_person`: after the add, the interpreter's `invited_by` is the adder and the patient's is the initiator.
   - `the_last_invitee_declining_closes_the_conference_as_declined`: `end_reason == "declined"`; no `video_call_missed` notice.
   - `the_caller_hanging_up_alone_closes_the_conference_as_missed`: closed at once, `missed`.
   - `a_conference_goes_on_after_one_person_leaves`: 3 present, one leaves; the call is still open.
@@ -238,7 +252,7 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - `VideoCallApi` gains `addVideoCallParticipant`;
   - `startCall(input: { userIds: string[]; patientId?: string | null }): Promise<void>`;
   - new `addParticipant(input: { userId: string; patientId?: string | null }): Promise<void>`, which rethrows API errors and on success replaces `call` with the answer;
-  - the snapshot gains `open: VideoCall[]` (the `/active` list, `state !== "ended"`).
+  - the snapshot gains `open: VideoCall[]`: the `/active` list with `state !== "ended"` and `staff_joined_at !== null`. A call nobody of staff entered yet is left out, so «Присоединиться» never becomes the first staff join that rings everybody in the joiner's name.
   - **Ring rule:** `incoming` and the 45 s window key on *my* participant state `invited` (plus `staff_joined_at !== null`, not the initiator, not handled or claimed elsewhere), not on `call.state === "ringing"`. `firstSeen` is set when a call first shows me `invited` after a staff join.
 - `texts.ts`:
   - `VideoCallTexts.participant_declined`: ru «Отклонено», de «Abgelehnt», en «Declined», es «Rechazado».
@@ -265,7 +279,9 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
     | add_participant | Добавить участника | Teilnehmer hinzufügen |
     | add | Добавить | Hinzufügen |
 
+- `api.ts` `VideoCallParticipant` gains `invited_by: string | null`.
 - `view-model.ts`:
+  - `callerOf(call: VideoCall, meId: string | null)`: the participant who invited me (`invited_by` of my row), falling back to the initiator. The incoming card therefore names the adder for an added person.
   - `absentParticipants(call: VideoCall, meId: string | null): { userId: string; name: string; state: "invited" | "declined" }[]` (the others who are invited or declined, in order);
   - `canAddParticipant(snapshot: VideoCallSnapshot, meId: string | null, isStaff: boolean): boolean` (staff, `phase === "connected"`, my state `present`, fewer than 6 participants without `declined`).
 
@@ -277,12 +293,13 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
     - `the_chat_call_still_starts_with_one_invitee`;
     - `add_participant_rethrows_the_refusal` (snapshot unchanged);
     - `add_participant_shows_the_new_person_at_once`;
-    - `open_calls_are_in_the_snapshot`;
+    - `open_calls_are_in_the_snapshot` (and `a_call_no_staff_member_entered_is_not_in_open`);
     - all existing store tests pass unchanged apart from the `startCall` argument.
   - `api.test.ts`: `refused_user_ids_are_read_from_the_refusal` (and `[]` for any other error).
   - `texts.test.ts`: `every_language_has_every_key_and_none_is_empty` (existing, now covering `participant_declined`); `staff_texts_exist_in_ru_and_de_and_none_is_empty`.
   - `view-model.test.ts`:
     - `absent_people_are_named_with_their_state`;
+    - `an_added_person_is_called_by_the_adder` (`callerOf`);
     - `only_present_staff_may_add_and_only_below_six`;
     - `a_conference_label_is_the_first_present_person_and_the_count` (existing `otherPartyLabel` with 4 people gives `"<name> +3"`).
 - [ ] Step 2: `node node_modules/vitest/vitest.mjs run src/lib/video-call` → FAIL.
@@ -315,41 +332,45 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - `canPick(selected: PickedPerson[], candidate: UserItem, mode: "many" | "one"): boolean` (at most 5 in `many`, 1 in `one`; never a second portal login);
   - `formatCallLength(seconds: number): string` (`m:ss` under an hour, else `h:mm:ss`);
   - `outcomeWord(call: RecentVideoCall, texts: VideoCallStaffTexts): string | null` (`null` for `answered`, which shows the length instead).
-- **`VideoCallPeoplePicker`**:
-  - props `{ mode: "many" | "one"; texts: VideoCallStaffTexts; lang: "ru" | "de"; excludeUserIds: string[]; refused: string[]; submitLabel: string; busy: boolean; onSubmit(selection: { userIds: string[]; patientId: string | null }): void }`;
-  - search box (label «Поиск»), re-queried 250 ms after typing stops;
-  - each person a row with a checkbox, the name and the role word (`formatRoleLabel`);
-  - a portal login with more than one `shared_patients` gets a «Пациент» select once ticked;
+- **`VideoCallPeoplePickerView`** (presentational, all state in props, so `renderToStaticMarkup` tests can set it):
+  - props `{ mode: "many" | "one"; texts: VideoCallStaffTexts; lang: "ru" | "de"; people: UserItem[]; selected: PickedPerson[]; refused: string[]; patientRequired: boolean; search: string; submitLabel: string; busy: boolean; onSearch(value: string): void; onToggle(person: UserItem): void; onPatient(userId: string, patientId: string): void; onSubmit(): void }`;
+  - search box (label «Поиск»);
+  - each person a row with a checkbox, the name and the role word (`formatRoleLabel`). A row that `canPick` refuses is disabled unless it is already ticked;
+  - a ticked portal login with more than one `shared_patients` gets a «Пациент» select, marked invalid while `patientRequired`;
   - a refused row shows «Нельзя позвонить» in words;
   - the submit button is filled (default variant) and disabled without a choice or while `busy`.
+- **`VideoCallPeoplePicker`**: the stateful wrapper.
+  - props `{ mode; texts; lang; excludeUserIds: string[]; refused: string[]; patientRequired: boolean; submitLabel; busy; onSubmit(selection: { userIds: string[]; patientId: string | null }): void }`;
+  - it holds `search` and `selected`, and calls `fetchAllowedPeers(search)` 250 ms after typing stops, dropping `excludeUserIds`.
 - **`NewCallDialog`**: title «Новый звонок», the picker in `many` mode, `submitLabel` «Позвонить».
   - On submit it calls `actions.startCall({ userIds, patientId })` and closes; the pre-join opens.
-  - A 403 refusal keeps it open with `refused = refusedUserIds(error)`.
-  - 422 `video_call_one_patient_only` shows «В звонке может быть только один пациент».
-  - 422 `patient_context_required` marks the portal row's patient select as required.
-  - Anything else gives the toast `connect_failed`.
+  - **403 `video_call_invitees_not_allowed`:** the dialog stays open with `refused = refusedUserIds(error)`.
+  - **423 (restricted record):** the dialog stays open with `refused` = the one ticked portal login.
+  - **422 `video_call_one_patient_only`:** shows «В звонке может быть только один пациент».
+  - **422 `patient_context_required`:** sets `patientRequired`.
+  - **Anything else:** the toast `connect_failed`.
 - **`VideoCallsPageView`** (presentational, props: snapshot, `recent: RecentVideoCall[] | null`, texts, staff texts, `meId`, handlers) and **`VideoCallsPage`** (wiring).
   - Header «Видеозвонки» and the filled button «Новый звонок» (disabled while `phase !== "idle"`).
   - Section «Сейчас идёт», one row per `snapshot.open` call: `otherPartyLabel`, then «Вы в звонке» plus «Развернуть» for this tab's connected call, else «Присоединиться» (`openPrejoin(id)`, disabled while `phase !== "idle"`). The section is hidden when empty.
   - Section «Последние звонки»: one row per call with the names (comma-separated), date and time via `formatAppDate`/`formatAppTime`, «Исходящий»/«Входящий», and the length in the mono face or the outcome word. «Звонков пока нет» when empty.
   - **Refetch:** `fetchRecentVideoCalls()` runs on mount and whenever `snapshot.open.length` decreases.
-  - **Video off:** when `useVideoCall().enabled` is false, the page renders `<Navigate to="/" replace />`.
+  - **Video off:** `model.ts` `videoCallsPageMode(enabled: boolean): "page" | "redirect"`. When `useVideoCall().enabled` is false it is `"redirect"` and `VideoCallsPage` renders `<Navigate to="/" replace />`.
 
 - [ ] Step 1: Failing tests:
   - `staff-route-access.test.ts`:
     - `the_video_calls_route_follows_video_calls_use`: open for every `ROLES_CHAT` role; closed for `patient` and for a capability list without `video_calls.use`.
     - `the_video_calls_menu_item_needs_video_calls_enabled`: absent without the context flag; with it, present right after `chat` and before `notes`.
-  - `model.test.ts`: `no_more_than_five_people_and_one_portal_login_can_be_picked`, `call_lengths_are_formatted` (`59 → "0:59"`, `754 → "12:34"`, `3725 → "1:02:05"`), `each_outcome_but_answered_has_a_word`.
-  - `video-call-people-picker.test.tsx` (`renderToStaticMarkup`):
+  - `model.test.ts`: `no_more_than_five_people_and_one_portal_login_can_be_picked`, `call_lengths_are_formatted` (`59 → "0:59"`, `754 → "12:34"`, `3725 → "1:02:05"`), `each_outcome_but_answered_has_a_word`, `without_video_the_page_redirects_home` (`videoCallsPageMode(false) === "redirect"`).
+  - `video-call-people-picker.test.tsx` (`renderToStaticMarkup` of `VideoCallPeoplePickerView` with fixed `people` and `selected`):
     - `a_portal_login_with_two_patients_asks_which_patient`;
     - `a_refused_person_is_marked_in_words`;
-    - `the_sixth_person_cannot_be_ticked`;
+    - `the_sixth_person_cannot_be_ticked` (5 selected: the other rows are disabled);
+    - `a_second_portal_login_cannot_be_ticked`;
     - `the_call_button_is_filled_and_disabled_without_a_choice`.
-  - `page.test.tsx`:
+  - `page.test.tsx` (`VideoCallsPageView`):
     - `the_page_offers_new_call_and_lists_running_and_recent_calls`;
     - `a_running_call_of_this_tab_offers_expand_not_join`;
-    - `recent_rows_show_length_or_outcome_in_words`;
-    - `without_video_the_page_redirects_home`.
+    - `recent_rows_show_length_or_outcome_in_words`.
 - [ ] Step 2: `node node_modules/vitest/vitest.mjs run src/pages/video-calls src/components/video-call/video-call-people-picker.test.tsx src/lib/staff-route-access.test.ts` → FAIL.
 - [ ] Step 3: Implement with `frontend/src/components/ui/` (`Button`, `Dialog`, `Input`, `SelectField`) and `PageHeader` from `@/components/ui-shell`, per `docs/design-system/gmed-interface.md`. Plain 1px borders, no coloured stripes.
 - [ ] Step 4: → PASS; also `src/lib/role-cabinets.test.ts src/lib/shell-qa-2026-11-12.test.ts`; `node node_modules/typescript7/bin/tsc -b`; eslint on the changed files; `node scripts/check-staff-spa-navigation.mjs`.
@@ -368,7 +389,9 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
 - Overlay:
   - **People line:** under the title, one entry per `absentParticipants`: «{name} · Вызов…» (existing `calling`) for `invited`, and «{name} · Отклонено» (`participant_declined`) for `declined`.
   - **«Добавить участника»** control (filled, `UserPlus` icon with the label) when `staffTexts` is set and `canAddParticipant(...)`. It opens `VideoCallAddParticipant`: a `Dialog` with the picker in `one` mode, `excludeUserIds` = the call's participants, `submitLabel` «Добавить». Submit runs `actions.addParticipant(...)` and closes on success.
-  - **Refusal:** it keeps the dialog open with `refused`; 409 `video_call_full` shows the existing `call_full` text, 409 `video_call_ended` closes it.
+  - **Refusal:**
+    - 403 keeps the dialog open with `refused = refusedUserIds(error)`, and 423 with `refused` = the picked person; 422 `patient_context_required` sets `patientRequired`; 422 `video_call_one_patient_only` shows its text.
+    - 409 `video_call_full` shows the existing `call_full` text; 409 `video_call_ended` closes the dialog.
 - The header panel and the mini window keep `otherPartyLabel` («<name> +N»); no change.
 
 - [ ] Step 1: Failing tests in `video-call-overlay.test.tsx`:
