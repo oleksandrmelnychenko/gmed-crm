@@ -1,73 +1,81 @@
-#![allow(clippy::result_large_err)]
-
-use axum::{
-    Json, Router,
-    extract::{Extension, Path, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::{get, post},
-};
-use chrono::{DateTime, NaiveDate, Utc};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use sqlx::Row;
+use axum::Router;
 use uuid::Uuid;
 
-use crate::audit;
 use crate::auth::middleware::AuthUser;
-use crate::routes::me::resolve_self_patient_id;
 use crate::state::AppState;
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
 
-#[cfg(test)]
-mod due_date_tests;
-#[cfg(test)]
-mod lifecycle_tests;
-mod models;
-mod notifications;
-mod portal;
-mod reminders;
-#[cfg(test)]
-mod request_text_tests;
-mod staff;
-mod tasks_sync;
-mod validation;
+#[allow(unused_imports)]
+pub use gmed_mod_concierge::patient_recommendations::*;
 
-use models::*;
-use notifications::*;
-use portal::*;
-#[cfg(test)]
-use reminders::{DueReminder, due_reminder_for};
-use staff::*;
-use tasks_sync::*;
-use validation::*;
+#[derive(Clone, Copy)]
+struct ServerPatientRecommendationsDeps;
 
-pub use reminders::{
-    run_recommendation_reminder_scheduler_once, spawn_recommendation_reminder_scheduler,
-};
+impl PatientRecommendationsDeps for ServerPatientRecommendationsDeps {
+    fn resolve_self_patient_id(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<Uuid, axum::response::Response>> + Send {
+        super::me::resolve_self_patient_id(state, auth)
+    }
+
+    fn cancel_open_appointment_request(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        id: Uuid,
+        own_patient_id: Option<Uuid>,
+        reason: Option<String>,
+        by_patient: bool,
+    ) -> impl std::future::Future<Output = axum::response::Response> + Send {
+        super::appointments::cancel_open_appointment_request(
+            state,
+            auth,
+            id,
+            own_patient_id,
+            reason,
+            by_patient,
+        )
+    }
+
+    fn ensure_patient_processing_allows(
+        &self,
+        state: &AppState,
+        patient_id: Uuid,
+        blocked_message: &str,
+    ) -> impl std::future::Future<Output = Result<(), axum::response::Response>> + Send {
+        super::patients::ensure_patient_processing_allows(state, patient_id, blocked_message)
+    }
+
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        super::patients::has_patient_access(state, auth, patient_id)
+    }
+
+    fn ensure_assigned_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), axum::response::Response>> + Send {
+        super::patients::ensure_assigned_patient_access(state, auth, patient_id)
+    }
+
+    fn patient_denied_by_explicit_rule(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+        change: bool,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        super::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, change)
+    }
+}
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/me/recommendations", get(list_my_recommendations))
-        .route(
-            "/me/recommendations/{recommendation_id}/decision",
-            post(create_my_recommendation_decision),
-        )
-        .route(
-            "/me/recommendations/{recommendation_id}/appointment-request",
-            post(create_my_recommendation_appointment_request),
-        )
-        .route(
-            "/patients/{patient_id}/recommendations",
-            get(list_patient_recommendations).post(create_patient_recommendation),
-        )
-        .route(
-            "/patients/{patient_id}/recommendations/{recommendation_id}/update",
-            post(update_patient_recommendation),
-        )
-        .route(
-            "/patients/{patient_id}/recommendations/{recommendation_id}/delete",
-            post(delete_patient_recommendation),
-        )
+    router_with_deps(ServerPatientRecommendationsDeps)
 }

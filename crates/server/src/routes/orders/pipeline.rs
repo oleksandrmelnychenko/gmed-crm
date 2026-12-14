@@ -488,12 +488,12 @@ async fn get_order_pipeline(
     };
 
     let (order, work_types, estimate_services, care_team, appointments, totals) = match tokio::try_join!(
-        order_fut,
-        work_types_fut,
-        estimate_services_fut,
-        care_team_fut,
-        appointments_fut,
-        totals_fut,
+        Box::pin(order_fut),
+        Box::pin(work_types_fut),
+        Box::pin(estimate_services_fut),
+        Box::pin(care_team_fut),
+        Box::pin(appointments_fut),
+        Box::pin(totals_fut),
     ) {
         Ok(values) => values,
         Err(response) => return response,

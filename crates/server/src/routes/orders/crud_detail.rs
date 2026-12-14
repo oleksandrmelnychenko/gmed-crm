@@ -376,10 +376,10 @@ pub(super) async fn get_order(
     };
 
     let ((order_date_from, order_date_to), leistungen, specialty_names, preparing) = match tokio::try_join!(
-        order_period_fut,
-        leistungen_fut,
-        specialty_names_fut,
-        preparing_fut,
+        Box::pin(order_period_fut),
+        Box::pin(leistungen_fut),
+        Box::pin(specialty_names_fut),
+        Box::pin(preparing_fut),
     ) {
         Ok(values) => values,
         Err(resp) => return resp,
@@ -570,8 +570,8 @@ pub(super) async fn get_order(
     };
 
     let planning_and_execution_fut = async {
-        let planning = load_order_planning_readiness(&state, order_id).await?;
-        let execution = load_order_execution_readiness(&state, order_id).await?;
+        let planning = Box::pin(load_order_planning_readiness(&state, order_id)).await?;
+        let execution = Box::pin(load_order_execution_readiness(&state, order_id)).await?;
         Ok::<_, axum::response::Response>((planning.payload, execution.payload))
     };
 
@@ -588,11 +588,11 @@ pub(super) async fn get_order(
         followup_readiness,
         sanctions_hold,
     ) = match tokio::try_join!(
-        external_invoice_rows_fut,
-        load_order_process_readiness(&state, order_id, patient_id),
-        planning_and_execution_fut,
-        load_order_followup_readiness(&state, order_id),
-        sanctions_hold_fut,
+        Box::pin(external_invoice_rows_fut),
+        Box::pin(load_order_process_readiness(&state, order_id, patient_id)),
+        Box::pin(planning_and_execution_fut),
+        Box::pin(load_order_followup_readiness(&state, order_id)),
+        Box::pin(sanctions_hold_fut),
     ) {
         Ok(values) => values,
         Err(resp) => return resp,

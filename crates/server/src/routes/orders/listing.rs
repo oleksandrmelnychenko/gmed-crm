@@ -45,7 +45,17 @@ pub(super) async fn list_orders(
                   o.case_id, cs.case_id AS case_code,
                   COALESCE(p.first_name, l.first_name) AS subject_first_name,
                   COALESCE(p.last_name, l.last_name) AS subject_last_name,
-                  p.patient_id AS p_pid
+                  p.patient_id AS p_pid,
+                  o.intake_state = 'draft' AS is_draft,
+                  COALESCE(o.patient_id, l.converted_patient_id) AS access_patient_id,
+                  COALESCE(
+                      o.intake_state = 'draft'
+                          AND o.status = 'active'
+                          AND l.repeat_patient_id = o.patient_id
+                          AND l.converted_patient_id IS NULL
+                          AND l.failed_outcome_status = 'none',
+                      false
+                  ) AS is_repeat_preparation
            FROM orders o
            LEFT JOIN patients p ON p.id = o.patient_id
            LEFT JOIN leads l ON l.id = o.source_lead_id
@@ -176,28 +186,51 @@ pub(super) async fn list_orders(
     .await
     {
         Ok(rows) => {
-            let mut orders = Vec::with_capacity(rows.len());
-            for r in rows {
-                let order_id = r.try_get::<Uuid, _>("id").unwrap_or_default();
-                let patient_id = r
-                    .try_get::<Option<Uuid>, _>("patient_id")
-                    .unwrap_or_default();
-                let lead_id = r
-                    .try_get::<Option<Uuid>, _>("source_lead_id")
-                    .unwrap_or_default();
+            let access_rows: Vec<OrderListAccessRow> = rows
+                .iter()
+                .map(|r| {
+                    let lead_id = r
+                        .try_get::<Option<Uuid>, _>("source_lead_id")
+                        .unwrap_or_default();
+                    OrderListAccessRow {
+                        order_id: r.try_get::<Uuid, _>("id").unwrap_or_default(),
+                        patient_id: r.try_get::<Option<Uuid>, _>("patient_id").unwrap_or_default(),
+                        access_patient_id: r
+                            .try_get::<Option<Uuid>, _>("access_patient_id")
+                            .unwrap_or_default(),
+                        has_source_lead: lead_id.is_some(),
+                        is_draft: r.try_get::<bool, _>("is_draft").unwrap_or(false),
+                        is_repeat_preparation: r
+                            .try_get::<bool, _>("is_repeat_preparation")
+                            .unwrap_or(false),
+                    }
+                })
+                .collect();
+            let mut access_scope = match OrderListAccessScope::load(
+                &state,
+                &auth,
+                read_scope,
+                !read_scope.is_scoped() && query.lead_id.is_some(),
+                &access_rows,
+            )
+            .await
+            {
+                Ok(scope) => scope,
+                Err(resp) => return resp,
+            };
 
-                let access = if read_scope.is_scoped() {
-                    can_access_scoped_order(&state, &auth, order_id, patient_id).await
-                } else if query.lead_id.is_some() {
-                    can_access_order_preparation(&state, &auth, order_id, patient_id).await
-                } else {
-                    can_access_order(&state, &auth, order_id, patient_id).await
-                };
-                match access {
+            let mut orders = Vec::with_capacity(rows.len());
+            for (r, access_row) in rows.into_iter().zip(&access_rows) {
+                match access_scope.can_access_row(&state, &auth, access_row).await {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(resp) => return resp,
                 }
+                let order_id = access_row.order_id;
+                let patient_id = access_row.patient_id;
+                let lead_id = r
+                    .try_get::<Option<Uuid>, _>("source_lead_id")
+                    .unwrap_or_default();
 
                 if read_scope.is_scoped() {
                     orders.push(serde_json::json!({

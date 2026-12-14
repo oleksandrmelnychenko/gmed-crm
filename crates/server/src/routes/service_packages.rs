@@ -1,79 +1,90 @@
-#![allow(clippy::result_large_err)]
-
-use axum::{
-    Json, Router,
-    extract::{Extension, Path, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::{get, post},
-};
-use chrono::{NaiveDate, Utc};
-use rust_decimal::Decimal;
-use serde::Deserialize;
-use serde_json::Value;
-use sqlx::Row;
-use std::collections::{HashMap, HashSet};
+use axum::Router;
 use uuid::Uuid;
 
 use crate::auth::middleware::AuthUser;
-use crate::money::{self, CommercialRounding};
-use crate::routes::me::resolve_self_patient_id;
 use crate::state::AppState;
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
-
-mod catalog_mutations;
-mod catalog_queries;
-mod consumption;
-mod models_helpers;
-mod order_subscription;
-mod patient_subscriptions;
-#[cfg(test)]
-mod tests;
-
-use catalog_mutations::*;
-use catalog_queries::*;
-use consumption::*;
-use models_helpers::*;
-use order_subscription::*;
-use patient_subscriptions::*;
 
 #[allow(unused_imports)]
-pub(crate) use models_helpers::{COUNTED_QUANTITY_SQL, subscription_kind};
+pub use gmed_mod_concierge::service_packages::*;
+
+#[derive(Clone, Copy)]
+struct ServerServicePackagesDeps;
+
+impl ServicePackagesDeps for ServerServicePackagesDeps {
+    fn resolve_self_patient_id(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<Uuid, axum::response::Response>> + Send {
+        super::me::resolve_self_patient_id(state, auth)
+    }
+
+    fn order_closed_for_new_services(&self) -> axum::response::Response {
+        super::orders::order_closed_for_new_services()
+    }
+
+    fn require_full_order_read(&self, auth: &AuthUser) -> Result<(), axum::response::Response> {
+        super::orders::require_full_order_read(auth)
+    }
+
+    fn ensure_billing_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), axum::response::Response>> + Send {
+        super::patients::ensure_billing_patient_access(state, auth, patient_id)
+    }
+
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        super::patients::has_patient_access(state, auth, patient_id)
+    }
+
+    fn has_patient_edit_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        super::patients::has_patient_edit_access(state, auth, patient_id)
+    }
+
+    fn ensure_patient_processing_not_restricted(
+        &self,
+        state: &AppState,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), axum::response::Response>> + Send {
+        super::patients::ensure_patient_processing_not_restricted(state, patient_id)
+    }
+
+    fn patient_denied_by_explicit_rule(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+        change: bool,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        super::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, change)
+    }
+
+    fn other_representative_payer_sql(&self, invoice: &str, viewer: &str) -> String {
+        super::invoices::payer::other_representative_payer_sql(invoice, viewer)
+    }
+
+    fn invoice_recipient_value_sql(&self) -> &'static str {
+        super::patient_financials::INVOICE_RECIPIENT_VALUE
+    }
+
+    fn third_party_payer_sql(&self) -> &'static str {
+        super::patient_financials::THIRD_PARTY_PAYER
+    }
+}
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/me/subscriptions", get(list_my_subscriptions))
-        .route(
-            "/service-packages",
-            get(list_service_packages).post(create_service_package),
-        )
-        .route(
-            "/service-packages/{package_id}",
-            post(update_service_package).delete(delete_service_package),
-        )
-        .route(
-            "/service-packages/{package_id}/price-versions",
-            post(create_service_package_price_version),
-        )
-        .route(
-            "/service-packages/{package_id}/price-versions/{price_version_id}",
-            post(update_service_package_price_version).delete(delete_service_package_price_version),
-        )
-        .route(
-            "/orders/{order_id}/subscription",
-            get(get_order_subscription).post(set_order_subscription),
-        )
-        .route(
-            "/patients/{patient_id}/service-packages",
-            get(list_patient_service_packages).post(assign_patient_service_package),
-        )
-        .route(
-            "/patients/{patient_id}/service-packages/{patient_service_package_id}/consume",
-            post(create_package_consumption),
-        )
-        .route(
-            "/patients/{patient_id}/service-packages/{patient_service_package_id}/overage-approval",
-            post(update_overage_approval),
-        )
+    router_with_deps(ServerServicePackagesDeps)
 }

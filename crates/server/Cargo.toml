@@ -99,6 +99,8 @@ gmed-mod-ops = { path = "../mod-ops" }
 gmed-mod-finance-ops = { path = "../mod-finance-ops" }
 gmed-mod-analytics = { path = "../mod-analytics" }
 gmed-mod-clinical = { path = "../mod-clinical" }
+gmed-mod-platform = { path = "../mod-platform" }
+gmed-mod-concierge = { path = "../mod-concierge" }
 hmac = "0.13"
 sha1 = "0.11"
 

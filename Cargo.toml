@@ -18,6 +18,8 @@ members = [
     "crates/mod-finance-ops",
     "crates/mod-analytics",
     "crates/mod-clinical",
+    "crates/mod-platform",
+    "crates/mod-concierge",
     "crates/server",
     "crates/scan-agent",
 ]

@@ -678,8 +678,10 @@ pub(super) async fn get_patient(
                 return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
             }
 
-            let policies = load_patient_field_policies(&state, &auth).await?;
-            let contacts = load_patient_contacts(&state, patient_id).await?;
+            let (policies, contacts) = tokio::try_join!(
+                Box::pin(load_patient_field_policies(&state, &auth)),
+                Box::pin(load_patient_contacts(&state, patient_id)),
+            )?;
             let stored_legal_status = r.try_get::<Value, _>("legal_status").unwrap_or(Value::Null);
             let mut patient_json = build_patient_detail_json(
                 &auth,
@@ -899,14 +901,22 @@ pub(super) async fn get_patient(
                 );
             }
             if patient_json.get("legal_status").is_some() {
-                let derived = crate::routes::contracts::effective_patient_contract_status(
-                    &state.db, patient_id,
-                )
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "Failed to load patient contract status");
-                    err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to get patient")
-                })?;
+                let derived_fut = Box::pin(async {
+                    crate::routes::contracts::effective_patient_contract_status(
+                        &state.db, patient_id,
+                    )
+                    .await
+                    .map_err(|e| {
+                        tracing::error!(error = %e, "Failed to load patient contract status");
+                        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to get patient")
+                    })
+                });
+                let evidence_fut = Box::pin(load_legal_status_evidence(
+                    &state,
+                    patient_id,
+                    &stored_legal_status,
+                ));
+                let (derived, evidence) = tokio::try_join!(derived_fut, evidence_fut)?;
                 if let Some(status) = derived
                     && let Some(legal_status) = patient_json.get_mut("legal_status")
                 {
@@ -918,10 +928,6 @@ pub(super) async fn get_patient(
                         fields.insert("contract_status_from_contracts".to_string(), json!(true));
                     }
                 }
-            }
-            if patient_json.get("legal_status").is_some() {
-                let evidence =
-                    load_legal_status_evidence(&state, patient_id, &stored_legal_status).await?;
                 if let Some(map) = patient_json.as_object_mut() {
                     map.insert("legal_status_evidence".to_string(), evidence);
                 }

@@ -1,152 +1,120 @@
-use std::collections::HashSet;
-use std::io::Cursor;
-
 use axum::{
     Json, Router,
-    body::Body,
-    extract::{DefaultBodyLimit, Extension, Multipart, Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::{get, post},
+    extract::{Extension, Path, State},
 };
-use chrono::{DateTime, Utc};
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{
-    access, audit,
-    auth::middleware::AuthUser,
-    file_scan::{FileScanOutcome, scan_upload_bytes},
-    file_sniff::validate_upload_magic_bytes,
-    routes::documents::{read_document_storage_bytes, remove_document_blob, store_document_blob},
-    state::AppState,
-};
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
+use crate::auth::middleware::AuthUser;
+use crate::state::AppState;
 
-mod acl;
-mod attachments;
-mod comments_checklist;
-mod crud;
-mod lifecycle;
-mod listing;
-mod models;
-mod notifications;
-mod service_sync;
-#[cfg(test)]
-mod tests;
+use gmed_mod_concierge::PatientViewRuleLookup;
+#[allow(unused_imports)]
+pub use gmed_mod_concierge::concierge_operational_items::*;
 
-use acl::*;
-use attachments::*;
-use comments_checklist::*;
-use crud::*;
-use lifecycle::*;
-use listing::*;
-use models::*;
-use notifications::*;
-use service_sync::*;
+struct ServerPatientViewRules(super::patients::PatientViewRuleScope);
 
-#[allow(unused_imports)]
-pub(crate) use acl::{
-    TaskScope, can_manage_operational_role, can_mutate_operational_item,
-    is_allowed_status_transition,
-};
-#[allow(unused_imports)]
-pub(crate) use lifecycle::update_item_status;
-#[allow(unused_imports)]
-pub(crate) use models::UpdateItemStatusRequest;
-pub use notifications::{
-    run_concierge_task_reminder_scheduler_once, spawn_concierge_task_reminder_scheduler,
-};
+impl PatientViewRuleLookup for ServerPatientViewRules {
+    fn decision(&self, patient_id: Uuid) -> Option<bool> {
+        self.0.decision(patient_id)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ServerConciergeOperationalItemsDeps;
+
+impl ConciergeOperationalItemsDeps for ServerConciergeOperationalItemsDeps {
+    type PatientViewRules = ServerPatientViewRules;
+
+    async fn load_patient_view_rule_scope(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> Result<Self::PatientViewRules, axum::response::Response> {
+        super::patients::load_patient_view_rule_scope(state, auth)
+            .await
+            .map(ServerPatientViewRules)
+    }
+
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        super::patients::has_patient_access(state, auth, patient_id)
+    }
+
+    fn cancel_slot_of_cancelled_service_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        service_id: Uuid,
+        cancelled_by: Uuid,
+    ) -> impl std::future::Future<
+        Output = Result<Option<(Uuid, Option<Uuid>)>, axum::response::Response>,
+    > + Send {
+        super::appointments::cancel_slot_of_cancelled_service_in_tx(tx, service_id, cancelled_by)
+    }
+
+    fn publish_cancelled_service_slot(
+        &self,
+        state: &AppState,
+        actor_user_id: Uuid,
+        slot: Option<(Uuid, Option<Uuid>)>,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        super::appointments::publish_cancelled_service_slot(state, actor_user_id, slot)
+    }
+
+    fn read_document_storage_bytes(
+        &self,
+        document_id: Uuid,
+        storage_key: &str,
+        mime_type: Option<&str>,
+        original_filename: Option<&str>,
+        auto_name: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<Vec<u8>, std::io::Error>> + Send {
+        super::documents::read_document_storage_bytes(
+            document_id,
+            storage_key,
+            mime_type,
+            original_filename,
+            auto_name,
+        )
+    }
+
+    fn store_document_blob(
+        &self,
+        data: &[u8],
+        original_filename: &str,
+    ) -> impl std::future::Future<Output = Result<(i64, String, String), axum::response::Response>> + Send
+    {
+        super::documents::store_document_blob(data, original_filename)
+    }
+
+    fn remove_document_blob(
+        &self,
+        storage_key: &str,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        super::documents::remove_document_blob(storage_key)
+    }
+}
+
+pub(crate) async fn update_item_status(
+    state: State<AppState>,
+    auth: Extension<AuthUser>,
+    item_id: Path<Uuid>,
+    body: Json<UpdateItemStatusRequest>,
+) -> axum::response::Response {
+    update_item_status_with_deps(
+        state,
+        auth,
+        item_id,
+        body,
+        ServerConciergeOperationalItemsDeps,
+    )
+    .await
+}
 
 pub fn router() -> Router<AppState> {
-    let attachment_routes = Router::new()
-        .route(
-            "/concierge-operational-items/{item_id}/attachments",
-            get(list_attachments).post(upload_attachment),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/attachments/{attachment_id}/download",
-            get(download_attachment),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/attachments/{attachment_id}",
-            axum::routing::delete(delete_attachment),
-        )
-        .layer(DefaultBodyLimit::max(
-            MAX_OPERATIONAL_ATTACHMENT_SIZE + 1024 * 1024,
-        ));
-
-    Router::new()
-        .merge(attachment_routes)
-        .route(
-            "/concierge-operational-attachments",
-            get(list_all_attachments),
-        )
-        .route(
-            "/concierge-operational-items",
-            get(list_items).post(create_item),
-        )
-        .route(
-            "/concierge-operational-items/assignees",
-            get(list_assignees),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/update",
-            post(update_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/status",
-            post(update_item_status),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/close-children",
-            post(close_children),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/archive",
-            post(archive_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/restore",
-            post(restore_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/delete",
-            post(delete_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}",
-            get(get_item_detail).delete(delete_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/comments",
-            post(add_comment),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/comments/{comment_id}/update",
-            post(update_comment),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/comments/{comment_id}/delete",
-            post(delete_comment),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/checklist",
-            post(add_checklist_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/checklist/{checklist_id}/update",
-            post(update_checklist_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/checklist/{checklist_id}/delete",
-            post(delete_checklist_item),
-        )
-        .route(
-            "/concierge-operational-items/{item_id}/checklist/{checklist_id}/toggle",
-            post(toggle_checklist_item),
-        )
+    router_with_deps(ServerConciergeOperationalItemsDeps)
 }

@@ -449,11 +449,11 @@ pub(super) async fn list_basket(
     };
 
     let (rows, concierge_vat_rate, concierge_rows, receipt_rows, staff) = match tokio::try_join!(
-        rows_fut,
-        concierge_vat_rate_fut,
-        concierge_rows_fut,
-        receipt_rows_fut,
-        staff_fut,
+        Box::pin(rows_fut),
+        Box::pin(concierge_vat_rate_fut),
+        Box::pin(concierge_rows_fut),
+        Box::pin(receipt_rows_fut),
+        Box::pin(staff_fut),
     ) {
         Ok(values) => values,
         Err(response) => return response,

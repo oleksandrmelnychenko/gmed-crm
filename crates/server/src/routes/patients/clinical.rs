@@ -474,6 +474,24 @@ pub(crate) struct ClinicalFieldVisibility {
 }
 
 impl ClinicalFieldVisibility {
+    pub(super) fn from_policies(
+        policies: &HashMap<String, FieldPolicy>,
+        full_access: bool,
+    ) -> Self {
+        let visible = |field: &str| {
+            matches!(
+                field_access(policies, field, full_access),
+                Some(FieldAccess::Visible)
+            )
+        };
+        Self {
+            diagnosis: visible("diagnosis"),
+            medications: visible("medications"),
+            allergies: visible("allergies"),
+            vitals: visible("vitals"),
+        }
+    }
+
     pub(crate) fn all_visible(self) -> bool {
         self.diagnosis && self.medications && self.allergies && self.vitals
     }
@@ -528,19 +546,10 @@ pub(crate) async fn load_clinical_field_visibility(
     auth: &AuthUser,
 ) -> Result<ClinicalFieldVisibility, axum::response::Response> {
     let policies = load_patient_field_policies(state, auth).await?;
-    let full_access = auth.role.has_full_access();
-    let visible = |field: &str| {
-        matches!(
-            field_access(&policies, field, full_access),
-            Some(FieldAccess::Visible)
-        )
-    };
-    Ok(ClinicalFieldVisibility {
-        diagnosis: visible("diagnosis"),
-        medications: visible("medications"),
-        allergies: visible("allergies"),
-        vitals: visible("vitals"),
-    })
+    Ok(ClinicalFieldVisibility::from_policies(
+        &policies,
+        auth.role.has_full_access(),
+    ))
 }
 
 pub(super) async fn get_patient_clinical(
@@ -553,7 +562,9 @@ pub(super) async fn get_patient_clinical(
     if !has_patient_access(&state, &auth, patient_uuid).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
-    let field_visibility = load_clinical_field_visibility(&state, &auth).await?;
+    let policies = load_patient_field_policies(&state, &auth).await?;
+    let field_visibility =
+        ClinicalFieldVisibility::from_policies(&policies, auth.role.has_full_access());
 
     let load_fail = || {
         err(
@@ -567,19 +578,13 @@ pub(super) async fn get_patient_clinical(
         .execute(&mut *snapshot)
         .await
         .map_err(|_| load_fail())?;
-    let revision: i64 = sqlx::query_scalar("SELECT clinical_revision FROM patients WHERE id=$1")
-        .bind(patient_uuid)
-        .fetch_one(&mut *snapshot)
-        .await
-        .map_err(|_| load_fail())?;
-    let cave_note_text: Option<String> =
-        sqlx::query_scalar("SELECT clinical_warnings FROM patients WHERE id=$1")
+    let (revision, cave_note_text): (i64, Option<String>) =
+        sqlx::query_as("SELECT clinical_revision, clinical_warnings FROM patients WHERE id = $1")
             .bind(patient_uuid)
             .fetch_one(&mut *snapshot)
             .await
             .map_err(|_| load_fail())?;
     let cave_note = {
-        let policies = load_patient_field_policies(&state, &auth).await?;
         let mut fields = Map::new();
         insert_clinical_warnings_field(
             &mut fields,

@@ -234,9 +234,9 @@ pub(super) async fn load_order_planning_readiness(
         (linked_services_total, linked_services_confirmed),
         appointment_linked_services_confirmed,
     ) = tokio::try_join!(
-        appointment_counts_fut,
-        linked_services_fut,
-        appointment_linked_services_fut,
+        Box::pin(appointment_counts_fut),
+        Box::pin(linked_services_fut),
+        Box::pin(appointment_linked_services_fut),
     )?;
 
     let treatment_plan_status: String = planning_row
@@ -644,12 +644,12 @@ pub(super) async fn load_order_execution_readiness(
         open_execution_checklist_count,
         execution_documents,
     ) = tokio::try_join!(
-        evidence_row_fut,
-        delivered_leistungen_fut,
-        concierge_counts_fut,
-        approved_interpreter_reports_fut,
-        open_execution_checklist_count_fut,
-        execution_documents_fut,
+        Box::pin(evidence_row_fut),
+        Box::pin(delivered_leistungen_fut),
+        Box::pin(concierge_counts_fut),
+        Box::pin(approved_interpreter_reports_fut),
+        Box::pin(open_execution_checklist_count_fut),
+        Box::pin(execution_documents_fut),
     )?;
 
     let arrival_status: String = execution_row
@@ -1045,14 +1045,14 @@ pub(super) async fn load_order_followup_readiness_scoped(
         suggested_package_end_date,
         billing_closure_reasons,
     ) = tokio::try_join!(
-        followup_visits_fut,
-        reminder_row_fut,
-        task_row_fut,
-        results_portal_shares_fut,
-        reminder_anchor_fut,
-        closure_anchor_at_fut,
-        suggested_package_end_date_fut,
-        load_order_billing_closure_blockers(state, order_id),
+        Box::pin(followup_visits_fut),
+        Box::pin(reminder_row_fut),
+        Box::pin(task_row_fut),
+        Box::pin(results_portal_shares_fut),
+        Box::pin(reminder_anchor_fut),
+        Box::pin(closure_anchor_at_fut),
+        Box::pin(suggested_package_end_date_fut),
+        Box::pin(load_order_billing_closure_blockers(state, order_id)),
     )?;
 
     let milestone_visits = |milestone: &str| -> i64 {

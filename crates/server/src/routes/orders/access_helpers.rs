@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn coded_err(status: StatusCode, code: &str, message: &str) -> axum::response::Response {
     (
@@ -546,6 +547,248 @@ pub(super) async fn can_access_order(
         return Ok(false);
     }
     crate::routes::patients::has_patient_access(state, auth, pid).await
+}
+
+pub(super) struct OrderListAccessRow {
+    pub(super) order_id: Uuid,
+    pub(super) patient_id: Option<Uuid>,
+    pub(super) access_patient_id: Option<Uuid>,
+    pub(super) has_source_lead: bool,
+    pub(super) is_draft: bool,
+    pub(super) is_repeat_preparation: bool,
+}
+
+fn explicit_patient_view_decision(
+    role: Role,
+    view_rule_scope: &crate::routes::patients::PatientViewRuleScope,
+    patient_id: Uuid,
+) -> Option<bool> {
+    if role == Role::Ceo {
+        return Some(true);
+    }
+    let request = gmed_domain::access::resource_access::ResourceAccessRequest {
+        resource_type: gmed_domain::access::resource_access::ResourceType::Patient,
+        resource_id: patient_id,
+        capability: gmed_domain::access::resource_access::AccessCapability::View,
+        is_medical: false,
+    };
+    if !gmed_domain::access::resource_access::passes_absolute_resource_boundary(role, &request) {
+        return Some(false);
+    }
+    view_rule_scope.decision(patient_id)
+}
+
+pub(super) struct OrderListAccessScope {
+    read_scope: OrderReadScope,
+    include_preparation: bool,
+    view_rule_scope: crate::routes::patients::PatientViewRuleScope,
+    assigned_patients: HashSet<Uuid>,
+    owned_lead_orders: HashSet<Uuid>,
+    interpreter_team_orders: HashSet<Uuid>,
+    repeat_patient_edit_cache: HashMap<Uuid, bool>,
+}
+
+impl OrderListAccessScope {
+    pub(super) async fn load(
+        state: &AppState,
+        auth: &AuthUser,
+        read_scope: OrderReadScope,
+        include_preparation: bool,
+        rows: &[OrderListAccessRow],
+    ) -> Result<Self, axum::response::Response> {
+        if rows.is_empty() {
+            return Ok(Self {
+                read_scope,
+                include_preparation,
+                view_rule_scope: crate::routes::patients::PatientViewRuleScope::default(),
+                assigned_patients: HashSet::new(),
+                owned_lead_orders: HashSet::new(),
+                interpreter_team_orders: HashSet::new(),
+                repeat_patient_edit_cache: HashMap::new(),
+            });
+        }
+
+        let has_non_draft_patient_row = rows
+            .iter()
+            .any(|row| !row.is_draft && row.access_patient_id.is_some());
+        let need_view_rules = has_non_draft_patient_row
+            && !matches!(auth.role, Role::Ceo | Role::Patient | Role::ItAdmin);
+        let need_assignments = has_non_draft_patient_row && !reads_every_order(auth.role);
+        let lead_order_ids: Vec<Uuid> =
+            if !reads_every_order(auth.role) && reads_only_own_lead_orders(auth.role) {
+                rows.iter()
+                    .filter(|row| {
+                        !row.is_draft && row.access_patient_id.is_none() && row.has_source_lead
+                    })
+                    .map(|row| row.order_id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+        let view_rule_scope_fut = Box::pin(async {
+            if need_view_rules {
+                crate::routes::patients::load_patient_view_rule_scope(state, auth).await
+            } else {
+                Ok(crate::routes::patients::PatientViewRuleScope::default())
+            }
+        });
+        let assigned_patients_fut = Box::pin(async {
+            if need_assignments {
+                access::load_active_patient_assignment_set(&state.db, auth.user_id)
+                    .await
+                    .map_err(|e| {
+                        tracing::error!(
+                            error = %e,
+                            user_id = %auth.user_id,
+                            "Failed to validate order assignment"
+                        );
+                        err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to validate order access",
+                        )
+                    })
+            } else {
+                Ok(HashSet::new())
+            }
+        });
+        let owned_lead_orders_fut = Box::pin(async {
+            if lead_order_ids.is_empty() {
+                Ok(HashSet::new())
+            } else {
+                sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
+                    "SELECT o.id FROM orders o WHERE o.id = ANY($1) AND {}",
+                    own_lead_order_sql("$2")
+                )))
+                .bind(lead_order_ids.as_slice())
+                .bind(auth.user_id)
+                .fetch_all(&state.db)
+                .await
+                .map(|ids| ids.into_iter().collect::<HashSet<Uuid>>())
+                .map_err(|error| {
+                    tracing::error!(%error, user_id = %auth.user_id, "check own lead orders");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate order access",
+                    )
+                })
+            }
+        });
+
+        let (view_rule_scope, assigned_patients, owned_lead_orders) = tokio::try_join!(
+            view_rule_scope_fut,
+            assigned_patients_fut,
+            owned_lead_orders_fut,
+        )?;
+
+        let mut scope = Self {
+            read_scope,
+            include_preparation,
+            view_rule_scope,
+            assigned_patients,
+            owned_lead_orders,
+            interpreter_team_orders: HashSet::new(),
+            repeat_patient_edit_cache: HashMap::new(),
+        };
+
+        if read_scope == OrderReadScope::InterpreterTeam {
+            let interpreter_fallback_ids: Vec<Uuid> = rows
+                .iter()
+                .filter(|row| !row.is_draft && !scope.can_access_order_in_memory(auth, row))
+                .map(|row| row.order_id)
+                .collect();
+            if !interpreter_fallback_ids.is_empty() {
+                let ids = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
+                    r#"SELECT o.id FROM orders o
+                       WHERE o.id = ANY($1)
+                         AND o.intake_state IS DISTINCT FROM 'draft'
+                         AND {INTERPRETER_TEAM_ORDER_SQL}"#,
+                )))
+                .bind(interpreter_fallback_ids.as_slice())
+                .fetch_all(&state.db)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, user_id = %auth.user_id, "check interpreter team order access");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate order access",
+                    )
+                })?;
+                scope.interpreter_team_orders = ids.into_iter().collect();
+            }
+        }
+
+        Ok(scope)
+    }
+
+    fn can_access_order_in_memory(&self, auth: &AuthUser, row: &OrderListAccessRow) -> bool {
+        if row.is_draft {
+            return false;
+        }
+        if auth.role == Role::Ceo {
+            return true;
+        }
+
+        let resolved_patient_id = row.access_patient_id;
+        if let Some(pid) = resolved_patient_id
+            && auth.role != Role::Patient
+            && explicit_patient_view_decision(auth.role, &self.view_rule_scope, pid) == Some(false)
+        {
+            return false;
+        }
+
+        if reads_every_order(auth.role) {
+            return true;
+        }
+
+        let Some(pid) = resolved_patient_id else {
+            if row.has_source_lead && reads_only_own_lead_orders(auth.role) {
+                return self.owned_lead_orders.contains(&row.order_id);
+            }
+            return row.has_source_lead;
+        };
+
+        if !self.assigned_patients.contains(&pid) {
+            return false;
+        }
+
+        explicit_patient_view_decision(auth.role, &self.view_rule_scope, pid)
+            .unwrap_or_else(|| auth.can(Capability::PatientsView))
+    }
+
+    pub(super) async fn can_access_row(
+        &mut self,
+        state: &AppState,
+        auth: &AuthUser,
+        row: &OrderListAccessRow,
+    ) -> Result<bool, axum::response::Response> {
+        if self.read_scope.is_scoped() {
+            if self.can_access_order_in_memory(auth, row) {
+                return Ok(true);
+            }
+            return Ok(self.read_scope == OrderReadScope::InterpreterTeam
+                && !row.is_draft
+                && self.interpreter_team_orders.contains(&row.order_id));
+        }
+
+        if self.include_preparation && row.is_repeat_preparation {
+            let Some(patient) = row.patient_id else {
+                return Ok(false);
+            };
+            if !matches!(auth.role, Role::Ceo | Role::PatientManager) {
+                return Ok(false);
+            }
+            if let Some(&allowed) = self.repeat_patient_edit_cache.get(&patient) {
+                return Ok(allowed);
+            }
+            let allowed =
+                crate::routes::patients::has_patient_edit_access(state, auth, patient).await?;
+            self.repeat_patient_edit_cache.insert(patient, allowed);
+            return Ok(allowed);
+        }
+
+        Ok(self.can_access_order_in_memory(auth, row))
+    }
 }
 
 pub(super) async fn ensure_order_access(

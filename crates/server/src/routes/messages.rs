@@ -1,108 +1,172 @@
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
-use axum::{
-    Json, Router,
-    body::Body,
-    extract::{
-        ConnectInfo, DefaultBodyLimit, Extension, Multipart, Path, Query, State, WebSocketUpgrade,
-        ws::{Message as WsMessage, WebSocket},
-    },
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
-    routing::{get, post},
-};
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use sqlx::Row;
-use subtle::ConstantTimeEq;
+use axum::{Router, http::StatusCode, response::Response};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::access::has_active_patient_assignment;
-use crate::audit;
-use crate::auth::middleware::{
-    AuthUser, authenticate_websocket, release_workspace_allows_path, revalidate_auth_user,
-    websocket_policy_allows,
-};
-use crate::file_scan::{FileScanOutcome, scan_upload_bytes};
-use crate::file_sniff::validate_upload_magic_bytes;
-use crate::routes::me::resolve_self_patient_id;
+use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
-use crate::websocket::{
-    MAX_WS_FRAME_BYTES, MAX_WS_MESSAGE_BYTES, PONG_TIMEOUT, is_allowed_ws_origin,
-    send_before_expiry,
-};
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
-
-mod attachments;
-mod conversations;
-mod e2e_conversion;
-mod e2e_keys;
-mod maintenance;
-mod peer_access;
-mod read_status;
-#[cfg(test)]
-mod tests;
-mod ws_realtime;
-
-use attachments::*;
-use conversations::*;
-use e2e_conversion::*;
-use e2e_keys::*;
-use maintenance::*;
-use peer_access::*;
-use read_status::*;
-use ws_realtime::*;
 
 #[allow(unused_imports)]
-pub(crate) use maintenance::message_attachment_aad;
-pub use maintenance::{
-    CHAT_UPLOAD_DIR, message_body_aad, migrate_legacy_chat_attachments_batch,
-    purge_expired_messages_batch, reconcile_orphan_chat_attachments_batch,
-};
-#[allow(unused_imports)]
-pub(crate) use peer_access::staff_roles_may_chat;
-pub(crate) use peer_access::{
-    ensure_message_peer_write_access, load_active_peer, load_callable_portal_rows,
-    shared_patients_of_portal,
-};
+pub use gmed_mod_platform::messages::*;
+
+#[derive(Clone, Copy)]
+struct ServerMessagesDeps;
+
+impl MessagesDeps for ServerMessagesDeps {
+    type PatientViewRuleScope = super::patients::PatientViewRuleScope;
+
+    fn coded_err(&self, status: StatusCode, code: &str, message: &str) -> Response {
+        super::contracts::coded_err(status, code, message)
+    }
+
+    fn decrypt_aes256_gcm(
+        &self,
+        key: &[u8],
+        nonce: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, E2eAesDecryptError> {
+        let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| E2eAesDecryptError::InvalidKey)?;
+        let nonce = Nonce::try_from(nonce).map_err(|_| E2eAesDecryptError::InvalidNonce)?;
+        cipher
+            .decrypt(&nonce, ciphertext)
+            .map_err(|_| E2eAesDecryptError::DecryptFailed)
+    }
+
+    fn set_chat_attachment_storage_bytes(&self, bytes: f64) {
+        metrics::gauge!(crate::business_metrics::CHAT_ATTACHMENT_STORAGE_BYTES).set(bytes);
+    }
+
+    fn record_chat_message_accepted(&self, kind: &'static str, e2e: &'static str) {
+        metrics::counter!(
+            crate::business_metrics::CHAT_MESSAGES_ACCEPTED_TOTAL,
+            "kind" => kind,
+            "e2e" => e2e
+        )
+        .increment(1);
+    }
+
+    fn increment_chat_lifecycle_purged(&self, count: u64) {
+        metrics::counter!(crate::business_metrics::CHAT_LIFECYCLE_PURGED_TOTAL).increment(count);
+    }
+
+    fn set_chat_purge_lag_seconds(&self, seconds: f64) {
+        metrics::gauge!(crate::business_metrics::CHAT_PURGE_LAG_SECONDS).set(seconds);
+    }
+
+    fn resolve_self_patient_id(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<Uuid, Response>> + Send {
+        super::me::resolve_self_patient_id(state, auth)
+    }
+
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send {
+        super::patients::has_patient_access(state, auth, patient_id)
+    }
+
+    fn ensure_patient_processing_not_restricted(
+        &self,
+        state: &AppState,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::patients::ensure_patient_processing_not_restricted(state, patient_id)
+    }
+
+    fn load_patient_view_rule_scope(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<Self::PatientViewRuleScope, Response>> + Send
+    {
+        super::patients::load_patient_view_rule_scope(state, auth)
+    }
+
+    fn patient_view_rule_decision(
+        &self,
+        scope: &Self::PatientViewRuleScope,
+        patient_id: Uuid,
+    ) -> Option<bool> {
+        scope.decision(patient_id)
+    }
+
+    fn is_lead_only_login(
+        &self,
+        db: &gmed_db::DbPool,
+        user_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, sqlx::Error>> + Send {
+        super::lead_portal_intake::is_lead_only_login(db, user_id)
+    }
+
+    fn require_subscription_or_pause(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::portal_subscription::require_subscription_or_pause(state, auth)
+    }
+
+    fn gate_for_request(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<
+        Output = Result<gmed_mod_finance_ops::patient_portal_closure::PortalGate, Response>,
+    > + Send {
+        super::patient_portal_closure::gate_for_request(state, auth)
+    }
+}
 
 pub fn public_router() -> Router<AppState> {
-    Router::new().route("/messages/ws", get(messages_ws))
+    public_router_with_deps(ServerMessagesDeps)
 }
 
 pub fn router() -> Router<AppState> {
-    let upload_routes = Router::new()
-        .route("/messages/{user_id}/upload", post(upload_file))
-        .route(
-            "/messages/{message_id}/convert-attachment-from-e2e",
-            post(convert_attachment_from_e2e),
-        )
-        .layer(DefaultBodyLimit::max(MAX_FILE_SIZE + 1024 * 1024));
+    router_with_deps(ServerMessagesDeps)
+}
 
-    Router::new()
-        .merge(upload_routes)
-        .route(
-            "/messages/e2e-key",
-            get(get_my_e2e_key).post(upsert_my_e2e_key),
-        )
-        .route("/messages/e2e-key/{user_id}", get(get_peer_e2e_key))
-        .route(
-            "/messages/{message_id}/convert-from-e2e",
-            post(convert_message_from_e2e),
-        )
-        .route("/messages/allowed-peers", get(list_allowed_peers))
-        .route("/messages/conversations", get(list_conversations))
-        .route("/messages/read-all", post(mark_all_conversations_read))
-        .route(
-            "/messages/{user_id}",
-            get(get_conversation).post(send_message),
-        )
-        .route(
-            "/messages/{user_id}/{message_id}",
-            axum::routing::delete(delete_message),
-        )
-        .route("/messages/{user_id}/read", post(mark_conversation_read))
-        .route("/messages/unread-total", get(unread_total))
-        .route("/messages/file/{file_key}", get(download_file))
+pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid>) -> u64 {
+    purge_expired_messages_batch_with_deps(&ServerMessagesDeps, state, user_id).await
+}
+
+pub async fn reconcile_orphan_chat_attachments_batch(state: &AppState) -> (u64, u64) {
+    reconcile_orphan_chat_attachments_batch_with_deps(&ServerMessagesDeps, state).await
+}
+
+pub(crate) async fn ensure_message_peer_write_access(
+    state: &AppState,
+    auth: &AuthUser,
+    peer_id: Uuid,
+    explicit_patient_id: Option<Uuid>,
+) -> Result<Option<Uuid>, Response> {
+    ensure_message_peer_write_access_with_deps(
+        &ServerMessagesDeps,
+        state,
+        auth,
+        peer_id,
+        explicit_patient_id,
+    )
+    .await
+}
+
+pub(crate) async fn load_callable_portal_rows(
+    state: &AppState,
+    auth: &AuthUser,
+    search_pattern: &str,
+) -> Result<Vec<sqlx::postgres::PgRow>, Response> {
+    load_callable_portal_rows_with_deps(&ServerMessagesDeps, state, auth, search_pattern).await
+}
+
+pub(crate) async fn shared_patients_of_portal(
+    state: &AppState,
+    staff_auth: &AuthUser,
+    portal_user_id: Uuid,
+) -> Result<Vec<Value>, Response> {
+    shared_patients_of_portal_with_deps(&ServerMessagesDeps, state, staff_auth, portal_user_id)
+        .await
 }
