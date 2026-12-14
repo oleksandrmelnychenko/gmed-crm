@@ -870,8 +870,33 @@ wait_for_compose_service_healthy frontend
 # and a failure here only warns. Without it the backend still runs; a call
 # then cannot connect until the service answers.
 if [[ "$video_calls_ready" == "true" ]]; then
+  # LiveKit asks the kernel for a 5 MB UDP receive buffer and warns of packet
+  # loss under load when the host limit is lower (Ubuntu's default is about
+  # 200 KiB). The limits are only ever raised, kept across reboots in their
+  # own sysctl file, and LiveKit is recreated once so its socket gets them.
+  livekit_udp_buffer=7500000
+  livekit_recreate=()
+  for udp_limit in net.core.rmem_max net.core.wmem_max; do
+    current_udp_limit="$(sysctl -n "$udp_limit" 2>/dev/null || echo 0)"
+    if [[ "$current_udp_limit" =~ ^[0-9]+$ && "$current_udp_limit" -lt "$livekit_udp_buffer" ]]; then
+      if sysctl -q -w "$udp_limit=$livekit_udp_buffer"; then
+        echo "Video calls: $udp_limit raised from $current_udp_limit to $livekit_udp_buffer."
+        livekit_recreate=(--force-recreate)
+      else
+        echo "WARNING: could not raise $udp_limit (now $current_udp_limit)."
+      fi
+    fi
+  done
+  if [[ "$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)" -ge "$livekit_udp_buffer" ]]; then
+    printf 'net.core.rmem_max = %s\nnet.core.wmem_max = %s\n' \
+      "$(sysctl -n net.core.rmem_max)" "$(sysctl -n net.core.wmem_max)" \
+      > /etc/sysctl.d/98-gmed-livekit.conf
+    chmod 644 /etc/sysctl.d/98-gmed-livekit.conf
+  fi
+  echo "Video calls: UDP buffer limits rmem_max=$(sysctl -n net.core.rmem_max) wmem_max=$(sysctl -n net.core.wmem_max)."
+
   livekit_ready=0
-  if "${compose_cmd[@]}" --profile video up -d --no-build livekit; then
+  if "${compose_cmd[@]}" --profile video up -d --no-build "${livekit_recreate[@]}" livekit; then
     for _ in {1..30}; do
       if "${compose_cmd[@]}" exec -T caddy wget -q -T 3 --spider http://livekit:7880/ >/dev/null 2>&1; then
         livekit_ready=1
@@ -882,6 +907,7 @@ if [[ "$video_calls_ready" == "true" ]]; then
   fi
   if [[ "$livekit_ready" -eq 1 ]]; then
     echo "livekit: reachable from caddy."
+    "${compose_cmd[@]}" --profile video logs --no-color --tail=80 livekit 2>/dev/null | grep -i "buffer" || echo "livekit: no UDP buffer warning in its log."
   else
     echo "WARNING: livekit did not start or answer within 60 s; video calls are unavailable (docker logs repo-livekit-1)."
   fi

@@ -394,7 +394,9 @@ LiveKit про розмови не питають, кімнати без роз�
   попереджає. Без публічної адреси або з `GMED_VIDEO_CALLS_ENABLED=false` у SOPS
   функція вимкнена. Правила firewall (TCP 7881, UDP 7882) додані в консолі
   Hetzner і записані в `infra/terraform/environments/prod-hetzner/main.tf`.
-  Не зроблено: збільшення UDP-буфера ядра, строки зберігання записів дзвінків.
+  Скрипт також піднімає межі UDP-буфера ядра (`net.core.rmem_max`, `wmem_max`)
+  до 7,5 МБ і зберігає їх у `/etc/sysctl.d/98-gmed-livekit.conf`.
+  Не зроблено: строки зберігання записів дзвінків.
 - `Permissions-Policy` у `Caddyfile`: `camera=(self), microphone=(self),
   display-capture=(self), geolocation=()`.
 
