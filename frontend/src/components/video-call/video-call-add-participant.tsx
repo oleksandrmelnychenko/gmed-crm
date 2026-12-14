@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
@@ -7,7 +7,7 @@ import type { VideoCall } from "@/lib/video-call/api";
 import type { VideoCallStore } from "@/lib/video-call/call-store";
 import { fillVideoCallText, type VideoCallStaffTexts, type VideoCallTexts } from "@/lib/video-call/texts";
 
-import { VideoCallPeoplePicker, callRefusal, type PeoplePickerSelection } from "./video-call-people-picker";
+import { VideoCallPeoplePicker, callRefusal, refusalToast, type PeoplePickerSelection } from "./video-call-people-picker";
 
 /**
  * A 403 at add names the picked person and/or people already in the call who
@@ -96,6 +96,14 @@ function AddParticipantForm({
   const [refused, setRefused] = useState<string[]>([]);
   const [patientRequired, setPatientRequired] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // A refusal arriving after the dialog closed is said in a toast instead.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const submit = async (selection: PeoplePickerSelection) => {
     const userId = selection.userIds[0];
@@ -109,6 +117,12 @@ function AddParticipantForm({
       onDone();
     } catch (error) {
       const refusal = callRefusal(error, texts, staffTexts);
+      if (!mounted.current) {
+        const named = refusal.kind === "refused" ? addRefusal(refusal.userIds, userId, call, staffTexts).notice : null;
+        const text = named ?? refusalToast(refusal, texts, staffTexts);
+        if (text) toast.error(text);
+        return;
+      }
       if (refusal.kind === "refused") {
         const shown = addRefusal(refusal.userIds, userId, call, staffTexts);
         setRefused(shown.refused);

@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   VideoCallPeoplePicker,
   callRefusal,
+  refusalToast,
+  startCallSucceeded,
   type PeoplePickerSelection,
 } from "@/components/video-call/video-call-people-picker";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
-import type { VideoCallStore } from "@/lib/video-call/call-store";
+import type { VideoCallPhase, VideoCallStore } from "@/lib/video-call/call-store";
 import type { VideoCallStaffTexts, VideoCallTexts } from "@/lib/video-call/texts";
 
 /**
@@ -24,16 +26,22 @@ export function NewCallDialog({
   lang,
   loadErrorText,
   meId,
+  phase,
 }: {
   open: boolean;
   onClose: () => void;
-  actions: Pick<VideoCallStore, "startCall">;
+  actions: Pick<VideoCallStore, "startCall" | "getSnapshot">;
   texts: VideoCallTexts;
   staffTexts: VideoCallStaffTexts;
   lang: "ru" | "de";
   loadErrorText: string;
   meId: string | null;
+  /** This tab's call phase: anything but idle (an answered ring, my own pre-join) closes the dialog. */
+  phase: VideoCallPhase;
 }) {
+  useEffect(() => {
+    if (open && phase !== "idle") onClose();
+  }, [open, phase]);
   return (
     <Dialog
       open={open}
@@ -71,7 +79,7 @@ function NewCallForm({
   meId,
   onDone,
 }: {
-  actions: Pick<VideoCallStore, "startCall">;
+  actions: Pick<VideoCallStore, "startCall" | "getSnapshot">;
   texts: VideoCallTexts;
   staffTexts: VideoCallStaffTexts;
   lang: "ru" | "de";
@@ -83,6 +91,14 @@ function NewCallForm({
   const [refused, setRefused] = useState<string[]>([]);
   const [patientRequired, setPatientRequired] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // A refusal arriving after the dialog closed is said in a toast instead.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const submit = async (selection: PeoplePickerSelection) => {
     setBusy(true);
@@ -91,9 +107,15 @@ function NewCallForm({
     setNotice(null);
     try {
       await actions.startCall({ userIds: selection.userIds, patientId: selection.patientId });
-      onDone();
+      if (startCallSucceeded(actions.getSnapshot())) onDone();
+      else if (mounted.current) toast.error(texts.connect_failed);
     } catch (error) {
       const refusal = callRefusal(error, texts, staffTexts);
+      if (!mounted.current) {
+        const text = refusalToast(refusal, texts, staffTexts) ?? texts.connect_failed;
+        toast.error(text);
+        return;
+      }
       if (refusal.kind === "refused") setRefused(refusal.userIds);
       else if (refusal.kind === "restricted" && selection.portalUserId) setRefused([selection.portalUserId]);
       else if (refusal.kind === "patient_required" && selection.portalHasPatientChoice) setPatientRequired(true);

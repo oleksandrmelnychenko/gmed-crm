@@ -97,6 +97,28 @@ describe("VideoCallsPageView", () => {
     expect(buttonOf(html, "Присоединиться")).toBe("");
   });
 
+  it("a_call_i_am_in_elsewhere_says_so_and_still_offers_join", () => {
+    const elsewhere = makeCall({
+      id: "call-3",
+      participants: [
+        { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present", invited_by: ME },
+        { user_id: "u-9", name: "Kollege Neun", role: "interpreter", is_staff: true, state: "present", invited_by: ME },
+      ],
+    });
+    const html = render({ snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [elsewhere] }) });
+    expect(html).toContain("Вы в звонке");
+    expect(buttonOf(html, "Присоединиться")).not.toBe("");
+    const de = render({
+      staffTexts: videoCallStaffTexts("de"),
+      texts: videoCallTexts("de"),
+      lang: "de",
+      snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [elsewhere] }),
+    });
+    expect(de).toContain("Sie sind im Anruf");
+    // Only rung, not in it: no such words.
+    expect(render({ snapshot: makeSnapshot({ phase: "idle", call: null, tiles: [], open: [OTHER_CALL] }) })).not.toContain("Вы в звонке");
+  });
+
   it("recent_rows_show_length_or_outcome_in_words", () => {
     const html = render({
       recent: [

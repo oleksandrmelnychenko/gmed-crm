@@ -1,6 +1,6 @@
 import { formatRoleLabel } from "@/lib/role-labels";
 
-import type { VideoCall, VideoCallParticipant } from "./api";
+import type { CallablePerson, VideoCall, VideoCallParticipant } from "./api";
 import { RING_START_LIMIT_MS, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
 import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
@@ -91,6 +91,23 @@ export function canAddParticipant(snapshot: VideoCallSnapshot, meId: string | nu
   if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
   if (participantOf(call, meId)?.state !== "present") return false;
   return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
+}
+
+/** A ticked person of the picker; `patientId` is the patient chosen for a portal login with several. */
+export type PickedPerson = { userId: string; isPortal: boolean; patientId: string | null };
+
+/** At most this many invitees in «Новый звонок» (six people with the caller). */
+export const MAX_INVITEES = 5;
+
+/**
+ * Whether `candidate` may be ticked: at most five people (`many`) or one
+ * (`one`), never a second portal login. A ticked person may always be
+ * unticked. The server checks all of it again.
+ */
+export function canPick(selected: PickedPerson[], candidate: CallablePerson, mode: "many" | "one"): boolean {
+  if (selected.some((person) => person.userId === candidate.id)) return true;
+  if (selected.length >= (mode === "one" ? 1 : MAX_INVITEES)) return false;
+  return candidate.is_staff || !selected.some((person) => person.isPortal);
 }
 
 export function participantOf(call: VideoCall | null, userId: string): VideoCallParticipant | undefined {

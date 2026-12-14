@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { Banner, checkboxClass } from "@/components/record-workspace";
+import { Banner, checkboxClass } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { fetchCallablePeople, refusedUserIds, type CallablePerson } from "@/lib/video-call/api";
 import { errorCode } from "@/lib/video-call/call-store";
 import type { VideoCallStaffTexts, VideoCallTexts } from "@/lib/video-call/texts";
-import { canPick, type PickedPerson } from "@/pages/video-calls/model";
+import { canPick, type PickedPerson } from "@/lib/video-call/view-model";
 
 /** Typing pauses this long before `GET /video-calls/callable` runs. */
 const SEARCH_DEBOUNCE_MS = 250;
@@ -58,6 +58,26 @@ export function callRefusal(error: unknown, texts: VideoCallTexts, staffTexts: V
     default:
       return status === 423 ? { kind: "restricted" } : { kind: "failed" };
   }
+}
+
+/** A refusal that came back after its dialog was closed, said in a toast with the dialog's words (`null`: nothing to say). */
+export function refusalToast(refusal: CallRefusal, texts: VideoCallTexts, staffTexts: VideoCallStaffTexts): string | null {
+  switch (refusal.kind) {
+    case "refused":
+    case "restricted":
+      return staffTexts.not_allowed;
+    case "message":
+      return refusal.text;
+    case "ended":
+      return null;
+    default:
+      return texts.connect_failed;
+  }
+}
+
+/** `startCall` resolves without a word when it did nothing (busy, superseded): only a pre-join is a success. */
+export function startCallSucceeded(snapshot: { phase: string }): boolean {
+  return snapshot.phase === "prejoin";
 }
 
 export interface VideoCallPeoplePickerViewProps {
@@ -110,7 +130,7 @@ export function VideoCallPeoplePickerView({
     <div className="grid min-w-0 gap-3">
       <label className="grid gap-1.5">
         <span className="text-[13px] font-medium text-foreground">{texts.search}</span>
-        <Input type="search" value={search} autoComplete="off" onChange={(event) => onSearch(event.target.value)} />
+        <Input type="search" value={search} maxLength={100} autoComplete="off" onChange={(event) => onSearch(event.target.value)} />
       </label>
 
       {loadError ? (

@@ -7,7 +7,7 @@ import type { CallablePerson } from "@/lib/video-call/api";
 import { videoCallStaffTexts, videoCallTexts } from "@/lib/video-call/texts";
 import type { PickedPerson } from "@/pages/video-calls/model";
 
-import { VideoCallPeoplePickerView, callRefusal } from "./video-call-people-picker";
+import { VideoCallPeoplePickerView, callRefusal, refusalToast, startCallSucceeded } from "./video-call-people-picker";
 
 /** Synthetic people only. */
 const COLLEAGUES: CallablePerson[] = ["1", "2", "3", "4", "5", "6"].map((n) => ({
@@ -107,6 +107,7 @@ describe("VideoCallPeoplePickerView", () => {
     const html = render({ selected: [pick(SINGLE)] });
     expect(checkboxOf(html, "Probe Elternteil")).toMatch(/\sdisabled=""/);
     expect(checkboxOf(html, "Kollegin 1")).not.toMatch(/\sdisabled=""/);
+    expect(html).toMatch(/<input[^>]*type="search"[^>]*maxLength="100"|<input[^>]*maxLength="100"[^>]*type="search"/);
     // Role words, not codes.
     expect(html).toContain("Бухгалтерия");
     expect(html).toContain("Поиск");
@@ -159,6 +160,22 @@ describe("callRefusal", () => {
     expect(message(409, "video_call_already_invited")).toEqual({ kind: "message", text: "Уже в звонке" });
     expect(message(403, "video_call_not_present")).toEqual({ kind: "message", text: "Сначала войдите в звонок" });
     expect(message(409, "video_call_ended")).toEqual({ kind: "ended" });
+  });
+
+  it("a_refusal_after_the_dialog_closed_is_a_toast_with_the_same_words", () => {
+    expect(refusalToast({ kind: "refused", userIds: ["u-1"] }, texts, staff)).toBe("Нельзя позвонить");
+    expect(refusalToast({ kind: "restricted" }, texts, staff)).toBe("Нельзя позвонить");
+    expect(refusalToast({ kind: "message", text: "Уже в звонке" }, texts, staff)).toBe("Уже в звонке");
+    expect(refusalToast({ kind: "patient_required" }, texts, staff)).toBe("Не удалось подключиться к звонку");
+    expect(refusalToast({ kind: "failed" }, texts, staff)).toBe("Не удалось подключиться к звонку");
+    // The call ended: the ended notice already says it.
+    expect(refusalToast({ kind: "ended" }, texts, staff)).toBeNull();
+  });
+
+  it("a_start_that_did_nothing_is_no_success", () => {
+    expect(startCallSucceeded({ phase: "prejoin" })).toBe(true);
+    expect(startCallSucceeded({ phase: "idle" })).toBe(false);
+    expect(startCallSucceeded({ phase: "connected" })).toBe(false);
   });
 
   it("anything_else_is_the_generic_failure", () => {

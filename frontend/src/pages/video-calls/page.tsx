@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { Banner, PageHeader, Section } from "@/components/record-workspace";
+import { Banner, PageHeader, Section } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
 import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { formatAppDate, formatAppTime } from "@/lib/app-time-zone";
@@ -14,7 +14,7 @@ import {
   type VideoCallStaffTexts,
   type VideoCallTexts,
 } from "@/lib/video-call/texts";
-import { isInCall, otherPartyLabel } from "@/lib/video-call/view-model";
+import { isInCall, otherPartyLabel, participantOf } from "@/lib/video-call/view-model";
 
 import { formatCallLength, outcomeWord, videoCallsPageMode } from "./model";
 import { NewCallDialog } from "./new-call-dialog";
@@ -80,9 +80,15 @@ export function VideoCallsPageView({
                     </Button>
                   </span>
                 ) : (
-                  <Button type="button" size="sm" disabled={!idle} onClick={() => onJoin(call.id)}>
-                    {staffTexts.join}
-                  </Button>
+                  <span className="flex flex-wrap items-center gap-2">
+                    {/* In it on another tab or device: «Присоединиться» moves it here. */}
+                    {meId !== null && participantOf(call, meId)?.state === "present" ? (
+                      <span className="text-sm text-muted-foreground">{staffTexts.in_call}</span>
+                    ) : null}
+                    <Button type="button" size="sm" disabled={!idle} onClick={() => onJoin(call.id)}>
+                      {staffTexts.join}
+                    </Button>
+                  </span>
                 )}
               </li>
             ))}
@@ -212,6 +218,7 @@ export function VideoCallsPage() {
         lang={lang === "ru" ? "ru" : "de"}
         loadErrorText={t.common_error}
         meId={call.meId}
+        phase={call.snapshot.phase}
       />
     </>
   );

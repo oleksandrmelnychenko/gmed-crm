@@ -1,22 +1,7 @@
-import type { CallablePerson, RecentVideoCall } from "@/lib/video-call/api";
+import type { RecentVideoCall } from "@/lib/video-call/api";
 import type { VideoCallStaffTexts } from "@/lib/video-call/texts";
 
-/** A ticked person of the picker; `patientId` is the patient chosen for a portal login with several. */
-export type PickedPerson = { userId: string; isPortal: boolean; patientId: string | null };
-
-/** At most this many invitees in «Новый звонок» (six people with the caller). */
-export const MAX_INVITEES = 5;
-
-/**
- * Whether `candidate` may be ticked: at most five people (`many`) or one
- * (`one`), never a second portal login. A ticked person may always be
- * unticked. The server checks all of it again.
- */
-export function canPick(selected: PickedPerson[], candidate: CallablePerson, mode: "many" | "one"): boolean {
-  if (selected.some((person) => person.userId === candidate.id)) return true;
-  if (selected.length >= (mode === "one" ? 1 : MAX_INVITEES)) return false;
-  return candidate.is_staff || !selected.some((person) => person.isPortal);
-}
+export { MAX_INVITEES, canPick, type PickedPerson } from "@/lib/video-call/view-model";
 
 /** `m:ss` under an hour, `h:mm:ss` from an hour on. */
 export function formatCallLength(seconds: number): string {
