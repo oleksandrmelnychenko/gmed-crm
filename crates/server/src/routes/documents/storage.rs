@@ -919,6 +919,30 @@ pub(super) struct MedicalClassification {
     pub(super) enforced: bool,
 }
 
+impl MedicalClassification {
+    /// The medical flag and the access category never disagree (data check G04): a medical
+    /// document is stored under "medical", and any other document takes the category of its type.
+    pub(super) fn reconciled(
+        mut self,
+        category: Option<&str>,
+        art: &str,
+        visibility: &str,
+    ) -> Self {
+        match (self.is_medical, self.access_category.as_deref()) {
+            (true, Some(stored)) if stored != "medical" => {
+                self.access_category = Some("medical".to_string());
+            }
+            (false, Some("medical")) => {
+                self.access_category = Some(
+                    infer_document_access_category(category, art, false, visibility).to_string(),
+                );
+            }
+            _ => {}
+        }
+        self
+    }
+}
+
 pub(super) fn enforce_medical_classification(
     medical_classification: bool,
     is_medical: bool,
@@ -1236,6 +1260,37 @@ mod medical_classification_tests {
     }
 
     #[test]
+    fn the_flag_and_the_access_category_never_disagree() {
+        let payment = enforce_medical_classification(false, false, Some("medical")).reconciled(
+            Some("finance_payment_proof"),
+            "finance_payment_proof",
+            "internal",
+        );
+        assert_eq!(
+            (payment.is_medical, payment.access_category.as_deref()),
+            (false, Some("financial"))
+        );
+        let note = enforce_medical_classification(false, false, Some("medical"))
+            .reconciled(None, "note", "internal");
+        assert_eq!(note.access_category.as_deref(), Some("internal"));
+        let marked = enforce_medical_classification(false, true, Some("patient")).reconciled(
+            None,
+            "note",
+            "patient_visible",
+        );
+        assert_eq!(
+            (marked.is_medical, marked.access_category.as_deref()),
+            (true, Some("medical"))
+        );
+        let kept = enforce_medical_classification(false, false, Some("financial"))
+            .reconciled(None, "note", "internal");
+        assert_eq!(kept.access_category.as_deref(), Some("financial"));
+        let unset =
+            enforce_medical_classification(false, false, None).reconciled(None, "note", "internal");
+        assert_eq!(unset.access_category, None);
+    }
+
+    #[test]
     fn other_documents_keep_what_the_write_sent() {
         for (is_medical, access_category) in [
             (false, Some("internal")),
@@ -1311,7 +1366,8 @@ pub(crate) async fn persist_document_file(
             || input.medical_specialty.is_some(),
         input.is_medical,
         input.access_category,
-    );
+    )
+    .reconciled(input.category, input.art, input.visibility);
     let mut contract_tx = if matches!(
         input.generated_template_id,
         Some("framework_contract" | "single_order")

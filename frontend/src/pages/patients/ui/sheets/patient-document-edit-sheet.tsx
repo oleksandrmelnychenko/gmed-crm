@@ -666,7 +666,17 @@ function PatientDocumentEditSheetContent({
   }
 
   function update<K extends keyof EditForm>(key: K, value: EditForm[K]) {
-    setForm((current) => (current ? { ...current, [key]: value } : current));
+    setForm((current) => {
+      if (!current) return current;
+      const next = { ...current, [key]: value };
+      // The medical mark and the access category go together (data check G04).
+      if (key === "isMedical") {
+        if (value) next.accessCategory = "medical";
+        else if (current.accessCategory === "medical") next.accessCategory = "";
+      }
+      if (key === "accessCategory" && value === "medical") next.isMedical = true;
+      return next;
+    });
     if (key === "visibility" && value !== "patient_visible") {
       setReleaseToPortalNow(false);
     }

@@ -627,6 +627,11 @@ pub(super) async fn upload_document_with_mode(
         },
         requested_is_medical,
         Some(requested_access_category.as_str()),
+    )
+    .reconciled(
+        resolved_category.as_deref(),
+        &resolved_art,
+        visibility.as_str(),
     );
     let resolved_is_medical = medical.is_medical;
     let concierge_upload_is_medical = resolved_is_medical
@@ -1258,6 +1263,9 @@ pub(super) async fn update_document(
     if let Err(resp) = validate_medical_specialty(&state, medical_specialty.as_deref()).await {
         return resp;
     }
+    let previous_access_category = current
+        .try_get::<Option<String>, _>("access_category")
+        .unwrap_or_default();
     let access_category = match nullable_document_enum(
         &body.access_category,
         &[
@@ -1402,7 +1410,8 @@ pub(super) async fn update_document(
         },
         requested_is_medical,
         requested_access_category.as_deref(),
-    );
+    )
+    .reconciled(category.as_deref(), art.trim(), visibility.as_str());
     let is_medical = medical.is_medical;
     let access_category = medical.access_category.clone();
 
@@ -1649,7 +1658,9 @@ pub(super) async fn update_document(
                 "appointment_id": appointment_id,
                 "status": body.status,
                 "visibility": body.visibility,
-                "is_medical": body.is_medical,
+                "is_medical": is_medical,
+                "access_category": access_category,
+                "access_category_before": previous_access_category,
             });
             if valid_until != previous_valid_until {
                 audit_details["valid_until"] = json!(valid_until.map(|day| day.to_string()));
