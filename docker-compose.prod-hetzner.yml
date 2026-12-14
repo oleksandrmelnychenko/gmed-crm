@@ -146,6 +146,59 @@ services:
         max-size: "50m"
         max-file: "5"
 
+  # Video calls media server, the same build as on DEV. The browser reaches
+  # its signalling through Caddy at /livekit (port 7880 stays internal) and
+  # sends media straight to 7882/udp, or 7881/tcp as the fallback. It
+  # advertises only GMED_LIVEKIT_NODE_IP and asks no outside STUN server
+  # (use_external_ip false); no TURN, no Redis. The configuration is strict:
+  # an unknown key stops the server.
+  # Profile `video`: the main `up` ignores it. scripts/deploy-prod.sh keeps
+  # the key pair on the host, sets the GMED_LIVEKIT_* values and starts this
+  # service on its own after the release is up, so a failed pull or a busy
+  # port only warns. Nothing depends on it. The empty defaults exist only so
+  # the file renders without the profile; the script never starts the
+  # service without real values.
+  livekit:
+    profiles: ["video"]
+    image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
+    restart: unless-stopped
+    ports:
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # A 6-person call (camera, microphone, screen share each) is forwarding
+    # only, no transcoding: a few hundred MiB and about one core.
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 2.0
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+          node_ip: "${GMED_LIVEKIT_NODE_IP:-}"
+        keys:
+          "${GMED_LIVEKIT_API_KEY:-}": "${GMED_LIVEKIT_API_SECRET:-}"
+        webhook:
+          api_key: "${GMED_LIVEKIT_API_KEY:-}"
+          urls:
+            - http://backend:3000/api/v1/public/livekit/webhook
+        room:
+          max_participants: 8
+          empty_timeout: 300
+          # The backend keeps a call open 60 s after the last staff member left.
+          departure_timeout: 60
+        logging:
+          level: info
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # --- Observability exporters (Phase 3e2) ----------------------------------
   # By default all sidecars listen on every interface of the host
   # (`network_mode: host` for node_exporter and cAdvisor, a published port

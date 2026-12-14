@@ -423,6 +423,46 @@ if [[ -z "${GMED_MT_API_KEY:-}" ]]; then
   printf '\nGMED_MT_API_KEY=%s\n' "$GMED_MT_API_KEY" >> "$RELEASE_ENV"
 fi
 
+# Video calls (LiveKit, compose profile `video`). The key pair stays on this
+# host unless SOPS supplies one; the values go to the backend together or not
+# at all. GMED_VIDEO_CALLS_ENABLED=false in SOPS keeps the feature off.
+# The address LiveKit advertises for media is the source address of the
+# default route, which must be public: a private, loopback or tailnet address
+# leaves the feature off instead of handing browsers an unreachable one.
+video_calls_ready=false
+if [[ "${GMED_VIDEO_CALLS_ENABLED:-true}" == "true" ]]; then
+  if [[ -z "${GMED_LIVEKIT_API_KEY:-}" || -z "${GMED_LIVEKIT_API_SECRET:-}" ]]; then
+    livekit_secret_file=/etc/gmed/livekit-api.secret
+    if [[ ! -s "$livekit_secret_file" ]]; then
+      (umask 077; openssl rand -hex 32 > "$livekit_secret_file")
+    fi
+    chmod 600 "$livekit_secret_file"
+    GMED_LIVEKIT_API_KEY=gmed-prod
+    GMED_LIVEKIT_API_SECRET="$(cat "$livekit_secret_file")"
+    if [[ ! "$GMED_LIVEKIT_API_SECRET" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "ERROR: invalid stored LiveKit API secret." >&2
+      exit 1
+    fi
+  fi
+  if [[ -z "${GMED_LIVEKIT_NODE_IP:-}" ]]; then
+    GMED_LIVEKIT_NODE_IP="$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+  fi
+  if [[ ! "$GMED_LIVEKIT_NODE_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ||
+        "$GMED_LIVEKIT_NODE_IP" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]]; then
+    echo "WARNING: no public IPv4 for LiveKit (got '${GMED_LIVEKIT_NODE_IP}'); video calls stay off. Set GMED_LIVEKIT_NODE_IP in the secrets bundle."
+    GMED_LIVEKIT_URL="" GMED_LIVEKIT_API_KEY="" GMED_LIVEKIT_API_SECRET="" GMED_LIVEKIT_NODE_IP=""
+  else
+    GMED_LIVEKIT_URL="http://livekit:7880"
+    echo "Video calls: LiveKit advertises $GMED_LIVEKIT_NODE_IP for media."
+    video_calls_ready=true
+  fi
+else
+  GMED_LIVEKIT_URL="" GMED_LIVEKIT_API_KEY="" GMED_LIVEKIT_API_SECRET="" GMED_LIVEKIT_NODE_IP=""
+fi
+export GMED_LIVEKIT_URL GMED_LIVEKIT_API_KEY GMED_LIVEKIT_API_SECRET GMED_LIVEKIT_NODE_IP
+printf '\nGMED_LIVEKIT_URL=%s\nGMED_LIVEKIT_API_KEY=%s\nGMED_LIVEKIT_API_SECRET=%s\nGMED_LIVEKIT_NODE_IP=%s\n' \
+  "$GMED_LIVEKIT_URL" "$GMED_LIVEKIT_API_KEY" "$GMED_LIVEKIT_API_SECRET" "$GMED_LIVEKIT_NODE_IP" >> "$RELEASE_ENV"
+
 if [[ "${PROD_EMPTY_DATABASE_ON_FIRST_DEPLOY:-false}" == "true" ]]; then
   if [[ -z "${PROD_ADMIN_EMAIL:-}" || -z "${PROD_ADMIN_NAME:-}" || -z "${PROD_ADMIN_PASSWORD:-}" ]]; then
     echo "ERROR: PROD_EMPTY_DATABASE_ON_FIRST_DEPLOY=true requires PROD_ADMIN_EMAIL, PROD_ADMIN_NAME, and PROD_ADMIN_PASSWORD in secrets.sops.yaml" >&2
@@ -825,6 +865,30 @@ wait_for_compose_service_healthy backend
 wait_for_compose_service_healthy invoice-parser
 wait_for_compose_service_healthy machine-translation
 wait_for_compose_service_healthy frontend
+
+# Video calls are optional: LiveKit starts only now, after the release is up,
+# and a failure here only warns. Without it the backend still runs; a call
+# then cannot connect until the service answers.
+if [[ "$video_calls_ready" == "true" ]]; then
+  livekit_ready=0
+  if "${compose_cmd[@]}" --profile video up -d --no-build livekit; then
+    for _ in {1..30}; do
+      if "${compose_cmd[@]}" exec -T caddy wget -q -T 3 --spider http://livekit:7880/ >/dev/null 2>&1; then
+        livekit_ready=1
+        break
+      fi
+      sleep 2
+    done
+  fi
+  if [[ "$livekit_ready" -eq 1 ]]; then
+    echo "livekit: reachable from caddy."
+  else
+    echo "WARNING: livekit did not start or answer within 60 s; video calls are unavailable (docker logs gmed-crm-livekit-1)."
+  fi
+  "${compose_cmd[@]}" --profile video ps livekit || true
+else
+  "${compose_cmd[@]}" --profile video rm -sf livekit >/dev/null 2>&1 || true
+fi
 
 # The 2026-08-31 authentication correction must also take effect when PROD is
 # still running the previously signed backend image. Apply the repository SQL

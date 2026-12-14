@@ -386,10 +386,15 @@ LiveKit про розмови не питають, кімнати без роз�
 - **Firewall Hetzner**: два вхідні правила (TCP 7881 і UDP 7882) у
   `infra/terraform/environments/dev-hetzner/main.tf`. Написані, **не застосовані**
   (`terraform apply` — окрема дія з дозволу власника).
-- **PROD**: вимкнено. У `docker-compose.release.yml` змінні лише передаються з
-  порожніми значеннями, сервісу `livekit` немає; маршрут `/livekit/rtc` у Caddy
-  без сервісу відповідає 502, клієнти його не викликають. PROD вмикається окремим
-  планом.
+- **PROD** (з 14.12.2026): той самий сервіс `livekit` у
+  `docker-compose.prod-hetzner.yml`, профіль `video`. `scripts/deploy-prod.sh`
+  тримає секрет на хості (`/etc/gmed/livekit-api.secret`, ключ `gmed-prod`; пару
+  можна задати й у SOPS), визначає публічну IPv4-адресу, передає бекенду три
+  змінні разом і запускає `livekit` після основного `up`; збій запуску лише
+  попереджає. Без публічної адреси або з `GMED_VIDEO_CALLS_ENABLED=false` у SOPS
+  функція вимкнена. Правила firewall (TCP 7881, UDP 7882) додані в консолі
+  Hetzner і записані в `infra/terraform/environments/prod-hetzner/main.tf`.
+  Не зроблено: збільшення UDP-буфера ядра, строки зберігання записів дзвінків.
 - `Permissions-Policy` у `Caddyfile`: `camera=(self), microphone=(self),
   display-capture=(self), geolocation=()`.
 

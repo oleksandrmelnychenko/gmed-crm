@@ -103,8 +103,8 @@ services:
       timeout: 5s
       retries: 3
 
-  # Video calls media server (DEV only; PROD has no such service and the
-  # backend keeps the feature off there). The browser reaches its signalling
+  # Video calls media server (PROD runs the same service from
+  # docker-compose.prod-hetzner.yml). The browser reaches its signalling
   # through Caddy at /livekit (port 7880 stays internal) and sends media
   # straight to 7882/udp, or 7881/tcp as the fallback. It advertises only
   # GMED_LIVEKIT_NODE_IP and asks no outside STUN server (use_external_ip

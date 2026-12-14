@@ -571,14 +571,24 @@ jobs:
           GMED_INVOICE_PARSER_IMAGE: ghcr.io/example/gmed-invoice-parser@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
           GMED_INVOICE_PARSER_API_KEY: synthetic-compose-validation-key-000000000
           GMED_MT_API_KEY: 0000000000000000000000000000000000000000000000000000000000000000
-        run: >-
-          docker compose
-          -f docker-compose.yml
-          -f docker-compose.release.yml
-          -f docker-compose.hetzner.yml
-          -f docker-compose.prod-hetzner.yml
-          -f docker-compose.ghcr.yml
-          config > /dev/null
+        # Rendered as the deploy's main `up` sees it (no LiveKit values), and
+        # with the `video` profile as scripts/deploy-prod.sh starts LiveKit.
+        run: |
+          for profile in "" video; do
+            if [ -n "$profile" ]; then
+              export GMED_LIVEKIT_URL=http://livekit:7880
+              export GMED_LIVEKIT_API_KEY=synthetic-compose-validation-key
+              export GMED_LIVEKIT_API_SECRET=0000000000000000000000000000000000000000000000000000000000000000
+              export GMED_LIVEKIT_NODE_IP=192.0.2.10
+            fi
+            docker compose ${profile:+--profile "$profile"} \
+              -f docker-compose.yml \
+              -f docker-compose.release.yml \
+              -f docker-compose.hetzner.yml \
+              -f docker-compose.prod-hetzner.yml \
+              -f docker-compose.ghcr.yml \
+              config > /dev/null
+          done
 
       - name: Validate DEV Hetzner compose stack
         if: matrix.image == 'compose'
