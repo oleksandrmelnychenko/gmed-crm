@@ -14,7 +14,7 @@ import { CONTRAST_LEVEL_TEXT } from "@/components/appearance-menu";
 import { Button } from "@/components/ui/button";
 import { useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
 import {
-  addAppearanceTheme, BUILTIN_THEMES, CONTRAST_LEVELS, DEFAULT_THEME, withControls, MAX_THEME_JSON_LENGTH,
+  addAppearanceTheme, BUILTIN_THEMES, CONTRAST_LEVELS, DEFAULT_SELECTED_THEME_ID, withControls, MAX_THEME_JSON_LENGTH,
   parseAppearanceTheme, ThemeValidationError, type AppearanceTheme, type ThemeErrorCode,
 } from "@/lib/appearance-theme";
 import { useAppearanceTheme } from "@/lib/use-appearance-theme";
@@ -130,11 +130,11 @@ export function AppearanceSettings() {
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={exportTheme}><Download />{text.export}</Button>
           <Button size="sm" variant="ghost" onClick={async () => {
-            try { await save(p => ({ ...p, selectedId: DEFAULT_THEME.id, controls: undefined })); setNotice({ error: false, message: text.saved }); }
+            try { await save(p => ({ ...p, selectedId: DEFAULT_SELECTED_THEME_ID, controls: undefined })); setNotice({ error: false, message: text.saved }); }
             catch (cause) { fail(cause); }
           }}>{text.reset}</Button>
           {!BUILTIN_THEMES.some((item) => item.id === theme.id) ? <Button size="sm" variant="ghost" onClick={async () => {
-            try { await save(p => ({ ...p, selectedId: DEFAULT_THEME.id, themes: p.themes.filter((item) => item.id !== theme.id) })); setNotice(null); } catch (cause) { fail(cause); }
+            try { await save(p => ({ ...p, selectedId: DEFAULT_SELECTED_THEME_ID, themes: p.themes.filter((item) => item.id !== theme.id) })); setNotice(null); } catch (cause) { fail(cause); }
           }}>{text.remove}</Button> : null}
         </div>
         <AppearanceControlColors onError={fail} />

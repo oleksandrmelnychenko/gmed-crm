@@ -27,13 +27,14 @@ export function PortalStatCard({ label, value, description, className }: Compone
 
 export { PortalDateChip } from "@/components/ui/portal-date-chip";
 
-export function PortalSummary({ items }: { items: { label: string; value: ReactNode; visible: boolean }[] }) {
+export function PortalSummary({ items }: { items: { label: string; value: ReactNode; note?: ReactNode; visible: boolean }[] }) {
   const visible = items.filter((item) => item.visible);
   if (!visible.length) return null;
   return <dl className="flex flex-wrap gap-x-5 gap-y-2 rounded-xl border border-border/60 bg-card px-3 py-2.5">
     {visible.map((item) => <div key={item.label} className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
       <dt className="text-sm text-muted-foreground">{item.label}</dt>
       <dd className="font-semibold tabular-nums text-foreground">{item.value}</dd>
+      {item.note ? <dd className="text-xs font-normal text-muted-foreground">{item.note}</dd> : null}
     </div>)}
   </dl>;
 }

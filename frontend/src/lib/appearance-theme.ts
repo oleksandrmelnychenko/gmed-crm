@@ -42,6 +42,14 @@ export const DEFAULT_THEME: AppearanceTheme = {
 };
 
 export const BUILTIN_THEMES: readonly AppearanceTheme[] = [DEFAULT_THEME, {
+  // Graphite with the contrast taken down: a near-white page, softer text and a muted violet main button.
+  version: 1, id: "gmed-light", name: "GMED Light", colors: {
+    background: "#f7f8fa", surface: "#ffffff", text: "#24262d", textMuted: "#5c6272",
+    primary: "#4f46a8", primaryText: "#ffffff", muted: "#f6f7f9", accent: "#eff1f5",
+    border: "#e8eaf0", inputBorder: "#8e93a4", field: "#ffffff", focus: "#8a82d0", sidebar: "#fcfcfd",
+    headingMarker: "#ed6e2c", rowAlternate: "#fafbfc", rowHover: "#f3f4f7", rowActive: "#eff1f5", rowSelected: "#e9ecf2",
+  },
+}, {
   version: 1, id: "gmed-orange", name: "GMED Orange", colors: {
     background: "#f6f7fa", surface: "#ffffff", text: "#2f2f36", textMuted: "#646977",
     primary: "#c64e1d", primaryText: "#ffffff", muted: "#f7f8fa", accent: "#eff1f5",
@@ -216,7 +224,9 @@ function parseControlColors(value: unknown): ControlColors {
   }
   return controls;
 }
-export const EMPTY_APPEARANCE: AppearancePreferences = { selectedId: DEFAULT_THEME.id, themes: [] };
+/** What a person without an own choice sees. Graphite (`DEFAULT_THEME`) stays the palette of the stylesheet itself. */
+export const DEFAULT_SELECTED_THEME_ID = "gmed-light";
+export const EMPTY_APPEARANCE: AppearancePreferences = { selectedId: DEFAULT_SELECTED_THEME_ID, themes: [] };
 export const appearanceStorageKey = (userId: string) => `gmed.appearance.v1.${encodeURIComponent(userId)}`;
 
 export function parseAppearancePreferences(raw: string | null): AppearancePreferences {
@@ -231,7 +241,7 @@ export function parseAppearancePreferences(raw: string | null): AppearancePrefer
         if (!BUILTIN_THEMES.some((item) => item.id === theme.id) && !themes.some((item) => item.id === theme.id)) themes.push(theme);
       } catch { void 0; }
     }
-    const selectedId = [...BUILTIN_THEMES, ...themes].some((item) => item.id === stored.selectedId) ? String(stored.selectedId) : DEFAULT_THEME.id;
+    const selectedId = [...BUILTIN_THEMES, ...themes].some((item) => item.id === stored.selectedId) ? String(stored.selectedId) : DEFAULT_SELECTED_THEME_ID;
     const contrast = isContrastLevel(stored.contrast) && stored.contrast !== "standard" ? { contrast: stored.contrast } : {};
     const controls = parseControlColors(stored.controls);
     return { selectedId, themes, ...contrast, ...(Object.keys(controls).length ? { controls } : {}) };

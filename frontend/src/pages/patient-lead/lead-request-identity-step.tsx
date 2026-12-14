@@ -147,7 +147,7 @@ export const OwnRepresentativeDocumentSection = memo(function OwnRepresentativeD
         ) : (
           <div
             role="note"
-            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm leading-6 text-muted-foreground [&_button]:mt-0"
             data-testid="lead-request-own-document-needs-person"
           >
             <p>{text.ownRepresentativeDocumentNeedsPerson(text.sectionLegalRepresentatives)}</p>

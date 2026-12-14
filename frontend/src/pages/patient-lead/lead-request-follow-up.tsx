@@ -144,7 +144,7 @@ function followUpBlockTitle(
 
 const BLOCK_ICONS = {R: UsersRound, A: Landmark, B: Handshake, C: CreditCard, F: Globe, G: ContactRound, H: BriefcaseBusiness, I: IdCard, J: Network, K: UserRound, L: ListChecks};
 
-const FULL_ROW = "sm:col-span-2 lg:col-span-3";
+const FULL_ROW = "sm:col-span-2";
 /** The blocks about the patient's own person (not the payer, not the representatives). */
 const SUBJECT_BLOCKS = new Set<FollowUpBlock>(["K", "L", "F", "H", "I", "J"]);
 const EMPTY_DOCUMENTS: LeadRequestDocument[] = [];
@@ -657,7 +657,7 @@ const FundsBlock = memo(function FundsBlock({
           {text.extraChoosePayer(text.steps.billing)}
         </p>
       ) : null}
-      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
         {asks.payer_funds ? (
           <>
             {sources("payer_funds_source")}
@@ -737,7 +737,7 @@ const RelationshipBlock = memo(function RelationshipBlock({
   if (request.payer?.payer_kind !== "third_party") return <p className="text-sm text-muted-foreground">{text.followUpNothingNeeded}</p>;
   return (
     <div className="space-y-3">
-      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
         {asks("payment_background") ? <IdentificationFormField form={form} field="payment_background" text={text} required={missing.includes("payment_background")} className={FULL_ROW}>
           <IdentificationTextArea form={form} field="payment_background" />
         </IdentificationFormField> : null}
@@ -780,7 +780,7 @@ const BirthBlock = memo(function BirthBlock({
   guardian: boolean;
 }) {
   return (
-    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
       <IdentificationFormField form={form} field="former_names" text={text} guardian={guardian}>
         <IdentificationTextInput form={form} field="former_names" maxLength={200} />
       </IdentificationFormField>
@@ -808,7 +808,7 @@ const ResidenceBlock = memo(function ResidenceBlock({
 }) {
   const stayReasonOptions = useMemo(() => pick(text.stayReasonOptions, STAY_REASONS), [text.stayReasonOptions]);
   return (
-    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
       <IdentificationFormField form={form} field="residence_since" text={text} guardian={guardian} required>
         <IdentificationTextInput form={form} field="residence_since" maxLength={60} />
         <p className="mt-1 text-xs leading-5 text-muted-foreground" data-testid="lead-request-residence-since-hint">{text.residenceSinceHint}</p>
@@ -846,7 +846,7 @@ const OfficeBlock = memo(function OfficeBlock({
   relatedAsked: boolean;
 }) {
   return (
-    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
       <IdentificationFormField form={form} field="pep_office" text={text} required className="sm:col-span-2">
         <IdentificationTextInput form={form} field="pep_office" maxLength={2000} />
       </IdentificationFormField>
@@ -875,7 +875,7 @@ const SanctionsLinkBlock = memo(function SanctionsLinkBlock({ form, text }: { fo
     [text.sanctionsLinkKindOptions],
   );
   return (
-    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
       <IdentificationFormField form={form} field="sanctions_link_name" text={text} required className="sm:col-span-2">
         <IdentificationTextInput form={form} field="sanctions_link_name" maxLength={2000} />
       </IdentificationFormField>

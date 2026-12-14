@@ -211,12 +211,12 @@ export function SendStep({
         <RequestSummary groups={summaryGroups} />
         {missingCount > 0 || !inquiryConsent || !healthConsent ? (
           <div
-            className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+            className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
             data-testid="lead-request-missing"
           >
             <p className="font-medium">{text.missingTitle}</p>
             {!inquiryConsent ? (
-              <ul className="list-disc space-y-0.5 pl-5">
+              <ul className="space-y-1">
                 <li>
                   <MissingItemLink field="inquiry_consent" onClick={() => onEdit("person", { field: "inquiry_consent" })}>
                     {text.inquiryConsentMissing}
@@ -225,7 +225,7 @@ export function SendStep({
               </ul>
             ) : null}
             {!healthConsent ? (
-              <ul className="list-disc space-y-0.5 pl-5" data-testid="lead-request-missing-health-consent">
+              <ul className="space-y-1" data-testid="lead-request-missing-health-consent">
                 <li>
                   <MissingItemLink field="health_consent" onClick={() => onEdit("documents", { field: "health_consent" })}>
                     {text.healthConsentMissing}
@@ -235,7 +235,7 @@ export function SendStep({
             ) : null}
             {otherMissing.length > 0 ? <div data-testid="lead-request-missing-other">
               <p className="text-xs font-semibold">{text.furtherDetails}</p>
-              <ul className="list-disc space-y-0.5 pl-5">{otherMissing.map((field) => <li key={field}>
+              <ul className="space-y-1">{otherMissing.map((field) => <li key={field}>
                 {submitFieldLabel(text, field as SubmitField, guardian, request.payer?.payer_type, request.minor, who)}
               </li>)}</ul>
             </div> : null}
@@ -243,12 +243,12 @@ export function SendStep({
               <div key={step} data-testid={`lead-request-missing-${step}`}>
                 <button
                   type="button"
-                  className="inline-flex min-h-10 items-center py-1 text-left text-xs font-semibold underline-offset-2 hover:underline sm:inline sm:min-h-0 sm:py-0"
+                  className="text-left text-xs font-semibold underline-offset-2 hover:underline"
                   onClick={() => onEdit(step, { field: byStep[step][0] })}
                 >
                   {text.steps[step]}
                 </button>
-                <ul className="list-disc space-y-1 pl-5 sm:space-y-0.5">
+                <ul className="mt-1 space-y-1">
                   {byStep[step].map((field) => (
                     <li key={field} className="break-words">
                       <MissingItemLink field={field} onClick={() => onEdit(step, { field })}>
@@ -260,8 +260,8 @@ export function SendStep({
               </div>
             ))}
             {previewMissing.length > 0 ? <div data-testid="lead-request-missing-follow_up">
-              <button type="button" className="inline-flex min-h-10 items-center py-1 text-left text-xs font-semibold underline-offset-2 hover:underline sm:inline sm:min-h-0 sm:py-0" onClick={() => onEdit("follow_up", { field: `${previewMissing[0].block}:${previewMissing[0].key}` })}>{text.steps.follow_up}</button>
-              <ul className="list-disc space-y-1 pl-5 sm:space-y-0.5">{previewMissing.map(({ block, key }) => <li key={`${block}:${key}`} className="break-words">
+              <button type="button" className="text-left text-xs font-semibold underline-offset-2 hover:underline" onClick={() => onEdit("follow_up", { field: `${previewMissing[0].block}:${previewMissing[0].key}` })}>{text.steps.follow_up}</button>
+              <ul className="mt-1 space-y-1">{previewMissing.map(({ block, key }) => <li key={`${block}:${key}`} className="break-words">
                 <MissingItemLink field={`${block}:${key}`} onClick={() => onEdit("follow_up", { field: `${block}:${key}` })}>
                   {followUpFieldLabel(text, key, guardian, request.follow_up?.representatives, extraWorkSubject(request))}
                 </MissingItemLink>

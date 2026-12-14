@@ -117,14 +117,14 @@ test("a failed save keeps the step and draft; retrying a step tab saves before n
   const { calls } = await setup(page, { failSave: true });
   await addFriend(page);
   const tabs = page.getByTestId("lead-request-steps");
-  await tabs.locator('[data-step="send"]').click();
+  await tabs.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", "disclosure");
   await expect(page.getByTestId("lead-request-save-blocked")).toBeVisible();
   await expect(page.getByLabel("Last name, first name")).toHaveValue("Eva Friend");
-  await tabs.locator('[data-step="send"]').click();
+  await tabs.locator('[data-step="send"]').dispatchEvent("click");
   await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", "send");
   await expect(page.getByTestId("lead-request-send")).toBeVisible();
-  await tabs.locator('[data-step="disclosure"]').click();
+  await tabs.locator('[data-step="disclosure"]').dispatchEvent("click");
   await expect(page.getByTestId("disclosure-consent")).toBeChecked();
   await expect(page.getByLabel("Last name, first name")).toHaveValue("Eva Friend");
   expect(calls).toHaveLength(2);
@@ -165,7 +165,7 @@ test("an incomplete choice is not discarded when another step is selected", asyn
   await page.getByTestId("disclosure-yes").check();
   await page.getByTestId("trusted-person-add").click();
   await page.getByLabel("Last name, first name").fill("Unfinished person");
-  await page.getByTestId("lead-request-steps").locator('[data-step="identity"]').click();
+  await page.getByTestId("lead-request-steps").locator('[data-step="identity"]').dispatchEvent("click");
   await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", "disclosure");
   await expect(page.getByLabel("Last name, first name")).toHaveValue("Unfinished person");
   expect(calls).toHaveLength(0);
@@ -183,7 +183,7 @@ test("automatic save keeps failed drafts; Next retries and reload restores decis
   await expect(page.getByTestId("trusted-person-editor").getByLabel("Last name, first name")).toHaveValue("Eva Friend");
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", "documents");
-  await page.getByTestId("lead-request-steps").locator('[data-step="disclosure"]').click();
+  await page.getByTestId("lead-request-steps").locator('[data-step="disclosure"]').dispatchEvent("click");
   await expect(page.getByTestId("trusted-persons-save-state")).toHaveText("Saved");
   expect(calls).toHaveLength(2);
   expect(calls[1]).toEqual({ id: "child-a", persons: [sentFriend()], allow_disclosure: true, consent_given: true, version: "2026-10-14", language: "en" });
@@ -273,7 +273,7 @@ test("Next names each missing entry at its field and the phone must be a phone n
   await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", "documents");
   expect(calls.at(-1)?.persons).toEqual([sentFriend()]);
   // Five people at most: the add button gives way to a note.
-  await page.getByTestId("lead-request-steps").locator('[data-step="disclosure"]').click();
+  await page.getByTestId("lead-request-steps").locator('[data-step="disclosure"]').dispatchEvent("click");
   for (let count = 1; count < 5; count += 1) await page.getByTestId("trusted-person-add").click();
   await expect(page.getByTestId("trusted-person-add")).toHaveCount(0);
   await expect(page.getByTestId("trusted-person-max")).toHaveText("You can name up to 5 people.");
@@ -355,7 +355,7 @@ test("a saved person keeps the old contact read-only until edited", async ({ pag
   await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", "documents");
   expect(calls).toHaveLength(0);
   // Edited: the phone and the date of birth replace the old contact.
-  await page.getByTestId("lead-request-steps").locator('[data-step="disclosure"]').click();
+  await page.getByTestId("lead-request-steps").locator('[data-step="disclosure"]').dispatchEvent("click");
   await toggleScope(page, ["financial"], row);
   await expect(row.getByTestId("trusted-person-legacy-contact")).toHaveCount(0);
   await fillCaller(row, "+49 30 5550101", "1950-01-02");

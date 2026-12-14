@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+
+import { cn } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
 import { payerPhoneAcceptable } from "@/lib/payer-phone";
@@ -318,6 +320,7 @@ export function PayerLinkForm({
   signature = null,
   softNext = false,
   documentData = false,
+  intro,
   onQuestionnaire,
   onLinkProblem,
 }: {
@@ -328,6 +331,8 @@ export function PayerLinkForm({
   signature?: PayerSignaturePackage | null;
   softNext?: boolean;
   documentData?: boolean;
+  /** The page's own heading: with it the form is laid out as the cabinets' blocks, a cap and a step card. */
+  intro?: ReactNode;
   onQuestionnaire: (questionnaire: PayerQuestionnaire) => void;
   onLinkProblem: (problem: LinkProblem) => void;
 }) {
@@ -346,6 +351,7 @@ export function PayerLinkForm({
       lang={lang}
       softNext={softNext}
       documentData={documentData}
+      intro={intro}
       onQuestionnaire={onQuestionnaire}
       onLinkProblem={onLinkProblem}
     />
@@ -360,6 +366,7 @@ function DraftForm({
   lang,
   softNext,
   documentData,
+  intro,
   onQuestionnaire,
   onLinkProblem,
 }: {
@@ -370,6 +377,7 @@ function DraftForm({
   lang: string;
   softNext: boolean;
   documentData: boolean;
+  intro?: ReactNode;
   onQuestionnaire: (questionnaire: PayerQuestionnaire) => void;
   onLinkProblem: (problem: LinkProblem) => void;
 }) {
@@ -683,9 +691,18 @@ function DraftForm({
       );
   }
 
+  const blocks = intro !== undefined;
+  const title = (
+    <h2 className="text-base font-semibold leading-snug" data-testid="payer-link-step-title">
+      {stepTitle(text, step, payerType, questionnaire.funds_required !== false)}
+    </h2>
+  );
+
   return (
-    <fieldset disabled={submitting} aria-busy={submitting} className="min-w-0 space-y-5 border-0 p-0" data-testid="payer-link-form" data-step={step}>
-      <div ref={topRef} className="scroll-mt-4 space-y-2">
+    <fieldset disabled={submitting} aria-busy={submitting} className={cn("min-w-0 border-0 p-0", blocks ? "space-y-3" : "space-y-5")} data-testid="payer-link-form" data-step={step}>
+      <div ref={topRef} className={cn("scroll-mt-4", blocks ? "space-y-3 rounded-2xl border border-border/70 bg-card px-4 py-4 sm:px-6" : "space-y-2")}>
+        {intro}
+        <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span data-testid="payer-link-step-of">{text.stepOf(position + 1, steps.length)}</span>
           <SaveIndicator
@@ -696,10 +713,13 @@ function DraftForm({
         <div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
           <div className="h-full rounded-full bg-[var(--brand)] transition-[width]" style={{ width: `${progress}%` }} />
         </div>
-        <h2 className="text-base font-semibold leading-snug" data-testid="payer-link-step-title">
-          {stepTitle(text, step, payerType, questionnaire.funds_required !== false)}
-        </h2>
+        </div>
+        {blocks ? null : title}
       </div>
+
+      <div className={cn(blocks && "rounded-2xl border border-border/70 bg-card")}>
+      {blocks ? <div className="border-b border-border/70 px-4 py-3 sm:px-6">{title}</div> : null}
+      <div className={cn("space-y-5", blocks && "px-4 py-4 sm:px-6 sm:py-5")}>
 
       {notice ? (
         <Notice tone="error" role="alert" testId="payer-link-notice">
@@ -753,6 +773,8 @@ function DraftForm({
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
         ) : null}
+      </div>
+      </div>
       </div>
     </fieldset>
   );

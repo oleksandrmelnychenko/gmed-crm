@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { PageLanguageSwitch } from "@/pages/payer-link/page-language-switch";
+import { usePublicCabinetTheme } from "@/pages/payer-link/use-public-cabinet-theme";
 
 import {
   PAY_LANGS,
@@ -41,6 +42,7 @@ const LOADING_TEXT = {
 } as const;
 
 export function PayLinkPage() {
+  usePublicCabinetTheme();
   const { token = "" } = useParams();
   const [params] = useSearchParams();
   const returned = params.get("done") === "1";
@@ -177,7 +179,7 @@ export function PayLinkPage() {
         </div>
       </header>
       <main className="mx-auto w-full max-w-xl flex-1 pt-6 pb-[max(2rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))] pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))] sm:pt-8">
-        <div className="space-y-5 rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-5 sm:py-6">
+        <div className="space-y-5 rounded-2xl border border-border/70 bg-card px-4 py-5 sm:px-5 sm:py-6">
           <h1 className="text-xl font-semibold leading-tight">{text.title}</h1>
           {!info && !problem ? (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

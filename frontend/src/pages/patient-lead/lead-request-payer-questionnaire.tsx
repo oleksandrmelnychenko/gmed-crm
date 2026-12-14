@@ -556,7 +556,7 @@ export function PayerQuestionnaireForm({
         </p>
       ) : null}
         <fieldset disabled={readOnly} className="min-w-0 space-y-3" data-testid="lead-request-payer-fields">
-          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
             {showAdditionalIdentity ? <>
             <LabeledField id={fieldId("salutation")} label={labelOf("salutation")} error={errorFor("salutation")}>
               <NativeComboboxSelect
@@ -618,7 +618,7 @@ export function PayerQuestionnaireForm({
               label={labelOf("occupation")}
               error={errorFor("occupation")}
               required
-              className="sm:col-span-2 lg:col-span-3"
+              className="sm:col-span-2"
             >
               <Input
                 {...control("occupation")}
@@ -868,7 +868,7 @@ export const PayerMissingLists = memo(function PayerMissingLists({
           data-testid={`lead-request-payer-missing-${list.key}`}
         >
           <p className="font-medium">{list.title}</p>
-          <ul className="mt-1 list-disc space-y-1 pl-5 sm:space-y-0.5">
+          <ul className="mt-1 space-y-1 sm:space-y-0.5">
             {list.fields.map((field) => (
               <li key={field}>
                 {goTo && list.section ? (

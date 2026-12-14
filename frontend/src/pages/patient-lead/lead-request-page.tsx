@@ -1,5 +1,5 @@
 import { portalTabTone } from "@/components/ui/portal-tab-style";
-import { HeadingMarker, SectionHeading } from "@/components/ui/section-heading";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { LeadRequestSwitcher, flushAndSwitchRequest } from "./lead-request-switcher";
 import "./lead-request-wizard.css";
 import { Suspense, createContext, lazy, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
@@ -57,6 +57,8 @@ import {
   CabinetGoToContext,
   RequestPatchContext,
   SaveBlockedContext,
+  StepNameContext,
+  StepPositionContext,
   createRequestQueue,
   runWithCleanup,
   type AutosaveFlush,
@@ -758,7 +760,7 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
     <LeadCabinetFrame lang={lang} onLang={chooseLang}>
       {staffMode ? (
         <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100" data-testid="lead-request-staff-mode">
-          <span className="min-w-0 flex-1">{cabinetStaffText(lang).banner}</span>
+          <span className="min-w-0 flex-1 basis-64">{cabinetStaffText(lang).banner}</span>
           {/* In the wizard's dialog, closing the dialog is the way back. */}
           {embedded ? null : (
             <Button type="button" variant="outline" size="sm" onClick={() => staffGo(`/leads?lead=${encodeURIComponent(request.lead_id)}&view=wizard`)}>
@@ -845,7 +847,7 @@ const CabinetLanguageSwitch = memo(function CabinetLanguageSwitch({ lang, onLang
           title={option.name}
           lang={option.value}
           className={cn(
-            "min-h-11 min-w-10 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-7 sm:py-1 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:py-1.5",
+            "min-h-8 min-w-9 rounded-md px-2 py-1 text-xs font-medium transition-colors sm:min-h-7",
             lang === option.value
               ? "bg-muted font-semibold text-foreground ring-1 ring-inset ring-border"
               : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -884,7 +886,6 @@ function LeadRequestView({
 }) {
   const startStep = startStepProp ?? null;
   const syncAddress = syncAddressProp ?? true;
-  const onHome = useLocation().pathname === "/";
   const guardian = request.access_kind === "guardian";
   const patientName = [request.personal_data.first_name, request.personal_data.last_name].filter(Boolean).join(" ");
   const latestRequest = useRef(request);
@@ -1320,7 +1321,7 @@ function LeadRequestView({
         {/* Compact mobile-first header: title + language switch share the top row, deadline & guardian CTA sit neatly below on phones. */}
         <header className="lead-request-header flex flex-col gap-2 border-b border-border/60 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4 sm:gap-y-2 sm:px-5 sm:py-3">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:contents">
-            <h1 className="flex min-w-0 basis-full items-center gap-2 text-base font-semibold leading-tight min-[420px]:basis-0 min-[420px]:flex-1 sm:basis-auto sm:flex-initial">
+            <h1 className="flex min-w-0 flex-1 basis-0 items-center gap-2 text-base font-semibold leading-tight sm:basis-auto sm:flex-initial">
               {/* "Request for your child" only for a parent of a minor, "the child you represent" for its
                   guardian (Vormund); an adult's representative reads "Request for <name>". */}
               <SectionHeading icon={ClipboardList}>{guardian ? guardianCabinetTitle(text, request, patientName) : text.title}</SectionHeading>
@@ -1331,7 +1332,7 @@ function LeadRequestView({
               </div>
             ) : null}
           </div>
-          {(deadline || (onHome && !staffMode && guardian && request.minor && !request.submitted_at)) ? (
+          {deadline ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2 sm:order-2 sm:ml-auto sm:justify-end">
               {/* The server's date is the staff list's: null once the lead is out of the purge
                   (DSGVO signed, qualified). After sending it stays, worded as what happens then (R-11). */}
@@ -1344,16 +1345,6 @@ function LeadRequestView({
                   <p className="min-w-0 break-words font-medium">{request.submitted_at ? text.deadlineSent(deadline) : text.deadline(deadline)}</p>
                 </div>
               ) : null}
-              {onHome && !staffMode && guardian && request.minor && !request.submitted_at && (
-                <Button
-                  type="button"
-                  size="lg"
-                  className="h-auto min-h-11 w-full whitespace-normal py-2 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
-                  onClick={() => go("person", false, { field: "first_name" })}
-                >
-                  {text.fillChildForm}
-                </Button>
-              )}
             </div>
           ) : null}
         </header>
@@ -1371,6 +1362,8 @@ function LeadRequestView({
           />
           {/* A short step keeps its footer at the bottom of the column; a new step fades in instead of jumping. */}
           <CabinetGoToContext.Provider value={goTo}>
+          <StepNameContext.Provider value={text.steps[step]}>
+          <StepPositionContext.Provider value={text.stepOf(position + 1, steps.length)}>
           <div
             // A refused change of the sent request starts the step's forms anew from what GMED has.
             key={`${step}:${formEpoch}`}
@@ -1421,6 +1414,8 @@ function LeadRequestView({
               </Suspense>
             ) : null}
           </div>
+          </StepPositionContext.Provider>
+          </StepNameContext.Provider>
           </CabinetGoToContext.Provider>
         </div>
       </article>
@@ -1548,9 +1543,8 @@ const StepNavBar = memo(function StepNavBar({
               <span className="request-step-label min-w-0 sm:break-words">
                 {text.steps[id]}
               </span>
-              {selected && <span className="hidden self-start pt-[5px] sm:flex"><HeadingMarker /></span>}
               <span aria-hidden="true" data-step-state={done ? "complete" : "pending"} className="request-step-state">
-                {done ? <Check className="size-2.5" strokeWidth={3} /> : null}
+                {done ? <Check className="size-2.5" strokeWidth={3} /> : <span className="request-step-number">{steps.indexOf(id) + 1}</span>}
               </span>
               {count > 0 ? (
                 <>

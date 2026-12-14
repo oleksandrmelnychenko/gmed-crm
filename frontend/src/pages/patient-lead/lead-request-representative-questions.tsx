@@ -243,7 +243,7 @@ const RepresentativeQuestionsForm = memo(function RepresentativeQuestionsForm({
     ? text.payerLegalFields[field as (typeof REPRESENTATIVE_QUESTIONS)[number]]
     : followUpFieldLabel(text, field));
   const renderField = (key: RepresentativeCountryField, control: ReactNode, wide?: boolean) => (
-    <LabeledField id={id(key)} key={key} label={label(key)} required={!readOnly} error={error(key)} question={REPRESENTATIVE_QUESTION_SET.has(key)} className={wide ? "sm:col-span-2 lg:col-span-3" : undefined}>{control}</LabeledField>
+    <LabeledField id={id(key)} key={key} label={label(key)} required={!readOnly} error={error(key)} question={REPRESENTATIVE_QUESTION_SET.has(key)} className={wide ? "sm:col-span-2" : undefined}>{control}</LabeledField>
   );
   const renderInput = (key: RepresentativeCountryField, maxLength?: number) => renderField(key, <Input id={id(key)} className={inputClass} value={draft[key]} maxLength={maxLength ?? 2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} aria-describedby={error(key) ? `${id(key)}-error` : undefined} onChange={(event) => update(key, event.target.value)} />);
   const renderTextarea = (key: RepresentativeCountryField) => renderField(key, <textarea id={id(key)} aria-label={label(key)} className={cn(textareaClass, "text-base md:text-sm")} rows={2} value={draft[key]} maxLength={2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)} />, true);
@@ -270,7 +270,7 @@ const RepresentativeQuestionsForm = memo(function RepresentativeQuestionsForm({
           {lockedOtherGuardianNotice(lang)}
         </CabinetHint>
       ) : null}
-      <div className="grid min-w-0 gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid min-w-0 gap-x-3 gap-y-3 sm:grid-cols-2 cabinet-form-grid">
         {pepOnly ? null : <>
           {renderInput("birth_place", 200)}
           {renderField("birth_country", <CountrySelect value={draft.birth_country || null} lang={lang} className={selectClass} disabled={readOnly} aria-label={`${person.name}: ${label("birth_country")}`} onChange={(value) => update("birth_country", value ?? "")} />)}

@@ -8,6 +8,7 @@ import { startTransition, useCallback, useEffect, useMemo, useReducer, useState 
 import {
   ArrowUpRight,
   CircleAlert,
+  ClipboardCheck,
   CalendarDays,
   Download,
   FileText,
@@ -335,6 +336,9 @@ const PORTAL_DASHBOARD_UI_ES: Record<string, string> = {
   feedback_nps_label: "NPS",
 };
 
+// List rows inside a card are divided lines, not cards of their own.
+const ROW = "rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2.5 shadow-none first:pt-0 last:border-b-0 last:pb-0";
+
 function usePatientDashboardPageContent() {
   const {
     conciergeServiceKindLabel,
@@ -480,7 +484,7 @@ function usePatientDashboardPageContent() {
   const openInvoices = useMemo(() => invoices.filter((item) => isOpenInvoice(item)), [invoices]);
   const recentInvoices = useMemo(() => openInvoices.slice(0, 4), [openInvoices]);
   const overviewActions = useMemo(
-    () => nextActions.filter((item) => item.kind !== "invoice_payment"),
+    () => nextActions.filter((item) => item.kind !== "invoice_payment" && item.kind !== "upcoming_appointment"),
     [nextActions],
   );
   const topNextActions = useMemo(
@@ -667,169 +671,12 @@ function usePatientDashboardPageContent() {
         </Banner>
       ) : null}
 
-      <section className="grid items-start gap-3 lg:grid-cols-2">
-        <Section
-          icon={FileText}
-          title={t.portal_dashboard_recommendations}
-          accessory={
-            <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
-              {t.portal_dashboard_open_all}
-            </StaffLink>
-          }
-        >
-          <div className="space-y-2">
-            {recentRecommendations.length === 0 ? (
-              <EmptyCell>{t.portal_dashboard_no_recommendations_released_yet}</EmptyCell>
-            ) : (
-              recentRecommendations.map((item) => (
-                <ListItem key={item.recommendation_id || item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
-                      <p className={cn("mt-1", tokens.text.muted)}>
-                        {[portalRecommendationDoctor(item), recommendationTypeLabel(item.recommendation_type)]
-                          .filter(Boolean)
-                          .join(" / ")}
-                      </p>
-                    </div>
-                    <StatusBadge status={item.status} className={recommendationStatusTone(item.status)}>
-                      {portalStatusLabel(item.status)}
-                    </StatusBadge>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                    {item.due_at
-                      ? <PortalDateChip>{formatPortalDate(item.due_at)}</PortalDateChip>
-                      : item.valid_to
-                        ? <PortalDateChip>{l("portal_recommendation_valid_to").replace("{date}", formatPortalDate(item.valid_to))}</PortalDateChip>
-                        : t.portal_dashboard_no_due_date}
-                  </div>
-                </ListItem>
-              ))
-            )}
-          </div>
-        </Section>
-
-        <Section
-          icon={CalendarDays}
-          title={ptx({
-            de: "Anstehende Termine",
-            ru: "Предстоящие события",
-            en: "Upcoming events",
-            es: "Próximos eventos",
-          })}
-          data-testid="portal-upcoming-events"
-        >
-          <div className="space-y-2">
-            {upcomingEvents.length === 0 ? (
-              <EmptyCell>
-                {ptx({
-                  de: "Keine anstehenden Termine.",
-                  ru: "Предстоящих событий нет.",
-                  en: "No upcoming events.",
-                  es: "No hay próximos eventos.",
-                })}
-              </EmptyCell>
-            ) : (
-              upcomingEvents.map((item) => (
-                <ListItem key={item.key}>
-                  <StaffLink to={item.href} className="block space-y-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <div className="flex flex-wrap items-start justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
-                        {item.detail ? <p className={cn("mt-1", tokens.text.muted)}>{item.detail}</p> : null}
-                      </div>
-                      <StatusChip>{item.kindLabel}</StatusChip>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <PortalDateChip>
-                        {item.span
-                          ? multiDayAppointmentLabel(item.span, formatPortalDate)
-                          : `${formatPortalDate(item.date)}${item.time ? ` · ${item.time.slice(0, 5)}` : ""}`}
-                      </PortalDateChip>
-                      {item.overdue ? (
-                        <StatusChip tone="warning">
-                          <CircleAlert aria-hidden="true" className="size-3.5" />
-                          {ptx({ de: "Überfällig", ru: "Просрочено", en: "Overdue", es: "Vencido" })}
-                        </StatusChip>
-                      ) : null}
-                    </div>
-                  </StaffLink>
-                </ListItem>
-              ))
-            )}
-          </div>
-        </Section>
-
-        {recentInvoices.length > 0 ? (
-        <Section
-          className="lg:col-span-2"
-          icon={ReceiptText}
-          title={ptx({
-            de: "Offene Rechnungen",
-            ru: "Неоплаченные счета",
-            en: "Open invoices",
-            es: "Facturas pendientes",
-          })}
-          accessory={
-            <StaffLink to="/invoices" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
-              {t.portal_dashboard_open_all}
-            </StaffLink>
-          }
-        >
-          <div className="space-y-2">
-            {recentInvoices.length === 0 ? (
-              <EmptyCell>{t.portal_dashboard_no_invoices_released_to_the_portal_yet}</EmptyCell>
-            ) : (
-              recentInvoices.map((item) => (
-                <ListItem key={item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-foreground">{item.invoice_number}</p>
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        {item.order_number ? <StatusChip>{item.order_number}</StatusChip> : null}
-                        <span className="font-mono text-xs text-muted-foreground">{t.portal_dashboard_due_2}</span>
-                        <PortalDateChip>{formatPortalDate(item.due_date)}</PortalDateChip>
-                      </div>
-                    </div>
-                    <StatusBadge status={item.status} className={invoiceStatusTone(item.status)}>
-                      {portalStatusLabel(item.status)}
-                    </StatusBadge>
-                  </div>
-                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">{portalInvoiceIsThirdParty(item) ? (
-                    <StatusChip tone="neutral" data-testid="portal-dashboard-invoice-payer">
-                      {portalThirdPartyPayerLabel(item.third_party_payer_name, item.status === "paid", portalLang)}
-                    </StatusChip>
-                  ) : (
-                    <StatusChip tone={isOpenInvoice(item) ? "warning" : "success"}>
-                      <span>{t.portal_dashboard_open}:</span>
-                      {invoiceAmountsVisible(item)
-                        ? <span className="money">{formatPortalCurrency(item.amount_to_pay ?? item.balance_due, item.currency)}</span>
-                        : <span>{t.portal_invoices_hidden}</span>}
-                    </StatusChip>
-                  )}
-                  <PortalPayOnlineButton invoice={item} className="rounded-lg sm:h-8" />
-                  </div>
-                </ListItem>
-              ))
-            )}
-          </div>
-        </Section>
-        ) : null}
-      </section>
-
-        {vitals.length > 0 ? <PortalVitalsTrends points={vitals} /> : null}
-
         <Section
           className="portal-next-actions"
           icon={LayoutGrid}
           title={t.portal_dashboard_next_actions}
           accessory={
-            <div className="flex flex-wrap items-center gap-2">
-              {nextActionKindSummary.map(([kind, count]) => (
-                <CountBadge key={kind}>{formatNextActionKind(kind, t)}: {count}</CountBadge>
-              ))}
-              {urgentNextActionCount > 0 ? <CountBadge>{t.portal_dashboard_priority}: {urgentNextActionCount}</CountBadge> : null}
-            </div>
+urgentNextActionCount > 0 ? <CountBadge>{t.portal_dashboard_priority}: {urgentNextActionCount}</CountBadge> : undefined
           }
         >
           <div className="portal-action-list">
@@ -898,88 +745,217 @@ function usePatientDashboardPageContent() {
       {documentAlerts && documentAlerts.configured_rule_count > 0 ? (
         documentAlerts.document_pack_complete || documentAlerts.missing_documents.length === 0 ? (
           null
-        ) : requiredDocuments && requiredDocuments.ownMissing.length === 0 ? (
-          // sends them for signing (QA 2026-10-12 B2-13, global QA 2026-11-10).
-          <div
-            className="portal-document-complete flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 px-4 py-3"
-            data-testid="portal-dashboard-consents-pending"
-          >
-            <div className="min-w-0 space-y-1.5">
-              <PortalComplete>{l("portal_documents_own_complete_consents_pending")}</PortalComplete>
-              <p className={tokens.text.muted} data-testid="portal-dashboard-consent-hint">
-                {l("portal_documents_consent_sent_by_gmed")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {requiredDocuments.consentsMissing.map((item) => (
-                  <StatusBadge key={item.key} tone="neutral">
-                    {localizeRequiredDocumentLabel(item.key, item.label, l)}
-                  </StatusBadge>
-                ))}
-              </div>
-            </div>
-            <StaffLink to="/documents" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">{t.portal_dashboard_open_documents}</StaffLink>
-          </div>
         ) : requiredDocuments ? (
-          <Banner tone="warning" withIcon>
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-              <div>
-                <p className={tokens.text.eyebrow}>
-                  {t.portal_dashboard_required_documents}
-                </p>
-                <p className="mt-2 text-sm font-semibold text-foreground">
-                  {portalLang === "en" || portalLang === "es"
-                    ? (requiredDocuments.ownMissing.length === 1
-                        ? t.portal_dashboard_missing_required_document_one
-                        : t.portal_dashboard_missing_required_document_many
-                      ).replace("{count}", String(requiredDocuments.ownMissing.length))
-                    : formatPluralCount(lang, requiredDocuments.ownMissing.length, {
-                        one: t.portal_dashboard_missing_required_document_one,
-                        few: t.portal_dashboard_missing_required_document_many,
-                        many: t.portal_dashboard_missing_required_document_many,
-                      })}
-                </p>
-                <p className={cn("mt-1", tokens.text.muted)}>
-                  {t.portal_dashboard_upload_the_missing_items_in_the_portal_so_your_care_team_can_con}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
+          // Own documents and consents are named apart: consents are not uploaded, GMED
+          // sends them for signing (QA 2026-10-12 B2-13, global QA 2026-11-10).
+          <Section
+            icon={ClipboardCheck}
+            title={t.portal_dashboard_required_documents}
+            data-testid={requiredDocuments.ownMissing.length === 0 ? "portal-dashboard-consents-pending" : undefined}
+            accessory={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {requiredDocuments.ownTotal > 0 ? (
+                  <CountBadge>
+                    {t.portal_dashboard_fulfilled}: {requiredDocuments.ownFulfilled}/{requiredDocuments.ownTotal}
+                  </CountBadge>
+                ) : null}
+                <StaffLink
+                  to="/documents"
+                  data-slot="button"
+                  className={cn(buttonVariants({ variant: requiredDocuments.ownMissing.length > 0 ? "default" : "outline" }), "min-h-11 rounded-lg text-xs sm:h-8 sm:min-h-0 pointer-coarse:min-h-11")}
+                >
+                  {t.portal_dashboard_open_documents}
+                </StaffLink>
+              </div>
+            }
+          >
+            <div className="space-y-2">
+              {requiredDocuments.ownMissing.length === 0 ? (
+                <PortalComplete>{l("portal_documents_own_complete_consents_pending")}</PortalComplete>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <p className="min-w-0 flex-1 basis-48 text-sm font-medium text-foreground">
+                    {portalLang === "en" || portalLang === "es"
+                      ? (requiredDocuments.ownMissing.length === 1
+                          ? t.portal_dashboard_missing_required_document_one
+                          : t.portal_dashboard_missing_required_document_many
+                        ).replace("{count}", String(requiredDocuments.ownMissing.length))
+                      : formatPluralCount(lang, requiredDocuments.ownMissing.length, {
+                          one: t.portal_dashboard_missing_required_document_one,
+                          few: t.portal_dashboard_missing_required_document_many,
+                          many: t.portal_dashboard_missing_required_document_many,
+                        })}
+                  </p>
                   {requiredDocuments.ownMissing.map((item) => (
                     <StatusBadge key={item.key} tone="warning">
                       {localizeRequiredDocumentLabel(item.key, item.label, l)}
                     </StatusBadge>
                   ))}
                 </div>
-                {requiredDocuments.consentsMissing.length > 0 ? (
-                  <div className="mt-3 space-y-1.5">
-                    <p className={tokens.text.muted} data-testid="portal-dashboard-consent-hint">
-                      {l("portal_documents_consent_sent_by_gmed")}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {requiredDocuments.consentsMissing.map((item) => (
-                        <StatusBadge key={item.key} tone="neutral">
-                          {localizeRequiredDocumentLabel(item.key, item.label, l)}
-                        </StatusBadge>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <CountBadge>
-                  {t.portal_dashboard_fulfilled}: {requiredDocuments.ownFulfilled}/{requiredDocuments.ownTotal}
-                </CountBadge>
-                <StaffLink
-                  to="/documents"
-                  data-slot="button"
-                  data-variant="outline"
-                  className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton, "min-h-11 w-full sm:min-h-9 sm:w-auto pointer-coarse:min-h-11")}
-                >
-                  {t.portal_dashboard_open_documents}
-                </StaffLink>
-              </div>
+              )}
+              {requiredDocuments.consentsMissing.length > 0 ? (
+                <p className={tokens.text.muted} data-testid="portal-dashboard-consent-hint">
+                  {l("portal_documents_consent_sent_by_gmed")}
+                </p>
+              ) : null}
             </div>
-          </Banner>
+          </Section>
         ) : null
       ) : null}
+
+      <section className="grid items-start gap-3 lg:grid-cols-2">
+        <div className="min-w-0 space-y-3">
+        <Section
+          icon={CalendarDays}
+          title={ptx({
+            de: "Anstehende Termine",
+            ru: "Предстоящие события",
+            en: "Upcoming events",
+            es: "Próximos eventos",
+          })}
+          data-testid="portal-upcoming-events"
+        >
+          <div className="space-y-2">
+            {upcomingEvents.length === 0 ? (
+              <EmptyCell>
+                {ptx({
+                  de: "Keine anstehenden Termine.",
+                  ru: "Предстоящих событий нет.",
+                  en: "No upcoming events.",
+                  es: "No hay próximos eventos.",
+                })}
+              </EmptyCell>
+            ) : (
+              upcomingEvents.map((item) => (
+                <ListItem key={item.key} className={ROW}>
+                  <StaffLink to={item.href} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <div className="min-w-0 flex-1 basis-56">
+                      <p className="text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{tr(item.title)}</p>
+                      {item.detail ? <p className={cn("mt-0.5", tokens.text.muted)}>{item.detail}</p> : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusChip>{item.kindLabel}</StatusChip>
+                      <PortalDateChip>
+                        {item.span
+                          ? multiDayAppointmentLabel(item.span, formatPortalDate)
+                          : `${formatPortalDate(item.date)}${item.time ? ` · ${item.time.slice(0, 5)}` : ""}`}
+                      </PortalDateChip>
+                      {item.overdue ? (
+                        <StatusChip tone="warning">
+                          <CircleAlert aria-hidden="true" className="size-3.5" />
+                          {ptx({ de: "Überfällig", ru: "Просрочено", en: "Overdue", es: "Vencido" })}
+                        </StatusChip>
+                      ) : null}
+                    </div>
+                  </StaffLink>
+                </ListItem>
+              ))
+            )}
+          </div>
+        </Section>
+
+        </div>
+        <div className="min-w-0 space-y-3">
+        {recentInvoices.length > 0 ? (
+        <Section
+          icon={ReceiptText}
+          title={ptx({
+            de: "Offene Rechnungen",
+            ru: "Неоплаченные счета",
+            en: "Open invoices",
+            es: "Facturas pendientes",
+          })}
+          accessory={
+            <StaffLink to="/invoices" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
+              {t.portal_dashboard_open_all}
+            </StaffLink>
+          }
+        >
+          <div className="space-y-2">
+            {recentInvoices.length === 0 ? (
+              <EmptyCell>{t.portal_dashboard_no_invoices_released_to_the_portal_yet}</EmptyCell>
+            ) : (
+              recentInvoices.map((item) => (
+                <ListItem key={item.id} className={ROW}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-foreground">{item.invoice_number}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {item.order_number ? <StatusChip>{item.order_number}</StatusChip> : null}
+                        <span className="font-mono text-xs text-muted-foreground">{t.portal_dashboard_due_2}</span>
+                        <PortalDateChip>{formatPortalDate(item.due_date)}</PortalDateChip>
+                      </div>
+                    </div>
+                    <StatusBadge status={item.status} className={invoiceStatusTone(item.status)}>
+                      {portalStatusLabel(item.status)}
+                    </StatusBadge>
+                  </div>
+                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">{portalInvoiceIsThirdParty(item) ? (
+                    <StatusChip tone="neutral" data-testid="portal-dashboard-invoice-payer">
+                      {portalThirdPartyPayerLabel(item.third_party_payer_name, item.status === "paid", portalLang)}
+                    </StatusChip>
+                  ) : (
+                    <StatusChip tone={isOpenInvoice(item) ? "warning" : "success"}>
+                      <span>{t.portal_dashboard_open}:</span>
+                      {invoiceAmountsVisible(item)
+                        ? <span className="money">{formatPortalCurrency(item.amount_to_pay ?? item.balance_due, item.currency)}</span>
+                        : <span>{t.portal_invoices_hidden}</span>}
+                    </StatusChip>
+                  )}
+                  <PortalPayOnlineButton invoice={item} className="rounded-lg sm:h-8" />
+                  </div>
+                </ListItem>
+              ))
+            )}
+          </div>
+        </Section>
+        ) : null}
+        <Section
+          icon={FileText}
+          title={t.portal_dashboard_recommendations}
+          accessory={
+            <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
+              {t.portal_dashboard_open_all}
+            </StaffLink>
+          }
+        >
+          <div className="space-y-2">
+            {recentRecommendations.length === 0 ? (
+              <EmptyCell>{t.portal_dashboard_no_recommendations_released_yet}</EmptyCell>
+            ) : (
+              recentRecommendations.map((item) => (
+                <ListItem key={item.recommendation_id || item.id} className={ROW}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
+                      <p className={cn("mt-1", tokens.text.muted)}>
+                        {[portalRecommendationDoctor(item), recommendationTypeLabel(item.recommendation_type)]
+                          .filter(Boolean)
+                          .join(" / ")}
+                      </p>
+                    </div>
+                    <StatusBadge status={item.status} className={recommendationStatusTone(item.status)}>
+                      {portalStatusLabel(item.status)}
+                    </StatusBadge>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                    {item.due_at
+                      ? <PortalDateChip>{formatPortalDate(item.due_at)}</PortalDateChip>
+                      : item.valid_to
+                        ? <PortalDateChip>{l("portal_recommendation_valid_to").replace("{date}", formatPortalDate(item.valid_to))}</PortalDateChip>
+                        : t.portal_dashboard_no_due_date}
+                  </div>
+                </ListItem>
+              ))
+            )}
+          </div>
+        </Section>
+
+        </div>
+      </section>
+
+        {vitals.length > 0 ? <PortalVitalsTrends points={vitals} /> : null}
 
       <section className="grid items-start gap-3 lg:grid-cols-2">
         {recentServices.length > 0 ? (
@@ -997,7 +973,7 @@ function usePatientDashboardPageContent() {
               <EmptyCell>{t.portal_dashboard_no_services_yet}</EmptyCell>
             ) : (
               recentServices.map((item) => (
-                <ListItem key={item.id}>
+                <ListItem key={item.id} className={ROW}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
@@ -1035,7 +1011,7 @@ function usePatientDashboardPageContent() {
               <EmptyCell>{t.portal_dashboard_no_privacy_requests_submitted_yet}</EmptyCell>
             ) : (
               recentRequests.map((item) => (
-                <ListItem key={item.id}>
+                <ListItem key={item.id} className={ROW}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">
@@ -1076,7 +1052,7 @@ function usePatientDashboardPageContent() {
               <EmptyCell>{t.portal_dashboard_no_feedback_submitted_yet}</EmptyCell>
             ) : (
               recentFeedback.map((item) => (
-                <ListItem key={item.id}>
+                <ListItem key={item.id} className={ROW}>
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">

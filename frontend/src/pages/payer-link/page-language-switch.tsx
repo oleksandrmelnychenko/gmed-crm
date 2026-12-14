@@ -26,8 +26,10 @@ export function PageLanguageSwitch<L extends string>({
           title={option.name}
           lang={option.value}
           className={cn(
-            "min-h-11 min-w-11 rounded-md px-2.5 py-1 text-xs font-medium transition-colors lg:min-h-8 lg:min-w-9 lg:px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:px-2.5",
-            lang === option.value ? "bg-[var(--brand)] text-white" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            "min-h-8 min-w-9 rounded-md px-2 py-1 text-xs font-medium transition-colors sm:min-h-7",
+            lang === option.value
+              ? "bg-muted font-semibold text-foreground ring-1 ring-inset ring-border"
+              : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
           )}
           onClick={() => onChange(option.value)}
         >

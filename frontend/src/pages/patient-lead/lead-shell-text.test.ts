@@ -84,10 +84,10 @@ describe("lead cabinet shell texts", () => {
       }
     }
     expect(leadShellText("de")).not.toHaveProperty("accountCaption");
-    expect(leadShellText("de").nav.after_request).toBe("Was nach der Anfrage kommt");
-    expect(leadShellText("ru").nav.after_request).toBe("Что будет после заявки");
-    expect(leadShellText("uk").nav.after_request).toBe("Що буде після заявки");
-    expect(leadShellText("en").nav.after_request).toBe("What comes after your request");
+    expect(leadShellText("de").nav.after_request).toBe("Nach der Anfrage");
+    expect(leadShellText("ru").nav.after_request).toBe("После заявки");
+    expect(leadShellText("uk").nav.after_request).toBe("Після заявки");
+    expect(leadShellText("en").nav.after_request).toBe("After your request");
     expect(leadPortalFeatureLabels("de")).toEqual([
       "Dashboard", "Meine Benachrichtigungen", "Chat", "Meine Termine", "Meine Empfehlungen",
       "Meine Dokumente", "Meine Abonnements", "Meine Rechnungen", "Mein Feedback", "Datenschutz",

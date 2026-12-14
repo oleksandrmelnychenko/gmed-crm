@@ -83,7 +83,7 @@ const de: LeadShellText = {
     invoices: "Meine Rechnungen",
     feedback: "Mein Feedback",
     privacy: "Datenschutz",
-    after_request: "Was nach der Anfrage kommt",
+    after_request: "Nach der Anfrage",
   },
   planDialog: {
     title: "Patientenbereich",
@@ -129,7 +129,7 @@ const ru: LeadShellText = {
     invoices: "Мои счета",
     feedback: "Мои отзывы",
     privacy: "Конфиденциальность",
-    after_request: "Что будет после заявки",
+    after_request: "После заявки",
   },
   planDialog: {
     title: "Раздел пациента",
@@ -175,7 +175,7 @@ const uk: LeadShellText = {
     invoices: "Мої рахунки",
     feedback: "Мої відгуки",
     privacy: "Конфіденційність",
-    after_request: "Що буде після заявки",
+    after_request: "Після заявки",
   },
   planDialog: {
     title: "Розділ пацієнта",
@@ -221,7 +221,7 @@ const en: LeadShellText = {
     invoices: "My invoices",
     feedback: "My feedback",
     privacy: "Privacy",
-    after_request: "What comes after your request",
+    after_request: "After your request",
   },
   planDialog: {
     title: "Patient area",

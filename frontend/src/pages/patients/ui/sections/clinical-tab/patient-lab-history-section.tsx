@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from "react";
-import { FlaskConical, Merge, TestTubes } from "lucide-react";
+import { FlaskConical, Merge, Droplet } from "lucide-react";
 
 import { DataTable } from "@/components/data-table/data-table";
 import type { ColumnDef } from "@/components/data-table/types";
@@ -292,7 +292,7 @@ export function PatientLabHistorySection({
       <section className="rounded-xl border border-border/70 bg-card">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground"><SectionHeading icon={TestTubes}>{tx("История анализов", "Laborverlauf")}</SectionHeading></h3>
+            <h3 className="text-sm font-semibold text-foreground"><SectionHeading icon={Droplet}>{tx("История анализов", "Laborverlauf")}</SectionHeading></h3>
             <CountBadge>{formatCount(uiLang(tx), labResultGroups.length, PARAMETER_WORDS)}</CountBadge>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">

@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { apiFetch } from "./api";
-import { appearanceStorageKey, BUILTIN_THEMES, DEFAULT_THEME, parseAppearancePreferences, type AppearancePreferences } from "./appearance-theme";
+import { appearanceStorageKey, BUILTIN_THEMES, DEFAULT_SELECTED_THEME_ID, DEFAULT_THEME, parseAppearancePreferences, type AppearancePreferences } from "./appearance-theme";
 
 type Update = (current: AppearancePreferences) => AppearancePreferences;
 const Context = createContext<{ preferences: AppearancePreferences; save: (update: Update) => Promise<void> } | null>(null);
@@ -85,6 +85,7 @@ export function useAppearanceTheme() {
   if (!context) throw new Error("AppearanceProvider required");
   const { preferences, save } = context;
   const themes = useMemo(() => [...BUILTIN_THEMES, ...preferences.themes], [preferences.themes]);
-  const theme = themes.find((item) => item.id === preferences.selectedId) ?? DEFAULT_THEME;
+  const theme = themes.find((item) => item.id === preferences.selectedId)
+    ?? BUILTIN_THEMES.find((item) => item.id === DEFAULT_SELECTED_THEME_ID) ?? DEFAULT_THEME;
   return { theme, themes, preferences, contrast: preferences.contrast ?? "standard", controls: preferences.controls, save };
 }

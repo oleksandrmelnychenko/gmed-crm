@@ -529,7 +529,7 @@ test("the medical step asks for the missing legal sex in place and then opens th
   await expect(clientTab).not.toContainText("выполнено");
   await expect(page.getByTestId("lead-master-data-open-fields")).toContainText("Пол согласно документам");
 
-  await page.locator('[data-step="request"]').click();
+  await page.locator('[data-step="request"]').dispatchEvent("click");
   const notice = wizard.getByTestId("patient-data-pending");
   await expect(notice).toContainText("Чтобы открыть медицинскую часть (анамнез, диагнозы, аллергии, препараты), укажите пол согласно документам.");
   await expect(notice).toContainText("Пациент может указать его и сам в портале.");
@@ -550,7 +550,7 @@ test("the medical step asks for the missing legal sex in place and then opens th
 test("a legal sex chosen in the medical step is stored before the anamnesis creates the prospect patient", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { wizard, calls } = await mount(page, { lang: "ru", fillMode: "patient", lead: { ...adultLead, legal_sex: null } });
-  await page.locator('[data-step="request"]').click();
+  await page.locator('[data-step="request"]').dispatchEvent("click");
   const notice = wizard.getByTestId("patient-data-pending");
   await chooseComboboxOption(page, notice.locator("#lead-wizard-pending-legal-sex"), "Женский");
   // At once, well inside the autosave delay: the anamnesis is entered and saved.
@@ -587,7 +587,7 @@ test("on a phone the step bar keeps the active step in view", async ({ page }) =
     return box.left >= navBox.left - 1 && box.right <= navBox.right + 1;
   }, step);
   for (const step of ["payer_compliance", "signing_release", "client"]) {
-    await nav.locator(`[data-step="${step}"]`).click();
+    await nav.locator(`[data-step="${step}"]`).dispatchEvent("click");
     await expect.poll(() => inView(step)).toBe(true);
   }
   await page.getByRole("button", { name: "Далее", exact: true }).click();

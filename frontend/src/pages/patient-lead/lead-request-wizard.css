@@ -43,6 +43,16 @@
   opacity: 1;
 }
 
+/* A main action that waits for something (a consent, an upload in flight) still reads as the
+   main action: the button colour, only paler. */
+.patient-request-wizard button[data-variant="default"]:disabled {
+  border-color: transparent;
+  /* `!important`: the general disabled rule above outweighs this selector. */
+  background-color: color-mix(in srgb, var(--primary) 55%, var(--card)) !important;
+  color: var(--primary-foreground);
+  -webkit-text-fill-color: var(--primary-foreground);
+}
+
 .patient-request-wizard :is(.MuiPickersTextField-root, .MuiPickersInputBase-root).Mui-disabled,
 .patient-request-wizard fieldset:disabled .MuiPickersInputBase-root {
   opacity: 1;
@@ -66,9 +76,25 @@
   border-color: var(--cabinet-disabled-border) !important;
 }
 
-.patient-request-wizard,
+.patient-request-wizard {
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+/* Sections look like the portal's blocks: a white card on the page tone, its title row parted
+   from the content by a line. */
 .patient-request-wizard [data-cabinet-section] {
-  border: 1px solid color-mix(in srgb, var(--border) 82%, var(--foreground));
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 1rem;
+  background: var(--card);
+}
+
+.patient-request-wizard [data-cabinet-section] > [data-cabinet-section-header] {
+  padding-block: 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.patient-request-wizard [data-cabinet-section] > [data-cabinet-section-body] {
+  padding-top: 0.875rem;
 }
 
 /* Desktop stepper: compact wrapping tabs */
@@ -108,6 +134,142 @@
   border-color: var(--color-emerald-700);
   background: var(--color-emerald-700);
   color: white;
+}
+
+.request-step-number {
+  display: none;
+}
+
+/* From the tablet up the strip reads like the staff lead wizard: one centred row of quiet tabs,
+   the open one on a soft plate, and one badge per step (number, tick or the count of open items).
+   The phone strip below keeps its own labelled pills (QA 2026-12-08, T9-03). */
+@media (min-width: 640px) {
+  .patient-request-wizard [data-testid="lead-request-steps"] {
+    padding-block: 8px;
+  }
+
+  /* Seven long German names do not fit one row in the staff dialog: they wrap, centred,
+     so the last step never hides behind a scrollbar. */
+  .request-step-list {
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .request-step-list .request-step-tab {
+    flex: none;
+    height: 2.25rem;
+    min-height: 0;
+    max-width: none;
+    align-items: center;
+    gap: 0.375rem;
+    border-color: transparent;
+    border-radius: 0.5rem;
+    padding: 0.375rem 0.5rem;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1rem;
+    white-space: nowrap;
+  }
+
+  .request-step-list .request-step-tab:not([aria-selected="true"]):hover {
+    background: color-mix(in srgb, var(--muted) 35%, transparent);
+    color: var(--foreground);
+  }
+
+  .request-step-list .request-step-tab[aria-selected="true"] {
+    background: color-mix(in srgb, var(--muted) 65%, var(--card));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 88%, var(--foreground));
+    color: var(--foreground);
+    font-weight: 600;
+  }
+
+  .request-step-list .request-step-state {
+    flex: none;
+    width: auto;
+    min-width: 1.25rem;
+    height: auto;
+    margin-top: 0;
+    border: 0;
+    border-radius: 9999px;
+    padding: 0.125rem 0.375rem;
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 400;
+    line-height: 1;
+  }
+
+  .request-step-list .request-step-state[data-step-state="complete"] {
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    background: var(--color-emerald-600);
+    color: #fff;
+  }
+
+  .request-step-list .request-step-state[data-step-state="complete"] svg {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+
+  /* A step with open items shows their count instead of its number. */
+  .request-step-list .request-step-state:has(+ [data-testid="lead-request-step-badge"]) {
+    display: none;
+  }
+
+  .request-step-number {
+    display: inline;
+  }
+}
+
+/* Fields use the width of the card; only a very wide screen caps them. */
+.patient-request-wizard .cabinet-form-grid {
+  width: 100%;
+  max-width: 90rem;
+}
+
+/* A wide screen keeps all steps in one row: the open step shows its whole name, the others
+   give way with an ellipsis (the full name stays in the tooltip). */
+@media (min-width: 1400px) {
+  .request-step-list {
+    flex-wrap: nowrap;
+  }
+
+  .request-step-list .request-step-tab {
+    flex: 0 1 auto;
+    min-width: 7.5rem;
+    max-width: 11rem;
+  }
+
+  /* The chosen step opens to its full name and the others close smoothly, without a jump. */
+  .request-step-list .request-step-tab {
+    transition:
+      max-width 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.2s ease,
+      border-color 0.2s ease,
+      color 0.2s ease;
+  }
+
+  .request-step-list .request-step-tab[aria-selected="true"] {
+    flex: 0 0 auto;
+    max-width: 24rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .request-step-list .request-step-tab {
+      transition: none;
+    }
+  }
+
+  .request-step-list .request-step-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .patient-request-wizard :is(input, textarea, select, [role="combobox"], [data-cabinet-section], [data-field]) {
@@ -286,4 +448,75 @@
 .lead-uploaded-file-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 48px;
+}
+
+/* Phone: Back and Next are ordinary buttons at the two ends of the bar, not two half-screen slabs. */
+@media (max-width: 639px) {
+  .patient-request-wizard [data-cabinet-step-footer] button {
+    flex: 0 0 auto;
+    width: auto;
+    height: 2.5rem;
+    min-height: 2.5rem;
+    padding-block: 0;
+    padding-inline: 1rem;
+    white-space: nowrap;
+  }
+}
+
+/* Phone: no sideways strip of step pills. "Step 4 of 7 · name" with the progress line says where
+   the person is; Back and Next move between the steps. */
+@media (max-width: 639px) {
+  .patient-request-wizard .request-step-list {
+    display: none;
+  }
+
+  .patient-request-wizard .request-step-mobile-meta {
+    margin-bottom: 0;
+  }
+}
+
+/* Document step: each document is one compact row — what it is on the left, its state and the
+   button right beside it, not at the far edge of a wide screen. */
+.patient-request-wizard [data-testid="lead-request-step-identity"] [data-cabinet-section]:has([data-testid$="-upload"], [data-testid="lead-request-own-document-needs-person"]) {
+  max-width: 46rem;
+}
+
+/* A section's mark or button stands right after its title, not at the far edge of a wide screen. */
+.patient-request-wizard [data-cabinet-section] > [data-cabinet-section-header] {
+  justify-content: flex-start;
+  column-gap: 0.75rem;
+}
+
+/* The title and the steps are one white cap with rounded lower corners over the page tone. */
+.patient-request-wizard {
+  background: var(--background);
+}
+
+.patient-request-wizard > .lead-request-header {
+  background: var(--card);
+}
+
+.patient-request-wizard [data-testid="lead-request-steps"] {
+  border-bottom-left-radius: 1rem;
+  border-bottom-right-radius: 1rem;
+}
+
+/* Wide screens: tick rows stand close together; phones keep their roomy touch rows. */
+@media (min-width: 640px) {
+  .patient-request-wizard label:has(input[type="checkbox"]) {
+    min-height: 0;
+    margin-block: 0;
+    padding-block: 0.25rem;
+  }
+
+  .patient-request-wizard :has(> label:has(input[type="checkbox"])) {
+    row-gap: 0.25rem;
+  }
+}
+
+/* Phone: the step line above already names the step; a lone section titled the same does not say it again. */
+@media (max-width: 639px) {
+  .patient-request-wizard [data-cabinet-section] > [data-cabinet-section-header][data-repeats-step-name] {
+    display: none;
+  }
 }

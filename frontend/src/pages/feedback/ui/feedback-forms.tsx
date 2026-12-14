@@ -306,7 +306,7 @@ export function PatientScoreGrid({
 
   return (
     <div className="space-y-3">
-      <div className="grid gap-x-5 gap-y-2 rounded-xl border border-border/70 bg-card p-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)]">
+      <div className="grid gap-x-5 gap-y-2 border-t border-border/60 pt-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)]">
         <PatientRatingScale
           prominent
           id={FEEDBACK_SCALE_IDS.overall}
@@ -331,11 +331,10 @@ export function PatientScoreGrid({
         />
       </div>
 
-      <section className="portal-detailed-ratings rounded-xl border border-border/70 bg-card p-3">
+      <section className="portal-detailed-ratings border-t border-border/60 pt-3">
         <h3 className="mb-1 text-sm font-semibold text-foreground">
           {titleWithDot(t.feedback_scores, Star)}
         </h3>
-        <p className="mb-3 text-xs text-muted-foreground">{t.uiText.feedback_optional_scores_hint}</p>
         <div className="grid gap-3 xl:grid-cols-2">
           {detailedScores.map(([label, field]) => (
             <PatientRatingScale
@@ -350,7 +349,7 @@ export function PatientScoreGrid({
         </div>
       </section>
 
-      <section className="rounded-xl border border-border/70 bg-card p-3">
+      <section className="border-t border-border/60 pt-3">
         <h3 className="text-sm font-semibold text-foreground">
           {titleWithDot(t.feedback_treatment_success, HeartPulse)}
         </h3>

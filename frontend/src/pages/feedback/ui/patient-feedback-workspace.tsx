@@ -15,16 +15,12 @@ import {
   ClipboardPen,
   History,
   LoaderCircle,
-  MessageSquare,
   MessageSquareText,
   RefreshCw,
   Send,
-  Star,
-  Users,
 } from "lucide-react";
 
 import {
-  AdminInlineMetric,
   AdminSheetScaffold,
 } from "@/components/admin-page-patterns";
 import { DataTable } from "@/components/data-table/data-table";
@@ -49,7 +45,7 @@ import {
   type PortalAppointmentItem,
   type PortalFeedbackItem,
 } from "@/pages/patients/model/portal-shared";
-import { PortalDateChip, PortalSection } from "@/pages/patients/ui/portal-page-layout";
+import { PortalDateChip, PortalSection, PortalSummary } from "@/pages/patients/ui/portal-page-layout";
 
 import {
   fetchPatientFeedbackWorkspace,
@@ -163,80 +159,21 @@ function PatientFeedbackContent({
       {error ? <Banner tone="error">{error}</Banner> : null}
 
       {feedback.length > 0 ? (
-        <>
-          <dl className="grid grid-cols-3 divide-x divide-border/60 overflow-hidden rounded-xl border border-border bg-card sm:hidden">
-            <div className="flex min-w-0 flex-col-reverse items-center justify-center gap-0.5 px-2 py-2.5 text-center">
-              <dt className="w-full break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere]">
-                {t.feedback_submitted_feedback_metric}
-              </dt>
-              <dd className="flex items-center gap-1 text-base font-semibold tabular-nums text-foreground">
-                <MessageSquare
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400"
-                />
-                <span>{feedback.length}</span>
-              </dd>
-            </div>
-            <div className="flex min-w-0 flex-col-reverse items-center justify-center gap-0.5 px-2 py-2.5 text-center">
-              <dt className="w-full break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere]">
-                {t.feedback_average_overall_metric}
-              </dt>
-              <dd className="flex items-center gap-1 text-base font-semibold tabular-nums text-foreground">
-                <Star
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                />
-                <span>
-                  {averageOverall === null
-                    ? portalNotSetLabel()
-                    : formatPortalAverage(averageOverall)}
-                </span>
-              </dd>
-            </div>
-            <div className="flex min-w-0 flex-col-reverse items-center justify-center gap-0.5 px-2 py-2.5 text-center">
-              <dt className="w-full break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere]">
-                {t.feedback_available_visits_metric}
-              </dt>
-              <dd className="flex items-center gap-1 text-base font-semibold tabular-nums text-foreground">
-                <Users
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-slate-600 dark:text-slate-400"
-                />
-                <span>{availableAppointments.length}</span>
-              </dd>
-            </div>
-          </dl>
-          <div className="hidden overflow-hidden rounded-xl border border-border bg-card px-3 py-3 sm:grid sm:grid-cols-3 [&>article:not(:last-child)_.admin-inline-metric-separator]:sm:block">
-            <AdminInlineMetric
-              icon={MessageSquare}
-              label={t.feedback_submitted_feedback_metric}
-              value={feedback.length}
-              tone="sky"
-            />
-            <AdminInlineMetric
-              icon={Star}
-              label={t.feedback_average_overall_metric}
-              value={
-                averageOverall === null
-                  ? portalNotSetLabel()
-                  : formatPortalAverage(averageOverall)
-              }
-              tone="amber"
-            />
-            <AdminInlineMetric
-              icon={Users}
-              label={t.feedback_available_visits_metric}
-              value={availableAppointments.length}
-              tone="slate"
-            />
-          </div>
-        </>
+        <PortalSummary items={[
+          { label: t.feedback_submitted_feedback_metric, value: feedback.length, visible: true },
+          {
+            label: t.feedback_average_overall_metric,
+            value: averageOverall === null ? portalNotSetLabel() : formatPortalAverage(averageOverall),
+            visible: true,
+          },
+          { label: t.feedback_available_visits_metric, value: availableAppointments.length, visible: true },
+        ]} />
       ) : null}
 
       <div className="grid min-w-0 grid-cols-1 gap-3">
         <PortalSection icon={ClipboardPen} title={t.feedback_new_survey_title}>
           <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
-            <div className="rounded-xl border border-border/70 bg-card p-3">
+            <div>
               <Field label={titleWithDot(t.feedback_visit, CalendarDays)}>
                 <NativeComboboxSelect
                   value={form.appointmentId || "__general__"}
@@ -262,9 +199,6 @@ function PatientFeedbackContent({
                   ))}
                 </NativeComboboxSelect>
               </Field>
-              <p className="mt-1.5 text-xs text-muted-foreground">
-                {t.uiText.feedback_rateable_visits_hint}
-              </p>
             </div>
 
             <PatientScoreGrid
@@ -275,7 +209,7 @@ function PatientFeedbackContent({
               requiredAsked={requiredAsked}
             />
 
-            <section className="space-y-3 rounded-xl border border-border/70 bg-card p-3">
+            <section className="space-y-3 border-t border-border/60 pt-3">
               <FeedbackFormNotes t={t} form={form} setForm={setForm} />
             </section>
 
