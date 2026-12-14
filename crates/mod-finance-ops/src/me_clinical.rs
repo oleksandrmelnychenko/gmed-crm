@@ -223,7 +223,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
                  'note', CASE WHEN m.note_visible_to_patient THEN m.note END)
              FROM patient_medications m
              WHERE m.patient_id = $1 AND m.superseded_at IS NULL
-             ORDER BY m.sort_order, m.created_at, m.id",
+             ORDER BY (COALESCE(m.apothekenpflichtig, false)::int + COALESCE(m.rezeptpflichtig, false)::int + COALESCE(m.btm, false)::int) DESC, m.sort_order, m.created_at, m.id",
         )
         .bind(patient_id)
         .fetch_all(&state.db)

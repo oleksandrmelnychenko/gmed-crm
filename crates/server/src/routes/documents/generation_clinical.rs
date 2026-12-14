@@ -1025,7 +1025,7 @@ async fn render_medication_summary_template(
                WHEN 'dauer' THEN 0
                WHEN 'besondere' THEN 1
                ELSE 2
-           END, m.sort_order ASC, m.created_at ASC"#,
+           END, (COALESCE(m.apothekenpflichtig, false)::int + COALESCE(m.rezeptpflichtig, false)::int + COALESCE(m.btm, false)::int) DESC, m.sort_order ASC, m.created_at ASC"#,
     )
     .bind(patient_uuid)
     .fetch_all(&state.db)

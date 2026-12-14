@@ -660,7 +660,7 @@ pub(super) async fn get_patient_clinical(
            LEFT JOIN provider_doctors dr ON dr.id = m.doctor_id
            LEFT JOIN documents md ON md.id = m.source_document_id
            WHERE m.patient_id = $1 AND m.superseded_at IS NULL
-           ORDER BY m.sort_order, m.created_at"#,
+           ORDER BY (COALESCE(m.apothekenpflichtig, false)::int + COALESCE(m.rezeptpflichtig, false)::int + COALESCE(m.btm, false)::int) DESC, m.sort_order, m.created_at"#,
     )
     .bind(patient_uuid)
     .fetch_all(&mut *snapshot)

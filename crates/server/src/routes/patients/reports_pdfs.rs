@@ -1240,7 +1240,7 @@ pub(super) async fn get_patient_medikationsplan_pdf(
                      AND m.status = 'aktiv' AND NOT COALESCE(m.on_hold, false)
                      AND (NULLIF(BTRIM(m.einnahme_von), '') IS NULL OR BTRIM(m.einnahme_von) <= $2)
                      AND (NULLIF(BTRIM(m.einnahme_bis), '') IS NULL OR BTRIM(m.einnahme_bis) >= $2)
-                   ORDER BY m.sort_order, m.created_at"#,
+                   ORDER BY (COALESCE(m.apothekenpflichtig, false)::int + COALESCE(m.rezeptpflichtig, false)::int + COALESCE(m.btm, false)::int) DESC, m.sort_order, m.created_at"#,
             )
             .bind(patient_uuid)
             .bind(&today_str)
