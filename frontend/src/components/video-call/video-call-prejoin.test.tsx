@@ -18,7 +18,7 @@ const CHOICE: PrejoinChoice = { camera: "", microphone: "" };
 
 function prejoin(
   snapshot: Partial<VideoCallSnapshot>,
-  options: { isStaff?: boolean; portal?: boolean; lang?: "ru" | "de" | "en" | "es"; previewDenied?: boolean; choice?: PrejoinChoice } = {},
+  options: { isStaff?: boolean; portal?: boolean; lang?: "ru" | "de" | "en" | "es"; previewDenied?: boolean; choice?: PrejoinChoice; entering?: boolean } = {},
 ) {
   const screen = makeScreen(
     { phase: "prejoin", tiles: [], connectedAt: null, micOn: false, camOn: false, ...snapshot },
@@ -29,6 +29,7 @@ function prejoin(
       screen={screen}
       choice={options.choice ?? CHOICE}
       previewDenied={options.previewDenied ?? false}
+      entering={options.entering}
       previewRef={() => undefined}
       onChoiceChange={() => undefined}
       onEnter={() => undefined}
@@ -92,5 +93,17 @@ describe("VideoCallPrejoinView", () => {
     expect(buttonNames(html)).toContain("Выйти");
     expect(isDisabled(html, "Выйти")).toBe(false);
     expect(buttonNames(prejoin({}))).not.toContain("Выйти");
+  });
+
+  it("while entering after a refusal: no preview, devices and buttons fixed", () => {
+    const idle = prejoin({ error: "device_denied" });
+    expect(isDisabled(idle, "Камера")).toBe(false);
+    const html = prejoin({ error: "device_denied" }, { entering: true });
+    // The preview is not asked for the camera again while the room asks for it.
+    expect(html).not.toContain("<video");
+    expect(isDisabled(html, "Повторить")).toBe(true);
+    expect(isDisabled(html, "Войти в звонок")).toBe(true);
+    expect(isDisabled(html, "Камера")).toBe(true);
+    expect(isDisabled(html, "Микрофон")).toBe(true);
   });
 });

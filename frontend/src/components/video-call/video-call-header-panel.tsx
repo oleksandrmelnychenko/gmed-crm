@@ -85,7 +85,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           <span className="sr-only min-[1800px]:not-sr-only">{texts.reconnecting}</span>
         </span>
       ) : snapshot.phase === "connected" ? (
-        <span className="min-w-[5ch] shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground">
+        <span className="min-w-[6ch] shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground">
           {formatCallDuration(snapshot.connectedAt, now)}
         </span>
       ) : null}

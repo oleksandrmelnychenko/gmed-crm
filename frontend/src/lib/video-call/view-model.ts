@@ -83,3 +83,19 @@ export function initialsOf(name: string): string {
     .map((word) => word[0]?.toUpperCase() ?? "")
     .join("");
 }
+
+/**
+ * Whether the running call must be reset when the signed-in person or their
+ * access changes: a sign-out or another account, or video calls switched off
+ * (`video_calls_enabled` true → false) for the same person.
+ */
+export function callResetNeeded(change: {
+  previousUserId: string | null;
+  userId: string | null;
+  wasEnabled: boolean;
+  enabled: boolean;
+}): boolean {
+  const { previousUserId, userId, wasEnabled, enabled } = change;
+  if (previousUserId && previousUserId !== userId) return true;
+  return wasEnabled && !enabled && previousUserId === userId;
+}

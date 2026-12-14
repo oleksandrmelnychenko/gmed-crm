@@ -55,6 +55,8 @@ describe("VideoCallHeaderPanelView", () => {
     // Below `xl` the name is read out only: shown, it squeezed the logo off the 1024 px staff bar (live run 2026-12-14).
     expect(html).toMatch(/<span title="Probe Patientin" class="sr-only [^"]*xl:not-sr-only[^"]*">Probe Patientin<\/span>/);
     expect(html).toContain("01:05");
+    // Room for up to 4 h ("3:59:59") without the panel growing.
+    expect(html).toContain("min-w-[6ch]");
     // Worded buttons only from 1800 px: at 1536 they squeezed the logo while sharing (live run 2026-12-14).
     expect(html).toContain('<span class="hidden min-[1800px]:inline">Выйти</span>');
     expect(html).not.toContain("2xl:");

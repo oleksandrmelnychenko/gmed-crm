@@ -50,6 +50,7 @@ export function VideoCallPrejoinView({
   screen,
   choice,
   previewDenied,
+  entering = false,
   previewRef,
   onChoiceChange,
   onEnter,
@@ -60,6 +61,8 @@ export function VideoCallPrejoinView({
   screen: CallScreen;
   choice: PrejoinChoice;
   previewDenied: boolean;
+  /** The enter request is out (before the store says «connecting»): devices are fixed. */
+  entering?: boolean;
   previewRef: (element: HTMLVideoElement | null) => void;
   onChoiceChange: (choice: PrejoinChoice) => void;
   onEnter: () => void;
@@ -70,12 +73,13 @@ export function VideoCallPrejoinView({
   const { snapshot, texts } = screen;
   const call = snapshot.call;
   const connecting = snapshot.phase === "connecting";
+  const busy = connecting || entering;
   const open = Boolean(call) && (snapshot.phase === "prejoin" || connecting);
   if (!call) return null;
 
   const waiting = snapshot.waitingForStaff && !screen.isStaff;
   const cameraOff = choice.camera === OFF;
-  const showPreview = snapshot.phase === "prejoin" && !waiting && !cameraOff && !previewDenied;
+  const showPreview = snapshot.phase === "prejoin" && !entering && !waiting && !cameraOff && !previewDenied;
   const name = otherPartyLabel(call, screen.meId);
   const denied = snapshot.error === "device_denied" || previewDenied;
   const errorText =
@@ -131,7 +135,7 @@ export function VideoCallPrejoinView({
               aria-label={texts.camera}
               value={shownDevice(choice.camera, cameras)}
               options={deviceOptions(cameras, texts.camera, texts.camera_off)}
-              disabled={connecting}
+              disabled={busy}
               onValueChange={(camera) => onChoiceChange({ ...choice, camera })}
             />
           </label>
@@ -141,7 +145,7 @@ export function VideoCallPrejoinView({
               aria-label={texts.mic}
               value={shownDevice(choice.microphone, microphones)}
               options={deviceOptions(microphones, texts.mic, texts.mic_off)}
-              disabled={connecting}
+              disabled={busy}
               onValueChange={(microphone) => onChoiceChange({ ...choice, microphone })}
             />
           </label>
@@ -166,7 +170,7 @@ export function VideoCallPrejoinView({
             </Button>
           ) : null}
           {denied ? (
-            <Button type="button" variant="outline" size="lg" aria-label={texts.retry} onClick={onRetry} disabled={connecting}>
+            <Button type="button" variant="outline" size="lg" aria-label={texts.retry} onClick={onRetry} disabled={busy}>
               {texts.retry}
             </Button>
           ) : null}
@@ -175,7 +179,7 @@ export function VideoCallPrejoinView({
             size="lg"
             aria-label={texts.enter}
             onClick={onEnter}
-            disabled={waiting || connecting}
+            disabled={waiting || busy}
           >
             {texts.enter}
           </Button>
@@ -233,6 +237,7 @@ export function VideoCallPrejoin() {
   const screen = useCallScreen();
   const [choice, setChoice] = useState<PrejoinChoice>({ camera: "", microphone: "" });
   const [attempt, setAttempt] = useState(0);
+  const [entering, setEntering] = useState(false);
   const snapshot = screen?.snapshot;
   const actions = screen?.actions;
   const prejoinOpen = snapshot?.phase === "prejoin";
@@ -240,7 +245,8 @@ export function VideoCallPrejoin() {
   const loadDevices = useCallback(() => void actions?.loadDevices(), [actions]);
 
   const preview = useCameraPreview(
-    Boolean(prejoinOpen && !waiting && choice.camera !== OFF),
+    // Never while entering: the room asks for the camera then, once.
+    Boolean(prejoinOpen && !waiting && !entering && choice.camera !== OFF),
     choice.camera,
     attempt,
     loadDevices,
@@ -256,7 +262,8 @@ export function VideoCallPrejoin() {
   const enter = () => {
     // The preview holds the camera; the room takes it anew.
     preview.stop();
-    void actions.enter(enterChoiceOf(choice));
+    setEntering(true);
+    void actions.enter(enterChoiceOf(choice)).finally(() => setEntering(false));
   };
 
   return (
@@ -264,13 +271,16 @@ export function VideoCallPrejoin() {
       screen={screen}
       choice={choice}
       previewDenied={preview.denied}
+      entering={entering}
       previewRef={preview.setElement}
       onChoiceChange={setChoice}
       onEnter={enter}
       onRetry={() => {
         preview.setDenied(false);
-        setAttempt((value) => value + 1);
+        // The room was refused the devices: enter again, without re-opening
+        // the preview in the same click (the camera is asked for once).
         if (snapshot.error === "device_denied") enter();
+        else setAttempt((value) => value + 1);
       }}
       onLeave={() => void actions.leave()}
       onCancel={() => {

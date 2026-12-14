@@ -31,7 +31,7 @@ import {
 } from "@/lib/video-call/livekit-room";
 import { createTabClaim } from "@/lib/video-call/tab-claim";
 import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
-import type { CallScreen } from "@/lib/video-call/view-model";
+import { callResetNeeded, type CallScreen } from "@/lib/video-call/view-model";
 
 /**
  * The one call store of the app. It lives at the root, outside every page and
@@ -147,11 +147,13 @@ function sharedStore(): NonNullable<typeof shared> {
 
 /**
  * The signed-in person changed: a sign-out (or another account) resets the
- * call, a sign-in reads the server once.
+ * call, a sign-in reads the server once. Video calls switched off for the
+ * same person (`video_calls_enabled` true → false) reset it too: the UI is
+ * gone then, and a call left running would keep the microphone live.
  */
-function applySignedInUser(previousUserId: string | null, me: Me | null, userId: string | null) {
+function applySignedInUser(resetCall: boolean, me: Me | null) {
   if (!shared) return;
-  if (previousUserId && previousUserId !== userId) {
+  if (resetCall) {
     shared.me = null;
     shared.store.reset();
   }
@@ -190,11 +192,14 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
   // Sign-in, account change and sign-out. Never while the session is still
   // being restored: `reset()` forgets the call a reload may return to.
   const previousUserRef = useRef<string | null>(null);
+  const previousEnabledRef = useRef(false);
   useEffect(() => {
     if (loading || !store) return;
     const previous = previousUserRef.current;
     previousUserRef.current = userId;
-    applySignedInUser(previous, userId && enabled ? { id: userId, isStaff } : null, userId);
+    const resetCall = callResetNeeded({ previousUserId: previous, userId, wasEnabled: previousEnabledRef.current, enabled });
+    previousEnabledRef.current = enabled;
+    applySignedInUser(resetCall, userId && enabled ? { id: userId, isStaff } : null);
   }, [enabled, isStaff, loading, store, userId]);
 
   useRealtimeSubscription(VIDEO_CALL_EVENTS, (event) => {
