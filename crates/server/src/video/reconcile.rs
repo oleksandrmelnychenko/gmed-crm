@@ -3,12 +3,13 @@
 //! revoked permission leaves behind. A person who lost the right to a call
 //! is out of the room within about a minute.
 //!
-//! One tick lists LiveKit's rooms once; when that fails, only the rules that
-//! need the database alone run for each call — (1), (2), (4a) and (4b)
-//! judged from the presence rows — and nothing is asked of LiveKit per call; a close
-//! still goes through `after_close`, whose failed room deletion is only
-//! logged. The same database rules judge a call whose participant list
-//! LiveKit could not give. Otherwise, per open call, in this order:
+//! One tick lists LiveKit's rooms once; when that fails, only the age rules
+//! (1) and (2) run for each call and nothing is asked of LiveKit per call; a
+//! close still goes through `after_close`, whose failed room deletion is
+//! only logged. A call whose participant list LiveKit could not give meets
+//! the same two rules only. The presence rules (4a) and (4b) run only in a
+//! tick that listed the call's participants: unrepaired presence rows may
+//! miss a person who is talking. Otherwise, per open call, in this order:
 //! 1. older than 4 h → closed as `timeout`;
 //! 2. never started (no staff join) and older than 5 min → `missed` (it
 //!    never rang, so nobody gets a missed notice);
@@ -187,12 +188,12 @@ async fn run_tick(
 ) {
     // Rooms first, calls second: a call created during the tick is never
     // taken for the owner-less room of an older list. Without the list only
-    // the database rules run: nothing is asked of LiveKit per call and no
+    // the age rules run: nothing is asked of LiveKit per call and no
     // room is taken for an orphan.
     let rooms = match video.list_rooms().await {
         Ok(rooms) => Some(rooms),
         Err(error) => {
-            tracing::warn!(%error, "list LiveKit rooms; only the database rules run this tick");
+            tracing::warn!(%error, "list LiveKit rooms; only the age rules run this tick");
             outcome.livekit_unreachable = true;
             None
         }
@@ -281,40 +282,18 @@ fn age_rule(call: &CallRow, now: DateTime<Utc>) -> Option<EndReason> {
 }
 
 /// The rules a tick runs without LiveKit (its rooms could not be listed):
-/// (1), (2), (4a) and (4b) from the presence rows alone.
+/// the age rules (1) and (2) only. The presence rows nobody could repair
+/// may miss a person who is talking (the join token is signed locally), so
+/// (4a) and (4b) wait for a tick that lists the call's participants.
 async fn database_rules(
     state: &AppState,
     call: &CallRow,
     now: DateTime<Utc>,
 ) -> Result<Option<EndReason>, CallError> {
-    if let Some(reason) = age_rule(call, now) {
-        return close(state, call.id, reason).await;
+    match age_rule(call, now) {
+        Some(reason) => close(state, call.id, reason).await,
+        None => Ok(None),
     }
-    presence_rules(state, call, now).await
-}
-
-/// Rules (4a) and (4b) judged from the presence rows alone, for a call whose
-/// participants LiveKit could not list: a staff member took a token two
-/// minutes ago or more and no staff member ever had a presence row, or the
-/// call has rung two minutes or more and fewer than two people ever had one.
-async fn presence_rules(
-    state: &AppState,
-    call: &CallRow,
-    now: DateTime<Utc>,
-) -> Result<Option<EndReason>, CallError> {
-    let Some(staff_joined_at) = call.staff_joined_at else {
-        return Ok(None);
-    };
-    if staff_never_entered(
-        staff_joined_at,
-        now,
-        true,
-        &staff_presence(state, call.id).await?,
-    ) || ring_unanswered(staff_joined_at, now, people_ever(state, call.id).await?, 0)
-    {
-        return close(state, call.id, EndReason::Missed).await;
-    }
-    Ok(None)
 }
 
 /// Rules (1)–(6) for one open call. `Some(reason)` when this tick closed it.
@@ -348,24 +327,8 @@ async fn reconcile_call(
     if progress.failed && result.is_ok() {
         outcome.failed_calls += 1;
     }
-    // LiveKit could not list the call's participants (the only LiveKit
-    // failure that ends the call's turn): the presence rows still judge it.
-    // A close counts the failure here; otherwise the caller logs and counts
-    // the error.
-    if let Err(CallError::LiveKit(error)) = &result {
-        match presence_rules(state, call, now).await {
-            Ok(None) => {}
-            Ok(Some(reason)) => {
-                tracing::warn!(call_id = %call.id, %error, "reconcile a video call");
-                outcome.failed_calls += 1;
-                return Ok(Some(reason));
-            }
-            Err(database) => {
-                tracing::warn!(call_id = %call.id, %error, "reconcile a video call");
-                return Err(database);
-            }
-        }
-    }
+    // A failed participant list ends the call's turn here: the age rules
+    // above already ran, and (4a)/(4b) wait for a tick that lists them.
     result
 }
 
