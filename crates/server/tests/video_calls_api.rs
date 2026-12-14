@@ -3712,6 +3712,137 @@ async fn a_call_whose_staff_never_connected_is_closed_after_two_minutes() {
     );
 }
 
+#[tokio::test]
+async fn an_unanswered_ring_is_closed_as_missed_after_two_minutes() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    // The manager is in and rings; the patient never answers.
+    let case = patient_case(&test, "video-no-answer").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let started = staff_joined_at(&test.pool, call_id).await;
+    assert!(
+        lifecycle::record_join(&test.state, call_id, case.manager, "PA_ringing0001", started)
+            .await
+            .unwrap()
+    );
+    test.livekit
+        .set_room(&room, &[(case.manager, "PA_ringing0001")]);
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].kind, "video_call_invite");
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(119))
+            .await;
+    assert_eq!(outcome.closed_missed, 0, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(120))
+            .await;
+    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    // The normal close: the room is deleted, the caller's browser is told,
+    // the invitation becomes a missed notice.
+    assert!(
+        test.livekit
+            .calls("DeleteRoom")
+            .contains(&json!({ "room": room }))
+    );
+    let events = call_events(&test.pool, call_id).await;
+    let ended = events_of(&events, "video_call.ended");
+    assert_eq!(ended.len(), 1, "{events:?}");
+    assert_eq!(ended[0].targets, users(&[case.manager, case.portal]));
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, case.portal);
+    assert_eq!(notices[0].kind, "video_call_missed");
+
+    // The same while LiveKit is down: the rule needs the database alone.
+    let other = patient_case(&test, "video-no-answer-outage").await;
+    let (other_id, _) = rung_call(&test, &other).await;
+    let other_started = staff_joined_at(&test.pool, other_id).await;
+    lifecycle::record_join(
+        &test.state,
+        other_id,
+        other.manager,
+        "PA_ringing0002",
+        other_started,
+    )
+    .await
+    .unwrap();
+    test.livekit.set_down(true);
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        other_started + chrono::Duration::seconds(119),
+    )
+    .await;
+    assert!(outcome.livekit_unreachable, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, other_id).await, (false, None));
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        other_started + chrono::Duration::seconds(120),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        ReconcileOutcome {
+            livekit_unreachable: true,
+            closed_missed: 1,
+            ..ReconcileOutcome::default()
+        }
+    );
+    assert_eq!(
+        end_state(&test.pool, other_id).await,
+        (true, Some("missed".to_string()))
+    );
+}
+
+#[tokio::test]
+async fn a_ring_that_was_answered_is_not_closed_by_the_no_answer_rule() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    // Both are in the call.
+    let talking = patient_case(&test, "video-answered").await;
+    let (talking_id, _) = connected_call(&test, &talking).await;
+    let talking_started = staff_joined_at(&test.pool, talking_id).await;
+    // The patient answered and left again; the manager is still in.
+    let left = patient_case(&test, "video-answered-left").await;
+    let (left_id, left_room) = connected_call(&test, &left).await;
+    let left_started = staff_joined_at(&test.pool, left_id).await;
+    lifecycle::record_leave(
+        &test.state,
+        left_id,
+        left.portal,
+        Some("PA_portal"),
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    test.livekit
+        .set_room(&left_room, &[(left.manager, "PA_manager")]);
+
+    let now = talking_started.max(left_started) + chrono::Duration::minutes(3);
+    let outcome = reconcile::reconcile_open_calls(&test.state, now).await;
+    assert_eq!(outcome.closed_missed, 0, "{outcome:?}");
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, talking_id).await, (false, None));
+    assert_eq!(end_state(&test.pool, left_id).await, (false, None));
+
+    // Nor while LiveKit is down.
+    test.livekit.set_down(true);
+    let outcome = reconcile::reconcile_open_calls(&test.state, now).await;
+    assert!(outcome.livekit_unreachable, "{outcome:?}");
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, talking_id).await, (false, None));
+    assert_eq!(end_state(&test.pool, left_id).await, (false, None));
+}
+
 /// Makes every presence write of a session whose id starts with
 /// `PA_unwritable` fail (this test's own database only).
 async fn refuse_presence_writes_of_unwritable_sessions(pool: &PgPool) {
@@ -3767,12 +3898,18 @@ async fn a_connected_staff_member_keeps_the_call_open_when_the_presence_write_fa
         ],
     );
 
-    // (4a) The manager is connected, but the presence write of the first
-    // connection fails: the database says staff never entered.
+    // (4a) and the no-answer rule: the manager and the patient are both
+    // connected, but the presence write of the manager's connection fails:
+    // the database says staff never entered and only one person ever did.
     let fresh = patient_case(&test, "video-unwritable-first").await;
     let (fresh_id, fresh_room) = rung_call(&test, &fresh).await;
-    test.livekit
-        .set_room(&fresh_room, &[(fresh.manager, "PA_unwritable_first")]);
+    test.livekit.set_room(
+        &fresh_room,
+        &[
+            (fresh.manager, "PA_unwritable_first"),
+            (fresh.portal, "PA_freshportal"),
+        ],
+    );
     let started = staff_joined_at(&test.pool, fresh_id).await;
 
     let now = started.max(left_at) + chrono::Duration::seconds(150);
@@ -3782,7 +3919,10 @@ async fn a_connected_staff_member_keeps_the_call_open_when_the_presence_write_fa
     assert_eq!(outcome.failed_calls, 2, "{outcome:?}");
     assert_eq!(end_state(&test.pool, returned_id).await, (false, None));
     assert_eq!(end_state(&test.pool, fresh_id).await, (false, None));
-    assert!(presence(&test.pool, fresh_id).await.is_empty());
+    assert_eq!(
+        presence(&test.pool, fresh_id).await,
+        vec![(fresh.portal, "PA_freshportal".to_string(), true)]
+    );
 
     // Once LiveKit no longer lists the manager, the staff rules apply again.
     test.livekit.set_room(&fresh_room, &[]);

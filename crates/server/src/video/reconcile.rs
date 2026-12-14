@@ -4,8 +4,8 @@
 //! is out of the room within about a minute.
 //!
 //! One tick lists LiveKit's rooms once; when that fails, only the rules that
-//! need the database alone run for each call — (1), (2) and (4a) judged from
-//! the presence rows — and nothing is asked of LiveKit per call; a close
+//! need the database alone run for each call — (1), (2), (4a) and (4b)
+//! judged from the presence rows — and nothing is asked of LiveKit per call; a close
 //! still goes through `after_close`, whose failed room deletion is only
 //! logged. The same database rules judge a call whose participant list
 //! LiveKit could not give. Otherwise, per open call, in this order:
@@ -19,7 +19,10 @@
 //!    identity that is not a participant is disconnected; then (4a) a call
 //!    started 2 min ago or more in which no staff member was ever connected
 //!    (took a token, never entered) → `missed`, and deleting the room
-//!    disconnects whoever waits there;
+//!    disconnects whoever waits there; (4b) a call that has rung 2 min or
+//!    more (from the first staff join) in which fewer than two different
+//!    people ever had a presence row, and LiveKit lists fewer than two
+//!    participants now → `missed`: nobody answered;
 //! 5. a connected participant who may no longer take part is disconnected,
 //!    their presence closed and `video_call_participant_removed` written;
 //! 6. started, no staff member connected and the last one left 60 s ago or
@@ -71,6 +74,12 @@ fn room_grace() -> chrono::Duration {
 
 fn staff_grace() -> chrono::Duration {
     chrono::Duration::seconds(60)
+}
+
+/// How long a call rings, from the first staff join, before nobody
+/// answering closes it as `missed`.
+fn no_answer_limit() -> chrono::Duration {
+    chrono::Duration::minutes(2)
 }
 
 /// What one tick did.
@@ -284,9 +293,10 @@ async fn database_rules(
     presence_rules(state, call, now).await
 }
 
-/// Rule (4a) judged from the presence rows alone, for a call whose
+/// Rules (4a) and (4b) judged from the presence rows alone, for a call whose
 /// participants LiveKit could not list: a staff member took a token two
-/// minutes ago or more and no staff member ever had a presence row.
+/// minutes ago or more and no staff member ever had a presence row, or the
+/// call has rung two minutes or more and fewer than two people ever had one.
 async fn presence_rules(
     state: &AppState,
     call: &CallRow,
@@ -300,7 +310,8 @@ async fn presence_rules(
         now,
         true,
         &staff_presence(state, call.id).await?,
-    ) {
+    ) || ring_unanswered(staff_joined_at, now, people_ever(state, call.id).await?, 0)
+    {
         return close(state, call.id, EndReason::Missed).await;
     }
     Ok(None)
@@ -398,6 +409,20 @@ fn staff_never_entered(
     staff: &StaffPresence,
 ) -> bool {
     trusted && now - staff_joined_at >= room_grace() && !staff.ever
+}
+
+/// Rule (4b): the call has rung for at least 2 min before `now` and nobody
+/// answered: fewer than two different people ever had a presence row, and
+/// LiveKit lists fewer than two participants right now (`listed_people`, 0
+/// when it was not asked), so a second person whose presence write failed
+/// keeps the call open.
+fn ring_unanswered(
+    staff_joined_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    people_ever: i64,
+    listed_people: usize,
+) -> bool {
+    now - staff_joined_at >= no_answer_limit() && people_ever < 2 && listed_people < 2
 }
 
 /// Rule (6): staff were in the call, none is connected and the last one left
@@ -510,6 +535,20 @@ async fn sync_call(
             now,
             trusted,
             &staff_presence(state, call.id).await?,
+        )
+    {
+        return close(state, call.id, EndReason::Missed).await;
+    }
+
+    // (4b) Nobody answered the ring: the caller would wait until the 4 h
+    // limit. `connected` holds the participants LiveKit lists right now.
+    if let Some(staff_joined_at) = call.staff_joined_at
+        && connected.len() < 2
+        && ring_unanswered(
+            staff_joined_at,
+            now,
+            people_ever(state, call.id).await?,
+            connected.len(),
         )
     {
         return close(state, call.id, EndReason::Missed).await;
@@ -630,6 +669,16 @@ async fn open_presence(
     )
     .bind(call_id)
     .fetch_all(&state.db)
+    .await
+}
+
+/// How many different people ever had a presence row in the call.
+async fn people_ever(state: &AppState, call_id: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT user_id) FROM video_call_presence WHERE call_id = $1",
+    )
+    .bind(call_id)
+    .fetch_one(&state.db)
     .await
 }
 
@@ -825,6 +874,20 @@ mod tests {
         assert_eq!(unentered_limit(), chrono::Duration::minutes(5));
         assert_eq!(room_grace(), chrono::Duration::minutes(2));
         assert_eq!(staff_grace(), chrono::Duration::seconds(60));
+        assert_eq!(no_answer_limit(), chrono::Duration::minutes(2));
         assert_eq!(TICK_EVERY, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_ring_is_unanswered_after_two_minutes_with_fewer_than_two_people() {
+        let now = Utc::now();
+        let rang = |seconds| now - chrono::Duration::seconds(seconds);
+        assert!(!ring_unanswered(rang(119), now, 1, 1));
+        assert!(ring_unanswered(rang(120), now, 1, 1));
+        assert!(ring_unanswered(rang(120), now, 0, 0));
+        // A second person had a presence row, or LiveKit lists one now.
+        assert!(!ring_unanswered(rang(600), now, 2, 1));
+        assert!(!ring_unanswered(rang(600), now, 1, 2));
+        assert!(!ring_unanswered(rang(600), now, 0, 2));
     }
 }
