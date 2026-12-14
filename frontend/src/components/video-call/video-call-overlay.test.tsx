@@ -108,6 +108,16 @@ describe("VideoCallOverlayView", () => {
 
     const de = overlay({ call }, { lang: "de" });
     expect(de).toContain("Kollegin 3 · Abgelehnt");
+
+    // Rung for more than two minutes without an answer: no longer «Вызов…».
+    const old = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 121_000).toISOString(),
+      participants: people(3, { 2: "invited" }),
+    });
+    expect(overlay({ call: old })).toContain("Kollegin 2 · Без ответа");
+    expect(overlay({ call: old })).not.toContain("Вызов…");
+    expect(overlay({ call: old }, { lang: "de" })).toContain("Kollegin 2 · Nicht angenommen");
   });
 
   it("six_people_fit_the_tile_grid", () => {

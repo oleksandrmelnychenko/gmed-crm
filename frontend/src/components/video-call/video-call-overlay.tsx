@@ -28,6 +28,7 @@ import {
   otherPartyLabel,
   participantOf,
   participantRoleLabel,
+  stillRinging,
   type CallScreen,
 } from "@/lib/video-call/view-model";
 
@@ -48,6 +49,27 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   const open = Boolean(call) && isInCall(snapshot) && snapshot.view === "expanded";
   const staffTexts = screen.staffTexts;
   const mayAdd = open && staffTexts !== null && canAddParticipant(snapshot, screen.meId, screen.isStaff);
+  // When this tab saw each person join the call's list: `null` for those there
+  // from the start (rung since the first staff join), a time for people added
+  // while this tab watched (rung since the add).
+  const [arrivals, setArrivals] = useState<{ callId: string | null; at: Record<string, number | null> }>({
+    callId: null,
+    at: {},
+  });
+  useEffect(() => {
+    if (!call) return;
+    setArrivals((previous) => {
+      const first = previous.callId !== call.id;
+      const at = first ? {} : { ...previous.at };
+      let changed = first;
+      for (const person of call.participants) {
+        if (person.user_id in at) continue;
+        at[person.user_id] = first ? null : Date.now();
+        changed = true;
+      }
+      return changed ? { callId: call.id, at } : previous;
+    });
+  }, [call]);
   // Collapsed, ended, reconnecting or full: the add dialog closes for good, never to pop up again by itself.
   useEffect(() => {
     if (!mayAdd) setAddOpen(false);
@@ -101,7 +123,13 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
             {absent.map((person) => (
               <li key={person.userId} className="min-w-0 truncate">
-                {`${person.name} · ${person.state === "invited" ? texts.calling : texts.participant_declined}`}
+                {`${person.name} · ${
+                  person.state === "declined"
+                    ? texts.participant_declined
+                    : stillRinging(call, now, arrivals.callId === call.id ? (arrivals.at[person.userId] ?? null) : null)
+                      ? texts.calling
+                      : texts.participant_no_answer
+                }`}
               </li>
             ))}
           </ul>

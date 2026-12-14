@@ -9,7 +9,7 @@ const KEYS = [
   "devices", "enable_audio", "expand", "collapse", "leave", "end_for_all", "sharing", "stop_sharing",
   "calling", "waiting_staff", "enter", "retry", "you", "return", "declined", "ended", "staff_left",
   "reconnecting", "device_denied", "camera_missing", "connect_failed", "call_full", "notif_invite",
-  "notif_missed", "participant_declined",
+  "notif_missed", "participant_declined", "participant_no_answer",
 ];
 
 const STAFF_KEYS = [

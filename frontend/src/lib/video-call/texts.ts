@@ -44,6 +44,8 @@ export interface VideoCallTexts {
   notif_missed: string;
   /** A participant who said no, next to their name. */
   participant_declined: string;
+  /** A participant rung for more than two minutes without an answer. */
+  participant_no_answer: string;
 }
 
 const RU: VideoCallTexts = {
@@ -81,6 +83,7 @@ const RU: VideoCallTexts = {
   notif_invite: "Приглашение на видеозвонок: {caller}",
   notif_missed: "Пропущенный видеозвонок от {caller}",
   participant_declined: "Отклонено",
+  participant_no_answer: "Без ответа",
 };
 
 const DE: VideoCallTexts = {
@@ -118,6 +121,7 @@ const DE: VideoCallTexts = {
   notif_invite: "Einladung zum Videoanruf: {caller}",
   notif_missed: "Verpasster Videoanruf von {caller}",
   participant_declined: "Abgelehnt",
+  participant_no_answer: "Nicht angenommen",
 };
 
 const EN: VideoCallTexts = {
@@ -155,6 +159,7 @@ const EN: VideoCallTexts = {
   notif_invite: "Video call invitation: {caller}",
   notif_missed: "Missed video call from {caller}",
   participant_declined: "Declined",
+  participant_no_answer: "No answer",
 };
 
 const ES: VideoCallTexts = {
@@ -192,6 +197,7 @@ const ES: VideoCallTexts = {
   notif_invite: "Invitación a videollamada: {caller}",
   notif_missed: "Videollamada perdida de {caller}",
   participant_declined: "Rechazado",
+  participant_no_answer: "Sin respuesta",
 };
 
 const TEXTS: Record<VideoCallLang, VideoCallTexts> = { ru: RU, de: DE, en: EN, es: ES };

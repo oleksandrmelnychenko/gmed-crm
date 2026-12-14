@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { makeCall, makeSnapshot } from "@/components/video-call/video-call-test-fixtures";
 
 import type { VideoCallParticipant } from "./api";
-import { absentParticipants, callerOf, callResetNeeded, canAddParticipant, otherPartyLabel } from "./view-model";
+import { absentParticipants, callerOf, callResetNeeded, canAddParticipant, otherPartyLabel, stillRinging } from "./view-model";
 
 // Synthetic people only.
 const ME = "u-staff-1";
@@ -56,6 +56,18 @@ describe("callResetNeeded", () => {
 });
 
 describe("conference view model", () => {
+  it("an_invited_person_is_rung_only_for_two_minutes", () => {
+    const joined = Date.parse("2026-12-14T10:00:00Z");
+    const call = makeCall({ staff_joined_at: "2026-12-14T10:00:00Z" });
+    expect(stillRinging(call, joined + 120_000)).toBe(true);
+    expect(stillRinging(call, joined + 120_001)).toBe(false);
+    // Added later in this tab: the two minutes count from the add.
+    expect(stillRinging(call, joined + 600_000, joined + 550_000)).toBe(true);
+    expect(stillRinging(call, joined + 700_000, joined + 550_000)).toBe(false);
+    // Before a staff member is in nothing rings yet, so nothing has run out.
+    expect(stillRinging(makeCall({ staff_joined_at: null }), joined + 999_999)).toBe(true);
+  });
+
   it("absent_people_are_named_with_their_state", () => {
     expect(absentParticipants(conference, ME)).toEqual([
       { userId: "u-dora", name: "Dora Test", state: "invited" },

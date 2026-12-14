@@ -1,7 +1,7 @@
 import { formatRoleLabel } from "@/lib/role-labels";
 
 import type { VideoCall, VideoCallParticipant } from "./api";
-import type { VideoCallSnapshot, VideoCallStore } from "./call-store";
+import { RING_START_LIMIT_MS, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
 import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
 /**
@@ -66,6 +66,17 @@ export function absentParticipants(
     if (p.state === "invited" || p.state === "declined") absent.push({ userId: p.user_id, name: p.name, state: p.state });
   }
   return absent;
+}
+
+/**
+ * Whether an invited person can still be ringing: two minutes from the first
+ * staff join, or from when this tab saw them added (`addedAt`). Afterwards the
+ * people line says «Без ответа».
+ */
+export function stillRinging(call: VideoCall, now: number, addedAt: number | null = null): boolean {
+  if (call.staff_joined_at === null) return true;
+  const start = Math.max(Date.parse(call.staff_joined_at), addedAt ?? Number.NEGATIVE_INFINITY);
+  return !(now - start > RING_START_LIMIT_MS);
 }
 
 /** At most this many people in one call (`access::MAX_PEOPLE_PER_CALL` on the server). */

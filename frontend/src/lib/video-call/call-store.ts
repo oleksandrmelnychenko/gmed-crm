@@ -27,6 +27,17 @@ export const ACTIVITY_INTERVAL_MS = 60_000;
 export const POLL_INTERVAL_MS = 10_000;
 /** sessionStorage: the call this tab was connected to (survives a reload; never a token). */
 const CONNECTED_CALL_KEY = "gmed_video_call_connected";
+/** sessionStorage: the calls this tab already rang for (ids only), so a reload does not ring again. */
+const RUNG_CALLS_KEY = "gmed_video_call_rung";
+const RUNG_CALLS_KEPT = 50;
+/**
+ * A call seen for the first time when its first staff join is older than this
+ * does not ring (a reload or a new tab during a long conference): the bell and
+ * «Присоединиться» stay the way in. The server has no per-invitee invitation
+ * time yet, so a person added to an old call rings only when this tab was
+ * already running and the call newly appeared in `/active`.
+ */
+export const RING_START_LIMIT_MS = 120_000;
 
 export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
 export type VideoCallView = "panel" | "expanded";
@@ -228,6 +239,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   const claimedElsewhere = new Set<string>();
   /** Answered or declined in this tab: never rings here again. */
   const handled = new Set<string>();
+  /** Seen too late to ring (see `RING_START_LIMIT_MS`) or rung before a reload: never rings in this run. */
+  const quiet = new Set<string>();
+  /** Whether `/active` was read once in this run: later new calls are news, not a reload. */
+  let loadedOnce = false;
   /** Left here, the server's leave still in flight: not offered again. */
   const leaving = new Set<string>();
   /** Taken over by another device or removed: not offered again until entered anew. */
@@ -271,6 +286,24 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       /* Storage unavailable. */
     }
   };
+  const rungBefore = (): string[] => {
+    try {
+      const parsed: unknown = JSON.parse(storage?.getItem(RUNG_CALLS_KEY) ?? "[]");
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  /** The calls an earlier page load of this tab rang for. */
+  const rungAtLoad = new Set(rungBefore());
+  const rememberRung = (callId: string) => {
+    try {
+      const ids = [...rungBefore().filter((id) => id !== callId), callId].slice(-RUNG_CALLS_KEPT);
+      storage?.setItem(RUNG_CALLS_KEY, JSON.stringify(ids));
+    } catch {
+      /* Storage unavailable: a reload may ring once more. */
+    }
+  };
 
   // --- derived state ---------------------------------------------------------
   const myState = (call: VideoCall, meId: string) => call.participants.find((p) => p.user_id === meId)?.state;
@@ -293,6 +326,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         mayRingFor(call, meId) &&
         call.id !== base.call?.id &&
         !handled.has(call.id) &&
+        !quiet.has(call.id) &&
         !claimedElsewhere.has(call.id) &&
         (firstSeen.get(call.id) ?? now) + RING_WINDOW_MS > now,
     );
@@ -522,14 +556,25 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
 
   const apply = (calls: VideoCall[], details: Detail[]) => {
     const now = deps.now();
+    const before = new Set(active.map((call) => call.id));
+    const wasLoaded = loadedOnce;
     active = calls;
+    loadedOnce = true;
     for (const id of [...firstSeen.keys()]) if (!calls.some((call) => call.id === id)) firstSeen.delete(id);
+    for (const id of [...quiet]) if (!calls.some((call) => call.id === id)) quiet.delete(id);
     // The window starts when the call can ring here: the first time it shows
-    // me `invited` after a staff member is in.
+    // me `invited` after a staff member is in, unless it is old news.
     const meId = deps.me()?.id ?? null;
     for (const call of calls) {
-      if (meId !== null && mayRingFor(call, meId) && !firstSeen.has(call.id)) {
+      if (meId === null || !mayRingFor(call, meId) || firstSeen.has(call.id) || quiet.has(call.id)) continue;
+      const age = now - Date.parse(call.staff_joined_at ?? "");
+      const fresh = !(age > RING_START_LIMIT_MS);
+      const newHere = wasLoaded && !before.has(call.id);
+      if (!rungAtLoad.has(call.id) && (fresh || newHere)) {
         firstSeen.set(call.id, now);
+        rememberRung(call.id);
+      } else {
+        quiet.add(call.id);
       }
     }
 
@@ -894,6 +939,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       forget();
       active = [];
       firstSeen.clear();
+      quiet.clear();
+      rungAtLoad.clear();
+      loadedOnce = false;
+      try {
+        storage?.removeItem(RUNG_CALLS_KEY);
+      } catch {
+        /* Storage unavailable. */
+      }
       claimedElsewhere.clear();
       handled.clear();
       leaving.clear();

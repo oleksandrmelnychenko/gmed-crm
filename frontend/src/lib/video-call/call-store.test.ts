@@ -265,6 +265,58 @@ async function connected(context: ReturnType<typeof setup>, callId = "call-1") {
   return context.rooms.at(-1)!;
 }
 
+const RUNG_KEY = "gmed_video_call_rung";
+/** The manual clock starts at 1_000_000 ms: a staff join `secondsAgo` before it. */
+const joinedAgo = (secondsAgo: number) => new Date(1_000_000 - secondsAgo * 1000).toISOString();
+
+describe("an old conference after a reload", () => {
+  it("an_old_conference_first_seen_on_load_does_not_ring", async () => {
+    const old = makeConference({ staff_joined_at: joinedAgo(121) });
+    const context = setup({ active: [old] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    // Still in «Сейчас идёт»: «Присоединиться» stays the way in.
+    expect(context.store.getSnapshot().open.map((call) => call.id)).toEqual(["conf-1"]);
+    // Quiet for good, not only for the first read.
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    const young = setup({ active: [makeConference({ staff_joined_at: joinedAgo(119) })] });
+    await young.store.refresh();
+    expect(young.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+  });
+
+  it("a_person_added_to_an_old_call_while_the_tab_runs_rings", async () => {
+    const context = setup({ active: [] });
+    await context.store.refresh();
+    context.clock.advance(5_000);
+    context.server.active = [makeConference({ staff_joined_at: joinedAgo(600) })];
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["conf-1"]);
+    context.clock.advance(45_000);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("a_reload_in_the_same_tab_does_not_ring_again", async () => {
+    const storage = memoryStorage();
+    const clock = manualClock();
+    const first = setup({ active: [makeConference({ staff_joined_at: joinedAgo(10) })], storage, clock });
+    await first.store.refresh();
+    expect(first.store.getSnapshot().incoming).toHaveLength(1);
+    // Ids only.
+    expect(JSON.parse(storage.values.get(RUNG_KEY) ?? "[]")).toEqual(["conf-1"]);
+
+    clock.advance(5_000);
+    const reloaded = setup({ active: [makeConference({ staff_joined_at: joinedAgo(10) })], storage, clock });
+    await reloaded.store.refresh();
+    expect(reloaded.store.getSnapshot().incoming).toEqual([]);
+
+    // A sign-out forgets them.
+    reloaded.store.reset();
+    expect(storage.values.has(RUNG_KEY)).toBe(false);
+  });
+});
+
 describe("video call store", () => {
   it("a_replayed_ring_for_an_ended_call_shows_nothing", async () => {
     // Review Focus 2: the call rang, ended, and its ring event is replayed 48 h later.
