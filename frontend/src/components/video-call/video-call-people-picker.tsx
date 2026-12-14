@@ -19,6 +19,8 @@ export interface PeoplePickerSelection {
   patientId: string | null;
   /** The ticked portal login, if any (a 423 names it as the refused one). */
   portalUserId: string | null;
+  /** Whether that login shows the «Пациент» select (more than one shared patient). */
+  portalHasPatientChoice: boolean;
 }
 
 /**
@@ -104,13 +106,8 @@ export function VideoCallPeoplePickerView({
 }: VideoCallPeoplePickerViewProps) {
   const pickedById = new Map(selected.map((person) => [person.userId, person]));
   return (
-    <form
-      className="grid min-w-0 gap-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (selected.length > 0 && !busy) onSubmit();
-      }}
-    >
+    // Not a <form>: Enter in the search box must never ring anybody.
+    <div className="grid min-w-0 gap-3">
       <label className="grid gap-1.5">
         <span className="text-[13px] font-medium text-foreground">{texts.search}</span>
         <Input type="search" value={search} autoComplete="off" onChange={(event) => onSearch(event.target.value)} />
@@ -174,11 +171,11 @@ export function VideoCallPeoplePickerView({
       {notice ? <Banner tone="error">{notice}</Banner> : null}
 
       <div className="flex justify-end">
-        <Button type="submit" disabled={selected.length === 0 || busy}>
+        <Button type="button" disabled={selected.length === 0 || busy} onClick={onSubmit}>
           {submitLabel}
         </Button>
       </div>
-    </form>
+    </div>
   );
 }
 
@@ -264,10 +261,12 @@ export function VideoCallPeoplePicker({
 
   const submit = () => {
     const portal = selected.find((person) => person.isPortal) ?? null;
+    const portalPerson = portal ? pickedPeople.find((person) => person.id === portal.userId) : undefined;
     onSubmit({
       userIds: selected.map((person) => person.userId),
       patientId: portal?.patientId ?? null,
       portalUserId: portal?.userId ?? null,
+      portalHasPatientChoice: (portalPerson?.shared_patients?.length ?? 0) > 1,
     });
   };
 

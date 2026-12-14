@@ -95,8 +95,8 @@ function NewCallForm({
     } catch (error) {
       const refusal = callRefusal(error, texts, staffTexts);
       if (refusal.kind === "refused") setRefused(refusal.userIds);
-      else if (refusal.kind === "restricted") setRefused(selection.portalUserId ? [selection.portalUserId] : []);
-      else if (refusal.kind === "patient_required") setPatientRequired(true);
+      else if (refusal.kind === "restricted" && selection.portalUserId) setRefused([selection.portalUserId]);
+      else if (refusal.kind === "patient_required" && selection.portalHasPatientChoice) setPatientRequired(true);
       else if (refusal.kind === "message") setNotice(refusal.text);
       else toast.error(texts.connect_failed);
     } finally {

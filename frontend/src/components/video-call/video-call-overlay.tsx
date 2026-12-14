@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   LoaderCircle,
   Mic,
@@ -46,12 +46,16 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   const [addOpen, setAddOpen] = useState(false);
   const call = snapshot.call;
   const open = Boolean(call) && isInCall(snapshot) && snapshot.view === "expanded";
+  const staffTexts = screen.staffTexts;
+  const mayAdd = open && staffTexts !== null && canAddParticipant(snapshot, screen.meId, screen.isStaff);
+  // Collapsed, ended, reconnecting or full: the add dialog closes for good, never to pop up again by itself.
+  useEffect(() => {
+    if (!mayAdd) setAddOpen(false);
+  }, [mayAdd]);
   if (!call) return null;
 
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const absent = absentParticipants(call, screen.meId);
-  const staffTexts = screen.staffTexts;
-  const mayAdd = staffTexts !== null && canAddParticipant(snapshot, screen.meId, screen.isStaff);
   const columns =
     snapshot.tiles.length <= 1 ? "grid-cols-1" : snapshot.tiles.length <= 4 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 lg:grid-cols-3";
 

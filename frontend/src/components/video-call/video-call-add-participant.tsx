@@ -92,7 +92,7 @@ function AddParticipantForm({
       const refusal = callRefusal(error, texts, staffTexts);
       if (refusal.kind === "refused") setRefused(refusal.userIds);
       else if (refusal.kind === "restricted") setRefused([userId]);
-      else if (refusal.kind === "patient_required") setPatientRequired(true);
+      else if (refusal.kind === "patient_required" && selection.portalHasPatientChoice) setPatientRequired(true);
       else if (refusal.kind === "message") setNotice(refusal.text);
       else if (refusal.kind === "ended") onDone();
       else toast.error(texts.connect_failed);

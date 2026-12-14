@@ -2,11 +2,12 @@ import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "@/lib/api";
 import type { CallablePerson } from "@/lib/video-call/api";
-import { videoCallStaffTexts } from "@/lib/video-call/texts";
+import { videoCallStaffTexts, videoCallTexts } from "@/lib/video-call/texts";
 import type { PickedPerson } from "@/pages/video-calls/model";
 
-import { VideoCallPeoplePickerView } from "./video-call-people-picker";
+import { VideoCallPeoplePickerView, callRefusal } from "./video-call-people-picker";
 
 /** Synthetic people only. */
 const COLLEAGUES: CallablePerson[] = ["1", "2", "3", "4", "5", "6"].map((n) => ({
@@ -122,5 +123,48 @@ describe("VideoCallPeoplePickerView", () => {
 
     const busy = submitButton(render({ selected: [pick(COLLEAGUES[0]!)], busy: true }), "Позвонить");
     expect(busy).toMatch(/\sdisabled=""/);
+
+    // No form: Enter in the search box never submits.
+    const html = render({ selected: [pick(COLLEAGUES[0]!)] });
+    expect(html).not.toContain("<form");
+    expect(chosen).toContain('type="button"');
+  });
+});
+
+/** As `apiFetch` throws it: `code` = `body.error`, the video routes add `body.code`. */
+function apiError(status: number, body: Record<string, unknown>): ApiRequestError {
+  return new ApiRequestError("refused", {
+    status,
+    code: typeof body.error === "string" ? body.error : "http_error",
+    body: body as never,
+  });
+}
+
+describe("callRefusal", () => {
+  const texts = videoCallTexts("ru");
+  const staff = videoCallStaffTexts("ru");
+  const refusal = (error: unknown) => callRefusal(error, texts, staff);
+
+  it("every_server_refusal_has_its_reaction", () => {
+    expect(
+      refusal(apiError(403, { error: "Forbidden", code: "video_call_invitees_not_allowed", refused_user_ids: ["u-1", "u-2"] })),
+    ).toEqual({ kind: "refused", userIds: ["u-1", "u-2"] });
+    // The chat check: only `body.error`, no `code`.
+    expect(refusal(apiError(422, { error: "patient_context_required", message: "x" }))).toEqual({ kind: "patient_required" });
+    expect(refusal(apiError(423, { error: "Locked" }))).toEqual({ kind: "restricted" });
+    const message = (status: number, code: string) => refusal(apiError(status, { error: "x", code }));
+    expect(message(422, "video_call_one_patient_only")).toEqual({ kind: "message", text: "В звонке может быть только один пациент" });
+    expect(message(422, "video_call_too_many_people")).toEqual({ kind: "message", text: "Не больше пяти человек" });
+    expect(message(409, "video_call_full")).toEqual({ kind: "message", text: "В звонке уже 6 участников" });
+    expect(message(409, "video_call_already_invited")).toEqual({ kind: "message", text: "Уже в звонке" });
+    expect(message(403, "video_call_not_present")).toEqual({ kind: "message", text: "Сначала войдите в звонок" });
+    expect(message(409, "video_call_ended")).toEqual({ kind: "ended" });
+  });
+
+  it("anything_else_is_the_generic_failure", () => {
+    expect(refusal(apiError(500, { error: "Internal Server Error" }))).toEqual({ kind: "failed" });
+    expect(refusal(apiError(422, { error: "x", code: "video_call_invalid_invitees" }))).toEqual({ kind: "failed" });
+    expect(refusal(new ApiRequestError("offline", { code: "network" }))).toEqual({ kind: "failed" });
+    expect(refusal(null)).toEqual({ kind: "failed" });
   });
 });
