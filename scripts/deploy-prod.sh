@@ -883,7 +883,7 @@ if [[ "$video_calls_ready" == "true" ]]; then
   if [[ "$livekit_ready" -eq 1 ]]; then
     echo "livekit: reachable from caddy."
   else
-    echo "WARNING: livekit did not start or answer within 60 s; video calls are unavailable (docker logs gmed-crm-livekit-1)."
+    echo "WARNING: livekit did not start or answer within 60 s; video calls are unavailable (docker logs repo-livekit-1)."
   fi
   "${compose_cmd[@]}" --profile video ps livekit || true
 else
