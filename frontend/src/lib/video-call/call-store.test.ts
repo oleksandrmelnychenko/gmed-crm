@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api";
 
 import type { VideoCall, VideoCallParticipant } from "./api";
+import { callSoundFor } from "./call-sounds";
 import {
   createVideoCallStore,
   errorCode,
@@ -1244,6 +1245,37 @@ describe("video call store", () => {
     expect(context.store.getSnapshot().incoming).toEqual([]);
     await context.store.refresh();
     expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("the_ring_tone_follows_the_card_through_every_exit", async () => {
+    const ring = { kind: "ring", key: "conf-1" };
+    // Declined here.
+    const declined = setup({ active: [makeConference()] });
+    await declined.store.refresh();
+    expect(callSoundFor(declined.store.getSnapshot())).toEqual(ring);
+    await declined.store.decline("conf-1");
+    expect(callSoundFor(declined.store.getSnapshot())).toBeNull();
+    // The 45 s are over.
+    const ignored = setup({ active: [makeConference()] });
+    await ignored.store.refresh();
+    ignored.clock.advance(45_000);
+    expect(callSoundFor(ignored.store.getSnapshot())).toBeNull();
+    // The call ended on the server.
+    const ended = setup({ active: [makeConference()] });
+    await ended.store.refresh();
+    ended.server.active = [];
+    await ended.store.refresh();
+    expect(callSoundFor(ended.store.getSnapshot())).toBeNull();
+    // A sign-out resets the tab.
+    const reset = setup({ active: [makeConference()] });
+    await reset.store.refresh();
+    reset.store.reset();
+    expect(callSoundFor(reset.store.getSnapshot())).toBeNull();
+    // Answered: the pre-join is no ring and no ring-back.
+    const answered = setup({ active: [makeConference()] });
+    await answered.store.refresh();
+    await answered.store.openPrejoin("conf-1");
+    expect(callSoundFor(answered.store.getSnapshot())).toBeNull();
   });
 
   it("an_added_participant_rings_in_a_running_call", async () => {
