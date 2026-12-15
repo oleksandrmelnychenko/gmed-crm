@@ -197,6 +197,57 @@ export interface IdleLogoutState {
   stayActive: () => void;
 }
 
+function startIdleMonitor(options: {
+  limitMinutes: number;
+  onIdle: () => void;
+  onWarning: (deadline: number | null) => void;
+  onTrackerMount: (tracker: IdleTracker) => void;
+  onTrackerUnmount: (tracker: IdleTracker) => void;
+}): () => void {
+  let disposed = false;
+  let timer: number | undefined;
+  const tracker = createIdleTracker({
+    limitMinutes: options.limitMinutes,
+    readStamp: readLastActivity,
+    writeStamp: writeLastActivity,
+    onIdle: options.onIdle,
+    onWarning: options.onWarning,
+  });
+  options.onTrackerMount(tracker);
+  const unregister = registerIdleTracker(tracker);
+  const check = () => {
+    if (disposed) return;
+    window.clearTimeout(timer);
+    const nextDelay = tracker.check();
+    if (disposed) return;
+    timer = window.setTimeout(check, nextDelay);
+  };
+  const touch = () => tracker.activity();
+  const onVisible = () => {
+    if (document.visibilityState === "visible") check();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === ACTIVITY_KEY) check();
+  };
+
+  check();
+  const listenerOptions = { capture: true, passive: true } as const;
+  for (const name of ACTIVITY_EVENTS) window.addEventListener(name, touch, listenerOptions);
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("storage", onStorage);
+
+  return () => {
+    disposed = true;
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("storage", onStorage);
+    for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, touch, listenerOptions);
+    window.clearTimeout(timer);
+    unregister();
+    options.onTrackerUnmount(tracker);
+    options.onWarning(null);
+  };
+}
+
 export function useIdleLogout(active: boolean, onIdle: () => void, limitMinutes: number): IdleLogoutState {
   const onIdleRef = useRef(onIdle);
   const trackerRef = useRef<IdleTracker | null>(null);
@@ -209,43 +260,17 @@ export function useIdleLogout(active: boolean, onIdle: () => void, limitMinutes:
     if (active) rememberIdleLimit(limitMinutes);
     if (!active || limitMinutes <= 0) return undefined;
 
-    let timer = 0;
-    const tracker = createIdleTracker({
+    return startIdleMonitor({
       limitMinutes,
-      readStamp: readLastActivity,
-      writeStamp: writeLastActivity,
       onIdle: () => onIdleRef.current(),
       onWarning: setWarningDeadline,
+      onTrackerMount: (tracker) => {
+        trackerRef.current = tracker;
+      },
+      onTrackerUnmount: (tracker) => {
+        if (trackerRef.current === tracker) trackerRef.current = null;
+      },
     });
-    trackerRef.current = tracker;
-    const unregister = registerIdleTracker(tracker);
-    const check = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(check, tracker.check());
-    };
-    const touch = () => tracker.activity();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") check();
-    };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === ACTIVITY_KEY) check();
-    };
-
-    const listenerOptions = { capture: true, passive: true } as const;
-    for (const name of ACTIVITY_EVENTS) window.addEventListener(name, touch, listenerOptions);
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("storage", onStorage);
-    check();
-
-    return () => {
-      for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, touch, listenerOptions);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("storage", onStorage);
-      window.clearTimeout(timer);
-      unregister();
-      if (trackerRef.current === tracker) trackerRef.current = null;
-      setWarningDeadline(null);
-    };
   }, [active, limitMinutes]);
 
   const stayActive = useCallback(() => trackerRef.current?.stayActive(), []);

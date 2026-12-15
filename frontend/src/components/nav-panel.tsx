@@ -388,6 +388,7 @@ function StaffNavGroups({
   const location = useLocation();
   const groupId = useId();
   const [closedSections, setClosedSections] = useLocalStorage<StaffNavSection[]>("gmed_nav_closed_sections", [], navSectionsSerializer);
+  const closedSectionSet = new Set(closedSections);
   const [manuallyClosedLocation, setManuallyClosedLocation] = useState<typeof location | null>(null);
   const sections = STAFF_NAV_SECTIONS.filter((section) => (staffNavBySection.get(section)?.length ?? 0) > 0);
   const activeSection = sections.find((section) => staffNavBySection.get(section)?.some((item) =>
@@ -397,7 +398,7 @@ function StaffNavGroups({
   return (
     <div className="navigation-groups flex flex-col gap-4">
       {sections.map((section) => {
-        const open = collapsed || !closedSections.includes(section) || (activeSection === section && manuallyClosedLocation !== location);
+        const open = collapsed || !closedSectionSet.has(section) || (activeSection === section && manuallyClosedLocation !== location);
         const panelId = `${groupId}-${section}`;
         return (
         <div key={section} className="flex flex-col gap-1">

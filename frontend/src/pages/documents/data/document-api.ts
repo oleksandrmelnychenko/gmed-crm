@@ -163,24 +163,29 @@ async function safePreviewBlob(blob: Blob, contentType: string, filename?: strin
   return new Blob([blob], { type: "application/octet-stream" });
 }
 
-function openBlobPreviewWindow(previewWindow: Window | null, blob: Blob) {
-  const openedWindow = previewWindow ?? window.open("", "_blank");
-  if (!openedWindow) return false;
-  openedWindow.opener = null;
-  trackSessionWindow(openedWindow);
+function navigateWindowToBlob(openedWindow: Window, blob: Blob) {
   const url = URL.createObjectURL(blob);
-  trackSessionObjectUrl(url);
   try {
+    trackSessionObjectUrl(url);
     openedWindow.location.href = url;
   } catch (error) {
     untrackSessionObjectUrl(url);
     URL.revokeObjectURL(url);
     throw error;
+  } finally {
+    window.setTimeout(() => {
+      untrackSessionObjectUrl(url);
+      URL.revokeObjectURL(url);
+    }, OBJECT_URL_REVOCATION_DELAY_MS);
   }
-  window.setTimeout(() => {
-    untrackSessionObjectUrl(url);
-    URL.revokeObjectURL(url);
-  }, OBJECT_URL_REVOCATION_DELAY_MS);
+}
+
+function openBlobPreviewWindow(previewWindow: Window | null, blob: Blob) {
+  const openedWindow = previewWindow ?? window.open("", "_blank");
+  if (!openedWindow) return false;
+  openedWindow.opener = null;
+  trackSessionWindow(openedWindow);
+  navigateWindowToBlob(openedWindow, blob);
   return true;
 }
 
@@ -254,6 +259,8 @@ export async function createPreviewObjectUrlFromFile(file: {
   const pdfData = previewType === "application/pdf"
     ? await previewBlob.arrayBuffer()
     : undefined;
+  // Owned by callers via revokeDocumentPreviewObjectUrl() and tracked for session teardown via trackSessionObjectUrl().
+  // react-doctor-disable-next-line react-doctor/no-create-object-url-without-revoke
   const url = URL.createObjectURL(previewBlob);
   try {
     trackSessionObjectUrl(url);

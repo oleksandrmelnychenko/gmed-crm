@@ -82,8 +82,17 @@ export function VideoCallDetailDialog({
 
   const mediaUrlRef = useRef<string | null>(null);
   const playbackAbortRef = useRef<AbortController | null>(null);
+  const playbackRequestIdRef = useRef(0);
+
+  const replaceMediaUrl = (nextUrl: string) => {
+    if (mediaUrlRef.current) {
+      URL.revokeObjectURL(mediaUrlRef.current);
+    }
+    mediaUrlRef.current = nextUrl;
+  };
 
   const revokeMedia = () => {
+    playbackRequestIdRef.current += 1;
     playbackAbortRef.current?.abort();
     playbackAbortRef.current = null;
     if (mediaUrlRef.current) {
@@ -95,6 +104,17 @@ export function VideoCallDetailDialog({
     setMediaLoading(false);
     setMediaError(false);
   };
+
+  useEffect(() => {
+    return () => {
+      if (mediaUrlRef.current) {
+        URL.revokeObjectURL(mediaUrlRef.current);
+        mediaUrlRef.current = null;
+      }
+      playbackAbortRef.current?.abort();
+      playbackAbortRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     revokeMedia();
@@ -133,6 +153,8 @@ export function VideoCallDetailDialog({
     if (!callId) return;
     if (activeRecId === rec.id && mediaUrl) return;
     revokeMedia();
+    playbackRequestIdRef.current = playbackRequestIdRef.current + 1;
+    const requestId = playbackRequestIdRef.current;
     setActiveRecId(rec.id);
     setActiveRecMime(rec.mime_type);
     setMediaLoading(true);
@@ -142,17 +164,17 @@ export function VideoCallDetailDialog({
     playbackAbortRef.current = controller;
     try {
       const { blob, contentType } = await fetchVideoCallRecordingBlob(callId, rec.id, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || playbackRequestIdRef.current !== requestId) return;
       const url = URL.createObjectURL(blob);
-      mediaUrlRef.current = url;
+      replaceMediaUrl(url);
       setActiveRecMime(contentType || rec.mime_type);
       setMediaUrl(url);
     } catch {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && playbackRequestIdRef.current === requestId) {
         setMediaError(true);
       }
     } finally {
-      if (!controller.signal.aborted) {
+      if (playbackRequestIdRef.current === requestId) {
         setMediaLoading(false);
       }
     }

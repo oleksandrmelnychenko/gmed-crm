@@ -228,6 +228,7 @@ export function ProjectsPage() {
   const selectedId = searchParams.get("project");
   const activeProjectIdRef = useRef(selectedId);
   const workflowRequestRef = useRef(0);
+  const workflowLoadingRequestRef = useRef(0);
   const [workflowProjectId, setWorkflowProjectId] = useState<string | null>(null);
   useLayoutEffect(() => {
     activeProjectIdRef.current = selectedId;
@@ -291,6 +292,7 @@ export function ProjectsPage() {
   const loadProjectWorkflow = useCallback(async (projectId: string, showLoading = false) => {
     if (activeProjectIdRef.current !== projectId) return;
     const requestId = ++workflowRequestRef.current;
+    const loadingRequestId = ++workflowLoadingRequestRef.current;
     if (showLoading) setDetailLoading(true);
     try {
       const [detail, taskRows, dependencyResult] = await Promise.all([
@@ -312,7 +314,7 @@ export function ProjectsPage() {
         setDependencyError(displayApiError(workflowError, labels.loadFailed, labels.apiUnavailable));
       }
     } finally {
-      if (projectId === activeProjectIdRef.current && requestId === workflowRequestRef.current) setDetailLoading(false);
+      if (loadingRequestId === workflowLoadingRequestRef.current) setDetailLoading(false);
     }
   }, [labels.apiUnavailable, labels.loadFailed]);
 
@@ -321,8 +323,15 @@ export function ProjectsPage() {
     setDependencies([]);
     setDependencyError("");
     setWorkflowProjectId(selectedId);
-    if (selectedId) void loadProjectWorkflow(selectedId, true);
-    else setDetailLoading(false);
+    if (selectedId) {
+      void loadProjectWorkflow(selectedId, true);
+      return () => {
+        workflowLoadingRequestRef.current += 1;
+        setDetailLoading(false);
+      };
+    }
+    workflowLoadingRequestRef.current += 1;
+    setDetailLoading(false);
   }, [loadProjectWorkflow, selectedId]);
 
   const filtered = useMemo(() => {

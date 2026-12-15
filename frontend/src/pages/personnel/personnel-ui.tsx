@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, FileWarning, LoaderCircle, type LucideIcon } from "lucide-react";
 
 import type { ColumnDef } from "@/components/data-table/types";
@@ -183,11 +183,27 @@ export function FilePreviewDialog({
   const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const objectUrlRef = useRef<string | null>(null);
+
+  const replaceObjectUrl = (nextUrl: string) => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+    }
+    objectUrlRef.current = nextUrl;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    let objectUrl: string | null = null;
     setLoading(true);
     setError("");
     setFile(null);
@@ -206,8 +222,9 @@ export function FilePreviewDialog({
           }
           const typed = new Blob([loaded.blob], { type: mimeType });
           if (cancelled) return;
-          objectUrl = URL.createObjectURL(typed);
-          setUrl(objectUrl);
+          const nextObjectUrl = URL.createObjectURL(typed);
+          replaceObjectUrl(nextObjectUrl);
+          setUrl(nextObjectUrl);
         }
       })
       .catch((reason: unknown) => {
@@ -218,8 +235,9 @@ export function FilePreviewDialog({
       });
     return () => {
       cancelled = true;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
       }
     };
   }, [open, fileName, mimeType]);

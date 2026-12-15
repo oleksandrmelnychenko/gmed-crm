@@ -68,6 +68,11 @@ def _write_frame(stream: Any, payload: bytes) -> None:
 
 
 def _read_exact(fd: int, size: int, deadline: float | None = None) -> bytes:
+    # On Windows select() only accepts sockets. Python 3.12+ can instead
+    # make the response pipe nonblocking and keep the same frame deadline.
+    poll_pipe = os.name == "nt" and deadline is not None
+    if poll_pipe:
+        os.set_blocking(fd, False)
     chunks: list[bytes] = []
     remaining = size
     while remaining > 0:
@@ -75,10 +80,17 @@ def _read_exact(fd: int, size: int, deadline: float | None = None) -> bytes:
             wait = deadline - time.monotonic()
             if wait <= 0:
                 raise TimeoutError("Extraction subprocess timed out")
-            ready, _, _ = select.select([fd], [], [], wait)
-            if not ready:
-                raise TimeoutError("Extraction subprocess timed out")
-        chunk = os.read(fd, remaining)
+            if not poll_pipe:
+                ready, _, _ = select.select([fd], [], [], wait)
+                if not ready:
+                    raise TimeoutError("Extraction subprocess timed out")
+        try:
+            chunk = os.read(fd, remaining)
+        except BlockingIOError:
+            if not poll_pipe or deadline is None:
+                raise
+            time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+            continue
         if not chunk:
             raise EOFError("Extraction subprocess closed stdout unexpectedly")
         chunks.append(chunk)

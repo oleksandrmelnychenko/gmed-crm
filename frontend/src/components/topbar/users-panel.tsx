@@ -42,18 +42,21 @@ export function UsersPanel({
   const [chatError, setChatError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestSeqRef = useRef(0);
+  const sendSeqRef = useRef(0);
   const activePeerIdRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
 
   useEffect(() => {
     return () => {
       requestSeqRef.current += 1;
+      sendSeqRef.current += 1;
       activePeerIdRef.current = null;
     };
   }, []);
 
   const closeChat = () => {
     requestSeqRef.current += 1;
+    sendSeqRef.current += 1;
     activePeerIdRef.current = null;
     sendingRef.current = false;
     setSending(false);
@@ -67,6 +70,7 @@ export function UsersPanel({
     if (u.can_chat === false) return;
     const peerId = u.user_id;
     const seq = ++requestSeqRef.current;
+    sendSeqRef.current += 1;
     activePeerIdRef.current = peerId;
     sendingRef.current = false;
     setSending(false);
@@ -91,6 +95,7 @@ export function UsersPanel({
     if (!chatUser || sendingRef.current || !chatInput.trim()) return;
     const peerId = chatUser.user_id;
     const msg = chatInput;
+    const sendId = ++sendSeqRef.current;
     sendingRef.current = true;
     setSending(true);
     setChatError(null);
@@ -101,14 +106,15 @@ export function UsersPanel({
       if (activePeerIdRef.current === peerId) {
         setChatInput((current) => current || msg);
         setChatError(t.chat_message_send_failed);
+      }
+      return;
+    } finally {
+      if (sendSeqRef.current === sendId) {
         sendingRef.current = false;
         setSending(false);
       }
-      return;
     }
     if (activePeerIdRef.current !== peerId) return;
-    sendingRef.current = false;
-    setSending(false);
     const seq = ++requestSeqRef.current;
     try {
       const msgs = (await fetchTopbarChatMessages(peerId)) as QuickChatMessage[];

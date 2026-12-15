@@ -26,6 +26,20 @@ import {
 } from "../../data/patient-mutations";
 import { runWithFinally } from "../../model/async-task";
 
+function openPdfInTab(tab: Window, pdf: Blob): boolean {
+  const url = URL.createObjectURL(pdf);
+  try {
+    tab.location.replace(url);
+    return true;
+  } catch {
+    URL.revokeObjectURL(url);
+    tab.close();
+    return false;
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+}
+
 async function deliverPatientLabelPdf(
   patientId: string,
   chosenFormat: PatientLabelFormatId,
@@ -38,14 +52,9 @@ async function deliverPatientLabelPdf(
       ? blob
       : new Blob([blob], { type: "application/pdf" });
   if (tab && !tab.closed) {
-    const url = URL.createObjectURL(pdf);
-    try {
-      tab.location.replace(url);
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    if (openPdfInTab(tab, pdf)) {
       toast.info(openedMessage);
-    } catch {
-      URL.revokeObjectURL(url);
-      tab.close();
+    } else {
       downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
     }
   } else {

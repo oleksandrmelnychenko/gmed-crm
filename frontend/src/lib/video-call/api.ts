@@ -238,24 +238,32 @@ export function requestVideoCallRecording(id: string): Promise<VideoCall> {
   return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/request`, { method: "POST" });
 }
 
+function recordingVersion(requestedAt?: string | null) {
+  return requestedAt ? "?requested_at=" + encodeURIComponent(requestedAt) : "";
+}
+
 export function respondVideoCallRecordingConsent(
   id: string,
   consent: VideoCallRecordingConsent,
+  requestedAt?: string | null,
 ): Promise<VideoCall> {
-  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/consent`, {
+  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/consent${recordingVersion(requestedAt)}`, {
     method: "POST",
     body: JSON.stringify({ consent }),
   });
 }
 
-export function cancelVideoCallRecording(id: string): Promise<VideoCall> {
-  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/cancel`, { method: "POST" });
+export function cancelVideoCallRecording(id: string, requestedAt?: string | null): Promise<VideoCall> {
+  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/cancel${recordingVersion(requestedAt)}`, {
+    method: "POST",
+  });
 }
 
 export function uploadVideoCallRecording(
   id: string,
   blob: Blob,
   durationSeconds?: number,
+  requestedAt?: string | null,
 ): Promise<VideoCallRecording> {
   const form = new FormData();
   const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
@@ -263,7 +271,7 @@ export function uploadVideoCallRecording(
   if (typeof durationSeconds === "number" && Number.isFinite(durationSeconds) && durationSeconds >= 0) {
     form.append("duration_seconds", String(Math.round(durationSeconds)));
   }
-  return apiFetch<VideoCallRecording>(`/video-calls/${encodeURIComponent(id)}/recordings`, {
+  return apiFetch<VideoCallRecording>(`/video-calls/${encodeURIComponent(id)}/recordings${recordingVersion(requestedAt)}`, {
     method: "POST",
     body: form,
     timeoutMs: 300_000,

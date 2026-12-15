@@ -214,6 +214,7 @@ export function StaffAccessSheet({
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState("");
   const activeEmployeeIdRef = useRef<string | null>(null);
+  const mainLoadSeqRef = useRef(0);
 
   const buildDraftBody = useCallback(
     (): Omit<UpdateStaffUserAccessBody, "expected_access_revision"> => ({
@@ -245,6 +246,7 @@ export function StaffAccessSheet({
   const loadMainData = useCallback(async () => {
     if (!employee || employee.role === "ceo") return;
     const requestedEmployeeId = employee.id;
+    const loadSeq = ++mainLoadSeqRef.current;
     setLoading(true);
     setLoadError("");
     setSaveError("");
@@ -254,14 +256,14 @@ export function StaffAccessSheet({
         getStaffUserAccess(requestedEmployeeId),
         listStaffAccessProfiles(),
       ]);
-      if (activeEmployeeIdRef.current !== requestedEmployeeId) return;
+      if (activeEmployeeIdRef.current !== requestedEmployeeId || mainLoadSeqRef.current !== loadSeq) return;
       applyAccessResponse(nextAccess);
       setProfiles(nextProfiles);
     } catch (reason) {
-      if (activeEmployeeIdRef.current !== requestedEmployeeId) return;
+      if (activeEmployeeIdRef.current !== requestedEmployeeId || mainLoadSeqRef.current !== loadSeq) return;
       setLoadError(reason instanceof Error ? reason.message : copy.loadError);
     } finally {
-      if (activeEmployeeIdRef.current === requestedEmployeeId) setLoading(false);
+      if (mainLoadSeqRef.current === loadSeq) setLoading(false);
     }
   }, [applyAccessResponse, copy.loadError, employee]);
 
@@ -299,7 +301,11 @@ export function StaffAccessSheet({
 
   useEffect(() => {
     activeEmployeeIdRef.current = open && employee?.role !== "ceo" ? employee?.id ?? null : null;
-    if (!open || !employee || employee.role === "ceo") return;
+    if (!open || !employee || employee.role === "ceo") {
+      mainLoadSeqRef.current += 1;
+      setLoading(false);
+      return;
+    }
     const activeEmployeeId = employee.id;
     setAccess(null);
     setProfiles([]);
@@ -326,6 +332,8 @@ export function StaffAccessSheet({
       if (activeEmployeeIdRef.current === activeEmployeeId) {
         activeEmployeeIdRef.current = null;
       }
+      mainLoadSeqRef.current += 1;
+      setLoading(false);
     };
   }, [employee, loadMainData, loadResourceCatalog, open]);
 

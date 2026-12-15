@@ -1142,10 +1142,21 @@ async fn a_declined_colleague_is_rung_again_and_answers() {
         fake.received().len() == 1
     })
     .await;
+    let updated_before_decline = event_count(&test.pool, call_id, "video_call.updated").await;
     assert_eq!(
         post_action(&test.app, &interpreter_bearer, call_id, "decline").await,
         StatusCode::NO_CONTENT
     );
+    // `decline_call` emits `video_call.updated` in a detached task; wait for it
+    // before sampling `updated_before` so the next wait cannot be satisfied by
+    // the decline event racing ahead of `ring_again`.
+    wait_for_events(
+        &test.pool,
+        call_id,
+        "video_call.updated",
+        updated_before_decline + 1,
+    )
+    .await;
     assert!(
         !notified(&test.pool, call_id, "video_call_invite")
             .await
@@ -1161,6 +1172,13 @@ async fn a_declined_colleague_is_rung_again_and_answers() {
     assert_eq!(participant_state(&view, interpreter), "invited");
     assert_eq!(invited_by_of(&view, interpreter), json!(case.manager));
     assert!(invited_at_of(&view, interpreter) >= before - chrono::Duration::seconds(1));
+    wait_for_events(
+        &test.pool,
+        call_id,
+        "video_call.ringing",
+        ringing_before + 1,
+    )
+    .await;
     wait_for_events(
         &test.pool,
         call_id,

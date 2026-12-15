@@ -17,6 +17,7 @@ export interface RecordedCallResult {
 }
 
 export interface CallRecorderHandle {
+  setPaused(paused: boolean): void;
   stop(): Promise<RecordedCallResult | null>;
   abort(): void;
 }
@@ -48,6 +49,8 @@ export function isRecordingSupported(): boolean {
 export function startCallRecorder(
   room: CallRoom,
   labelForUser: (userId: string) => string,
+  allowed: (userId: string) => boolean,
+  onSizeLimit: () => void,
 ): CallRecorderHandle | null {
   if (!isRecordingSupported() || !room.getMediaStreams) return null;
 
@@ -69,7 +72,7 @@ export function startCallRecorder(
   >();
 
   const syncTracks = () => {
-    const media = room.getMediaStreams?.();
+    const media = room.getMediaStreams?.(allowed);
     if (!media) return;
 
     // 1. Mix all active local + remote audio tracks into the AudioContext destination.
@@ -221,9 +224,16 @@ export function startCallRecorder(
   const chunks: Blob[] = [];
   const startedAt = Date.now();
   let stopped = false;
+  let bytes = 0;
+  let pausedAt: number | null = null;
+  let pausedMs = 0;
 
   recorder.ondataavailable = (event) => {
-    if (event.data && event.data.size > 0) chunks.push(event.data);
+    if (!event.data?.size) return;
+    chunks.push(event.data);
+    bytes += event.data.size;
+    // Leave room for the final dataavailable event below the 150 MiB upload limit.
+    if (!stopped && bytes >= 140 * 1024 * 1024) onSizeLimit();
   };
 
   const drawTimer = window.setInterval(drawFrame, Math.round(1000 / CANVAS_FPS));
@@ -250,9 +260,26 @@ export function startCallRecorder(
     void audioCtx?.close().catch(() => undefined);
   };
 
-  recorder.start(1000);
+  try {
+    recorder.start(1000);
+  } catch {
+    cleanup();
+    return null;
+  }
 
   return {
+    setPaused(paused) {
+      if (stopped) return;
+      if (paused && recorder.state === "recording") {
+        recorder.pause();
+        pausedAt = Date.now();
+      } else if (!paused && recorder.state === "paused") {
+        syncTracks();
+        recorder.resume();
+        if (pausedAt !== null) pausedMs += Date.now() - pausedAt;
+        pausedAt = null;
+      }
+    },
     stop() {
       if (stopped) return Promise.resolve(null);
       stopped = true;
@@ -265,7 +292,7 @@ export function startCallRecorder(
           }
           const finalMime = recorder.mimeType || mimeType || "video/webm";
           const blob = new Blob(chunks, { type: finalMime });
-          const durationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          const durationSeconds = Math.max(1, Math.round(((pausedAt ?? Date.now()) - startedAt - pausedMs) / 1000));
           resolve(blob.size > 0 ? { blob, durationSeconds } : null);
         };
         if (recorder.state === "inactive") {

@@ -9,6 +9,8 @@ import { localizeTaskTitle } from "@/lib/task-labels";
 import { conciergeTaskInterval, type ConciergeTask, type ConciergeTaskStatus } from "./model";
 import { addTaskCalendarDays, isSameTaskCalendarDay, orderedTaskHierarchy, taskCalendarDays, taskTimelineColumns, taskTimelineSpan } from "./task-calendar";
 
+const ACTIONABLE_STATUSES = new Set<ConciergeTaskStatus>(["open", "in_progress", "on_hold"]);
+
 const copy = {
   ru: { today: "Сегодня", previous: "Предыдущая неделя", next: "Следующая неделя", start: "Начало", end: "Окончание", unplanned: "Без дат", open: "Открыто", in_progress: "В работе", on_hold: "На паузе", review: "На проверке", completed: "Выполнено", cancelled: "Отменено", pause: "На паузу", resume: "Продолжить", launch: "Начать", outside: "Вне этой недели", task: "Задача", running: "продолжается", sinceCreated: "с момента создания" },
   de: { today: "Heute", previous: "Vorherige Woche", next: "Nächste Woche", start: "Beginn", end: "Ende", unplanned: "Ohne Datum", open: "Offen", in_progress: "In Arbeit", on_hold: "Pausiert", review: "Zur Prüfung", completed: "Erledigt", cancelled: "Storniert", pause: "Pausieren", resume: "Fortsetzen", launch: "Starten", outside: "Außerhalb dieser Woche", task: "Aufgabe", running: "läuft weiter", sinceCreated: "seit Anlage" },
@@ -53,7 +55,7 @@ export function TaskTimeline({ tasks, lang, now, onOpen, onStatusChange, availab
             const span = taskTimelineSpan(task, now);
             const columns = span ? taskTimelineColumns(span, days) : null;
             const target = task.status === "in_progress" ? "on_hold" : "in_progress";
-            const actionable = !task.archived_at && ["open", "in_progress", "on_hold"].includes(task.status) && availableStatusesForTask(task).includes(target);
+            const actionable = !task.archived_at && ACTIONABLE_STATUSES.has(task.status) && new Set(availableStatusesForTask(task)).has(target);
             return <div key={task.id} data-testid={`timeline-row-${task.id}`} className="grid grid-cols-[150px_minmax(0,1fr)] border-b last:border-0 sm:grid-cols-[230px_minmax(0,1fr)] lg:grid-cols-[360px_minmax(0,1fr)]">
               <div className="sticky left-0 z-10 flex w-[150px] items-start gap-2 bg-background px-3 py-2 shadow-[1px_0_0_var(--border)] sm:w-[230px] lg:w-[360px]" style={{ paddingLeft: 12 + Math.min(depth, 5) * 16 }}>
                 <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(task)}>

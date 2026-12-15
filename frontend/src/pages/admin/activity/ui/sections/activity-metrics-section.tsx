@@ -1,9 +1,22 @@
 import { Activity, Database, KeyRound, Settings2, ShieldAlert, UsersRound } from "lucide-react";
 
-import type { Translations } from "@/lib/i18n";
+import type { Lang, Translations } from "@/lib/i18n";
 import type { formatAdminDateTime } from "@/pages/admin-pages.helpers";
 
 import type { ActivityView, AdminActivityMetricsValue } from "../../model/activity-model";
+
+const DAY_UNIT_FORMATTERS: Record<Lang, Intl.NumberFormat> = {
+  ru: new Intl.NumberFormat("ru", {
+    style: "unit",
+    unit: "day",
+    unitDisplay: "long",
+  }),
+  de: new Intl.NumberFormat("de", {
+    style: "unit",
+    unit: "day",
+    unitDisplay: "long",
+  }),
+};
 
 export function AdminActivityMetrics({
   metrics,
@@ -109,17 +122,9 @@ export function AdminActivityViewSelector({
       <div className="min-w-0 rounded-lg border border-border/50 bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground lg:max-w-[300px]">
         <span className="font-medium text-foreground">{t.activity_retention}:</span>{" "}
         {t.activity_retention_technical}{" "}
-        {new Intl.NumberFormat(lang, {
-          style: "unit",
-          unit: "day",
-          unitDisplay: "long",
-        }).format(retention.technicalDays)}{" "}
+        {DAY_UNIT_FORMATTERS[lang].format(retention.technicalDays)}{" "}
         · {t.activity_retention_meaningful}{" "}
-        {new Intl.NumberFormat(lang, {
-          style: "unit",
-          unit: "day",
-          unitDisplay: "long",
-        }).format(retention.meaningfulDays)}
+        {DAY_UNIT_FORMATTERS[lang].format(retention.meaningfulDays)}
       </div>
     </section>
   );

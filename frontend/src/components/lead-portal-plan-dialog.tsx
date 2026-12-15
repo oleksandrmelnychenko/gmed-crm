@@ -69,7 +69,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
     }).finally(() => {
       if (active && generation.current === version) setLoading(false);
     });
-    return () => { active = false; generation.current += 1; };
+    return () => { active = false; };
   }, [retryVersion, text.unnamed]);
 
   async function selectRequest(nextLeadId: string) {
@@ -128,7 +128,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
     } catch {
       if (generation.current === version) setError("submit");
     } finally {
-      if (generation.current === version) setSaving(false);
+      setSaving(false);
     }
   }
 

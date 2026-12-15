@@ -264,6 +264,10 @@ export function WorkTypeSheet({
   const title = item
     ? tx("Редактировать вид работы", "Leistungsart bearbeiten")
     : tx("Новый вид работы", "Neue Leistungsart");
+  const selectedSpecializationIds = new Set(draft.specializationIds);
+  const specializationsById = new Map(
+    specializations.map((specialization) => [specialization.id, specialization]),
+  );
 
   return (
     <Sheet open requireChanges={Boolean(item)} dirty={dirty} onOpenChange={(open) => !open && onClose()}>
@@ -324,7 +328,7 @@ export function WorkTypeSheet({
                       {specializations
                         .filter(
                           (specialization) =>
-                            !draft.specializationIds.includes(specialization.id),
+                            !selectedSpecializationIds.has(specialization.id),
                         )
                         .map((specialization) => (
                           <option key={specialization.id} value={specialization.id}>
@@ -337,9 +341,7 @@ export function WorkTypeSheet({
                     </NativeComboboxSelect>
                     <div className="flex min-h-9 flex-wrap gap-1.5 pt-2">
                       {draft.specializationIds.map((selectedId) => {
-                        const specialization = specializations.find(
-                          (candidate) => candidate.id === selectedId,
-                        );
+                        const specialization = specializationsById.get(selectedId);
                         return (
                           <Badge
                             key={selectedId}

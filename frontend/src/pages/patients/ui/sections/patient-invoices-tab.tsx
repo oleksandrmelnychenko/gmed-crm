@@ -373,18 +373,19 @@ function usePatientInvoicesTabContent({
           apiFetch<PatientBalanceAdjustmentResponse>(adjustmentsUrl, { signal }),
         ]);
       } catch (error) {
-        if (!cancelled && !signal.aborted) {
-          dispatchFinanceState({
-            financeError:
-              error instanceof Error
-                ? error.message
-                : loadFiltersErrorRef.current,
-            financeBusy: false,
-          });
-        }
+        if (cancelled) return;
+        if (signal.aborted) return;
+        dispatchFinanceState({
+          financeError:
+            error instanceof Error
+              ? error.message
+              : loadFiltersErrorRef.current,
+          financeBusy: false,
+        });
         return;
       }
-      if (cancelled || signal.aborted) return;
+      if (cancelled) return;
+      if (signal.aborted) return;
       const [summary, ledger, statement, adjustments] = result;
       setBalanceAdjustments(adjustments.items);
       setBalanceAdjustmentForm((current) =>

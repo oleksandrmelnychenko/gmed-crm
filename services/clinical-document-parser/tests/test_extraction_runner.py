@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
+import time
 from unittest.mock import patch
 
+import pytest
+
 from app.extraction_runner import (
+    _read_exact,
     close_extraction_runner,
     extract_document_isolated,
     sanitized_extraction_env,
@@ -28,6 +32,18 @@ def test_sanitized_extraction_env_strips_worker_secrets() -> None:
     assert "DATABASE_URL" not in env
     assert "MESSAGE_ENCRYPTION_KEYS" not in env
     assert "GMED_MT_API_KEY" not in env
+
+
+def test_pipe_timeout_does_not_consume_the_next_response() -> None:
+    reader, writer = os.pipe()
+    try:
+        with pytest.raises(TimeoutError, match="subprocess timed out"):
+            _read_exact(reader, 1, deadline=time.monotonic() + 0.05)
+        os.write(writer, b"ok")
+        assert _read_exact(reader, 2, deadline=time.monotonic() + 1) == b"ok"
+    finally:
+        os.close(writer)
+        os.close(reader)
 
 
 def test_isolated_runner_extracts_plain_text_document() -> None:

@@ -329,6 +329,85 @@ async fn open_call_cap_rejects_eleventh_concurrent_call() {
 }
 
 #[tokio::test]
+async fn a_withdrawal_during_upload_prevents_the_recording_commit() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "rec-withdraw").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let (status, request) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/recording/request"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{request}");
+    let version = request["recording"]["requested_at"].as_str().unwrap();
+    let consent_path = format!("/{call_id}/recording/consent?requested_at={version}");
+    let (status, granted) = call_api(
+        &test.app,
+        "POST",
+        &consent_path,
+        &case.portal_bearer,
+        Some(json!({ "consent": "granted" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{granted}");
+    assert_eq!(granted["recording"]["all_present_consented"], true);
+
+    // The body is polled after the initial request check. Withdraw through the
+    // API before delivering its first bytes, without relying on a timed sleep.
+    let app = test.app.clone();
+    let bearer = case.portal_bearer.clone();
+    let boundary = "GmedRecordingRace";
+    let media = futures_util::stream::once(async move {
+        let (status, declined) = call_api(
+            &app,
+            "POST",
+            &consent_path,
+            &bearer,
+            Some(json!({ "consent": "declined" })),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{declined}");
+        let bytes = build_recording_multipart(
+            boundary,
+            "synthetic.webm",
+            "video/webm",
+            &synthetic_webm_bytes(),
+            2,
+        );
+        Ok::<_, std::io::Error>(bytes)
+    });
+    let upload = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/video-calls/{call_id}/recordings?requested_at={version}"
+        ))
+        .header(header::AUTHORIZATION, &case.manager_bearer)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from_stream(media))
+        .unwrap();
+    let response = test.app.clone().oneshot(upload).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM video_call_recordings WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn consented_encrypted_recording_upload_playback_range_and_delete() {
     let Some(test) = video_test().await else {
         return;
@@ -402,6 +481,24 @@ async fn consented_encrypted_recording_upload_playback_range_and_delete() {
     .await;
     assert_eq!(status, StatusCode::OK, "{ok_view}");
     assert_eq!(ok_view["recording"]["all_present_consented"], json!(true));
+
+    // Old consent dialogs and delayed stop requests cannot change a newer request.
+    for (action, payload) in [
+        ("consent", Some(json!({ "consent": "declined" }))),
+        ("cancel", None),
+    ] {
+        let path = format!("/{call_id}/recording/{action}?requested_at=2001-01-01T00%3A00%3A00Z");
+        let (status, body) = call_api(
+            &test.app,
+            "POST",
+            &path,
+            &case.manager_bearer,
+            payload,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    }
 
     // 4. Invalid magic bytes rejected (422)
     let (status, bad_body) = upload_recording(

@@ -220,7 +220,8 @@ export function OrderAfterVisits({
         .catch(() => []),
     ])
       .then(([pipeline, documents, invoices]) => {
-        if (cancelled || controller.signal.aborted) return;
+        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setLoaded({
           orderId,
           appointments: localizePipelineAppointments(pipeline).appointments,
@@ -229,7 +230,8 @@ export function OrderAfterVisits({
         });
       })
       .catch((reason: unknown) => {
-        if (cancelled || controller.signal.aborted) return;
+        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setLoadErrorState({
           key: loadKey,
           message: reason instanceof Error ? reason.message : String(reason),

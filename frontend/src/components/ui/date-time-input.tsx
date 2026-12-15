@@ -137,6 +137,7 @@ export type PickerLocaleText = {
   hours: string
   minutes: string
   empty: string
+  invalidEntry: string
   weekdaysShort: readonly [string, string, string, string, string, string, string]
 }
 
@@ -171,6 +172,7 @@ export const PICKER_LOCALE_TEXT = {
     hours: "Stunden",
     minutes: "Minuten",
     empty: "Leer",
+    invalidEntry: "Gültiges Datum oder gültige Uhrzeit eingeben.",
     weekdaysShort: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
   },
   ru: {
@@ -203,6 +205,7 @@ export const PICKER_LOCALE_TEXT = {
     hours: "Часы",
     minutes: "Минуты",
     empty: "Пустой",
+    invalidEntry: "Введите корректную дату или время.",
     weekdaysShort: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
   },
   uk: {
@@ -235,6 +238,7 @@ export const PICKER_LOCALE_TEXT = {
     hours: "Години",
     minutes: "Хвилини",
     empty: "Порожній",
+    invalidEntry: "Введіть коректну дату або час.",
     weekdaysShort: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"],
   },
   en: {
@@ -267,11 +271,14 @@ export const PICKER_LOCALE_TEXT = {
     hours: "Hours",
     minutes: "Minutes",
     empty: "Empty",
+    invalidEntry: "Enter a valid date or time.",
     weekdaysShort: ["M", "T", "W", "T", "F", "S", "S"],
   },
 } satisfies Record<Lang | "uk" | "en", PickerLocaleText>
 
 export type PickerLang = keyof typeof PICKER_LOCALE_TEXT
+
+const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const
 
 export const PICKER_ADAPTER_LOCALE = {
   de: "de",
@@ -706,7 +713,7 @@ export function PickerCalendar({
                 type="button"
                 data-slot="picker-year"
                 data-selected={isActiveYear ? "" : undefined}
-                aria-selected={isActiveYear ? "true" : undefined}
+                aria-current={isActiveYear ? "true" : undefined}
                 disabled={isDisabledYear}
                 onClick={() => {
                   setViewMonth((m) => m.year(y))
@@ -744,14 +751,14 @@ export function PickerCalendar({
                 {localeText.calendarWeekNumberHeaderText}
               </span>
             ) : null}
-            {localeText.weekdaysShort.map((label, idx) => (
+            {WEEKDAY_KEYS.map((weekdayKey, idx) => (
               <span
-                key={idx}
+                key={weekdayKey}
                 role="columnheader"
                 data-slot="picker-weekday"
                 className="flex h-8 items-center justify-center text-xs font-medium text-muted-foreground"
               >
-                {label}
+                {localeText.weekdaysShort[idx]}
               </span>
             ))}
           </div>
@@ -971,6 +978,7 @@ export default function DateTimeInput({
     [max, type],
   )
 
+  const inputRef = React.useRef<HTMLInputElement | null>(null)
   const pickerAnchorRef = React.useRef<HTMLSpanElement | null>(null)
   const [anchorEl, setAnchorEl] = React.useState<HTMLDivElement | null>(null)
   const segmentRefs = React.useRef<Partial<Record<SegmentKey, HTMLSpanElement | null>>>({})
@@ -1358,9 +1366,8 @@ export default function DateTimeInput({
           }
           return
         }
-        const dayVal = Math.min(31, num)
         entryBufferRef.current = ""
-        applySegmentsUpdate({ ...baseSegments, day: dayVal })
+        applySegmentsUpdate({ ...baseSegments, day: num })
         if (targetIndex < segmentList.length - 1) focusSegment(targetIndex + 1)
         return
       }
@@ -1378,9 +1385,8 @@ export default function DateTimeInput({
           }
           return
         }
-        const monthVal = Math.min(12, num)
         entryBufferRef.current = ""
-        applySegmentsUpdate({ ...baseSegments, month: monthVal })
+        applySegmentsUpdate({ ...baseSegments, month: num })
         if (targetIndex < segmentList.length - 1) focusSegment(targetIndex + 1)
         return
       }
@@ -1398,9 +1404,8 @@ export default function DateTimeInput({
           }
           return
         }
-        const hoursVal = Math.min(23, num)
         entryBufferRef.current = ""
-        applySegmentsUpdate({ ...baseSegments, hours: hoursVal })
+        applySegmentsUpdate({ ...baseSegments, hours: num })
         if (targetIndex < segmentList.length - 1) focusSegment(targetIndex + 1)
         return
       }
@@ -1417,9 +1422,8 @@ export default function DateTimeInput({
         }
         return
       }
-      const minutesVal = Math.min(59, num)
       entryBufferRef.current = ""
-      applySegmentsUpdate({ ...baseSegments, minutes: minutesVal })
+      applySegmentsUpdate({ ...baseSegments, minutes: num })
       return
     }
 
@@ -1447,12 +1451,9 @@ export default function DateTimeInput({
 
     const bounds = segmentBounds(seg)
     const slice = digits.slice(-bounds.digits)
-    let parsed = Number(slice)
-    if (seg === "day") parsed = Math.min(31, parsed)
-    else if (seg === "month") parsed = Math.min(12, parsed)
-    else if (seg === "hours") parsed = Math.min(23, parsed)
-    else if (seg === "minutes") parsed = Math.min(59, parsed)
-    else if (seg === "year") parsed = Math.min(9999, parsed)
+    // Preserve out-of-range digits for evaluateSegments. Clamping would silently
+    // commit a different date or time from the one entered.
+    const parsed = Number(slice)
 
     const next = { ...segmentsRef.current, [seg]: parsed }
     const expected = formatSegmentDisplay(seg, parsed, localeText)
@@ -1561,7 +1562,7 @@ export default function DateTimeInput({
     handleOpenChange(false)
   }
 
-  const handlePickerAnchorClick = (event: React.MouseEvent<HTMLSpanElement>) => {
+  const handlePickerAnchorClick = (event: React.MouseEvent<HTMLElement>) => {
     const target = event.target instanceof Element ? event.target : null
     if (target && !target.closest("button, input, a, select, textarea")) {
       event.preventDefault()
@@ -1603,7 +1604,13 @@ export default function DateTimeInput({
   }
 
   const accessibleName = explicitAriaLabel ?? visibleLabel
-  const isInvalid = props["aria-invalid"] === true || props["aria-invalid"] === "true"
+  const entryInvalid = pickerDraft.committable === null
+  const isInvalid = entryInvalid || props["aria-invalid"] === true || props["aria-invalid"] === "true"
+  // The backing text field can contain placeholders or a rejected draft. A
+  // nonempty string alone must not let native submit reuse a previous value.
+  React.useLayoutEffect(() => {
+    inputRef.current?.setCustomValidity(entryInvalid ? localeText.invalidEntry : "")
+  }, [entryInvalid, localeText.invalidEntry])
   const displayInputValue = formatSegmentsForInput(type, segments, localeText)
   const triggerAriaLabel =
     type === "time"
@@ -1641,7 +1648,6 @@ export default function DateTimeInput({
       data-picker-anchor=""
       className="contents"
       onPasteCapture={handlePickerPaste}
-      onClick={handlePickerAnchorClick}
     >
       <div data-slot="picker-field" className="w-full min-w-0">
         <Popover.Root open={open} onOpenChange={handleOpenChange} modal={false}>
@@ -1657,6 +1663,7 @@ export default function DateTimeInput({
             aria-describedby={ariaDescribedBy}
             aria-labelledby={ariaLabelledBy}
             aria-label={ariaLabelledBy ? undefined : accessibleName}
+            onClick={handlePickerAnchorClick}
             onFocus={handleRootFocus}
             onBlur={handleRootBlur}
             className={cn(
@@ -1744,6 +1751,7 @@ export default function DateTimeInput({
             </Popover.Trigger>
 
             <input
+              ref={inputRef}
               data-slot="picker-input"
               data-overlay-dirty-ignore=""
               type="text"

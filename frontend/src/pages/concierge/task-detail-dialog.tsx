@@ -584,7 +584,11 @@ export function ConciergeTaskDetailDialog({
   });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      detailLoadSequenceRef.current += 1;
+      setLoading(false);
+      return;
+    }
     setDetail(null);
     setComment("");
     setChecklistLabel("");
@@ -602,6 +606,7 @@ export function ConciergeTaskDetailDialog({
     void load();
     return () => {
       detailLoadSequenceRef.current += 1;
+      setLoading(false);
     };
   }, [load, open]);
 

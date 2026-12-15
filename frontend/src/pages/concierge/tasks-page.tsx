@@ -171,7 +171,7 @@ export function ConciergeTaskManagerPage() {
   }, [taskParam]);
 
   useEffect(() => {
-    let cancelled = false;
+    let active = true;
 
     async function load() {
       setRefreshing(true);
@@ -218,7 +218,7 @@ export function ConciergeTaskManagerPage() {
             forceFresh: version > 0,
           }).catch(() => []),
         ]);
-        if (!cancelled) {
+        if (active) {
           setTasks(conciergeTasksVisibleToActor(taskRows, user?.id, user?.role));
           setAssignees(assignableConciergeTaskUsers(assigneeRows, user?.id, user?.role));
           setPatients(patientRows.map((patient) => ({
@@ -230,11 +230,11 @@ export function ConciergeTaskManagerPage() {
           setProjects(projectRows.filter((project) => !["completed", "cancelled"].includes(project.status)));
         }
       } catch (loadError) {
-        if (!cancelled) {
+        if (active) {
           setError(loadError instanceof Error ? loadError.message : labels.loadFailed);
         }
       } finally {
-        if (!cancelled) {
+        if (active) {
           hasLoadedRef.current = true;
           setRefreshing(false);
           setLoading(false);
@@ -244,7 +244,7 @@ export function ConciergeTaskManagerPage() {
 
     void load();
     return () => {
-      cancelled = true;
+      active = false;
     };
   }, [labels.loadFailed, taskListPath, user, version]);
 

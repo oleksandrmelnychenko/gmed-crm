@@ -11,6 +11,8 @@ import { conciergeTaskCode, conciergeTaskInterval, type ConciergeTask, type Conc
 import { subtaskProgress, taskWorkflowRows } from "./task-workflow";
 import { ConciergeDialogHeader } from "./dialog-layout";
 
+const CONTROLLABLE_STATUSES = new Set<ConciergeTaskStatus>(["open", "in_progress", "on_hold"]);
+
 const copy = {
   ru: {
     title: "Процесс задачи",
@@ -97,8 +99,8 @@ export function TaskWorkflowDialog({ rootId, tasks, lang, busy, availableStatuse
             const interval = conciergeTaskInterval(task);
             const active = task.status === "in_progress";
             const target = active ? "on_hold" : "in_progress";
-            const controllable = !task.archived_at && ["open", "in_progress", "on_hold"].includes(task.status);
-            const allowed = controllable && availableStatusesForTask(task).includes(target);
+            const controllable = !task.archived_at && CONTROLLABLE_STATUSES.has(task.status);
+            const allowed = controllable && new Set(availableStatusesForTask(task)).has(target);
             const action = active ? labels.stop : task.status === "on_hold" ? labels.resume : labels.start;
             const title = localizeTaskTitle(task.title, lang);
             const Icon = task.status === "completed" ? Check : task.kind === "event" ? CalendarDays : ListChecks;

@@ -279,7 +279,8 @@ export function OrderInterpretersByDay({
           .catch(() => [appointment.id, ""] as const),
       ),
     ).then((entries) => {
-      if (cancelled || controller.signal.aborted) return;
+      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setConflicts({
         key,
         hints: Object.fromEntries(entries.filter(([, hint]) => hint)),

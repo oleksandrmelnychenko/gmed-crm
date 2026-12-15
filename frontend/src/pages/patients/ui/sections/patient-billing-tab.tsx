@@ -401,7 +401,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       apiFetch<QuoteOption[]>(`/quotes?patient_id=${encodeURIComponent(patientId)}`, { forceFresh: true, signal }),
     ])
       .then(([nextWorkspace, nextQuotes]) => {
-        if (cancelled || signal.aborted) return;
+        if (cancelled) return;
+        if (signal.aborted) return;
         setWorkspace(nextWorkspace);
         setQuotes(nextQuotes);
         setOrderId((current) => (current && nextWorkspace.orders.some((item) => item.id === current) ? current : ""));
@@ -420,7 +421,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         setSettledLoadKey(loadKey);
       })
       .catch(() => {
-        if (cancelled || signal.aborted) return;
+        if (cancelled) return;
+        if (signal.aborted) return;
         setError(
           deRef.current
             ? "Die Abrechnungsdaten konnten nicht geladen werden."

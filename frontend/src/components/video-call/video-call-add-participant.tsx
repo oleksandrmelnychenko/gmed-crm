@@ -22,8 +22,9 @@ export function addRefusal(
   staffTexts: VideoCallStaffTexts,
 ): { refused: string[]; notice: string | null } {
   const refused = [pickedId, ...refusedIds.filter((id) => id !== pickedId)];
+  const refusedSet = new Set(refusedIds);
   const names = call.participants
-    .filter((person) => person.user_id !== pickedId && refusedIds.includes(person.user_id))
+    .filter((person) => person.user_id !== pickedId && refusedSet.has(person.user_id))
     .map((person) => person.name);
   return { refused, notice: names.length > 0 ? fillVideoCallText(staffTexts.cannot_add, { names: names.join(", ") }) : null };
 }

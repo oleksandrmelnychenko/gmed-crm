@@ -515,7 +515,8 @@ function InterpreterSelfProfileSection({ userId }: { userId: string }) {
       }).catch(() => [] as InterpreterSelfLanguage[]),
     ])
       .then(([profilePayload, languages]) => {
-        if (cancelled || !profilePayload?.profile) return;
+        if (cancelled) return;
+        if (!profilePayload?.profile) return;
         setData({
           profile: profilePayload.profile,
           languages: Array.isArray(languages) ? languages : [],

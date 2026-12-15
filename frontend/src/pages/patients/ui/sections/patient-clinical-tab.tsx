@@ -247,7 +247,8 @@ export function PatientClinicalTab(props: {
         : Promise.resolve(emptyMedicationImportHistoryPage()),
     ])
       .then(([clinical, recs, vitals, labs, scores, medicationHistory]) => {
-        if (!active || signal.aborted) return;
+        if (!active) return;
+        if (signal.aborted) return;
         setAllergien(clinical.allergien ?? []);
         setCave(clinical.cave ?? []);
         setCaveNote(caveNoteLines(clinical.cave_note));
@@ -273,18 +274,20 @@ export function PatientClinicalTab(props: {
         setError("");
       })
       .catch((err: unknown) => {
-        if (active && !signal.aborted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : langRef.current === "de"
-                ? "Laden fehlgeschlagen"
-                : "Не удалось загрузить",
-          );
-        }
+        if (!active) return;
+        if (signal.aborted) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : langRef.current === "de"
+              ? "Laden fehlgeschlagen"
+              : "Не удалось загрузить",
+        );
       })
       .finally(() => {
-        if (active && !signal.aborted) setLoading(false);
+        if (!active) return;
+        if (signal.aborted) return;
+        setLoading(false);
       });
     return () => {
       active = false;

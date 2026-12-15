@@ -112,9 +112,9 @@ export interface VideoCallApi {
   declineVideoCall(id: string): Promise<void>;
   endVideoCall(id: string): Promise<void>;
   requestVideoCallRecording?(id: string): Promise<VideoCall>;
-  respondVideoCallRecordingConsent?(id: string, consent: VideoCallRecordingConsent): Promise<VideoCall>;
-  cancelVideoCallRecording?(id: string): Promise<VideoCall>;
-  uploadVideoCallRecording?(id: string, blob: Blob, durationSeconds?: number): Promise<unknown>;
+  respondVideoCallRecordingConsent?(id: string, consent: VideoCallRecordingConsent, requestedAt?: string | null): Promise<VideoCall>;
+  cancelVideoCallRecording?(id: string, requestedAt?: string | null): Promise<VideoCall>;
+  uploadVideoCallRecording?(id: string, blob: Blob, durationSeconds?: number, requestedAt?: string | null): Promise<unknown>;
 }
 
 export interface VideoCallStoreDeps {
@@ -332,7 +332,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   let roomTiles: RoomTile[] = [];
   let recorder: CallRecorderHandle | null = null;
   let recorderCallId: string | null = null;
-  let finishingRecording: Promise<void> | null = null;
+  let recorderRequestedAt: string | null = null;
+  let recordingGeneration = 0;
+  const finishingRecordings = new Set<string>();
   /** Bumped by everything that makes earlier answers stale. */
   let epoch = 0;
   let refreshSeq = 0;
@@ -538,95 +540,102 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   };
 
   const stopAndUploadRecording = async (callId: string, cancelOnServer: boolean): Promise<void> => {
+    if (finishingRecordings.has(callId)) return;
     const activeRecorder = recorder;
+    const requestedAt = recorderRequestedAt ?? base.call?.recording?.requested_at;
+    const generation = recordingGeneration;
+    const owner = deps.me()?.id;
+    const stillSignedIn = () => generation === recordingGeneration && owner && deps.me()?.id === owner;
+    finishingRecordings.add(callId);
     recorder = null;
     recorderCallId = null;
-    if (!activeRecorder) {
-      if (cancelOnServer && deps.api.cancelVideoCallRecording) {
-        try {
-          const updated = await deps.api.cancelVideoCallRecording(callId);
-          if (base.call?.id === callId) applyMutation(updated);
-        } catch {
-          /* Ignore cancel errors if call already closed. */
-        }
-      }
-      if (base.recordingStatus !== "idle") publish({ recordingStatus: "idle" });
-      return;
-    }
-
-    const run = (async () => {
-      publish({ recordingStatus: "uploading" });
-      let saved = false;
-      try {
+    recorderRequestedAt = null;
+    let saved = false;
+    try {
+      if (activeRecorder) {
+        publish({ recordingStatus: "uploading" });
         const result = await activeRecorder.stop();
-        if (result && deps.api.uploadVideoCallRecording) {
-          await deps.api.uploadVideoCallRecording(callId, result.blob, result.durationSeconds);
+        if (result && stillSignedIn() && deps.api.uploadVideoCallRecording) {
+          await deps.api.uploadVideoCallRecording(callId, result.blob, result.durationSeconds, requestedAt);
           saved = true;
         }
-      } catch {
-        saved = false;
-      } finally {
-        if (cancelOnServer && deps.api.cancelVideoCallRecording) {
-          try {
-            const updated = await deps.api.cancelVideoCallRecording(callId);
-            if (base.call?.id === callId) applyMutation(updated);
-          } catch {
-            /* Call may have already ended. */
+      }
+    } catch {
+      saved = false;
+    } finally {
+      if (cancelOnServer && stillSignedIn() && deps.api.cancelVideoCallRecording) {
+        try {
+          const updated = await deps.api.cancelVideoCallRecording(callId, requestedAt);
+          if (stillSignedIn() && base.call?.id === callId && base.call.recording?.requested_at === requestedAt) {
+            applyMutation(updated);
           }
+        } catch {
+          /* Closed calls and superseded requests cannot be cancelled. */
         }
+      }
+      if (generation === recordingGeneration) finishingRecordings.delete(callId);
+      if (stillSignedIn() && (!base.call || base.call.id === callId)) {
         publish({
           recordingStatus: "idle",
-          notice: { kind: saved ? "recording_saved" : "recording_failed" },
+          ...(activeRecorder ? { notice: { kind: saved ? "recording_saved" : "recording_failed" } as VideoCallNotice } : {}),
         });
       }
-    })();
-    finishingRecording = run;
-    try {
-      await run;
-    } finally {
-      if (finishingRecording === run) finishingRecording = null;
     }
   };
 
+  const mayRecord = (id: string) => base.call?.participants.some(
+    (participant) => participant.user_id === id && participant.state === "present" && participant.recording_consent === "granted",
+  ) ?? false;
+
   const syncRecorderWithCall = (call: VideoCall | null) => {
-    const meId = deps.me()?.id ?? null;
-    const rec = call?.recording;
-    const shouldRecord =
-      Boolean(call) &&
-      inCall() &&
-      Boolean(room) &&
-      meId !== null &&
-      rec?.requested_by === meId &&
-      rec?.all_present_consented === true;
+    if (!call || !room || !inCall() || finishingRecordings.has(call.id)) return;
+    const meId = deps.me()?.id;
+    const rec = call.recording;
+    const mine = !!meId && rec?.requested_by === meId && !!rec.requested_at;
 
-    if (shouldRecord && call && room) {
-      if (!recorder && !finishingRecording) {
-        const handle = startCallRecorder(room, (userId) => {
-          return base.call?.participants.find((p) => p.user_id === userId)?.name ?? "";
-        });
-        if (handle) {
-          recorder = handle;
-          recorderCallId = call.id;
-          publish({ recordingStatus: "recording" });
-        }
-      }
-      return;
-    }
-
-    if (recorder && recorderCallId) {
-      // Consent was withdrawn, a new unconsented participant joined, or the
-      // request was cancelled: immediately stop and save only the consented part.
-      void stopAndUploadRecording(recorderCallId, false);
-      return;
-    }
-
-    if (call && inCall() && meId !== null && rec?.requested_by === meId && !rec.all_present_consented) {
-      if (base.recordingStatus !== "requesting" && base.recordingStatus !== "uploading") {
-        publish({ recordingStatus: "requesting" });
-      }
-    } else if (base.recordingStatus === "requesting") {
+    if (recorder && (!mine || recorderCallId !== call.id || recorderRequestedAt !== rec?.requested_at)) {
+      // A withdrawal invalidates the pending file, including when the next
+      // consent prompt has already replaced the previous one.
+      recorder.abort();
+      recorder = null;
+      recorderCallId = null;
+      recorderRequestedAt = null;
       publish({ recordingStatus: "idle" });
     }
+    if (!mine) {
+      if (base.recordingStatus === "requesting") publish({ recordingStatus: "idle" });
+      return;
+    }
+    // Room events can precede the server's presence update. Pause immediately
+    // until both sources agree, even when the newcomer has only a microphone.
+    const ready = rec.all_present_consented && mayRecord(meId) &&
+      roomTiles.every((tile) => mayRecord(tile.userId));
+    if (!ready) {
+      recorder?.setPaused(true);
+      publish({ recordingStatus: "requesting" });
+      return;
+    }
+    if (recorder) {
+      recorder.setPaused(false);
+    } else {
+      const handle = startCallRecorder(
+        room,
+        (userId) => base.call?.participants.find((p) => p.user_id === userId)?.name ?? "",
+        mayRecord,
+        () => {
+          if (recorder === handle) void stopAndUploadRecording(call.id, true);
+        },
+      );
+      if (!handle) {
+        void stopAndUploadRecording(call.id, true);
+        publish({ notice: { kind: "recording_failed" } });
+        return;
+      }
+      recorder = handle;
+      recorderCallId = call.id;
+      recorderRequestedAt = rec.requested_at;
+    }
+    publish({ recordingStatus: "recording" });
   };
 
   /** Detaches and disconnects the room (stopping every local track). */
@@ -644,6 +653,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     switch (event.type) {
       case "tracks":
         roomTiles = event.tiles;
+        syncRecorderWithCall(base.call);
         publish();
         return;
       case "local":
@@ -697,6 +707,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const at = ++epoch;
     entering = false;
     stopActivity();
+    if (recorder && recorderCallId === call.id) void stopAndUploadRecording(call.id, true);
     void releaseRoom();
     // Neither a resume offer nor an error until the server said whether the
     // call still runs (the media server often closes the room before the
@@ -755,17 +766,20 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     if (seq !== refreshSeq || at !== epoch) return;
     let nextCalls = calls;
     let nextDetails = details;
-    for (const [id, floor] of [...mutatedAtSeq]) {
-      if (seq > floor) {
-        mutatedAtSeq.delete(id);
-        continue;
+    if (mutatedAtSeq.size > 0) {
+      const activeById = new Map(active.map((c) => [c.id, c]));
+      for (const [id, floor] of [...mutatedAtSeq]) {
+        if (seq > floor) {
+          mutatedAtSeq.delete(id);
+          continue;
+        }
+        const known = base.call?.id === id ? base.call : (activeById.get(id) ?? null);
+        if (!known) continue;
+        nextCalls = nextCalls.map((c) => (c.id === id && c.state !== "ended" ? known : c));
+        nextDetails = nextDetails.map((d) =>
+          d.id === id && !d.gone && d.call?.state !== "ended" ? { ...d, call: known } : d,
+        );
       }
-      const known = base.call?.id === id ? base.call : (active.find((c) => c.id === id) ?? null);
-      if (!known) continue;
-      nextCalls = nextCalls.map((c) => (c.id === id && c.state !== "ended" ? known : c));
-      nextDetails = nextDetails.map((d) =>
-        d.id === id && !d.gone && d.call?.state !== "ended" ? { ...d, call: known } : d,
-      );
     }
     apply(nextCalls, nextDetails);
   };
@@ -985,7 +999,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       call.initiator_user_id === meId &&
       call.staff_joined_at === null;
     if (recorder && recorderCallId === call.id) {
-      await stopAndUploadRecording(call.id, true);
+      // Capture stops now. Never keep the camera or microphone connected
+      // while a multi-megabyte upload is in flight.
+      void stopAndUploadRecording(call.id, true);
+    } else if (call.recording?.requested_by === meId && meId && inCall()) {
+      void stopAndUploadRecording(call.id, true);
     }
     epoch += 1;
     entering = false;
@@ -1283,7 +1301,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     async respondRecordingConsent(consent) {
       const call = base.call;
       if (!call || !inCall() || !deps.api.respondVideoCallRecordingConsent) return;
-      const answer = await deps.api.respondVideoCallRecordingConsent(call.id, consent);
+      const answer = await deps.api.respondVideoCallRecordingConsent(call.id, consent, call.recording?.requested_at);
       if (base.call?.id !== call.id) return;
       applyMutation(answer);
       syncRecorderWithCall(answer);
@@ -1300,6 +1318,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     endForAll: () => finish("end"),
 
     reset() {
+      recordingGeneration += 1;
+      finishingRecordings.clear();
+      recorderRequestedAt = null;
       recorder?.abort();
       recorder = null;
       recorderCallId = null;

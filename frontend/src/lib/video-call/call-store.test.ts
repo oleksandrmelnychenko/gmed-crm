@@ -277,6 +277,93 @@ async function connected(context: ReturnType<typeof setup>, callId = "call-1") {
   return context.rooms.at(-1)!;
 }
 
+vi.mock("./call-recorder", () => ({ startCallRecorder: vi.fn() }));
+
+describe("local recording lifetime", () => {
+  async function recording() {
+    const { startCallRecorder } = await import("./call-recorder");
+    const handle = {
+      setPaused: vi.fn(),
+      stop: vi.fn(async () => ({ blob: new Blob(["synthetic"]), durationSeconds: 4 })),
+      abort: vi.fn(),
+    };
+    vi.mocked(startCallRecorder).mockReturnValue(handle);
+    const call = makeCall({
+      state: "active",
+      participants: [STAFF_ME, STAFF_CALLER].map((who) => ({
+        ...person(who, true, "present"), recording_consent: "granted" as const,
+      })),
+    });
+    const context = setup({ active: [call] });
+    const room = await connected(context);
+    const approved = {
+      ...call,
+      recording: { requested_by: STAFF_ME.id, requested_at: "2026-12-13T10:01:00Z", all_present_consented: true },
+    };
+    context.deps.api.requestVideoCallRecording = vi.fn(async () => approved);
+    context.deps.api.cancelVideoCallRecording = vi.fn(async () => call);
+    const upload = vi.fn<NonNullable<VideoCallApi["uploadVideoCallRecording"]>>(async () => undefined);
+    context.deps.api.uploadVideoCallRecording = upload;
+    context.server.active = [approved];
+    await context.store.requestRecording();
+    expect(context.store.getSnapshot().recordingStatus).toBe("recording");
+    return { ...context, room, handle, upload, call };
+  }
+
+  it.each(["leave", "endForAll"] as const)("disconnects on %s before the upload settles", async (how) => {
+    const { store, room, api, upload, handle } = await recording();
+    const pending = deferred<void>();
+    upload.mockReturnValueOnce(pending.promise);
+    const done = store[how]();
+    await flush();
+    expect(handle.stop).toHaveBeenCalledTimes(1);
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().phase).toBe("idle");
+    expect(how === "leave" ? api.leaveVideoCall : api.endVideoCall).toHaveBeenCalledTimes(1);
+    pending.resolve();
+    await done;
+    await flush();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledWith("call-1", expect.any(Blob), 4, "2026-12-13T10:01:00Z");
+    expect(store.getSnapshot().notice?.kind).toBe("recording_saved");
+  });
+
+  it("finalizes exactly once on an unexpected room disconnect", async () => {
+    const { room, store, handle } = await recording();
+    room.emit({ type: "connection", state: "disconnected", reason: "network" });
+    await flush();
+    expect(store.getSnapshot().phase).toBe("idle");
+    expect(handle.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops capture as soon as an unconfirmed person appears in the room", async () => {
+    const { room, store, handle } = await recording();
+    room.emit({ type: "tracks", tiles: [{
+      userId: COLLEAGUE.id, key: COLLEAGUE.id + ":camera", isLocal: false, kind: "camera", micOn: true, camOn: true,
+    }] });
+    expect(store.getSnapshot().recordingStatus).not.toBe("recording");
+    expect(handle.setPaused).toHaveBeenCalledWith(true);
+    await store.refresh();
+    expect(store.getSnapshot().recordingStatus).not.toBe("recording");
+  });
+
+  it("does not submit media after the consent request was withdrawn", async () => {
+    const { server, call, store, upload, handle } = await recording();
+    server.active = [call];
+    await store.refresh();
+    expect(handle.abort).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("keeps an upload failure visible after hang-up", async () => {
+    const { store, upload } = await recording();
+    upload.mockRejectedValueOnce(apiError(413, "too_large"));
+    await store.leave();
+    await flush();
+    expect(store.getSnapshot().notice?.kind).toBe("recording_failed");
+  });
+});
+
 const RUNG_KEY = "gmed_video_call_rung";
 /** The manual clock starts at 1_000_000 ms: a staff join `secondsAgo` before it. */
 const joinedAgo = (secondsAgo: number) => new Date(1_000_000 - secondsAgo * 1000).toISOString();

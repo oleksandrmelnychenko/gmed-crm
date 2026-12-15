@@ -60,7 +60,7 @@ export interface CallRoom {
   /** Shows the tile's track in `element` (re-bound when the track changes); returns the detach. */
   attach(trackKey: string, element: HTMLMediaElement): () => void;
   /** Live decrypted local + remote media tracks for consented client-side recording. */
-  getMediaStreams?(): RoomMediaStreams;
+  getMediaStreams?(allowed: (userId: string) => boolean): RoomMediaStreams;
 }
 
 export type CallDevice = { id: string; label: string };
@@ -441,10 +441,12 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
       };
     },
 
-    getMediaStreams() {
+    getMediaStreams(allowed) {
       const audioTracks: MediaStreamTrack[] = [];
       const videoTracks: RoomMediaStreams["videoTracks"] = [];
       const collect = (participant: Participant) => {
+        // A LiveKit subscription can arrive before the next server call view.
+        if (!allowed(participant.identity)) return;
         const mic = participant.getTrackPublication(Source.Microphone);
         if (mic?.track?.mediaStreamTrack && !mic.isMuted) {
           audioTracks.push(mic.track.mediaStreamTrack);

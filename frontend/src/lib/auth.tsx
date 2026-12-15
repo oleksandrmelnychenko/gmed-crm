@@ -308,6 +308,98 @@ function createAuthState(): AuthState {
   };
 }
 
+function startSessionRefreshScheduler(idleLimit: number): () => void {
+  let cancelled = false;
+  let refreshing = false;
+  let refreshTimer: number | null = null;
+
+  const scheduleNextRefresh = (overrideDelayMs?: number) => {
+    if (refreshTimer !== null) {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    if (cancelled) return;
+
+    let delayMs = overrideDelayMs;
+    if (delayMs === undefined) {
+      const expiresAtMs = getAccessTokenExpiresAtMs();
+      if (!expiresAtMs) {
+        delayMs = SESSION_REFRESH_FALLBACK_MS;
+      } else {
+        delayMs = expiresAtMs - Date.now() - SESSION_REFRESH_LEEWAY_MS;
+        if (delayMs <= 0) {
+          void refreshAndReschedule();
+          return;
+        }
+      }
+    }
+
+    refreshTimer = window.setTimeout(() => {
+      refreshTimer = null;
+      void refreshAndReschedule();
+    }, delayMs);
+  };
+
+  const refreshIfExpiringSoon = () => {
+    if (cancelled) return;
+    const expiresAtMs = getAccessTokenExpiresAtMs();
+    if (!expiresAtMs || expiresAtMs - Date.now() <= SESSION_REFRESH_ON_FOCUS_WINDOW_MS) {
+      void refreshAndReschedule();
+    }
+  };
+
+  async function refreshAndReschedule() {
+    if (refreshing || cancelled) return;
+    if (isStoredSessionIdleExpired(idleLimit)) return;
+    refreshing = true;
+    const nextAccessToken = await refreshAuthSession().catch(() => null);
+    refreshing = false;
+
+    if (cancelled) return;
+    if (nextAccessToken) {
+      scheduleNextRefresh();
+    } else {
+      scheduleNextRefresh(SESSION_REFRESH_RETRY_MS);
+    }
+  }
+
+  const canListenForVisibility =
+    typeof document !== "undefined" &&
+    typeof document.addEventListener === "function";
+
+  const handleVisibilityChange = () => {
+    if (!canListenForVisibility || document.visibilityState === "visible") {
+      refreshIfExpiringSoon();
+    }
+  };
+
+  const handleStorageChange = (event: StorageEvent) => {
+    if (event.key === ACCESS_TOKEN_KEY || event.key === REFRESH_TOKEN_KEY) {
+      scheduleNextRefresh();
+    }
+  };
+
+  scheduleNextRefresh();
+  window.addEventListener("focus", refreshIfExpiringSoon);
+  window.addEventListener("storage", handleStorageChange);
+  if (canListenForVisibility) {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+
+  return () => {
+    cancelled = true;
+    if (refreshTimer !== null) {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    window.removeEventListener("focus", refreshIfExpiringSoon);
+    window.removeEventListener("storage", handleStorageChange);
+    if (canListenForVisibility) {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+  };
+}
+
 function authStateReducer(state: AuthState, patch: AuthStatePatch): AuthState {
   return {
     ...state,
@@ -442,101 +534,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!user || typeof window === "undefined") return;
+    if (!user || typeof window === "undefined") return undefined;
 
-    let cancelled = false;
-    let refreshing = false;
-    let refreshTimer: number | null = null;
     const idleLimit = resolveIdleLogoutMinutes(import.meta.env.VITE_IDLE_LOGOUT_MINUTES, user.idle_logout_minutes);
-
-    const clearRefreshTimer = () => {
-      if (refreshTimer !== null) {
-        window.clearTimeout(refreshTimer);
-        refreshTimer = null;
-      }
-    };
-
-    const scheduleRefreshRetry = () => {
-      clearRefreshTimer();
-      if (!cancelled) {
-        refreshTimer = window.setTimeout(refreshAndReschedule, SESSION_REFRESH_RETRY_MS);
-      }
-    };
-
-    const scheduleNextRefresh = () => {
-      clearRefreshTimer();
-      if (cancelled) return;
-
-      const expiresAtMs = getAccessTokenExpiresAtMs();
-      if (!expiresAtMs) {
-        refreshTimer = window.setTimeout(refreshAndReschedule, SESSION_REFRESH_FALLBACK_MS);
-        return;
-      }
-
-      const delayMs = expiresAtMs - Date.now() - SESSION_REFRESH_LEEWAY_MS;
-      if (delayMs <= 0) {
-        void refreshAndReschedule();
-        return;
-      }
-
-      refreshTimer = window.setTimeout(refreshAndReschedule, delayMs);
-    };
-
-    const refreshIfExpiringSoon = () => {
-      if (cancelled) return;
-      const expiresAtMs = getAccessTokenExpiresAtMs();
-      if (!expiresAtMs || expiresAtMs - Date.now() <= SESSION_REFRESH_ON_FOCUS_WINDOW_MS) {
-        void refreshAndReschedule();
-      }
-    };
-
-    async function refreshAndReschedule() {
-      if (refreshing || cancelled) return;
-      if (isStoredSessionIdleExpired(idleLimit)) return;
-      refreshing = true;
-      const nextAccessToken = await refreshAuthSession();
-      refreshing = false;
-
-      if (cancelled) return;
-      if (nextAccessToken) {
-        scheduleNextRefresh();
-      } else {
-        scheduleRefreshRetry();
-      }
-    }
-
-    const canListenForVisibility =
-      typeof document !== "undefined" &&
-      typeof document.addEventListener === "function";
-
-    const handleVisibilityChange = () => {
-      if (!canListenForVisibility || document.visibilityState === "visible") {
-        refreshIfExpiringSoon();
-      }
-    };
-
-    const handleStorageChange = (event: StorageEvent) => {
-      if (event.key === ACCESS_TOKEN_KEY || event.key === REFRESH_TOKEN_KEY) {
-        scheduleNextRefresh();
-      }
-    };
-
-    scheduleNextRefresh();
-    window.addEventListener("focus", refreshIfExpiringSoon);
-    window.addEventListener("storage", handleStorageChange);
-    if (canListenForVisibility) {
-      document.addEventListener("visibilitychange", handleVisibilityChange);
-    }
-
-    return () => {
-      cancelled = true;
-      clearRefreshTimer();
-      window.removeEventListener("focus", refreshIfExpiringSoon);
-      window.removeEventListener("storage", handleStorageChange);
-      if (canListenForVisibility) {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
-    };
+    return startSessionRefreshScheduler(idleLimit);
   }, [user]);
 
   const currentUserId = user?.id ?? null;

@@ -8,7 +8,7 @@ use std::path::Path as FsPath;
 use axum::{
     Extension, Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -904,6 +904,12 @@ async fn request_recording(
     Ok(Json(view).into_response())
 }
 
+// Pin delayed requests to the consent prompt that the browser displayed.
+#[derive(Debug, Deserialize)]
+struct RecordingVersion {
+    requested_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Deserialize)]
 struct RecordingConsentBody {
     consent: String,
@@ -915,6 +921,7 @@ async fn respond_recording_consent(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(call_id): Path<Uuid>,
+    Query(version): Query<RecordingVersion>,
     body: Result<Json<RecordingConsentBody>, JsonRejection>,
 ) -> Result<Response, Response> {
     let call = load_open_participant_call(&state, &auth, call_id).await?;
@@ -949,13 +956,17 @@ async fn respond_recording_consent(
     else {
         return Err(call_ended());
     };
-    let requested_by: Option<Uuid> =
-        sqlx::query_scalar("SELECT recording_requested_by FROM video_calls WHERE id = $1")
-            .bind(locked.id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| failed(error, "check recording request state"))?;
-    if requested_by.is_none() {
+    let active: bool = sqlx::query_scalar(
+        "SELECT recording_requested_by IS NOT NULL
+            AND ($2::timestamptz IS NULL OR recording_requested_at = $2)
+         FROM video_calls WHERE id = $1",
+    )
+    .bind(locked.id)
+    .bind(version.requested_at)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "check recording request state"))?;
+    if !active {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_recording_not_requested",
@@ -1025,6 +1036,7 @@ async fn cancel_recording(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(call_id): Path<Uuid>,
+    Query(version): Query<RecordingVersion>,
 ) -> Result<Response, Response> {
     if !counts_as_staff(auth.role) {
         return Err(coded(
@@ -1047,15 +1059,23 @@ async fn cancel_recording(
     else {
         return Err(call_ended());
     };
-    sqlx::query(
+    let changed = sqlx::query(
         "UPDATE video_calls
          SET recording_requested_by = NULL, recording_requested_at = NULL
-         WHERE id = $1",
+         WHERE id = $1 AND ($2::timestamptz IS NULL OR recording_requested_at = $2)",
     )
     .bind(locked.id)
+    .bind(version.requested_at)
     .execute(&mut *tx)
     .await
     .map_err(|error| failed(error, "clear recording request"))?;
+    if changed.rows_affected() == 0 {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_recording_not_requested",
+            "Recording request has changed",
+        ));
+    }
     sqlx::query(
         "UPDATE video_call_participants
          SET recording_consent = NULL, recording_consent_at = NULL
@@ -1091,6 +1111,72 @@ async fn cancel_recording(
         .await
         .map_err(|error| failed(error, "build view after cancel recording"))?;
     Ok(Json(view).into_response())
+}
+
+fn consent_required() -> Response {
+    coded(
+        StatusCode::FORBIDDEN,
+        "video_call_recording_consent_required",
+        "All participants must explicitly consent before recording can be saved",
+    )
+}
+
+// Serialize the final snapshot with consent, cancellation and presence changes.
+// A participant who left before this request was never part of this recording.
+async fn locked_recording_consent(
+    conn: &mut PgConnection,
+    call_id: Uuid,
+    recorder: Uuid,
+    requested_at: DateTime<Utc>,
+) -> Result<serde_json::Value, Response> {
+    let matches: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM video_calls
+         WHERE id = $1 AND recording_requested_by = $2 AND recording_requested_at = $3
+           AND (ended_at IS NULL OR ended_at >= now() - make_interval(secs => $4))
+         FOR UPDATE",
+    )
+    .bind(call_id)
+    .bind(recorder)
+    .bind(requested_at)
+    .bind(RECORDING_POST_END_GRACE_SECONDS as f64)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|error| failed(error, "lock recording request"))?;
+    if matches.is_none() {
+        return Err(consent_required());
+    }
+    let rows = sqlx::query(
+        "SELECT p.user_id, u.role, p.recording_consent, p.recording_consent_at
+         FROM video_call_participants p JOIN users u ON u.id = p.user_id
+         WHERE p.call_id = $1 AND (p.user_id = $2 OR EXISTS (
+             SELECT 1 FROM video_call_presence pr
+             WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
+               AND (pr.left_at IS NULL OR pr.left_at >= $3)
+         ))",
+    )
+    .bind(call_id)
+    .bind(recorder)
+    .bind(requested_at)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| failed(error, "load recording consent rows"))?;
+    let mut consented = Vec::with_capacity(rows.len());
+    for row in rows {
+        let consent: Option<String> = row.get("recording_consent");
+        let consent_at: Option<DateTime<Utc>> = row.get("recording_consent_at");
+        if consent.as_deref() != Some("granted") || consent_at.is_none_or(|at| at < requested_at) {
+            return Err(consent_required());
+        }
+        consented.push(json!({
+            "user_id": row.get::<Uuid, _>("user_id"),
+            "role": row.get::<String, _>("role"),
+            "consented_at": consent_at.map(|ts| ts.to_rfc3339()),
+        }));
+    }
+    if consented.is_empty() {
+        return Err(consent_required());
+    }
+    Ok(serde_json::Value::Array(consented))
 }
 
 /// Validates container magic bytes and returns a normalized safe MIME type.
@@ -1131,6 +1217,7 @@ async fn upload_recording(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(call_id): Path<Uuid>,
+    Query(version): Query<RecordingVersion>,
     mut multipart: Multipart,
 ) -> Result<Response, Response> {
     let call = load_manageable_staff_call(&state, &auth, call_id).await?;
@@ -1144,57 +1231,19 @@ async fn upload_recording(
         ));
     }
 
-    // Verify that recording consent was requested and granted by every
-    // participant who entered (or is currently in) the call.
-    let req_row = sqlx::query("SELECT recording_requested_by FROM video_calls WHERE id = $1")
-        .bind(call.id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|error| failed(error, "check recording consent request"))?;
-    let requested_by: Option<Uuid> = req_row.get("recording_requested_by");
-
-    let consent_rows = sqlx::query(
-        r#"SELECT p.user_id, u.role, p.recording_consent, p.recording_consent_at,
-                  EXISTS (SELECT 1 FROM video_call_presence pr
-                          WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
-                            AND pr.left_at IS NULL) AS present_now,
-                  EXISTS (SELECT 1 FROM video_call_presence pr
-                          WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id) AS entered_ever
-           FROM video_call_participants p
-           JOIN users u ON u.id = p.user_id
-           WHERE p.call_id = $1"#,
+    // Never hold a row lock or a connection while receiving a large upload.
+    let requested_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT recording_requested_at FROM video_calls
+         WHERE id = $1 AND recording_requested_by = $2 AND recording_requested_at IS NOT NULL
+           AND ($3::timestamptz IS NULL OR recording_requested_at = $3)",
     )
     .bind(call.id)
-    .fetch_all(&state.db)
+    .bind(auth.user_id)
+    .bind(version.requested_at)
+    .fetch_optional(&state.db)
     .await
-    .map_err(|error| failed(error, "load recording consent rows"))?;
-
-    let mut consented = Vec::new();
-    let mut missing_or_declined = false;
-    for row in &consent_rows {
-        let user_id: Uuid = row.get("user_id");
-        let role: String = row.get("role");
-        let consent: Option<String> = row.get("recording_consent");
-        let consent_at: Option<DateTime<Utc>> = row.get("recording_consent_at");
-        let present_now: bool = row.get("present_now");
-        let entered_ever: bool = row.get("entered_ever");
-        if consent.as_deref() == Some("granted") {
-            consented.push(json!({
-                "user_id": user_id,
-                "role": role,
-                "consented_at": consent_at.map(|ts| ts.to_rfc3339()),
-            }));
-        } else if (call.is_open() && present_now) || (!call.is_open() && entered_ever) {
-            missing_or_declined = true;
-        }
-    }
-    if requested_by.is_none() || consented.is_empty() || missing_or_declined {
-        return Err(coded(
-            StatusCode::FORBIDDEN,
-            "video_call_recording_consent_required",
-            "All participants must explicitly consent before recording can be saved",
-        ));
-    }
+    .map_err(|error| failed(error, "check recording request"))?;
+    let requested_at = requested_at.ok_or_else(consent_required)?;
 
     let mut file_bytes: Option<Vec<u8>> = None;
     let mut declared_mime: Option<String> = None;
@@ -1282,9 +1331,6 @@ async fn upload_recording(
         return Err(failed(error, "finalize encrypted recording file"));
     }
 
-    let consent_snapshot = serde_json::Value::Array(consented);
-    let consent_count = consent_snapshot.as_array().map_or(0, Vec::len);
-
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => {
@@ -1292,6 +1338,16 @@ async fn upload_recording(
             return Err(failed(error, "begin insert recording"));
         }
     };
+    let consent_snapshot =
+        match locked_recording_consent(&mut tx, call.id, auth.user_id, requested_at).await {
+            Ok(snapshot) => snapshot,
+            Err(response) => {
+                let _ = tx.rollback().await;
+                remove_recording_blob(&storage_key).await;
+                return Err(response);
+            }
+        };
+    let consent_count = consent_snapshot.as_array().map_or(0, Vec::len);
     let inserted = sqlx::query(
         r#"INSERT INTO video_call_recordings
                (id, call_id, recorded_by, storage_key, mime_type, size_bytes,

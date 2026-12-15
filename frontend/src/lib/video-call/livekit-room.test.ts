@@ -53,7 +53,7 @@ vi.mock("livekit-client", () => ({
   Room: FakeRoom,
   ExternalE2EEKeyProvider: FakeKeyProvider,
   isE2EESupported: () => e2eeSupported,
-  Track: { Source: { Camera: "camera", Microphone: "microphone", ScreenShare: "screen_share" } },
+  Track: { Source: { Camera: "camera", Microphone: "microphone", ScreenShare: "screen_share", ScreenShareAudio: "screen_audio" } },
   DisconnectReason: {},
 }));
 
@@ -72,6 +72,24 @@ afterEach(() => {
 });
 
 describe("livekit room", () => {
+  it("omits both audio and video of a participant without recording consent", async () => {
+    const room = await createLivekitRoom();
+    await room.connect("wss://gmed.test/livekit", "token-1");
+    for (const identity of ["approved", "newcomer"]) {
+      rooms[0].remoteParticipants.set(identity, {
+        identity,
+        getTrackPublication: (source: string) => ({
+          isMuted: false,
+          track: { mediaStreamTrack: { id: identity + ":" + source } },
+        }),
+      });
+    }
+    const tracks = room.getMediaStreams!((id) => id === "approved");
+    expect(tracks.audioTracks.map((track) => track.id)).toEqual(["approved:microphone", "approved:screen_audio"]);
+    expect(tracks.videoTracks.map((item) => item.userId)).toEqual(["approved", "approved"]);
+    await room.disconnect();
+  });
+
   it("the_room_connects_with_an_empty_ice_server_list", async () => {
     expect(connectOptions()).toEqual({ rtcConfig: { iceServers: [] } });
 

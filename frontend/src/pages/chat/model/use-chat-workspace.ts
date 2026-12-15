@@ -57,6 +57,10 @@ export type ChatWorkspaceDomRefs = {
   messageSearchInputRef: RefObject<HTMLInputElement | null>;
 };
 
+function matchesNormalizedQuery(value: string, normalizedQuery: string): boolean {
+  return deNormalize(value).includes(normalizedQuery);
+}
+
 export function useChatWorkspace({
   workspaceRef,
   messagesScrollRef,
@@ -862,7 +866,8 @@ export function useChatWorkspace({
   const normalizedConvoSearch = deNormalize(search);
   const filteredConvos = normalizedConvoSearch
     ? conversations.filter((c) =>
-        deNormalize(`${c.name} ${c.email} ${roleDisplay(c.role, t)}`).includes(
+        matchesNormalizedQuery(
+          `${c.name} ${c.email} ${roleDisplay(c.role, t)}`,
           normalizedConvoSearch,
         ),
       )
@@ -874,10 +879,10 @@ export function useChatWorkspace({
       u.is_active &&
       u.id !== myId &&
       (!normalizedUserSearch ||
-        deNormalize(u.name).includes(normalizedUserSearch) ||
-        deNormalize(u.email).includes(normalizedUserSearch) ||
-        deNormalize(u.role).includes(normalizedUserSearch) ||
-        deNormalize(roleDisplay(u.role, t)).includes(normalizedUserSearch)),
+        matchesNormalizedQuery(u.name, normalizedUserSearch) ||
+        matchesNormalizedQuery(u.email, normalizedUserSearch) ||
+        matchesNormalizedQuery(u.role, normalizedUserSearch) ||
+        matchesNormalizedQuery(roleDisplay(u.role, t), normalizedUserSearch)),
   );
 
   const messageTimerLabel = formatMessageTimerLabel(messageTimerSeconds, t);
@@ -885,13 +890,10 @@ export function useChatWorkspace({
   const displayMsgs = sortChatMessages(messages)
     .filter(
       (message) =>
-        !message.expires_at || new Date(message.expires_at).getTime() > expiryClock,
-    )
-    .filter(
-      (message) =>
-        !normalizedMessageSearch ||
-        deNormalize(message.message ?? "").includes(normalizedMessageSearch) ||
-        deNormalize(message.attachment_filename ?? "").includes(normalizedMessageSearch),
+        (!message.expires_at || new Date(message.expires_at).getTime() > expiryClock) &&
+        (!normalizedMessageSearch ||
+          matchesNormalizedQuery(message.message ?? "", normalizedMessageSearch) ||
+          matchesNormalizedQuery(message.attachment_filename ?? "", normalizedMessageSearch)),
     )
     .reverse();
 

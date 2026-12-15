@@ -777,9 +777,9 @@ function ruleAllows(
   if (rule.capability === undefined) {
     return STAFF_ROUTE_ROLE_SETS.get(rule.id)?.has(role) ?? false;
   }
-  const held = capabilitiesFor(role, capabilities);
+  const held = new Set(capabilitiesFor(role, capabilities));
   const wanted = typeof rule.capability === "string" ? [rule.capability] : rule.capability;
-  return wanted.some((capability) => held.includes(capability));
+  return wanted.some((capability) => held.has(capability));
 }
 
 function normalizePathname(pathname: string): string {

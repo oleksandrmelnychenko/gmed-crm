@@ -125,6 +125,7 @@ export function VideoCallPeoplePickerView({
   onRetry,
 }: VideoCallPeoplePickerViewProps) {
   const pickedById = new Map(selected.map((person) => [person.userId, person]));
+  const refusedIds = new Set(refused);
   return (
     // Not a <form>: Enter in the search box must never ring anybody.
     <div className="grid min-w-0 gap-3">
@@ -151,7 +152,7 @@ export function VideoCallPeoplePickerView({
           const picked = pickedById.get(person.id);
           const allowed = canPick(selected, person, mode);
           const patients = person.shared_patients ?? [];
-          const isRefused = refused.includes(person.id);
+          const isRefused = refusedIds.has(person.id);
           return (
             <li key={person.id} className="grid gap-1.5 rounded-lg border border-border px-3 py-2">
               <label className={cn("flex min-w-0 items-center gap-3", allowed ? "cursor-pointer" : "cursor-not-allowed opacity-60")}>

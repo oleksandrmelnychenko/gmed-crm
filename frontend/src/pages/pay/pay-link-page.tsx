@@ -34,6 +34,21 @@ function browserLocalStorage(): Storage | null {
   }
 }
 
+function waitForRetry(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 const LOADING_TEXT = {
   de: "Wird geladen…",
   en: "Loading…",
@@ -70,49 +85,52 @@ export function PayLinkPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setPolling(true);
     setInfo(null);
     setProblem(null);
-    void (async () => {
+
+    const loadAttempt = async (attempt: number, attempts: number): Promise<void> => {
+      let latest: PayLinkInfo;
       try {
-        const attempts = returned ? 4 : 1;
-        for (let attempt = 0; attempt < attempts && !cancelled; attempt += 1) {
-          let latest: PayLinkInfo;
-          try {
-            latest = await fetchPayLink(token, returned);
-            if (!cancelled) setInfo(latest);
-          } catch (error) {
-            if (!cancelled) {
-              if (error instanceof PayLinkError && error.status === 404) {
-                setInfo(null);
-                setProblem("notFound");
-              } else {
-                setProblem("failed");
-              }
-            }
-            return;
-          }
-          if (latest.state !== "processing") break;
-          if (attempt + 1 < attempts) {
-            await new Promise((resolve) => window.setTimeout(resolve, 2000));
-          }
+        latest = await fetchPayLink(token, returned);
+      } catch (error) {
+        if (cancelled) return;
+        if (error instanceof PayLinkError && error.status === 404) {
+          setInfo(null);
+          setProblem("notFound");
+        } else {
+          setProblem("failed");
         }
-        if (!cancelled && returned && typeof window !== "undefined") {
-          const next = new URLSearchParams(window.location.search);
-          next.delete("done");
-          const rest = next.toString();
-          window.history.replaceState(
-            window.history.state,
-            "",
-            `${window.location.pathname}${rest ? `?${rest}` : ""}`,
-          );
-        }
-      } finally {
-        if (!cancelled) setPolling(false);
+        setPolling(false);
+        return;
       }
-    })();
+      if (cancelled) return;
+      setInfo(latest);
+      if (latest.state === "processing" && attempt + 1 < attempts) {
+        const shouldContinue = await waitForRetry(2000, controller.signal);
+        if (cancelled) return;
+        if (!shouldContinue) return;
+        await loadAttempt(attempt + 1, attempts);
+        return;
+      }
+      if (returned && typeof window !== "undefined") {
+        const next = new URLSearchParams(window.location.search);
+        next.delete("done");
+        const rest = next.toString();
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${window.location.pathname}${rest ? `?${rest}` : ""}`,
+        );
+      }
+      setPolling(false);
+    };
+
+    void loadAttempt(0, returned ? 4 : 1);
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [token, returned]);
 
